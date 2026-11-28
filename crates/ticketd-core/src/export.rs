@@ -68,8 +68,12 @@ const EXPORTED: &[(&str, &str)] = &[
         "id, person, ticket_id, kind, from_value, to_value, timestamp, read, editing_agent",
     ),
     ("tags", "name"),
-    ("ticket_tag_groups", "position, id, name, name_key"),
-    ("ticket_tag_definitions", "tag_name, id, group_id"),
+    ("ticket_tag_groups", "position, id, name, name_key, look"),
+    (
+        "ticket_tag_definitions",
+        "tag_name, id, group_id, color, description",
+    ),
+    ("ticket_tag_appearance", "singleton, other_look"),
     ("ticket_tags", "ticket_id, tag_name"),
     (
         "duplicate_tickets",

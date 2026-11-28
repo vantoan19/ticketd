@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { TicketTagColor } from "@/lib/api/ticket-tag-groups";
 import { client, type Project, type Ticket } from "@/lib/api/client";
 import { inboxClient } from "@/lib/api/inbox";
 import { failureText } from "@/lib/api/describe-failure";
@@ -28,6 +29,7 @@ type Option = {
   selected?: boolean;
   group?: string;
   change?: TicketTagChoice;
+  color?: TicketTagColor;
 };
 export function useTicketCommands({
   reference,

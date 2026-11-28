@@ -1,8 +1,15 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { TagChoiceIcon } from "./TagChoiceIcon";
+import { TicketTagPill } from "./TicketTagPill";
 import { fittingTags } from "./ticket-row";
-import { Badge } from "@/components/ui/badge";
+import { ticketTagLabel, type TicketTagDisplay } from "./ticket-tag-display";
 
-// One observer serves every row's tag line: a list or board has hundreds.
+// A single observer serves the measured lanes of a list or board.
 let lines: ResizeObserver | null = null;
 const refits = new Map<Element, () => void>();
 function observeLine(line: Element, fit: () => void) {
@@ -17,71 +24,206 @@ function observeLine(line: Element, fit: () => void) {
   };
 }
 
-/**
- * Line two's tag pills: as many whole pills as the line has room for (half of
- * it), the others as one "+N" pill. Layout is measured, so a wide pane shows
- * `backend` `payments` and a narrow one `backend` `+1`.
- */
 export function RowTags({
   tags,
   ledger = false,
+  interactive = true,
+  keyboard = true,
+  beside,
 }: {
-  tags: readonly string[];
+  tags: readonly TicketTagDisplay[];
   ledger?: boolean;
+  interactive?: boolean;
+  keyboard?: boolean;
+  beside?: RefObject<HTMLElement | null>;
 }) {
   const box = useRef<HTMLSpanElement>(null);
-  const widths = useRef<number[] | null>(null);
-  const [shown, setShown] = useState(tags.length);
-  const key = tags.join("\u0000");
-  const measuredKey = useRef(key);
+  const measure = useRef<HTMLSpanElement>(null);
+  const [fit, setFit] = useState({ shown: 1, compact: false });
+  const countSizes = Array.from(
+    { length: String(tags.length).length },
+    (_, digit) => 10 ** digit,
+  );
   useLayoutEffect(() => {
-    const element = box.current;
-    const line = element?.parentElement;
-    if (!element || !line) return;
-    const fit = () => {
-      if (measuredKey.current !== key) {
-        measuredKey.current = key;
-        widths.current = null;
-      }
-      // No layout (hidden list, test DOM): the first tag and a count.
-      if (line.clientWidth === 0) return setShown(1);
-      if (widths.current === null) {
-        const pills = element.querySelectorAll<HTMLElement>("[data-tag]");
-        if (pills.length !== tags.length) {
-          // Only some pills are drawn: draw them all, then measure.
-          setShown(tags.length);
-          return;
-        }
-        const measured = [...pills].map((pill) => pill.scrollWidth);
-        if (measured.some((width) => width === 0)) return setShown(1);
-        widths.current = measured;
-      }
-      setShown(
-        Math.min(
-          ledger ? 3 : tags.length,
-          fittingTags(widths.current, line.clientWidth / (ledger ? 1 : 2)),
-        ),
+    const lane = box.current;
+    const samples = measure.current;
+    if (!lane || !samples) return;
+    const list = ledger ? lane.closest(".ticket-list") : null;
+    const context = beside?.current;
+    const refit = () => {
+      const compact = !!list?.matches('[data-width~="max-999"]');
+      const widths = Array.from(
+        samples.children,
+        (pill) => pill.getBoundingClientRect().width,
+      );
+      const countWidths = widths.splice(tags.length);
+      const room = lane.clientWidth - (context ? context.offsetWidth + 8 : 0);
+      const shown =
+        compact || lane.clientWidth === 0 || widths.some((width) => width === 0)
+          ? 1
+          : fittingTags(
+              widths,
+              room,
+              (count) => countWidths[String(count).length - 1] ?? 24,
+            );
+      setFit((previous) =>
+        previous.shown === shown && previous.compact === compact
+          ? previous
+          : { shown, compact },
       );
     };
-    fit();
+    refit();
     if (typeof ResizeObserver === "undefined") return;
-    return observeLine(line, fit);
-  }, [key, tags.length, shown, ledger]);
+    // Sample dimensions also change when the application font first loads.
+    const releaseLane = observeLine(lane, refit);
+    const releaseSamples = observeLine(samples, refit);
+    const releaseContext = context && observeLine(context, refit);
+    return () => {
+      releaseLane();
+      releaseSamples();
+      releaseContext?.();
+    };
+  }, [tags, ledger, beside]);
   if (tags.length === 0) return null;
-  const visible = Math.min(shown, tags.length);
-  const more = tags.length - visible;
+  const visible = Math.min(fit.shown, tags.length);
+  const hidden = fit.compact ? [] : tags.slice(visible);
   return (
     <span className="ticket-row-tags" ref={box}>
       {tags.slice(0, visible).map((tag) => (
-        <Badge size="sm" data-tag key={tag}>
-          {tag}
-        </Badge>
+        <TicketTagPill
+          key={tag.name}
+          tag={tag}
+          disclosure={interactive ? "focus" : "none"}
+          keyboard={keyboard}
+        />
       ))}
-      {more > 0 && (
-        <Badge size="sm" data-more title={tags.slice(visible).join(", ")}>
-          +{more}
-        </Badge>
-      )}
+      {hidden.length > 0 &&
+        (interactive ? (
+          <MoreTags tags={hidden} keyboard={keyboard} />
+        ) : (
+          <span className="ticket-more-tags">+{hidden.length}</span>
+        ))}
+      <span className="ticket-tag-measure" ref={measure} aria-hidden>
+        {tags.map((tag) => (
+          <TicketTagPill key={tag.name} tag={tag} disclosure="none" measure />
+        ))}
+        {countSizes.map((count) => (
+          <span
+            key={count}
+            className="ticket-more-tags"
+            data-tag-sample={`+${count}`}
+          />
+        ))}
+      </span>
     </span>
+  );
+}
+
+function MoreTags({
+  tags,
+  keyboard,
+}: {
+  tags: readonly TicketTagDisplay[];
+  keyboard: boolean;
+}) {
+  const [mode, setMode] = useState<"closed" | "preview" | "pinned">("closed");
+  const button = useRef<HTMLButtonElement>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const restore = useRef(false);
+  const hovering = useRef(false);
+  useLayoutEffect(() => () => clearTimeout(timer.current), []);
+  const cancelClose = () => clearTimeout(timer.current);
+  function preview() {
+    cancelClose();
+    setMode((previous) => (previous === "pinned" ? previous : "preview"));
+  }
+  function leave() {
+    hovering.current = false;
+    cancelClose();
+    timer.current = setTimeout(() => {
+      if (document.activeElement !== button.current) {
+        setMode((previous) => (previous === "preview" ? "closed" : previous));
+      }
+    }, 140);
+  }
+  function escape(event: { preventDefault(): void }) {
+    event.preventDefault();
+    cancelClose();
+    restore.current = true;
+    button.current?.focus({ preventScroll: true });
+    restore.current = false;
+    setMode("closed");
+  }
+  return (
+    <Popover
+      open={mode !== "closed"}
+      onOpenChange={(open) => {
+        if (!open) setMode("closed");
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button
+          ref={button}
+          type="button"
+          className="ticket-more-tags"
+          tabIndex={keyboard ? 0 : -1}
+          aria-label={`Show ${tags.length} more ${tags.length === 1 ? "tag" : "tags"}`}
+          onFocus={() => {
+            if (!restore.current) preview();
+          }}
+          onBlur={() => {
+            if (!hovering.current) leave();
+          }}
+          onPointerEnter={(event) => {
+            if (event.pointerType === "touch") return;
+            hovering.current = true;
+            preview();
+          }}
+          onPointerLeave={leave}
+          onClick={(event) => {
+            event.preventDefault();
+            cancelClose();
+            setMode((previous) =>
+              previous === "pinned" ? "closed" : "pinned",
+            );
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && mode !== "closed") {
+              event.stopPropagation();
+              escape(event);
+            }
+          }}
+        >
+          +{tags.length}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        variant="tag-overflow"
+        aria-label="More tags"
+        side="top"
+        align="end"
+        onOpenAutoFocus={(event) => event.preventDefault()}
+        onCloseAutoFocus={(event) => event.preventDefault()}
+        onEscapeKeyDown={escape}
+        onPointerEnter={() => {
+          hovering.current = true;
+          cancelClose();
+        }}
+        onPointerLeave={leave}
+      >
+        <ul>
+          {tags.map((tag) => (
+            <li
+              key={tag.name}
+              aria-label={ticketTagLabel(tag)}
+              aria-description={tag.description ?? undefined}
+            >
+              <TagChoiceIcon color={tag.color} />
+              <span>{tag.name}</span>
+            </li>
+          ))}
+        </ul>
+      </PopoverContent>
+    </Popover>
   );
 }

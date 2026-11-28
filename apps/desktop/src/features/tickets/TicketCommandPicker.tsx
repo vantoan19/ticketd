@@ -186,6 +186,7 @@ export function TicketCommandPicker({
                 ...(option.change && {
                   icon: (
                     <TagChoiceIcon
+                      color={option.color ?? "neutral"}
                       empty={
                         option.change.kind === "group" &&
                         option.change.next === null

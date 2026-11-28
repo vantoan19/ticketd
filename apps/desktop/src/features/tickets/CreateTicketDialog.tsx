@@ -581,6 +581,7 @@ function RecoveredCreateTicketDialog({
                 ...option,
                 icon: (
                   <TagChoiceIcon
+                    color={option.color ?? "neutral"}
                     empty={
                       option.change.kind === "group" &&
                       option.change.next === null

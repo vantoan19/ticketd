@@ -6,7 +6,8 @@ import {
   type ReactNode,
 } from "react";
 import { Bell, Folder, Layers, Plus, X } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { TicketTagPill } from "./TicketTagPill";
+import { useTicketTagDisplay } from "./ticket-tag-display";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -430,9 +431,7 @@ export function TicketContextLine({
             title={`Edit tags (${shortcutLabel("ticket-tags")})`}
           >
             <span className="ticket-context-tags">
-              {ticket.tags.slice(0, 2).map((tag) => (
-                <Badge key={tag}>{tag}</Badge>
-              ))}
+              <ContextTagPills tags={ticket.tags} />
               {ticket.tags.length > 2 && (
                 <span className="text-muted-foreground">
                   +{ticket.tags.length - 2}
@@ -556,4 +555,11 @@ export function TicketContextLine({
       )}
     </div>
   );
+}
+
+function ContextTagPills({ tags }: { tags: readonly string[] }) {
+  const display = useTicketTagDisplay(true);
+  return display(tags)
+    .slice(0, 2)
+    .map((tag) => <TicketTagPill key={tag.name} tag={tag} size="property" />);
 }

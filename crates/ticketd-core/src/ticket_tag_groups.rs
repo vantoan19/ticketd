@@ -1,13 +1,93 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{
+    Connection, OptionalExtension, params,
+    types::{FromSql, FromSqlError, FromSqlResult, ValueRef},
+};
 use serde::{Deserialize, Serialize};
 use uuid::{Uuid, uuid};
 
 use crate::{Error, Ticket, Workspace, change_token, read_scope, tags, ticket_change, write_scope};
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TicketTagColor {
+    #[default]
+    Neutral,
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Teal,
+    Purple,
+}
+
+impl TicketTagColor {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Neutral => "neutral",
+            Self::Red => "red",
+            Self::Orange => "orange",
+            Self::Yellow => "yellow",
+            Self::Green => "green",
+            Self::Teal => "teal",
+            Self::Purple => "purple",
+        }
+    }
+}
+
+impl FromSql for TicketTagColor {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        match value.as_str()? {
+            "neutral" => Ok(Self::Neutral),
+            "red" => Ok(Self::Red),
+            "orange" => Ok(Self::Orange),
+            "yellow" => Ok(Self::Yellow),
+            "green" => Ok(Self::Green),
+            "teal" => Ok(Self::Teal),
+            "purple" => Ok(Self::Purple),
+            _ => Err(FromSqlError::InvalidType),
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TicketTagLook {
+    Dot,
+    Outline,
+    #[default]
+    Tint,
+    Solid,
+}
+
+impl TicketTagLook {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Dot => "dot",
+            Self::Outline => "outline",
+            Self::Tint => "tint",
+            Self::Solid => "solid",
+        }
+    }
+}
+
+impl FromSql for TicketTagLook {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        match value.as_str()? {
+            "dot" => Ok(Self::Dot),
+            "outline" => Ok(Self::Outline),
+            "tint" => Ok(Self::Tint),
+            "solid" => Ok(Self::Solid),
+            _ => Err(FromSqlError::InvalidType),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TicketTagGroup {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub look: TicketTagLook,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,6 +95,11 @@ pub struct TicketTag {
     pub id: String,
     pub name: String,
     pub group_id: Option<String>,
+    #[serde(default)]
+    pub color: TicketTagColor,
+    pub description: Option<String>,
+    #[serde(default)]
+    pub usage_count: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,6 +107,7 @@ pub struct TicketTagVocabulary {
     pub groups: Vec<TicketTagGroup>,
     pub tags: Vec<TicketTag>,
     pub read_only: bool,
+    pub other_look: TicketTagLook,
 }
 
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
@@ -58,17 +144,36 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     change_token::track(connection, "ticket_tag_definitions")
 }
 
+pub(crate) fn migrate_appearance(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "ALTER TABLE ticket_tag_groups ADD COLUMN look TEXT NOT NULL DEFAULT 'tint'
+             CHECK(look IN ('dot', 'outline', 'tint', 'solid'));
+         ALTER TABLE ticket_tag_definitions ADD COLUMN color TEXT NOT NULL DEFAULT 'neutral'
+             CHECK(color IN ('neutral', 'red', 'orange', 'yellow', 'green', 'teal', 'purple'));
+         ALTER TABLE ticket_tag_definitions ADD COLUMN description TEXT;
+         CREATE INDEX ticket_tags_by_name ON ticket_tags(tag_name);
+         CREATE TABLE ticket_tag_appearance (
+             singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+             other_look TEXT NOT NULL CHECK(other_look IN ('dot', 'outline', 'tint', 'solid'))
+         );",
+    )?;
+    change_token::track(connection, "ticket_tag_appearance")
+}
+
 impl Workspace {
     /// Read the workspace-wide ticket vocabulary and group membership in one snapshot.
     pub fn ticket_tag_vocabulary(&self) -> Result<TicketTagVocabulary, Error> {
         read_scope::run(&self.connection, |connection| {
             let groups = connection
-                .prepare_cached("SELECT id, name FROM ticket_tag_groups ORDER BY position")?
+                .prepare_cached("SELECT id, name, look FROM ticket_tag_groups ORDER BY position")?
                 .query_map([], group_from_row)?
                 .collect::<Result<_, _>>()?;
             let tags = connection
                 .prepare_cached(
-                    "SELECT id, tag_name, group_id FROM ticket_tag_definitions ORDER BY tag_name",
+                    "SELECT id, tag_name, group_id, color, description,
+                            (SELECT count(*) FROM ticket_tags AS assignment
+                             WHERE assignment.tag_name = definition.tag_name)
+                     FROM ticket_tag_definitions AS definition ORDER BY tag_name",
                 )?
                 .query_map([], tag_from_row)?
                 .collect::<Result<_, _>>()?;
@@ -76,7 +181,86 @@ impl Workspace {
                 groups,
                 tags,
                 read_only: connection.is_readonly("main")?,
+                other_look: connection
+                    .query_row(
+                        "SELECT other_look FROM ticket_tag_appearance WHERE singleton = 1",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .optional()?
+                    .unwrap_or(TicketTagLook::Dot),
             })
+        })
+    }
+
+    /// Change the shared color of a tag without modifying its assignments.
+    pub fn update_ticket_tag_color(
+        &mut self,
+        id: &str,
+        color: TicketTagColor,
+    ) -> Result<(), Error> {
+        write_scope::run(&self.connection, |scope| {
+            let changed = scope.execute(
+                "UPDATE ticket_tag_definitions SET color = ?1 WHERE id = ?2",
+                params![color.as_str(), id],
+            )?;
+            if changed == 0 {
+                return Err(Error::TicketTagNotFound);
+            }
+            Ok(())
+        })
+    }
+
+    /// Set or clear the one-line description of a workspace tag.
+    pub fn update_ticket_tag_description(
+        &mut self,
+        id: &str,
+        description: Option<&str>,
+    ) -> Result<(), Error> {
+        const MAX_DESCRIPTION: usize = 240;
+        let description = description.map(str::trim).filter(|text| !text.is_empty());
+        if description.is_some_and(|text| {
+            text.chars().count() > MAX_DESCRIPTION || text.contains(['\r', '\n'])
+        }) {
+            return Err(Error::InvalidTicketTagDescription {
+                max: MAX_DESCRIPTION,
+            });
+        }
+        write_scope::run(&self.connection, |scope| {
+            let changed = scope.execute(
+                "UPDATE ticket_tag_definitions SET description = ?1 WHERE id = ?2",
+                params![description, id],
+            )?;
+            if changed == 0 {
+                return Err(Error::TicketTagNotFound);
+            }
+            Ok(())
+        })
+    }
+
+    /// Set the look of a group, or the shared look of Other tags.
+    pub fn update_ticket_tag_look(
+        &mut self,
+        group_id: Option<&str>,
+        look: TicketTagLook,
+    ) -> Result<(), Error> {
+        write_scope::run(&self.connection, |scope| {
+            if let Some(group_id) = group_id {
+                let changed = scope.execute(
+                    "UPDATE ticket_tag_groups SET look = ?1 WHERE id = ?2",
+                    params![look.as_str(), group_id],
+                )?;
+                if changed == 0 {
+                    return Err(Error::TicketTagGroupNotFound);
+                }
+            } else {
+                scope.execute(
+                    "INSERT INTO ticket_tag_appearance (singleton, other_look) VALUES (1, ?1)
+                     ON CONFLICT(singleton) DO UPDATE SET other_look = excluded.other_look",
+                    [look.as_str()],
+                )?;
+            }
+            Ok(())
         })
     }
 
@@ -171,6 +355,7 @@ pub(crate) fn insert_group(connection: &Connection, name: &str) -> Result<Ticket
     Ok(TicketTagGroup {
         id,
         name: name.to_owned(),
+        look: TicketTagLook::Tint,
     })
 }
 
@@ -178,6 +363,7 @@ fn group_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TicketTagGroup> {
     Ok(TicketTagGroup {
         id: row.get(0)?,
         name: row.get(1)?,
+        look: row.get(2)?,
     })
 }
 
@@ -186,16 +372,19 @@ pub(crate) fn group_by_id(
     id: &str,
 ) -> Result<Option<TicketTagGroup>, Error> {
     Ok(connection
-        .prepare_cached("SELECT id, name FROM ticket_tag_groups WHERE id = ?1")?
+        .prepare_cached("SELECT id, name, look FROM ticket_tag_groups WHERE id = ?1")?
         .query_row([id], group_from_row)
         .optional()?)
 }
 
-pub(crate) fn tag_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TicketTag> {
+fn tag_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TicketTag> {
     Ok(TicketTag {
         id: row.get(0)?,
         name: row.get(1)?,
         group_id: row.get(2)?,
+        color: row.get(3)?,
+        description: row.get(4)?,
+        usage_count: row.get(5)?,
     })
 }
 
@@ -222,7 +411,7 @@ pub(crate) fn create_tag(
     }
     Ok(connection.query_row(
         "UPDATE ticket_tag_definitions SET group_id = ?1 WHERE tag_name = ?2
-         RETURNING id, tag_name, group_id",
+         RETURNING id, tag_name, group_id, color, description, 0",
         params![group_id, name],
         tag_from_row,
     )?)
@@ -247,11 +436,25 @@ pub(crate) fn group_of(connection: &Connection, name: &str) -> Result<Option<Str
         .flatten())
 }
 
+pub(crate) struct TagMembership {
+    pub id: String,
+    pub name: String,
+    pub group_id: Option<String>,
+}
+
+pub(crate) fn membership_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TagMembership> {
+    Ok(TagMembership {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        group_id: row.get(2)?,
+    })
+}
+
 pub(crate) fn selected(
     connection: &Connection,
     ticket_id: &str,
     group_id: &str,
-) -> Result<Option<TicketTag>, Error> {
+) -> Result<Option<TagMembership>, Error> {
     Ok(connection
         .prepare_cached(
             "SELECT definition.id, definition.tag_name, definition.group_id
@@ -259,6 +462,6 @@ pub(crate) fn selected(
              JOIN ticket_tag_definitions AS definition ON definition.tag_name = assignment.tag_name
              WHERE assignment.ticket_id = ?1 AND definition.group_id = ?2",
         )?
-        .query_row(params![ticket_id, group_id], tag_from_row)
+        .query_row(params![ticket_id, group_id], membership_from_row)
         .optional()?)
 }

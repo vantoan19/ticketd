@@ -161,7 +161,9 @@ fn migrating_flat_tags_keeps_legacy_names_assignments_and_document_tags() {
             .create_ticket_tag_group("Type", &["bug".into(), " OLD ".into()])
             .is_err()
     );
-    assert_eq!(workspace.ticket_tag_vocabulary().unwrap(), vocabulary);
+    let mut expected = vocabulary;
+    expected.tags[0].usage_count = 0;
+    assert_eq!(workspace.ticket_tag_vocabulary().unwrap(), expected);
     workspace
         .create_ticket_tag_group("Type", &["bug".into(), "design".into()])
         .unwrap();
@@ -294,4 +296,77 @@ fn grouped_filters_match_rows_status_counts_and_continuation_pages() {
     );
     column.tag_groups[0].include_empty = false;
     assert_eq!(workspace.count_tickets(&column).unwrap().total(), 3);
+}
+
+#[test]
+fn tag_appearance_and_group_looks_persist_without_changing_ticket_assignments() {
+    use ticketd_core::{TicketFilter, TicketTagColor, TicketTagLook};
+
+    let root = tempdir().unwrap();
+    let path = root.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let group = workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let first = workspace.create_ticket("First bug").unwrap();
+    let second = workspace.create_ticket("Second bug").unwrap();
+    workspace.create_ticket("Unclassified").unwrap();
+    workspace.add_tag(&first.reference, "bug").unwrap();
+    workspace.add_tag(&second.reference, "bug").unwrap();
+    let initial = workspace.ticket_tag_vocabulary().unwrap();
+    let bug = &initial.tags[0];
+    assert_eq!(initial.other_look, TicketTagLook::Dot);
+    assert_eq!(initial.groups[0].look, TicketTagLook::Tint);
+    assert_eq!(bug.color, TicketTagColor::Neutral);
+    assert_eq!(bug.description, None);
+    assert_eq!(bug.usage_count, 2);
+    let individual = TicketFilter {
+        tag_ids: vec![bug.id.clone()],
+        ..TicketFilter::default()
+    };
+    let matching = |workspace: &Workspace| {
+        workspace
+            .find_ticket_rows(&individual)
+            .unwrap()
+            .into_iter()
+            .map(|ticket| ticket.reference)
+            .collect::<Vec<_>>()
+    };
+    let before = matching(&workspace);
+    assert_eq!(before, [second.reference, first.reference.clone()]);
+
+    workspace
+        .update_ticket_tag_color(&bug.id, TicketTagColor::Red)
+        .unwrap();
+    workspace
+        .update_ticket_tag_description(&bug.id, Some("  A broken behavior  "))
+        .unwrap();
+    assert!(
+        workspace
+            .update_ticket_tag_description(&bug.id, Some("Two\nlines"))
+            .is_err()
+    );
+    workspace
+        .update_ticket_tag_look(Some(&group.id), TicketTagLook::Outline)
+        .unwrap();
+    workspace
+        .update_ticket_tag_look(None, TicketTagLook::Solid)
+        .unwrap();
+    drop(workspace);
+
+    let workspace = Workspace::open(&path).unwrap();
+    let saved = workspace.ticket_tag_vocabulary().unwrap();
+    assert_eq!(saved.groups[0].look, TicketTagLook::Outline);
+    assert_eq!(saved.other_look, TicketTagLook::Solid);
+    assert_eq!(saved.tags[0].color, TicketTagColor::Red);
+    assert_eq!(
+        saved.tags[0].description.as_deref(),
+        Some("A broken behavior")
+    );
+    assert_eq!(saved.tags[0].usage_count, 2);
+    assert_eq!(matching(&workspace), before);
+    assert_eq!(
+        workspace.show_ticket(&first.reference).unwrap().tags,
+        ["bug"]
+    );
 }

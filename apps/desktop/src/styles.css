@@ -119,6 +119,26 @@
   --well: #f5f5f5;
   --track: #e8e8e8;
   --faint: #8f8f8f;
+  /* Workspace ticket tag markers, tinted fills and shared solid fills. */
+  --tag-red-mark: #e5484d;
+  --tag-red-tint: #ffe0dd;
+  --tag-red-solid: #d1343a;
+  --tag-orange-mark: #d45a00;
+  --tag-orange-tint: #ffe3d2;
+  --tag-orange-solid: #c2410c;
+  --tag-yellow-mark: #a67900;
+  --tag-yellow-tint: #fae9cb;
+  --tag-yellow-solid: #946200;
+  --tag-green-mark: #2f8a45;
+  --tag-green-tint: #d8f4db;
+  --tag-green-solid: #2f7d3d;
+  --tag-teal-mark: #067a6e;
+  --tag-teal-tint: #d5f3ed;
+  --tag-teal-solid: #067a6e;
+  --tag-purple-mark: #7820bc;
+  --tag-purple-tint: #f1e4ff;
+  --tag-purple-solid: #7820bc;
+  --tag-solid-foreground: #fff;
   --seg-done: #171717;
   --seg-review: #707070;
   --seg-progress: #b8b8b8;
@@ -459,6 +479,18 @@
   --shadow-card: 0 0 0 1px #ffffff12, 0 1px 2px #00000066;
   --shadow-card-lift:
     0 0 0 1px #ffffff24, 0 16px 32px -8px #000000b3, 0 4px 10px -4px #00000080;
+  --tag-red-mark: #ff6166;
+  --tag-red-tint: #472020;
+  --tag-orange-mark: #ff7a33;
+  --tag-orange-tint: #462312;
+  --tag-yellow-mark: #f5c518;
+  --tag-yellow-tint: #392c01;
+  --tag-green-mark: #63c174;
+  --tag-green-tint: #18351d;
+  --tag-teal-mark: #45dec5;
+  --tag-teal-tint: #03362f;
+  --tag-purple-mark: #bf89ec;
+  --tag-purple-tint: #362545;
   --surface: #171717;
   --popover: #1f1f1f;
   --scrim-soft: #00000066;
