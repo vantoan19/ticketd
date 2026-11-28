@@ -176,9 +176,11 @@ test("shows six topics with their first line, reading timing, or Restore", async
 
 test("adds a fixed-title topic from its starter and reopens saved edits", async () => {
   renderInstructions();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Add instructions for files" }),
-  );
+  const add = await screen.findByRole("button", {
+    name: "Add instructions for files",
+  });
+  add.focus();
+  fireEvent.click(add);
 
   const dialog = within(
     await screen.findByRole("dialog", { name: "Instructions" }),
@@ -198,6 +200,7 @@ test("adds a fixed-title topic from its starter and reopens saved edits", async 
   const body = dialog.getByRole("textbox", { name: "Your thought" });
   expect(body).toHaveProperty("value", filesStarter);
 
+  body.focus();
   fireEvent.change(body, {
     target: { value: "Include light and dark screenshots." },
   });
