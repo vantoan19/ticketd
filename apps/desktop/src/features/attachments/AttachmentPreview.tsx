@@ -107,7 +107,7 @@ function PreviewBody({
       <div className="attachment-preview-main">
         {notice && <div className="attachment-preview-failure">{notice}</div>}
         <PreviewFailure preview={stage.preview} />
-        <PreviewStage {...stage} />
+        <PreviewStage {...stage} onNavigate={onNavigate} />
         {strip}
       </div>
       {detailsShown && (
@@ -408,6 +408,7 @@ export function AttachmentPreview({
             <PreviewBody
               preview={preview}
               detailsShown={details.shown}
+              renaming={renaming}
               onNavigate={close}
               notice={notice}
               stageRef={stage}
@@ -578,6 +579,7 @@ export function AttachmentPreviewPane({
       <PreviewBody
         preview={preview}
         detailsShown={details.shown}
+        renaming={renaming}
         stageRef={stage}
         notice={notice}
         strip={browse && <FileSetStrip {...browse} currentId={initial.id} />}

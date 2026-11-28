@@ -214,7 +214,7 @@ test("a download on open that fails says why and leaves Download", async () => {
   mode = "on_open";
   vi.mocked(syncReview.download).mockRejectedValue(new Error("offline"));
   render(<AttachmentPreview target={{ id: "a" }} onClose={() => {}} />);
-  await revealFailureDetails();
+  await revealFailureDetails(await screen.findByRole("alert"));
   expect(screen.getByText("offline")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   expect(syncReview.download).toHaveBeenCalledTimes(1);
@@ -381,7 +381,7 @@ test("a download the runs gave up on shows Couldn’t download with Retry and De
     expect(
       screen.getByRole<HTMLButtonElement>("button", { name }).disabled,
     ).toBe(true);
-  await revealFailureDetails();
+  await revealFailureDetails(await screen.findByRole("alert"));
   expect(screen.getByText("the storage did not answer")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(syncReview.download).toHaveBeenCalledWith("a"));
