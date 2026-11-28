@@ -130,16 +130,10 @@ export const chatClient = createMockChatClient({
         title: chatTitle,
         harness: { id: "claude-code", name: "Claude Code" },
         folder: { path: "/workspace/scratch/sample", name: "Scratch folder" },
-        context: {
-          used: 124_000,
-          window: 200_000,
-          categories: [],
-          at: Date.parse(today),
-        },
         workflow_guide: {
           document_id: everyday.id,
           title: everyday.heading,
-          changed: true,
+          changed: false,
           available: true,
         },
       }),

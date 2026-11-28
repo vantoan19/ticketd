@@ -163,8 +163,8 @@ async function currentInstructions(page, capture) {
   const change = button(group, "Change");
   const choose = button(group, "Choose");
   const noGuide = named(menu, "menuitemradio", "No guide");
-  await change.click();
-  await menu.waitFor();
+  await change.press("Enter");
+  await menu.getByRole("menuitemradio").and(page.locator(":focus")).waitFor();
   await capture("I-Picker");
   await rows(menu, "menuitemradio", [
     "Everyday workflow",
@@ -177,6 +177,12 @@ async function currentInstructions(page, capture) {
     ),
     "true",
   );
+  const pickerSeparator = await box(menu.getByRole("separator"));
+  assert(
+    pickerSeparator.y >
+      (await box(named(menu, "menuitemradio", "Revised workflow"))).y,
+  );
+  assert(pickerSeparator.y < (await box(noGuide)).y);
   await noGuide.click();
   await text(group, "No guide").waitFor();
   await choose.waitFor();
@@ -325,7 +331,7 @@ async function documentsAndChat(page, capture) {
   await text(contextGuide, "Everyday workflow").waitFor();
   await text(
     contextGuide,
-    "The guide changed since. This Chat keeps the version it got; new Chats get the current one.",
+    "Workflow guide, sent with the first message.",
   ).waitFor();
   await capture("I-Chat-context");
   const actions = await context.getByRole("button").allTextContents();
