@@ -15,6 +15,7 @@ import {
   type SourceCounts,
   type StatusCounts,
   type Ticket,
+  type TicketTagGroupFilter,
 } from "@/lib/api/client";
 import {
   sourcesClient,
@@ -32,7 +33,11 @@ import {
   useOnWorkspaceChange,
   useWorkspaceChange,
 } from "@/lib/workspace-change";
-import { useWrote } from "@/lib/workspace-reads";
+import {
+  ticketTagVocabularyRead,
+  useRead,
+  useWrote,
+} from "@/lib/workspace-reads";
 import type { MentionTarget } from "./Backlinks";
 export const PAGE_SIZE = 50;
 
@@ -124,6 +129,24 @@ export function useTicketWorkspace(
   const [plan, setPlan] = useState("");
   const [status, setStatus] = useState("");
   const [tags, setTags] = useState("");
+  const [groupChoices, setTagGroups] = useState<TicketTagGroupFilter[]>([]);
+  const tagVocabulary = useRead(ticketTagVocabularyRead, null).value;
+  const tagGroups = useMemo(() => {
+    if (!tagVocabulary || !groupChoices.length) return groupChoices;
+    // A workspace edit can remove a group or move one of its choices.
+    return groupChoices.flatMap((choice) => {
+      if (!tagVocabulary.groups.some(({ id }) => id === choice.group_id))
+        return [];
+      const ids = choice.tag_ids.filter((id) =>
+        tagVocabulary.tags.some(
+          (tag) => tag.id === id && tag.group_id === choice.group_id,
+        ),
+      );
+      return ids.length || choice.include_empty
+        ? [{ ...choice, tag_ids: ids }]
+        : [];
+    });
+  }, [groupChoices, tagVocabulary]);
   const [availability, setAvailability] = useState("");
   const [family, setFamily] = useState("");
   // "all", "local", or a provider id such as "github".
@@ -235,6 +258,25 @@ export function useTicketWorkspace(
   const scopeKind = navigation.kind;
   const scopePlan = navigation.plan;
   const layout = !trash ? ticketLayout : "list";
+  const tagDefinitions = tags ? tagVocabulary?.tags : undefined;
+  const tagFilters = useMemo(() => {
+    const names = tags
+      .split(",")
+      .map((tag) => tag.trim())
+      .filter(Boolean);
+    const tagIds: string[] = [];
+    const unmatchedNames: string[] = [];
+    for (const name of names) {
+      const id = tagDefinitions?.find((tag) => tag.name === name)?.id;
+      if (id) tagIds.push(id);
+      else unmatchedNames.push(name);
+    }
+    return {
+      tags: unmatchedNames,
+      ...(tagIds.length > 0 && { tag_ids: tagIds }),
+      ...(tagGroups.length > 0 && { tag_groups: tagGroups }),
+    };
+  }, [tags, tagGroups, tagDefinitions]);
   const filterArgs = useMemo<FindFilter>(
     () => ({
       query,
@@ -242,10 +284,7 @@ export function useTicketWorkspace(
       unlinked: filter === "unlinked",
       plan: plan || null,
       status: status || null,
-      tags: tags
-        .split(",")
-        .map((tag) => tag.trim())
-        .filter(Boolean),
+      ...tagFilters,
       availability: availability || null,
       family: family || null,
       source:
@@ -258,7 +297,7 @@ export function useTicketWorkspace(
       limit: PAGE_SIZE,
       offset: 0,
     }),
-    [query, filter, plan, status, tags, availability, family, source],
+    [query, filter, plan, status, tagFilters, availability, family, source],
   );
   const board = useTicketBoard(filterArgs, layout === "board", workspaceChange);
   const refreshBoard = board.refresh;
@@ -283,6 +322,8 @@ export function useTicketWorkspace(
           plan: scopePlan || null,
           status: scopeKind === "progress" ? "In progress" : null,
           tags: [],
+          ...(filterArgs.tag_ids && { tag_ids: [] }),
+          ...(filterArgs.tag_groups && { tag_groups: [] }),
           availability: scopeKind === "ready" ? "Ready" : null,
           family: null,
           order: "Workflow",
@@ -648,6 +689,7 @@ export function useTicketWorkspace(
     setStatus(navigation.kind === "progress" ? "In progress" : "");
     setAvailability(navigation.kind === "ready" ? "Ready" : "");
     setTags("");
+    setTagGroups([]);
     setFamily("");
     setPages(1);
   }
@@ -676,6 +718,7 @@ export function useTicketWorkspace(
     setStatus(next === "progress" ? "In progress" : "");
     setAvailability(next === "ready" ? "Ready" : "");
     setTags("");
+    setTagGroups([]);
     setFamily("");
     setSourceFilter("all");
     setQuery("");
@@ -720,6 +763,9 @@ export function useTicketWorkspace(
     setStatus,
     tags,
     setTags,
+    tagGroups,
+    setTagGroups,
+    tagVocabulary,
     availability,
     setAvailability,
     family,

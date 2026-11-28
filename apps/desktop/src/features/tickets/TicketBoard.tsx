@@ -104,6 +104,7 @@ export function TicketBoard({
   const narrowed = Boolean(
     workspace.query ||
     workspace.tags ||
+    workspace.tagGroups.length ||
     workspace.family ||
     workspace.plan !== workspace.navigation.plan ||
     workspace.availability,

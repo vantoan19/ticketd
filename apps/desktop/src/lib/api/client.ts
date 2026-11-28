@@ -478,6 +478,11 @@ const ticketRowSchema = lazySchema(() =>
 export type TicketMetadata = z.infer<typeof ticketMetadataSchema>;
 export type TicketRow = z.infer<typeof ticketRowSchema>;
 export type FlowTicketMetadata = z.infer<typeof flowTicketMetadataSchema>;
+export type TicketTagGroupFilter = {
+  group_id: string;
+  tag_ids: string[];
+  include_empty: boolean;
+};
 export type FindFilter = {
   query: string;
   project: string | null;
@@ -485,6 +490,8 @@ export type FindFilter = {
   plan: string | null;
   status: string | null;
   tags: string[];
+  tag_ids?: string[];
+  tag_groups?: TicketTagGroupFilter[];
   availability: string | null;
   family: string | null;
   /** Only tickets a provider owns, or only local ones; null for all. */

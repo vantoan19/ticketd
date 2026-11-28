@@ -290,6 +290,16 @@ Use `--limit` (1–100, default 50; other values are rejected) and `--offset` fo
 or `--unlinked` to restrict results. The desktop search uses the same matching
 and pages through 50 results at a time.
 
+Repeat `--tag NAME` to require every named tag. Use `--tag-group GROUP TAG` to
+match a value in a group and `--no-tag-in-group GROUP` to include tickets with
+no value in that group. Choices within one group match any selected value.
+Separate groups and other filters must all match.
+
+```sh
+ticketd list --tag-group Type bug --tag-group Type design --tag ui
+ticketd search "review" --tag-group Type bug --no-tag-in-group Type
+```
+
 `ticketd backlinks T-KQ1` lists incoming references as JSON. Each entry has
 `source_reference`, `source_title`, `activity_id` (null for a description),
 `reported_at` (when the mentioning update was reported; null for a description),

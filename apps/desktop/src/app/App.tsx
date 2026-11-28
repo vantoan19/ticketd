@@ -625,6 +625,7 @@ function AppContent() {
     !workspace.query &&
     !workspace.status &&
     !workspace.tags.length &&
+    !workspace.tagGroups.length &&
     !workspace.availability &&
     workspace.source === "all";
   const noTickets =
