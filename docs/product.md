@@ -83,6 +83,9 @@ See [in-app updates](install.md#in-app-updates).
   tags. Choosing a different value replaces the current one. Choosing the empty
   value clears that group. The ticket offers Undo after saving either change.
   Document tags stay flat.
+- A workspace tag can use a built-in glyph or an uploaded image. The desktop
+  keeps a static thumbnail with the tag, shows the icon on compact ticket
+  surfaces, and keeps the tag's name in settings, pickers and filters.
 - Only the title is mandatory; project and Plan links are optional. A ticket
   describes an intended outcome, even when it has subtickets.
 - A **Ticket reference** is short and unique across the Workspace: `T-`, the

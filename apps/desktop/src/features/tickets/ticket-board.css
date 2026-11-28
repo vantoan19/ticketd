@@ -118,17 +118,29 @@
   flex: none;
   min-height: 0;
 }
+.board-card-container {
+  --board-reference-inset: 19px;
+}
 .board-card-top {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
   height: 20px;
-  padding-inline-start: 19px;
+  padding-inline-start: var(--board-reference-inset);
 }
 .board-card-top .ui-badge-ticket-tag {
   min-width: 0;
   flex-shrink: 1;
+}
+.board-card-primary-icon {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-start: calc(12px + var(--board-reference-inset));
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  pointer-events: none;
 }
 .board-card-pending {
   display: inline-flex;
@@ -333,9 +345,14 @@
 /* Touch reserves a 44px metadata row and status lane from first paint. Pending
    and failure replace that row rather than changing a card's geometry. */
 @media (pointer: coarse) {
+  .board-card-container {
+    --board-reference-inset: 40px;
+  }
   .board-card-top {
     min-height: 44px;
-    padding-inline-start: 40px;
+  }
+  .board-card-primary-icon {
+    inset-block-start: 20px;
   }
   .board-card-status {
     top: 10px;

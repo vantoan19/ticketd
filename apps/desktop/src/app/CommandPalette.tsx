@@ -610,6 +610,7 @@ export function CommandPalette({
                               ) : option.change ? (
                                 <TagChoiceIcon
                                   color={option.color ?? "neutral"}
+                                  icon={option.artwork ?? null}
                                   empty={
                                     option.change.kind === "group" &&
                                     option.change.next === null

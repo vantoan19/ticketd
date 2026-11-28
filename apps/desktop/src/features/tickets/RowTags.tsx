@@ -5,7 +5,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { TagChoiceIcon } from "./TagChoiceIcon";
-import { TicketTagPill } from "./TicketTagPill";
+import { TicketTagPill, type TagIconSurface } from "./TicketTagPill";
 import { fittingTags } from "./ticket-row";
 import { ticketTagLabel, type TicketTagDisplay } from "./ticket-tag-display";
 
@@ -30,12 +30,14 @@ export function RowTags({
   interactive = true,
   keyboard = true,
   beside,
+  iconSurface = "list",
 }: {
   tags: readonly TicketTagDisplay[];
   ledger?: boolean;
   interactive?: boolean;
   keyboard?: boolean;
   beside?: RefObject<HTMLElement | null>;
+  iconSurface?: TagIconSurface;
 }) {
   const box = useRef<HTMLSpanElement>(null);
   const measure = useRef<HTMLSpanElement>(null);
@@ -83,7 +85,7 @@ export function RowTags({
       releaseSamples();
       releaseContext?.();
     };
-  }, [tags, ledger, beside]);
+  }, [tags, ledger, beside, iconSurface]);
   if (tags.length === 0) return null;
   const visible = Math.min(fit.shown, tags.length);
   const hidden = fit.compact ? [] : tags.slice(visible);
@@ -95,6 +97,7 @@ export function RowTags({
           tag={tag}
           disclosure={interactive ? "focus" : "none"}
           keyboard={keyboard}
+          iconSurface={iconSurface}
         />
       ))}
       {hidden.length > 0 &&
@@ -105,7 +108,13 @@ export function RowTags({
         ))}
       <span className="ticket-tag-measure" ref={measure} aria-hidden>
         {tags.map((tag) => (
-          <TicketTagPill key={tag.name} tag={tag} disclosure="none" measure />
+          <TicketTagPill
+            key={tag.name}
+            tag={tag}
+            disclosure="none"
+            measure
+            iconSurface={iconSurface}
+          />
         ))}
         {countSizes.map((count) => (
           <span
@@ -218,7 +227,7 @@ function MoreTags({
               aria-label={ticketTagLabel(tag)}
               aria-description={tag.description ?? undefined}
             >
-              <TagChoiceIcon color={tag.color} />
+              <TagChoiceIcon color={tag.color} icon={tag.icon} />
               <span>{tag.name}</span>
             </li>
           ))}

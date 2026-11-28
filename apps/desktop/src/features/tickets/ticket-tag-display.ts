@@ -1,5 +1,6 @@
 import type {
   TicketTagColor,
+  TicketTagIcon,
   TicketTagLook,
   TicketTagVocabulary,
 } from "@/lib/api/ticket-tag-groups";
@@ -9,6 +10,7 @@ import { skip, ticketTagVocabularyRead, useRead } from "@/lib/workspace-reads";
 export type TicketTagDisplay = {
   name: string;
   color: TicketTagColor;
+  icon: TicketTagIcon | null;
   description: string | null;
   group: string | null;
   look: TicketTagLook;
@@ -27,7 +29,7 @@ export function ticketTagDisplay(vocabulary?: TicketTagVocabulary) {
   const definitions = new Map(
     vocabulary?.tags.map((tag, index) => [tag.name, { ...tag, index }]),
   );
-  return (names: readonly string[]): TicketTagDisplay[] =>
+  const tagsFor = (names: readonly string[]): TicketTagDisplay[] =>
     names
       .map((name, index) => {
         const tag = definitions.get(name);
@@ -36,6 +38,7 @@ export function ticketTagDisplay(vocabulary?: TicketTagVocabulary) {
         return {
           name,
           color,
+          icon: tag?.icon ?? null,
           description: tag?.description ?? null,
           group: group?.name ?? null,
           look: group?.look ?? vocabulary?.other_look ?? "dot",
@@ -48,6 +51,13 @@ export function ticketTagDisplay(vocabulary?: TicketTagVocabulary) {
         (a, b) =>
           a.groupOrder - b.groupOrder || a.vocabularyOrder - b.vocabularyOrder,
       );
+  const primary = vocabulary?.groups[0];
+  return {
+    tagsFor,
+    primaryHasIcons:
+      !!primary &&
+      !!vocabulary?.tags.some((tag) => tag.group_id === primary.id && tag.icon),
+  };
 }
 
 export function useTicketTagDisplay(enabled: boolean) {

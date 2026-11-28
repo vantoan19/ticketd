@@ -199,17 +199,24 @@ export function TicketList({
   // Ticket's row that the list dropped follows its read; no other row, and the
   // list otherwise, re-renders for a Ticket's read.
   useTicket(sticky.watching);
-  const tagDisplay = useTicketTagDisplay(
-    sticky.tickets.some((ticket) => ticket.tags.length > 0),
+  const { tagsFor, primaryHasIcons } = useTicketTagDisplay(
+    sticky.tickets.length > 0,
   );
   const rowTags = useMemo(
     () =>
       new Map(
         sticky.tickets
           .filter((ticket) => ticket.tags.length)
-          .map((ticket) => [ticket.id, tagDisplay(ticket.tags)]),
+          .map((ticket) => {
+            const tags = tagsFor(ticket.tags);
+            const primary = tags[0]?.primary ? tags[0] : undefined;
+            return [
+              ticket.id,
+              { primary, lane: primary?.icon ? tags.slice(1) : tags },
+            ];
+          }),
       ),
-    [sticky.tickets, tagDisplay],
+    [sticky.tickets, tagsFor],
   );
   // Sizes the reference column to the longest reference on screen (#289),
   // counting the rows held after the list dropped them.
@@ -299,6 +306,7 @@ export function TicketList({
       <ul
         className="ticket-rows"
         data-empty={entries.length === 0 || undefined}
+        data-primary-artwork={primaryHasIcons || undefined}
         style={{ "--reference-chars": referenceChars } as CSSProperties}
       >
         <Presence initial={mounted.cascading.size > 0}>
@@ -375,7 +383,7 @@ export function TicketList({
             const index = ordered.indexOf(ticket);
             const arriving = sticky.arrivals.has(ticket.id);
             const tags = rowTags.get(ticket.id);
-            const primaryTag = tags?.[0]?.primary ? tags[0] : undefined;
+            const primaryTag = tags?.primary;
             return (
               <Item
                 key={ticket.id}
@@ -386,7 +394,9 @@ export function TicketList({
                   // A row released from its hold travels to its new group.
                   {...rowMotion(arriving ? "travel" : "smooth")}
                   data-arrive="row"
-                  data-primary-tag={!!primaryTag || undefined}
+                  data-primary-tag={
+                    (!!primaryTag && !primaryTag.icon) || undefined
+                  }
                   data-arrival-fill={arriving || undefined}
                   onAnimationEnd={(event) => {
                     if (
@@ -450,7 +460,7 @@ export function TicketList({
                     data-status={ticket.status}
                     aria-pressed={ticket.reference === selected}
                     aria-description={
-                      navigator && primaryTag?.description
+                      navigator && !primaryTag?.icon && primaryTag?.description
                         ? `${ticketTagLabel(primaryTag)}. ${primaryTag.description}`
                         : undefined
                     }
@@ -544,10 +554,24 @@ export function TicketList({
                       reminder={attention?.reminders.get(ticket.reference)}
                     />
                   </button>
-                  {!navigator && !!tags?.length && (
+                  {primaryTag?.icon && (
+                    <span className="ticket-list-primary-icon ticket-primary-icon">
+                      <Reference
+                        aria-hidden
+                        data-tag-reference={navigator ? ticket.reference : ""}
+                      />
+                      <TicketTagPill
+                        tag={primaryTag}
+                        iconSurface={navigator ? "navigator" : "list"}
+                        disclosure="focus"
+                        keyboard={ticket.id === tabStop}
+                      />
+                    </span>
+                  )}
+                  {!navigator && !!tags?.lane.length && (
                     <span className="ticket-row-tags-lane">
                       <RowTags
-                        tags={tags}
+                        tags={tags.lane}
                         ledger
                         keyboard={ticket.id === tabStop}
                       />
@@ -740,7 +764,11 @@ function RowDetails({
       {navigator ? (
         <span className="ticket-navigator-caption">
           <Reference>{ticket.reference}</Reference>
-          {primaryTag && <TicketTagPill tag={primaryTag} size="navigator" />}
+          {primaryTag?.icon ? (
+            <span aria-hidden className="ticket-tag-icon-slot" />
+          ) : (
+            primaryTag && <TicketTagPill tag={primaryTag} size="navigator" />
+          )}
           <span>·</span>
           {label === "Working" && chat ? (
             <HarnessMark harness={chat.harness_id} name={chat.harness_name} />

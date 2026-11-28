@@ -1244,6 +1244,16 @@ fn update_ticket_tag_color(
 }
 
 #[tauri::command(async)]
+fn update_ticket_tag_icon(
+    id: String,
+    icon: Option<ticketd_core::TicketTagIcon>,
+) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| workspace.update_ticket_tag_icon(&id, icon.as_ref()))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
 fn update_ticket_tag_description(
     id: String,
     description: Option<String>,
@@ -2918,6 +2928,7 @@ pub fn run() -> Result<(), tauri::Error> {
             search_tags,
             ticket_tag_vocabulary,
             update_ticket_tag_color,
+            update_ticket_tag_icon,
             update_ticket_tag_description,
             update_ticket_tag_look,
             create_ticket_tag_group,

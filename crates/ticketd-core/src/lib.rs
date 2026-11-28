@@ -88,6 +88,8 @@ mod ticket_tag_groups;
 pub use ticket_tag_groups::{
     TicketTag, TicketTagColor, TicketTagGroup, TicketTagLook, TicketTagVocabulary,
 };
+mod ticket_tag_icons;
+pub use ticket_tag_icons::{TicketTagGlyph, TicketTagIcon};
 mod ticket_tag_moves;
 pub use ticket_tag_moves::{
     AppliedTicketTagMove, TicketTagMove, TicketTagMoveCandidate, TicketTagMoveChoice,
@@ -439,6 +441,8 @@ pub enum Error {
     TicketTagNotFound,
     #[error("a tag description must be one line, up to {max} characters")]
     InvalidTicketTagDescription { max: usize },
+    #[error("the tag image must be a valid static PNG thumbnail up to 96 pixels per side")]
+    InvalidTicketTagImage,
     #[error("the name of this group changed to '{0}'; review it before renaming")]
     TicketTagGroupRenamed(String),
     #[error("the tag group order changed; review the current order before moving a group")]

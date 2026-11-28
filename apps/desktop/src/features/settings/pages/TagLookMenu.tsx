@@ -92,6 +92,7 @@ export function TagLookMenuItems({ groupId, look, example, disabled }: Props) {
                     name: example?.name ?? "Tag",
                     color: example?.color ?? "teal",
                     description: null,
+                    icon: null,
                     group: null,
                     look: appearance,
                     primary: false,

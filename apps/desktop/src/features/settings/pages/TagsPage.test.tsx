@@ -391,3 +391,64 @@ test("a tag opens its Appearance page and Escape restores focus to the row", asy
   );
   expect(await screen.findByText("Stopped working")).toBeTruthy();
 });
+
+test("tag Appearance preserves uploaded artwork on cancellation or rejection, then sets or clears a glyph", async () => {
+  const image = {
+    kind: "image",
+    png: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8CVAsIADqUC2zXyb1QAAAAASUVORK5CYII=",
+  };
+  const tag = {
+    id: "tag-1",
+    name: "bug",
+    group_id: "group-1",
+    icon: image,
+  };
+  invoke.mockImplementation((command, input) => {
+    if (command === "ticket_tag_vocabulary")
+      return Promise.resolve({
+        ...empty,
+        groups: [{ id: "group-1", name: "Type" }],
+        tags: [tag],
+      });
+    if (command === "update_ticket_tag_icon") {
+      tag.icon = input.icon;
+      return Promise.resolve();
+    }
+    throw new Error(`Unexpected command ${command}`);
+  });
+  render(
+    <TestReads>
+      <TagsPage />
+    </TestReads>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "Open bug" }));
+  const preview = screen.getByRole("radio", { name: "Uploaded image" });
+  expect(preview.getAttribute("aria-checked")).toBe("true");
+  expect(preview.querySelector("img")?.src).toBe(
+    `data:image/png;base64,${image.png}`,
+  );
+  expect(screen.getByRole("button", { name: "Replace image…" })).toBeTruthy();
+  const file = screen.getByLabelText("Choose a tag image");
+  fireEvent.change(file, { target: { files: [] } });
+  expect(preview.getAttribute("aria-checked")).toBe("true");
+  fireEvent.change(file, {
+    target: {
+      files: [new File(["text"], "wrong.txt", { type: "text/plain" })],
+    },
+  });
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Choose a PNG, JPEG, WebP, GIF or SVG image",
+  );
+  expect(preview.getAttribute("aria-checked")).toBe("true");
+
+  fireEvent.click(screen.getByRole("radio", { name: "Bug" }));
+  expect(
+    await screen.findByRole("radio", { name: "Bug", checked: true }),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Upload image…" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "No icon" }));
+  expect(
+    await screen.findByRole("radio", { name: "No icon", checked: true }),
+  ).toBeTruthy();
+});

@@ -191,6 +191,7 @@ impl Error {
             | Self::InvalidTag { .. }
             | Self::InvalidTicketTagGroupName { .. }
             | Self::InvalidTicketTagDescription { .. }
+            | Self::InvalidTicketTagImage
             | Self::TicketTagGroupNameTaken(_)
             | Self::TicketTagNameTaken(_)
             | Self::InvalidTicketTagMoveChoices

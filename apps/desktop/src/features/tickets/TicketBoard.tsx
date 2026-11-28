@@ -110,7 +110,7 @@ export function TicketBoard({
   onAdd?: ((status: string, trigger: HTMLButtonElement) => void) | undefined;
 }) {
   const { statusAction } = workspace;
-  const tagsFor = useTicketTagDisplay(
+  const tagDisplay = useTicketTagDisplay(
     workspace.board.columns.some((column) =>
       column.tickets.some((ticket) => ticket.tags.length > 0),
     ),
@@ -317,7 +317,7 @@ export function TicketBoard({
     projects: workspace.projects,
   };
   return (
-    <BoardTagDisplay value={tagsFor}>
+    <BoardTagDisplay value={tagDisplay}>
       {statusAction.review?.status === "Duplicate" && (
         <Duplicates
           ticket={statusAction.review.ticket}
@@ -806,7 +806,7 @@ const BoardCard = memo(function BoardCard({
           : "";
   const source = externalSource(ticket);
   const state = readiness(ticket);
-  const tagsFor = useContext(BoardTagDisplay);
+  const { tagsFor, primaryHasIcons } = useContext(BoardTagDisplay);
   const tags = useMemo(() => tagsFor(ticket.tags), [tagsFor, ticket.tags]);
   const primary = tags[0]?.primary ? tags[0] : undefined;
   const footerTags = useMemo(
@@ -845,7 +845,7 @@ const BoardCard = memo(function BoardCard({
           data-board-reference={ticket.reference}
           aria-pressed={selected}
           aria-description={
-            primary?.description
+            !primary?.icon && primary?.description
               ? `${ticketTagLabel(primary)}. ${primary.description}`
               : undefined
           }
@@ -863,13 +863,17 @@ const BoardCard = memo(function BoardCard({
           <span className="board-card-top">
             <Reference>{ticket.reference}</Reference>{" "}
             <span className="sr-only">{ticket.status}</span>{" "}
-            <SourcePill ticket={ticket} />
-            {primary && (
-              <TicketTagPill
-                tag={primary}
-                disclosure={copy ? "none" : "hover"}
-              />
+            {primary?.icon || (!primary && primaryHasIcons) ? (
+              <span aria-hidden className="ticket-tag-icon-slot" />
+            ) : (
+              primary && (
+                <TicketTagPill
+                  tag={primary}
+                  disclosure={copy ? "none" : "hover"}
+                />
+              )
             )}
+            <SourcePill ticket={ticket} />
             {pending && (
               <span className="board-card-pending" role="status">
                 <Loader2 aria-hidden="true" className="animate-spin" />
@@ -945,12 +949,23 @@ const BoardCard = memo(function BoardCard({
             </span>
           )}
         </Button>
+        {primary?.icon && (
+          <span className="board-card-primary-icon ticket-primary-icon">
+            <Reference aria-hidden data-tag-reference={ticket.reference} />
+            <TicketTagPill
+              tag={primary}
+              iconSurface="board"
+              disclosure={copy ? "none" : "focus"}
+            />
+          </span>
+        )}
         {footerTags.length > 0 && (
           <span className="board-card-tags">
             <RowTags
               tags={footerTags}
               interactive={!copy}
               beside={footerContext}
+              iconSurface="board"
             />
           </span>
         )}

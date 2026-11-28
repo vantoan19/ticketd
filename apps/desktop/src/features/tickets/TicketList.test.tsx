@@ -525,3 +525,37 @@ test("the tag count reveals hidden tags in appearance order and Escape keeps foc
   fireEvent.click(more);
   expect(screen.getByRole("dialog", { name: "More tags" })).toBeTruthy();
 });
+
+test("a compact tag icon discloses its name and description without opening its ticket", async () => {
+  bridge.invoke.mockResolvedValue({
+    groups: [{ id: "type", name: "Type" }],
+    tags: [
+      {
+        id: "bug",
+        group_id: "type",
+        name: "bug",
+        description: "A broken behavior",
+        icon: { kind: "builtin", glyph: "bug" },
+      },
+      {
+        id: "urgent",
+        group_id: null,
+        name: "urgent",
+        icon: { kind: "builtin", glyph: "bug" },
+      },
+    ],
+    read_only: false,
+  });
+  const onOpen = vi.fn();
+  renderList([ticket({ tags: ["bug", "urgent"] })], { onOpen });
+  const primary = await screen.findByRole("button", { name: "Type: bug" });
+  expect(primary.textContent).toBe("");
+  expect(screen.getByRole("button", { name: "urgent" }).textContent).toBe("");
+  fireEvent.click(primary);
+  expect((await screen.findByRole("tooltip")).textContent).toContain(
+    "A broken behavior",
+  );
+  expect(onOpen).not.toHaveBeenCalled();
+  fireEvent.keyDown(primary, { key: "Escape" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});

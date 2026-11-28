@@ -8,6 +8,7 @@
 }
 .ticket-rows {
   --ticket-tags-width: 140px;
+  --ticket-select-width: 24px;
   --ticket-context-width: 152px;
   margin: 0;
   padding: 4px 0 64px;
@@ -59,6 +60,20 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+[data-primary-artwork] .ui-item-ledger .ticket-title-lane {
+  padding-inline-start: 24px;
+}
+.ticket-list-primary-icon {
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-start: calc(4px + var(--ticket-select-width) + 26px);
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+.ui-item-ledger .ticket-list-primary-icon > [data-tag-reference] {
+  min-width: max(62px, calc(var(--reference-chars, 0) * 1ch + 6px));
 }
 .ticket-title {
   flex: 1;
@@ -144,7 +159,7 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: 24px;
+  width: var(--ticket-select-width);
   height: 36px;
 }
 .ticket-rows input[type="checkbox"] {
@@ -393,6 +408,14 @@
   gap: 6px;
   overflow: hidden;
 }
+.ui-item-navigator .ticket-list-primary-icon {
+  inset-block-start: 24px;
+  inset-inline-start: 40px;
+  gap: 6px;
+}
+.ui-item-navigator .ticket-list-primary-icon > [data-tag-reference] {
+  line-height: var(--text-caption-line);
+}
 .ui-item-navigator .ticket-navigator-caption > :last-child {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -419,8 +442,8 @@
   li:has([data-rows="detailed"]) > .ticket-row-tags-lane {
     top: 6px;
   }
-  .ticket-select {
-    width: 44px;
+  .ticket-rows {
+    --ticket-select-width: 44px;
   }
   .ticket-rows li.ticket-group-header {
     height: 44px;
