@@ -19,7 +19,6 @@ import { describeFailure } from "@/lib/api/describe-failure";
 import type { Plan, View } from "@/lib/api/plans";
 import { plural } from "@/lib/format";
 import { planAssignmentChoices } from "./plan-assignment";
-import { planWrapUp } from "./plan-work-model";
 import { useArchivePlan, type PlanViewState } from "./usePlanView";
 import "./plan-overview-panels.css";
 
@@ -34,15 +33,18 @@ export function PlanOverviewWrapUp({
 }) {
   const titleId = useId();
   const archive = useArchivePlan(view.plan, state);
-  const remaining = planWrapUp(view.plan.archived, view.members);
-  if (remaining === null) return null;
+  const remaining = view.work?.wrap_up;
+  if (!remaining) return null;
 
   const first = remaining[0];
-  let description = "Every ticket is done.";
+  let description =
+    view.counts.canceled > 0 || view.counts.duplicate > 0
+      ? "No open tickets remain."
+      : "Every ticket is done.";
   if (first)
     description =
       remaining.length === 1
-        ? `Only ${first.reference} is left, blocked by another Plan.`
+        ? `Only ${first} is left, blocked by another Plan.`
         : `${remaining.length} tickets are left, blocked by other Plans.`;
 
   return (
@@ -60,10 +62,10 @@ export function PlanOverviewWrapUp({
               current={view.plan}
               plans={plans}
               state={state}
-              references={remaining.map((ticket) => ticket.reference)}
+              references={remaining}
               subject={
                 remaining.length === 1
-                  ? first.reference
+                  ? first
                   : plural(remaining.length, "ticket")
               }
             />
@@ -98,7 +100,8 @@ function MoveRemainingTickets({
     if (destination === current.id || state.pending) return;
 
     const name = plans.find((plan) => plan.id === destination)?.name;
-    const moveTickets = batchMove(references, destination || null);
+    const destinationId = destination || null;
+    const moveTickets = batchMove(references, current.id, destinationId);
 
     async function finishMove() {
       await state.apply(moveTickets.write);
@@ -106,14 +109,46 @@ function MoveRemainingTickets({
       const restore = confirmed.length
         ? batchMove(
             confirmed.map((ticket) => ticket.reference),
+            destinationId,
             current.id,
+            true,
           )
         : null;
       const undo = restore
-        ? async () => {
+        ? async function undoMove() {
             await state.apply(restore.write);
             const problem = restore.failure();
-            if (problem) throw problem.reason;
+            const skipped = restore.skipped;
+            if (skipped.length === 0) {
+              if (problem) throw problem.reason;
+              return;
+            }
+
+            const failure =
+              problem && describeFailure(problem.reason, "undo the move");
+            const skippedMessage =
+              skipped.length === 1
+                ? `${skipped[0]} changed elsewhere.`
+                : `${plural(skipped.length, "ticket")} changed elsewhere.`;
+            statusLine.show({
+              tone: "error",
+              message: [
+                "Couldn't undo the move for every ticket.",
+                skippedMessage,
+                failure?.sentence,
+              ]
+                .filter(Boolean)
+                .join(" "),
+              details: [
+                `Skipped tickets: ${skipped.join(", ")}`,
+                failure?.details,
+              ]
+                .filter(Boolean)
+                .join("\n"),
+              ...(failure?.action === "retry" && {
+                action: { label: "Retry", run: undoMove },
+              }),
+            });
           }
         : undefined;
       const problem = moveTickets.failure();
@@ -129,10 +164,14 @@ function MoveRemainingTickets({
 
       const failure = describeFailure(problem.reason, `move ${subject}`);
       const retry = failure.action === "retry";
+      const unconfirmed =
+        failure.code === "conflict"
+          ? "A remaining ticket's Plan changed elsewhere."
+          : "Couldn't confirm the rest.";
       statusLine.show({
         tone: "error",
         message: confirmed.length
-          ? `Confirmed ${confirmed.length} of ${references.length} tickets moved. Couldn't confirm the rest.`
+          ? `Confirmed ${confirmed.length} of ${references.length} tickets moved. ${unconfirmed}`
           : `${failure.title}. ${failure.sentence}`,
         details: failure.details,
         ...(retry && { action: { label: "Retry", run: finishMove } }),
@@ -173,7 +212,12 @@ function MoveRemainingTickets({
 
 // The core accepts at most 100 edits per batch. Retry skips acknowledged
 // batches and reuses the ID when a write's reply may have been lost.
-function batchMove(references: string[], planId: string | null) {
+function batchMove(
+  references: string[],
+  fromPlanId: string | null,
+  toPlanId: string | null,
+  skipConflicts = false,
+) {
   const pending: { references: string[]; requestId: string }[] = [];
   const batchSize = 100;
   for (let start = 0; start < references.length; start += batchSize) {
@@ -183,23 +227,27 @@ function batchMove(references: string[], planId: string | null) {
     });
   }
   const confirmed: Ticket[] = [];
+  const skipped: string[] = [];
   let problem: { reason: unknown } | null = null;
 
   return {
     confirmed,
+    skipped,
     failure: () => problem,
     async write() {
       const from = confirmed.length;
       problem = null;
       try {
         for (let batch = pending[0]; batch; batch = pending[0]) {
-          confirmed.push(
-            ...(await client.bulkChange(
-              batch.references,
-              { plan_id: planId },
-              batch.requestId,
-            )),
+          const result = await client.movePlanTickets(
+            batch.references,
+            fromPlanId,
+            toPlanId,
+            skipConflicts,
+            batch.requestId,
           );
+          confirmed.push(...result.tickets);
+          skipped.push(...result.skipped);
           pending.shift();
         }
       } catch (reason) {

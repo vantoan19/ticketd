@@ -22,6 +22,7 @@ import { plansClient, type Plan, type View } from "@/lib/api/plans";
 import { compactAgo, formatDateTime } from "@/lib/format";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { useNow } from "@/lib/use-now";
+import { Visibility } from "@/lib/workspace-reads";
 import { PlanDocuments } from "./PlanDocuments";
 import { PlanEmptyState } from "./PlanEmptyState";
 import { PlanOverviewChanges } from "./PlanOverviewChanges";
@@ -29,14 +30,11 @@ import { PlanOverviewFiles } from "./PlanOverviewFiles";
 import { PlanOverviewSections } from "./PlanOverviewSections";
 import { PlanOverviewStrip } from "./PlanOverviewStrip";
 import { PlanOverviewWrapUp } from "./PlanOverviewWrapUp";
-import { planWorkModel } from "./plan-work-model";
+import type { ReportPlanActivity } from "./plan-last-look";
+import type { PlanOverviewWork } from "./plan-overview-work";
 import { usePlanOverviewFiles } from "./usePlanOverviewFiles";
 import { usePlanAction, type PlanViewState } from "./usePlanView";
 import "./plan-overview.css";
-
-export type PlanOverviewWork = ReturnType<
-  typeof planWorkModel<View["members"][number]>
->;
 
 export function PlanOverview({
   plan,
@@ -47,6 +45,8 @@ export function PlanOverview({
   selected,
   onOpen,
   paneRef,
+  activityVisible,
+  onActivitySeen,
 }: {
   plan: Plan;
   plans: readonly Plan[];
@@ -56,6 +56,8 @@ export function PlanOverview({
   selected: string | null;
   onOpen: (reference: string, trigger?: HTMLElement) => void;
   paneRef: RefObject<HTMLElement | null>;
+  activityVisible: boolean;
+  onActivitySeen: ReportPlanActivity;
 }) {
   const { view, loadError, reload } = state;
   const titleId = useId();
@@ -163,11 +165,6 @@ export function PlanOverview({
                       state={files}
                       onOpenTicket={onOpen}
                     />
-                    <PlanOverviewChanges
-                      plan={current}
-                      selected={selected}
-                      onOpen={onOpen}
-                    />
                   </>
                 ) : (
                   <PlanEmptyState
@@ -176,6 +173,14 @@ export function PlanOverview({
                     onAdd={() => state.setAdding(true)}
                   />
                 )}
+                <Visibility hidden={!activityVisible}>
+                  <PlanOverviewChanges
+                    plan={current}
+                    selected={selected}
+                    onOpen={onOpen}
+                    onSeen={onActivitySeen}
+                  />
+                </Visibility>
                 <PlanDocuments view={view} state={state} />
               </>
             ) : loadError ? (
@@ -351,20 +356,20 @@ function PlanPurpose({ plan, state }: { plan: Plan; state: PlanViewState }) {
   const saving = useRef(false);
   const { purpose } = plan;
   const purposeId = useId();
-  function close() {
+  function close(source: "blur" | "keyboard") {
     setDraft(null);
-    window.setTimeout(() => button.current?.focus());
+    if (source === "keyboard") window.setTimeout(() => button.current?.focus());
   }
-  async function commit() {
+  async function commit(source: "blur" | "keyboard") {
     if (draft === null || saving.current) return;
-    if (draft.trim() === purpose.trim()) return close();
+    if (draft.trim() === purpose.trim()) return close(source);
     saving.current = true;
     const saved = await act(
       () => plansClient.setPurpose(plan.id, draft.trim()),
       "save the purpose",
     );
     saving.current = false;
-    if (saved) close();
+    if (saved) close(source);
   }
   if (draft !== null)
     return (
@@ -377,14 +382,14 @@ function PlanPurpose({ plan, state }: { plan: Plan; state: PlanViewState }) {
           value={draft}
           readOnly={state.pending}
           onChange={(event) => setDraft(event.target.value)}
-          onBlur={() => void commit()}
+          onBlur={() => void commit("blur")}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();
-              void commit();
+              void commit("keyboard");
             } else if (event.key === "Escape") {
               event.stopPropagation();
-              close();
+              close("keyboard");
             }
           }}
         />

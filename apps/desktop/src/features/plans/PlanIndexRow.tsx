@@ -14,8 +14,10 @@ function planStateWords(archived: boolean, { counts, details }: PlanIndexData) {
   const open = counts.todo + counts.in_progress + counts.in_review;
   if (archived) return open ? `${open} left open` : "All done";
   if (!open && counts.done + counts.canceled + counts.duplicate > 0)
-    return "All done · ready to archive";
-  if (details?.wrapUp) return "Ready to wrap up";
+    return counts.done
+      ? "All done · ready to archive"
+      : "No open tickets · ready to archive";
+  if (details?.wrap_up) return "Ready to wrap up";
   const ready = details?.ready ?? 0;
   const blocked = details?.blocked ?? 0;
   const words = [
@@ -50,14 +52,14 @@ export function PlanIndexRow({
     !open && !!counts && counts.done + counts.canceled + counts.duplicate > 0;
   const needsAttention =
     !plan.archived &&
-    ((counts?.in_review ?? 0) > 0 || finished || details?.wrapUp);
+    ((counts?.in_review ?? 0) > 0 || finished || details?.wrap_up);
   const state = planStateWords(plan.archived, data);
   const descriptionId = useId();
   const count = counts ? `${counts.done} of ${counts.done + (open ?? 0)}` : "";
   const unread =
     !plan.archived &&
     !needsAttention &&
-    Date.parse(details?.updated ?? "") >
+    Date.parse(details?.latest_activity_at ?? "") >
       Date.parse(planLastLook[plan.id] ?? "");
   const description = [
     needsAttention && "Needs attention",
@@ -99,9 +101,9 @@ export function PlanIndexRow({
           {unread && <StatusDot tone="unread" size={6} />}
           <span>{state}</span>
         </span>
-        {details?.updated && (
+        {details?.updated_at && (
           <span className="plan-index-time text-muted-foreground">
-            <Time value={details.updated} />
+            <Time value={details.updated_at} />
           </span>
         )}
         {children}

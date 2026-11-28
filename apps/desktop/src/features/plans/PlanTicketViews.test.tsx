@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "@/app/App";
 import type { Ticket } from "@/lib/api/client";
 import { bridgeDefault } from "@/test/bridge-defaults";
+import { planFlowFixture, planWorkFixture } from "@/test/plan-work-fixture";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
@@ -81,10 +82,17 @@ beforeEach(() => {
   bridge.invoke.mockImplementation(
     async (
       command: string,
-      args?: { id?: string; filter?: { plan?: string }; projection?: string },
+      args?: {
+        id?: string;
+        filter?: { plan?: string; offset?: number; limit?: number };
+        projection?: string;
+      },
     ) => {
       const plan = args?.filter?.plan;
       const tickets = members.filter((item) => !plan || item.plan_id === plan);
+      const offset = args?.filter?.offset ?? 0;
+      const limit = args?.filter?.limit ?? tickets.length;
+      const page = tickets.slice(offset, offset + limit);
       switch (command) {
         case "list_plans":
           return plans;
@@ -96,15 +104,25 @@ beforeEach(() => {
             plan: plans.find((item) => item.id === args?.id),
             members: items,
             counts: counts(items),
+            work: planWorkFixture(items),
           };
+        }
+        case "plan_flow": {
+          const items = members.filter((item) => item.plan_id === args?.id);
+          return planFlowFixture(
+            items,
+            [0, 1, 2].map((index) =>
+              items.slice(index, index + 1).map((item) => item.reference),
+            ),
+          );
         }
         case "find_ticket_rows":
         case "find_tickets":
-          return tickets;
+          return page;
         case "find_tickets_with_updates":
           return args?.projection
-            ? { items: tickets, omitted: false }
-            : tickets.map((ticket) => ({ ticket, latest_update: null }));
+            ? { items: page, omitted: false }
+            : page.map((ticket) => ({ ticket, latest_update: null }));
         case "count_tickets":
           return counts(tickets);
         default:
@@ -155,6 +173,64 @@ test("List folds Done by default and remembers the choice for each Plan across r
   fireEvent.click(launchDone);
   expect(launchDone.getAttribute("aria-expanded")).toBe("false");
 });
+
+test("List can expand Done for this session when storage is unavailable", async () => {
+  localStorage.setItem("ticketd.preferences", "{}");
+  render(<App />);
+  await openPlan("Launch");
+  const done = await screen.findByRole("button", { name: "Done 1 ticket" });
+  const storage = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(() => {
+      throw new DOMException("Storage unavailable", "QuotaExceededError");
+    });
+  try {
+    fireEvent.click(done);
+    expect(await screen.findByText("Title of T-KQ2")).toBeTruthy();
+    expect(
+      await screen.findByText(/Could not remember the Done group/),
+    ).toBeTruthy();
+
+    await openPlan("Beta");
+    const betaDone = await screen.findByRole("button", { name: /^Done 1/ });
+    expect(betaDone.getAttribute("aria-expanded")).toBe("false");
+    await openPlan("Launch");
+    expect(await screen.findByText("Title of T-KQ2")).toBeTruthy();
+  } finally {
+    storage.mockRestore();
+  }
+});
+
+test.each([
+  { hasVisibleRow: true, targetName: "the next visible ticket" },
+  { hasVisibleRow: false, targetName: "the list" },
+])(
+  "List pagination focuses $targetName when Done is folded",
+  async ({ hasVisibleRow }) => {
+    members = [
+      ...Array.from({ length: 50 }, (_, index) =>
+        ticket(`T-KQ${index + 1}`, "Todo", "p1"),
+      ),
+      ticket("T-KQ51", "Done", "p1"),
+      ...(hasVisibleRow ? [ticket("T-KQ52", "Todo", "p1")] : []),
+    ];
+    render(<App />);
+    await openPlan("Launch");
+    const more = await screen.findByRole("button", {
+      name: `Show ${hasVisibleRow ? 2 : 1} more tickets`,
+    });
+    const list = more.closest("section");
+    expect(list).toBeTruthy();
+    more.focus();
+    fireEvent.click(more);
+
+    const target = hasVisibleRow
+      ? await screen.findByRole("button", { name: /Title of T-KQ52/ })
+      : list;
+    await vi.waitFor(() => expect(document.activeElement).toBe(target));
+    expect(screen.queryByText("Title of T-KQ51")).toBeNull();
+  },
+);
 
 test.each([
   {

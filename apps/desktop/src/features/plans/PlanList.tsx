@@ -329,17 +329,14 @@ function ReadPlanIndexRow({
   observe: (id: string, row: RowObservation) => void;
   children: ReactNode;
 }) {
-  const { value, failure, retry, current } = usePlanIndexData(
-    plan.id,
-    plan.archived,
-  );
+  const { value, failure, retry, current } = usePlanIndexData(plan.id);
   // The page needs enough information to sort a new row and show its Retry.
   // The row itself reads the data from the shared cache.
   useLayoutEffect(() => {
     observe(plan.id, {
       answered: current || failure !== null,
       review: (value?.counts?.in_review ?? 0) > 0,
-      updated: Date.parse(value?.details?.updated ?? "") || 0,
+      updated: Date.parse(value?.details?.updated_at ?? "") || 0,
       failure,
       retry,
     });

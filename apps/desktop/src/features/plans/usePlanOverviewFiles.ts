@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { plansClient, type PlanTicketFiles } from "@/lib/api/plans";
 import { read, skip, useRead } from "@/lib/workspace-reads";
-import type { PlanOverviewWork } from "./PlanOverview";
+import type { PlanOverviewWork } from "./plan-overview-work";
 
 const planFilesRead = read({
   key: "plan-files",

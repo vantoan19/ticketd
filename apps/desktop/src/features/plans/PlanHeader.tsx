@@ -19,6 +19,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
+import { FailureAlert } from "@/components/ui/failure-alert";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -73,7 +74,7 @@ export function PlanHeader({
   /** Filter and Display controls, reached through More. */
   controls?: ReactNode;
 }) {
-  const { view, loadError, pending, adding, setAdding } = state;
+  const { view, loadError, reload, pending, adding, setAdding } = state;
   const { requestChat } = useChatFeature();
   const act = usePlanAction(state);
   const openGraph = useContext(ContextGraphNavigation);
@@ -366,6 +367,9 @@ export function PlanHeader({
       >
         {current.archived && <Badge size="sm">Archived</Badge>}
       </PaneHeader>
+      {mode !== "overview" && loadError && (
+        <FailureAlert failure={loadError} onRetry={reload} size="compact" />
+      )}
       {renaming && (
         <span
           id="plan-context-note"

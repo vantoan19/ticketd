@@ -12,6 +12,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { StrictMode } from "react";
 import { loadPreferences, setPreference } from "@/lib/preferences";
+import { windowQuittingEvent } from "@/lib/api/window";
 import { App } from "@/app/App";
 import { ChatClientContext } from "@/features/chats/client";
 import {
@@ -19,6 +20,7 @@ import {
   tauriBridge,
 } from "@/features/chats/host-client";
 import { bridgeDefault } from "@/test/bridge-defaults";
+import { planWorkFixture } from "@/test/plan-work-fixture";
 import type { Ticket } from "@/lib/api/client";
 
 class ResizeObserverStub {
@@ -56,6 +58,13 @@ type Fake = {
   plan: string;
   status_since?: string;
 } & Partial<Pick<Ticket, "availability" | "prerequisites" | "updated_at">>;
+type PlanMove = {
+  references: string[];
+  fromPlanId: string | null;
+  toPlanId: string | null;
+  skipConflicts: boolean;
+  requestId: string;
+};
 let plans: { id: string; name: string; archived: boolean; purpose: string }[] =
   [];
 let tickets: Fake[] = [];
@@ -112,13 +121,38 @@ beforeEach(() => {
         const members = tickets.filter((item) => item.plan === input?.id);
         const count = (status: string) =>
           members.filter((item) => item.status === status).length;
+        const plan = plans.find((item) => item.id === input?.id);
+        const open = members.filter((item) =>
+          ["Todo", "In progress", "In review"].includes(item.status),
+        );
+        const wrapUp =
+          plan?.archived === false &&
+          members.length > 0 &&
+          open.every(
+            (item) =>
+              item.status === "Todo" &&
+              item.availability === "Blocked" &&
+              item.prerequisites?.some((blocker) => blocker.unresolved) &&
+              item.prerequisites.every(
+                (blocker) =>
+                  !blocker.unresolved ||
+                  (!blocker.trashed &&
+                    !members.some(
+                      (member) => member.reference === blocker.reference,
+                    )),
+              ),
+          );
         return {
           plan: {
-            ...plans.find((item) => item.id === input?.id),
+            ...plan,
             spec_document_id: documents[0]?.id ?? null,
           },
           documents,
           members: members.map(ticket),
+          work: planWorkFixture(
+            members.map(ticket),
+            wrapUp ? open.map(({ reference }) => reference) : null,
+          ),
           status_since: Object.fromEntries(
             members.flatMap((item) =>
               item.status_since ? [[item.reference, item.status_since]] : [],
@@ -184,6 +218,24 @@ beforeEach(() => {
         );
         for (const item of selected) item.plan = change.change.plan_id ?? "";
         return selected.map(ticket);
+      }
+      case "move_plan_tickets": {
+        const move = input as unknown as PlanMove;
+        const selected = tickets.filter(
+          (item) =>
+            move.references.includes(item.reference) &&
+            (item.plan || null) === move.fromPlanId,
+        );
+        const skipped = move.references.filter(
+          (reference) => !selected.some((item) => item.reference === reference),
+        );
+        if (skipped.length && !move.skipConflicts)
+          throw {
+            code: "conflict",
+            message: `${skipped[0]} changed elsewhere`,
+          };
+        for (const item of selected) item.plan = move.toPlanId ?? "";
+        return { tickets: selected.map(ticket), skipped };
       }
       case "set_plan": {
         const target = tickets.find(
@@ -843,18 +895,41 @@ test("edits the purpose in place in the context line", async () => {
   const field = within(line).getByRole("textbox", { name: "Purpose" });
   fireEvent.change(field, { target: { value: "Ship safely" } });
   fireEvent.keyDown(field, { key: "Enter" });
-  await waitFor(() =>
-    expect(
-      within(context()).getByRole("button", {
-        name: /^Edit purpose: ?Ship safely$/,
-      }),
-    ).toBeTruthy(),
-  );
+  const edit = await within(context()).findByRole("button", {
+    name: /^Edit purpose: ?Ship safely$/,
+  });
+  await waitFor(() => expect(document.activeElement).toBe(edit));
   expect(calls).toContainEqual([
     "set_plan_purpose",
     { id: "e1", purpose: "Ship safely" },
   ]);
 });
+
+test.each([false, true])(
+  "tabbing away from Purpose keeps focus on the next control (edited: %s)",
+  async (edited) => {
+    documents = [
+      { id: "spec", heading: "Release specification", trashed: false },
+    ];
+    await openLaunch();
+    const overview = within(context());
+    const next = overview.getByRole("button", {
+      name: "Spec: Release specification",
+    });
+    const user = userEvent.setup();
+    await user.click(overview.getByRole("button", { name: "Add purpose" }));
+    const field = overview.getByRole("textbox", { name: "Purpose" });
+    if (edited) await user.type(field, "Ship safely");
+    await user.tab();
+    await overview.findByRole("button", {
+      name: edited ? /^Edit purpose: ?Ship safely$/ : "Add purpose",
+    });
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve));
+    });
+    expect(document.activeElement).toBe(next);
+  },
+);
 
 test("an open purpose draft does not carry over to another Plan", async () => {
   plans.push({ id: "e2", name: "Beta", archived: false, purpose: "" });
@@ -903,6 +978,36 @@ test("one header across both panes holds the view switch and More opens the list
     ),
   );
   expect(list.querySelector('[data-slot="pane-header"]')).toBeNull();
+});
+
+test("List and Board share the Plan load failure and can retry it", async () => {
+  let fail = true;
+  const answer = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command: string, args: never) => {
+    if (fail && command === "show_plan")
+      throw { code: "workspace_locked", message: "workspace busy" };
+    return answer(command, args);
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Launch" }));
+  await screen.findByText("Couldn't load this Plan's tickets");
+  const header = within(
+    screen
+      .getByRole("radiogroup", { name: "Plan view" })
+      .closest<HTMLElement>(".plan-header")!,
+  );
+  for (const mode of ["List", "Board"]) {
+    fireEvent.click(header.getByRole("radio", { name: mode }));
+    const failure = await header.findByRole("alert");
+    expect(failure.textContent).toContain("Couldn't load this Plan's tickets");
+    expect(within(failure).getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(await screen.findAllByText("Title of T-KQ1")).not.toHaveLength(0);
+  }
+
+  fail = false;
+  fireEvent.click(header.getByRole("button", { name: "Retry" }));
+  await header.findByRole("button", { name: "Start a chat with this plan" });
+  expect(header.queryByRole("alert")).toBeNull();
 });
 
 test("renaming focuses the title, shows its hint in the context line, and F2 starts it", async () => {
@@ -1075,6 +1180,24 @@ test("a long purpose expands and the spec opens with a route back to its Plan", 
 });
 
 test("a first visit records a last look only after leaving the Plan", async () => {
+  const timestamp = "2026-02-02T00:00:00.000Z";
+  let finish!: () => void;
+  const activity = new Promise((resolve) => {
+    finish = () =>
+      resolve([
+        {
+          reference: "T-KQ1",
+          title: "Member before first visit",
+          timestamp,
+          editing_agent: null,
+          kind: "joined",
+        },
+      ]);
+  });
+  const answer = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command: string, args: never) =>
+    command === "plan_activity" ? activity : answer(command, args),
+  );
   render(
     <StrictMode>
       <App />
@@ -1082,23 +1205,71 @@ test("a first visit records a last look only after leaving the Plan", async () =
   );
   fireEvent.click(await screen.findByRole("button", { name: "Launch" }));
   await within(context()).findByText("1 of 2 done");
+  await waitFor(() =>
+    expect(bridge.invoke).toHaveBeenCalledWith("plan_activity", {
+      id: "e1",
+      limit: 5,
+    }),
+  );
+  await act(async () => finish());
   expect(loadPreferences().planLastLook.e1).toBeUndefined();
   expect(
     screen.queryByRole("region", { name: "Since you last looked" }),
   ).toBeNull();
-  expect(calls.some(([name]) => name === "plan_activity")).toBe(false);
 
   fireEvent.click(screen.getByRole("radio", { name: "List" }));
-  fireEvent.click(screen.getByRole("radio", { name: "Overview" }));
-  await within(context()).findByText("1 of 2 done");
   expect(loadPreferences().planLastLook.e1).toBeUndefined();
-  const beforeLeaving = Date.now();
   fireEvent.click(screen.getByRole("button", { name: "Plans" }));
   await screen.findByRole("heading", { name: "Plans" });
-  expect(
-    Date.parse(loadPreferences().planLastLook.e1 ?? ""),
-  ).toBeGreaterThanOrEqual(beforeLeaving);
+  expect(loadPreferences().planLastLook.e1).toBe(timestamp);
 });
+
+test.each([false, true])(
+  "leaving before activity is displayed preserves the last look (failed: %s)",
+  async (failed) => {
+    const lastLook = "2026-02-01T00:00:00.000Z";
+    setPreference("planLastLook", { e1: lastLook });
+    let finish!: () => void;
+    let fail!: (reason: unknown) => void;
+    const activity = new Promise((resolve, reject) => {
+      finish = () =>
+        resolve([
+          {
+            reference: "T-KQ1",
+            title: "Late member",
+            timestamp: "2026-02-02T00:00:00.000Z",
+            editing_agent: null,
+            kind: "joined",
+          },
+        ]);
+      fail = reject;
+    });
+    const answer = bridge.invoke.getMockImplementation()!;
+    bridge.invoke.mockImplementation(async (command: string, args: never) =>
+      command === "plan_activity" ? activity : answer(command, args),
+    );
+    await openLaunch();
+    await waitFor(() =>
+      expect(bridge.invoke).toHaveBeenCalledWith("plan_activity", {
+        id: "e1",
+        limit: 5,
+      }),
+    );
+    if (failed) {
+      await act(async () =>
+        fail({ code: "workspace_locked", message: "busy" }),
+      );
+      expect((await screen.findByRole("alert")).textContent).toContain(
+        "Couldn't load recent Plan changes",
+      );
+    }
+
+    fireEvent.click(screen.getByRole("button", { name: "Plans" }));
+    await screen.findByRole("heading", { name: "Plans" });
+    if (!failed) await act(async () => finish());
+    expect(loadPreferences().planLastLook.e1).toBe(lastLook);
+  },
+);
 
 test("the Overview shows new changes, opens their ticket, and clears on return", async () => {
   const lastLook = "2026-02-01T00:00:00.000Z";
@@ -1178,10 +1349,10 @@ test("the Overview shows new changes, opens their ticket, and clears on return",
   });
   fireEvent.click(close);
   await waitFor(() => expect(document.activeElement).toBe(row));
-  fireEvent.click(screen.getByRole("button", { name: "Plans" }));
-  await screen.findByRole("heading", { name: "Plans" });
-  fireEvent.click(await screen.findByRole("button", { name: "Launch" }));
-  await within(context()).findByText("1 of 7 done");
+  fireEvent(window, new Event(windowQuittingEvent));
+  expect(loadPreferences().planLastLook.e1).toBe(timestamp);
+  cleanup();
+  await openLaunch();
   expect(
     screen.queryByRole("region", { name: "Since you last looked" }),
   ).toBeNull();
@@ -1254,7 +1425,7 @@ const outsideBlocker = {
   unresolved: true,
 };
 
-test("wrap-up opens the Plan picker and moves only tickets left blocked outside the Plan", async () => {
+test("wrap-up moves only tickets blocked outside the Plan and Undo skips newer assignments", async () => {
   plans.push(
     { id: "e2", name: "Follow-up", archived: false, purpose: "" },
     { id: "e3", name: "Earlier work", archived: true, purpose: "" },
@@ -1296,105 +1467,131 @@ test("wrap-up opens the Plan picker and moves only tickets left blocked outside 
   fireEvent.click(within(choices).getByRole("option", { name: "Follow-up" }));
 
   expect(await screen.findByText("Moved 2 tickets to Follow-up")).toBeTruthy();
-  expect(bridge.invoke).toHaveBeenCalledWith("bulk_change", {
+  expect(bridge.invoke).toHaveBeenCalledWith("move_plan_tickets", {
     references: ["T-KQ1", "T-KQ4"],
-    change: { plan_id: "e2" },
+    fromPlanId: "e1",
+    toPlanId: "e2",
+    skipConflicts: false,
     requestId: expect.any(String),
   });
   expect(within(panel).getByText("Every ticket is done.")).toBeTruthy();
 
+  tickets[0]!.plan = "";
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(bridge.invoke).toHaveBeenCalledWith("move_plan_tickets", {
+    references: ["T-KQ1", "T-KQ4"],
+    fromPlanId: "e2",
+    toPlanId: "e1",
+    skipConflicts: true,
+    requestId: expect.any(String),
+  });
+  expect(
+    await screen.findByText(
+      "Couldn't undo the move for every ticket. T-KQ1 changed elsewhere.",
+    ),
+  ).toBeTruthy();
+  expect(tickets[0]!.plan).toBe("");
   expect(
     await within(panel).findByText(
-      "2 tickets are left, blocked by other Plans.",
+      "Only T-KQ4 is left, blocked by another Plan.",
     ),
   ).toBeTruthy();
 });
 
-test.each(["Retry", "Undo"] as const)(
-  "partial wrap-up reports confirmed moves and offers %s",
-  async (recovery) => {
-    plans.push({ id: "e2", name: "Follow-up", archived: false, purpose: "" });
-    const blocked = Array.from({ length: 101 }, (_, index): Fake => ({
-      id: `blocked-${index}`,
-      reference: `T-WR${index + 100}`,
-      status: "Todo",
-      plan: "e1",
-      availability: "Blocked",
-      prerequisites: [outsideBlocker],
-    }));
-    tickets = [
-      ...blocked,
-      { id: "done", reference: "T-KQ2", status: "Done", plan: "e1" },
-    ];
+test.each([
+  "lost reply",
+  "newer assignment",
+  "undo confirmed tickets",
+] as const)("partial wrap-up recovery handles %s", async (scenario) => {
+  plans.push({ id: "e2", name: "Follow-up", archived: false, purpose: "" });
+  const blocked = Array.from({ length: 101 }, (_, index): Fake => ({
+    id: `blocked-${index}`,
+    reference: `T-WR${index + 100}`,
+    status: "Todo",
+    plan: "e1",
+    availability: "Blocked",
+    prerequisites: [outsideBlocker],
+  }));
+  tickets = [
+    ...blocked,
+    { id: "done", reference: "T-KQ2", status: "Done", plan: "e1" },
+  ];
 
-    type Batch = {
-      references: string[];
-      change: { plan_id: string };
-      requestId: string;
-    };
-    const batches: Batch[] = [];
-    const answer = bridge.invoke.getMockImplementation()!;
-    let failed = false;
-    let lostReply: unknown;
-    bridge.invoke.mockImplementation(async (command: string, args: never) => {
-      if (command !== "bulk_change") return answer(command, args);
-      const batch = args as Batch;
-      batches.push(batch);
-      if (batch.change.plan_id === "e2" && batch.references.length === 1) {
-        if (!failed) {
-          failed = true;
-          // Exercise recovery both when the move stopped and when the reply
-          // was lost after Core committed.
-          if (recovery === "Retry") lostReply = await answer(command, args);
-          throw new Error("The last batch could not be confirmed");
-        }
-        return lostReply;
+  const batches: PlanMove[] = [];
+  const answer = bridge.invoke.getMockImplementation()!;
+  let failed = false;
+  let lostReply: unknown;
+  bridge.invoke.mockImplementation(async (command: string, args: never) => {
+    if (command !== "move_plan_tickets") return answer(command, args);
+    const batch = args as PlanMove;
+    batches.push(batch);
+    if (batch.toPlanId === "e2" && batch.references.length === 1) {
+      if (!failed) {
+        failed = true;
+        // Exercise recovery both when the move stopped and when the reply
+        // was lost after Core committed.
+        if (scenario === "lost reply") lostReply = await answer(command, args);
+        throw new Error("The last batch could not be confirmed");
       }
-      return answer(command, args);
-    });
-
-    await openLaunch();
-    const panel = within(context()).getByRole("region", {
-      name: "Ready to wrap up",
-    });
-    fireEvent.click(
-      within(panel).getByRole("button", { name: "Move 101 tickets…" }),
-    );
-    const choices = await screen.findByRole("dialog", { name: "Plan choices" });
-    fireEvent.click(within(choices).getByRole("option", { name: "Follow-up" }));
-
-    const partial = await screen.findByText(
-      "Confirmed 100 of 101 tickets moved. Couldn't confirm the rest.",
-    );
-    const notice = within(partial.closest('[role="alert"]')! as HTMLElement);
-    expect(notice.getByRole("button", { name: "Retry" })).toBeTruthy();
-    expect(notice.getByRole("button", { name: "Undo" })).toBeTruthy();
-    const [confirmed, unconfirmed] = batches;
-    expect(confirmed?.references).toHaveLength(100);
-    expect(unconfirmed?.references).toHaveLength(1);
-
-    fireEvent.click(notice.getByRole("button", { name: recovery }));
-    if (recovery === "Retry") {
-      await screen.findByText("Moved 101 tickets to Follow-up");
-      expect(batches[2]).toEqual(unconfirmed);
-      expect(batches).toHaveLength(3);
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      if (scenario === "lost reply") return lostReply;
     }
-    await within(panel).findByText(
-      "101 tickets are left, blocked by other Plans.",
-    );
-    const restores = batches.filter((batch) => batch.change.plan_id === "e1");
-    expect(restores.flatMap((batch) => batch.references)).toEqual(
-      recovery === "Retry"
-        ? [...confirmed!.references, ...unconfirmed!.references]
-        : confirmed!.references,
-    );
-    expect(new Set(restores.map((batch) => batch.requestId)).size).toBe(
-      restores.length,
-    );
-  },
-);
+    return answer(command, args);
+  });
+
+  await openLaunch();
+  const panel = within(context()).getByRole("region", {
+    name: "Ready to wrap up",
+  });
+  fireEvent.click(
+    within(panel).getByRole("button", { name: "Move 101 tickets…" }),
+  );
+  const choices = await screen.findByRole("dialog", { name: "Plan choices" });
+  fireEvent.click(within(choices).getByRole("option", { name: "Follow-up" }));
+
+  const partial = await screen.findByText(
+    "Confirmed 100 of 101 tickets moved. Couldn't confirm the rest.",
+  );
+  const notice = within(partial.closest('[role="alert"]')! as HTMLElement);
+  expect(notice.getByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(notice.getByRole("button", { name: "Undo" })).toBeTruthy();
+  const [confirmed, unconfirmed] = batches;
+  expect(confirmed?.references).toHaveLength(100);
+  expect(unconfirmed?.references).toHaveLength(1);
+
+  if (scenario === "newer assignment") blocked[100]!.plan = "";
+  if (scenario !== "undo confirmed tickets") {
+    fireEvent.click(notice.getByRole("button", { name: "Retry" }));
+    if (scenario === "lost reply") {
+      await screen.findByText("Moved 101 tickets to Follow-up");
+    } else {
+      const conflict = await screen.findByText(
+        "Confirmed 100 of 101 tickets moved. A remaining ticket's Plan changed elsewhere.",
+      );
+      expect(
+        within(conflict.closest('[role="alert"]')! as HTMLElement).queryByRole(
+          "button",
+          { name: "Retry" },
+        ),
+      ).toBeNull();
+      expect(blocked[100]!.plan).toBe("");
+    }
+    expect(batches[2]).toEqual(unconfirmed);
+    expect(batches).toHaveLength(3);
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await within(panel).findByText(
+    `${scenario === "newer assignment" ? 100 : 101} tickets are left, blocked by other Plans.`,
+  );
+  const restores = batches.filter((batch) => batch.toPlanId === "e1");
+  expect(restores.flatMap((batch) => batch.references)).toEqual(
+    scenario === "lost reply"
+      ? [...confirmed!.references, ...unconfirmed!.references]
+      : confirmed!.references,
+  );
+  expect(new Set(restores.map((batch) => batch.requestId)).size).toBe(
+    restores.length,
+  );
+});
 
 test("wrap-up names a single ticket left blocked outside the Plan", async () => {
   tickets[0]!.availability = "Blocked";
@@ -1537,7 +1734,7 @@ test("retrying a large wrap-up move resumes with the batch that failed", async (
   const answer = bridge.invoke.getMockImplementation()!;
   const moves: { references: string[]; requestId: string }[] = [];
   bridge.invoke.mockImplementation(async (command: string, args: never) => {
-    if (command === "bulk_change") {
+    if (command === "move_plan_tickets") {
       moves.push(args);
       if (moves.length === 2) throw new Error("The workspace is locked");
     }

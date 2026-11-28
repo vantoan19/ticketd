@@ -7,6 +7,7 @@ import { MotionProvider } from "@/components/ui/motion";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { planFlowFixture } from "@/test/plan-work-fixture";
 import { applyTokens, rootTokens } from "@/test/motion-tokens";
 import { PlanFlow } from "./PlanFlow";
 import { PlanList } from "./PlanList";
@@ -34,19 +35,21 @@ const ticket = (reference: string, blockers: string[] = []) => ({
   availability: blockers.length ? "Blocked" : "Ready",
   prerequisites: blockers.map(prerequisite),
 });
-vi.mock("./plan-members", () => ({
-  PlanMemberWindow: class extends Error {},
-  flowPlanMembers: async () => [
-    ticket("T-A1"),
-    ticket("T-B1", ["T-A1"]),
-    ticket("T-C1", ["T-B1"]),
-  ],
-}));
-
 let restoreTokens: () => void;
 beforeEach(() => {
   restoreTokens = applyTokens(rootTokens);
-  bridge.invoke.mockResolvedValue(null);
+  bridge.invoke.mockImplementation(async (command: string) =>
+    command === "plan_flow"
+      ? planFlowFixture(
+          [ticket("T-A1"), ticket("T-B1", ["T-A1"]), ticket("T-C1", ["T-B1"])],
+          [["T-A1"], ["T-B1"], ["T-C1"]],
+          [
+            { blocker: "T-A1", dependent: "T-B1" },
+            { blocker: "T-B1", dependent: "T-C1" },
+          ],
+        )
+      : null,
+  );
   vi.stubGlobal(
     "ResizeObserver",
     class {

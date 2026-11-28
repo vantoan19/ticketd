@@ -11,7 +11,7 @@ import { StatusIcon } from "@/features/tickets/StatusIcon";
 import type { Project } from "@/lib/api/client";
 import type { PlanTicketFiles, View } from "@/lib/api/plans";
 import { firstSentence } from "@/lib/plain-text";
-import type { PlanOverviewWork } from "./PlanOverview";
+import type { PlanOverviewWork } from "./plan-overview-work";
 import "./plan-overview-work.css";
 
 type WorkSections = PlanOverviewWork["sections"];

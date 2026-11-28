@@ -5,7 +5,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { Tooltip, TooltipSide } from "@/components/ui/tooltip";
-import type { PlanOverviewWork } from "./PlanOverview";
+import type { PlanOverviewWork } from "./plan-overview-work";
 
 type Strip = PlanOverviewWork["strip"];
 type Status = Strip[number]["group"];

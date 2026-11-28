@@ -13,6 +13,74 @@ const planSchema = lazySchema(() =>
     purpose: z.string().default(""),
   }),
 );
+const workGroupSchema = lazySchema(() =>
+  z.enum([
+    "In review",
+    "In progress",
+    "Ready",
+    "Blocked",
+    "Held by source",
+    "Done",
+    "Not counted",
+  ]),
+);
+const workBlockerSchema = lazySchema(() =>
+  ticketSchema.shape.prerequisites.element.extend({
+    inside_plan: z.boolean(),
+  }),
+);
+const workMemberSchema = lazySchema(() =>
+  z.object({
+    group: workGroupSchema,
+    unblocks: z.number().int().nonnegative(),
+    waits_on: z.array(workBlockerSchema),
+    section_order: z.number().int().nonnegative(),
+    strip_order: z.number().int().nonnegative().nullable(),
+  }),
+);
+const workSummarySchema = lazySchema(() =>
+  z.object({
+    ready: z.number().int().nonnegative(),
+    blocked: z.number().int().nonnegative(),
+    wrap_up: z.boolean(),
+    updated_at: z.string().nullable(),
+    latest_activity_at: z.iso.datetime({ offset: true }).nullable(),
+  }),
+);
+const flowSchema = lazySchema(() =>
+  z.object({
+    members: z.array(
+      z.object({
+        reference: z.string(),
+        title: z.string(),
+        status: z.enum(ticketStatuses),
+        availability: z.enum(["Ready", "Blocked"]).nullable(),
+      }),
+    ),
+    work: z
+      .object({
+        lanes: z.tuple([
+          z.array(z.string()),
+          z.array(z.string()),
+          z.array(z.string()),
+        ]),
+        edges: z.array(
+          z.object({ blocker: z.string(), dependent: z.string() }),
+        ),
+        undrawn: z.number().int().nonnegative(),
+        tickets: z.record(
+          z.string(),
+          z.object({
+            waits_on: z.array(workBlockerSchema),
+            blocks: z.array(z.string()),
+            cycle: z.boolean(),
+          }),
+        ),
+      })
+      .nullable(),
+    omitted: z.boolean(),
+  }),
+);
 const viewSchema = lazySchema(() =>
   z.object({
     plan: z.object({
@@ -37,6 +105,14 @@ const viewSchema = lazySchema(() =>
       .record(z.string(), z.iso.datetime({ offset: true }))
       .default({}),
     pull_request: z.string().nullable().default(null),
+    work: z
+      .object({
+        members: z.record(z.string(), workMemberSchema),
+        wrap_up: z.array(z.string()).nullable(),
+      })
+      .nullable()
+      .default(null),
+    work_summary: workSummarySchema.nullable().default(null),
     members: z.array(
       z.object({
         id: ticketSchema.shape.id.optional(),
@@ -91,6 +167,10 @@ const filesSchema = lazySchema(() =>
 export type Plan = z.infer<typeof planSchema>;
 export type View = z.infer<typeof viewSchema>;
 export type PlanCounts = View["counts"];
+export type PlanWorkGroup = z.infer<typeof workGroupSchema>;
+export type PlanWorkMember = z.infer<typeof workMemberSchema>;
+export type PlanWorkSummary = z.infer<typeof workSummarySchema>;
+export type PlanFlowSnapshot = z.infer<typeof flowSchema>;
 export type PlanActivity = z.infer<typeof activitySchema>[number];
 export type PlanTicketFiles = z.infer<typeof filesSchema>[number];
 export const plansClient = {
@@ -120,6 +200,20 @@ export const plansClient = {
   },
   async graph(id: string) {
     return graphSchema.parse(await invoke("plan_dependency_graph", { id }));
+  },
+  async flow(id: string) {
+    return flowSchema.parse(await invoke("plan_flow", { id }));
+  },
+  async index(id: string) {
+    return viewSchema.parse(
+      await invoke("show_plan", {
+        id,
+        limit: 0,
+        offset: 0,
+        includeMembers: false,
+        workSummary: true,
+      }),
+    );
   },
   async show(id: string, limit?: number, offset = 0, includeMembers = true) {
     return viewSchema.parse(

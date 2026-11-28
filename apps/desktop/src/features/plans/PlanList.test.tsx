@@ -98,44 +98,22 @@ const launch = {
   purpose: "Ship on time",
 };
 
-function member(
-  reference: string,
-  status: string,
-  availability: string | null = null,
-) {
-  return {
-    id: reference,
-    reference,
-    title: `Ticket ${reference}`,
-    status,
-    availability,
-    trashed: false,
-    project_id: null,
-    plan_id: launch.id,
-    prerequisites: [],
-    updated_at: "2026-02-01T00:00:00Z",
-  };
-}
-
+const memberChangedAt = "2026-02-01T00:00:00Z";
+const summary = {
+  ready: 0,
+  blocked: 0,
+  wrap_up: false,
+  updated_at: memberChangedAt,
+  latest_activity_at: memberChangedAt,
+};
 test("a Plan row shows progress and nonzero status words instead of its purpose", async () => {
   bridge.invoke.mockImplementation(async (command: string) => {
     if (command === "show_plan")
       return {
         plan: launch,
         counts: { ...counts, todo: 1, in_review: 1 },
+        work_summary: { ...summary, ready: 1 },
         members: [],
-      };
-    if (command === "find_tickets_with_updates")
-      return {
-        items: [
-          member("T-1", "In review"),
-          member("T-2", "Todo", "Ready"),
-          member("T-3", "Done"),
-          member("T-4", "Done"),
-          member("T-5", "Done"),
-          member("T-6", "Canceled"),
-        ],
-        omitted: false,
       };
     return null;
   });
@@ -181,11 +159,6 @@ test("reactivating an archived Plan says so and offers Undo", async () => {
         members: [],
         counts: { ...counts, done: 0, todo: 2, canceled: 0 },
       };
-    if (command === "find_tickets_with_updates")
-      return {
-        items: [member("T-1", "Todo", "Ready"), member("T-2", "Todo", "Ready")],
-        omitted: false,
-      };
     return null;
   });
   list(true, [{ ...launch, archived: true }]);
@@ -224,77 +197,43 @@ const emptyCounts = {
   canceled: 0,
   duplicate: 0,
 };
-const outside = {
-  reference: "T-outside",
-  title: "Outside work",
-  status: "Todo",
-  trashed: false,
-  unresolved: true,
-};
-
-for (const example of [
-  {
-    rule: "external",
-    state: "Ready to wrap up",
-    attention: true,
-    prerequisites: [outside],
-  },
-  {
-    rule: "internal",
-    state: "1 blocked",
-    attention: false,
-    prerequisites: [{ ...outside, reference: "T-closed", status: "Canceled" }],
-  },
-  {
-    rule: "trashed",
-    state: "1 blocked",
-    attention: false,
-    prerequisites: [{ ...outside, trashed: true }],
-  },
-  {
-    rule: "omitted",
-    state: "Ready to wrap up",
-    attention: true,
-    prerequisites: [outside],
-  },
-]) {
-  test(`the Plan row handles ${example.rule} blockers when deciding whether to show wrap-up`, async () => {
-    const members = [
-      {
-        ...member("T-blocked", "Todo", "Blocked"),
-        prerequisites: example.prerequisites,
-      },
-      member("T-closed", "Canceled"),
-    ];
-    bridge.invoke.mockImplementation(
-      async (command: string, args?: { includeMembers?: boolean }) => {
-        if (command === "show_plan")
-          return {
-            plan: launch,
-            counts: { ...emptyCounts, todo: 1, canceled: 1 },
-            members: args?.includeMembers === false ? [] : members,
-          };
-        if (command === "find_tickets_with_updates")
-          return {
-            items: example.rule === "omitted" ? [] : members,
-            omitted: example.rule === "omitted",
-          };
-        return null;
-      },
-    );
+test.each([false, true])(
+  "a Plan row displays core wrap-up eligibility (eligible=%s)",
+  async (wrap_up) => {
+    bridge.invoke.mockImplementation(async (command: string) => {
+      if (command !== "show_plan")
+        throw new Error(`Unexpected read: ${command}`);
+      return {
+        plan: launch,
+        counts: { ...emptyCounts, todo: 1, canceled: 1 },
+        members: [],
+        work_summary: { ...summary, blocked: 1, wrap_up },
+      };
+    });
     list(false, [launch]);
     const rows = await screen.findByRole("list", { name: "Active Plans" });
-    expect(within(rows).getByText(example.state)).toBeTruthy();
     expect(
       within(rows).getByRole("button", {
         name: "Open Plan Launch",
-        description: example.attention
-          ? `Needs attention. ${example.state}. 0 of 1 done`
-          : `${example.state}. 0 of 1 done`,
+        description: wrap_up
+          ? "Needs attention. Ready to wrap up. 0 of 1 done"
+          : "1 blocked. 0 of 1 done",
       }),
     ).toBeTruthy();
-  });
-}
+    expect(bridge.invoke.mock.calls).toEqual([
+      [
+        "show_plan",
+        {
+          id: launch.id,
+          includeMembers: false,
+          limit: 0,
+          offset: 0,
+          workSummary: true,
+        },
+      ],
+    ]);
+  },
+);
 
 test.each([false, true])(
   "a completed Plan has the archive copy appropriate to its current view (archived=%s)",
@@ -303,8 +242,6 @@ test.each([false, true])(
     bridge.invoke.mockImplementation(async (command: string) => {
       if (command === "show_plan")
         return { plan, counts: { ...emptyCounts, done: 1 }, members: [] };
-      if (command === "find_tickets_with_updates")
-        return { items: [member("T-1", "Done")], omitted: false };
       return null;
     });
     list(archived, [plan]);
@@ -334,26 +271,11 @@ test("Plans first sort reviews then the newest change, and keep their positions 
     { ...launch, id: "review", name: "Review" },
   ];
   let updated = false;
-  function planMember(id: string) {
-    const review = updated ? id === launch.id : id === "review";
-    return {
-      ...member(
-        `T-${id}`,
-        review ? "In review" : "Todo",
-        review ? null : "Ready",
-      ),
-      updated_at:
-        id === "recent" ? "2026-02-03T00:00:00Z" : "2026-02-01T00:00:00Z",
-    };
-  }
   bridge.invoke.mockImplementation(
-    async (
-      command: string,
-      args: { id?: string; filter?: { plan: string } },
-    ) => {
+    async (command: string, args: { id?: string }) => {
       if (command === "show_plan") {
         const id = args.id ?? "";
-        const review = planMember(id).status === "In review";
+        const review = updated ? id === launch.id : id === "review";
         return {
           plan: plans.find((plan) => plan.id === id),
           counts: {
@@ -362,10 +284,14 @@ test("Plans first sort reviews then the newest change, and keep their positions 
             todo: review ? 0 : 1,
           },
           members: [],
+          work_summary: {
+            ...summary,
+            ready: Number(!review),
+            updated_at:
+              id === "recent" ? "2026-02-03T00:00:00Z" : memberChangedAt,
+          },
         };
       }
-      if (command === "find_tickets_with_updates")
-        return { items: [planMember(args.filter?.plan ?? "")], omitted: false };
       return null;
     },
   );
@@ -400,21 +326,14 @@ test("Plans first sort reviews then the newest change, and keep their positions 
 
 test("Plan row loading shows progress once ready and a failed refresh keeps the last read", async () => {
   let fail = false;
-  let resolveMembers: (value: unknown) => void = () => {};
-  const members = new Promise((resolve) => {
-    resolveMembers = resolve;
+  let resolveSummary: (value: unknown) => void = () => {};
+  const loaded = new Promise((resolve) => {
+    resolveSummary = resolve;
   });
   bridge.invoke.mockImplementation(async (command: string) => {
-    if (command === "show_plan")
-      return {
-        plan: launch,
-        counts: { ...emptyCounts, in_review: 1 },
-        members: [],
-      };
-    if (command === "find_tickets_with_updates") {
-      if (fail)
-        throw { code: "failed", message: "Plan member read unavailable" };
-      return members;
+    if (command === "show_plan") {
+      if (fail) throw { code: "failed", message: "Plan summary unavailable" };
+      return loaded;
     }
     return null;
   });
@@ -422,7 +341,12 @@ test("Plan row loading shows progress once ready and a failed refresh keeps the 
   const signal = fakeChangeSignal();
   const page = list(false, plans, {}, signal);
   expect(screen.getByRole("status", { name: "Loading Plans" })).toBeTruthy();
-  resolveMembers({ items: [member("T-1", "In review")], omitted: false });
+  resolveSummary({
+    plan: launch,
+    counts: { ...emptyCounts, in_review: 1 },
+    members: [],
+    work_summary: summary,
+  });
   await screen.findByText("1 in review");
   fail = true;
   act(() => signal.change());
@@ -446,20 +370,15 @@ test("a failed Plan row preserves the other row's counts and retry only rereads 
   const docs = { ...launch, id: "docs", name: "Docs" };
   let fail = true;
   bridge.invoke.mockImplementation(
-    async (
-      command: string,
-      args: { id?: string; filter?: { plan: string } },
-    ) => {
-      if (command === "show_plan")
+    async (command: string, args: { id?: string }) => {
+      if (command === "show_plan") {
+        if (fail && args.id === docs.id) throw new Error("Plan summary failed");
         return {
           plan: args.id === docs.id ? docs : launch,
           counts: { ...emptyCounts, todo: 1 },
           members: [],
+          work_summary: { ...summary, ready: 1 },
         };
-      if (command === "find_tickets_with_updates") {
-        if (fail && args.filter?.plan === docs.id)
-          throw new Error("Member read failed");
-        return { items: [member("T-1", "Todo", "Ready")], omitted: false };
       }
       return null;
     },
@@ -493,9 +412,12 @@ test("a failed Plan row preserves the other row's counts and retry only rereads 
 test("Plan details catch up once when a hidden page is shown", async () => {
   bridge.invoke.mockImplementation(async (command: string) => {
     if (command === "show_plan")
-      return { plan: launch, counts: { ...emptyCounts, todo: 1 }, members: [] };
-    if (command === "find_tickets_with_updates")
-      return { items: [member("T-1", "Todo", "Ready")], omitted: false };
+      return {
+        plan: launch,
+        counts: { ...emptyCounts, todo: 1 },
+        members: [],
+        work_summary: { ...summary, ready: 1 },
+      };
     return null;
   });
   const signal = fakeChangeSignal();
@@ -511,7 +433,7 @@ test("Plan details catch up once when a hidden page is shown", async () => {
   expect(bridge.invoke).toHaveBeenCalledTimes(initial);
 
   page.rerender(plansPage(false, plans, {}, signal));
-  await waitFor(() => expect(bridge.invoke).toHaveBeenCalledTimes(initial + 2));
+  await waitFor(() => expect(bridge.invoke).toHaveBeenCalledTimes(initial + 1));
 });
 
 test("a Plan that moved is unread unless it needs attention", async () => {
@@ -530,11 +452,7 @@ test("a Plan that moved is unread unless it needs attention", async () => {
           duplicate: 0,
         },
         members: [],
-      };
-    if (command === "find_tickets_with_updates")
-      return {
-        items: [member("T-1", reviewing ? "In review" : "In progress")],
-        omitted: false,
+        work_summary: summary,
       };
     return null;
   });

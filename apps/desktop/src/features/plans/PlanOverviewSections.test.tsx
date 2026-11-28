@@ -14,6 +14,7 @@ import { App } from "@/app/App";
 import { ChatClientContext } from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
 import { bridgeDefault } from "@/test/bridge-defaults";
+import { planWorkFixture } from "@/test/plan-work-fixture";
 
 class ResizeObserverStub {
   observe() {}
@@ -85,6 +86,7 @@ async function openPlan(
   members: Member[],
   latest_updates: Record<string, Update> = {},
   facts: { status_since?: Record<string, string>; pull_request?: string } = {},
+  ranks?: Parameters<typeof planWorkFixture>[2],
 ) {
   const count = (status: string) =>
     members.filter((ticket) => ticket.status === status).length;
@@ -100,6 +102,7 @@ async function openPlan(
           return {
             plan,
             members,
+            work: planWorkFixture(members, null, ranks),
             latest_updates,
             status_since: Object.fromEntries(
               members.map((ticket) => [ticket.reference, ticket.updated_at]),
@@ -185,6 +188,15 @@ test("groups the work in reading order and puts the reviews and ready tickets th
       "T-23": update("The reports are ready."),
       "T-24": update("The build is ready. Keep going.", "2026-11-28T03:00:00Z"),
     },
+    {},
+    {
+      "T-22": { section_order: 0, unblocks: 1 },
+      "T-21": { section_order: 1 },
+      "T-24": { section_order: 0 },
+      "T-23": { section_order: 1 },
+      "T-32": { section_order: 0, unblocks: 1 },
+      "T-31": { section_order: 1 },
+    },
   );
 
   const regions = within(overview);
@@ -228,13 +240,33 @@ test("folds more than three blocked tickets and separates canceled and duplicate
   const blocked = [41, 42, 43, 44].map((number) =>
     member(number, `Publish part ${number}`, "Todo", "Blocked", [external]),
   );
-  const { overview } = await openPlan([
-    ...blocked,
-    member(51, "Older finish", "Done"),
-    member(52, "Newer finish", "Done", null, [], null, "2026-11-28T04:00:00Z"),
-    member(53, "Canceled work", "Canceled"),
-    member(54, "Duplicate work", "Duplicate"),
-  ]);
+  const { overview } = await openPlan(
+    [
+      ...blocked,
+      member(51, "Older finish", "Done"),
+      member(
+        52,
+        "Newer finish",
+        "Done",
+        null,
+        [],
+        null,
+        "2026-11-28T04:00:00Z",
+      ),
+      member(53, "Canceled work", "Canceled"),
+      member(54, "Duplicate work", "Duplicate"),
+    ],
+    {},
+    {},
+    {
+      "T-44": { section_order: 0 },
+      "T-43": { section_order: 1 },
+      "T-42": { section_order: 2 },
+      "T-41": { section_order: 3 },
+      "T-52": { section_order: 0 },
+      "T-51": { section_order: 1 },
+    },
+  );
   const blockedSection = await within(overview).findByRole("region", {
     name: "Blocked",
   });
@@ -400,6 +432,11 @@ test("shows time in each current status and puts longer waiting reviews first af
         "T-51": "2026-11-25T12:00:00Z",
         "T-61": "2026-11-24T12:00:00Z",
       },
+    },
+    {
+      "T-23": { section_order: 0, unblocks: 1 },
+      "T-22": { section_order: 1 },
+      "T-21": { section_order: 2 },
     },
   );
   const regions = within(overview);

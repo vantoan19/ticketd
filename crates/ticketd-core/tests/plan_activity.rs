@@ -74,6 +74,16 @@ fn plan_activity_reads_the_latest_change_per_current_member_in_bounded_order() {
         workspace.latest_plan_activity(&plan.id, 2).unwrap(),
         changes[..2]
     );
+    assert_eq!(
+        workspace
+            .show_plan_index(&plan.id)
+            .unwrap()
+            .work_summary
+            .unwrap()
+            .latest_activity_at
+            .as_deref(),
+        Some(changes[0].timestamp.as_str())
+    );
     assert!(workspace.plan_activity(&plan.id, 0).unwrap().is_empty());
     assert!(matches!(
         workspace.plan_activity("missing", 5),

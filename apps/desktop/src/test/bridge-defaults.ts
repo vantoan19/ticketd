@@ -44,6 +44,12 @@ export function bridgeDefault(
       };
     case "chat_overview":
       return { needs_you: 0, unread: 0, app_icon: 0, working: 0 };
+    case "plan_flow":
+      return {
+        members: [],
+        work: { lanes: [[], [], []], edges: [], undrawn: 0, tickets: {} },
+        omitted: false,
+      };
     case "ticket_peek_counts":
       return { linked: 0, files: 0 };
     case "ticket_mention_passages":

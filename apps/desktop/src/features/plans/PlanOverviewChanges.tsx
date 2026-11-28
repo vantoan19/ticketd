@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useLayoutEffect } from "react";
 import { ListPlus, MessagesSquare } from "lucide-react";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Reference } from "@/components/ui/reference";
@@ -7,7 +7,8 @@ import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { plansClient, type Plan, type PlanActivity } from "@/lib/api/plans";
 import { firstSentence } from "@/lib/plain-text";
 import { usePreferences } from "@/lib/preferences";
-import { read, skip, useRead } from "@/lib/workspace-reads";
+import { read, skip, useRead, useVisible } from "@/lib/workspace-reads";
+import type { ReportPlanActivity } from "./plan-last-look";
 import "./plan-overview-work.css";
 
 const planActivityRead = read({
@@ -16,25 +17,39 @@ const planActivityRead = read({
   failure: "load recent Plan changes",
 });
 
+// A successful empty first read establishes a visit without marking any activity read.
+const emptyLastLook = Date.parse("0000-01-01T00:00:00.000Z");
+
 export function PlanOverviewChanges({
   plan,
   selected,
   onOpen,
+  onSeen,
 }: {
   plan: Plan;
   selected: string | null;
   onOpen: (reference: string, trigger: HTMLElement) => void;
+  onSeen: ReportPlanActivity;
 }) {
   const { planLastLook } = usePreferences();
   const since = Date.parse(planLastLook[plan.id] ?? "");
-  const show = !plan.archived && Number.isFinite(since);
+  const firstVisit = !Number.isFinite(since);
+  const visible = useVisible();
   const { value, failure, retry } = useRead(
     planActivityRead,
-    show ? plan.id : skip,
+    plan.archived ? skip : plan.id,
   );
   const heading = useId();
   const changes = value?.filter((event) => Date.parse(event.timestamp) > since);
-  if (!show || (!changes?.length && !failure)) return null;
+  const cutoff = (firstVisit ? value : changes)?.reduce(
+    (latest, event) => Math.max(latest, Date.parse(event.timestamp)),
+    firstVisit ? emptyLastLook : -Infinity,
+  );
+  useLayoutEffect(() => {
+    if (visible && !failure && cutoff !== undefined && Number.isFinite(cutoff))
+      onSeen(plan.id, cutoff, firstVisit);
+  }, [cutoff, failure, firstVisit, onSeen, plan.id, visible]);
+  if (!changes?.length && !failure) return null;
   return (
     <section aria-labelledby={heading}>
       <h2 className="plan-overview-section-heading" id={heading}>

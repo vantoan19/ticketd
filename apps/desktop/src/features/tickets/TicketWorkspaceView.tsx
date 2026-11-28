@@ -27,7 +27,7 @@ import { PlanFlow } from "@/features/plans/PlanFlow";
 import { PlanHeader, type PlanMode } from "@/features/plans/PlanHeader";
 import { PlanOverview } from "@/features/plans/PlanOverview";
 import { usePlanLastLook } from "@/features/plans/plan-last-look";
-import { planWorkModel } from "@/features/plans/plan-work-model";
+import { overviewWork as projectOverviewWork } from "@/features/plans/plan-overview-work";
 import { useNarrowPane } from "@/features/tickets/useNarrowPane";
 import {
   usePaneMotion,
@@ -111,7 +111,9 @@ export function TicketWorkspaceView({
   // Overview and Flow are scoped to one visit. List and Board use the
   // remembered layout shared with the global ticket workspace.
   const planScope = workspace.trash ? "" : workspace.navigation.plan;
-  usePlanLastLook(hidden || inboxMode ? "" : planScope);
+  const reportPlanActivity = usePlanLastLook(
+    hidden || inboxMode ? "" : planScope,
+  );
   const [planView, setPlanView] = useState<
     "overview" | "tickets" | "dependencies"
   >("overview");
@@ -140,16 +142,7 @@ export function TicketWorkspaceView({
   const board = ticketLayout === "board" && !inboxMode;
   const overviewView = overviewPlan ? planState.view : null;
   const overviewWork = useMemo(
-    () =>
-      overviewView
-        ? planWorkModel(overviewView.members, {
-            statusSince: (ticket) =>
-              overviewView.status_since[ticket.reference],
-            latestUpdate: (ticket) =>
-              overviewView.latest_updates[ticket.reference]?.reported_at ??
-              ticket.latest_update?.reported_at,
-          })
-        : null,
+    () => (overviewView ? projectOverviewWork(overviewView) : null),
     [overviewView],
   );
   const overviewOrder = useMemo(
@@ -476,6 +469,8 @@ export function TicketWorkspaceView({
                   work={overviewWork}
                   projects={workspace.projects}
                   paneRef={listRef}
+                  activityVisible={!expanded && !(narrow && narrowDetail)}
+                  onActivitySeen={reportPlanActivity}
                   selected={selected}
                   onOpen={(reference, trigger) => {
                     overviewTrigger.current = trigger

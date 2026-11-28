@@ -1,4 +1,4 @@
-use rusqlite::{Row, params};
+use rusqlite::{Connection, Row, params};
 use serde::Serialize;
 
 use crate::{Error, Status, Workspace};
@@ -41,14 +41,32 @@ impl Workspace {
     ) -> Result<Vec<PlanActivity>, Error> {
         crate::read_scope::run(&self.connection, |tx| {
             crate::plans::get(tx, id)?;
-            let limit = limit.min(100);
-            if limit == 0 {
-                return Ok(Vec::new());
-            }
-            // No event past the per-member limit in either stream can make the
-            // final page. The two correlated reads use the existing feed indexes.
-            let per_member = if latest_per_ticket { 1 } else { limit };
-            let mut stmt = tx.prepare(
+            read_plan_activity(tx, id, limit, latest_per_ticket)
+        })
+    }
+}
+
+pub(crate) fn latest_activity_at(conn: &Connection, id: &str) -> Result<Option<String>, Error> {
+    Ok(read_plan_activity(conn, id, 1, true)?
+        .into_iter()
+        .next()
+        .map(|event| event.timestamp))
+}
+
+fn read_plan_activity(
+    conn: &Connection,
+    id: &str,
+    limit: u32,
+    latest_per_ticket: bool,
+) -> Result<Vec<PlanActivity>, Error> {
+    let limit = limit.min(100);
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    // No event past the per-member limit in either stream can make the
+    // final page. The two correlated reads use the existing feed indexes.
+    let per_member = if latest_per_ticket { 1 } else { limit };
+    let mut stmt = conn.prepare(
                 "WITH candidates AS (
                     SELECT t.id, t.reference, t.title, h.kind, h.timestamp, h.editing_agent,
                            h.from_value, h.to_value, NULL AS brief, 0 AS authored, h.number
@@ -78,14 +96,12 @@ impl Workspace {
                 ORDER BY timestamp DESC, authored DESC, number DESC
                 LIMIT ?4",
             )?;
-            Ok(stmt
-                .query_map(
-                    params![id, per_member, latest_per_ticket, limit],
-                    read_event,
-                )?
-                .collect::<Result<Vec<_>, _>>()?)
-        })
-    }
+    Ok(stmt
+        .query_map(
+            params![id, per_member, latest_per_ticket, limit],
+            read_event,
+        )?
+        .collect::<Result<Vec<_>, _>>()?)
 }
 
 fn read_event(row: &Row<'_>) -> rusqlite::Result<PlanActivity> {

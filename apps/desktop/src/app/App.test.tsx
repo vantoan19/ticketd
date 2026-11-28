@@ -30,6 +30,7 @@ import "@/features/attachments/AttachmentLibrary";
 import "@/features/automations/AutomationsView";
 import { launch } from "@/components/layout/launch";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
+import { planFlowFixture, planWorkFixture } from "@/test/plan-work-fixture";
 import { syncStatus, syncSettings } from "@/features/sync/sync-fixtures";
 
 class ResizeObserverStub {
@@ -85,7 +86,6 @@ vi.mock("@tauri-apps/api/core", () => ({
       const tickets: unknown[] = await bridge.invoke("find_tickets", args);
       if (args && typeof args === "object" && "projection" in args) {
         const projection = args as {
-          projection: string;
           ids?: string[];
           references?: string[];
         };
@@ -95,17 +95,7 @@ vi.mock("@tauri-apps/api/core", () => ({
             (!projection.references ||
               projection.references.includes(ticket.reference)),
         );
-        return {
-          items: metadata.map((ticket) => ({
-            ...ticket,
-            ...(projection.projection === "flow" && {
-              prerequisites: ticket.prerequisites.slice(0, 50),
-            }),
-          })),
-          omitted:
-            projection.projection === "flow" &&
-            metadata.some((ticket) => ticket.prerequisites.length > 50),
-        };
+        return { items: metadata, omitted: false };
       }
       return tickets.map((ticket) => ({
         ticket,
@@ -5444,7 +5434,15 @@ test("Plans rows show counts, status words and the latest member change", async 
             canceled: 1,
             duplicate: 2,
           },
-          members: tickets.map((t) => ({ ...t, project_id: "project" })),
+          members: args.includeMembers === false ? [] : tickets,
+          work_summary: {
+            ready: 2,
+            blocked: 1,
+            wrap_up: false,
+            updated_at: "2026-02-01T00:00:00Z",
+            latest_activity_at: null,
+          },
+          work: planWorkFixture(tickets),
           documents: [
             { id: "spec", heading: "Launch specification", trashed: false },
           ],
@@ -5462,7 +5460,7 @@ test("Plans rows show counts, status words and the latest member change", async 
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Plans" }));
   const rows = await screen.findByRole("list", { name: "Active Plans" });
-  expect(within(rows).getByText("4 of 10")).toBeTruthy();
+  expect(await within(rows).findByText("4 of 10")).toBeTruthy();
   expect(
     within(rows).getByText("1 in review · 2 in progress · 2 ready · 1 blocked"),
   ).toBeTruthy();
@@ -5534,26 +5532,22 @@ test("New Plan is reachable from the palette and its registered page key", async
 });
 
 test("a canceled-only Plan can be archived and has no invented time", async () => {
+  const plan = { id: "P-empty", name: "Stopped work", archived: false };
+  const members = [1, 2].map((number) =>
+    bulkTicket(number, {
+      plan_id: plan.id,
+      status: "Canceled",
+      availability: null,
+      updated_at: null,
+    }),
+  );
   bridge.invoke.mockImplementation(
     (command: string, args: Record<string, unknown>) => {
-      if (command === "list_plans")
-        return [{ id: "P-empty", name: "Stopped work", archived: false }];
-      if (command === "find_tickets")
-        return [
-          bulkTicket(1, {
-            status: "Canceled",
-            availability: null,
-            updated_at: null,
-          }),
-          bulkTicket(2, {
-            status: "Canceled",
-            availability: null,
-            updated_at: null,
-          }),
-        ];
+      if (command === "list_plans") return [plan];
+      if (command === "find_tickets") return members;
       if (command === "show_plan")
         return {
-          plan: { id: "P-empty", name: "Stopped work", archived: false },
+          plan,
           counts: {
             todo: 0,
             in_progress: 0,
@@ -5562,7 +5556,15 @@ test("a canceled-only Plan can be archived and has no invented time", async () =
             canceled: 2,
             duplicate: 0,
           },
-          members: [],
+          members: args.includeMembers === false ? [] : members,
+          work_summary: {
+            ready: 0,
+            blocked: 0,
+            wrap_up: true,
+            updated_at: null,
+            latest_activity_at: null,
+          },
+          work: planWorkFixture(members, []),
         };
       return bridgeDefault(command, args);
     },
@@ -5570,14 +5572,23 @@ test("a canceled-only Plan can be archived and has no invented time", async () =
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Plans" }));
   const cards = await screen.findByRole("list", { name: "Active Plans" });
-  expect(within(cards).getByText("0 of 0")).toBeTruthy();
-  expect(within(cards).getByText("All done · ready to archive")).toBeTruthy();
+  expect(await within(cards).findByText("0 of 0")).toBeTruthy();
+  expect(
+    within(cards).getByText("No open tickets · ready to archive"),
+  ).toBeTruthy();
   expect(cards.querySelector("time")).toBeNull();
   fireEvent.click(
     within(cards).getByRole("button", { name: "Open Plan Stopped work" }),
   );
   expect(
     await screen.findByRole("heading", { name: "Stopped work" }),
+  ).toBeTruthy();
+  const wrapUp = await screen.findByRole("region", {
+    name: "Ready to wrap up",
+  });
+  expect(within(wrapUp).getByText("No open tickets remain.")).toBeTruthy();
+  expect(
+    within(wrapUp).getByRole("button", { name: "Archive Plan" }),
   ).toBeTruthy();
 });
 
@@ -5589,6 +5600,10 @@ test("Plan keeps its view switch in the header and summarizes all members on Ove
     purpose: "Make the board feel stable and fast.",
   };
   const ticket = bulkTicket(1, { plan_id: plan.id, project_id: "desktop" });
+  const members = [
+    ticket,
+    { ...ticket, reference: "T-KQ2", availability: "Ready" },
+  ];
   bridge.invoke.mockImplementation(
     (command: string, args: Record<string, unknown>) => {
       if (command === "list_plans") return [plan];
@@ -5613,10 +5628,8 @@ test("Plan keeps its view switch in the header and summarizes all members on Ove
         return {
           plan,
           counts: counted({ todo: 3, in_progress: 2, done: 1 }),
-          members: [
-            ticket,
-            { ...ticket, reference: "T-KQ2", availability: "Ready" },
-          ],
+          members,
+          work: planWorkFixture(members),
           documents: [],
         };
       return bridgeDefault(command, args);
@@ -6281,6 +6294,16 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
           members: tickets,
           documents: [],
         };
+      if (command === "plan_flow")
+        return planFlowFixture(
+          tickets,
+          [["T-KQ15", "T-KQ14"], ["T-KQ1"], ["T-KQ2"]],
+          [
+            { blocker: "T-KQ14", dependent: "T-KQ1" },
+            { blocker: "T-KQ15", dependent: "T-KQ1" },
+            { blocker: "T-KQ1", dependent: "T-KQ2" },
+          ],
+        );
       if (command === "show_ticket")
         return (
           tickets.find((ticket) => ticket.reference === args.reference) ??
@@ -6410,14 +6433,23 @@ test("Flow refuses to invent lanes when a Plan exceeds its bounded member window
           members: tickets.slice(0, Number(args.limit ?? 501)),
           documents: [],
           counts: counted({ todo: 501 }),
+          work_summary: {
+            ready: 501,
+            blocked: 0,
+            wrap_up: false,
+            updated_at: null,
+            latest_activity_at: null,
+          },
         };
+      if (command === "plan_flow")
+        return { members: [], work: null, omitted: true };
       return bridgeDefault(command, args);
     },
   );
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Plans" }));
   const cards = await screen.findByRole("list", { name: "Active Plans" });
-  expect(within(cards).getByText("0 of 501")).toBeTruthy();
+  expect(await within(cards).findByText("0 of 501")).toBeTruthy();
   expect(within(cards).getByText("501 ready")).toBeTruthy();
   expect(within(cards).queryByText("Ready to wrap up")).toBeNull();
   fireEvent.click(
@@ -6460,6 +6492,8 @@ test("Flow refuses incomplete blocker metadata instead of calling hidden blocker
         members: args?.includeMembers === false ? [] : [member],
         documents: [],
       };
+    if (command === "plan_flow")
+      return { members: [], work: null, omitted: true };
     return bridgeDefault(command, args);
   });
   render(<App />);
@@ -6508,6 +6542,12 @@ test("Flow loads members beyond the first page before deriving blocking depth", 
           members: tickets,
           documents: [],
         };
+      if (command === "plan_flow")
+        return planFlowFixture(
+          tickets,
+          [tickets.slice(1).map((ticket) => ticket.reference), ["T-KQ1"], []],
+          [{ blocker: "T-KQ52", dependent: "T-KQ1" }],
+        );
       return bridgeDefault(command, args);
     },
   );

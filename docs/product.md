@@ -385,9 +385,10 @@ keep Go through all available.
 On an active Plan's Overview, Since you last looked shows the latest change
 for up to five tickets. It includes status changes, tickets joining the Plan,
 and the first sentence of authored updates. Each entry opens its ticket.
-The last look is saved on this computer when leaving the Plan and stays fixed
-during each visit. The section appears after the first visit when there are new
-changes.
+The first successful activity read sets the baseline without showing older
+changes. The last look stays fixed during each visit. Leaving the Plan or
+closing the app saves the latest activity the Overview displayed on this
+computer, so changes that arrive after the display are still new on return.
 
 ### Context graph
 

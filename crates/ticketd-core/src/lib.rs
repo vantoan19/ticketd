@@ -58,8 +58,13 @@ pub use location::{
 };
 
 mod plan_activity;
+mod plan_work;
 mod plans;
 pub use plan_activity::{PlanActivity, PlanActivityChange};
+pub use plan_work::{
+    PlanFlow, PlanFlowEdge, PlanFlowMember, PlanFlowTicket, PlanFlowWork, PlanWork,
+    PlanWorkBlocker, PlanWorkGroup, PlanWorkMember, PlanWorkSummary,
+};
 mod retry;
 pub mod source;
 pub mod sync;
@@ -1066,7 +1071,7 @@ fn ticket_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Ticket> {
 mod batch;
 pub use batch::BatchOperation;
 mod ticket_change;
-pub use ticket_change::{SendBackOutcome, TicketChange};
+pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
 
 /// Where the default workspace lives, without creating anything.
 fn default_path_unchecked() -> Result<std::path::PathBuf, Error> {

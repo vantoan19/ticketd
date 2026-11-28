@@ -1,10 +1,18 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "@/app/App";
 import type { Attachment } from "@/lib/api/attachments";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
+import { planWorkFixture } from "@/test/plan-work-fixture";
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -76,7 +84,13 @@ const groups = members.map(({ reference, title, status }, index) => ({
   files: filesByTicket[index] ?? [],
 }));
 
-async function openPlan({ archived = false, withFiles = true } = {}) {
+async function openPlan({
+  archived = false,
+  files = groups,
+}: {
+  archived?: boolean;
+  files?: typeof groups | Promise<typeof groups>;
+} = {}) {
   invoke.mockImplementation(
     async (command: string, args?: { id?: string; reference?: string }) => {
       switch (command) {
@@ -88,6 +102,7 @@ async function openPlan({ archived = false, withFiles = true } = {}) {
           return {
             plan: { ...plan, archived },
             members,
+            work: planWorkFixture(members),
             counts: {
               todo: 1,
               in_review: 1,
@@ -97,7 +112,7 @@ async function openPlan({ archived = false, withFiles = true } = {}) {
             },
           };
         case "plan_files":
-          return withFiles ? groups : [];
+          return files;
         case "find_tickets_with_updates":
           return [];
         case "show_ticket":
@@ -264,8 +279,18 @@ test("archived Plans keep only the Files heading and the full walk", async () =>
 });
 
 test("a Plan without files has no Files section or paperclip actions", async () => {
-  const { overview } = await openPlan({ withFiles: false });
-  expect(within(overview).queryByRole("region", { name: "Files" })).toBeNull();
+  let finish!: (result: typeof groups) => void;
+  const files = new Promise<typeof groups>((resolve) => {
+    finish = resolve;
+  });
+  const { overview } = await openPlan({ files });
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("plan_files", { id: plan.id }),
+  );
+  await act(async () => finish([]));
+  expect(
+    within(overview).queryByRole("region", { name: /^Files\b/ }),
+  ).toBeNull();
   expect(
     within(overview).queryByRole("button", { name: /files for/ }),
   ).toBeNull();

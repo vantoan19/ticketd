@@ -29,7 +29,10 @@ import { Badge } from "@/components/ui/badge";
 import { useProjectLifecycle } from "@/features/projects/useProjectLifecycle";
 import { PaneHeader, PaneHeaderButton } from "@/components/ui/list-header";
 import { StatusLineRegion } from "@/components/ui/status-line";
-import { useStatusLineInset } from "@/components/ui/use-status-line";
+import {
+  useStatusLine,
+  useStatusLineInset,
+} from "@/components/ui/use-status-line";
 import { emptyCopy } from "@/lib/empty-copy";
 import { noun, ofTotal } from "@/lib/format";
 import {
@@ -51,7 +54,7 @@ import { SourceFilter, SourceRefresh } from "@/features/tickets/SourceFilter";
 import { TicketList } from "@/features/tickets/TicketList";
 import { TicketBoard } from "./TicketBoard";
 import { DisplayMenu } from "@/features/tickets/DisplayMenu";
-import { setPreference, usePreferences } from "@/lib/preferences";
+import { setPlanListDone, usePreferences } from "@/lib/preferences";
 import { TicketRowsSkeleton } from "@/features/tickets/TicketRowsSkeleton";
 import type { BulkEdit } from "@/features/tickets/useBulkEdit";
 import type { Ticket } from "@/lib/api/client";
@@ -96,6 +99,7 @@ function TicketListBody({
   projectNotice?: ReactNode;
 }) {
   const { ticketRows, planListDone } = usePreferences();
+  const statusLine = useStatusLine();
   const {
     projects,
     plans,
@@ -264,13 +268,19 @@ function TicketListBody({
     if (!pending || shownCount <= pending.from) return;
     arriving.current = null;
     guardUntil.current = Date.now() + 400;
-    const first = visibleTicketsRef.current[pending.from];
-    if (pending.focused && first)
-      listRef.current
-        ?.querySelector<HTMLElement>(
-          `[data-ticket-reference="${first.reference}"]`,
-        )
-        ?.focus();
+    const list = listRef.current;
+    if (!pending.focused || !list) return;
+    // A newly arrived Done ticket may be inside the folded group.
+    for (const { reference } of visibleTicketsRef.current.slice(pending.from)) {
+      const row = list.querySelector<HTMLElement>(
+        `[data-ticket-reference="${reference}"]`,
+      );
+      if (row) {
+        row.focus();
+        return;
+      }
+    }
+    list.focus();
   }, [shownCount, listRef]);
   const { clearSelection } = bulk;
   useEffect(() => {
@@ -623,10 +633,12 @@ function TicketListBody({
                               done: {
                                 open: planListDone[scopedPlan.id] ?? false,
                                 onOpenChange: (open: boolean) => {
-                                  setPreference("planListDone", {
-                                    ...planListDone,
-                                    [scopedPlan.id]: open,
-                                  });
+                                  if (!setPlanListDone(scopedPlan.id, open))
+                                    statusLine.show({
+                                      tone: "error",
+                                      message:
+                                        "Could not remember the Done group for this Plan. Check local storage and try again.",
+                                    });
                                 },
                               },
                             }),

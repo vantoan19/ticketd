@@ -43,6 +43,8 @@ const base: View = {
   latest_updates: {},
   status_since: {},
   pull_request: null,
+  work: null,
+  work_summary: null,
   counts: {
     todo: 0,
     in_progress: 0,

@@ -714,12 +714,14 @@ the space below the shared pane header for tickets.
 - **Ready to wrap up** sits in an inline notice between progress and the work
   sections on an active, nonempty Plan when all open tickets are blocked
   solely by tickets outside the Plan. With no open tickets it says “Every
-  ticket is done.” For one ticket it says “Only T-X is left, blocked by
-  another Plan.” For several it says “N tickets are left, blocked by other
-  Plans.” The outline Move T-X… or Move N tickets… button opens the shared
-  Plan choices for those tickets. The primary Archive Plan button acts at
-  once, with Undo on the status line and Retry for a failed archive. The actions
-  sit at the notice's right edge and wrap beneath the description when narrow.
+  ticket is done.” when all members are Done, or “No open tickets remain.”
+  when some are Canceled or Duplicate. For one open ticket it says “Only T-X
+  is left, blocked by another Plan.” For several it says “N tickets are left,
+  blocked by other Plans.” The Move T-X… or Move N tickets… outline button
+  opens the shared Plan choices for those tickets. The primary Archive Plan
+  button acts at once, with Undo on the status line and Retry for a failed
+  archive. The actions sit at the notice's right edge and wrap beneath the
+  description when narrow.
 - **Overview work:** Needs you leads with an orange dot, followed by In progress,
   Ready, Blocked, Held by source and Done. Each heading has a muted count.
   Disclosure chevrons sit in the gutter. Rows are at least 36px tall, with
@@ -755,7 +757,9 @@ the space below the shared pane header for tickets.
   align with the work rows. A status change shows its icon, ticket title and new status. A new
   member reads “Joined · {title}”. An update shows its first sentence. Each row
   opens its ticket in the detail pane. The section appears on active Plans
-  with changes after this computer's last look, recorded when leaving the Plan.
+  with changes after this computer's last look. The first successful Overview
+  activity read establishes the baseline. Leaving the Plan or closing the app
+  saves the timestamp of the latest activity the Overview displayed.
 - **Overview documents:** the heading shows the Document count. The spec
   appears first with a filled Spec badge at the end of the row, then
   Documents in newest-first order. Six display before Show all. Each directly
@@ -774,7 +778,7 @@ the space below the shared pane header for tickets.
 
 The **Plans** and **Projects** pages use a PageHeader with a count, a one-sentence lede and a small primary action. New Plan names the Plan in a small dialog and opens it. It is also available from the command palette or with N on the Plans page. Plans uses the centered management-page layout (860px maximum, 44px top and 40px side gutters, 24px and 16px when narrow). Active / Archived and New Plan share the header row. On narrow pages, the controls wrap below the title and lede.
 
-An active **Plans** row starts with a 20px Plan ring and its name. The second line lists nonzero states in status words, for example “3 in review · 1 in progress · 2 ready · 7 blocked”. The right edge holds the done/countable total as “23 of 29” above the time since the newest member change. An orange dot leads the state for review work or a Plan ready to wrap up. Otherwise, the blue unread dot leads the state when the latest member change is after this computer’s last look. A Plan with only externally blocked work left reads “Ready to wrap up”. A nonempty Plan with no open tickets reads “All done · ready to archive”. Archived rows are muted and read “N left open” or “All done”. Hover or keyboard focus reveals Reactivate, with Undo on the status line. The sidebar places an orange dot before an active Plan’s count when it has tickets In review, and the row’s accessible description names the review count.
+An active **Plans** row starts with a 20px Plan ring and its name. The second line lists nonzero states in status words, for example “3 in review · 1 in progress · 2 ready · 7 blocked”. The right edge holds the done/countable total as “23 of 29” above the time since the newest member change. An orange dot leads the state for review work or a Plan ready to wrap up. Otherwise, the blue unread dot leads the state when the Overview has activity after this computer’s last look. A Plan with only externally blocked work left reads “Ready to wrap up”. A nonempty Plan with no open tickets reads “All done · ready to archive”. Archived rows are muted and read “N left open” or “All done”. Hover or keyboard focus reveals Reactivate, with Undo on the status line. The sidebar places an orange dot before an active Plan’s count when it has tickets In review, and the row’s accessible description names the review count.
 
 Rows with reviews come first, then the most recent member change. Opening the page sets the order. Updates refresh each row in place, and new rows join after the existing ones. Whole-Plan counts stay authoritative. The Flow metadata window can confirm readiness and wrap-up for up to 500 members and 50 prerequisites per member. When the window omits information, the row gives the known status totals. A failed refresh keeps the last good row and offers Retry.
 
