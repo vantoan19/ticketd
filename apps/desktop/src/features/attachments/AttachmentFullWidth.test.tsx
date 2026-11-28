@@ -50,6 +50,8 @@ const row = (attachment: Attachment, owner: AttachmentHome | null) => ({
   home: owner,
   used_in: owner ? 1 : 0,
   legacy_drafts_pending: false,
+  opened: false,
+  last_opened_at: null,
 });
 
 function serveFiles(hasHome = true) {
