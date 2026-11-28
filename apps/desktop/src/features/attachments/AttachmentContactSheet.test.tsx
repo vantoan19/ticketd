@@ -57,6 +57,8 @@ const rows = [
   family: "image",
   home: ticket,
   used_in: 1,
+  opened: false,
+  last_opened_at: null,
   legacy_drafts_pending: false,
 }));
 
@@ -77,7 +79,7 @@ function serveFiles(home: AttachmentHome = ticket) {
       case "attachment_availability":
         return [];
       case "record_attachment_open":
-        return null;
+        return "2026-11-28T00:00:00.000Z";
       case "attachment_workspace_id":
         return "workspace-id";
       case "attachment_preview": {
