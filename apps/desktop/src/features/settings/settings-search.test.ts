@@ -135,6 +135,17 @@ test("search finds a row by the title its page shows", () => {
   expect(first("Dialogs and menus")?.section).toBe("keyboard-shortcuts");
 });
 
+test.each(["instructions", "guide", "workflow", "conventions"])(
+  "%s finds the Instructions page",
+  (query) => {
+    expect(
+      searchSettings(query, SETTINGS_ENTRIES).some(
+        ({ section }) => section === "instructions",
+      ),
+    ).toBe(true);
+  },
+);
+
 test("sync is found on Workspace sync by either storage, and Drive uploads on Files", () => {
   const sections = (query: string) =>
     searchSettings(query, SETTINGS_ENTRIES).map((hit) => hit.section);

@@ -36,7 +36,7 @@ use ticketd_core::{
     Evidence, EvidenceInput, InboxEntry, LatestUpdate, MetadataSelection, Plan, PlanView, Project,
     ProjectArchiveOutcome, ProjectRemoteChange, SidebarCounts, Status, StatusCounts, Ticket,
     TicketChange, TicketFilter, TicketPatch, Workspace, WorkspaceGraph, WorkspaceGraphRequest,
-    WorkspaceInfo, WriteRequest, WriteResult,
+    WorkspaceInfo, WorkspaceInstructions, WriteRequest, WriteResult,
     source::{ExtensionRegistry, RefreshControl, RefreshProgress},
 };
 
@@ -176,6 +176,23 @@ fn open_workspace() -> Result<ticketd_core::WorkspaceGuard, ticketd_core::Error>
 fn workspace_session() -> Result<std::sync::Arc<ticketd_core::WorkspaceSession>, ticketd_core::Error>
 {
     SESSION.session(Workspace::open_default)
+}
+
+#[tauri::command(async)]
+fn workspace_instructions() -> Result<WorkspaceInstructions, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.instructions())
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn create_workflow_guide(request_id: String) -> Result<Document, BridgeFailure> {
+    match open_workspace()
+        .and_then(|mut w| w.write(Some(&request_id), WriteRequest::CreateWorkflowGuide))?
+    {
+        WriteResult::Document(document) => Ok(document),
+        _ => Err("Unexpected workflow guide result".into()),
+    }
 }
 
 #[tauri::command(async)]
@@ -2661,6 +2678,8 @@ pub fn run() -> Result<(), tauri::Error> {
             context_link_markdown,
             document_context_links,
             ticket_from_document,
+            workspace_instructions,
+            create_workflow_guide,
             recent_documents,
             keep_document,
             pinned_documents,

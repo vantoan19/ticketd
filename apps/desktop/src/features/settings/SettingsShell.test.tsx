@@ -19,6 +19,7 @@ import { agentSkillsClient } from "@/lib/api/agent-skills";
 import { sourcesClient } from "@/lib/api/sources";
 import { workspaceClient } from "@/lib/api/workspace";
 import { githubSource } from "@/test/source-fixtures";
+import { TestReads } from "@/lib/workspace-reads/testing";
 
 const connected = {
   ...githubSource,
@@ -33,7 +34,11 @@ const connected = {
 };
 
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn().mockResolvedValue(104857600),
+  invoke: vi.fn(async (command: string) =>
+    command === "workspace_instructions"
+      ? { active_guide_id: null, guides: [], trashed_guide: null, topics: [] }
+      : 104857600,
+  ),
 }));
 vi.mock("@/lib/api/workspace", () => ({
   workspaceClient: {
@@ -120,18 +125,20 @@ afterEach(() => {
 function Settings({ initial = "appearance" }: { initial?: SettingsPageId }) {
   const [selected, setSelected] = useState<SettingsPageId>(initial);
   return (
-    <SettingsStateProvider onOpenPage={setSelected}>
-      <SettingsNav
-        selected={selected}
-        onSelect={setSelected}
-        onBack={() => {}}
-      />
-      <SettingsView
-        selected={selected}
-        onSelect={setSelected}
-        onRestore={async () => {}}
-      />
-    </SettingsStateProvider>
+    <TestReads>
+      <SettingsStateProvider onOpenPage={setSelected}>
+        <SettingsNav
+          selected={selected}
+          onSelect={setSelected}
+          onBack={() => {}}
+        />
+        <SettingsView
+          selected={selected}
+          onSelect={setSelected}
+          onRestore={async () => {}}
+        />
+      </SettingsStateProvider>
+    </TestReads>
   );
 }
 
@@ -160,7 +167,7 @@ test("the nav lists the decided groups and pages in order, with no entry per con
     ["Setup", [expect.stringMatching(/^Set up ticketd \d of 5$/)]],
     ["Preferences", ["Appearance", "Attention"]],
     ["Workspace", ["Workspace sync", "Files", "Backups & export"]],
-    ["AI", ["Command line", "Agent skills", "Agents"]],
+    ["AI", ["Command line", "Agent skills", "Agents", "Instructions"]],
     ["Connections", ["Ticket sources"]],
     ["Help", ["Keyboard shortcuts", "Diagnostics", "About"]],
   ]);
@@ -193,6 +200,7 @@ test("every page opens with its title and one job line, and no page says changes
       "Agent skills",
       "Teaches the agents on this computer to use ticketd without being told.",
     ],
+    ["Instructions", "Tell agents how you work in this Workspace."],
     ["Ticket sources", "Bring issues from your other trackers in as tickets."],
     ["Keyboard shortcuts", "Every keyboard shortcut in one list."],
   ];
@@ -206,14 +214,19 @@ test("every page opens with its title and one job line, and no page says changes
   }
 });
 
-test("Automations is listed under AI, after Agents, only while Chats are on", async () => {
+test("Instructions follows Agents under AI and Automations appears only while Chats are on", async () => {
   const ai = () =>
     within(screen.getByRole("group", { name: "AI" }))
       .getAllByRole("button")
       .map((button) => button.textContent);
   const { unmount } = render(<Settings />);
   await act(async () => {});
-  expect(ai()).toEqual(["Command line", "Agent skills", "Agents"]);
+  expect(ai()).toEqual([
+    "Command line",
+    "Agent skills",
+    "Agents",
+    "Instructions",
+  ]);
   unmount();
 
   render(
@@ -236,6 +249,7 @@ test("Automations is listed under AI, after Agents, only while Chats are on", as
     "Command line",
     "Agent skills",
     "Agents",
+    "Instructions",
     "Automations",
   ]);
   fireEvent.click(navItem("Automations"));
