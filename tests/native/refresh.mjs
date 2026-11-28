@@ -142,19 +142,29 @@ try {
   await browser.waitUntil(
     async () => (await projectButton.getAttribute("aria-current")) === "page",
   );
-  await (
-    await browser.$("button*=Benchmark ticket 999")
-  ).waitForDisplayed({ timeout: 10000 });
+  const benchmarkRow = await browser.$(
+    `button[data-ticket-reference="${root.reference}"]`,
+  );
+  await benchmarkRow.waitForDisplayed({ timeout: 10000 });
   console.log(`Project selection: ${Date.now() - clock} ms`);
-  // Ticket search moved into the command palette; the newest ticket is already
-  // in view, so it is opened directly.
-  clock = Date.now();
-  await (await browser.$("button*=Benchmark ticket 999")).click();
+  // Rows can be visible while the list is still moving into place. Wait for
+  // the pointer hit target to settle before measuring how long the editor takes.
   await browser.waitUntil(
     async () =>
-      (await (
-        await (await detail()).$('textarea[aria-label="Title"]')
-      ).getValue()) === "Benchmark ticket 999",
+      (await benchmarkRow.isStable()) && (await benchmarkRow.isClickable()),
+    { timeout: 10000, timeoutMsg: "Benchmark ticket row did not settle" },
+  );
+  clock = Date.now();
+  await benchmarkRow.click();
+  await browser.waitUntil(
+    () =>
+      browser.execute(
+        () =>
+          document.querySelector(
+            'section[aria-labelledby="detail-heading"] .detail-content:not([hidden]) textarea[aria-label="Title"]',
+          )?.value === "Benchmark ticket 999",
+      ),
+    { timeout: 10000, timeoutMsg: "Benchmark ticket 999 did not open" },
   );
   console.log(`Editor opening: ${Date.now() - clock} ms`);
   await (
