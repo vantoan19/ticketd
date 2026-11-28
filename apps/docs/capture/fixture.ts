@@ -35,7 +35,6 @@ interface Seed {
 declare global {
   interface Window {
     captureWorkspace: Seed;
-    captureAutomations: boolean;
   }
 }
 const workspace = window.captureWorkspace;

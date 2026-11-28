@@ -16,7 +16,6 @@ import {
   TicketRunsSection,
 } from "@/features/automations/TicketRuns";
 import { useTicketRuns } from "@/features/automations/use-ticket-runs";
-import { ChatFeatureContext } from "@/features/chats/use-chats";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -82,24 +81,12 @@ function Ticket() {
   );
 }
 const openRun = vi.fn();
-const ticket = (chat = true) =>
+const ticket = () =>
   render(
     <WorkspaceChangeProvider value={0}>
-      <ChatFeatureContext
-        value={{
-          enabled: chat,
-          setEnabled: async () => {},
-          overview: { needs_you: 0, unread: 0, app_icon: 0, working: 0 },
-          revision: 0,
-          openRequest: null,
-          chatRequest: null,
-          requestChat: () => {},
-        }}
-      >
-        <RunNavigation value={openRun}>
-          <Ticket />
-        </RunNavigation>
-      </ChatFeatureContext>
+      <RunNavigation value={openRun}>
+        <Ticket />
+      </RunNavigation>
     </WorkspaceChangeProvider>,
   );
 
@@ -187,31 +174,6 @@ test.each([
   },
 );
 
-test("while Chat is off, a run that needs attention keeps its notice with Dismiss only, and the Runs section is hidden", async () => {
-  runs = [FAILED];
-  ticket(false);
-
-  const notice = await screen.findByRole("region", {
-    name: "Triage new tickets needs attention",
-  });
-  expect(notice.textContent).toContain("Turn Chat on to open this run.");
-  expect(
-    within(notice)
-      .getAllByRole("button")
-      .map((button) => button.textContent),
-  ).toEqual(["Dismiss"]);
-  expect(screen.queryByRole("region", { name: "Runs" })).toBeNull();
-
-  fireEvent.click(within(notice).getByRole("button", { name: "Dismiss" }));
-  await waitFor(() =>
-    expect(
-      screen.queryByRole("region", {
-        name: "Triage new tickets needs attention",
-      }),
-    ).toBeNull(),
-  );
-});
-
 test("each notice says when its run started, and past two the rest fold into one line", async () => {
   const minutesAgo = (minutes: number) =>
     new Date(Date.now() - minutes * 60_000).toISOString();
@@ -249,19 +211,7 @@ test("a failed read of the ticket's runs stops showing once a later read works",
   vi.mocked(invoke).mockRejectedValueOnce(new Error("the workspace is busy"));
   const page = (version: number) => (
     <WorkspaceChangeProvider value={version}>
-      <ChatFeatureContext
-        value={{
-          enabled: true,
-          setEnabled: async () => {},
-          overview: { needs_you: 0, unread: 0, app_icon: 0, working: 0 },
-          revision: 0,
-          openRequest: null,
-          chatRequest: null,
-          requestChat: () => {},
-        }}
-      >
-        <Ticket />
-      </ChatFeatureContext>
+      <Ticket />
     </WorkspaceChangeProvider>
   );
   const view = render(page(0));

@@ -56,7 +56,7 @@ const requested = () =>
   ) as unknown;
 
 function show(chats: MockChat[]) {
-  const client = createMockChatClient({ enabled: true, chats });
+  const client = createMockChatClient({ chats });
   render(
     <ChatClientContext value={client}>
       <ChatProvider>

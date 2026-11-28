@@ -12,10 +12,9 @@ const targetSchema = z.object({
 /**
  * Opens what a Notify me notification points to when the person clicks it: the
  * ticket, or the run. The desktop shows these notifications itself and brings
- * the window back on a click; this only navigates. Off while `enabled` is false.
+ * the window back on a click; this only navigates.
  */
 export function useAutomationNotifications(
-  enabled: boolean,
   openTicket: (reference: string) => void,
   /** The page's run navigation (`RunNavigation`), which takes a run's id. */
   openRun: (runId: string) => void,
@@ -25,7 +24,6 @@ export function useAutomationNotifications(
     open.current = { openTicket, openRun };
   });
   useEffect(() => {
-    if (!enabled) return;
     let active = true;
     let stop: (() => void) | undefined;
     onAction((event) => {
@@ -50,5 +48,5 @@ export function useAutomationNotifications(
       active = false;
       stop?.();
     };
-  }, [enabled]);
+  }, []);
 }

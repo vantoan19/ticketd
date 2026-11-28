@@ -64,21 +64,9 @@ test("Settings opens on Set up ticketd while it is neither finished nor hidden, 
   expect(initialSettingsPage({ setupPending: false })).toBe("appearance");
 });
 
-test("a last page the sidebar hides now is not come back to", () => {
-  // Automations is listed only while Chats are on.
+test("Settings remembers the Automations page", () => {
   expect(
-    initialSettingsPage({
-      setupPending: false,
-      last: "automations",
-      chatsOn: false,
-    }),
-  ).toBe("appearance");
-  expect(
-    initialSettingsPage({
-      setupPending: false,
-      last: "automations",
-      chatsOn: true,
-    }),
+    initialSettingsPage({ setupPending: false, last: "automations" }),
   ).toBe("automations");
 });
 

@@ -30,7 +30,7 @@ export function Destination({ available }: { available: boolean }) {
 const integrations = [
   [
     "Claude Code",
-    "Read and update tickets from the CLI or work in an experimental Chat.",
+    "Read and update tickets from the CLI or work in a Chat.",
     "/docs/agents/connect",
   ],
   [

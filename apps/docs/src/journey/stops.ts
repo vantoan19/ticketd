@@ -141,7 +141,7 @@ export const stops: readonly Stop[] = [
   {
     name: "Automate",
     heading: "Let the routine work run.",
-    body: "With experimental Chat enabled, set a trigger and choose what happens next. Each device runs the Automations you switch on there.",
+    body: "Set a trigger and choose what happens next. Each device runs the Automations you switch on there.",
     mode: "rules",
     features: [
       {

@@ -167,7 +167,6 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const chat = createMockChatClient({
-  enabled: true,
   chats: [
     {
       chat: chatState({ id: "chat-1", title: "Verify T-ZB7" }),

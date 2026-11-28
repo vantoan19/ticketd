@@ -198,15 +198,12 @@ function open(
     listen: async () => () => {},
     pickFolder: async () => null,
     saveFile: async () => null,
-    stored: { get: () => true, set: () => true },
   });
   const select = vi.fn();
   const view = (selection: string | null, revision: number) => (
     <ChatClientContext value={client}>
       <ChatFeatureContext
         value={{
-          enabled: true,
-          setEnabled: async () => {},
           overview: NO_CHAT_OVERVIEW,
           revision,
           openRequest: null,

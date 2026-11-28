@@ -77,7 +77,6 @@ describe("the Chats list for a Chat holding the notice", () => {
   it("says how many sub-agents lost contact, muted and without a dot", async () => {
     const { chat } = view("restart");
     const client = createMockChatClient({
-      enabled: true,
       chats: [{ chat: { ...chat, unseen: false }, items: [] }],
     });
     const rows = await client.listChats("active");
