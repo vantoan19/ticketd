@@ -110,13 +110,15 @@ test("all 50 picture rows recover after the media protocol is busy", async () =>
   });
   protocol.observe(container, { childList: true, subtree: true });
   try {
+    await screen.findByRole("button", { name: "Screenshot 50" });
     await waitFor(
       () =>
         expect(container.querySelectorAll("img:not([hidden])")).toHaveLength(
           50,
         ),
-      { timeout: 4000, onTimeout: (failure) => failure },
+      { onTimeout: (failure) => failure },
     );
+    expect(requested.size).toBe(50);
     expect(concurrent).toBeLessThanOrEqual(2);
   } finally {
     protocol.disconnect();
