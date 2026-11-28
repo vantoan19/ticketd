@@ -270,6 +270,7 @@ fn is_wake(attempt: &str) -> bool {
 struct ContextTransfer {
     attempt_id: String,
     text: Arc<str>,
+    workflow_guide_title: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -3099,6 +3100,12 @@ impl Supervisor {
             None => (SubmissionKind::StartTurn, ChatSubmissionIntent::NewTurn),
         };
         let starts_turn = kind == SubmissionKind::StartTurn;
+        let carries_context = starts_turn
+            && self.refreshing.is_none()
+            && (self.session_context.is_some() || !self.pending_contexts.is_empty());
+        // Even if the link or CLI context was unavailable, a new session is
+        // still told its stored guide. The normal context can be sent later.
+        let needs_first_context = starts_turn && !carries_context && self.context_given().is_none();
         let attempt = Uuid::new_v4().to_string();
         let chat = self.chat_id.clone();
         let unattended = self.unattended.clone();
@@ -3112,26 +3119,32 @@ impl Supervisor {
                 image_needs_new_turn = true;
                 return Ok(None);
             }
-            if let Some(agent) = unattended {
-                return Ok(core
-                    .record_automation_chat_submission(
-                        &chat,
-                        &agent.settings.run_id,
-                        message_id,
-                        &attempt,
-                    )?
-                    .map(|message| (message, attachments)));
-            }
-            let message = if resend {
-                core.record_chat_resubmission(&chat, message_id, &attempt)
+            let message = if let Some(agent) = unattended {
+                let Some(message) = core.record_automation_chat_submission(
+                    &chat,
+                    &agent.settings.run_id,
+                    message_id,
+                    &attempt,
+                )?
+                else {
+                    return Ok(None);
+                };
+                message
+            } else if resend {
+                core.record_chat_resubmission(&chat, message_id, &attempt)?
             } else if from_queue {
-                core.record_chat_queue_submission(&chat, message_id, &attempt, intent)
+                core.record_chat_queue_submission(&chat, message_id, &attempt, intent)?
             } else {
-                core.record_chat_submission(&chat, message_id, &attempt, intent)
-            }?;
-            Ok(Some((message, attachments)))
+                core.record_chat_submission(&chat, message_id, &attempt, intent)?
+            };
+            let guide = if carries_context || needs_first_context {
+                core.chat_workflow_guide(&chat)
+            } else {
+                Ok(None)
+            };
+            Ok(Some((message, attachments, guide)))
         });
-        let (message, attachments) = match recorded {
+        let (message, attachments, guide) = match recorded {
             Ok(Some(recorded)) => recorded,
             Ok(None) if image_needs_new_turn => return DispatchProgress::ImageNeedsNewTurn,
             Ok(None) => return DispatchProgress::Skipped,
@@ -3145,10 +3158,13 @@ impl Supervisor {
                 return DispatchProgress::Finished;
             }
         };
-        // Before anything is taken for this input: if the note cannot be kept, the input
-        // is not sent, and what it would have used stays for the next one.
-        let note = match self.lost_sub_agents_note(&message) {
-            Ok(note) => note,
+        // Settle a recorded attempt as unsent if its context cannot be prepared.
+        // Anything this input would have used stays for the next one.
+        let (guide, note) = match guide.and_then(|guide| {
+            self.lost_sub_agents_note(&message)
+                .map(|note| (guide, note))
+        }) {
+            Ok(context) => context,
             Err(error) => {
                 let detail = format!("ticketd could not record what it tells the harness: {error}");
                 // Nothing went out: say so, so the input is not left as possibly sent.
@@ -3182,6 +3198,16 @@ impl Supervisor {
         } else {
             None
         };
+        let context =
+            context.or_else(|| (needs_first_context && guide.is_some()).then(|| Arc::from("")));
+        let (guide_title, guide_text) = match guide {
+            Some(guide) => {
+                let title = format!("Workflow guide: {}", guide.title.escape_debug());
+                let text = format!("{title}\n\n{}\n\nEnd of workflow guide.", guide.markdown);
+                (Some(title), Some(text))
+            }
+            None => (None, None),
+        };
         // What finished since their last message goes ahead of this one, in place of the
         // message ticketd would have sent.
         let finished = if self.unattended.is_none() {
@@ -3196,7 +3222,8 @@ impl Supervisor {
         // Context, selected history and ticketd's notes go to the harness with the input;
         // the stored message stays the person's own words.
         let text = [
-            context.as_deref(),
+            context.as_deref().filter(|context| !context.is_empty()),
+            guide_text.as_deref(),
             preamble.as_deref(),
             note.as_ref().map(|note| note.text.as_str()),
             finished_note.as_deref(),
@@ -3221,6 +3248,7 @@ impl Supervisor {
             self.pending_contexts.push_back(ContextTransfer {
                 attempt_id: attempt.clone(),
                 text,
+                workflow_guide_title: guide_title,
             });
         }
         self.dispatching = Some(Dispatch {
@@ -3789,7 +3817,7 @@ impl Supervisor {
                 name: CONTEXT_RECORD_NAME.to_owned(),
                 input: transfer.text.to_string(),
                 state: ChatToolState::Completed,
-                output: None,
+                output: transfer.workflow_guide_title,
             });
         }
         observations.push(ChatObservation::SubmissionProcessing {

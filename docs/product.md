@@ -788,6 +788,11 @@ what New Chat last started it with.
   recent folders, a Scratch folder, and the system folder chooser. If a Chat's
   folder goes missing, it can continue in another Project checkout or a folder
   chosen through the system chooser.
+- **Workflow guide.** The guide in use goes with the first message of a new Chat,
+  including a Chat with no linked records or a Chat started by an Automation.
+  The Chat keeps that copy for later context sends. The context Step names the
+  guide and the transcript shows the person's own words. Chat context shows
+  whether the same Document's Markdown has changed since.
 - **Codex composer.** Type `$` to find enabled skills for the Chat's folder.
   Choosing a skill inserts its mention into the draft. At the start of a draft,
   `/` offers the model picker and, when available, the permissions picker.

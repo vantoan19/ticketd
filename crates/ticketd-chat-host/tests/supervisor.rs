@@ -1700,6 +1700,79 @@ async fn a_new_session_gets_the_ticketd_context_once_and_it_is_kept_apart_from_t
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_chat_without_links_sends_its_frozen_guide_instead_of_the_current_document() {
+    use ticketd_core::{DocumentPatch, WriteRequest, WriteResult};
+
+    let f = fixture_with_link_context(FakeAdapter::codex(), || Ok(()));
+    let mut core = f.core();
+    let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
+    else {
+        panic!("expected a workflow guide");
+    };
+    let update = |core: &mut Workspace, title: &str, body: &str| {
+        core.change_document(
+            &guide.id,
+            DocumentPatch {
+                title: Some(Some(title.into())),
+                body: Some(body.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    };
+    update(
+        &mut core,
+        "Everyday workflow",
+        "Guide text at the first send.",
+    );
+
+    let first = f.send("first").await;
+    let sent = f.wait_for_submissions(1).await;
+    assert!(sent[0].text.contains("linked records: 0"));
+    assert!(sent[0].text.contains("Guide text at the first send."));
+    assert!(sent[0].text.ends_with("\n\nfirst"));
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+
+    update(&mut core, "Renamed workflow", "Edited guide text.");
+    let ticket = core.create_ticket("New link").unwrap();
+    f.host
+        .send_linking(
+            &f.chat.id,
+            "second",
+            SendMode::Auto,
+            Vec::new(),
+            vec![ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: ticket.id,
+            }],
+        )
+        .await
+        .unwrap();
+    let sent = f.wait_for_submissions(2).await;
+    assert!(sent[1].text.contains("linked records: 1"));
+    assert!(sent[1].text.contains("Guide text at the first send."));
+    assert!(sent[1].text.contains("Everyday workflow"));
+    assert!(!sent[1].text.contains("Edited guide text."));
+    assert!(sent[1].text.ends_with("\n\nsecond"));
+
+    assert_eq!(f.message(&first.id).text, "first");
+    let step = f
+        .items()
+        .into_iter()
+        .find_map(|item| match item {
+            ChatItem::Tool(tool) if tool.name == CONTEXT_RECORD_NAME => Some(tool),
+            _ => None,
+        })
+        .unwrap();
+    assert!(step.input.contains("linked records: 0"));
+    assert!(!step.input.contains("Guide text at the first send."));
+    assert_eq!(
+        step.output.as_deref(),
+        Some("Workflow guide: Everyday workflow")
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn live_state_is_readable_without_a_view_and_cleared_when_the_chat_stops() {
     let f = Fixture::new(FakeAdapter::codex());
     let mut changed = f.host.changed();
