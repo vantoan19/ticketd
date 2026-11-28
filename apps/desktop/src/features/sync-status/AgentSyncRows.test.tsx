@@ -299,7 +299,7 @@ test("rechecks Claude Code after native sign-in and shows an unreported plan", a
   expect(read).toHaveBeenCalledExactlyOnceWith("claude-code");
 });
 
-test("keeps an applicable exhausted limit and its account through a pending and failed reread", async () => {
+test("keeps an exhausted limit while refreshing and clears it when the account cannot be confirmed", async () => {
   read.mockResolvedValueOnce(readUsage(100));
   let fail!: (reason: Error) => void;
   read.mockReturnValueOnce(
@@ -326,16 +326,65 @@ test("keeps an applicable exhausted limit and its account through a pending and 
   ).toBeTruthy();
 
   await act(async () => fail(new Error("timeout")));
-  expect(card.getByText(/couldn’t refresh usage/i)).toBeTruthy();
-  expect(card.getByText(/usage read just now/i)).toBeTruthy();
+  expect(card.getByText("Usage unavailable")).toBeTruthy();
+  expect(card.queryByText("Plus")).toBeNull();
+  expect(card.queryByText("sam@example.com")).toBeNull();
+  expect(card.queryByRole("progressbar")).toBeNull();
   expect(
-    card
-      .getByRole("progressbar", { name: "Weekly" })
-      .getAttribute("aria-valuenow"),
-  ).toBe("100");
-  expect(
-    screen.getByRole("heading", { name: "1 thing needs you" }),
-  ).toBeTruthy();
+    screen.queryByRole("heading", { name: "1 thing needs you" }),
+  ).toBeNull();
+});
+
+test("a failed refresh can retain the most recent limit for a confirmed account", async () => {
+  read.mockResolvedValueOnce({ ...readUsage(100), identity: "workspace-a" });
+  read.mockResolvedValueOnce({
+    state: "unavailable",
+    identity: "workspace-a",
+    account: null,
+    plan: null,
+    read_at: null,
+    windows: [],
+  });
+  const row = await openPopup();
+  expect(await screen.findByText("Limit reached")).toBeTruthy();
+  fireEvent.click(row, { detail: 1 });
+  const card = within(screen.getByRole("region", { name: "Codex details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh Codex usage" }));
+  expect(await card.findByText(/couldn’t refresh usage/i)).toBeTruthy();
+  expect(card.getByText("sam@example.com")).toBeTruthy();
+  expect(card.getByRole("progressbar", { name: "Weekly" })).toBeTruthy();
+});
+
+test("regaining focus hides a prior account and waits for the new usage read", async () => {
+  read.mockResolvedValueOnce({ ...readUsage(100), identity: "workspace-a" });
+  let confirm!: (usage: HarnessUsage) => void;
+  read.mockReturnValueOnce(
+    new Promise((resolve) => {
+      confirm = resolve;
+    }),
+  );
+  const row = await openPopup();
+  expect(await screen.findByText("Limit reached")).toBeTruthy();
+  fireEvent.click(row, { detail: 1 });
+  const card = within(screen.getByRole("region", { name: "Codex details" }));
+  expect(card.getByText("sam@example.com")).toBeTruthy();
+
+  fireEvent.focus(window);
+  expect(card.queryByText("sam@example.com")).toBeNull();
+  expect(card.queryByRole("progressbar")).toBeNull();
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  await act(async () =>
+    confirm({
+      state: "unavailable",
+      account: null,
+      plan: null,
+      read_at: null,
+      windows: [],
+    }),
+  );
+  expect(card.getByText("Usage unavailable")).toBeTruthy();
+  expect(card.queryByText("sam@example.com")).toBeNull();
+  expect(card.queryByText("Plus")).toBeNull();
 });
 
 test("a different known identity clears its predecessor's usage even if the reread fails", async () => {

@@ -65,11 +65,14 @@ function complete(
   answer: HarnessUsage | null,
 ): UsageReading {
   const observation = previous.observation;
-  const changed =
-    observation &&
-    answer &&
-    (["identity", "account", "plan"] as const).some(
-      (field) => answer[field] != null && answer[field] !== observation[field],
+  const confirmed =
+    answer !== null &&
+    observation !== null &&
+    (answer.identity || observation.identity
+      ? !!answer.identity && answer.identity === observation.identity
+      : !!answer.account && answer.account === observation.account) &&
+    (["account", "plan"] as const).every(
+      (field) => answer[field] === null || answer[field] === observation[field],
     );
   const usable =
     answer?.state === "reported" &&
@@ -78,15 +81,12 @@ function complete(
       (window) =>
         window.resets_at === null || window.resets_at * 1000 > Date.now(),
     );
-  const cleared =
-    changed ||
-    answer?.state === "signed_out" ||
-    answer?.state === "not_reported";
+  const retained = confirmed && answer.state === "unavailable";
   return {
     ...previous,
     phase: "done",
     answer,
-    observation: usable ? answer : cleared ? null : observation,
+    observation: usable ? answer : retained ? observation : null,
   };
 }
 
@@ -147,7 +147,7 @@ function usageStore() {
       for (const [id, reader] of readers) {
         const binding = bindings.get(id) ?? null;
         const changed = binding !== reader.state.binding;
-        if (changed) {
+        if (changed || (opened && reader.state.phase !== "idle")) {
           reader.epoch++;
           publish(id, reader, idle(binding));
         }
@@ -156,8 +156,13 @@ function usageStore() {
     },
     windowFocused() {
       for (const [id, reader] of readers) {
-        if (!reader.state.binding) continue;
-        if (reader.pending?.epoch === reader.epoch) reader.epoch++;
+        const binding = reader.state.binding;
+        if (!binding) continue;
+        // A login can change outside ticketd while the window is unfocused.
+        if (reader.state.phase !== "idle") {
+          reader.epoch++;
+          publish(id, reader, idle(binding));
+        }
         if (visible) refresh(id);
       }
     },

@@ -756,7 +756,8 @@ card shows the reported windows, including model-specific limits where the
 harness supplies them, their resets, and when usage was read. Use the row action
 to check usage again. When the harness has no windows to share, the row reads
 “Not reported.” Claude Code's `/usage` command also shows the limits available
-to that account. Account and usage details stay on this computer. Antigravity
+to that account. Account and usage details stay on this computer. A failed read
+keeps prior usage only when the harness confirms the same account. Antigravity
 shows its setup and skill status with usage marked “Not reported.”
 
 - **Identity.** A Chat is a standalone Workspace conversation that can start without a
