@@ -12,12 +12,10 @@ afterEach(() => {
 
 test.each([
   { name: "no Activity anchor", restore: undefined, finalOffset: 400 },
-  { name: "an Activity anchor that disappears", restore: false, finalOffset: 400 },
+  { name: "a lost Activity anchor", restore: false, finalOffset: 400 },
   { name: "a restored Activity anchor", restore: true, finalOffset: 420 },
-])("an instant card resize keeps the document anchored with $name", ({
-  restore,
-  finalOffset,
-}) => {
+])("anchors an instant resize with $name", (scenario) => {
+  const { restore, finalOffset } = scenario;
   let contentHeight = 140;
   let resize = () => {};
   vi.stubGlobal(
