@@ -89,6 +89,13 @@ pub(crate) fn start(
                             publish(&app, false, None);
                         }
                     }
+                    Ok(DailyRestorePointOutcome::AlreadyDamaged) => publish(
+                        &app,
+                        false,
+                        Some(BridgeFailure::from(
+                            "Today's daily restore point can't be restored.".to_owned(),
+                        )),
+                    ),
                     Ok(DailyRestorePointOutcome::Skipped) => {}
                     Err(error) => {
                         let message = error.to_string();

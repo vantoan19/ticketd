@@ -719,9 +719,10 @@ of the Workspace in the background, checks it as a restore would, and keeps the 
 Back up now in Settings or on the sidebar Sync status popup's Backups row adds one at
 once, with no file to choose, and counts among the 7. The Backups row shows the latest
 verified restore point, and its card shows the recent points and opens Backups & export.
-The popup and Settings both show when a daily or manual backup is running. Restore
-points are kept on this computer, in a folder beside the Workspace file, and are never
-synced, never part of the Workspace and never inside a sync folder. The Workspace's
+The popup and Settings both show when a daily or manual backup is running. Both show a
+daily backup failure while keeping the latest verified point available. Restore points
+stay on this computer in a folder beside the Workspace file. They are never synced,
+never part of the Workspace and never inside a sync folder. The Workspace's
 retained local files are kept once for all the points that hold them, so seven points
 cost about one copy of the files, and deleting an old point never removes a file a newer
 one needs. The copies saved before a restore or before an update that changes the

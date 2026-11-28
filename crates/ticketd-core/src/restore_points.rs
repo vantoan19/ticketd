@@ -87,7 +87,9 @@ pub enum DailyRestorePointOutcome {
     Saved(RestorePoint),
     /// Today's previously checked copy and its attachment files are still present.
     AlreadyVerified,
-    /// Another backup holds the lock, or today's existing copy has a problem.
+    /// Today's copy exists, but no copy from today's scheduled check can be restored.
+    AlreadyDamaged,
+    /// Another backup holds the lock, so today's copy could not be checked.
     Skipped,
 }
 
@@ -95,7 +97,7 @@ impl DailyRestorePointOutcome {
     fn into_saved(self) -> Option<RestorePoint> {
         match self {
             Self::Saved(point) => Some(point),
-            Self::AlreadyVerified | Self::Skipped => None,
+            Self::AlreadyVerified | Self::AlreadyDamaged | Self::Skipped => None,
         }
     }
 }
@@ -179,7 +181,7 @@ impl Workspace {
                 }) {
                     DailyRestorePointOutcome::AlreadyVerified
                 } else {
-                    DailyRestorePointOutcome::Skipped
+                    DailyRestorePointOutcome::AlreadyDamaged
                 },
             );
         }
@@ -606,10 +608,14 @@ mod daily_tests {
 
     #[test]
     #[allow(clippy::unwrap_used)] // A failed fixture or backup fails the test.
-    fn a_skipped_daily_check_is_distinct_from_a_verified_existing_point() {
+    fn the_daily_check_distinguishes_contention_from_a_damaged_copy() {
         let dir = tempfile::tempdir().unwrap();
         let workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
         let now = DateTime::parse_from_rfc3339("2026-11-26T08:52:00+10:00").unwrap();
+        let previous = workspace
+            .save_daily_restore_point_at(now - chrono::Duration::days(1))
+            .unwrap()
+            .unwrap();
         let folder = workspace.restore_points_folder().unwrap();
         fs::create_dir_all(&folder).unwrap();
         let starts = Cell::new(0);
@@ -633,7 +639,17 @@ mod daily_tests {
         record.problem = Some("test record could not be restored".into());
         fs::write(&manifest, serde_json::to_vec(&record).unwrap()).unwrap();
 
-        assert_eq!(check(), DailyRestorePointOutcome::Skipped);
+        assert_eq!(check(), DailyRestorePointOutcome::AlreadyDamaged);
+        assert_eq!(
+            workspace.restore_points().unwrap().points,
+            vec![
+                RestorePoint {
+                    problem: record.problem,
+                    ..saved
+                },
+                previous,
+            ]
+        );
         assert_eq!(starts.get(), 1);
     }
 }
