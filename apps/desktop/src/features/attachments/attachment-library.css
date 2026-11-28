@@ -50,6 +50,12 @@
 .attachment-list-pane > [data-slot="pane-header"][data-title-editor] {
   padding-inline: 8px;
 }
+/* Search takes the space used by the notice and its gap while the slot is empty. */
+.attachment-list-pane
+  > [data-slot="pane-header"][data-title-editor]
+  > .ui-pane-header-actions:has(> .ui-shell-notice-slot:empty:only-child) {
+  display: none;
+}
 .attachment-list-pane
   > [data-slot="pane-header"]
   [data-slot="segmented-control"] {
