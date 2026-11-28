@@ -49,8 +49,7 @@ jobs:
       - run: cargo install tauri-driver --version 2.1.0 --locked
       - name: Run real desktop smoke tests
         run: |
-          XDG_DATA_HOME="$(mktemp -d)"
-          export XDG_DATA_HOME
+          smoke_data="$(mktemp -d)"
           active_group=
           minio_started=false
           stop_group() {
@@ -70,16 +69,17 @@ jobs:
               return 1
             fi
           }
+          # shellcheck disable=SC2317,SC2329 # Called by the EXIT trap.
           cleanup() {
             local status=$?
             trap - EXIT
             if [[ -n "$active_group" ]]; then stop_group "$active_group" || status=1; fi
             if [[ "$minio_started" == true ]]; then scripts/minio-test-server stop || status=1; fi
             for _ in {1..20}; do
-              if rm -rf "$XDG_DATA_HOME"; then exit "$status"; fi
+              if rm -rf "$smoke_data"; then exit "$status"; fi
               sleep 0.25
             done
-            echo "Could not remove native smoke workspace: $XDG_DATA_HOME" >&2
+            echo "Could not remove native smoke workspace: $smoke_data" >&2
             exit 1
           }
           trap cleanup EXIT
@@ -99,9 +99,9 @@ jobs:
           export TICKETD_SMOKE_CLI="$PWD/target/debug/ticketd"
           export TICKETD_SMOKE_DESKTOP="$PWD/target/debug/ticketd-desktop"
           legacy_status=0
-          XDG_DATA_HOME="$XDG_DATA_HOME/install" run_native tests/native/install.mjs &&
-            XDG_DATA_HOME="$XDG_DATA_HOME/refresh" run_native tests/native/refresh.mjs &&
-            XDG_DATA_HOME="$XDG_DATA_HOME/workflow" run_native tests/native/workflow.mjs ||
+          XDG_DATA_HOME="$smoke_data/install" run_native tests/native/install.mjs &&
+            XDG_DATA_HOME="$smoke_data/refresh" run_native tests/native/refresh.mjs &&
+            XDG_DATA_HOME="$smoke_data/workflow" run_native tests/native/workflow.mjs ||
             legacy_status=$?
           if [[ "$legacy_status" != 0 ]]; then
             echo "Installed-app smoke tests exited with status $legacy_status" >&2
@@ -121,8 +121,8 @@ jobs:
           # endpoint, including the STS identity check, stay on this fixture.
           for name in "${!AWS_@}"; do unset "$name"; done
           export AWS_PROFILE=ticketd-native-smoke
-          export AWS_CONFIG_FILE="$XDG_DATA_HOME/aws-config"
-          export AWS_SHARED_CREDENTIALS_FILE="$XDG_DATA_HOME/aws-credentials"
+          export AWS_CONFIG_FILE="$smoke_data/aws-config"
+          export AWS_SHARED_CREDENTIALS_FILE="$smoke_data/aws-credentials"
           export AWS_ENDPOINT_URL="$TICKETD_S3_TEST_ENDPOINT"
           export AWS_EC2_METADATA_DISABLED=true AWS_MAX_ATTEMPTS=1 AWS_PAGER=''
           export NO_PROXY=127.0.0.1 no_proxy=127.0.0.1
@@ -134,8 +134,8 @@ jobs:
           export TICKETD_SMOKE_S3_BUCKET=ticketd-native-smoke
           aws s3api create-bucket --bucket "$TICKETD_SMOKE_S3_BUCKET"
           aws s3api put-bucket-versioning --bucket "$TICKETD_SMOKE_S3_BUCKET" --versioning-configuration Status=Enabled
-          export TICKETD_TEST_WORKSPACE="$XDG_DATA_HOME/s3/workspace.sqlite3"
-          XDG_DATA_HOME="$XDG_DATA_HOME/s3" XDG_CONFIG_HOME="$XDG_DATA_HOME/s3-config" run_native tests/native/sync-s3.mjs
+          export TICKETD_TEST_WORKSPACE="$smoke_data/s3/workspace.sqlite3"
+          XDG_DATA_HOME="$smoke_data/s3" XDG_CONFIG_HOME="$smoke_data/s3-config" run_native tests/native/sync-s3.mjs
           exit "$legacy_status"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
