@@ -54,7 +54,13 @@ const document = {
 function serveFile(
   home: AttachmentHome,
   attachment: Attachment = file,
-  state: { status: string; media_type: string | null; can_open: boolean } = {
+  state: {
+    family: "image" | "pdf";
+    status: string;
+    media_type: string | null;
+    can_open: boolean;
+  } = {
+    family: "image",
     status: "available",
     media_type: "image/png",
     can_open: true,
@@ -69,6 +75,7 @@ function serveFile(
             files: [
               {
                 attachment,
+                family: state.family,
                 home,
                 used_in: 1,
                 legacy_drafts_pending: false,
@@ -207,6 +214,7 @@ test("Files offers the available Open and Copy link when a file is too large to 
     size_bytes: 120 * 1024 * 1024,
   };
   serveFile(ticket, oversized, {
+    family: "pdf",
     status: "too_large",
     media_type: null,
     can_open: true,
