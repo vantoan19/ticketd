@@ -132,6 +132,37 @@ test.each(["menu", "popover", "sheet"] as const)(
     ).toBeTruthy();
   },
 );
+
+test("a modal menu accepts pointer selection when reopened during its exit", async () => {
+  const user = userEvent.setup();
+  const selectReports = vi.fn();
+  render(
+    <DropdownMenu>
+      <DropdownMenuTrigger>File options</DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <DropdownMenuItem>Recently added</DropdownMenuItem>
+        <DropdownMenuItem onSelect={selectReports}>
+          Reports (HTML)
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>,
+  );
+
+  const trigger = screen.getByRole("button", { name: "File options" });
+  await user.click(trigger);
+  const menu = screen.getByRole("menu");
+  await user.click(screen.getByRole("menuitem", { name: "Recently added" }));
+  expect(menu.isConnected).toBe(true);
+  expect(menu.hasAttribute("inert")).toBe(true);
+
+  trigger.focus();
+  await user.keyboard("{ArrowDown}");
+  expect(screen.getByRole("menu")).toBe(menu);
+  await waitFor(() => expect(menu.hasAttribute("inert")).toBe(false));
+  await user.click(screen.getByRole("menuitem", { name: "Reports (HTML)" }));
+  expect(selectReports).toHaveBeenCalledOnce();
+});
+
 test("a closing submenu leaves its parent keyboard action usable", async () => {
   const user = userEvent.setup();
   function Nested() {
