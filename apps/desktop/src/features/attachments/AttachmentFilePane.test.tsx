@@ -1,0 +1,190 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import type { Attachment, AttachmentHome } from "@/lib/api/attachments";
+import { setPreference } from "@/lib/preferences";
+import { AttachmentLibrary } from "./AttachmentLibrary";
+import { AttachmentPreview } from "./AttachmentPreview";
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(),
+  convertFileSrc: (path: string) => path,
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+});
+
+const file = {
+  id: "screen",
+  display_name: "Preview screenshot",
+  original_filename: "screen.png",
+  kind: "local_snapshot",
+  locator: "screen/bytes/screen.png",
+  size_bytes: 1024,
+} satisfies Attachment;
+
+const ticket = {
+  kind: "ticket",
+  id: "ticket",
+  reference: "T-KQ12",
+  title: "Review this change",
+  status: "In review",
+  plan: null,
+} satisfies AttachmentHome;
+
+const document = {
+  kind: "document",
+  id: "document",
+  title: "Release measurements",
+  plan: null,
+  spec: false,
+} satisfies AttachmentHome;
+
+function serveFile(home: AttachmentHome) {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "current_work_attachments")
+      return {
+        groups: [
+          {
+            plan: null,
+            files: [
+              {
+                attachment: file,
+                home,
+                used_in: 1,
+                legacy_drafts_pending: false,
+              },
+            ],
+          },
+        ],
+        current: 1,
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
+    if (command === "attachment_availability") return [];
+    if (command === "search_attachments")
+      return [
+        {
+          attachment: file,
+          related: true,
+          usage: {
+            eligible: false,
+            protections: [],
+            legacy_drafts_pending: false,
+          },
+        },
+      ];
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_preview")
+      return {
+        attachment: file,
+        home,
+        status: "available",
+        media_type: "image/png",
+        message: null,
+        can_open: true,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    throw new Error(`Unexpected ${command}`);
+  });
+}
+
+test.each([
+  { home: ticket, label: ticket.reference },
+  { home: document, label: document.title },
+])(
+  "the file pane names its home $label before the file",
+  async ({ home, label }) => {
+    serveFile(home);
+    render(<AttachmentLibrary />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: file.display_name }),
+    );
+    const pane = screen.getByRole("region", { name: "File preview" });
+    const origin = await within(pane).findByText(label);
+    const heading = within(pane).getByRole("heading", {
+      name: file.display_name,
+    });
+    expect(
+      origin.compareDocumentPosition(heading) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    if ("status" in home)
+      expect(within(pane).getByRole("img", { name: home.status })).toBeTruthy();
+  },
+);
+
+test("I opens Details, and Files and the viewer remember the same choice", async () => {
+  setPreference("attachmentDetails", false);
+  serveFile(ticket);
+  const library = render(<AttachmentLibrary />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: file.display_name }),
+  );
+  const pane = screen.getByRole("region", { name: file.display_name });
+  await within(pane).findByRole("img", { name: file.display_name });
+  expect(
+    within(pane).queryByRole("complementary", { name: "Details" }),
+  ).toBeNull();
+
+  fireEvent.keyDown(within(pane).getByRole("heading"), { key: "i" });
+  const details = within(pane).getByRole("complementary", { name: "Details" });
+  expect(within(details).getByText("screen.png")).toBeTruthy();
+  expect(
+    within(pane)
+      .getByRole("button", { name: "Details" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+
+  library.unmount();
+  const viewer = render(
+    <AttachmentPreview target={{ id: file.id }} onClose={() => {}} />,
+  );
+  await screen.findByRole("dialog", { name: file.display_name });
+  expect(screen.getByRole("complementary", { name: "Details" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  expect(screen.queryByRole("complementary", { name: "Details" })).toBeNull();
+
+  viewer.unmount();
+  render(<AttachmentLibrary />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: file.display_name }),
+  );
+  expect(screen.queryByRole("complementary", { name: "Details" })).toBeNull();
+});
+
+test("the file pane says what to choose before anything is open", async () => {
+  serveFile(ticket);
+  render(<AttachmentLibrary />);
+  await screen.findByRole("button", { name: file.display_name });
+  expect(
+    screen.getByText("Choose a file, or a stack to see it as a contact sheet."),
+  ).toBeTruthy();
+});
+
+test("picture Details give the image dimensions with its type", async () => {
+  setPreference("attachmentDetails", true);
+  serveFile(ticket);
+  render(<AttachmentLibrary />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: file.display_name }),
+  );
+  const picture = await screen.findByRole("img", { name: file.display_name });
+  Object.defineProperties(picture, {
+    naturalWidth: { value: 1440 },
+    naturalHeight: { value: 900 },
+  });
+  fireEvent.load(picture);
+  const details = screen.getByRole("complementary", { name: "Details" });
+  expect(within(details).getByText("PNG image · 1440 × 900 px")).toBeTruthy();
+});

@@ -8,7 +8,7 @@ use rusqlite::OptionalExtension;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::{Attachment, AttachmentKind, Error, Workspace};
+use crate::{Attachment, AttachmentHome, AttachmentKind, Error, Workspace};
 
 /// Independent of a configurable upload limit: WebViews buffer protocol responses.
 pub const MAX_PREVIEW_BYTES: u64 = 100 * 1024 * 1024;
@@ -53,6 +53,7 @@ pub struct AttachmentPreview {
     pub message: Option<String>,
     pub can_open: bool,
     pub usage: PreviewUsage,
+    pub home: Option<AttachmentHome>,
     /// The start of a plain-text file that is not media, shown as text.
     pub text_excerpt: Option<TextExcerpt>,
     /// A UTF-8 HTML report small enough to read whole with `attachment_html`. The
@@ -250,6 +251,7 @@ impl Workspace {
             message,
             can_open,
             usage: self.preview_usage(id)?,
+            home: self.attachment_home(id)?,
             text_excerpt,
             html,
             pdf,

@@ -2,6 +2,7 @@ import { Channel, convertFileSrc } from "@tauri-apps/api/core";
 import { invoke } from "@/lib/api/bridge-failure";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { lazySchema } from "@/lib/api/lazy-schema";
+import { ticketStatuses } from "@/lib/statuses";
 import { z } from "zod";
 
 export const attachmentSchema = lazySchema(() =>
@@ -19,6 +20,29 @@ export const attachmentSchema = lazySchema(() =>
   }),
 );
 export type Attachment = z.infer<typeof attachmentSchema>;
+export const attachmentHomePlanSchema = lazySchema(() =>
+  z.object({ id: z.string(), name: z.string(), archived: z.boolean() }),
+);
+export const attachmentHomeSchema = lazySchema(() =>
+  z.discriminatedUnion("kind", [
+    z.object({
+      kind: z.literal("ticket"),
+      id: z.string(),
+      reference: z.string(),
+      title: z.string(),
+      status: z.enum(ticketStatuses),
+      plan: attachmentHomePlanSchema.nullable(),
+    }),
+    z.object({
+      kind: z.literal("document"),
+      id: z.string(),
+      title: z.string(),
+      plan: attachmentHomePlanSchema.nullable(),
+      spec: z.boolean(),
+    }),
+  ]),
+);
+export type AttachmentHome = z.infer<typeof attachmentHomeSchema>;
 export const attachmentUsageSchema = lazySchema(() =>
   z.object({
     eligible: z.boolean(),
@@ -88,6 +112,7 @@ const previewSchema = lazySchema(() =>
       .nullable(),
     message: z.string().nullable(),
     can_open: z.boolean(),
+    home: attachmentHomeSchema.nullish(),
     /** The start of a plain-text file, shown in place of a media preview. */
     text_excerpt: z
       .object({ text: z.string(), truncated: z.boolean() })
