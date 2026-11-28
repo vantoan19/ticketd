@@ -5326,6 +5326,7 @@ dependencies = [
  "fs2",
  "keyring",
  "percent-encoding",
+ "png",
  "process-wrap",
  "pulldown-cmark",
  "quick-xml",

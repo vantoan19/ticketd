@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 use uuid::{Uuid, uuid};
 
 use crate::write_scope::WriteScope;
-use crate::{Error, Ticket, Workspace, change_token, read_scope, tags, ticket_change, write_scope};
+use crate::{
+    Error, Ticket, TicketTagIcon, Workspace, change_token, read_scope, tags, ticket_change,
+    write_scope,
+};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -99,6 +102,8 @@ pub struct TicketTag {
     #[serde(default)]
     pub color: TicketTagColor,
     pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<TicketTagIcon>,
     #[serde(default)]
     pub usage_count: u64,
 }
@@ -190,6 +195,11 @@ pub(crate) fn migrate_appearance(connection: &Connection) -> Result<(), Error> {
     change_token::track(connection, "ticket_tag_appearance")
 }
 
+pub(crate) fn migrate_icons(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch("ALTER TABLE ticket_tag_definitions ADD COLUMN icon TEXT;")?;
+    Ok(())
+}
+
 impl Workspace {
     /// Read the workspace-wide ticket vocabulary and group membership in one snapshot.
     pub fn ticket_tag_vocabulary(&self) -> Result<TicketTagVocabulary, Error> {
@@ -200,7 +210,7 @@ impl Workspace {
                 .collect::<Result<_, _>>()?;
             let tags = connection
                 .prepare_cached(
-                    "SELECT id, tag_name, group_id, color, description,
+                    "SELECT id, tag_name, group_id, color, description, icon,
                             (SELECT count(*) FROM ticket_tags AS assignment
                              WHERE assignment.tag_name = definition.tag_name)
                      FROM ticket_tag_definitions AS definition ORDER BY tag_name",
@@ -233,6 +243,30 @@ impl Workspace {
             let changed = scope.execute(
                 "UPDATE ticket_tag_definitions SET color = ?1 WHERE id = ?2",
                 params![color.as_str(), id],
+            )?;
+            if changed == 0 {
+                return Err(Error::TicketTagNotFound);
+            }
+            Ok(())
+        })
+    }
+
+    /// Set or clear the shared icon of a tag without modifying its assignments.
+    pub fn update_ticket_tag_icon(
+        &mut self,
+        id: &str,
+        icon: Option<&TicketTagIcon>,
+    ) -> Result<(), Error> {
+        let icon = icon
+            .map(|icon| {
+                icon.validate()?;
+                serde_json::to_string(icon).map_err(Error::from)
+            })
+            .transpose()?;
+        write_scope::run(&self.connection, |scope| {
+            let changed = scope.execute(
+                "UPDATE ticket_tag_definitions SET icon = ?1 WHERE id = ?2",
+                params![icon, id],
             )?;
             if changed == 0 {
                 return Err(Error::TicketTagNotFound);
@@ -424,7 +458,19 @@ fn tag_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TicketTag> {
         group_id: row.get(2)?,
         color: row.get(3)?,
         description: row.get(4)?,
-        usage_count: row.get(5)?,
+        icon: row
+            .get::<_, Option<String>>(5)?
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    5,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })?,
+        usage_count: row.get(6)?,
     })
 }
 
@@ -451,7 +497,7 @@ pub(crate) fn create_tag(
     }
     Ok(connection.query_row(
         "UPDATE ticket_tag_definitions SET group_id = ?1 WHERE tag_name = ?2
-         RETURNING id, tag_name, group_id, color, description, 0",
+         RETURNING id, tag_name, group_id, color, description, icon, 0",
         params![group_id, name],
         tag_from_row,
     )?)

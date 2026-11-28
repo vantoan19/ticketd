@@ -10,9 +10,22 @@ export const ticketTagColors = [
   "teal",
   "purple",
 ] as const;
+export const ticketTagGlyphs = [
+  "bug",
+  "pen_tool",
+  "sparkles",
+  "flask_conical",
+  "wrench",
+] as const;
 export const ticketTagLooks = ["dot", "outline", "tint", "solid"] as const;
 const colorSchema = z.enum(ticketTagColors);
 const lookSchema = z.enum(ticketTagLooks);
+
+const glyphSchema = z.enum(ticketTagGlyphs);
+const iconSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("builtin"), glyph: glyphSchema }),
+  z.object({ kind: z.literal("image"), png: z.string() }),
+]);
 
 const groupSchema = z.object({
   id: z.string(),
@@ -25,6 +38,7 @@ const tagSchema = z.object({
   group_id: z.string().nullable(),
   color: colorSchema.default("neutral"),
   description: z.string().nullable().default(null),
+  icon: iconSchema.nullable().default(null),
   usage_count: z.number().int().nonnegative().default(0),
 });
 const vocabularySchema = z.object({
@@ -41,12 +55,17 @@ const removalSchema = z.object({
 });
 
 export type TicketTag = z.infer<typeof tagSchema>;
+export type TicketTagGlyph = z.infer<typeof glyphSchema>;
+export type TicketTagIcon = z.infer<typeof iconSchema>;
 export type TicketTagColor = z.infer<typeof colorSchema>;
 export type TicketTagLook = z.infer<typeof lookSchema>;
 export type TicketTagGroup = z.infer<typeof groupSchema>;
 export type TicketTagVocabulary = z.infer<typeof vocabularySchema>;
 
 export const ticketTagGroupsClient = {
+  async updateIcon(id: string, icon: TicketTagIcon | null) {
+    await invoke("update_ticket_tag_icon", { id, icon });
+  },
   async updateColor(id: string, color: TicketTagColor) {
     await invoke("update_ticket_tag_color", { id, color });
   },

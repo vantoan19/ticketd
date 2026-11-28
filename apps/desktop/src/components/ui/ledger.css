@@ -189,7 +189,8 @@
 }
 .ui-item-navigator .ticket-navigator-caption,
 .ui-item-navigator .ticket-row-time,
-.ui-item-navigator .ticket-navigator-caption [data-slot="reference"] {
+.ui-item-navigator .ticket-navigator-caption [data-slot="reference"],
+.ui-item-navigator .ticket-list-primary-icon [data-slot="reference"] {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   color: var(--muted-foreground);

@@ -83,6 +83,9 @@ See [in-app updates](install.md#in-app-updates).
   tags. Choosing a different value replaces the current one. Choosing the empty
   value clears that group. The ticket offers Undo after saving either change.
   Document tags stay flat.
+- A workspace tag can use a built-in glyph or an uploaded image. The desktop
+  keeps a static thumbnail with the tag, shows the icon on compact ticket
+  surfaces, and keeps the tag's name in settings, pickers and filters.
 - The ticket list and status board share their filters. Select any combination
   of values or the empty choice within a group. Tickets must match every
   selected group and carry every selected individual tag.

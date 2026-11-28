@@ -84,7 +84,7 @@ export function TagsPage() {
             key={tag.id}
             title={
               <TicketTagPill
-                tag={{ ...tag, look, group, primary: false }}
+                tag={{ ...tag, icon: null, look, group, primary: false }}
                 disclosure="none"
               />
             }
@@ -114,7 +114,7 @@ export function TagsPage() {
             }}
             leading={
               <SettingsRowTile>
-                <TagChoiceIcon color={tag.color} size="tile" />
+                <TagChoiceIcon color={tag.color} icon={tag.icon} size="tile" />
               </SettingsRowTile>
             }
           />

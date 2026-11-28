@@ -497,3 +497,77 @@ fn tag_appearance_and_group_looks_persist_without_changing_ticket_assignments() 
         ["bug"]
     );
 }
+
+#[test]
+fn tag_icons_survive_an_upgrade_and_reopen_and_export_with_the_tag() {
+    use ticketd_core::{TicketTagGlyph, TicketTagIcon, create_workspace_at_format_version};
+
+    let root = tempdir().unwrap();
+    let path = root.path().join("workspace.sqlite3");
+    create_workspace_at_format_version(&path, 108).unwrap();
+    let mut workspace = Workspace::open(&path).unwrap();
+    workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let ticket = workspace.create_ticket("A classified ticket").unwrap();
+    workspace.add_tag(&ticket.reference, "bug").unwrap();
+    let tag = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    assert_eq!(tag.icon, None);
+
+    let glyph = TicketTagIcon::Builtin {
+        glyph: TicketTagGlyph::Bug,
+    };
+    workspace
+        .update_ticket_tag_icon(&tag.id, Some(&glyph))
+        .unwrap();
+    assert_eq!(
+        workspace.ticket_tag_vocabulary().unwrap().tags[0].icon,
+        Some(glyph)
+    );
+
+    let image = TicketTagIcon::Image {
+        png: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8CVAsIADqUC2zXyb1QAAAAASUVORK5CYII=".into(),
+    };
+    workspace
+        .update_ticket_tag_icon(&tag.id, Some(&image))
+        .unwrap();
+    drop(workspace);
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    let saved = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    assert_eq!(saved.icon.as_ref(), Some(&image));
+    let export = workspace.export().unwrap();
+    let exported_icon: TicketTagIcon = serde_json::from_str(
+        export["ticket_tag_definitions"][0]["icon"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(exported_icon, image);
+
+    let invalid_images = [
+        "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+K",
+        "iVBORw0KGgoAAAANSUhEUgAAAGEAAAABCAYAAADO8sD5AAAAEUlEQVR4nGP4z8CVMooHFgMAcWCKTvnjzAAAAAAASUVORK5CYII=",
+    ];
+    for png in invalid_images {
+        let invalid = TicketTagIcon::Image { png: png.into() };
+        assert!(
+            workspace
+                .update_ticket_tag_icon(&tag.id, Some(&invalid))
+                .is_err()
+        );
+    }
+    assert_eq!(
+        workspace.ticket_tag_vocabulary().unwrap().tags[0].icon,
+        Some(image)
+    );
+    workspace.update_ticket_tag_icon(&tag.id, None).unwrap();
+    assert_eq!(
+        workspace.ticket_tag_vocabulary().unwrap().tags[0].icon,
+        None
+    );
+    assert_eq!(
+        workspace.show_ticket(&ticket.reference).unwrap().tags,
+        ["bug"]
+    );
+}

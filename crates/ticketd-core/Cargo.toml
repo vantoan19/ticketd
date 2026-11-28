@@ -34,6 +34,7 @@ ureq = "3"
 url = "2"
 regex = "1"
 base64 = "0.23"
+png = "0.18"
 saphyr = { version = "0.3", default-features = false }
 aws-sigv4 = { version = "1.6.6", default-features = false, features = ["sign-http", "http1"] }
 aws-credential-types = "1.3.1"

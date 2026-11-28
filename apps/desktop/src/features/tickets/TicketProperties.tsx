@@ -85,7 +85,7 @@ const PILL_GAP = 4;
  * The row keeps the width it had until the last leaving pill is gone.
  */
 function TagPills({ tags }: { tags: string[] }) {
-  const display = useTicketTagDisplay(tags.length > 0);
+  const { tagsFor: display } = useTicketTagDisplay(tags.length > 0);
   const listed = display(tags);
   const root = useRef<HTMLSpanElement>(null);
   const before = useRef(tags);

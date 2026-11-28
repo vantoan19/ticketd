@@ -1,6 +1,7 @@
-import { useId, useState } from "react";
-import { Tag } from "lucide-react";
+import { useId, useRef, useState } from "react";
+import { Ban, Tag, Upload } from "lucide-react";
 import { RadioGroup } from "radix-ui";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
@@ -12,12 +13,30 @@ import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { failureText } from "@/lib/api/describe-failure";
 import {
   ticketTagColors,
+  ticketTagGlyphs,
   ticketTagGroupsClient,
   type TicketTag,
   type TicketTagColor,
+  type TicketTagGlyph,
+  type TicketTagIcon,
 } from "@/lib/api/ticket-tag-groups";
 import { plural } from "@/lib/format";
+import {
+  readTagIcon,
+  tagIconFileTypes,
+} from "@/features/settings/tags/tag-icon-import";
 import { useWrote } from "@/lib/workspace-reads";
+
+const glyphNames = {
+  bug: "Bug",
+  pen_tool: "Pen tool",
+  sparkles: "Sparkles",
+  flask_conical: "Flask",
+  wrench: "Wrench",
+} satisfies Record<TicketTagGlyph, string>;
+
+const iconButtonClass =
+  "grid size-7 place-items-center rounded-md border border-transparent text-muted-foreground data-[state=checked]:border-input data-[state=checked]:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60";
 
 function tagColorName(color: TicketTagColor) {
   return color.charAt(0).toUpperCase() + color.slice(1);
@@ -34,6 +53,9 @@ export function TagAppearancePage({
   blocked: string | null;
   onBack: () => void;
 }) {
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [iconSaving, setIconSaving] = useState(false);
+  const [iconError, setIconError] = useState("");
   const [colorSaving, setColorSaving] = useState(false);
   const [descriptionSaving, setDescriptionSaving] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
@@ -42,6 +64,39 @@ export function TagAppearancePage({
   const descriptionId = useId();
   const wrote = useWrote();
   const text = draft ?? tag.description ?? "";
+  const iconValue =
+    tag.icon?.kind === "builtin" ? tag.icon.glyph : (tag.icon?.kind ?? "none");
+  async function saveIcon(icon: TicketTagIcon | null, file?: File) {
+    if (blocked || iconSaving) return;
+    setIconSaving(true);
+    setIconError("");
+    try {
+      let selected = icon;
+      if (file) {
+        try {
+          selected = { kind: "image", png: await readTagIcon(file) };
+        } catch (reason) {
+          setIconError(
+            reason instanceof Error
+              ? reason.message
+              : "Couldn’t read this image.",
+          );
+          return;
+        }
+      }
+      await ticketTagGroupsClient.updateIcon(tag.id, selected);
+      await wrote();
+    } catch (reason) {
+      setIconError(
+        failureText(
+          reason,
+          file ? "import the tag image" : "save the tag icon",
+        ),
+      );
+    } finally {
+      setIconSaving(false);
+    }
+  }
   async function setColor(color: TicketTagColor) {
     if (blocked || colorSaving || color === tag.color) return;
     setColorSaving(true);
@@ -79,7 +134,9 @@ export function TagAppearancePage({
       parent="tags"
       label={tag.name}
       icon={Tag}
-      iconContent={<TagChoiceIcon color={tag.color} size="tile" />}
+      iconContent={
+        <TagChoiceIcon color={tag.color} icon={tag.icon} size="tile" />
+      }
       lede={`${group} · ${plural(tag.usage_count, "ticket")}`}
       onBack={onBack}
     >
@@ -90,6 +147,87 @@ export function TagAppearancePage({
       )}
       <SettingsSection title="Appearance">
         <SettingsList>
+          <SettingsRow
+            title="Icon"
+            description={iconError && <span role="alert">{iconError}</span>}
+            trailing={
+              <>
+                <input
+                  ref={fileInput}
+                  type="file"
+                  accept={tagIconFileTypes}
+                  aria-label="Choose a tag image"
+                  hidden
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0];
+                    // Picking the same file again should still dispatch change.
+                    event.currentTarget.value = "";
+                    if (file) void saveIcon(null, file);
+                  }}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={!!blocked || iconSaving}
+                  onClick={() => fileInput.current?.click()}
+                >
+                  <Upload aria-hidden data-icon="inline-start" />
+                  {tag.icon?.kind === "image"
+                    ? "Replace image…"
+                    : "Upload image…"}
+                </Button>
+              </>
+            }
+          >
+            <RadioGroup.Root
+              aria-label="Icon"
+              aria-busy={iconSaving || undefined}
+              value={iconValue}
+              disabled={!!blocked}
+              onValueChange={(value) => {
+                const glyph = ticketTagGlyphs.find(
+                  (option) => option === value,
+                );
+                if (glyph) void saveIcon({ kind: "builtin", glyph });
+                else if (value === "none") void saveIcon(null);
+              }}
+              className="flex flex-wrap gap-1"
+            >
+              <RadioGroup.Item
+                value="none"
+                aria-label="No icon"
+                title="No icon"
+                className={iconButtonClass}
+              >
+                <Ban size={16} aria-hidden />
+              </RadioGroup.Item>
+              {ticketTagGlyphs.map((glyph) => (
+                <RadioGroup.Item
+                  key={glyph}
+                  value={glyph}
+                  aria-label={glyphNames[glyph]}
+                  title={glyphNames[glyph]}
+                  className={iconButtonClass}
+                >
+                  <TagChoiceIcon
+                    color={iconValue === glyph ? tag.color : "neutral"}
+                    icon={{ kind: "builtin", glyph }}
+                  />
+                </RadioGroup.Item>
+              ))}
+              {tag.icon?.kind === "image" && (
+                <RadioGroup.Item
+                  value="image"
+                  aria-label="Uploaded image"
+                  title="Uploaded image"
+                  className={iconButtonClass}
+                >
+                  <TagChoiceIcon icon={tag.icon} />
+                </RadioGroup.Item>
+              )}
+            </RadioGroup.Root>
+          </SettingsRow>
           <SettingsRow
             title="Color"
             description={

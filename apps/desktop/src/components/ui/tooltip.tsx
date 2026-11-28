@@ -135,6 +135,7 @@ function Tooltip({
   children,
   disabled = false,
   overflowOnly = false,
+  openOnPress = false,
   fallbackSide = "top",
 }: {
   content: React.ReactNode;
@@ -147,6 +148,8 @@ function Tooltip({
   /** Keeps the label closed (for example while the control is being dragged). */
   disabled?: boolean;
   overflowOnly?: boolean;
+  /** Keeps an icon disclosure available to touch and pointer users on press. */
+  openOnPress?: boolean;
 }) {
   const regionSide = React.useContext(DefaultSide);
   const hasProvider = React.useContext(ProviderMounted);
@@ -202,6 +205,15 @@ function Tooltip({
         // Radix composes this with the child's own ref.
         ref={setTrigger}
         onPointerEnter={(event) => measure(event.currentTarget)}
+        onClick={
+          openOnPress
+            ? (event) => {
+                event.preventDefault();
+                if (!disabled && !coveredByOverlay(trigger.current))
+                  setOpen(true);
+              }
+            : undefined
+        }
         // A label that cannot open must not tell the provider it did: the
         // provider would wait for a close that never comes, and open the next
         // control's label at once, with no delay and no fade. Radix skips its

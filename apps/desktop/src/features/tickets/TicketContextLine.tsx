@@ -558,7 +558,7 @@ export function TicketContextLine({
 }
 
 function ContextTagPills({ tags }: { tags: readonly string[] }) {
-  const display = useTicketTagDisplay(true);
+  const { tagsFor: display } = useTicketTagDisplay(true);
   return display(tags)
     .slice(0, 2)
     .map((tag) => <TicketTagPill key={tag.name} tag={tag} size="property" />);
