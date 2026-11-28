@@ -54,14 +54,14 @@ const everyday = document(
     "### Bug",
     "1. Reproduce it first and write the steps in an Activity.\n2. Add a failing test, then fix.\n3. Move to **In review** with the test name as evidence.",
     "### Feature",
-    "1. Read the linked Document before you start.",
+    "1. Read the linked Document. Ask in an Activity if something is unclear.\n2. Work on a branch named after the ticket, such as `lm-42-export`.\n3. Move to **In review** with the pull request as evidence.",
   ].join("\n\n"),
   guideRole,
 );
 const revised = document(
   "revised",
   "Revised workflow",
-  "## Reporting\n\nPost an update.",
+  everyday.body,
   guideRole,
   yesterday,
 );
