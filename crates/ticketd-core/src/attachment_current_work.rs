@@ -236,7 +236,7 @@ fn classified() -> String {
     )
 }
 
-fn usage() -> String {
+pub(crate) fn usage() -> String {
     format!(
         "{}, usage_counts AS (
              SELECT attachment_id, count(*) AS used_in FROM attachment_protections GROUP BY attachment_id
@@ -245,7 +245,7 @@ fn usage() -> String {
     )
 }
 
-fn browse_row(row: &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow> {
+pub(crate) fn browse_row(row: &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow> {
     let has_home = row.get::<_, Option<String>>("ticket_id")?.is_some()
         || row.get::<_, Option<String>>("document_id")?.is_some();
     let attachment = attachment_row(row)?;

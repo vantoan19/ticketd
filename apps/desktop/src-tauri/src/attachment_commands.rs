@@ -434,6 +434,19 @@ pub fn attachment_home_set(
 }
 
 #[tauri::command(async)]
+pub fn browse_attachments(
+    file_type: ticketd_core::AttachmentBrowseType,
+    sort: ticketd_core::AttachmentBrowseSort,
+    quarantined: bool,
+    limit: u32,
+    offset: u32,
+) -> Result<Vec<ticketd_core::AttachmentBrowseRow>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.browse_attachments(file_type, sort, quarantined, limit, offset))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
 pub fn finished_attachments(
     limit: u32,
     offset: u32,

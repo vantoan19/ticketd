@@ -108,6 +108,9 @@ const attachmentBrowseRowSchema = lazySchema(() =>
   }),
 );
 export type AttachmentBrowseRow = z.infer<typeof attachmentBrowseRowSchema>;
+export type AttachmentBrowseSort = "added" | "opened" | "name" | "largest";
+export type AttachmentBrowseType =
+  "all" | "pictures" | "pdfs" | "reports" | "text" | "archives" | "video";
 const attachmentCurrentWorkSchema = lazySchema(() =>
   z.object({
     groups: z.array(
@@ -521,6 +524,24 @@ export const attachments = {
     return attachmentCurrentWorkSchema.parse(
       await invoke("current_work_attachments"),
     );
+  },
+  async browse(
+    fileType: AttachmentBrowseType,
+    sort: AttachmentBrowseSort,
+    quarantined: boolean,
+    offset: number,
+  ) {
+    return z
+      .array(attachmentBrowseRowSchema)
+      .parse(
+        await invoke("browse_attachments", {
+          fileType,
+          sort,
+          quarantined,
+          limit: 50,
+          offset,
+        }),
+      );
   },
   async homeSet(id: string) {
     return z

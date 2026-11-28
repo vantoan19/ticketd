@@ -7,14 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  Ellipsis,
-  ListFilter,
-  Paperclip,
-  Plus,
-  Search,
-  SearchX,
-} from "lucide-react";
+import { ListFilter, Paperclip, Plus, Search, SearchX } from "lucide-react";
 import { FilterChip } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -33,7 +26,10 @@ import { PaneHeader, PaneHeaderButton } from "@/components/ui/list-header";
 import { Pager } from "@/components/ui/pager";
 import { NavigatorSearch } from "@/components/ui/navigator";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { useGroupedListFocus } from "@/components/ui/use-grouped-list";
+import {
+  useGroupedListFocus,
+  usePagedGroup,
+} from "@/components/ui/use-grouped-list";
 import {
   ariaKeyShortcuts,
   matchesShortcut,
@@ -51,6 +47,7 @@ import {
   type Attachment,
   type AttachmentSearchResult,
   type AttachmentBrowseRow,
+  type AttachmentBrowseSort,
   type AttachmentState,
 } from "@/lib/api/attachments";
 import {
@@ -61,12 +58,18 @@ import { useAvailability } from "@/features/sync-review/availability";
 import { AttachmentCleanup } from "./AttachmentCleanup";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { AttachmentPreviewPane } from "./AttachmentPreview";
+import { AttachmentLibraryMenu } from "./AttachmentLibraryMenu";
 import { AttachmentListRows } from "./AttachmentListRows";
 import { AttachmentRow } from "./AttachmentRow";
 import { PurgeAttachment } from "./PurgeAttachment";
 import { RemoveRemoteAttachment } from "./RemoveRemoteAttachment";
 import { purged } from "./file-words";
-import { useAttachmentOpenTimes } from "./attachment-opens";
+import {
+  applyAttachmentOpens,
+  useAttachmentOpenTimes,
+} from "./attachment-opens";
+import { attachmentEntryIds } from "./attachment-list-entries";
+import { attachmentRecentGroups } from "./attachment-recent-groups";
 import { AttachmentWorkList } from "./AttachmentWorkList";
 import { useAttachmentWork } from "./use-attachment-work";
 import { ATTACHMENT_PAGE, useAttachmentSearch } from "./use-attachment-search";
@@ -114,6 +117,7 @@ function Library({
   const [view, setView] = useState<"current" | "recent">("current");
   const [search, setSearch] = useState("");
   const [searching, setSearching] = useState(false);
+  const [sort, setSort] = useState<AttachmentBrowseSort>("added");
   const [state, setState] = useState<AttachmentState>("all");
   const [limit, setLimit] = useState(ATTACHMENT_PAGE);
   const [picker, setPicker] = useState(false);
@@ -231,6 +235,7 @@ function Library({
   const [listFocused, setListFocused] = useState(false);
   const changed = () => setRefresh((value) => value + 1);
   const showCurrent = view === "current" && !searching;
+  const showRecent = view === "recent" && !searching && state === "all";
   const holdLiveChanges = listShown && (hovered || listFocused);
   const { files, loading, pending, error, answered, more, known } =
     useAttachmentSearch(
@@ -240,7 +245,7 @@ function Library({
       limit,
       refresh,
       holdLiveChanges,
-      !showCurrent,
+      !showCurrent && !showRecent,
     );
   const openedHere = useAttachmentOpenTimes();
   const current = useAttachmentWork(
@@ -249,18 +254,42 @@ function Library({
     holdLiveChanges,
     openedHere,
   );
+  const incomingRevision = useWorkspaceChange();
+  const [browseRevision, setBrowseRevision] = useState(incomingRevision);
+  if (!holdLiveChanges && browseRevision !== incomingRevision)
+    setBrowseRevision(incomingRevision);
+  const readRecent = useCallback(
+    (offset: number) => attachments.browse("all", sort, false, offset),
+    [sort],
+  );
+  const recent = usePagedGroup({
+    open: showRecent,
+    readPage: readRecent,
+    revision: `${browseRevision}:${refresh}`,
+    loadAction: "load Recent files",
+    pageSize: ATTACHMENT_PAGE,
+  });
+  const recentFiles = applyAttachmentOpens(recent.rows, openedHere);
+  const recentGroups =
+    sort === "added" ? attachmentRecentGroups(recentFiles) : [];
   const hasCurrentFiles = Boolean(
     current.work &&
     current.work.current + current.finishedCount + current.unusedCount > 0,
   );
   const libraryEmpty = showCurrent
     ? current.work !== null && !hasCurrentFiles
-    : !loading &&
-      !error &&
-      files.length === 0 &&
-      answered.search.trim() === "" &&
-      answered.state === "all";
-  const visibleFiles = showCurrent ? current.visibleFiles : files;
+    : showRecent
+      ? recent.loaded && !recent.failure && recentFiles.length === 0
+      : !loading &&
+        !error &&
+        files.length === 0 &&
+        answered.search.trim() === "" &&
+        answered.state === "all";
+  const visibleFiles = showCurrent
+    ? current.visibleFiles
+    : showRecent
+      ? recentFiles
+      : files;
   const availability = useAvailability(
     visibleFiles
       .filter(({ attachment }) => attachment.kind === "local_snapshot")
@@ -278,7 +307,13 @@ function Library({
     list,
     showCurrent
       ? current.visibleIds
-      : files.map(({ attachment }) => attachment.id),
+      : showRecent
+        ? sort === "added"
+          ? recentGroups.flatMap(({ entries }) =>
+              attachmentEntryIds(entries, current.folds.isOpen),
+            )
+          : recentFiles.map(({ attachment }) => attachment.id)
+        : files.map(({ attachment }) => attachment.id),
     "attachments-move",
     selected?.id,
   );
@@ -439,25 +474,20 @@ function Library({
             <Plus aria-hidden="true" />
           </IconButton>
           {(!libraryEmpty || openSettings) && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <IconButton label="More library actions">
-                  <Ellipsis />
-                </IconButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {!libraryEmpty && (
-                  <DropdownMenuItem onSelect={() => setCleanup(true)}>
-                    Clean up unused files…
-                  </DropdownMenuItem>
-                )}
-                {openSettings && (
-                  <DropdownMenuItem onSelect={() => openSettings("files")}>
-                    Files settings
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <AttachmentLibraryMenu
+              sort={sort}
+              onSort={(order) => {
+                setSort(order);
+                recent.resetPaging();
+                setView("recent");
+                showAll();
+                if (searching) closeSearch();
+              }}
+              onCleanup={libraryEmpty ? undefined : () => setCleanup(true)}
+              onSettings={
+                openSettings ? () => openSettings("files") : undefined
+              }
+            />
           )}
         </>
       }
@@ -528,6 +558,37 @@ function Library({
           )}
           onCleanup={() => setCleanup(true)}
         />
+      );
+  } else if (showRecent) {
+    if (recent.failure)
+      body = <FailureState failure={recent.failure} onRetry={recent.retry} />;
+    else if (!recent.loaded) body = loadingFiles;
+    else if (libraryEmpty) body = empty;
+    else
+      body = (
+        <>
+          {recentGroups.map(({ id, label, entries }) => (
+            <section key={id}>
+              <h2 className="px-4 pb-1.5 pt-3.5 text-xs font-medium text-muted-foreground">
+                {label}
+              </h2>
+              <AttachmentListRows
+                entries={entries}
+                folds={current.folds}
+                label={label}
+                item={roving.item}
+                renderRow={renderRow}
+                isThumbnailAvailable={isThumbnailAvailable}
+              />
+            </section>
+          ))}
+          {sort !== "added" && (
+            <ul className="attachment-rows" aria-label="Files">
+              {recentFiles.map(renderRow)}
+            </ul>
+          )}
+          <Pager more={recent.more} noun="files" onMore={recent.showMore} />
+        </>
       );
   } else if (error && !known)
     body = <FailureState failure={error} onRetry={changed} />;
@@ -704,7 +765,7 @@ function Library({
               menuItems={fileActions(selected, true)}
             />
           ) : (
-            (showCurrent ? hasCurrentFiles : files.length > 0) && (
+            (showCurrent ? hasCurrentFiles : visibleFiles.length > 0) && (
               <EmptyState
                 size="hint"
                 className="flex-1"

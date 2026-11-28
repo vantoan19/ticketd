@@ -99,6 +99,8 @@ pub use counts::{SidebarCounts, StatusCounts};
 mod inbox;
 pub use inbox::{AttentionEntry, InboxAttention, InboxEntry, ReminderState, ReviewState};
 mod activities;
+mod attachment_browse;
+pub use attachment_browse::{AttachmentBrowseSort, AttachmentBrowseType};
 mod attachment_cleanup;
 mod attachment_current_work;
 pub use attachment_current_work::{
