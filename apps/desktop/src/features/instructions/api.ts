@@ -5,7 +5,7 @@ import {
   type InstructionTopic,
 } from "@/features/documents/api";
 import { invoke } from "@/lib/api/bridge-failure";
-import { read, useRead } from "@/lib/workspace-reads";
+import { read, skip, useRead } from "@/lib/workspace-reads";
 import { z } from "zod";
 
 const workspaceInstructionsSchema = z.object({
@@ -30,8 +30,8 @@ const workspaceInstructionsRead = read({
   failure: "load the Workspace’s instructions",
 });
 
-export function useWorkspaceInstructions() {
-  return useRead(workspaceInstructionsRead, undefined);
+export function useWorkspaceInstructions(enabled = true) {
+  return useRead(workspaceInstructionsRead, enabled ? undefined : skip);
 }
 
 export const instructions = {

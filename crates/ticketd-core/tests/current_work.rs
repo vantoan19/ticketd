@@ -1,7 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Setup that fails fails the test.
 
 use std::{thread::sleep, time::Duration};
-use ticketd_core::{CurrentWork, Status, TicketPatch, Workspace};
+use ticketd_core::{
+    CurrentWork, InstructionTopic, Status, TicketPatch, Workspace, WriteRequest, WriteResult,
+};
 
 fn open_workspace() -> (tempfile::TempDir, Workspace) {
     let dir = tempfile::tempdir().unwrap();
@@ -118,6 +120,95 @@ fn a_document_of_an_open_ticket_without_a_plan_is_under_open_tickets_last() {
     assert_eq!(headings(&work.groups[0]), ["Planned"]);
     assert_eq!(headings(open_tickets(&work)), ["Loose notes"]);
     assert!(work.groups[1].plan.is_none());
+}
+
+#[test]
+fn instructions_have_their_own_group_after_open_tickets() {
+    let (_dir, mut workspace) = open_workspace();
+    let guide = |workspace: &mut Workspace| {
+        let WriteResult::Document(guide) = workspace
+            .write(None, WriteRequest::CreateWorkflowGuide)
+            .unwrap()
+        else {
+            panic!("expected a guide Document");
+        };
+        guide
+    };
+    let active_guide = guide(&mut workspace);
+    let unchosen_guide = guide(&mut workspace);
+    let trashed_guide = guide(&mut workspace);
+    workspace
+        .set_document_trashed(&trashed_guide.id, true)
+        .unwrap();
+    let WriteResult::Document(topic) = workspace
+        .write(
+            None,
+            WriteRequest::CreateTopicInstructions {
+                topic: InstructionTopic::Tickets,
+            },
+        )
+        .unwrap()
+    else {
+        panic!("expected a topic Document");
+    };
+
+    let plan = workspace.create_plan("Checkout").unwrap();
+    let open = workspace.create_ticket("Open work").unwrap();
+    let done = workspace.create_ticket("Done work").unwrap();
+    set_status(&mut workspace, &done.reference, Status::Done);
+    let planned = document(&mut workspace, "Planned notes");
+    let open_notes = document(&mut workspace, "Open notes");
+    let done_notes = document(&mut workspace, "Done notes");
+    let unlinked = document(&mut workspace, "Unlinked notes");
+    for id in [&planned, &active_guide.id] {
+        workspace.set_plan_document(&plan.id, id, true).unwrap();
+    }
+    workspace
+        .set_ticket_document(&open.reference, &open_notes, true)
+        .unwrap();
+    for id in [&done_notes, &topic.id] {
+        workspace
+            .set_ticket_document(&done.reference, id, true)
+            .unwrap();
+    }
+
+    let work = workspace.current_work(false).unwrap();
+    assert_eq!(work.groups.len(), 2);
+    assert_eq!(headings(&work.groups[0]), ["Planned notes"]);
+    assert_eq!(headings(&work.groups[1]), ["Open notes"]);
+    assert_eq!((work.finished, work.unlinked, work.trashed), (1, 1, 1));
+    assert_eq!(
+        workspace.finished_documents_page(1, 0, false).unwrap()[0].id,
+        done_notes
+    );
+    assert_eq!(
+        workspace.unlinked_documents_page(1, 0, false).unwrap()[0].id,
+        unlinked
+    );
+    assert!(
+        workspace
+            .finished_documents_page(1, 1, false)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        workspace
+            .unlinked_documents_page(1, 1, false)
+            .unwrap()
+            .is_empty()
+    );
+
+    assert_eq!(work.instructions.len(), 3);
+    assert_eq!(work.instructions[2].id, topic.id);
+    for id in [&active_guide.id, &unchosen_guide.id] {
+        assert!(work.instructions[..2].iter().any(|row| &row.id == id));
+    }
+    assert_eq!(workspace.current_work(true).unwrap(), work);
+
+    let by_title = workspace.documents_by_title_page(20, 0, false).unwrap();
+    for id in [&active_guide.id, &unchosen_guide.id, &topic.id] {
+        assert!(by_title.iter().any(|row| &row.id == id));
+    }
 }
 
 #[test]
