@@ -77,22 +77,69 @@ async function editor(page, name) {
       const token = document.createElement("span");
       token.style.backgroundColor = "var(--scrim-soft)";
       node.append(token);
-      const style = getComputedStyle(node);
       const appearance = {
-        blur: style.backdropFilter,
-        background: style.backgroundColor,
+        background: getComputedStyle(node).backgroundColor,
         softScrim: getComputedStyle(token).backgroundColor,
       };
       token.remove();
       return appearance;
     });
-  assert.equal(scrim.blur, "blur(8px)", "Instructions editor backdrop blur");
   assert.equal(
     scrim.background,
     scrim.softScrim,
     "Instructions editor soft scrim",
   );
   return dialog;
+}
+
+async function captureBackdropBlurs(page) {
+  // A hard edge above the dialog tests painted pixels, even when the browser
+  // reports support for a blur it cannot render.
+  const root = page.locator("#root");
+  await root.evaluate((node) => {
+    const probe = document.createElement("div");
+    probe.id = "modal-capture-blur-probe";
+    probe.style.cssText =
+      "position: fixed; left: calc(50% - 48px); top: 12px; width: 96px; height: 64px;" +
+      "z-index: 49; pointer-events: none; background: linear-gradient(90deg, black 50%, white 50%);";
+    node.append(probe);
+  });
+  try {
+    const edge = await page.screenshot({
+      clip: { x: width / 2 - 24, y: 44, width: 48, height: 1 },
+      scale: "css",
+      animations: "disabled",
+    });
+    const samples = await page.evaluate(async (png) => {
+      const image = new window.Image();
+      image.src = "data:image/png;base64," + png;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext("2d");
+      context.drawImage(image, 0, 0);
+      const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+      return [4, 20, 27, 43].map((x) => data[x * 4]);
+    }, edge.toString("base64"));
+    const [left, nearLeft, nearRight, right] = samples;
+    assert(
+      right - left > 100 &&
+        nearLeft - left > 12 &&
+        nearRight > nearLeft &&
+        right - nearRight > 12,
+      `Modal Capture paints a blurred edge (dark to light samples: ${samples.join(", ")})`,
+    );
+    assert.equal(
+      await root.evaluate((node) => getComputedStyle(node).filter),
+      "blur(8px)",
+      "Modal Capture background blur",
+    );
+  } finally {
+    await root
+      .locator("#modal-capture-blur-probe")
+      .evaluate((node) => node.remove());
+  }
 }
 
 async function focusedEditorFrame(page, dialog, capture) {
@@ -424,6 +471,7 @@ async function currentInstructions(page, capture, release) {
   await text(guide, "Ticket types").waitFor();
   await capture("I-Guide-popup");
   await editor(page, "Workflow guide");
+  await captureBackdropBlurs(page);
   await dot(guide);
   await focusedEditorFrame(page, guide, capture);
   await button(guide, "Edit Markdown source").click();
