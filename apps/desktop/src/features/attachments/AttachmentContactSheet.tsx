@@ -221,7 +221,9 @@ function ContactSheet({
             <div aria-hidden="true" className="attachment-contact-grid">
               {[0, 1, 2, 3].map((index) => (
                 <div key={index}>
-                  <Skeleton className="attachment-contact-placeholder" />
+                  <div className="attachment-contact-placeholder">
+                    <Skeleton />
+                  </div>
                   <div className="attachment-contact-caption">
                     <Skeleton className="h-3 w-3/4" />
                     <Skeleton className="h-3 w-1/2" />

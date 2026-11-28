@@ -11361,19 +11361,26 @@ test.each([
   async (name, read) => {
     let rejectRead: ((reason: unknown) => void) | undefined;
     let failed = false;
+    const started = vi.fn();
     const pending = new Promise((_, reject) => {
       rejectRead = reject;
     });
     bridge.invoke.mockImplementation((command: string, args) => {
       if (command === "workspace_info")
         return { tickets: 14, documents: 0, projects: 0, active_plans: 0 };
-      if (command === read && !failed) return pending;
+      if (command === read && !failed) {
+        started();
+        return pending;
+      }
       return bridgeDefault(command, args);
     });
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name }));
-    const header = screen.getByRole("heading", { name }).closest("header")!;
+    const header = (await screen.findByRole("heading", { name })).closest(
+      "header",
+    )!;
     expect(header.querySelector('[data-slot="count"]')).toBeNull();
+    await waitFor(() => expect(started).toHaveBeenCalled());
     failed = true;
     await act(async () => rejectRead?.(new Error("initial unavailable")));
     const retry = await screen.findByRole("button", { name: "Retry" });

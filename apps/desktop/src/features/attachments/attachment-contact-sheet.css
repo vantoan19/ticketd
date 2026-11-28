@@ -76,6 +76,7 @@
   overflow: hidden;
 }
 .attachment-contact-placeholder {
+  display: grid;
   aspect-ratio: 4 / 3;
 }
 .attachment-contact-tile .file-thumb[data-size="contact"] {
