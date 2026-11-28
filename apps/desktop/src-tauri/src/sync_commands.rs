@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use tauri_plugin_opener::OpenerExt;
 use ticketd_core::{
     DocumentPatch, Error, RecordKind, Status, SyncKind, SyncPartKind, SyncRecord, SyncValue,
-    TicketPatch, Version, Workspace, WriteRequest,
+    TicketPatch, TicketTagIcon, Version, Workspace, WriteRequest,
     drive::{
         DesktopOAuthClient, DriveError, DriveErrorKind, DriveRemote, GoogleTransport,
         PickerSession, PlatformCredentialStore,
@@ -243,6 +243,19 @@ fn display(workspace: &Workspace, value: Option<&SyncValue>) -> String {
     }
 }
 
+fn tag_icon_display(value: &SyncValue) -> (String, Option<String>) {
+    if let SyncValue::Text(text) = value
+        && let Ok(icon) = serde_json::from_str::<TicketTagIcon>(text)
+        && icon.validate().is_ok()
+    {
+        return match icon {
+            TicketTagIcon::Builtin { glyph } => (format!("{glyph:?}"), None),
+            TicketTagIcon::Image { png } => ("Uploaded image".into(), Some(png)),
+        };
+    }
+    ("Icon".into(), None)
+}
+
 #[derive(Debug, Serialize)]
 pub struct ConflictSummary {
     kind: SyncKind,
@@ -275,8 +288,12 @@ pub struct ConflictField {
     /// Set when the field is inside a section, whose key alone names nothing.
     section: Option<Section>,
     local: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    local_image_png: Option<String>,
     local_changed_at: Option<String>,
     remote: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remote_image_png: Option<String>,
     remote_changed_at: Option<String>,
     remote_device: String,
     /// Names the other value shown; sent back with the choice made on it.
@@ -397,27 +414,27 @@ fn conflict(
             .into_iter()
             .map(|field| {
                 let label = labels.get(&field.field);
-                let display = |value: Option<&SyncValue>| match (label, value) {
-                    (Some(group), None) => format!("No {}", group.to_lowercase()),
-                    (_, Some(SyncValue::Text(text)))
-                        if kind == SyncKind::TicketTagAppearance && field.field == "icon" =>
+                let display = |value: Option<&SyncValue>| {
+                    if let Some(value) = value
+                        && kind == SyncKind::TicketTagAppearance
+                        && field.field == "icon"
                     {
-                        match serde_json::from_str::<ticketd_core::TicketTagIcon>(text) {
-                            Ok(ticketd_core::TicketTagIcon::Builtin { glyph }) => {
-                                format!("{glyph:?}")
-                            }
-                            Ok(ticketd_core::TicketTagIcon::Image { .. }) => {
-                                "Uploaded image".into()
-                            }
-                            Err(_) => "Icon".into(),
-                        }
+                        return tag_icon_display(value);
                     }
-                    _ => display(workspace, value),
+                    let text = match (label, value) {
+                        (Some(group), None) => format!("No {}", group.to_lowercase()),
+                        _ => display(workspace, value),
+                    };
+                    (text, None)
                 };
+                let (local, local_image_png) = display(field.local.as_ref());
+                let (remote, remote_image_png) = display(field.remote.as_ref());
                 ConflictField {
                     section: section(&record, &field.field),
-                    local: display(field.local.as_ref()),
-                    remote: display(field.remote.as_ref()),
+                    local,
+                    local_image_png,
+                    remote,
+                    remote_image_png,
                     local_changed_at: field.local_changed_at,
                     remote_changed_at: field.remote_changed_at,
                     remote_device: field
@@ -1531,6 +1548,43 @@ mod tests {
         // Nothing records when a project was last changed here.
         assert_eq!(project.local_changed_at, None);
         assert!(project.remote_changed_at.is_some());
+    }
+
+    #[test]
+    fn uploaded_tag_images_are_returned_in_both_sync_review_choices() {
+        let mut desks = desks();
+        desks
+            .there
+            .create_ticket_tag_group("Type", &["bug".into()])
+            .unwrap();
+        let id = desks.there.ticket_tag_vocabulary().unwrap().tags[0]
+            .id
+            .clone();
+        desks.sync_there();
+        desks.sync_here();
+
+        let local = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGOQ7DnxH4QBEucE2SaWMZYAAAAASUVORK5CYII=";
+        let remote = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGN4Fq/xH4QBFcEE2aSWVnsAAAAASUVORK5CYII=";
+        for (desk, png) in [(&mut desks.here, local), (&mut desks.there, remote)] {
+            desk.update_ticket_tag_icon(&id, Some(&TicketTagIcon::Image { png: png.into() }))
+                .unwrap();
+        }
+        desks.sync_there();
+        desks.sync_here();
+
+        let shown = conflict(
+            &desks.here,
+            SyncKind::TicketTagAppearance,
+            &id,
+            Some(&desks.bound),
+        )
+        .unwrap();
+        let icon = &shown.fields[0];
+        assert_eq!(icon.field, "icon");
+        assert_eq!(icon.local, "Uploaded image");
+        assert_eq!(icon.remote, "Uploaded image");
+        assert_eq!(icon.local_image_png.as_deref(), Some(local));
+        assert_eq!(icon.remote_image_png.as_deref(), Some(remote));
     }
 
     /// A choice made without having seen the field in review.

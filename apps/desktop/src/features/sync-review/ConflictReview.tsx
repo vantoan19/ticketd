@@ -229,6 +229,7 @@ export function ConflictReview({
                           field={field}
                           value={local}
                           against={remote}
+                          imagePng={entry.local_image_png}
                         />
                       }
                     />
@@ -240,6 +241,7 @@ export function ConflictReview({
                           field={field}
                           value={remote}
                           against={local}
+                          imagePng={entry.remote_image_png}
                         />
                       }
                     />

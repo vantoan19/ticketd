@@ -50,6 +50,7 @@ const vocabularySchema = z.object({
 
 const removalSchema = z.object({
   group: groupSchema,
+  removal_id: z.uuid(),
   previous_order: z.array(z.string()),
   tags: z.array(z.object({ id: z.string(), name: z.string() })),
 });

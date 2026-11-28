@@ -58,6 +58,7 @@ export function TagAppearancePage({
   const [iconError, setIconError] = useState("");
   const [colorSaving, setColorSaving] = useState(false);
   const [descriptionSaving, setDescriptionSaving] = useState(false);
+  const descriptionSave = useRef<Promise<boolean> | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [colorError, setColorError] = useState("");
   const [descriptionError, setDescriptionError] = useState("");
@@ -110,23 +111,42 @@ export function TagAppearancePage({
       setColorSaving(false);
     }
   }
-  async function saveDescription() {
-    if (blocked || descriptionSaving || draft === null) return;
+  function saveDescription(): boolean | Promise<boolean> {
+    if (descriptionSave.current) return descriptionSave.current;
+    if (draft === null) return true;
     const trimmed = draft.trim();
     if (trimmed === (tag.description ?? "")) {
       setDraft(null);
-      return;
+      return true;
     }
+    if (blocked) return false;
     setDescriptionSaving(true);
     setDescriptionError("");
-    try {
-      await ticketTagGroupsClient.updateDescription(tag.id, trimmed || null);
-      await wrote();
-      setDraft(null);
-    } catch (reason) {
-      setDescriptionError(failureText(reason, "save the tag description"));
-    } finally {
-      setDescriptionSaving(false);
+    descriptionSave.current = ticketTagGroupsClient
+      .updateDescription(tag.id, trimmed || null)
+      .then(async () => {
+        await wrote();
+        setDraft(null);
+        return true;
+      })
+      .catch((reason: unknown) => {
+        setDescriptionError(failureText(reason, "save the tag description"));
+        return false;
+      })
+      .finally(() => {
+        descriptionSave.current = null;
+        setDescriptionSaving(false);
+      });
+    return descriptionSave.current;
+  }
+  function back() {
+    // A pointer click may have started this save on blur. Escape can get here first.
+    const saved = saveDescription();
+    if (saved === true) onBack();
+    else if (saved !== false) {
+      void saved.then((success) => {
+        if (success) onBack();
+      });
     }
   }
   return (
@@ -138,7 +158,7 @@ export function TagAppearancePage({
         <TagChoiceIcon color={tag.color} icon={tag.icon} size="tile" />
       }
       lede={`${group} · ${plural(tag.usage_count, "ticket")}`}
-      onBack={onBack}
+      onBack={back}
     >
       {blocked && (
         <p role="status" className="text-sm text-muted-foreground">
