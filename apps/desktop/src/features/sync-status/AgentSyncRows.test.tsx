@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -16,16 +17,11 @@ import { SettingsStateContext } from "@/features/settings/use-settings-state";
 import { SidebarSyncStatus } from "./SidebarSyncStatus";
 import { agentUsageClient, type HarnessUsage } from "./agent-usage";
 
-vi.mock("./agent-usage", async (original) => ({
-  ...(await original<typeof import("./agent-usage")>()),
-  agentUsageClient: { read: vi.fn() },
-}));
-
 vi.mock("@/lib/api/agent-skills", () => ({
   agentSkillsClient: { install: vi.fn() },
 }));
 
-const read = vi.mocked(agentUsageClient.read);
+const read = vi.spyOn(agentUsageClient, "read");
 const openSettings = vi.fn();
 const refreshIndicators = vi.fn();
 const readUsage = (percent: number): HarnessUsage => ({
@@ -43,7 +39,9 @@ const readUsage = (percent: number): HarnessUsage => ({
   ],
 });
 
-beforeEach(() => read.mockReset());
+beforeEach(() => {
+  read.mockReset();
+});
 afterEach(cleanup);
 
 async function openPopup(
@@ -88,7 +86,7 @@ async function openPopup(
 }
 
 test.each([79, 80, 100])(
-  "shows the tightest reported window at %s%%",
+  "shows the tightest window with %i percent consumed",
   async (percent) => {
     read.mockResolvedValue(readUsage(percent));
     const row = await openPopup();
@@ -147,7 +145,9 @@ test("keeps the skill fix while usage is unavailable and skips refresh for Antig
     await screen.findByRole("region", { name: "Codex details" }),
   );
   expect(card.getByText("Older than this app")).toBeTruthy();
-  fireEvent.click(card.getByRole("button", { name: "Update skill" }));
+  await act(async () =>
+    fireEvent.click(card.getByRole("button", { name: "Update skill" })),
+  );
   expect(agentSkillsClient.install).toHaveBeenCalledWith("codex", false);
   const other = screen.getByRole("button", { name: "Antigravity" });
   fireEvent.click(other, { detail: 1 });
@@ -176,10 +176,12 @@ test("drops an in-flight reading when the window regains focus and checks the ne
   });
   const row = await openPopup();
   expect(await screen.findByText("Reading usage…")).toBeTruthy();
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
   fireEvent.focus(window);
   expect(read).toHaveBeenCalledTimes(1);
   await act(async () => settleFirst(readUsage(100)));
   expect(await screen.findByText("Signed out")).toBeTruthy();
+  expect(read).toHaveBeenCalledTimes(2);
   expect(screen.queryByText("Limit reached")).toBeNull();
   fireEvent.click(row, { detail: 1 });
   expect(screen.queryByText("sam@example.com")).toBeNull();
