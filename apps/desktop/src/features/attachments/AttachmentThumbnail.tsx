@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Archive,
   File,
@@ -9,7 +9,9 @@ import {
   FileText,
   FileVideo,
 } from "lucide-react";
-import { attachments, type Attachment } from "@/lib/api/attachments";
+import type { Attachment } from "@/lib/api/attachments";
+import { useStill } from "./attachment-still";
+import { useNearViewport } from "./use-near-viewport";
 import { fileType, type FileFamily } from "./file-words";
 import "./attachment-thumbnail.css";
 
@@ -46,57 +48,43 @@ export function FileIcon({
 export function AttachmentThumbnail({
   file,
   size = "icon",
+  available = true,
 }: {
   file: Attachment;
   size?: "icon" | "row" | "tile" | "navigator";
+  available?: boolean;
 }) {
-  const [image, setImage] = useState<{ id: string; url: string } | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  const candidate =
-    file.kind === "local_snapshot" &&
-    !file.quarantined &&
-    // The native protocol buffers responses; a library must not auto-load many 100 MB images.
-    // Larger images keep their icon and remain available through the explicit shared preview.
-    file.size_bytes !== null &&
-    file.size_bytes <= 5 * 1024 * 1024 &&
-    /\.(png|jpe?g|gif|webp|bmp)$/i.test(file.original_filename);
-  useEffect(() => {
-    if (!candidate) return;
-    let current = true;
-    void (async () => {
-      const workspace = await attachments.workspaceId();
-      const info = await attachments.preview(workspace, file.id);
-      if (
-        current &&
-        info.status === "available" &&
-        info.media_type?.startsWith("image/")
-      )
-        setImage({
-          id: file.id,
-          url: attachments.mediaUrl(workspace, file.id),
-        });
-    })().catch(() => {});
-    return () => {
-      current = false;
-    };
-  }, [candidate, file.id]);
-  const shown = candidate && image?.id === file.id && failed !== file.id;
+  const [ref, near] = useNearViewport<HTMLSpanElement>();
+  const still = useStill(
+    file,
+    near && available,
+    size === "navigator" ? "picture-or-pdf" : "picture",
+  );
+  const [failedPdf, setFailedPdf] = useState<string | null>(null);
+  const picture = still?.kind === "image" ? still : null;
+  const pdf = still?.kind === "pdf" && failedPdf !== still.url ? still : null;
+  const shown = picture?.loaded || pdf;
   return (
     <span
+      ref={ref}
       className="file-thumb"
       data-size={size === "icon" ? undefined : size}
       data-image={shown ? "" : undefined}
       aria-hidden="true"
     >
-      {shown ? (
+      {!shown && <FileIcon family={fileType(file.original_filename).family} />}
+      {picture && (
         <img
-          src={image.url}
-          loading="lazy"
+          key={picture.url}
+          src={picture.url}
+          hidden={!picture.loaded}
           alt=""
-          onError={() => setFailed(file.id)}
+          onLoad={picture.onLoad}
+          onError={picture.onError}
         />
-      ) : (
-        <FileIcon family={fileType(file.original_filename).family} />
+      )}
+      {pdf && (
+        <img src={pdf.url} alt="" onError={() => setFailedPdf(pdf.url)} />
       )}
     </span>
   );
