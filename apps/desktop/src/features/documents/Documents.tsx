@@ -71,6 +71,10 @@ import {
 } from "./api";
 import { DocumentEditor, type DocumentReading } from "./DocumentEditor";
 import { useWorkspaceChange } from "@/lib/workspace-change";
+import {
+  WorkflowGuideLabel,
+  WorkflowGuideMenuItem,
+} from "@/features/instructions/WorkflowGuideDocument";
 
 /**
  * Every page from the first up to `offset`, in order: "Show 50 more" appends
@@ -183,7 +187,7 @@ export function Documents({
   const [unlinked, setUnlinked] = useState<DocumentSummary[]>([]);
   const [unlinkedOffset, setUnlinkedOffset] = useState(0);
   const [unlinkedLoaded, setUnlinkedLoaded] = useState(false);
-  /** Plan groups and Open tickets start open; the two folds of old work start closed. */
+  /** Plan groups, Open tickets and Instructions start open; the two folds of old work start closed. */
   const groupOpen = (key: string, fallback = true) =>
     documentGroups[key] ?? fallback;
   const toggleGroup = (key: string, fallback = true) =>
@@ -622,9 +626,18 @@ export function Documents({
     ? results.filter((doc) => !matchesTitle(doc.heading, query))
     : [];
   const ranked = wordSearch ? [...titleHits, ...bodyHits] : results;
-  // Current work: the Plan groups in order, then Open tickets, with the two folds last.
-  const groups = work?.groups ?? [];
-  const groupKey = (plan: { id: string } | null) => plan?.id ?? "open-tickets";
+  // Current work: Plan groups, Open tickets, then Instructions, with the two folds last.
+  const groups = (work?.groups ?? []).map(({ plan, documents }) => ({
+    key: plan?.id ?? "open-tickets",
+    label: plan?.name ?? "Open tickets",
+    documents,
+  }));
+  if (work?.instructions?.length)
+    groups.push({
+      key: "instructions",
+      label: "Instructions",
+      documents: work.instructions,
+    });
   const currentCount = groups.reduce(
     (sum, group) => sum + group.documents.length,
     0,
@@ -654,7 +667,7 @@ export function Documents({
         ? [
             ...groupPins,
             ...groups.flatMap((group) =>
-              groupOpen(groupKey(group.plan)) ? group.documents : [],
+              groupOpen(group.key) ? group.documents : [],
             ),
             ...(finishedShown ? finished : []),
             ...(unlinkedShown ? unlinked : []),
@@ -663,7 +676,7 @@ export function Documents({
   if (!showTrash && !searching && view === "current") {
     rovingItems.push(...groupPins.map((doc) => doc.id));
     for (const group of groups) {
-      const key = groupKey(group.plan);
+      const key = group.key;
       rovingItems.push(`group:${key}`);
       if (groupOpen(key)) rovingItems.push(...group.documents.map((d) => d.id));
     }
@@ -778,9 +791,18 @@ export function Documents({
       {items.map((doc, index) => {
         const pinned = pins.some((p) => p.id === doc.id);
         const date = doc.updated_at ? listTime(doc.updated_at) : "";
-        const context = grouped
-          ? groupRowContext(doc)
-          : documentRowContext(doc);
+        const context =
+          doc.role?.kind === "workflow_guide" ? (
+            inTrash ? (
+              "Workflow guide"
+            ) : (
+              <WorkflowGuideLabel id={doc.id} enabled={active} />
+            )
+          ) : grouped ? (
+            groupRowContext(doc)
+          ) : (
+            documentRowContext(doc)
+          );
         const tabStop = tabRow === doc.id && !tabRowClaimed;
         if (tabStop) tabRowClaimed = true;
         const snippet =
@@ -1070,18 +1092,12 @@ export function Documents({
           />
         )
       )}
-      {groups.map((group) => {
-        const key = groupKey(group.plan);
+      {groups.map(({ key, label, documents }) => {
         const open = groupOpen(key);
         return (
           <div key={key} className="documents-group-block">
-            {groupHeader(
-              key,
-              group.plan?.name ?? "Open tickets",
-              group.documents.length,
-              open,
-            )}
-            {open && list(group.documents, "", false, true)}
+            {groupHeader(key, label, documents.length, open)}
+            {open && list(documents, "", false, key !== "instructions")}
           </div>
         );
       })}
@@ -1563,6 +1579,19 @@ export function Documents({
         <DocumentEditor
           key={selected.id}
           initial={selected}
+          {...(selected.role?.kind === "workflow_guide" && {
+            workflowGuide: {
+              label: (
+                <WorkflowGuideLabel id={selected.id} enabled={active} dot />
+              ),
+              menuItem: (
+                <WorkflowGuideMenuItem
+                  id={selected.id}
+                  onAction={readerAction}
+                />
+              ),
+            },
+          })}
           {...(reading && { reading })}
           active={active}
           pinned={pins.some((p) => p.id === selected.id)}

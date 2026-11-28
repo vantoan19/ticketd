@@ -12,7 +12,8 @@ import { Documents } from "./Documents";
 import { documents, type CurrentWork, type DocumentSummary } from "./api";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 
-vi.mock("./api", () => ({
+vi.mock("./api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./api")>()),
   documents: {
     links: vi.fn().mockResolvedValue([[], []]),
     currentWork: vi.fn(),

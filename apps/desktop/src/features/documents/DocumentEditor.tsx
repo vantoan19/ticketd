@@ -53,6 +53,7 @@ import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -87,6 +88,7 @@ import { DocumentPicker } from "@/features/tickets/DocumentPicker";
 import { documentLinkMarkdown } from "./document-link";
 import { documents, type Document, type DocumentSummary } from "./api";
 import { DocumentMeta } from "./DocumentMeta";
+import { topicCopy } from "@/features/instructions/topic-copy";
 import { readingMinutes } from "./reading-time";
 import { DocumentDetails } from "./DocumentDetails";
 import { LinkedItems } from "./DocumentLinked";
@@ -319,6 +321,8 @@ type DocumentEditorProps = {
   /** Reader header pin toggle; omitted when the host cannot pin. */
   pinned?: boolean;
   onTogglePin?: () => void;
+  /** Guide selection comes from the Workspace’s Instructions read. */
+  workflowGuide?: { label: ReactNode; menuItem: ReactNode };
   /** Bumped by the host (sidebar "Documents") to ask the reader to save and return to the list. */
   closeRequest?: number;
   /** Label of the reader's footer button; the Documents list says where it returns to. */
@@ -349,6 +353,7 @@ function RecoveredDocumentEditor({
   active = true,
   pinned = false,
   onTogglePin,
+  workflowGuide,
   closeRequest = 0,
   backLabel = "Back to work",
   children,
@@ -1034,6 +1039,15 @@ function RecoveredDocumentEditor({
     else void save();
   };
   const locked = trashed || transitioning;
+  const role = row ? row.role : reader?.role;
+  const roleMetadata =
+    role?.kind === "instructions"
+      ? `Read before ${topicCopy[role.topic].before}`
+      : role?.kind === "workflow_guide"
+        ? trashed
+          ? "Workflow guide"
+          : (workflowGuide?.label ?? "Workflow guide")
+        : undefined;
   const heading =
     title.trim() ||
     savedDocument?.heading ||
@@ -1152,7 +1166,7 @@ function RecoveredDocumentEditor({
       aria-label="Title"
       rows={1}
       placeholder="Title"
-      readOnly={locked || restoringCapture}
+      readOnly={locked || restoringCapture || role?.kind === "instructions"}
       value={titleValue}
       onChange={(event) =>
         changeTitle(event.target.value.replace(/[\r\n]+/g, " "))
@@ -1759,6 +1773,13 @@ function RecoveredDocumentEditor({
                         if (panel) event.preventDefault();
                       }}
                     >
+                      {!locked &&
+                        role?.kind === "workflow_guide" &&
+                        workflowGuide && (
+                          <DropdownMenuGroup>
+                            {workflowGuide.menuItem}
+                          </DropdownMenuGroup>
+                        )}
                       <DropdownMenuItem onSelect={() => setPanel("details")}>
                         <Info aria-hidden="true" />
                         Details
@@ -1942,6 +1963,7 @@ function RecoveredDocumentEditor({
           <>
             <DocumentMeta
               row={row}
+              role={roleMetadata}
               updatedAt={updatedAt}
               minutes={readingMinutes(readSource)}
               storage={(isSaved || reviewRequired) && statusLine}

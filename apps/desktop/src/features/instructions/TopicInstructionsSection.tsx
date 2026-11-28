@@ -23,43 +23,8 @@ import { useWrote, type ReadState } from "@/lib/workspace-reads";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import { instructions, type WorkspaceInstructions } from "./api";
 import { InstructionsEditor } from "./InstructionsEditor";
+import { topicCopy } from "./topic-copy";
 import { useInstructionTrash } from "./use-instruction-trash";
-
-const topicCopy = {
-  tickets: {
-    label: "Tickets",
-    when: "When agents create or change a ticket",
-    before: "ticket work",
-  },
-  updates: {
-    label: "Updates",
-    when: "When agents post an update to a ticket’s Activity",
-    before: "posting an update",
-  },
-  documents: {
-    label: "Documents",
-    when: "When agents write a Document",
-    before: "writing a Document",
-  },
-  files: {
-    label: "Files",
-    when: "When agents attach files to tickets or Documents",
-    before: "attaching files",
-  },
-  evidence: {
-    label: "Evidence",
-    when: "When agents record branches, pull requests and checks",
-    before: "recording evidence",
-  },
-  plans: {
-    label: "Plans",
-    when: "When agents break work into a Plan",
-    before: "planning",
-  },
-} satisfies Record<
-  InstructionTopic,
-  { label: string; when: string; before: string }
->;
 
 export function TopicInstructionsSection({
   instructions: read,
