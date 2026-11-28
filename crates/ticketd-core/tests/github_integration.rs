@@ -318,7 +318,7 @@ fn a_verified_project_pin_resumes_equivalent_filters_without_an_active_login() {
            (id, name, provider, site, configuration, account, account_key, contract_version, saved_at, revision)
          VALUES
             ('one','First','github','','{"repositories":["o/r"],"labels":["bug","urgent"]}','octo','id:1',2,'2026-01-01T00:00:00Z','one'),
-            ('two','Second','github','','{"repositories":["o/r"],"labels":["urgent","bug","bug"]}','octo','id:1',2,'2026-01-01T00:00:00Z','two');
+            ('two','Second','github','','{"repositories":["o/r"],"labels":["urgent","bug","bug"]}','OCTO','octo',2,'2026-01-01T00:00:00Z','two');
          INSERT INTO projects (id, name, path, remote)
          VALUES ('project','Project','/tmp/ticketd-fixture','github.com/o/r');"#,
     ).unwrap();

@@ -45,8 +45,10 @@ export function usePublishTarget(ticket?: Ticket): {
 /**
  * Whether and how a local ticket can be published, read from the core. It reads
  * again whenever what decides the answer changes (the ticket's title, description,
- * status, trash or attempt, or the source being saved). The rail uses the
- * preview for the current input once the core has returned it.
+ * status, trash or attempt, or the source being saved). Text edits keep the
+ * rail's action in place while it refreshes. Opening publication reads a new
+ * preview for the exact content. A routing or eligibility change clears the
+ * previous answer immediately.
  */
 export function usePublicationPreview(
   ticket: Ticket | undefined,
@@ -57,17 +59,16 @@ export function usePublicationPreview(
     preview: PublicationPreview;
   } | null>(null);
   const reference = ticket?.reference;
-  const basis = JSON.stringify([
-    ticket?.reference,
+  const routeBasis = JSON.stringify([
+    reference,
     ticket?.project_id,
-    ticket?.title,
-    ticket?.body,
     ticket?.status,
     ticket?.trashed,
     ticket?.publication?.state,
     target?.provider,
     target?.saved,
   ]);
+  const contentBasis = JSON.stringify([ticket?.title, ticket?.body]);
   const provider = target?.provider;
 
   useEffect(() => {
@@ -75,7 +76,7 @@ export function usePublicationPreview(
     let active = true;
     sourcesClient.previewPublication(reference, provider).then(
       (found) => {
-        if (active) setResult({ basis, preview: found });
+        if (active) setResult({ basis: routeBasis, preview: found });
       },
       () => {
         if (active) setResult(null);
@@ -84,8 +85,8 @@ export function usePublicationPreview(
     return () => {
       active = false;
     };
-  }, [provider, reference, basis]);
-  return result?.basis === basis ? result.preview : null;
+  }, [provider, reference, routeBasis, contentBasis]);
+  return result?.basis === routeBasis ? result.preview : null;
 }
 
 /** Desktop wording of the core's eligibility reason; no eligibility decisions here. */
