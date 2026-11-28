@@ -104,7 +104,8 @@ pub use attachment_browse::{AttachmentBrowseSort, AttachmentBrowseType};
 mod attachment_cleanup;
 mod attachment_current_work;
 pub use attachment_current_work::{
-    AttachmentBrowseRow, AttachmentCurrentWork, AttachmentWorkGroup,
+    AttachmentBrowseRow, AttachmentCurrentWork, AttachmentFilesSearch, AttachmentSearchSource,
+    AttachmentSearchStack, AttachmentWorkGroup,
 };
 mod attachment_home;
 pub use attachment_home::{AttachmentHome, AttachmentHomePlan};

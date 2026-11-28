@@ -9,6 +9,7 @@ import {
 import { IconButton } from "@/components/ui/icon-button";
 import { Item } from "@/components/ui/item";
 import { Progress } from "@/components/ui/progress";
+import { SearchHighlight } from "@/components/ui/search-highlight";
 import { StatusDot } from "@/components/ui/status-dot";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -41,6 +42,7 @@ export function AttachmentRow({
   roving,
   onOpen,
   menu,
+  query = "",
 }: {
   row: AttachmentSearchResult | AttachmentBrowseRow;
   availability: Availability | undefined;
@@ -50,6 +52,7 @@ export function AttachmentRow({
   roving: GroupedListItemProps;
   onOpen: () => void;
   menu: ReactNode;
+  query?: string;
 }) {
   const file = row.attachment;
   const context =
@@ -128,7 +131,9 @@ export function AttachmentRow({
             {...thumbnail}
           />
           <span className="attachment-mrow-text">
-            <span className="attachment-mrow-name">{file.display_name}</span>
+            <span className="attachment-mrow-name">
+              <SearchHighlight text={file.display_name} terms={[query]} />
+            </span>
             <span className="attachment-mrow-caption" id={captionId}>
               {state === "Missing" ? (
                 <StatusLabel tone="attention" size="caption">

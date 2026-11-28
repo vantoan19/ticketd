@@ -365,7 +365,7 @@ export function AttachmentPreview({
             )
           )
             return;
-          if (matchesShortcut(event, "attachments-details")) {
+          if (file && matchesShortcut(event, "attachments-details")) {
             event.preventDefault();
             details.toggle();
           } else if (matchesShortcut(event, "attachments-open")) {

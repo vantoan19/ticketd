@@ -425,6 +425,17 @@ pub fn current_work_attachments() -> Result<ticketd_core::AttachmentCurrentWork,
 }
 
 #[tauri::command(async)]
+pub fn search_files(
+    search: String,
+    state: ticketd_core::AttachmentState,
+    limit: u32,
+) -> Result<ticketd_core::AttachmentFilesSearch, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.search_files(&search, state, limit))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
 pub fn attachment_home_set(
     id: String,
 ) -> Result<Vec<ticketd_core::AttachmentBrowseRow>, BridgeFailure> {

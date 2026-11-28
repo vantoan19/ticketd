@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   attachments,
+  type AttachmentFilesSearch,
   type AttachmentState,
   type AttachmentSearchResult,
 } from "@/lib/api/attachments";
@@ -40,6 +41,7 @@ export function useAttachmentSearch(
   refresh = 0,
   holdLiveChanges = false,
   enabled = true,
+  searchWork = false,
 ) {
   const incomingRevision = useWorkspaceChange();
   const [revision, setRevision] = useState(incomingRevision);
@@ -53,15 +55,25 @@ export function useAttachmentSearch(
     const timer = window.setTimeout(() => setQuery(search), SEARCH_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [query, search]);
-  const key = JSON.stringify([query, state, ticket, limit, revision, refresh]);
+  const key = JSON.stringify([
+    query,
+    state,
+    ticket,
+    limit,
+    revision,
+    refresh,
+    searchWork,
+  ]);
   const [result, setResult] = useState<{
     files: AttachmentSearchResult[];
+    matches: AttachmentFilesSearch | null;
     key: string | null;
     answered: { search: string; state: AttachmentState; limit: number };
     known: boolean;
     error: FailureDescription | null;
   }>({
     files: [],
+    matches: null,
     key: null,
     known: false,
     answered: { search, state, limit },
@@ -71,39 +83,51 @@ export function useAttachmentSearch(
     if (!enabled) return;
     let current = true;
     const answered = { search: query, state, limit };
-    void attachments
-      .search({
-        search: searchTerm(query).trim(),
-        state,
-        ticket,
-        offset: 0,
-        limit,
-      })
-      .then(
-        (files) => {
-          if (current)
-            setResult({ files, key, answered, known: true, error: null });
-        },
-        (reason: unknown) => {
-          if (current)
-            setResult((previous) => ({
-              ...previous,
-              key,
-              error: describeFailure(reason, "load files"),
-            }));
-        },
-      );
+    const term = searchTerm(query).trim();
+    // A pasted link still finds its stable ID and can reach quarantined files.
+    const request =
+      searchWork &&
+      term !== "" &&
+      term === query.trim() &&
+      state !== "quarantined"
+        ? attachments.searchFiles(term, state, limit).then((matches) => ({
+            files: [],
+            matches,
+          }))
+        : attachments
+            .search({ search: term, state, ticket, offset: 0, limit })
+            .then((files) => ({ files, matches: null }));
+    void request.then(
+      (answer) => {
+        if (current)
+          setResult({ ...answer, key, answered, known: true, error: null });
+      },
+      (reason: unknown) => {
+        if (current)
+          setResult((previous) => ({
+            ...previous,
+            key,
+            error: describeFailure(reason, "load files"),
+          }));
+      },
+    );
     return () => {
       current = false;
     };
-  }, [query, state, ticket, limit, key, enabled]);
+  }, [query, state, ticket, limit, key, enabled, searchWork]);
+  const matches = searchWork ? result.matches : null;
   return {
     files: result.files,
+    matches,
     known: result.known,
     error: result.error,
     answered: result.answered,
     loading: result.key === null,
     pending: result.key !== key || query !== search,
-    more: result.files.length >= result.answered.limit,
+    more: matches
+      ? matches.names.length < matches.names_count ||
+        matches.homes.reduce((count, home) => count + home.files.length, 0) <
+          matches.work_count
+      : result.files.length >= result.answered.limit,
   };
 }

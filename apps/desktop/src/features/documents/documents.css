@@ -221,15 +221,6 @@
   left: 0;
   display: flex;
 }
-/* The words a search matched: the accent fill and a 1.5px foreground underline (the board's
-   .hit), so a match never relies on colour alone. */
-.document-list mark {
-  padding: 0 1px;
-  border-radius: var(--radius-segment);
-  background: var(--accent);
-  box-shadow: inset 0 -1.5px 0 var(--foreground);
-  color: inherit;
-}
 /* The two groups of a word search (the board's .lgrp): a 12/16 muted name, 8px, its count. */
 .documents-list-view h2.documents-search-heading {
   display: flex;

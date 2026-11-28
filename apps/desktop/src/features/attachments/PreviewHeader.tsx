@@ -449,15 +449,17 @@ export function PreviewHeader({
             {link && (
               <CopyButton text={link} label="Copy link" icon={<Link />} />
             )}
-            <IconButton
-              label="Details"
-              shortcut={shortcutLabel("attachments-details")}
-              aria-keyshortcuts={ariaKeyShortcuts("attachments-details")}
-              aria-pressed={details.shown}
-              onClick={details.toggle}
-            >
-              <PanelRight />
-            </IconButton>
+            {file && (
+              <IconButton
+                label="Details"
+                shortcut={shortcutLabel("attachments-details")}
+                aria-keyshortcuts={ariaKeyShortcuts("attachments-details")}
+                aria-pressed={details.shown}
+                onClick={details.toggle}
+              >
+                <PanelRight />
+              </IconButton>
+            )}
             {file && (
               <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
                 <DropdownMenuTrigger asChild>

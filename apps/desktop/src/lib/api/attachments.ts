@@ -111,6 +111,27 @@ export type AttachmentBrowseRow = z.infer<typeof attachmentBrowseRowSchema>;
 export type AttachmentBrowseSort = "added" | "opened" | "name" | "largest";
 export type AttachmentBrowseType =
   "all" | "pictures" | "pdfs" | "reports" | "text" | "archives" | "video";
+const attachmentFilesSearchSchema = lazySchema(() =>
+  z.object({
+    names: z.array(attachmentBrowseRowSchema),
+    homes: z.array(
+      z.object({
+        source: z.union([
+          attachmentHomeSchema,
+          z.object({
+            kind: z.literal("plan"),
+            id: z.string(),
+            title: z.string(),
+          }),
+        ]),
+        files: z.array(attachmentBrowseRowSchema),
+      }),
+    ),
+    names_count: z.number().int().nonnegative(),
+    work_count: z.number().int().nonnegative(),
+  }),
+);
+export type AttachmentFilesSearch = z.infer<typeof attachmentFilesSearchSchema>;
 const attachmentCurrentWorkSchema = lazySchema(() =>
   z.object({
     groups: z.array(
@@ -515,6 +536,11 @@ export const attachments = {
       .array(attachmentSearchResultSchema)
       .parse(await invoke("search_attachments", { query }));
   },
+  async searchFiles(search: string, state: AttachmentState, limit: number) {
+    return attachmentFilesSearchSchema.parse(
+      await invoke("search_files", { search, state, limit }),
+    );
+  },
   async recordOpen(workspace: string, id: string) {
     return z
       .string()
@@ -531,17 +557,15 @@ export const attachments = {
     quarantined: boolean,
     offset: number,
   ) {
-    return z
-      .array(attachmentBrowseRowSchema)
-      .parse(
-        await invoke("browse_attachments", {
-          fileType,
-          sort,
-          quarantined,
-          limit: 50,
-          offset,
-        }),
-      );
+    return z.array(attachmentBrowseRowSchema).parse(
+      await invoke("browse_attachments", {
+        fileType,
+        sort,
+        quarantined,
+        limit: 50,
+        offset,
+      }),
+    );
   },
   async homeSet(id: string) {
     return z
