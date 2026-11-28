@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { TestReads } from "@/lib/workspace-reads/testing";
 import {
   cleanup,
   fireEvent,
@@ -42,7 +43,9 @@ test.each([false, true])(
             ticket={{ ...ticket, trashed: false }}
             folder="/work/api"
           />
-          <ChatsView />
+          <TestReads>
+            <ChatsView />
+          </TestReads>
         </ChatProvider>
       </ChatClientContext>,
     );
@@ -119,7 +122,9 @@ test("a Codex Chat can find skills after its Project folder is missing", async (
           ticket={{ ...ticket, trashed: false }}
           folder="/work/missing"
         />
-        <ChatsView />
+        <TestReads>
+          <ChatsView />
+        </TestReads>
       </ChatProvider>
     </ChatClientContext>,
   );

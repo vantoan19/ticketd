@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { ChatClientContext } from "@/features/chats/client";
@@ -41,7 +42,9 @@ async function showList() {
     <ChatClientContext value={client}>
       <ChatProvider>
         <StatusLineRegion>
-          <ChatsView />
+          <TestReads>
+            <ChatsView />
+          </TestReads>
         </StatusLineRegion>
       </ChatProvider>
     </ChatClientContext>,
@@ -104,7 +107,9 @@ test("a Chat that now needs you travels to its group, then its fill arrives", as
     <ChatClientContext value={client}>
       <ChatProvider>
         <StatusLineRegion>
-          <ChatsView />
+          <TestReads>
+            <ChatsView />
+          </TestReads>
         </StatusLineRegion>
       </ChatProvider>
     </ChatClientContext>,
