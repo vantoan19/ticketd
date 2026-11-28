@@ -47,6 +47,8 @@ function fileRow(
     home,
     used_in: Number(Boolean(home)),
     legacy_drafts_pending: false,
+    pdf_pages: null,
+    missing: false,
     opened: false,
     last_opened_at: null,
   } satisfies AttachmentBrowseRow;

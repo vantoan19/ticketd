@@ -418,6 +418,17 @@ pub fn record_attachment_open(workspace: String, id: String) -> Result<String, B
 }
 
 #[tauri::command(async)]
+pub fn record_attachment_pdf_pages(
+    workspace: String,
+    id: String,
+    pages: u32,
+) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.record_attachment_pdf_pages(&workspace, &id, pages))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
 pub fn current_work_attachments(
     file_type: Option<ticketd_core::AttachmentBrowseType>,
 ) -> Result<ticketd_core::AttachmentCurrentWork, BridgeFailure> {

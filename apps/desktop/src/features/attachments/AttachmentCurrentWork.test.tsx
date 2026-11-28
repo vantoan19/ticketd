@@ -50,6 +50,8 @@ function row(name: string, id = name): AttachmentBrowseRow {
     home,
     used_in: 1,
     legacy_drafts_pending: false,
+    pdf_pages: null,
+    missing: false,
     opened: true,
     last_opened_at: "2026-11-28T00:00:00.000Z",
   };
@@ -60,6 +62,8 @@ test("the Files pane clears the opened file's dot and leaves other rows unread",
   const second = row("Follow-up trace", "follow-up");
   const files = [first, second].map((file) => ({
     ...file,
+    pdf_pages: null,
+    missing: false,
     opened: false,
     last_opened_at: null,
   }));
@@ -404,6 +408,8 @@ test("the stack folds by chevron and arrow keys and remembers its open state", a
 test("a stack stays unread until its final file opens in the viewer", async () => {
   const last = {
     ...row("Light"),
+    pdf_pages: null,
+    missing: false,
     opened: false,
     last_opened_at: null,
   };

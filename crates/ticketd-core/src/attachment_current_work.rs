@@ -20,6 +20,8 @@ use crate::{
 pub struct AttachmentBrowseRow {
     pub attachment: Attachment,
     pub family: AttachmentFamily,
+    pub missing: bool,
+    pub pdf_pages: Option<u32>,
     pub home: Option<AttachmentHome>,
     pub used_in: u32,
     pub legacy_drafts_pending: bool,
@@ -82,6 +84,16 @@ pub(crate) fn migrate_attachment_opens(tx: &Transaction<'_>) -> Result<(), Error
     Ok(())
 }
 
+pub(crate) fn migrate_attachment_pdf_pages(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.execute_batch(
+        "CREATE TABLE attachment_pdf_pages (
+             attachment_id TEXT PRIMARY KEY NOT NULL REFERENCES attachments(id) ON DELETE CASCADE,
+             pages INTEGER NOT NULL CHECK (pages > 0)
+         );",
+    )?;
+    crate::change_token::track(tx, "attachment_pdf_pages")
+}
+
 impl Workspace {
     /// Record a file shown on this computer and return the time of this visit.
     /// Stills and reads ahead use the preview reads without calling this method.
@@ -103,8 +115,32 @@ impl Workspace {
             })
     }
 
+    /// Remember a count from a successful local PDF preview. Snapshot identifiers
+    /// are immutable, so subsequent previews need not write the measurement again.
+    pub fn record_attachment_pdf_pages(
+        &self,
+        workspace: &str,
+        id: &str,
+        pages: u32,
+    ) -> Result<(), Error> {
+        if pages == 0 {
+            return Err(Error::Attachment(
+                "a PDF must have at least one page".into(),
+            ));
+        }
+        self.connection.execute(
+            "INSERT INTO attachment_pdf_pages (attachment_id, pages)
+             SELECT a.id, ?3 FROM attachments a JOIN attachment_workspace w ON w.singleton = 1
+             WHERE a.id = ?1 AND w.id = ?2 AND a.purge_state = 'retained'
+               AND a.kind = 'local_snapshot' AND attachment_browse_type(a.original_filename) = 'pdfs'
+             ON CONFLICT(attachment_id) DO NOTHING",
+            params![id, workspace, pages],
+        )?;
+        Ok(())
+    }
+
     /// Files classified by their live home, with Current work grouped by Plan.
-    /// Counts and rows come from the same snapshot without inspecting stored bytes.
+    /// Counts and rows come from the same read without reading the stored bytes.
     pub fn current_work_attachments(&self) -> Result<AttachmentCurrentWork, Error> {
         self.current_work_attachments_of_type(AttachmentBrowseType::All)
     }
@@ -127,7 +163,7 @@ impl Workspace {
                        row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row
                 FROM classified_work w WHERE bucket = 'current'
              ), {usage}
-             SELECT {ATTACHMENT_COLUMNS}, w.*, o.last_opened_at,
+             SELECT {ATTACHMENT_COLUMNS}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,
                     coalesce(u.used_in, 0) AS used_in,
                     (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending,
                     totals.*,
@@ -136,6 +172,7 @@ impl Workspace {
              LEFT JOIN attachments a ON a.id = w.attachment_id
              LEFT JOIN usage_counts u ON u.attachment_id = a.id
              LEFT JOIN attachment_opens o ON o.attachment_id = a.id
+             LEFT JOIN attachment_pdf_pages pdf ON pdf.attachment_id = a.id
              {ORDER_JOINS}"
         ))?;
         let mut rows = statement.query([file_type.key()])?;
@@ -156,7 +193,7 @@ impl Workspace {
             if work.current == 0 {
                 break;
             }
-            current.push(OrderedFile::read(row, &mut source_positions)?);
+            current.push(OrderedFile::read(self, row, &mut source_positions)?);
         }
         work.groups = group_work(current, &source_positions);
         Ok(work)
@@ -242,7 +279,7 @@ impl Workspace {
                 FROM ranked_entries m LEFT JOIN attachment_homes h ON h.attachment_id = m.attachment_id
                 WHERE entry_rank <= ?3
              ), {usage}
-             SELECT {ATTACHMENT_COLUMNS}, w.*, totals.*, o.last_opened_at,
+             SELECT {ATTACHMENT_COLUMNS}, w.*, totals.*, o.last_opened_at, pdf.pages AS pdf_pages,
                     coalesce(u.used_in, 0) AS used_in,
                     (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending,
                     {ORDER_COLUMNS}
@@ -250,6 +287,7 @@ impl Workspace {
              LEFT JOIN attachments a ON a.id = w.attachment_id
              LEFT JOIN usage_counts u ON u.attachment_id = a.id
              LEFT JOIN attachment_opens o ON o.attachment_id = a.id
+             LEFT JOIN attachment_pdf_pages pdf ON pdf.attachment_id = a.id
              {ORDER_JOINS}
              ORDER BY w.name_match DESC, w.entry_rank, w.position"
         ))?;
@@ -261,10 +299,10 @@ impl Workspace {
             results.names_count = row.get("names_count")?;
             results.work_count = row.get("work_count")?;
             match row.get("name_match")? {
-                Some(true) => results.names.push(browse_row(row)?),
+                Some(true) => results.names.push(self.browse_row(row)?),
                 Some(false) => {
                     let rank = row.get("entry_rank")?;
-                    let file = OrderedFile::read(row, &mut positions)?;
+                    let file = OrderedFile::read(self, row, &mut positions)?;
                     if let Some((last, _, files)) = stacks.last_mut()
                         && *last == rank
                     {
@@ -328,20 +366,21 @@ impl Workspace {
                 FROM attachment_homes w JOIN selected_home h
                   ON w.ticket_id IS h.ticket_id AND w.document_id IS h.document_id
              ), {usage}
-             SELECT {ATTACHMENT_COLUMNS}, w.*, o.last_opened_at,
+             SELECT {ATTACHMENT_COLUMNS}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,
                     coalesce(u.used_in, 0) AS used_in,
                     (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending,
                     {ORDER_COLUMNS}
              FROM shown w JOIN attachments a ON a.id = w.attachment_id
              LEFT JOIN usage_counts u ON u.attachment_id = a.id
              LEFT JOIN attachment_opens o ON o.attachment_id = a.id
+             LEFT JOIN attachment_pdf_pages pdf ON pdf.attachment_id = a.id
              {ORDER_JOINS}"
         ))?;
         let mut rows = statement.query([id])?;
         let mut files = Vec::new();
         let mut positions = HashMap::new();
         while let Some(row) = rows.next()? {
-            files.push(OrderedFile::read(row, &mut positions)?);
+            files.push(OrderedFile::read(self, row, &mut positions)?);
         }
         sort_home(&mut files, &positions);
         Ok(files.into_iter().map(|file| file.row).collect())
@@ -396,18 +435,19 @@ impl Workspace {
                 FROM classified_work w JOIN attachments a ON a.id = w.attachment_id
                 WHERE bucket = ?2 ORDER BY a.added_at DESC, a.rowid DESC LIMIT ?3 OFFSET ?4
              ), {usage}
-             SELECT {ATTACHMENT_COLUMNS}, w.*, o.last_opened_at,
+             SELECT {ATTACHMENT_COLUMNS}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,
                     coalesce(u.used_in, 0) AS used_in,
                     (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending
              FROM shown w JOIN attachments a ON a.id = w.attachment_id
              LEFT JOIN usage_counts u ON u.attachment_id = a.id
              LEFT JOIN attachment_opens o ON o.attachment_id = a.id
+             LEFT JOIN attachment_pdf_pages pdf ON pdf.attachment_id = a.id
              ORDER BY a.added_at DESC, a.rowid DESC"
         ))?;
         Ok(statement
             .query_map(
                 params![file_type.key(), bucket, limit.min(100), offset],
-                browse_row,
+                |row| self.browse_row(row),
             )?
             .collect::<Result<_, _>>()?)
     }
@@ -456,20 +496,24 @@ pub(crate) fn usage() -> String {
     )
 }
 
-pub(crate) fn browse_row(row: &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow> {
-    let has_home = row.get::<_, Option<String>>("ticket_id")?.is_some()
-        || row.get::<_, Option<String>>("document_id")?.is_some();
-    let attachment = attachment_row(row)?;
-    let last_opened_at: Option<String> = row.get("last_opened_at")?;
-    Ok(AttachmentBrowseRow {
-        family: attachment.family(),
-        attachment,
-        home: has_home.then(|| home_from_row(row)).transpose()?,
-        used_in: row.get("used_in")?,
-        legacy_drafts_pending: row.get("legacy_drafts_pending")?,
-        opened: last_opened_at.is_some(),
-        last_opened_at,
-    })
+impl Workspace {
+    pub(crate) fn browse_row(&self, row: &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow> {
+        let has_home = row.get::<_, Option<String>>("ticket_id")?.is_some()
+            || row.get::<_, Option<String>>("document_id")?.is_some();
+        let attachment = attachment_row(row)?;
+        let last_opened_at: Option<String> = row.get("last_opened_at")?;
+        Ok(AttachmentBrowseRow {
+            family: attachment.family(),
+            missing: self.snapshot_missing(&attachment),
+            pdf_pages: row.get("pdf_pages")?,
+            attachment,
+            home: has_home.then(|| home_from_row(row)).transpose()?,
+            used_in: row.get("used_in")?,
+            legacy_drafts_pending: row.get("legacy_drafts_pending")?,
+            opened: last_opened_at.is_some(),
+            last_opened_at,
+        })
+    }
 }
 
 struct OrderedFile {
@@ -483,7 +527,11 @@ struct OrderedFile {
 }
 
 impl OrderedFile {
-    fn read(row: &Row<'_>, source_positions: &mut SourcePositions) -> rusqlite::Result<Self> {
+    fn read(
+        workspace: &Workspace,
+        row: &Row<'_>,
+        source_positions: &mut SourcePositions,
+    ) -> rusqlite::Result<Self> {
         let source_id: String = row.get("source_id")?;
         if let Some(markdown) = row.get::<_, Option<String>>("source_markdown")? {
             let mut positions = HashMap::new();
@@ -493,7 +541,7 @@ impl OrderedFile {
             source_positions.insert(source_id.clone(), positions);
         }
         Ok(Self {
-            row: browse_row(row)?,
+            row: workspace.browse_row(row)?,
             added_order: row.get("added_order")?,
             priority: row.get("priority")?,
             source_order: row.get("source_order")?,

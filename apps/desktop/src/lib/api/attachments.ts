@@ -100,6 +100,8 @@ const attachmentBrowseRowSchema = lazySchema(() =>
   z.object({
     attachment: attachmentSchema,
     family: attachmentFamilySchema,
+    pdf_pages: z.number().int().positive().nullable(),
+    missing: z.boolean(),
     home: attachmentHomeSchema.nullable(),
     used_in: z.number().int().nonnegative(),
     opened: z.boolean(),
@@ -571,6 +573,9 @@ export const attachments = {
         ...(fileType !== "all" && { fileType }),
       }),
     );
+  },
+  async recordPdfPages(workspace: string, id: string, pages: number) {
+    await invoke("record_attachment_pdf_pages", { workspace, id, pages });
   },
   async recordOpen(workspace: string, id: string) {
     return z

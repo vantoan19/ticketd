@@ -126,6 +126,9 @@ async function pdfStill(
   const still = await schedule(async () => {
     const document = await openPdf(await attachments.pdf(workspace, id));
     try {
+      void attachments
+        .recordPdfPages(workspace, id, document.pages.length)
+        .catch(() => {});
       const first = document.pages[0]!;
       const scale = Math.min(
         PAPER_WIDTH / first.width,

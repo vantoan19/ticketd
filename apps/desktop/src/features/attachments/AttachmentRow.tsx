@@ -22,8 +22,13 @@ import { formatDateTime, listTime } from "@/lib/format";
 import type { Availability } from "@/lib/sync-review-api";
 import { AttachmentThumbnailFrame } from "./AttachmentThumbnail";
 import { useNearStill } from "./attachment-still";
-import { fileHomeLabel, fileType, stateWord, usageWord } from "./file-words";
-import { formatSize } from "./format-size";
+import {
+  fileCaption,
+  fileHomeLabel,
+  fileType,
+  stateWord,
+  usageWord,
+} from "./file-words";
 
 export function FileUnreadDot() {
   return (
@@ -67,11 +72,7 @@ export function AttachmentRow({
   const downloading = availability?.state === "downloading";
   const notDownloaded = availability?.state === "not_downloaded";
   const missing =
-    "missing" in row &&
-    Boolean(row.missing) &&
-    availabilityKnown &&
-    !notDownloaded &&
-    !downloading;
+    Boolean(row.missing) && availabilityKnown && !notDownloaded && !downloading;
   const state = stateWord(file, missing);
   const storage =
     file.kind === "external_reference"
@@ -86,19 +87,15 @@ export function AttachmentRow({
     availabilityKnown && !notDownloaded && !downloading,
     "picture-or-pdf",
   );
-  const pages = thumbnail.still?.kind === "pdf" ? thumbnail.still.pages : null;
+  const pages =
+    ("pdf_pages" in row ? row.pdf_pages : null) ??
+    (thumbnail.still?.kind === "pdf" ? thumbnail.still.pages : null);
   const addedAt = file.added_at;
   const time = addedAt ? listTime(addedAt) : null;
-  const type = fileType(file.original_filename);
-  const family = "family" in row ? row.family : type.family;
-  const fileFacts = [
-    type.word.replace(/ archive$/, ""),
-    pages
-      ? `${pages} ${pages === 1 ? "page" : "pages"}`
-      : file.size_bytes !== null && formatSize(file.size_bytes),
-  ].filter(Boolean);
+  const family =
+    "family" in row ? row.family : fileType(file.original_filename).family;
   const facts = [
-    ...(family === "image" ? [] : fileFacts),
+    family !== "image" && fileCaption(file, pages),
     downloading ? "Downloading…" : storage,
     context,
   ]

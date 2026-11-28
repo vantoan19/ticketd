@@ -250,6 +250,8 @@ export function attachmentBrowseFixture(
     home: null,
     used_in: 0,
     legacy_drafts_pending: false,
+    pdf_pages: null,
+    missing: false,
     opened: false,
     last_opened_at: null,
     ...details,

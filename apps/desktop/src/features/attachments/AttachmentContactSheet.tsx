@@ -36,7 +36,7 @@ import type { FailureDescription } from "@/lib/api/describe-failure";
 import { AttachmentThumbnailFrame } from "./AttachmentThumbnail";
 import { useNearStill } from "./attachment-still";
 import type { AttachmentStack } from "./attachment-list-entries";
-import { fileType } from "./file-words";
+import { fileCaption } from "./file-words";
 import { formatSize } from "./format-size";
 import "./attachment-contact-sheet.css";
 
@@ -222,13 +222,12 @@ function ContactSheetTiles({
         data-many={rows.length > 4 || undefined}
         aria-label="Contact sheet files"
       >
-        {rows.map(({ attachment: file, family }) => {
-          const state = availability.of(file.id)?.state;
+        {rows.map((row) => {
+          const state = availability.of(row.attachment.id)?.state;
           return (
-            <li key={file.id}>
+            <li key={row.attachment.id}>
               <ContactSheetTile
-                file={file}
-                family={family}
+                row={row}
                 available={
                   availability.known &&
                   state !== "not_downloaded" &&
@@ -245,28 +244,20 @@ function ContactSheetTiles({
 }
 
 function ContactSheetTile({
-  file,
-  family,
+  row,
   available,
   onSelect,
 }: {
-  file: Attachment;
-  family: AttachmentBrowseRow["family"];
+  row: AttachmentBrowseRow;
   available: boolean;
   onSelect: (file: Attachment) => void;
 }) {
+  const { attachment: file, family } = row;
   const captionId = useId();
   const thumbnail = useNearStill(file, available, "picture-or-pdf");
-  const type = fileType(file.original_filename);
-  const pages = thumbnail.still?.kind === "pdf" ? thumbnail.still.pages : null;
-  const facts = [
-    type.word.replace(/ archive$/, ""),
-    pages
-      ? `${pages} ${pages === 1 ? "page" : "pages"}`
-      : file.size_bytes !== null && formatSize(file.size_bytes),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const pages =
+    row.pdf_pages ??
+    (thumbnail.still?.kind === "pdf" ? thumbnail.still.pages : null);
   return (
     <button
       type="button"
@@ -280,7 +271,7 @@ function ContactSheetTile({
         <Tooltip content={file.display_name} overflowOnly>
           <span className="attachment-contact-name">{file.display_name}</span>
         </Tooltip>
-        <small id={captionId}>{facts}</small>
+        <small id={captionId}>{fileCaption(file, pages)}</small>
       </span>
     </button>
   );

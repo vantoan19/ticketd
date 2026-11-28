@@ -79,6 +79,8 @@ function serveFile(
                 home,
                 used_in: 1,
                 legacy_drafts_pending: false,
+                pdf_pages: null,
+                missing: false,
                 opened: true,
                 last_opened_at: "2026-11-28T00:00:00.000Z",
               },

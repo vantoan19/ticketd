@@ -80,6 +80,9 @@ export function PdfStage({
       if (!active) return;
       try {
         const document = await openPdf(bytes);
+        void attachments
+          .recordPdfPages(workspace, file.id, document.pages.length)
+          .catch(() => {});
         if (!active) document.destroy();
         else {
           opened = document;

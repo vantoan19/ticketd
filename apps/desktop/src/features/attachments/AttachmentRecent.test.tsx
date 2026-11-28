@@ -51,6 +51,8 @@ function file(name: string, date: Date, sameHome = false): AttachmentBrowseRow {
       : null,
     used_in: sameHome ? 1 : 0,
     legacy_drafts_pending: false,
+    pdf_pages: null,
+    missing: false,
     opened: false,
     last_opened_at: null,
   };
@@ -130,6 +132,25 @@ async function choose(name: string, option: string | RegExp) {
   });
   fireEvent.click(await screen.findByRole("menuitemradio", { name: option }));
 }
+
+test("Recent shows a known page count even for a PDF too large for a still", async () => {
+  const large = file("Release report.pdf", addedOn(0));
+  large.attachment.id = "large-pdf";
+  large.attachment.size_bytes = 16 * 1024 * 1024;
+  large.pdf_pages = 25;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "browse_attachments") return [large];
+    return bridgeDefault(command);
+  });
+
+  render(<AttachmentLibrary />);
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await screen.findByRole("button", {
+    name: "Release report.pdf",
+    description: /PDF · 25 pages/,
+  });
+  expect(invoke).not.toHaveBeenCalledWith("attachment_pdf", expect.anything());
+});
 
 test("the Files menu requests each Recent sort", async () => {
   const recent = file("Follow-up plan.pdf", addedOn(0));
