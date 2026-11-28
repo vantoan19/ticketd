@@ -100,6 +100,46 @@ pub enum LoginState {
     Unknown,
 }
 
+/// A device-local account observation from the harness, independent of any Chat.
+#[derive(serde::Serialize)]
+pub struct HarnessUsage {
+    pub state: UsageState,
+    pub account: Option<String>,
+    pub plan: Option<String>,
+    /// Unix seconds when the harness last answered the usage request.
+    pub read_at: Option<u64>,
+    pub windows: Vec<UsageWindow>,
+}
+
+impl HarnessUsage {
+    pub fn empty(state: UsageState) -> Self {
+        Self {
+            state,
+            account: None,
+            plan: None,
+            read_at: None,
+            windows: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageState {
+    Reported,
+    NotReported,
+    Unavailable,
+    SignedOut,
+}
+
+#[derive(serde::Serialize)]
+pub struct UsageWindow {
+    pub label: String,
+    pub used_percent: f64,
+    /// Unix seconds, when the harness supplies a reset.
+    pub resets_at: Option<u64>,
+}
+
 /// Effective support for one operation, with the behavior it has and why we believe it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Capability<B> {
@@ -1206,6 +1246,11 @@ pub trait HarnessAdapter: Send + Sync {
 
     /// Probes the installation, login and capabilities without starting a session.
     async fn inspect(&self) -> Inspection;
+
+    /// Reads the harness's account and usage without opening a Chat.
+    async fn read_usage(&self) -> HarnessUsage {
+        HarnessUsage::empty(UsageState::NotReported)
+    }
 
     /// Starts a provider process for `request.generation` with a new or resumed
     /// native session.

@@ -17,7 +17,7 @@ use crate::supervisor::{Command, Reply, Supervisor, bounded_close};
 use crate::unattended::{UnattendedChat, set_aside_first_message};
 use crate::{
     ContextUsage, HarnessAdapter, HarnessCommand, HarnessOptions, HarnessRuntime, HarnessSettings,
-    Inspection, InteractionAnswer, InteractionKind, Problem, ProblemKind, SettingKey,
+    HarnessUsage, Inspection, InteractionAnswer, InteractionKind, Problem, ProblemKind, SettingKey,
     SettingOutcome, StartSettings, SteeringBehavior, Subscription,
 };
 use crate::{StopReason, TurnEnding};
@@ -659,6 +659,15 @@ impl ChatHost {
             .get(harness)
             .ok_or_else(|| HostError::HarnessUnavailable(harness.to_owned()))?;
         Ok(adapter.inspect().await)
+    }
+
+    pub async fn read_usage(&self, harness: &str) -> Result<HarnessUsage, HostError> {
+        let adapter = self
+            .inner
+            .adapters
+            .get(harness)
+            .ok_or_else(|| HostError::HarnessUnavailable(harness.to_owned()))?;
+        Ok(adapter.read_usage().await)
     }
 
     /// A snapshot and the updates that follow it. Attaching never starts a harness.

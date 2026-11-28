@@ -59,7 +59,7 @@ try {
   const popup = await browser.$('[role="dialog"][data-variant="status"]');
   await popup.waitForDisplayed();
   await browser.keys(["ArrowDown"]);
-  const drive = await popup.$("button*=Google Drive");
+  const drive = await popup.$('button[aria-label="Google Drive"]');
   await browser.waitUntil(() =>
     browser.execute((button) => document.activeElement === button, drive),
   );

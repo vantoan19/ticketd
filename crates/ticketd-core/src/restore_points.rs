@@ -112,7 +112,16 @@ impl Workspace {
 
     /// [`Workspace::save_daily_restore_point_at`] for the person's clock.
     pub fn save_daily_restore_point(&self) -> Result<Option<RestorePoint>, Error> {
-        self.save_daily_restore_point_at(Local::now().fixed_offset())
+        self.save_daily_restore_point_with(|| {})
+    }
+
+    /// Like [`Workspace::save_daily_restore_point`], calling `started` only when a new
+    /// point is about to be written, after checking the day and taking the folder lock.
+    pub fn save_daily_restore_point_with(
+        &self,
+        started: impl FnOnce(),
+    ) -> Result<Option<RestorePoint>, Error> {
+        self.save_daily_restore_point_at_with(Local::now().fixed_offset(), started)
     }
 
     /// Saves today's restore point unless one was already saved today: the first call on each
@@ -121,6 +130,14 @@ impl Workspace {
     pub fn save_daily_restore_point_at(
         &self,
         now: DateTime<FixedOffset>,
+    ) -> Result<Option<RestorePoint>, Error> {
+        self.save_daily_restore_point_at_with(now, || {})
+    }
+
+    fn save_daily_restore_point_at_with(
+        &self,
+        now: DateTime<FixedOffset>,
+        started: impl FnOnce(),
     ) -> Result<Option<RestorePoint>, Error> {
         let folder = self.restore_points_folder()?;
         fs::create_dir_all(&folder).map_err(io)?;
@@ -134,6 +151,7 @@ impl Workspace {
         {
             return Ok(None);
         }
+        started();
         self.save_point(&folder, RestorePointKind::Daily, now)
             .map(Some)
     }
