@@ -65,8 +65,11 @@
   font-size: var(--text-preview);
   line-height: var(--text-preview-line);
 }
-.ticket-outline .ui-button[aria-current] {
+/* The square list row keeps the marker straight beside the rounded button. */
+.ticket-outline li:has(> .ui-button[aria-current]) {
   box-shadow: -2px 0 0 var(--foreground);
+}
+.ticket-outline .ui-button[aria-current] {
   color: var(--foreground);
   font-weight: 500;
 }

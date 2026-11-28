@@ -231,7 +231,7 @@
 }
 /* With nothing open, the list or board takes the full width rather than
    cutting titles beside an empty detail pane (list R-04); an open card shows
-   in a 520px peek over the right of the board, which never resizes (S5).
+   in a 728px peek over the right of the board, which never resizes (S5).
    !important: the panel library sets flex inline on the panels (see
    styles.css). */
 .ticket-workspace.unselected :is(#list, [data-view-id="list"]),
@@ -255,7 +255,7 @@
   right: 0;
   bottom: 0;
   z-index: 20;
-  width: min(520px, 100%) !important;
+  width: min(728px, 100%) !important;
   flex: none !important;
 }
 .ticket-peek-footer {
