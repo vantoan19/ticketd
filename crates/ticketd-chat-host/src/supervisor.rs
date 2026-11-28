@@ -111,6 +111,7 @@ pub(crate) enum Command {
         native_id: String,
         reply: Reply<()>,
     },
+    RecoverStorage(Reply<()>),
     ResumeQueue(Reply<()>),
     /// The person asked for one queued input to go out now, ahead of the queue.
     SendQueuedNow {
@@ -1009,6 +1010,13 @@ impl Supervisor {
             }
             Command::StopSubAgent { native_id, reply } => {
                 let _ = reply.send(self.stop_sub_agent(&native_id).await);
+            }
+            Command::RecoverStorage(reply) => {
+                if self.storage_failed.is_some() {
+                    // A check must not restart a queue that was running before the failure.
+                    self.queue_started = false;
+                }
+                let _ = reply.send(self.recover_storage());
             }
             Command::ResumeQueue(reply) => {
                 let _ = reply.send(self.resume_queue().await);
