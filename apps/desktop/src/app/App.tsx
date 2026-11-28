@@ -273,9 +273,6 @@ function AppContent() {
   const [view, setViewState] = useState<View>("tickets");
   useEffect(() => setReportedRoute(view), [view]);
   const chat = useChatFeature();
-  // Turning Chat off hides its screen at once; the Chats themselves are kept.
-  if ((view === "chats" || view === "automations") && !chat.enabled)
-    setViewState("tickets");
   // A clicked Chat notification shows the Chats screen; it opens the Chat itself.
   const [seenChatOpen, setSeenChatOpen] = useState(0);
   if (chat.openRequest && chat.openRequest.n !== seenChatOpen) {
@@ -347,6 +344,7 @@ function AppContent() {
   const [documentCommands, setDocumentCommands] =
     useState<DocumentCommands | null>(null);
   const [documentListRequest, setDocumentListRequest] = useState(0);
+  const [fullWidthTicketRequest, setFullWidthTicketRequest] = useState(0);
   const [creatingPlan, setCreatingPlan] = useState(false);
   // Settings opens on Set up ticketd until it is finished or hidden.
   const { setupHidden, setupFinished, settingsPage } = usePreferences();
@@ -357,9 +355,8 @@ function AppContent() {
   useEffect(() => {
     if (view !== "settings") return;
     const page = navSectionOf(settingsSection);
-    if (page && page !== "setup" && (page !== "automations" || chat.enabled))
-      setPreference("settingsPage", page);
-  }, [view, settingsSection, chat.enabled]);
+    if (page && page !== "setup") setPreference("settingsPage", page);
+  }, [view, settingsSection]);
   const openView = (next: typeof view) => {
     if (next === "documents") {
       // Sidebar "Documents" returns to the list, not to where a reader came from.
@@ -375,7 +372,6 @@ function AppContent() {
           setupPending,
           needs: needsPageRef.current,
           last: settingsPage,
-          chatsOn: chat.enabled,
         }),
       );
     }
@@ -682,8 +678,6 @@ function AppContent() {
     !workspace.plansFailure &&
     (!infoRead || (looksNew && !(workspace.listKnown && workspace.plansKnown)));
   const goTo = (target: GoTo) => {
-    if ((target === "chats" || target === "automations") && !chat.enabled)
-      return;
     if (target === "all" || target === "ready" || target === "trash") {
       scope(target);
       setView("tickets");
@@ -856,7 +850,7 @@ function AppContent() {
     setRunTarget({ id, key: Date.now() });
     setView("automations");
   };
-  useAutomationNotifications(chat.enabled, openNotifiedTicket, openRun);
+  useAutomationNotifications(openNotifiedTicket, openRun);
   const hasWorkspaceBand = Boolean(workspaceProblem || recoveryNotices);
   const bandReserved = useBandContinuity(
     hasWorkspaceBand,
@@ -934,9 +928,7 @@ function AppContent() {
   const documentsMounted = useVisited(view === "documents" || capture);
   const chatsMounted = useVisited(view === "chats");
   return (
-    // Runs open in the Automations page, which is there only while Chat is on.
-    // Without it a run's Inbox entry opens its ticket instead.
-    <RunNavigation value={chat.enabled ? openRun : null}>
+    <RunNavigation value={openRun}>
       <ShellNavigation
         setup={{
           newTicket: (trigger) => {
@@ -944,12 +936,10 @@ function AppContent() {
             setCreateStatus(undefined);
             setCreating(true);
           },
-          startChat: chat.enabled
-            ? () => {
-                setNewChatRequest((count) => count + 1);
-                openView("chats");
-              }
-            : null,
+          startChat: () => {
+            setNewChatRequest((count) => count + 1);
+            openView("chats");
+          },
           newTicketDisabledReason: createDisabledReason,
         }}
         graph={(id, options) => {
@@ -968,6 +958,8 @@ function AppContent() {
         <TicketNavigation.Provider
           value={(reference) => {
             setSelected(reference);
+            if (view === "chats")
+              setFullWidthTicketRequest((count) => count + 1);
             setView("tickets");
           }}
         >
@@ -1236,7 +1228,6 @@ function AppContent() {
                               resolveReturnFocus={resolvePaletteFocus}
                               onOpenChange={setPaletteOpen}
                               go={goTo}
-                              chatsEnabled={chat.enabled}
                               workspaceNotice={
                                 deferredWorkspaceLabel
                                   ? {
@@ -1340,9 +1331,7 @@ function AppContent() {
                                         }
                                         waitingChats={chat.overview.needs_you}
                                         waitingRuns={
-                                          chat.enabled
-                                            ? (counts?.runs_needing_you ?? 0)
-                                            : 0
+                                          counts?.runs_needing_you ?? 0
                                         }
                                         unreadInbox={counts?.unread_inbox ?? 0}
                                       />
@@ -1696,7 +1685,7 @@ function AppContent() {
                                         />
                                       </div>
                                     )}
-                                    {chat.enabled && chatsMounted && (
+                                    {chatsMounted && (
                                       <div
                                         className="context-view-wrapper"
                                         hidden={
@@ -1711,7 +1700,7 @@ function AppContent() {
                                         />
                                       </div>
                                     )}
-                                    {chat.enabled && view === "automations" && (
+                                    {view === "automations" && (
                                       <div
                                         className="context-view-wrapper"
                                         hidden={graphOrigin !== null}
@@ -1754,6 +1743,9 @@ function AppContent() {
                                             key={`tickets:${recoveryGeneration}`}
                                             workspace={workspace}
                                             bulk={bulk}
+                                            fullWidthRequest={
+                                              fullWidthTicketRequest
+                                            }
                                             projectNotice={
                                               !scopedProject?.archived && (
                                                 <ProjectRemoteNote

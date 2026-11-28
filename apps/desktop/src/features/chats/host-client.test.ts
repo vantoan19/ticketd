@@ -37,7 +37,6 @@ const response = (text: string) => ({
 
 /** A backend that answers from a table and lets the test push feed messages and events. */
 function stubBridge(replies: Record<string, unknown> = {}) {
-  let stored = false;
   const channels: ((message: unknown) => void)[] = [];
   const events = new Map<string, (payload: unknown) => void>();
   const invoke = vi.fn(async (command: string) => {
@@ -58,13 +57,6 @@ function stubBridge(replies: Record<string, unknown> = {}) {
     channel: (onMessage) => channels.push(onMessage),
     pickFolder: async () => null,
     saveFile: async () => null,
-    stored: {
-      get: () => stored,
-      set: (value) => {
-        stored = value;
-        return true;
-      },
-    },
   };
   return {
     bridge,
@@ -72,7 +64,6 @@ function stubBridge(replies: Record<string, unknown> = {}) {
     events,
     /** Sends on the feed of the nth `chat_open`. */
     push: (message: unknown, feed = 0) => channels[feed]?.(message),
-    stored: () => stored,
   };
 }
 
@@ -296,34 +287,6 @@ describe("the desktop Chat client", () => {
       chatId: "c1",
       subAgent: "sa-bypass",
     });
-  });
-
-  it("keeps the Experimental choice and tells the backend, which starts with Chat off", async () => {
-    const stub = stubBridge();
-    const client = createHostChatClient(stub.bridge);
-    expect(await client.getEnabled()).toBe(false);
-    expect(stub.invoke).not.toHaveBeenCalled();
-
-    await client.setEnabled(true);
-
-    expect(stub.stored()).toBe(true);
-    expect(await createHostChatClient(stub.bridge).getEnabled()).toBe(true);
-    expect(stub.invoke).toHaveBeenLastCalledWith("chat_set_enabled", {
-      enabled: true,
-    });
-  });
-
-  it("does not leave Chat switched on when the backend could not start it", async () => {
-    const stub = stubBridge({
-      chat_set_enabled: { code: "failed", message: "workspace unavailable" },
-    });
-    const client = createHostChatClient(stub.bridge);
-
-    await expect(client.setEnabled(true)).rejects.toThrow(
-      "workspace unavailable",
-    );
-
-    expect(stub.stored()).toBe(false);
   });
 
   it("passes on overview and quit events only when they are well formed", async () => {

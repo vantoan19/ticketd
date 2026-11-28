@@ -60,7 +60,7 @@ const steer = (
 });
 
 async function open(chat: MockChat, tree = (view: React.ReactNode) => view) {
-  const client = createMockChatClient({ enabled: true, chats: [chat] });
+  const client = createMockChatClient({ chats: [chat] });
   render(
     <ChatClientContext value={client}>
       <ChatProvider>
@@ -149,10 +149,7 @@ test("a Chat asks the pane's status line to rise from its tray, not from the pan
     setInset: () => {},
     setAbove,
   };
-  const client = createMockChatClient({
-    enabled: true,
-    chats: [working([])],
-  });
+  const client = createMockChatClient({ chats: [working([])] });
   render(
     <ChatClientContext value={client}>
       <ChatProvider>

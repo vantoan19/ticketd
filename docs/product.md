@@ -207,7 +207,7 @@ opens the graph to understand dependency chains.
 - **Settings.** One window of pages in five groups, each page opening with its title
   and one line saying what it is for: **Preferences** (Appearance, Attention),
   **Workspace** (Workspace sync, Files, Backups & export), **AI** (Command line, Agent
-  skills, Agents, and Automations while Chats are on), **Connections** (Ticket sources)
+  skills, Agents, and Automations), **Connections** (Ticket sources)
   and **Help** (Keyboard shortcuts, Diagnostics, About). A search field above the groups
   finds a setting by name. Things you can have several of, such as a connection, are rows
   on their page that open in place with a way back; the sidebar never lists them.
@@ -738,19 +738,17 @@ file bytes.
 
 ### Native Chats
 
-Native Chat is experimental and off by default (Settings › Agents). A Chat hosts the
-person's own installed Claude Code, Codex or Antigravity harness with its own sign-in. ticketd
-detects the installation and guides the person to the harness's login; it does not
+Open Chats from the workspace sidebar. A Chat uses the person's installed
+Claude Code, Codex or Antigravity harness with its own sign-in. ticketd detects the installation and guides the person to the harness's login; it does not
 collect OAuth tokens, proxy model requests, or change billing. Settings › Agents lists
-the agents found on this computer even while Chats are off (it asks each program only
-its version, never its sign-in); with Chats on it shows each one's readiness and the
-one fix a missing sign-in needs, and opening one shows its sign-in, its program and
-what New Chat last started it with.
+the agents found on this computer, their readiness, and a fix for a missing sign-in.
+Opening an agent shows its sign-in, its program, and the choices last used in New Chat.
 
 - **Identity.** A Chat is a standalone Workspace conversation that can start without a
   project or ticket and link to several projects, tickets, and Documents without being
   owned by any. It keeps the harness it was created with and needs an execution folder
   (an existing one or a persistent managed one). Ticket detail lists a ticket's Chats.
+  Opening a ticket link from the Chats view shows the ticket at full width.
   Before sending, the person picks the harness and, from what it reports, its model,
   effort, and permission mode. Full access, where the harness edits and runs
   commands without asking, is a choice for a person's Chat.
@@ -835,10 +833,10 @@ what New Chat last started it with.
 
 ### Automations
 
-Automations belong to the experimental Chat feature and appear in Settings only while
-Chat is on ([ADR 0012](adr/0012-automations-on-a-workspace-event-log.md)). An
-**Automation** is a Workspace record with one trigger, conditions that must all pass,
-and a flow of steps that can branch.
+Automations appear in the workspace sidebar and in Settings › Automations
+([ADR 0012](adr/0012-automations-on-a-workspace-event-log.md)). An **Automation**
+is a Workspace record with one trigger, conditions that must all pass, and a
+flow of steps that can branch.
 
 - **Triggers.** A ticket is created or updated, changes status, gains or loses a tag,
   or receives an authored update; or the Automation runs on a schedule or by hand.

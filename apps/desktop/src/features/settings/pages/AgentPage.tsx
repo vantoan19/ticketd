@@ -46,13 +46,9 @@ import { workspaceClient } from "@/lib/api/workspace";
  * is set; each fact belongs to the agent or to New Chat.
  */
 export function AgentPage({ id, onBack }: { id: string; onBack: () => void }) {
-  const { enabled } = useChatFeature();
   // The Agents page already checked; this reads that answer, and rechecks when
   // the window regains focus (a person signs in in a terminal and comes back).
-  const { checks, checkAgain } = useAgentChecks({
-    active: enabled,
-    readOnShow: false,
-  });
+  const { checks, checkAgain } = useAgentChecks({ readOnShow: false });
   const info = useHarnessCatalog().find((entry) => entry.id === id);
   const agent = checks.harnesses.find((entry) => entry.id === id);
   const settled = checks.phase === "done" || checks.phase === "failed";

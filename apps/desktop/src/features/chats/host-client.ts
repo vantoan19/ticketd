@@ -14,7 +14,6 @@ import {
   harnessInfoSchema,
   harnessOptionsSchema,
   harnessSkillSchema,
-  harnessInstallationSchema,
   harnessStatusSchema,
   linkedRecordSchema,
   settingChangeSchema,
@@ -25,7 +24,6 @@ import {
   type LinkedRecord,
   projectRefSchema,
 } from "@/features/chats/client";
-import { loadPreferences, setPreference } from "@/lib/preferences";
 import { projectSchema } from "@/lib/api/client";
 import { typedReference } from "@/features/tickets/ticket-references";
 import {
@@ -75,8 +73,6 @@ export type HostBridge = {
   channel(onMessage: (message: unknown) => void): unknown;
   pickFolder(): Promise<string | null>;
   saveFile(name: string): Promise<string | null>;
-  /** The person's Experimental choice, kept on this computer. */
-  stored: { get(): boolean; set(enabled: boolean): boolean };
 };
 
 export function tauriBridge(): HostBridge {
@@ -95,10 +91,6 @@ export function tauriBridge(): HostBridge {
     },
     saveFile: (name) =>
       save({ title: "Save Chat attachment", defaultPath: name }),
-    stored: {
-      get: () => loadPreferences().chat,
-      set: (enabled) => setPreference("chat", enabled),
-    },
   };
 }
 
@@ -215,23 +207,6 @@ export function createHostChatClient(
   }
 
   return {
-    // The backend starts with Chat off and is told the stored choice here.
-    async getEnabled() {
-      if (!bridge.stored.get()) return false;
-      await run("chat_set_enabled", { enabled: true });
-      return true;
-    },
-    async setEnabled(enabled) {
-      if (!bridge.stored.set(enabled))
-        throw new ChatError("failed", "The choice could not be saved.");
-      try {
-        await run("chat_set_enabled", { enabled });
-      } catch (reason) {
-        // Chat that could not start is not left switched on.
-        if (enabled) bridge.stored.set(false);
-        throw reason;
-      }
-    },
     overview: async () => chatOverviewSchema.parse(await call("chat_overview")),
     subscribeOverview: (listener) =>
       subscribeTo("chat-overview", chatOverviewSchema, listener),
@@ -239,10 +214,6 @@ export function createHostChatClient(
       z.array(chatSummarySchema).parse(await call("chat_list", { scope })),
     harnesses: async () =>
       z.array(harnessStatusSchema).parse(await call("chat_harnesses")),
-    installedHarnesses: async () =>
-      z
-        .array(harnessInstallationSchema)
-        .parse(await call("chat_installed_harnesses")),
     harnessCatalog: async () =>
       z.array(harnessInfoSchema).parse(await call("chat_harness_catalog")),
     harnessOptions: async (harnessId) =>
@@ -501,7 +472,6 @@ export function createHostChatClient(
     setNotify: (enabled) => run("chat_set_notify", { enabled }),
     onOpenRequested: (listener) =>
       subscribeTo("chat-open-requested", openRequestSchema, listener),
-    stopping: async () => stoppingSchema.parse(await call("chat_stopping")),
     onQuitRequested: (listener) =>
       subscribeTo("chat-quit-requested", stoppingSchema, listener),
     answerQuit: (quit) => run("chat_answer_quit", { quit }),

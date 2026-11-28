@@ -1909,7 +1909,6 @@ test("a completed Workspace restore clears Chat drafts even when recovery cannot
   const { addQuote } = await import("@/features/chats/quotes");
   const chatId = "restored-common";
   const client = createMockChatClient({
-    enabled: true,
     chats: [
       { chat: chatState({ id: chatId, title: "Common Chat" }), items: [] },
     ],
@@ -2264,6 +2263,69 @@ test("opens a ticket from the list at full width when Open tickets says so", asy
     screen.getByRole("button", { name: "Return to ticket list" }),
   );
   expect(container.querySelector(".ticket-workspace.expanded")).toBeNull();
+});
+
+test("opening a linked ticket from Chat goes straight to full width from the Board", async () => {
+  await import("@/features/chats/ChatsView");
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const ticket = bulkTicket(1);
+  const link = {
+    kind: "ticket" as const,
+    id: ticket.id,
+    reference: ticket.reference,
+    title: "First",
+    status: "Todo",
+  };
+  const client = createMockChatClient({
+    records: [link],
+    chats: [
+      {
+        chat: chatState({
+          id: "board-chat",
+          title: "Discuss the first ticket",
+          links: [link],
+        }),
+      },
+    ],
+  });
+  setPreference("ticketLayout", "board");
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "find_tickets")
+      return !args?.filter?.status || args.filter.status === ticket.status
+        ? [ticket]
+        : [];
+    if (command === "show_ticket") return ticket;
+    return bridgeDefault(command, args);
+  });
+  const { container } = render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  const boardCard = await screen.findByRole("button", { name: /T-KQ1.*First/ });
+  fireEvent.click(boardCard);
+  expect(container.querySelector(".ticket-workspace[data-peek]")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Chats" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Discuss the first ticket/ }),
+  );
+  const linkedTicket = await screen.findByRole("button", {
+    name: "Open T-KQ1 First",
+  });
+  linkedTicket.focus();
+  fireEvent.click(linkedTicket);
+
+  expect(container.querySelector(".ticket-workspace.expanded")).toBeTruthy();
+  expect(container.querySelector(".ticket-workspace[data-peek]")).toBeNull();
+  const heading = screen.getByRole("heading", { name: "T-KQ1" });
+  expect(document.activeElement).toBe(heading);
+  fireEvent.keyDown(heading, { key: "Escape" });
+  expect(container.querySelector(".ticket-workspace.expanded")).toBeNull();
+  fireEvent.click(boardCard);
+  expect(container.querySelector(".ticket-workspace[data-peek]")).toBeTruthy();
 });
 
 test("the narrow navigation trigger sits in the view's header and gets focus back when the sheet closes", async () => {
@@ -3520,15 +3582,6 @@ test.each([
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-test("G then C cannot create a ticket while Chat is off", async () => {
-  bridge.invoke.mockImplementation(bridgeDefault);
-  render(<App />);
-  await screen.findByRole("button", { name: "Attachments" });
-  fireEvent.keyDown(document.body, { key: "g" });
-  fireEvent.keyDown(document.body, { key: "c" });
-  expect(screen.queryByRole("dialog")).toBeNull();
-});
-
 test.each(["fv1", "T-FV11", "Unloaded title"])(
   "palette searches globally for %s and opens the selected Ticket",
   async (query) => {
@@ -3658,12 +3711,12 @@ test("typing and overlays keep G keys; Mod K leaves a rich editor's link shortcu
   expect(screen.getByRole("dialog", { name: "Go anywhere" })).toBeTruthy();
 });
 
-test("G then C opens Chats when the feature is enabled", async () => {
+test("G then C opens Chats", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient } = await import("@/features/chats/mock-client");
   render(
-    <ChatClientContext.Provider value={createMockChatClient({ enabled: true })}>
+    <ChatClientContext.Provider value={createMockChatClient()}>
       <App />
     </ChatClientContext.Provider>,
   );
@@ -3673,6 +3726,7 @@ test("G then C opens Chats when the feature is enabled", async () => {
   await vi.waitFor(() =>
     expect(chatsEntry.getAttribute("aria-current")).toBe("page"),
   );
+  await screen.findByRole("list", { name: "Chats" });
   expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
   expect(
@@ -4589,7 +4643,6 @@ test("palette offers the focused Ticket's linked Chat and opens that Chat", asyn
     await import("@/features/chats/mock-client");
   const tickets = paletteTickets();
   const client = createMockChatClient({
-    enabled: true,
     records: tickets.map((ticket) => ({
       kind: "ticket",
       id: ticket.id,
@@ -5617,7 +5670,7 @@ test("Plan page keeps its view switch in the header and summarizes all members",
 test("ticket state lanes join ranked linked Chats without changing unrelated rows", async () => {
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient } = await import("@/features/chats/mock-client");
-  const client = createMockChatClient({ enabled: true });
+  const client = createMockChatClient();
   let notify = () => {};
   vi.spyOn(client, "subscribeOverview").mockImplementation((listener) => {
     notify = () =>
@@ -6914,7 +6967,6 @@ test.each([
         await import("@/features/chats/mock-client");
       const tickets = paletteTickets();
       const client = createMockChatClient({
-        enabled: true,
         chats: [
           {
             updated_at: new Date().toISOString(),
@@ -7103,7 +7155,6 @@ test.each([false, true])(
       await import("@/features/chats/mock-client");
     const tickets = paletteTickets();
     const client = createMockChatClient({
-      enabled: true,
       chats: [
         {
           updated_at: new Date().toISOString(),
@@ -7250,7 +7301,6 @@ test("reading a ticket’s latest update preserves the unseen state of its idle 
   const tickets = paletteTickets();
   tickets[1] = { ...tickets[1]!, status: "In progress" };
   const client = createMockChatClient({
-    enabled: true,
     chats: [
       {
         chat: chatState({
@@ -8069,7 +8119,6 @@ test("Chats distinguishes an unknown list from empty and keeps known rows after 
   const { createMockChatClient, chatState } =
     await import("@/features/chats/mock-client");
   const client = createMockChatClient({
-    enabled: true,
     chats: [{ chat: chatState({ id: "known", title: "Known Chat" }) }],
   });
   const read = client.listChats.bind(client);
@@ -8132,7 +8181,7 @@ test.each([
     const { ChatClientContext } = await import("@/features/chats/client");
     const { createMockChatClient } =
       await import("@/features/chats/mock-client");
-    const client = createMockChatClient({ enabled: true });
+    const client = createMockChatClient();
     const create = vi
       .spyOn(client, "createChat")
       .mockRejectedValueOnce(new Error("Synthetic refusal"));
@@ -8176,7 +8225,7 @@ test.each([
 test("New Chat exposes its complete current pick before the first message", async () => {
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient } = await import("@/features/chats/mock-client");
-  const client = createMockChatClient({ enabled: true });
+  const client = createMockChatClient();
   bridge.invoke.mockImplementation(bridgeDefault);
   render(
     <ChatClientContext value={client}>
@@ -8947,7 +8996,6 @@ test.each([
       read: true,
     };
     const chats = createMockChatClient({
-      enabled: true,
       chats: [
         {
           chat: chatState({
@@ -9557,7 +9605,6 @@ test("Inbox unlinked approvals keep Chat review available and mark all read send
   const { createMockChatClient, chatState } =
     await import("@/features/chats/mock-client");
   const chats = createMockChatClient({
-    enabled: true,
     chats: [
       {
         chat: chatState({
@@ -10875,7 +10922,6 @@ test("Chat Retry repeats a failed steer and removes only the refused queued item
   const { createMockChatClient, chatState } =
     await import("@/features/chats/mock-client");
   const client = createMockChatClient({
-    enabled: true,
     chats: [
       {
         chat: chatState({
@@ -13657,7 +13703,7 @@ async function renderReviewApp(handlers: Record<string, unknown>) {
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient } = await import("@/features/chats/mock-client");
   render(
-    <ChatClientContext value={createMockChatClient({ enabled: true })}>
+    <ChatClientContext value={createMockChatClient()}>
       <App />
     </ChatClientContext>,
   );
