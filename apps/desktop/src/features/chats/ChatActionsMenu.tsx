@@ -72,6 +72,7 @@ export function ChatActionsMenu({
     );
   const trashed = chat.retention === "trashed";
   const titleId = useId();
+  const titleErrorId = `${titleId}-error`;
   const trigger = useRef<HTMLButtonElement>(null);
   // Focus stays with the picker or dialog when it opens from this menu.
   const movingFocus = useRef(false);
@@ -209,6 +210,7 @@ export function ChatActionsMenu({
         size="sm"
         primaryLabel="Save name"
         blockedReason={saving ? "Saving…" : blockedReason}
+        blockedReasonId={titleErrorId}
         busy={saving}
         onSubmit={() => void saveTitle()}
         returnFocus={trigger}
@@ -222,6 +224,7 @@ export function ChatActionsMenu({
             <Input
               id={titleId}
               aria-invalid={blockedReason ? true : undefined}
+              aria-describedby={blockedReason ? titleErrorId : undefined}
               value={draftTitle}
               readOnly={saving}
               onFocus={(event) => event.currentTarget.select()}

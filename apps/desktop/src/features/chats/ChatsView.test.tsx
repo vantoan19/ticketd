@@ -2350,7 +2350,14 @@ test.each(["Chat actions", "Actions for Limiter"])(
     expect(save).toHaveProperty("disabled", true);
     fireEvent.change(field, { target: { value: "First\u2028Second" } });
     expect(save).toHaveProperty("disabled", true);
+    expect(
+      dialog.getByRole("textbox", {
+        name: "Chat title",
+        description: "Use a single line for the Chat title.",
+      }),
+    ).toBe(field);
     fireEvent.change(field, { target: { value: " Sign-in rate limiter " } });
+    expect(field.getAttribute("aria-describedby")).toBeNull();
     fireEvent.click(save);
 
     expect(
