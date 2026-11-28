@@ -216,7 +216,9 @@ async function keepsGuideMenuOpenWhileEditorLoads(
     await page.evaluate(
       () =>
         new Promise((done) =>
-          requestAnimationFrame(() => requestAnimationFrame(done)),
+          window.requestAnimationFrame(() =>
+            window.requestAnimationFrame(done),
+          ),
         ),
     );
     await menu.waitFor({ timeout: 2000 });
