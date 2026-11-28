@@ -227,6 +227,10 @@ prints the guide that matches the executable.
 
 - Most data commands print JSON on stdout. Diagnostics go to stderr. Runtime
   failures exit with status 1 and argument validation errors exit with status 2.
+- `ticketd instructions` and `ticketd instructions <topic>` print plain text,
+  like `ticketd skills get` and `ticketd document link`. Agents working in their
+  own terminal read the workflow guide before starting and read topic
+  instructions before that kind of work.
 - Agent mode never prompts. Multiline content comes from `--file`, `--body-file`,
   `--details-file`, or standard input (`-`) so it avoids shell quoting.
 - Agents use the CLI and core. They do not write SQL or treat Markdown exports as the

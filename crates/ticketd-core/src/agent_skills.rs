@@ -498,6 +498,9 @@ mod tests {
         assert_eq!(refreshed[0].agent.key.as_str(), "claude-code");
         assert!(refreshed[0].result.is_ok());
         assert_eq!(skill_state(&claude).unwrap(), SkillState::Installed);
+        let updated = std::fs::read_to_string(claude.join(SKILL_FILE)).unwrap();
+        assert!(updated.contains("`ticketd instructions`"));
+        assert!(updated.contains("`ticketd instructions <topic>`"));
         assert_eq!(
             std::fs::read_to_string(codex.join(SKILL_FILE)).unwrap(),
             "my edit"
