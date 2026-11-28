@@ -1156,6 +1156,7 @@ export interface ChatClient {
   /** Re-probes whatever blocked the Chat. */
   checkAgain(id: string): Promise<void>;
   setFolder(id: string, path: string): Promise<void>;
+  rename(id: string, title: string): Promise<void>;
   archive(id: string): Promise<void>;
   unarchive(id: string): Promise<void>;
   trash(id: string): Promise<void>;

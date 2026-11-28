@@ -1,12 +1,17 @@
-import { useRef } from "react";
+import { useId, useRef, useState } from "react";
 import { Ellipsis } from "lucide-react";
+import { DialogShell } from "@/components/ui/dialog-shell";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { IconButton } from "@/components/ui/icon-button";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { useChatClient, type Retention } from "@/features/chats/client";
@@ -15,6 +20,7 @@ import { chatFailure, type ChatFailureNotice } from "./failure";
 /** What the menu needs to know about the Chat it acts on. */
 export type ActionTarget = {
   id: string;
+  title: string;
   retention: Retention;
   muted: boolean;
   /** Shows Mark as read instead of Mark as unread. */
@@ -22,9 +28,8 @@ export type ActionTarget = {
 };
 
 /**
- * The one Chat actions menu, for a list row's ⋯ and the Chat header: Mark as
- * unread or read, Mute or Unmute, then Archive and Move to Trash. A refused
- * action keeps the old state; `onResult` hears why, or null once one succeeds.
+ * The shared actions menu for a Chat list row and the Chat header. The rename
+ * dialog keeps its draft on failure, and other action failures go to `onResult`.
  * Archive and Move to Trash act at once and say so in the status line with
  * Undo (DESIGN.md section 12).
  */
@@ -65,8 +70,41 @@ export function ChatActionsMenu({
         onResult(chatFailure(reason, name, () => act(name, action, done))),
     );
   const trashed = chat.retention === "trashed";
-  // The link picker opens as the menu closes; focus stays with the picker.
-  const linking = useRef(false);
+  const titleId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  // Focus stays with the picker or dialog when it opens from this menu.
+  const movingFocus = useRef(false);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [draftTitle, setDraftTitle] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [renameFailure, setRenameFailure] = useState<ChatFailureNotice | null>(
+    null,
+  );
+  const title = draftTitle.trim();
+  const blockedReason = !title
+    ? "Enter a Chat title."
+    : [...title].length > 1000
+      ? "Use 1000 characters or fewer."
+      : null;
+
+  async function saveTitle() {
+    if (saving || blockedReason) return;
+    if (title === chat.title) {
+      setRenameOpen(false);
+      return;
+    }
+    setSaving(true);
+    setRenameFailure(null);
+    try {
+      await client.rename(chat.id, title);
+      onResult(null);
+      setRenameOpen(false);
+    } catch (reason) {
+      setRenameFailure(chatFailure(reason, "rename the Chat"));
+    } finally {
+      setSaving(false);
+    }
+  }
   return (
     <DropdownMenu
       {...(open !== undefined && { open })}
@@ -74,6 +112,7 @@ export function ChatActionsMenu({
     >
       <DropdownMenuTrigger asChild>
         <IconButton
+          ref={trigger}
           label={label}
           size={rowAction ? "icon-row-action" : "icon-sm"}
         >
@@ -83,9 +122,9 @@ export function ChatActionsMenu({
       <DropdownMenuContent
         align="end"
         onCloseAutoFocus={(event) => {
-          if (linking.current) event.preventDefault();
+          if (movingFocus.current) event.preventDefault();
           else onCloseAutoFocus?.(event);
-          linking.current = false;
+          movingFocus.current = false;
         }}
       >
         <DropdownMenuItem
@@ -110,10 +149,24 @@ export function ChatActionsMenu({
         >
           {chat.muted ? "Unmute notifications" : "Mute notifications"}
         </DropdownMenuItem>
+        {!trashed && (
+          <DropdownMenuGroup>
+            <DropdownMenuItem
+              onSelect={() => {
+                movingFocus.current = true;
+                setDraftTitle(chat.title);
+                setRenameFailure(null);
+                setRenameOpen(true);
+              }}
+            >
+              Rename Chat…
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+        )}
         {onLink && !trashed && (
           <DropdownMenuItem
             onSelect={() => {
-              linking.current = true;
+              movingFocus.current = true;
               onLink();
             }}
           >
@@ -156,6 +209,37 @@ export function ChatActionsMenu({
           </DropdownMenuItem>
         )}
       </DropdownMenuContent>
+      <DialogShell
+        open={renameOpen}
+        onOpenChange={setRenameOpen}
+        title="Rename Chat"
+        size="sm"
+        primaryLabel="Save name"
+        blockedReason={saving ? "Saving…" : blockedReason}
+        busy={saving}
+        onSubmit={() => void saveTitle()}
+        returnFocus={trigger}
+        error={
+          renameFailure && <FailureAlert failure={renameFailure.failure} />
+        }
+      >
+        <FieldGroup>
+          <Field data-invalid={blockedReason ? true : undefined}>
+            <FieldLabel htmlFor={titleId}>Chat title</FieldLabel>
+            <Input
+              id={titleId}
+              aria-invalid={blockedReason ? true : undefined}
+              value={draftTitle}
+              readOnly={saving}
+              onFocus={(event) => event.currentTarget.select()}
+              onChange={(event) => {
+                setDraftTitle(event.target.value);
+                setRenameFailure(null);
+              }}
+            />
+          </Field>
+        </FieldGroup>
+      </DialogShell>
     </DropdownMenu>
   );
 }

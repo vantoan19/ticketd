@@ -2329,6 +2329,43 @@ test("picking messages turns the transcript into the history picker", async () =
   ).toBeTruthy();
 });
 
+test.each(["Chat actions", "Actions for Limiter"])(
+  "renames the open Chat from %s while the agent works",
+  async (opener) => {
+    const client = await open(
+      one({ id: "kept", title: "Limiter", activity: "working" }),
+    );
+    openMenu(opener);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Rename Chat…" }),
+    );
+
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Rename Chat" }),
+    );
+    const field = dialog.getByRole("textbox", { name: "Chat title" });
+    const save = dialog.getByRole("button", { name: "Save name" });
+    expect(field).toHaveProperty("value", "Limiter");
+    fireEvent.change(field, { target: { value: "   " } });
+    expect(save).toHaveProperty("disabled", true);
+    fireEvent.change(field, { target: { value: " Sign-in rate limiter " } });
+    fireEvent.click(save);
+
+    expect(
+      await screen.findByRole("heading", { name: "Sign-in rate limiter" }),
+    ).toBeTruthy();
+    expect(
+      await screen.findByRole("button", {
+        name: /Sign-in rate limiter.*Working/,
+      }),
+    ).toBeTruthy();
+    expect((await client.openChat("kept")).chat).toMatchObject({
+      title: "Sign-in rate limiter",
+      activity: "working",
+    });
+  },
+);
+
 test("archive keeps the work running; trash stops it and restore re-runs nothing", async () => {
   const client = await open(
     one({ id: "kept", title: "Limiter", activity: "working" }),

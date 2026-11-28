@@ -755,7 +755,8 @@ Opening an agent shows its sign-in, its program, and the choices last used in Ne
   past 80 characters. A Chat started from a ticket takes the ticket's title instead of
   repeating "Work on T-12:", and the linked chip then shows the reference alone.
   These defaults apply to existing Chats too. An agent can give the current Chat a
-  title with `ticketd chat rename "Short task title"`. The saved title appears in
+  title with `ticketd chat rename "Short task title"`. The Chat header and list
+  menus both offer **Rename Chat…**. The saved title appears in
   the header and Chats list. A row's second line
   says what the Chat last did (the first sentence of its last turn's records row, where a
   ticket's status moves read as the net move; else the files it changed, or the first

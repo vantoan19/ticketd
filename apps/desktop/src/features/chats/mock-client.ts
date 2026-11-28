@@ -1503,6 +1503,14 @@ export function createMockChatClient(
         activity: "idle",
       });
     },
+    async rename(id, title) {
+      if (get(id).chat.retention === "trashed")
+        throw new ChatError(
+          "failed",
+          "Restore the Chat from Trash before renaming it.",
+        );
+      patch(id, { title: title.trim() });
+    },
     archive: async (id) => patch(id, { retention: "archived" }),
     unarchive: async (id) => patch(id, { retention: "active" }),
     async trash(id) {

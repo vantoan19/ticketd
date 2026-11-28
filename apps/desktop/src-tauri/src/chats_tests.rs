@@ -767,15 +767,32 @@ async fn an_agents_rename_reaches_an_open_chat_and_the_list() {
     })
     .await;
 
+    {
+        let updates = seen.lock().unwrap();
+        let update = updates
+            .iter()
+            .rev()
+            .find(|change| change["kind"] == "chat")
+            .unwrap();
+        assert_eq!(update["chat"]["title"], title);
+        assert_eq!(update["chat"]["activity"], "working");
+        assert_eq!(f.chats.overview_digest().unwrap().1[0].title, title);
+    }
+
+    let manual_title = "Export retry handling";
+    assert!(f.chats.rename(id, " ").await.is_err());
+    f.chats.rename(id, manual_title).await.unwrap();
+    settle().await;
+
     let updates = seen.lock().unwrap();
     let update = updates
         .iter()
         .rev()
         .find(|change| change["kind"] == "chat")
         .unwrap();
-    assert_eq!(update["chat"]["title"], title);
+    assert_eq!(update["chat"]["title"], manual_title);
     assert_eq!(update["chat"]["activity"], "working");
-    assert_eq!(f.chats.overview_digest().unwrap().1[0].title, title);
+    assert_eq!(f.chats.overview_digest().unwrap().1[0].title, manual_title);
 }
 
 #[test]
