@@ -360,7 +360,7 @@ export function TicketWorkspaceView({
     useState(fullWidthRequest);
   if (seenFullWidthRequest !== fullWidthRequest) {
     setSeenFullWidthRequest(fullWidthRequest);
-    setShowDependencies(false);
+    if (planView === "dependencies") setPlanView("overview");
     setNarrowDetail(true);
     setExpanded(true);
   }
