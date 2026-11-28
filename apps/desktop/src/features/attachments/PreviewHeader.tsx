@@ -174,7 +174,7 @@ function HomeCrumb({
             <Button
               variant="ghost"
               size="sm"
-              className="min-w-0 max-w-full gap-1.5"
+              className="min-w-0 max-w-full"
               onClick={() => onOpenHome(home)}
             >
               {label}
