@@ -43,6 +43,12 @@ async function buttonStyle(locator, variant) {
   assert.equal(await locator.getAttribute("data-variant"), variant);
   assert.equal(await locator.getAttribute("data-size"), "sm");
   pixels((await box(locator)).height, 32, variant + " small button height");
+  const shadow = await locator.evaluate(
+    (node) => getComputedStyle(node).boxShadow,
+  );
+  if (variant === "outline")
+    assert.notEqual(shadow, "none", "Outline button edge");
+  else assert.equal(shadow, "none", "Ghost button edge");
 }
 
 async function dot(scope) {
@@ -411,7 +417,14 @@ try {
           },
           { theme, empty: scenario === emptyInstructions },
         );
-        await page.goto(origin, { waitUntil: "commit" });
+        await page.goto(origin, { waitUntil: "load", timeout: 120_000 });
+        // Cold Vite transforms can take longer than desktop interactions.
+        await page.getByRole("main").waitFor({ timeout: 120_000 });
+        assert.equal(
+          await page.locator("html").getAttribute("data-theme"),
+          theme,
+        );
+
         const capture = async (board) => {
           await page.mouse.move(0, 0);
           await page.evaluate(() => document.fonts.ready);

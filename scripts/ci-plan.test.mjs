@@ -56,11 +56,12 @@ const table = [
   ["benchmarks/cli.py", NONE],
   ["tests/native/install.mjs", NONE],
   ["tests/live/README.md", NONE],
-  // Frontend only.
+  // Frontend and desktop visual checks.
   ["apps/desktop/src/features/tickets/Inbox.tsx", DESKTOP],
   ["apps/desktop/vite.config.ts", DESKTOP],
   ["apps/desktop/package.json", DESKTOP],
   ["apps/desktop/visual/instructions.mjs", DESKTOP],
+  // Frontend only.
   ["apps/docs/content/docs/install.mdx", FRONTEND],
   ["apps/docs/check-pages.mjs", FRONTEND],
   // The docs site includes the glossary (content/docs/reference/glossary.mdx).
