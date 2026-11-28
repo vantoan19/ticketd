@@ -83,7 +83,7 @@ export function SourceDescription({
           className="source-description"
           aria-label={`Description from ${source.provider_name}, read-only`}
         >
-          <CardHeader className="source-card-header">
+          <CardHeader>
             <span className="source-card-summary">
               <span>{source.provider_name} issue</span>
               <span className="ticket-source-state">

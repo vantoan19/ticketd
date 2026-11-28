@@ -283,7 +283,7 @@
 .source-readonly-explanation .source-caption {
   margin: 0;
 }
-.source-card-header {
+.source-description > [data-slot="card-header"] {
   flex-wrap: wrap;
   gap: 0 8px;
   overflow-wrap: anywhere;

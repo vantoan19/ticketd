@@ -135,6 +135,19 @@ export function TicketFiles({
               style={
                 { "--ticket-file-width": `${cardWidth}px` } as CSSProperties
               }
+              onFocus={(event) => {
+                if (
+                  !showAll &&
+                  event.target.matches(":focus-visible") &&
+                  event.currentTarget.scrollWidth >
+                    event.currentTarget.clientWidth
+                ) {
+                  event.target.scrollIntoView({
+                    block: "nearest",
+                    inline: "nearest",
+                  });
+                }
+              }}
             >
               {showAll ? cards : cards.slice(0, limit)}
             </ul>

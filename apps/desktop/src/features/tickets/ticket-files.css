@@ -12,6 +12,7 @@
   display: flex;
   margin: -2px;
   padding: 2px;
+  scroll-padding-inline: 2px;
   overflow-x: auto;
   overflow-y: hidden;
 }
