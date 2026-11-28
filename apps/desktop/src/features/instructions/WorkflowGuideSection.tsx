@@ -44,7 +44,6 @@ export function WorkflowGuideSection({
   const newGuideButton = useRef<HTMLButtonElement>(null);
   const chooseButton = useRef<HTMLButtonElement>(null);
   const restoreButton = useRef<HTMLButtonElement>(null);
-  const checkedChoice = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{
     failure: FailureDescription;
@@ -250,11 +249,6 @@ export function WorkflowGuideSection({
                       <DropdownMenuContent
                         align="end"
                         className="w-55 max-w-(--radix-dropdown-menu-content-available-width)"
-                        onOpenAutoFocus={(event) => {
-                          if (!checkedChoice.current) return;
-                          event.preventDefault();
-                          checkedChoice.current.focus();
-                        }}
                       >
                         <DropdownMenuRadioGroup
                           value={value.active_guide_id ?? ""}
@@ -264,9 +258,6 @@ export function WorkflowGuideSection({
                             <DropdownMenuRadioItem
                               key={guide.id}
                               value={guide.id}
-                              ref={
-                                guide.id === active?.id ? checkedChoice : null
-                              }
                               textValue={guide.heading}
                             >
                               <span className="truncate">{guide.heading}</span>
@@ -275,7 +266,6 @@ export function WorkflowGuideSection({
                           <DropdownMenuSeparator />
                           <DropdownMenuRadioItem
                             value=""
-                            ref={!active ? checkedChoice : null}
                           >
                             No guide
                           </DropdownMenuRadioItem>
