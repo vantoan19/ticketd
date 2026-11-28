@@ -80,17 +80,17 @@
 .header-source-link {
   white-space: nowrap;
 }
-.source-link {
+.source-link:where(:not([data-slot="button"])) {
   color: var(--link-foreground);
   font-size: var(--text-ui);
-  line-height: 20px;
+  line-height: var(--text-ui-line);
   text-align: left;
   text-decoration: none;
 }
-.source-link:hover {
+.source-link:where(:not([data-slot="button"])):hover {
   text-decoration: underline;
 }
-.source-link:focus-visible {
+.source-link:where(:not([data-slot="button"])):focus-visible {
   border-radius: var(--radius-segment);
   outline: 2px solid var(--ring);
   outline-offset: 2px;
@@ -124,10 +124,6 @@
   box-shadow: var(--shadow-tooltip);
   font-size: var(--text-ui);
   line-height: 20px;
-}
-[data-slot="card-header"] .source-link {
-  font-size: var(--text-caption);
-  white-space: nowrap;
 }
 .source-card-actions .ui-button {
   font-size: var(--text-caption);

@@ -8,6 +8,10 @@
   min-width: 0;
   height: 48px;
 }
+.ticket-detail .detail-reference {
+  flex: none;
+  white-space: nowrap;
+}
 .ticket-personal-actions {
   flex: none;
 }
@@ -172,11 +176,9 @@
   align-items: center;
   gap: 4px;
 }
-.ticket-context-tags > * {
+.ticket-context-tags > [data-slot="badge"] {
   min-width: 0;
-}
-.ticket-context-tags > :last-child {
-  flex-shrink: 0;
+  flex-shrink: 1;
 }
 .ticket-subtickets-ring {
   fill: none;
@@ -238,7 +240,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.source-link {
+.source-link:where(:not([data-slot="button"])) {
   padding: 0;
   display: inline-flex;
   align-items: center;
@@ -261,7 +263,7 @@
   margin: 8px 0 0;
 }
 
-.source-link-icon {
+.source-link:where(:not([data-slot="button"])) .source-link-icon {
   width: 12px;
   height: 12px;
   flex: none;
@@ -270,7 +272,9 @@
   max-width: 240px;
 }
 .source-title-trigger {
+  display: block;
   width: 100%;
+  overflow-wrap: anywhere;
 }
 .source-readonly-explanation {
   display: grid;
@@ -279,16 +283,19 @@
 .source-readonly-explanation .source-caption {
   margin: 0;
 }
+.source-card-header {
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+.source-card-opening {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .source-card-actions {
-  margin-left: auto;
-}
-.source-card-actions .ui-button {
-  gap: 4px;
-  padding: 0 4px;
-}
-.source-card-actions .ui-button svg {
-  width: 12px;
-  height: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-inline-start: auto;
 }
 .rail-source-actions {
   display: flex;

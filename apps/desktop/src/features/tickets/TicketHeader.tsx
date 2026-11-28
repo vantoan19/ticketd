@@ -302,7 +302,7 @@ export function TicketHeader({
               <SourceLink
                 url={owner.url}
                 className="header-source-link"
-                label={`Open on ${owner.provider_name}: ${sourceLocation(owner)}`}
+                aria-label={`Open on ${owner.provider_name}: ${sourceLocation(owner)}`}
                 title={sourceLocation(owner)}
               >
                 {issueReference.place && (

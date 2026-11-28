@@ -83,33 +83,31 @@ export function SourceDescription({
           className="source-description"
           aria-label={`Description from ${source.provider_name}, read-only`}
         >
-          <CardHeader>
+          <CardHeader className="source-card-header">
             <span className="source-card-summary">
               <span>{source.provider_name} issue</span>
-              <span aria-hidden="true">·</span>
               <span className="ticket-source-state">
+                <span aria-hidden="true">·</span>
                 {state.tone && <StatusDot tone={state.tone} />}
                 {state.text}
               </span>
               {(source.created_at || source.author) && (
-                <>
+                <span className="source-card-opening">
                   <span aria-hidden="true">·</span>
-                  <span>
-                    opened
-                    {source.created_at && (
-                      <>
-                        {" "}
-                        <time dateTime={source.created_at}>
-                          {new Date(source.created_at).toLocaleDateString(
-                            undefined,
-                            { dateStyle: "medium" },
-                          )}
-                        </time>
-                      </>
-                    )}
-                    {source.author && ` by ${source.author}`}
-                  </span>
-                </>
+                  {" opened"}
+                  {source.created_at && (
+                    <>
+                      {" "}
+                      <time dateTime={source.created_at}>
+                        {new Date(source.created_at).toLocaleDateString(
+                          undefined,
+                          { dateStyle: "medium" },
+                        )}
+                      </time>
+                    </>
+                  )}
+                  {source.author && ` by ${source.author}`}
+                </span>
               )}
             </span>
             <span className="source-card-actions">
@@ -123,9 +121,11 @@ export function SourceDescription({
                   Read-only
                 </Button>
               </PopoverTrigger>
-              <SourceLink url={source.url}>
-                {label} on {source.provider_name}
-              </SourceLink>
+              <Button asChild variant="link" size="compact">
+                <SourceLink url={source.url}>
+                  {label} on {source.provider_name}
+                </SourceLink>
+              </Button>
             </span>
           </CardHeader>
           <div
