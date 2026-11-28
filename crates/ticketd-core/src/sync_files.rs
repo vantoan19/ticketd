@@ -1,5 +1,6 @@
-//! Sync files: every ticket, Document, Plan, project, Automation and Automation
-//! agent as one Markdown file with a YAML header, and back. The convention is recorded in `docs/sync-file-format.md`.
+//! Sync files for tickets, Documents, Plans, projects, Automations, Automation
+//! agents and the workflow guide choice. The Markdown and YAML convention is
+//! recorded in `docs/sync-file-format.md`.
 //!
 //! One table of fields per block ([`shape`]) drives writing, parsing and validation,
 //! so the three cannot drift apart. Applying a record writes only the fields that
@@ -13,7 +14,12 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::harnesses::{HARNESS_DESCRIPTORS, UnattendedSupport, descriptor};
-use crate::{Error, Status, Workspace, document_links, inbox::LOCAL_PERSON, source};
+use crate::{
+    DocumentRole, Error, Status, Workspace, document_links,
+    inbox::LOCAL_PERSON,
+    instructions, source,
+    sync::{RecordKind, mark_dirty},
+};
 
 /// The record kinds that each have their own sync file, in an order that applies a
 /// relationship's target before its owner where the kinds allow it.
@@ -22,6 +28,7 @@ use crate::{Error, Status, Workspace, document_links, inbox::LOCAL_PERSON, sourc
 pub enum SyncKind {
     Project,
     Document,
+    WorkspaceInstructions,
     Plan,
     Ticket,
     /// Before Automations, whose steps name agents.
@@ -30,9 +37,10 @@ pub enum SyncKind {
 }
 
 impl SyncKind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Project,
         Self::Document,
+        Self::WorkspaceInstructions,
         Self::Plan,
         Self::Ticket,
         Self::AutomationAgent,
@@ -44,6 +52,7 @@ impl SyncKind {
         match self {
             Self::Project => "project",
             Self::Document => "document",
+            Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plan",
             Self::Ticket => "ticket",
             Self::AutomationAgent => "automation_agent",
@@ -60,6 +69,7 @@ impl SyncKind {
         match self {
             Self::Project => "projects",
             Self::Document => "documents",
+            Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plans",
             Self::Ticket => "tickets",
             Self::AutomationAgent => "automation_agents",
@@ -80,9 +90,10 @@ const FILE_FORMAT_WITH_TYPED_SOURCE: i64 = 3;
 const FILE_FORMAT_WITH_PROJECT_ARCHIVE: i64 = 4;
 /// A Document file that carries a `summary`. Other Document files stay at format 1.
 const FILE_FORMAT_WITH_DOCUMENT_SUMMARY: i64 = 5;
+const FILE_FORMAT_WITH_DOCUMENT_ROLE: i64 = 6;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_DOCUMENT_SUMMARY;
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_DOCUMENT_ROLE;
 
 /// The records kept as sections of their ticket's file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -144,8 +155,7 @@ pub struct SyncRecord {
     pub parts: Vec<SyncPart>,
 }
 
-/// A relationship that was not applied because the record it names is not in this
-/// Workspace yet. Applying the same record again after that record arrives completes it.
+/// A relationship waiting for its target record or a change to that record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MissingTarget {
     pub field: String,
@@ -177,6 +187,8 @@ enum Type {
     Reference,
     Choice(&'static [&'static str]),
     AutomationHarness,
+    DocumentRole,
+    Guide,
 }
 
 /// Name, type, and whether the field is required.
@@ -278,6 +290,46 @@ const DOCUMENT_WITH_SUMMARY: &[Field] = &[
     ("kept", Type::Flag, false),
     ("pinned", Type::Flag, false),
 ];
+const DOCUMENT_ROLE: &[Field] = &[("role", Type::DocumentRole, false)];
+pub(crate) const GUIDE_FIELD: &str = "guide";
+const WORKSPACE_INSTRUCTIONS: &[Field] = &[(GUIDE_FIELD, Type::Guide, false)];
+const READ_GUIDE_SELECTION: &str = "SELECT COALESCE(active_guide_id, 'trashed ' || trashed_guide_id) FROM workspace_instructions WHERE id = ?1";
+
+/// The selection and the remembered Trash action merge as one field.
+#[derive(Clone, Copy)]
+pub(crate) enum GuideSelection<'a> {
+    Active(&'a str),
+    Trashed(&'a str),
+}
+
+impl<'a> GuideSelection<'a> {
+    pub(crate) fn parse(value: &'a str) -> Option<Self> {
+        if let Some(id) = value.strip_prefix("trashed ") {
+            is_guid(id).then_some(Self::Trashed(id))
+        } else {
+            is_guid(value).then_some(Self::Active(value))
+        }
+    }
+}
+
+/// An absent or ordinary Document cannot currently satisfy a guide choice.
+pub(crate) fn workflow_guide_trashed(c: &Connection, id: &str) -> Result<Option<bool>, Error> {
+    Ok(c.query_row(
+        "SELECT trashed FROM documents WHERE id = ?1 AND role = 'workflow_guide'",
+        [id],
+        |row| row.get(0),
+    )
+    .optional()?)
+}
+
+fn read_guide_selection(c: &Connection) -> Result<Option<String>, Error> {
+    Ok(
+        c.query_row(READ_GUIDE_SELECTION, [instructions::SETTINGS_ID], |row| {
+            row.get(0)
+        })?,
+    )
+}
+
 const PLAN: &[Field] = &[
     ("name", Type::Name, true),
     ("archived", Type::Flag, false),
@@ -356,6 +408,7 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
             (DOCUMENT_WITH_SUMMARY, true)
         }
         Block::Record(SyncKind::Document) => (DOCUMENT, true),
+        Block::Record(SyncKind::WorkspaceInstructions) => (WORKSPACE_INSTRUCTIONS, false),
         Block::Record(SyncKind::Plan) => (PLAN, true),
         Block::Record(SyncKind::Project) => (PROJECT, false),
         Block::Record(SyncKind::AutomationAgent) => (AUTOMATION_AGENT, true),
@@ -370,6 +423,9 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Record(SyncKind::Ticket) => SOURCE_STATE_V3,
         Block::Record(SyncKind::Project) if format >= FILE_FORMAT_WITH_PROJECT_ARCHIVE => {
             PROJECT_ARCHIVE
+        }
+        Block::Record(SyncKind::Document) if format >= FILE_FORMAT_WITH_DOCUMENT_ROLE => {
+            DOCUMENT_ROLE
         }
         _ => &[],
     };
@@ -584,6 +640,8 @@ fn expected(kind: Type) -> String {
         Type::Status => "one of Todo, In progress, In review, Done, Canceled, Duplicate".into(),
         Type::Reference => "a Ticket reference such as T-KQ43".into(),
         Type::Choice(options) => format!("one of {}", options.join(", ")),
+        Type::Guide => "a workflow guide GUID or \"trashed <GUID>\"".into(),
+        Type::DocumentRole => "workflow_guide, tickets, updates, documents, files, evidence or plans".into(),
         Type::AutomationHarness => {
             let options: Vec<_> = HARNESS_DESCRIPTORS
                 .iter()
@@ -628,6 +686,8 @@ fn check(name: &str, kind: Type, value: &SyncValue) -> Result<(), Error> {
         (Type::Status, SyncValue::Text(text)) => text.parse::<Status>().is_ok(),
         (Type::Reference, SyncValue::Text(text)) => document_links::is_ticket_reference(text),
         (Type::Choice(options), SyncValue::Text(text)) => options.contains(&text.as_str()),
+        (Type::Guide, SyncValue::Text(text)) => GuideSelection::parse(text).is_some(),
+        (Type::DocumentRole, SyncValue::Text(text)) => DocumentRole::from_key(text).is_some(),
         (Type::AutomationHarness, SyncValue::Text(text)) => {
             descriptor(text).is_some_and(|descriptor| {
                 matches!(descriptor.unattended, UnattendedSupport::Supported(_))
@@ -699,8 +759,12 @@ type Labels = BTreeMap<String, String>;
 fn write_block(out: &mut String, block: Block, id: &str, fields: &Fields, labels: &Labels) {
     let format = match block {
         Block::Record(SyncKind::Project) => FILE_FORMAT_WITH_PROJECT_ARCHIVE,
+        Block::Record(SyncKind::WorkspaceInstructions) => FILE_FORMAT_WITH_DOCUMENT_ROLE,
         Block::Record(SyncKind::Ticket) if fields.contains_key("source_provider") => {
             FILE_FORMAT_WITH_TYPED_SOURCE
+        }
+        Block::Record(SyncKind::Document) if fields.contains_key("role") => {
+            FILE_FORMAT_WITH_DOCUMENT_ROLE
         }
         Block::Record(SyncKind::Document) if fields.contains_key("summary") => {
             FILE_FORMAT_WITH_DOCUMENT_SUMMARY
@@ -1072,6 +1136,7 @@ impl SyncRecord {
         let name = match self.kind {
             SyncKind::Ticket => format!("{} {}", field("ref"), field("title")),
             SyncKind::Document => field("title").to_owned(),
+            SyncKind::WorkspaceInstructions => "Workflow guide".to_owned(),
             SyncKind::Plan
             | SyncKind::Project
             | SyncKind::AutomationAgent
@@ -1111,7 +1176,7 @@ impl SyncRecord {
                         _ => None,
                     }
                     .ok_or_else(|| {
-                        bad("field 'kind' must be one of project, document, plan, ticket, automation_agent, automation")
+                        bad("field 'kind' must be one of project, document, workspace_instructions, plan, ticket, automation_agent, automation")
                     })?;
                     let format = match take("format") {
                         // Files from before the marker are format 1.
@@ -1128,6 +1193,11 @@ impl SyncRecord {
                         }
                         Some(_) => return Err(bad("field 'format' must be a whole number")),
                     };
+                    if kind == SyncKind::WorkspaceInstructions
+                        && format < FILE_FORMAT_WITH_DOCUMENT_ROLE
+                    {
+                        return Err(bad("workspace_instructions requires format 6 or later"));
+                    }
                     let block = Block::Record(kind);
                     let (id, mut fields) = typed(block, format, entries, body)?;
                     if kind == SyncKind::Project && format < FILE_FORMAT_WITH_PROJECT_ARCHIVE {
@@ -1184,6 +1254,11 @@ impl SyncRecord {
 
     /// Check a record built or merged in code the way a parsed file is checked.
     pub fn validate(&self) -> Result<(), Error> {
+        if self.kind == SyncKind::WorkspaceInstructions && self.id != instructions::SETTINGS_ID {
+            return Err(bad(
+                "the workspace_instructions file must use the Workspace setting GUID",
+            ));
+        }
         validate(
             Block::Record(self.kind),
             LATEST_FILE_FORMAT,
@@ -1438,7 +1513,7 @@ fn read_record_before_source_presentation(
             &["name", "archived"],
         )],
         SyncKind::Document => &[(
-            "SELECT title, summary, body, created_at, originating_activity_id, trashed, kept, EXISTS(SELECT 1 FROM document_pins WHERE document_id = d.id) FROM documents d WHERE id = ?1",
+            "SELECT title, summary, body, created_at, originating_activity_id, trashed, kept, EXISTS(SELECT 1 FROM document_pins WHERE document_id = d.id), role FROM documents d WHERE id = ?1",
             &[
                 "title",
                 "summary",
@@ -1448,8 +1523,10 @@ fn read_record_before_source_presentation(
                 "trashed",
                 "kept",
                 "pinned",
+                "role",
             ],
         )],
+        SyncKind::WorkspaceInstructions => &[(READ_GUIDE_SELECTION, &[GUIDE_FIELD])],
         SyncKind::Plan => &[(
             "SELECT name, purpose, archived, spec_document_id FROM plans WHERE id = ?1",
             &["name", "body", "archived", "spec"],
@@ -1534,7 +1611,11 @@ fn read_record_before_source_presentation(
             let body = crate::automations::file_body(text(&fields, "body").unwrap_or(""))?;
             fields.insert("body".into(), SyncValue::Text(body));
         }
-        SyncKind::Project | SyncKind::Document | SyncKind::Plan | SyncKind::Ticket => {}
+        SyncKind::Project
+        | SyncKind::Document
+        | SyncKind::WorkspaceInstructions
+        | SyncKind::Plan
+        | SyncKind::Ticket => {}
     }
     let mut parts = Vec::new();
     if kind == SyncKind::Ticket {
@@ -1687,6 +1768,50 @@ impl Apply<'_> {
         Ok(None)
     }
 
+    fn write_guide(&mut self, value: Option<&str>) -> Result<(), Error> {
+        let (id, trashed) = match value.and_then(GuideSelection::parse) {
+            Some(GuideSelection::Active(id)) => (Some(id), false),
+            Some(GuideSelection::Trashed(id)) => (Some(id), true),
+            None => (None, false),
+        };
+        let guide_trashed = id
+            .map(|id| workflow_guide_trashed(self.c, id))
+            .transpose()?
+            .flatten();
+        let available = id.is_none() || guide_trashed == Some(trashed);
+        if let Some(id) = id.filter(|_| !available) {
+            self.missing.push(MissingTarget {
+                field: GUIDE_FIELD.to_owned(),
+                id: id.to_owned(),
+            });
+            if !trashed {
+                if guide_trashed == Some(true) {
+                    // An explicit choice is pending on Restore. Clearing its
+                    // old marker now keeps the later Restore from looking like
+                    // a new local decision against the pending selection.
+                    self.c.execute(
+                        "UPDATE workspace_instructions SET trashed_guide_id = NULL WHERE trashed_guide_id = ?1",
+                        [id],
+                    )?;
+                }
+                return Ok(());
+            }
+        }
+
+        // A Trash choice clears the active guide even if its Document's Trash
+        // has yet to arrive. Restore becomes available when both files agree.
+        self.c.execute(
+            "UPDATE workspace_instructions SET active_guide_id = ?2, trashed_guide_id = ?3 WHERE id = ?1
+             AND (active_guide_id IS NOT ?2 OR trashed_guide_id IS NOT ?3)",
+            params![
+                instructions::SETTINGS_ID,
+                id.filter(|_| !trashed),
+                id.filter(|_| trashed && available)
+            ],
+        )?;
+        Ok(())
+    }
+
     fn create(&self) -> Result<(), Error> {
         let (c, id, fields) = (self.c, &self.record.id, &self.record.fields);
         match self.record.kind {
@@ -1706,6 +1831,10 @@ impl Apply<'_> {
                     "INSERT INTO documents (id, body, created_at) VALUES (?1, '', ?2)",
                     params![id, text(fields, "created_at")],
                 )?;
+            }
+            SyncKind::WorkspaceInstructions => {
+                // The singleton is installed by the Workspace migration.
+                return Err(rusqlite::Error::QueryReturnedNoRows.into());
             }
             SyncKind::Plan => {
                 c.execute(
@@ -1790,6 +1919,7 @@ impl Apply<'_> {
                     "ticket {id} has another reference in this Workspace; a reference never changes"
                 )));
             }
+            (SyncKind::WorkspaceInstructions, GUIDE_FIELD) => self.write_guide(value)?,
             (SyncKind::Document, "summary") => {
                 let summary = value.and_then(crate::documents::one_line_summary);
                 c.execute(
@@ -1853,6 +1983,14 @@ impl Apply<'_> {
                 )?;
             }
             (_, "trashed" | "kept" | "archived") => put(c, table, field, id, &flag)?,
+            (SyncKind::Document, "role") => {
+                let role = value.and_then(DocumentRole::from_key);
+                if let Some(loser) = instructions::assign_document_role(c, id, role)? {
+                    // The losing file may be different from the one being applied, or
+                    // may already hold no role. In either case publish the demotion.
+                    mark_dirty(c, RecordKind::Document, &loser)?;
+                }
+            }
             (SyncKind::Document, "pinned") => {
                 c.execute(
                     if flag {
@@ -2050,11 +2188,28 @@ impl Apply<'_> {
                 }
             }
         }
+        let previous_guide = (record.kind == SyncKind::Document
+            && ["trashed", "role"]
+                .into_iter()
+                .any(|name| present(&current.fields, name) != present(&record.fields, name)))
+        .then(|| read_guide_selection(c))
+        .transpose()?;
         let (schema, _) = shape(Block::Record(record.kind), LATEST_FILE_FORMAT);
         for name in schema.map(|field| field.0).chain(["body"]) {
             if present(&current.fields, name) != present(&record.fields, name) {
                 self.write(name)?;
             }
+        }
+        if let Some(previous) = previous_guide
+            && previous != read_guide_selection(c)?
+        {
+            // Incoming Document changes can clear the setting while capture is
+            // off, even if its separate file has not arrived.
+            mark_dirty(
+                c,
+                RecordKind::WorkspaceInstructions,
+                instructions::SETTINGS_ID,
+            )?;
         }
         if record.kind == SyncKind::Ticket
             && record.fields.contains_key("source_provider")
@@ -2091,7 +2246,10 @@ impl Apply<'_> {
                     reindex_mentions(c, text(&record.fields, "ref").unwrap_or_default())?;
                 }
                 SyncKind::Document | SyncKind::Plan => reindex_mentions(c, &record.id)?,
-                SyncKind::Project | SyncKind::AutomationAgent | SyncKind::Automation => {}
+                SyncKind::Project
+                | SyncKind::WorkspaceInstructions
+                | SyncKind::AutomationAgent
+                | SyncKind::Automation => {}
             }
         }
         if matches!(
@@ -2158,6 +2316,9 @@ impl Workspace {
         record.ok_or_else(|| match kind {
             SyncKind::Project => Error::ProjectNotFound(id.to_owned()),
             SyncKind::Document => Error::DocumentNotFound(id.to_owned()),
+            SyncKind::WorkspaceInstructions => {
+                Error::NotFound(format!("Workspace instructions {id}"))
+            }
             SyncKind::Plan => Error::PlanNotFound(id.to_owned()),
             SyncKind::Ticket => Error::NotFound(id.to_owned()),
             SyncKind::AutomationAgent => Error::AutomationAgentNotFound(id.to_owned()),
@@ -2286,17 +2447,23 @@ automation: name trashed
             "document: title created_at",
             "document: title summary created_at",
         );
-        assert_eq!(LATEST_FILE_FORMAT, 5);
+        let format_6 = format_5.replace(
+            "document: title summary created_at tags origin_activity trashed kept pinned\n",
+            "document: title summary created_at tags origin_activity trashed kept pinned role\nworkspace_instructions: guide\n",
+        );
+        assert_eq!(LATEST_FILE_FORMAT, 6);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
             (3, format_3.as_str()),
             (4, format_4.as_str()),
             (5, format_5.as_str()),
+            (6, format_6.as_str()),
         ] {
             let parts = [SyncPartKind::Activity, SyncPartKind::Evidence];
             let blocks = SyncKind::ALL
                 .into_iter()
+                .filter(|kind| *kind != SyncKind::WorkspaceInstructions || format >= 6)
                 .map(|kind| (kind.name().to_owned(), Block::Record(kind)))
                 .chain(parts.into_iter().map(|kind| {
                     (

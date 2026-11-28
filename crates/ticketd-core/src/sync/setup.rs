@@ -827,6 +827,9 @@ fn item(connection: &Connection, kind: RecordKind, id: &str) -> Result<Option<Sy
     let sql = match kind {
         RecordKind::Ticket => "SELECT reference, title FROM tickets WHERE id = ?1",
         RecordKind::Document => "SELECT NULL, COALESCE(title, '') FROM documents WHERE id = ?1",
+        RecordKind::WorkspaceInstructions => {
+            "SELECT NULL, 'Workflow guide' FROM workspace_instructions WHERE id = ?1"
+        }
         RecordKind::Plan => "SELECT NULL, name FROM plans WHERE id = ?1",
         RecordKind::Project => "SELECT NULL, name FROM projects WHERE id = ?1",
         RecordKind::Automation => "SELECT NULL, name FROM automations WHERE id = ?1",
@@ -1188,7 +1191,7 @@ impl Workspace {
             pending_total = count(
                 connection,
                 &format!(
-                    "SELECT COUNT(*) FROM sync_dirty d WHERE d.id NOT IN ({HELD_FILE_IDS}) AND ((d.kind = 'ticket' AND d.id IN (SELECT id FROM tickets)) OR (d.kind = 'document' AND d.id IN (SELECT id FROM documents)) OR (d.kind = 'plan' AND d.id IN (SELECT id FROM plans)) OR (d.kind = 'project' AND d.id IN (SELECT id FROM projects)) OR (d.kind = 'automation' AND d.id IN (SELECT id FROM automations)) OR (d.kind = 'automation_agent' AND d.id IN (SELECT id FROM automation_agents)))"
+                    "SELECT COUNT(*) FROM sync_dirty d WHERE d.id NOT IN ({HELD_FILE_IDS}) AND ((d.kind = 'ticket' AND d.id IN (SELECT id FROM tickets)) OR (d.kind = 'document' AND d.id IN (SELECT id FROM documents)) OR (d.kind = 'plan' AND d.id IN (SELECT id FROM plans)) OR (d.kind = 'project' AND d.id IN (SELECT id FROM projects)) OR (d.kind = 'automation' AND d.id IN (SELECT id FROM automations)) OR (d.kind = 'automation_agent' AND d.id IN (SELECT id FROM automation_agents)) OR (d.kind = 'workspace_instructions' AND d.id IN (SELECT id FROM workspace_instructions)))"
                 ),
             )? + attachments.len() as u64;
             let room = PENDING_PAGE - pending_uploads.len();

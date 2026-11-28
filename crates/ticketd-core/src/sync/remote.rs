@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 pub enum RemoteKind {
     Ticket,
     Document,
+    WorkspaceInstructions,
     Plan,
     Project,
     Automation,
@@ -26,9 +27,10 @@ pub enum RemoteKind {
 }
 
 impl RemoteKind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Ticket,
         Self::Document,
+        Self::WorkspaceInstructions,
         Self::Plan,
         Self::Project,
         Self::Automation,
@@ -41,6 +43,7 @@ impl RemoteKind {
         match self {
             Self::Ticket => "ticket",
             Self::Document => "document",
+            Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plan",
             Self::Project => "project",
             Self::Automation => "automation",

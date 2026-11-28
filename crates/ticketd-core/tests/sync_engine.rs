@@ -1384,9 +1384,9 @@ fn the_same_field_changed_on_two_devices_converges_in_every_order() {
 fn a_file_from_a_newer_ticketd_is_skipped_and_never_overwritten_until_it_can_be_read() {
     // A higher format number, with or without what else this version does not know.
     for (from, to) in [
-        ("format: 1\n", "format: 6\n"),
-        ("format: 1\n", "format: 6\nmood: \"happy\"\n"),
-        ("format: 1\n", "format: 6\n---\n<!-- ticketd:mood -->\n"),
+        ("format: 1\n", "format: 7\n"),
+        ("format: 1\n", "format: 7\nmood: \"happy\"\n"),
+        ("format: 1\n", "format: 7\n---\n<!-- ticketd:mood -->\n"),
     ] {
         let mut devices = devices();
         let reference = devices.shared_ticket("Login");
@@ -2666,4 +2666,309 @@ fn a_tag_arriving_through_workspace_sync_starts_no_run_and_one_added_here_does()
             .tags
             .contains(&"ready-for-triage".to_owned())
     );
+}
+
+fn make_workflow_guide(workspace: &mut Workspace, title: &str) -> String {
+    use ticketd_core::{DocumentPatch, WriteRequest, WriteResult};
+
+    let WriteResult::Document(guide) = workspace
+        .write(None, WriteRequest::CreateWorkflowGuide)
+        .unwrap()
+    else {
+        unreachable!("creating a guide returns a Document")
+    };
+    workspace
+        .change_document(
+            &guide.id,
+            DocumentPatch {
+                title: Some(Some(title.to_owned())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    guide.id
+}
+
+fn choose_workflow_guide(workspace: &mut Workspace, id: &str) {
+    workspace
+        .write(
+            None,
+            ticketd_core::WriteRequest::ChooseWorkflowGuide {
+                id: Some(id.to_owned()),
+            },
+        )
+        .unwrap();
+}
+
+#[test]
+fn the_guide_in_use_arrives_and_concurrent_choices_need_review() {
+    let mut devices = devices();
+    let original = make_workflow_guide(&mut devices.workspaces[0], "Everyday");
+    let first = make_workflow_guide(&mut devices.workspaces[0], "Design");
+    let second = make_workflow_guide(&mut devices.workspaces[0], "Delivery");
+    devices.settle([0, 1, 2]);
+    assert_eq!(
+        devices.workspaces[1]
+            .instructions()
+            .unwrap()
+            .active_guide_id
+            .as_deref(),
+        Some(original.as_str())
+    );
+
+    choose_workflow_guide(&mut devices.workspaces[0], &first);
+    choose_workflow_guide(&mut devices.workspaces[1], &second);
+    devices.sync(0);
+    devices.sync(1);
+    let mut reviews = devices.workspaces[1].sync_conflicts().unwrap();
+    assert_eq!(reviews.len(), 1);
+    let review = reviews.remove(0);
+    assert_eq!(review.title, "Workflow guide");
+    assert_eq!(review.fields.len(), 1);
+    let field = &review.fields[0];
+    assert_eq!(field.base, Some(SyncValue::Text(original)));
+    assert_eq!(field.local, Some(SyncValue::Text(second)));
+    assert_eq!(field.remote, Some(SyncValue::Text(first.clone())));
+
+    devices.workspaces[1]
+        .resolve_sync_conflict(
+            review.kind,
+            &review.id,
+            &[SyncResolution {
+                field: field.field.clone(),
+                detected_at: field.detected_at.clone(),
+                choice: SyncChoice::Remote,
+            }],
+        )
+        .unwrap();
+    devices.settle([1, 0, 2]);
+    devices.assert_converged();
+    for workspace in devices.workspaces {
+        assert!(workspace.sync_conflicts().unwrap().is_empty());
+        assert_eq!(
+            workspace.active_workflow_guide().unwrap().unwrap().id,
+            first
+        );
+    }
+}
+
+#[test]
+fn the_guide_selection_waits_when_its_document_is_missing_from_a_listing() {
+    let mut devices = devices();
+    let guide = make_workflow_guide(&mut devices.workspaces[0], "Everyday");
+    devices.sync(0);
+    devices
+        .remote
+        .omit_from_next_listing(&[RemoteKey::new(RemoteKind::Document, &guide)]);
+
+    devices.sync(1);
+    assert!(
+        devices.workspaces[1]
+            .active_workflow_guide()
+            .unwrap()
+            .is_none()
+    );
+    devices.sync(1);
+    assert_eq!(
+        devices.workspaces[1]
+            .active_workflow_guide()
+            .unwrap()
+            .unwrap()
+            .id,
+        guide
+    );
+}
+
+#[test]
+fn synced_trash_clears_the_choice_whichever_file_arrives_first() {
+    for setting_first in [false, true] {
+        let mut devices = devices();
+        let guide = make_workflow_guide(&mut devices.workspaces[0], "Everyday");
+        devices.settle([0, 1, 2]);
+        let setting = devices.workspaces[0]
+            .sync_record_ids(SyncKind::WorkspaceInstructions)
+            .unwrap()[0]
+            .clone();
+
+        let source = &mut devices.workspaces[0];
+        source.set_document_trashed(&guide, true).unwrap();
+        let document_file = source
+            .export_sync_record(SyncKind::Document, &guide)
+            .unwrap()
+            .to_markdown();
+        let setting_file = source
+            .export_sync_record(SyncKind::WorkspaceInstructions, &setting)
+            .unwrap()
+            .to_markdown();
+        if setting_first {
+            devices.hand_edit(RemoteKind::WorkspaceInstructions, &setting, &setting_file);
+        } else {
+            devices.hand_edit(RemoteKind::Document, &guide, &document_file);
+        }
+
+        devices.sync(1);
+        let instructions = devices.workspaces[1].instructions().unwrap();
+        assert_eq!(instructions.active_guide_id, None);
+        if setting_first {
+            assert!(!devices.workspaces[1].show_document(&guide).unwrap().trashed);
+            assert!(instructions.trashed_guide.is_none());
+            devices.hand_edit(RemoteKind::Document, &guide, &document_file);
+            devices.sync(1);
+        } else {
+            // This desktop had to publish the setting cleared by applying the
+            // Document. The peer that actually trashed it never sent a setting.
+            let (_, published) = devices.remote_text(RemoteKind::WorkspaceInstructions, &setting);
+            assert!(
+                published.contains(&format!("guide: \"trashed {guide}\"")),
+                "{published}"
+            );
+        }
+        assert_eq!(
+            devices.workspaces[1]
+                .instructions()
+                .unwrap()
+                .trashed_guide
+                .unwrap()
+                .id,
+            guide
+        );
+        devices.sync(2);
+        assert_eq!(
+            devices.workspaces[2]
+                .instructions()
+                .unwrap()
+                .trashed_guide
+                .unwrap()
+                .id,
+            guide
+        );
+
+        devices.workspaces[1]
+            .set_document_trashed(&guide, false)
+            .unwrap();
+        devices.settle([1, 2, 0]);
+        devices.assert_converged();
+        for workspace in devices.workspaces {
+            let instructions = workspace.instructions().unwrap();
+            assert_eq!(instructions.active_guide_id, None);
+            assert!(instructions.trashed_guide.is_none());
+            assert!(!workspace.show_document(&guide).unwrap().trashed);
+        }
+    }
+}
+
+#[test]
+fn an_explicit_undo_selects_the_guide_when_the_restored_document_arrives_later() {
+    let mut devices = devices();
+    let guide = make_workflow_guide(&mut devices.workspaces[0], "Everyday");
+    devices.settle([0, 1, 2]);
+    devices.workspaces[0]
+        .set_document_trashed(&guide, true)
+        .unwrap();
+    devices.settle([0, 1, 2]);
+    let source = &mut devices.workspaces[0];
+    let setting = source
+        .sync_record_ids(SyncKind::WorkspaceInstructions)
+        .unwrap()[0]
+        .clone();
+
+    // Undo restores the Document and chooses it again.
+    source.set_document_trashed(&guide, false).unwrap();
+    choose_workflow_guide(source, &guide);
+    let document_file = source
+        .export_sync_record(SyncKind::Document, &guide)
+        .unwrap()
+        .to_markdown();
+    let setting_file = source
+        .export_sync_record(SyncKind::WorkspaceInstructions, &setting)
+        .unwrap()
+        .to_markdown();
+
+    devices.hand_edit(RemoteKind::WorkspaceInstructions, &setting, &setting_file);
+    devices.sync(1);
+    assert!(
+        devices.workspaces[1]
+            .active_workflow_guide()
+            .unwrap()
+            .is_none()
+    );
+    assert!(devices.workspaces[1].show_document(&guide).unwrap().trashed);
+    devices.hand_edit(RemoteKind::Document, &guide, &document_file);
+    devices.settle([1, 2, 0]);
+    devices.assert_converged();
+    for workspace in devices.workspaces {
+        assert_eq!(
+            workspace.active_workflow_guide().unwrap().unwrap().id,
+            guide
+        );
+        assert!(workspace.instructions().unwrap().trashed_guide.is_none());
+    }
+}
+
+#[test]
+fn a_topic_role_collision_publishes_the_demotion_and_keeps_both_documents() {
+    use ticketd_core::{DocumentPatch, DocumentRole, InstructionTopic, WriteRequest, WriteResult};
+
+    for omit_higher in [false, true] {
+        let mut devices = devices();
+        let topic = InstructionTopic::Files;
+        let mut documents = Vec::new();
+        for (desk, body) in ["The first approach", "The second approach"]
+            .into_iter()
+            .enumerate()
+        {
+            let workspace = &mut devices.workspaces[desk];
+            let WriteResult::Document(document) = workspace
+                .write(None, WriteRequest::CreateTopicInstructions { topic })
+                .unwrap()
+            else {
+                unreachable!("creating topic instructions returns a Document")
+            };
+            workspace
+                .change_document(
+                    &document.id,
+                    DocumentPatch {
+                        body: Some(body.into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            documents.push((document.id, desk, body));
+        }
+        documents.sort();
+        let (lower, low_desk, low_body) = &documents[0];
+        let (higher, high_desk, high_body) = &documents[1];
+
+        // The lower Document keeps its topic even in Trash.
+        devices.workspaces[*low_desk]
+            .set_document_trashed(lower, true)
+            .unwrap();
+        devices.sync(*high_desk);
+        if omit_higher {
+            // The higher Document was already uploaded but is not listed yet
+            // for the lower Document's desktop. Its role is lost when the
+            // competing Document arrives on the higher Document's desktop.
+            devices
+                .remote
+                .omit_from_next_listing(&[RemoteKey::new(RemoteKind::Document, higher)]);
+        }
+        devices.sync(*low_desk);
+        devices.sync(*high_desk);
+        devices.settle([0, 1, 2]);
+        devices.assert_converged();
+
+        let (_, loser_file) = devices.remote_text(RemoteKind::Document, higher);
+        assert!(!loser_file.contains("role:"), "{loser_file}");
+        for workspace in devices.workspaces {
+            assert!(workspace.sync_conflicts().unwrap().is_empty());
+            assert!(workspace.topic_instructions(topic).unwrap().is_none());
+            let winner = workspace.show_document(lower).unwrap();
+            assert!(winner.trashed);
+            assert_eq!(winner.role, Some(DocumentRole::Instructions(topic)));
+            assert_eq!(winner.body, *low_body);
+            let demoted = workspace.show_document(higher).unwrap();
+            assert_eq!(demoted.role, None);
+            assert_eq!(demoted.body, *high_body);
+        }
+    }
 }

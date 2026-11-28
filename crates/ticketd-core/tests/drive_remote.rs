@@ -108,6 +108,7 @@ fn files_live_in_a_visible_folder_identified_by_properties_with_readable_names()
     assert_eq!(blob["appProperties"]["ticketdKind"], "attachment");
     for name in [
         "documents",
+        "workspace_instructions",
         "plans",
         "projects",
         "automations",
@@ -117,8 +118,8 @@ fn files_live_in_a_visible_folder_identified_by_properties_with_readable_names()
     }
     assert_eq!(
         items.len(),
-        10,
-        "one folder, seven subfolders and two files"
+        11,
+        "one folder, eight subfolders and two files"
     );
 }
 
@@ -144,7 +145,7 @@ fn an_expired_access_token_is_renewed_once_and_a_withdrawn_grant_asks_to_reconne
         put(&remote, &key("b"), None, b"b"),
         Err(RemoteError::Unauthorized)
     );
-    assert_eq!(sim.items().len(), 9, "nothing was written or removed");
+    assert_eq!(sim.items().len(), 10, "nothing was written or removed");
 }
 
 #[test]
