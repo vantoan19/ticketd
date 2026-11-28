@@ -120,12 +120,12 @@ export function BackupsSection({
   onWorkspaceReplaced,
   onOpenSync,
 }: BackupsProps) {
-  const { listing, saveFailure, message, busy, save, refresh } =
+  const { listing, saveFailure, dailyFailure, message, busy, save, refresh } =
     useRestorePoints();
   const [fileFailure, setFileFailure] = useState<FailureDescription | null>(
     null,
   );
-  const failure = fileFailure ?? saveFailure;
+  const failure = fileFailure ?? saveFailure ?? dailyFailure;
   const [showAll, setShowAll] = useState(false);
   // What the review is of: a restore point, or a file the person chose.
   const [restoring, setRestoring] = useState<{

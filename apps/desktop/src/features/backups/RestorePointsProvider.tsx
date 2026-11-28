@@ -18,6 +18,8 @@ import {
   type RestorePointListing,
 } from "./restore-points";
 
+const RECONCILE_DAILY_STATUS_MS = 5_000;
+
 export function RestorePointsProvider({ children }: { children: ReactNode }) {
   const [listing, setListing] = useState<RestorePointListing>({
     status: "loading",
@@ -27,6 +29,9 @@ export function RestorePointsProvider({ children }: { children: ReactNode }) {
   const [manual, setManual] = useState(false);
   const [daily, setDaily] = useState(false);
   const [saveFailure, setSaveFailure] = useState<FailureDescription | null>(
+    null,
+  );
+  const [dailyFailure, setDailyFailure] = useState<FailureDescription | null>(
     null,
   );
   const [message, setMessage] = useState("");
@@ -52,52 +57,64 @@ export function RestorePointsProvider({ children }: { children: ReactNode }) {
     let active = true;
     let revision = -1;
     let stop: (() => void) | undefined;
-    let timer: number | undefined;
-    let checking = false;
-    const reconcile = () => {
-      if (checking) return;
-      checking = true;
-      void workspaceClient
-        .dailyRestorePointStatus()
-        .then(changed)
-        .catch(() => {})
-        .finally(() => {
-          checking = false;
-        });
-    };
+    let retry: number | undefined;
+    let reading = false;
+    let running = false;
+    let snapshotUnavailable = false;
+
+    function scheduleReconciliation() {
+      if (!active || reading) return;
+      window.clearTimeout(retry);
+      if (!stop || snapshotUnavailable || running)
+        retry = window.setTimeout(
+          () => void reconcile(),
+          RECONCILE_DAILY_STATUS_MS,
+        );
+    }
+
     function changed(next: DailyRestorePointStatus) {
       if (!active || next.revision <= revision) return;
       revision = next.revision;
-      setDaily(next.running);
-      setSaveFailure(
+      running = next.running;
+      setDaily(running);
+      setDailyFailure(
         next.failure
-          ? describeFailure(next.failure, "save a restore point")
+          ? describeFailure(next.failure, "save the daily restore point")
           : null,
       );
-      if (next.running) {
-        // Recover if the desktop recorded completion but the event was lost.
-        timer ??= window.setInterval(reconcile, 5_000);
-      } else {
-        window.clearInterval(timer);
-        timer = undefined;
-        void refresh();
+      if (!running) void refresh();
+      scheduleReconciliation();
+    }
+
+    async function reconcile() {
+      reading = true;
+      try {
+        // Subscribe first and always read the snapshot. If a subscription
+        // fails, the snapshot still reflects the job while we retry listening.
+        if (!stop) {
+          const unlisten = await workspaceClient
+            .listenDailyRestorePoint(changed)
+            .catch(() => undefined);
+          if (!active) return unlisten?.();
+          stop = unlisten;
+        }
+        const next = await workspaceClient
+          .dailyRestorePointStatus()
+          .catch(() => undefined);
+        if (!active) return;
+        if (!next && revision === -1 && !snapshotUnavailable) void refresh();
+        snapshotUnavailable = !next;
+        if (next) changed(next);
+      } finally {
+        reading = false;
+        scheduleReconciliation();
       }
     }
-    // Subscribe first so the snapshot cannot miss a new run or overwrite an
-    // event. The initial snapshot also loads the closed sidebar's backup status.
-    void workspaceClient
-      .listenDailyRestorePoint(changed)
-      .then((unlisten) => {
-        if (!active) return unlisten();
-        stop = unlisten;
-        return workspaceClient.dailyRestorePointStatus().then(changed);
-      })
-      .catch(() => {
-        if (active) void refresh();
-      });
+
+    void reconcile();
     return () => {
       active = false;
-      window.clearInterval(timer);
+      window.clearTimeout(retry);
       stop?.();
     };
   }, [refresh]);
@@ -133,6 +150,7 @@ export function RestorePointsProvider({ children }: { children: ReactNode }) {
         listing,
         busy: manual || daily,
         saveFailure,
+        dailyFailure,
         message,
         save,
         refresh,

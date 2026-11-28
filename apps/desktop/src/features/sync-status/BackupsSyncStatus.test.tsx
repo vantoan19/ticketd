@@ -56,14 +56,17 @@ let points: RestorePoint[];
 let listingFails: boolean;
 let dailyChanged: (payload: unknown) => void;
 let dailySnapshot: DailyRestorePointStatus;
+let dailySubscriptionFails: boolean;
 
 beforeEach(() => {
   points = [point(1, 9)];
   listingFails = false;
   dailyChanged = () => {};
   dailySnapshot = { revision: 0, running: false, failure: null };
+  dailySubscriptionFails = false;
   vi.mocked(listen).mockImplementation(async (event, handler) => {
     if (event === "restore-points-daily-status") {
+      if (dailySubscriptionFails) throw new Error("subscription failed");
       dailyChanged = (payload) => handler({ event, payload, id: 1 });
     }
     return () => {};
@@ -252,6 +255,65 @@ test("a missed daily completion event does not leave manual backups disabled", a
       .getAttribute("aria-disabled"),
   ).toBeNull();
   expect(popup.getByRole("button", { name: "Back up now" })).toBeTruthy();
+});
+
+test("the native snapshot and a later subscription recover from a failed listener", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  dailySubscriptionFails = true;
+  dailySnapshot = { revision: 1, running: true, failure: null };
+  vi.useFakeTimers();
+  render(
+    <SyncStatusProvider>
+      <SidebarSyncStatus />
+    </SyncStatusProvider>,
+    { wrapper: RestorePointsProvider },
+  );
+
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(
+    screen.getByRole("button", { name: "Sync status: Syncing…" }),
+  ).toBeTruthy();
+
+  dailySubscriptionFails = false;
+  dailySnapshot = { revision: 2, running: false, failure: null };
+  await act(async () => vi.advanceTimersByTimeAsync(5_000));
+  expect(
+    screen.getByRole("button", { name: "Sync status: Everything is synced" }),
+  ).toBeTruthy();
+
+  act(() => dailyChanged({ revision: 3, running: true, failure: null }));
+  expect(
+    screen.getByRole("button", { name: "Sync status: Syncing…" }),
+  ).toBeTruthy();
+});
+
+test("a manual restore point does not clear a daily backup failure", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  dailySnapshot = {
+    revision: 1,
+    running: false,
+    failure: { code: "failed", message: "disk is full" },
+  };
+  const { popup, card, settings } = await openBackups("1 thing needs you");
+  expect(await card.findByText(/^Daily backup failed/)).toBeTruthy();
+  expect(card.queryByRole("button", { name: "Retry" })).toBeNull();
+
+  const saved = point(0, 10, "manual");
+  save.mockImplementationOnce(async () => {
+    points = [saved, ...points];
+    return saved;
+  });
+  fireEvent.click(popup.getByRole("button", { name: "Back up now" }));
+  await settings.findByText("Restore point saved.");
+  expect(
+    card.getByText(/^Daily backup failed · Last verified Today /),
+  ).toBeTruthy();
+  expect(settings.getByRole("alert").textContent).toContain(
+    "Couldn't save the daily restore point",
+  );
+
+  act(() => dailyChanged({ revision: 2, running: false, failure: null }));
+  expect(card.queryByRole("alert")).toBeNull();
 });
 
 test("a failed Settings backup keeps the verified point in the popup and leaves the action available", async () => {

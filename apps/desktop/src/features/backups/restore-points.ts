@@ -15,6 +15,7 @@ type RestorePointsValue = {
   listing: RestorePointListing;
   busy: boolean;
   saveFailure: FailureDescription | null;
+  dailyFailure: FailureDescription | null;
   message: string;
   save: () => Promise<void>;
   refresh: (showLoading?: boolean) => Promise<void>;

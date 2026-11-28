@@ -12,7 +12,7 @@ import { SyncStatusIndicator } from "./SyncStatusParts";
 import type { SyncStatusRow } from "./sync-status-model";
 
 export function useBackupsSyncRow(visible: boolean): SyncStatusRow {
-  const { listing, busy, saveFailure, save, refresh } =
+  const { listing, busy, saveFailure, dailyFailure, save, refresh } =
     useRestorePoints(visible);
   const openSettings = useContext(SettingsNavigation);
   const now = new Date(useNow());
@@ -20,7 +20,8 @@ export function useBackupsSyncRow(visible: boolean): SyncStatusRow {
   const points = listing.list?.points ?? [];
   const newest = points.find(({ problem }) => problem === null);
   const readFailure = listing.status === "failed" ? listing.failure : null;
-  const failure = saveFailure ?? readFailure;
+  const failure = saveFailure ?? readFailure ?? dailyFailure;
+  const retry = saveFailure ? save : readFailure ? refresh : undefined;
   const needsAttention = !!failure || (points.length > 0 && !newest);
   const latest = newest
     ? when(newest.saved_at)
@@ -33,9 +34,11 @@ export function useBackupsSyncRow(visible: boolean): SyncStatusRow {
       ? "Backup failed"
       : readFailure
         ? "Unavailable"
-        : listing.status === "loading"
-          ? "Reading restore points…"
-          : latest;
+        : dailyFailure
+          ? "Daily backup failed"
+          : listing.status === "loading"
+            ? "Reading restore points…"
+            : latest;
   return {
     id: "backups",
     name: "Backups",
@@ -60,11 +63,12 @@ export function useBackupsSyncRow(visible: boolean): SyncStatusRow {
         ) : (
           "A restore point every day"
         ),
-      ...(failure?.action === "retry" &&
+      ...(retry &&
+        failure?.action === "retry" &&
         !busy && {
           primary: {
             label: "Retry",
-            onClick: () => void (saveFailure ? save() : refresh()),
+            onClick: () => void retry(),
           },
         }),
       children: (
