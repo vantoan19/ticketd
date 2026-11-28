@@ -1,6 +1,5 @@
 type Node = {
   type: string;
-  value?: string;
   children?: Node[];
   data?: Record<string, unknown>;
 };
@@ -15,10 +14,9 @@ export function boldOnly() {
   return (tree: Node) => {
     for (const block of tree.children ?? []) {
       if (block.type !== "paragraph") continue;
-      const content = (block.children ?? []).filter(
-        (child) => !(child.type === "text" && !child.value?.trim()),
-      );
-      if (content.length !== 1 || content[0]?.type !== "strong") continue;
+      const content = block.children ?? [];
+      if (!content.length || content.some((child) => child.type !== "strong"))
+        continue;
       block.data = {
         ...block.data,
         hProperties: { dataBoldOnly: "" },

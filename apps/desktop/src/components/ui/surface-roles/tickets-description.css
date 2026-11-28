@@ -1,8 +1,5 @@
 /* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order. */
 
-.ticket-state-row .ticket-state-line {
-  white-space: nowrap;
-}
 .editor-save-state {
   color: var(--muted-foreground);
   font-size: var(--text-caption);
@@ -13,6 +10,32 @@
   text-align: left;
   color: var(--foreground);
   line-height: normal;
+}
+:is(.editor-body, .ticket-description) :is(.markdown-document, .rich-document),
+.editor-body .ticket-no-description {
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
+}
+:is(.editor-body, .ticket-description)
+  :is(.markdown-document, .rich-document)
+  :is(h1, h2) {
+  font-size: var(--text-reading-subsection);
+  line-height: var(--text-reading-subsection-line);
+  letter-spacing: var(--text-reading-subsection-tracking);
+  font-weight: 600;
+}
+/* The rich editor wraps each text leaf. A fully bold paragraph has no
+   Slate text outside a strong element. */
+:is(.editor-body, .ticket-description)
+  :is(.markdown-document, .rich-document)
+  :is(h3, h4, h5, h6, p[data-bold-only]),
+.editor-body
+  .rich-document
+  > p:has(strong):not(:has([data-slate-string]:not(strong *))) {
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
+  letter-spacing: normal;
+  font-weight: 600;
 }
 .editor-body:focus {
   outline: none;
@@ -50,16 +73,13 @@
 .conflict-draft {
   border-left: 2px solid var(--border);
 }
-.description-reading .description-document {
-  border-radius: var(--radius);
-}
 .description-add {
   border: 0;
   border-radius: var(--radius);
   background: transparent;
   color: var(--disabled-foreground);
-  font-size: var(--text-ui);
-  line-height: 20px;
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
   text-align: start;
   cursor: text;
 }
@@ -70,4 +90,18 @@
 .description-add:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
+}
+
+.ticket-description-find {
+  background-color: var(--background);
+}
+
+.ticket-description-find-count {
+  font-size: var(--text-caption);
+  color: var(--muted-foreground);
+}
+
+.ticket-description ::highlight(ticket-description-find) {
+  background-color: var(--foreground);
+  color: var(--background);
 }
