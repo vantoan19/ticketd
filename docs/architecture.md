@@ -6,8 +6,8 @@ The desktop keeps a Workspace session open and refreshes its views when the shar
 
 ## Runtime
 
-This diagram describes the direct-access runtime. Native Chat, which is
-experimental, is shown separately below.
+This diagram describes the direct-access runtime. The Native Chat runtime
+appears below.
 
 ```mermaid
 flowchart TB

@@ -7,7 +7,7 @@ import {
 } from "./inbox-review-restoration";
 import { historyClient } from "@/lib/api/history";
 import { InboxAttentionContext, type Attention } from "./use-inbox-attention";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { inboxClient, type Entry } from "@/lib/api/inbox";
 import { client } from "@/lib/api/client";
 import {
@@ -20,6 +20,19 @@ import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useNow } from "@/lib/use-now";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { approvalChats, needsYou, sameTransition } from "./inboxModel";
+
+type InboxRead = Omit<Attention, "needsCount" | "reload">;
+
+const emptyInbox: InboxRead = {
+  entries: [],
+  approvals: [],
+  chats: [],
+  statuses: new Map(),
+  reminders: new Map(),
+  latestStatusChanges: new Map(),
+  loading: true,
+  error: null,
+};
 
 /** One shared projection for the list and sidebar; all inputs remain host-owned. */
 export function InboxAttentionProvider({
@@ -34,29 +47,24 @@ export function InboxAttentionProvider({
   const chats = useChatClient();
   const now = useNow();
   const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<Omit<Attention, "needsCount" | "reload">>({
-    entries: [],
-    approvals: [],
-    chats: [],
-    statuses: new Map(),
-    reminders: new Map(),
-    latestStatusChanges: new Map(),
-    loading: true,
-    error: null,
-  });
-  const lastChats = useRef<{
-    client: typeof chats;
-    workspaceGeneration: number | undefined;
-    summaries: ChatSummary[];
-  } | null>(null);
-  const loadLatest = useRef<
-    (() => Promise<Omit<Attention, "needsCount" | "reload">>) | null
-  >(null);
+  const scope = useMemo(
+    () => ({ chats, workspaceGeneration }),
+    [chats, workspaceGeneration],
+  );
+  type Snapshot = { scope: typeof scope; read: InboxRead };
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const published = useRef<Snapshot | null>(null);
+  const state = snapshot?.scope === scope ? snapshot.read : emptyInbox;
+  const loadLatest = useRef<(() => Promise<InboxRead>) | null>(null);
   useEffect(() => {
     let active = true;
     let latest = 0;
-    async function load() {
-      const request = ++latest;
+    const previous = () => {
+      const saved = published.current;
+      return saved?.scope === scope ? saved.read : emptyInbox;
+    };
+
+    async function read(request: number): Promise<InboxRead> {
       const entries: Entry[] = [];
       for (let offset = 0; ; offset += 100) {
         const page = await inboxClient.list({
@@ -146,16 +154,15 @@ export function InboxAttentionProvider({
           )
         );
       });
-      if (workspaceId && current.length !== saved.length)
+      if (
+        active &&
+        request === latest &&
+        workspaceId &&
+        current.length !== saved.length
+      )
         writeReviewRestorations(workspaceId, current);
-      const previous = lastChats.current;
-      const summaries =
-        chatRead.summaries ??
-        (previous?.client === chats &&
-        previous.workspaceGeneration === workspaceGeneration
-          ? previous.summaries
-          : []);
-      const next = {
+      const summaries = chatRead.summaries ?? previous().chats;
+      return {
         entries,
         restoredReviews: new Map(
           current.map((restored) => [restored.id, restored.transition]),
@@ -172,28 +179,36 @@ export function InboxAttentionProvider({
         loading: false,
         error: chatRead.error,
       };
-      if (active && request === latest) {
-        if (chatRead.summaries)
-          lastChats.current = { client: chats, workspaceGeneration, summaries };
-        setState(next);
-      }
-      return next;
     }
-    loadLatest.current = load;
-    const requested = load();
-    const request = latest;
-    void requested.catch((reason: unknown) => {
-      if (active && request === latest)
-        setState((previous) => ({
-          ...previous,
+
+    // Both the background refresh and Inbox navigation publish through this path.
+    async function load() {
+      const request = ++latest;
+      const publish = (read: InboxRead) => {
+        if (!active || request !== latest) return;
+        const next = { scope, read };
+        published.current = next;
+        setSnapshot(next);
+      };
+      try {
+        const next = await read(request);
+        publish(next);
+        return next;
+      } catch (reason) {
+        publish({
+          ...previous(),
           loading: false,
           error: describeFailure(reason, "load the Inbox"),
-        }));
-    });
+        });
+        throw reason;
+      }
+    }
+    loadLatest.current = load;
+    void load().catch(() => {});
     return () => {
       active = false;
     };
-  }, [change, revision, attempt, chatRevision, workspaceGeneration, chats]);
+  }, [change, revision, attempt, chatRevision, chats, scope]);
   const needsCount =
     state.approvals.length +
     state.entries.filter((entry) => needsYou(entry, state, new Date(now)))
