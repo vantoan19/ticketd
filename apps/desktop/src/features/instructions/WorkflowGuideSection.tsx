@@ -237,6 +237,7 @@ export function WorkflowGuideSection({
                         ref={chooseButton}
                         type="button"
                         variant="outline"
+                        data-open-fill="surface"
                         size="sm"
                         busy={busy}
                         disabled={writeBlocked}
