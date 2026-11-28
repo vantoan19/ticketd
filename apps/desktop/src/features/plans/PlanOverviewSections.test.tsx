@@ -458,7 +458,7 @@ test("Plan progress movement age advances without reloading the Plan", async () 
 
 test("opens the pull request from the number in its URL", async () => {
   const url = "https://github.com/example/app/pull/616?view=files";
-  const { overview } = await openPlan([], {}, false, { pull_request: url });
+  const { overview } = await openPlan([], {}, { pull_request: url });
   const pr = await within(overview).findByRole("button", {
     name: "Pull request #616",
   });
