@@ -390,6 +390,12 @@ test("restores a guide from its row without putting it back in use", async () =>
   await trashOpenWorkflowGuide(user);
   await screen.findByText("Everyday workflow was moved to Trash.");
   expect(screen.getByText("No guide")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "New guide" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Choose" }));
+  expect(screen.getByRole("menuitemradio", { checked: true }).textContent).toBe(
+    "No guide",
+  );
+  await user.keyboard("{Escape}");
 
   await user.click(screen.getByRole("button", { name: "Restore" }));
 
