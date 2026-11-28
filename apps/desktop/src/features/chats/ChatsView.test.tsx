@@ -5167,11 +5167,12 @@ test("New Chat opens the active guide over the draft and restores focus when it 
   mockWorkflowGuide();
   await open([], undefined, { openSettings: vi.fn() });
   const user = userEvent.setup();
-  const input = composer("Describe a task or ask a question");
-  await user.type(input, "A draft to keep");
   const trigger = await screen.findByRole("button", {
     name: "Guide: Everyday workflow",
   });
+  const composerName = "Describe a task or ask a question";
+  type("A draft to keep", composerName);
+  expect(composer(composerName)).toHaveProperty("value", "A draft to keep");
   trigger.focus();
   await user.keyboard("{Enter}");
   const popover = await screen.findByRole("dialog", { name: "Workflow guide" });
@@ -5201,7 +5202,7 @@ test("New Chat opens the active guide over the draft and restores focus when it 
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await waitFor(() => expect(document.activeElement).toBe(trigger));
-  expect(input).toHaveProperty("value", "A draft to keep");
+  expect(composer(composerName)).toHaveProperty("value", "A draft to keep");
 });
 
 test("the New Chat guide popover opens Instructions in Settings", async () => {
