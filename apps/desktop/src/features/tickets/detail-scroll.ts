@@ -24,10 +24,13 @@ export function revealInDetail(
   scroller.scrollTop += item.top - bounds.top - offset;
 }
 
-const activityAnchors = new WeakMap<HTMLElement, () => void>();
+const activityAnchors = new WeakMap<HTMLElement, () => boolean>();
 
 /** While Activity holds the visible item, its anchor also owns card resizes. */
-export function keepActivityAnchor(scroller: HTMLElement, restore: () => void) {
+export function keepActivityAnchor(
+  scroller: HTMLElement,
+  restore: () => boolean,
+) {
   activityAnchors.set(scroller, restore);
   return () => {
     if (activityAnchors.get(scroller) === restore)
@@ -36,7 +39,5 @@ export function keepActivityAnchor(scroller: HTMLElement, restore: () => void) {
 }
 
 export function restoreActivityAnchor(scroller: HTMLElement) {
-  const restore = activityAnchors.get(scroller);
-  restore?.();
-  return Boolean(restore);
+  return activityAnchors.get(scroller)?.() ?? false;
 }

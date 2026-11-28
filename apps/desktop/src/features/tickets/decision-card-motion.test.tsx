@@ -2,6 +2,7 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { DecisionCardContent } from "./decision-card-motion";
+import { keepActivityAnchor } from "./detail-scroll";
 
 afterEach(() => {
   cleanup();
@@ -9,7 +10,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("a card shrinking above the viewport in an instant keeps the document anchored after the scroll clamps", () => {
+test.each([
+  { name: "no Activity anchor", restore: undefined, finalOffset: 400 },
+  { name: "an Activity anchor that disappears", restore: false, finalOffset: 400 },
+  { name: "a restored Activity anchor", restore: true, finalOffset: 420 },
+])("an instant card resize keeps the document anchored with $name", ({
+  restore,
+  finalOffset,
+}) => {
   let contentHeight = 140;
   let resize = () => {};
   vi.stubGlobal(
@@ -65,8 +73,15 @@ test("a card shrinking above the viewport in an instant keeps the document ancho
   });
 
   expect(card.getBoundingClientRect().bottom).toBe(-10);
+  if (restore !== undefined)
+    keepActivityAnchor(scroller, () => {
+      if (restore) scroller.scrollTop = 420;
+      return restore;
+    });
   contentHeight = 40;
   resize();
-  expect(scroller.scrollTop).toBe(400);
-  expect(card.getBoundingClientRect().bottom).toBe(-10);
+  expect(scroller.scrollTop).toBe(finalOffset);
+  expect(card.getBoundingClientRect().bottom).toBe(
+    cardTop + contentHeight - finalOffset,
+  );
 });

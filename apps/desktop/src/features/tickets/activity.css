@@ -8,7 +8,7 @@
 }
 /* Keep the visible item stationary while the surrounding timeline glides. */
 .activity [data-activity-scroll-anchor] {
-  transform: none !important;
+  --activity-row-transform: none;
 }
 .activity-latest-stub {
   display: flex;

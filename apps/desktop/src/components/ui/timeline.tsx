@@ -74,6 +74,7 @@ function EventGroup({
   summary,
   time,
   layoutDependency,
+  transformTemplate,
   children,
 }: {
   icon: LucideIcon;
@@ -81,6 +82,7 @@ function EventGroup({
   time: React.ReactNode;
   /** Changes when the timeline's order does: the group is measured then only. */
   layoutDependency?: string;
+  transformTemplate?: ItemProps["transformTemplate"];
   children: React.ReactNode;
 }) {
   const [open, setOpen] = React.useState(false);
@@ -90,6 +92,7 @@ function EventGroup({
       data-slot="event-group"
       className="ui-event-group"
       {...glide(layoutDependency)}
+      transformTemplate={transformTemplate}
     >
       <div className="ui-event-group-header">
         <button

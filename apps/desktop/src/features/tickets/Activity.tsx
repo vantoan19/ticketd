@@ -133,6 +133,12 @@ type ActivityView = "all" | "updates";
 const activityViewChanged = "ticketd:activity-view-changed";
 let unsavedActivityView: ActivityView | undefined;
 
+function activityRowTransform(_values: unknown, transform: string) {
+  return transform && transform !== "none"
+    ? `var(--activity-row-transform, ${transform})`
+    : transform;
+}
+
 function readActivityView(): ActivityView {
   return (
     unsavedActivityView ??
@@ -1011,6 +1017,7 @@ function RecoveredActivity({
           )}
           <CommentRow
             layoutDependency={order}
+            transformTemplate={activityRowTransform}
             arriving={shownThrough !== null && item.timestamp > shownThrough}
             icon={item.note.editing_agent ? Bot : MessageSquare}
             mark={
@@ -1115,6 +1122,7 @@ function RecoveredActivity({
       <EventGroup
         key={`history-${item.id}`}
         layoutDependency={order}
+        transformTemplate={activityRowTransform}
         icon={History}
         summary={changeSummary(item.changes)}
         time={<Time value={item.timestamp} format="compact" />}
