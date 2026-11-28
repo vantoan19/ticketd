@@ -2,6 +2,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::{Uuid, uuid};
 
+use crate::write_scope::WriteScope;
 use crate::{Error, Ticket, Workspace, change_token, read_scope, tags, ticket_change, write_scope};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,6 +23,35 @@ pub struct TicketTagVocabulary {
     pub groups: Vec<TicketTagGroup>,
     pub tags: Vec<TicketTag>,
     pub read_only: bool,
+}
+
+/// The value to apply to a group. A null tag clears the group's current value.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TicketTagGroupSelection {
+    pub group_id: String,
+    pub tag_id: Option<String>,
+}
+
+impl TicketTagGroupSelection {
+    pub(crate) fn apply(
+        &self,
+        scope: &WriteScope<'_>,
+        reference: &str,
+        agent: Option<&str>,
+    ) -> Result<(), Error> {
+        let ticket_id = scope.editable(reference)?;
+        require_group(scope, &self.group_id)?;
+        let previous = selected(scope, &ticket_id, &self.group_id)?;
+        let next = tag_name_in_group(scope, &self.group_id, self.tag_id.as_deref())?;
+        tags::replace_group_value(
+            scope,
+            &ticket_id,
+            previous.as_ref().map(|tag| tag.name.as_str()),
+            next.as_deref(),
+            agent,
+        )
+    }
 }
 
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
@@ -129,15 +159,7 @@ impl Workspace {
             if previous.as_ref().map(|tag| tag.id.as_str()) != expected_tag_id {
                 return Err(Error::TicketTagGroupValueChanged(reference.to_owned()));
             }
-            let next = next_tag_id.map(|tag_id| {
-                scope
-                    .prepare_cached(
-                        "SELECT tag_name FROM ticket_tag_definitions WHERE id = ?1 AND group_id = ?2",
-                    )?
-                    .query_row(params![tag_id, group_id], |row| row.get::<_, String>(0))
-                    .optional()?
-                    .ok_or(Error::TicketTagNotInGroup)
-            }).transpose()?;
+            let next = tag_name_in_group(scope, group_id, next_tag_id)?;
             tags::replace_group_value(
                 scope,
                 &ticket_id,
@@ -147,6 +169,24 @@ impl Workspace {
             )
         })
     }
+}
+
+fn tag_name_in_group(
+    connection: &Connection,
+    group_id: &str,
+    tag_id: Option<&str>,
+) -> Result<Option<String>, Error> {
+    tag_id
+        .map(|tag_id| {
+            connection
+                .prepare_cached(
+                    "SELECT tag_name FROM ticket_tag_definitions WHERE id = ?1 AND group_id = ?2",
+                )?
+                .query_row(params![tag_id, group_id], |row| row.get(0))
+                .optional()?
+                .ok_or(Error::TicketTagNotInGroup)
+        })
+        .transpose()
 }
 
 pub(crate) fn validate_group_name(name: &str) -> Result<&str, Error> {

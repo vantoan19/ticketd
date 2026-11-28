@@ -83,7 +83,9 @@ pub use session::{WorkspaceGuard, WorkspaceSession};
 mod tags;
 mod ticket_documents;
 mod ticket_tag_groups;
-pub use ticket_tag_groups::{TicketTag, TicketTagGroup, TicketTagVocabulary};
+pub use ticket_tag_groups::{
+    TicketTag, TicketTagGroup, TicketTagGroupSelection, TicketTagVocabulary,
+};
 mod ticket_tag_moves;
 pub use ticket_tag_moves::{
     AppliedTicketTagMove, TicketTagMove, TicketTagMoveCandidate, TicketTagMoveChoice,

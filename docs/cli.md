@@ -228,8 +228,10 @@ to the new ticket as `$name`:
 ```
 
 Changes also accept `title`, `body`, `status`, `editing_agent`, `project_id`,
-`plan_id`, `remove_tags`, and `remove_blockers`. Set `parent`, `project_id`, or
-`plan_id` to null to clear it; omit a field to leave it unchanged. Results are
+`plan_id`, `remove_tags`, `set_tag_group`, and `remove_blockers`. Set `parent`,
+`project_id`, or `plan_id` to null to clear it. Omit a field to leave it unchanged.
+`set_tag_group` takes a `group_id` and a `tag_id` from `ticketd tag-groups`.
+Set `tag_id` to null to clear the group's current value. Results are
 JSON ticket snapshots in operation order. Failures, including a malformed operation, identify the zero-based
 operation index and roll back the entire request. A failure refers to a ticket the
 batch created by its `$name` (for example `$a can't block $b`), because those

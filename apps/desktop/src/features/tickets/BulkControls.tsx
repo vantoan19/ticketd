@@ -6,6 +6,7 @@ import {
   Folder,
   Layers,
   MoreHorizontal,
+  Shapes,
   Tag,
   X,
 } from "lucide-react";
@@ -28,6 +29,9 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { BulkTagDialog } from "@/features/tickets/BulkTagDialog";
@@ -40,6 +44,7 @@ import {
 import type { TicketWorkspace } from "@/features/tickets/useTicketWorkspace";
 import type { Ticket } from "@/lib/api/client";
 import { describeFailure } from "@/lib/api/describe-failure";
+import { skip, ticketTagVocabularyRead, useRead } from "@/lib/workspace-reads";
 import { useStatusLine } from "@/components/ui/use-status-line";
 
 /** The bar rises 12px from a soft blur, and sinks and fades faster on leaving. */
@@ -101,6 +106,10 @@ export function BulkControls({
   const { pending, failure, notice, selection } = bulk;
   const statusLine = useStatusLine();
   const count = selection.length;
+  const { value: vocabulary } = useRead(
+    ticketTagVocabularyRead,
+    count > 0 ? null : skip,
+  );
   // The bar stays drawn while it sinks away after the last ticket is cleared.
   const [leaving, setLeaving] = useState(false);
   const [hadSelection, setHadSelection] = useState(count > 0);
@@ -403,6 +412,55 @@ export function BulkControls({
                     <X aria-hidden="true" />
                     Remove tag…
                   </DropdownMenuItem>
+                  {vocabulary && vocabulary.groups.length > 0 && (
+                    <DropdownMenuSeparator />
+                  )}
+                  {vocabulary?.groups.map((group) => (
+                    <DropdownMenuSub key={group.id}>
+                      <DropdownMenuSubTrigger>
+                        <Shapes aria-hidden="true" />
+                        {group.name}
+                      </DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent>
+                        {vocabulary.tags
+                          .filter((tag) => tag.group_id === group.id)
+                          .map((tag) => (
+                            <DropdownMenuItem
+                              key={tag.id}
+                              onSelect={() =>
+                                organize(
+                                  {
+                                    set_tag_group: {
+                                      group_id: group.id,
+                                      tag_id: tag.id,
+                                    },
+                                  },
+                                  `Set ${group.name} to ${tag.name} on ${tickets(count)}`,
+                                )
+                              }
+                            >
+                              {tag.name}
+                            </DropdownMenuItem>
+                          ))}
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          onSelect={() =>
+                            organize(
+                              {
+                                set_tag_group: {
+                                  group_id: group.id,
+                                  tag_id: null,
+                                },
+                              },
+                              `Cleared ${group.name} on ${tickets(count)}`,
+                            )
+                          }
+                        >
+                          No {group.name.toLowerCase()}
+                        </DropdownMenuItem>
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                  ))}
                 </DropdownMenuContent>
               </DropdownMenu>
               <DropdownMenu>

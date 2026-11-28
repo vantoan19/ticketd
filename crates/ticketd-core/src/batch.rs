@@ -50,6 +50,7 @@ impl Workspace {
                     1 + change.activities.len()
                         + change.add_tags.len()
                         + change.remove_tags.len()
+                        + usize::from(change.set_tag_group.is_some())
                         + change.add_blockers.len()
                         + change.remove_blockers.len()
                 }
