@@ -762,6 +762,7 @@ shows its setup and skill status with usage marked “Not reported.”
   project or ticket and link to several projects, tickets, and Documents without being
   owned by any. It keeps the harness it was created with and needs an execution folder
   (an existing one or a persistent managed one). Ticket detail lists a ticket's Chats.
+  Opening a ticket link from the Chats view shows the ticket at full width.
   Before sending, the person picks the harness and, from what it reports, its model,
   effort, and permission mode. Full access, where the harness edits and runs
   commands without asking, is a choice for a person's Chat.
