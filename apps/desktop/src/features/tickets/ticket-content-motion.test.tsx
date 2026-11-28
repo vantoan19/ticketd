@@ -5,6 +5,7 @@ import { render, screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { MotionProvider, Presence } from "@/components/ui/motion";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { frames } from "@/test/motion-clock";
 import { EXIT_MS, motionTestbed, SETTLED_MS } from "@/test/motion-testbed";
 import { ReferenceRow } from "./ReferenceRow";
@@ -55,16 +56,18 @@ function Properties({
   layout?: "rail" | "strip";
 }) {
   return (
-    <MotionProvider>
-      <TicketProperties
-        ticket={value}
-        projects={[]}
-        plans={[]}
-        layout={layout}
-        onSaved={() => {}}
-        refresh={async () => {}}
-      />
-    </MotionProvider>
+    <TestReads>
+      <MotionProvider>
+        <TicketProperties
+          ticket={value}
+          projects={[]}
+          plans={[]}
+          layout={layout}
+          onSaved={() => {}}
+          refresh={async () => {}}
+        />
+      </MotionProvider>
+    </TestReads>
   );
 }
 
@@ -73,6 +76,10 @@ async function presentAfter(text: string, ms: number): Promise<boolean> {
   await frames();
   await testbed.advance(ms);
   return screen.queryByText(text) !== null;
+}
+
+function animatedTag(name: string) {
+  return screen.getByText(name).closest<HTMLElement>(".rail-tags > span")!;
 }
 
 test("the status label crossfades: the old words fade out as the new fade in", async () => {
@@ -106,10 +113,9 @@ test("a project and a Plan crossfade their labels in the folded strip", async ()
 
 test("an added tag fades up from a soft blur at 94% scale; the others do not animate", () => {
   const { rerender } = render(<Properties value={ticket({ tags: ["api"] })} />);
-  const present = screen.getByText("api").closest("span[style]");
-  expect(present?.getAttribute("style") ?? "").not.toContain("opacity: 0");
+  expect(animatedTag("api").style.opacity).not.toBe("0");
   rerender(<Properties value={ticket({ tags: ["api", "perf"] })} />);
-  const added = screen.getByText("perf").parentElement!;
+  const added = animatedTag("perf");
   expect(added.style.opacity).toBe("0");
   expect(added.style.transform).toContain("scale(0.94)");
   expect(added.style.filter).toBe("blur(4px)");
@@ -118,7 +124,7 @@ test("an added tag fades up from a soft blur at 94% scale; the others do not ani
 test("an added tag settles into place", async () => {
   const { rerender } = render(<Properties value={ticket({ tags: ["api"] })} />);
   rerender(<Properties value={ticket({ tags: ["api", "perf"] })} />);
-  const added = screen.getByText("perf").parentElement!;
+  const added = animatedTag("perf");
   await frames();
   await testbed.advance(SETTLED_MS);
   expect(added.style.opacity).toBe("1");
@@ -129,7 +135,7 @@ test("a removed tag fades out in its own time, closes its width, and leaves", as
     <Properties value={ticket({ tags: ["api", "perf"] })} />,
   );
   rerender(<Properties value={ticket({ tags: ["api"] })} />);
-  const leaving = screen.getByText("perf").parentElement!;
+  const leaving = animatedTag("perf");
   expect(await presentAfter("perf", EXIT_MS - 10)).toBe(true);
   // Still in the row's flow while it closes, not lifted out of it: the pills
   // after it follow its width, and the row never reflows at once.
@@ -180,7 +186,7 @@ test("a removed tag holds no width under reduced motion", async () => {
 test("an added tag opens its own width and its gap, so it never overlaps its neighbour", async () => {
   const { rerender } = render(<Properties value={ticket({ tags: ["api"] })} />);
   rerender(<Properties value={ticket({ tags: ["api", "perf"] })} />);
-  const added = screen.getByText("perf").parentElement!;
+  const added = animatedTag("perf");
   // The 4px between pills opens with it, as its width does.
   expect(added.style.width).toBe("0px");
   expect(added.style.marginRight).toBe("-4px");
@@ -194,8 +200,7 @@ test("an added tag opens its own width and its gap, so it never overlaps its nei
 
 test("a pill present when the row appears is already open, with nothing to animate", () => {
   render(<Properties value={ticket({ tags: ["api"] })} />);
-  const { width, opacity, marginRight } =
-    screen.getByText("api").parentElement!.style;
+  const { width, opacity, marginRight } = animatedTag("api").style;
   expect([width, opacity, marginRight]).toEqual(["auto", "1", "0px"]);
 });
 
