@@ -118,6 +118,9 @@ impl Error {
             Self::ProjectArchived(_) => FailureKind::ProjectArchived,
             Self::TicketChanged(_)
             | Self::TicketTagGroupValueChanged(_)
+            | Self::TicketTagGroupRenamed(_)
+            | Self::TicketTagGroupOrderChanged
+            | Self::TicketTagGroupRestoreConflict(_)
             | Self::TicketTagNotInGroup
             | Self::DocumentChanged(_)
             | Self::RequestConflict(_)

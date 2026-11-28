@@ -91,16 +91,7 @@ impl Workspace {
         name: &str,
         new_tags: &[String],
     ) -> Result<TicketTagGroup, Error> {
-        let name = name.trim();
-        const MAX_GROUP_NAME: usize = 100;
-        if name.is_empty()
-            || name.chars().count() > MAX_GROUP_NAME
-            || name.contains(['\n', '\r', '\t'])
-        {
-            return Err(Error::InvalidTicketTagGroupName {
-                max: MAX_GROUP_NAME,
-            });
-        }
+        let name = validate_group_name(name)?;
         let new_tags = new_tags
             .iter()
             .map(|tag| tags::normalize_new(tag))
@@ -172,6 +163,18 @@ impl Workspace {
             )
         })
     }
+}
+
+pub(crate) fn validate_group_name(name: &str) -> Result<&str, Error> {
+    let name = name.trim();
+    const MAX_GROUP_NAME: usize = 100;
+    if name.is_empty() || name.chars().count() > MAX_GROUP_NAME || name.contains(['\n', '\r', '\t'])
+    {
+        return Err(Error::InvalidTicketTagGroupName {
+            max: MAX_GROUP_NAME,
+        });
+    }
+    Ok(name)
 }
 
 fn tag_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TicketTag> {
