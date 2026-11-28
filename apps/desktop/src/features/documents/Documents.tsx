@@ -71,10 +71,7 @@ import {
 } from "./api";
 import { DocumentEditor, type DocumentReading } from "./DocumentEditor";
 import { useWorkspaceChange } from "@/lib/workspace-change";
-import {
-  WorkflowGuideLabel,
-  WorkflowGuideMenuItem,
-} from "@/features/instructions/WorkflowGuideDocument";
+import { WorkflowGuideMenuItem } from "@/features/instructions/WorkflowGuideDocument";
 
 /**
  * Every page from the first up to `offset`, in order: "Show 50 more" appends
@@ -181,6 +178,8 @@ export function Documents({
   const [showTrash, setShowTrash] = useState(false);
   const sorted = view === "recent" && sort !== "opened";
   const [work, setWork] = useState<CurrentWork | null>(null);
+  // The badge can move while the navigator holds the existing row order.
+  const [currentGuideId, setCurrentGuideId] = useState<string | null>();
   const [finished, setFinished] = useState<DocumentSummary[]>([]);
   const [finishedOffset, setFinishedOffset] = useState(0);
   const [finishedLoaded, setFinishedLoaded] = useState(false);
@@ -326,6 +325,11 @@ export function Documents({
         // A newer refresh owns the answer, whether this one succeeded or failed.
         if (request !== refreshRequest.current) return;
         const w = "value" in read ? read.value : null;
+        if (w)
+          setCurrentGuideId(
+            w.instructions?.find((doc) => doc.active_workflow_guide)?.id ??
+              null,
+          );
         setPins(p);
         // Rows hold still while the person is on the list, but only for a background
         // refresh: an explicit change of Show update details applies at once.
@@ -791,18 +795,19 @@ export function Documents({
       {items.map((doc, index) => {
         const pinned = pins.some((p) => p.id === doc.id);
         const date = doc.updated_at ? listTime(doc.updated_at) : "";
+        const activeGuide =
+          !inTrash &&
+          (currentGuideId === undefined
+            ? doc.active_workflow_guide
+            : currentGuideId === doc.id);
         const context =
-          doc.role?.kind === "workflow_guide" ? (
-            inTrash ? (
-              "Workflow guide"
-            ) : (
-              <WorkflowGuideLabel id={doc.id} enabled={active} />
-            )
-          ) : grouped ? (
-            groupRowContext(doc)
-          ) : (
-            documentRowContext(doc)
-          );
+          doc.role?.kind === "workflow_guide"
+            ? activeGuide
+              ? "Active workflow guide"
+              : "Workflow guide"
+            : grouped
+              ? groupRowContext(doc)
+              : documentRowContext(doc);
         const tabStop = tabRow === doc.id && !tabRowClaimed;
         if (tabStop) tabRowClaimed = true;
         const snippet =
@@ -1581,9 +1586,6 @@ export function Documents({
           initial={selected}
           {...(selected.role?.kind === "workflow_guide" && {
             workflowGuide: {
-              label: (
-                <WorkflowGuideLabel id={selected.id} enabled={active} dot />
-              ),
               menuItem: (
                 <WorkflowGuideMenuItem
                   id={selected.id}

@@ -327,7 +327,7 @@ type DocumentEditorProps = {
   pinned?: boolean;
   onTogglePin?: () => void;
   /** Guide selection comes from the Workspace’s Instructions read. */
-  workflowGuide?: { label: ReactNode; menuItem: ReactNode };
+  workflowGuide?: { menuItem: ReactNode };
   /** Bumped by the host (sidebar "Documents") to ask the reader to save and return to the list. */
   closeRequest?: number;
   /** Label of the reader's footer button; the Documents list says where it returns to. */
@@ -1053,13 +1053,18 @@ function RecoveredDocumentEditor({
   const locked = trashed || transitioning;
   const role = row ? row.role : reader?.role;
   const roleMetadata =
-    role?.kind === "instructions"
-      ? `Read before ${topicCopy[role.topic].before}`
-      : role?.kind === "workflow_guide"
-        ? trashed
-          ? "Workflow guide"
-          : (workflowGuide?.label ?? "Workflow guide")
-        : undefined;
+    role?.kind === "instructions" ? (
+      `Read before ${topicCopy[role.topic].before}`
+    ) : role?.kind === "workflow_guide" ? (
+      !trashed && row?.active_workflow_guide ? (
+        <>
+          <StatusDot tone="positive" size={6} />
+          Active workflow guide
+        </>
+      ) : (
+        "Workflow guide"
+      )
+    ) : undefined;
   const heading =
     title.trim() ||
     savedDocument?.heading ||

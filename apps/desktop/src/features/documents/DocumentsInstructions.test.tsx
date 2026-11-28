@@ -57,7 +57,10 @@ function renderDocuments() {
           groups: [
             { plan: null, documents: [{ id: "notes", heading: "Open notes" }] },
           ],
-          instructions: items,
+          instructions: items.map((document) => ({
+            ...document,
+            active_workflow_guide: activeGuideId === document.id,
+          })),
           finished: 1,
           unlinked: 1,
           trashed: 0,
@@ -75,8 +78,11 @@ function renderDocuments() {
         activeGuideId = item?.id ?? null;
         return null;
       case "open_document":
-      case "document_row":
         return item;
+      case "document_row":
+        return (
+          item && { ...item, active_workflow_guide: item.id === activeGuideId }
+        );
       case "document_version":
         return [updatedAt, false];
       default:
@@ -143,6 +149,7 @@ it("lists Instructions after Open tickets and before the closed work groups", as
   expect(revisedRow.closest("li")?.textContent).toContain(
     `${listTime(updatedAt)}·Workflow guide`,
   );
+  expect(invoke).not.toHaveBeenCalledWith("workspace_instructions");
   fireEvent.click(group);
   expect(list.queryByRole("button", { name: everyday.title })).toBeNull();
   fireEvent.click(group);

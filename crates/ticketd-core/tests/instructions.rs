@@ -126,6 +126,49 @@ fn one_guide_can_be_chosen_or_cleared_and_duplication_does_not_choose_it() {
 }
 
 #[test]
+fn document_rows_name_the_chosen_guide_in_each_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let first = created(
+        workspace
+            .write(None, WriteRequest::CreateWorkflowGuide)
+            .unwrap(),
+    );
+    let second = created(
+        workspace
+            .write(None, WriteRequest::CreateWorkflowGuide)
+            .unwrap(),
+    );
+
+    for expected in [&first.id, &second.id] {
+        workspace
+            .write(
+                None,
+                WriteRequest::ChooseWorkflowGuide {
+                    id: Some(expected.clone()),
+                },
+            )
+            .unwrap();
+        let current = workspace.current_work(false).unwrap();
+        assert_eq!(
+            current
+                .instructions
+                .iter()
+                .filter(|row| row.active_workflow_guide)
+                .map(|row| &row.id)
+                .collect::<Vec<_>>(),
+            vec![expected],
+        );
+        assert!(
+            workspace
+                .document_row(expected)
+                .unwrap()
+                .active_workflow_guide
+        );
+    }
+}
+
+#[test]
 fn trash_remembers_the_chosen_guide_and_restore_leaves_it_unchosen() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");

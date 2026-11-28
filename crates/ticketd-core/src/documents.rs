@@ -53,6 +53,8 @@ pub struct DocumentSummary {
     pub summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<DocumentRole>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub active_workflow_guide: bool,
 }
 
 /// A Plan a Document is attached to, as a list row names it.
@@ -96,6 +98,8 @@ pub struct DocumentSearchResult {
     pub summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<DocumentRole>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub active_workflow_guide: bool,
 }
 
 impl From<DocumentSummary> for DocumentSearchResult {
@@ -112,6 +116,7 @@ impl From<DocumentSummary> for DocumentSearchResult {
             opened: summary.opened,
             summary: summary.summary,
             role: summary.role,
+            active_workflow_guide: summary.active_workflow_guide,
         }
     }
 }
@@ -194,7 +199,7 @@ pub(crate) const HEADING: &str = "coalesce(nullif(substr(trim(d.title), 1, 200),
 /// Columns read by every Document list query; see `summary_from_row`.
 pub(crate) fn summary_columns() -> String {
     format!(
-        "d.id, {HEADING}, (SELECT t.reference FROM activities a JOIN tickets t ON t.id=a.ticket_id WHERE a.id=d.originating_activity_id), d.body, d.updated_at, (SELECT group_concat(tag_name, char(31)) FROM (SELECT tag_name FROM document_tags WHERE document_id = d.id ORDER BY tag_name)), d.summary, {PLANS_JSON}, {tickets}, EXISTS (SELECT 1 FROM document_opens WHERE document_id = d.id), d.role",
+        "d.id, {HEADING}, (SELECT t.reference FROM activities a JOIN tickets t ON t.id=a.ticket_id WHERE a.id=d.originating_activity_id), d.body, d.updated_at, (SELECT group_concat(tag_name, char(31)) FROM (SELECT tag_name FROM document_tags WHERE document_id = d.id ORDER BY tag_name)), d.summary, {PLANS_JSON}, {tickets}, EXISTS (SELECT 1 FROM document_opens WHERE document_id = d.id), d.role, EXISTS (SELECT 1 FROM workspace_instructions WHERE active_guide_id = d.id)",
         tickets = tickets_json()
     )
 }
@@ -235,6 +240,7 @@ pub(crate) fn summary_from_row(
         tickets: json_column(row, 8)?,
         opened: row.get(9)?,
         role: row.get(10)?,
+        active_workflow_guide: row.get(11)?,
     })
 }
 

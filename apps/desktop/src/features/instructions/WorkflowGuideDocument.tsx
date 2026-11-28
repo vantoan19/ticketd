@@ -1,28 +1,8 @@
 import { CircleCheck, CircleMinus } from "lucide-react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { StatusDot } from "@/components/ui/status-dot";
 import { useWrote } from "@/lib/workspace-reads";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import { instructions, useWorkspaceInstructions } from "./api";
-
-export function WorkflowGuideLabel({
-  id,
-  enabled,
-  dot = false,
-}: {
-  id: string;
-  enabled: boolean;
-  dot?: boolean;
-}) {
-  const { value } = useWorkspaceInstructions(enabled);
-  const active = value?.active_guide_id === id;
-  return (
-    <>
-      {active && dot && <StatusDot tone="positive" size={6} />}
-      {active ? "Active workflow guide" : "Workflow guide"}
-    </>
-  );
-}
 
 export function WorkflowGuideMenuItem({
   id,
