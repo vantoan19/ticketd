@@ -469,10 +469,11 @@ export function AttachmentPreviewPane({
   const details = usePreviewDetails();
   const compact = useCompact();
   const [renaming, setRenaming] = useState(renameRequest > 0);
-  const [seenRename, setSeenRename] = useState(renameRequest);
-  if (seenRename !== renameRequest) {
-    setSeenRename(renameRequest);
-    if (renameRequest > 0) setRenaming(true);
+  const renameTarget = `${initial.id}:${renameRequest}`;
+  const [seenRenameTarget, setSeenRenameTarget] = useState(renameTarget);
+  if (seenRenameTarget !== renameTarget) {
+    setSeenRenameTarget(renameTarget);
+    setRenaming(renameRequest > 0);
   }
   const openSettings = useContext(SettingsNavigation);
   const titleId = `attachment-preview-${initial.id}`;
@@ -494,7 +495,9 @@ export function AttachmentPreviewPane({
     heading.current?.focus({ preventScroll: true });
   }, []);
   useLayoutEffect(() => {
-    if (stage.current) stage.current.scrollTop = 0;
+    if (!stage.current) return;
+    stage.current.scrollTop = 0;
+    stage.current.scrollLeft = 0;
   }, [initial.id]);
   useLayoutEffect(() => {
     const active = document.activeElement;

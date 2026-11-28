@@ -293,10 +293,10 @@ test("a narrow Files panel takes turns even with full width preferred", async ()
   fireEvent.click(screen.getByRole("button", { name: "Back to Files" }));
   expect(screen.getByRole("region", { name: "Files" })).toBeTruthy();
   expect(screen.queryByRole("region", { name: "File preview" })).toBeNull();
+  const opener = screen.getByRole("button", { name: after.display_name });
+  expect(document.activeElement).toBe(opener);
 
-  fireEvent.click(
-    await screen.findByRole("button", { name: after.display_name }),
-  );
+  fireEvent.click(opener);
   act(() => {
     width = 880;
     for (const notify of listeners.values()) notify();
