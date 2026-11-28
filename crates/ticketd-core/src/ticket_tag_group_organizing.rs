@@ -2,7 +2,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Error, TicketTagGroup, Workspace, ticket_tag_groups::validate_group_name, write_scope,
+    Error, TicketTagGroup, Workspace,
+    ticket_tag_groups::{group_by_id, validate_group_name},
+    write_scope,
 };
 
 /// The group and the part of the vocabulary a removal affected. Undo checks
@@ -90,19 +92,7 @@ impl Workspace {
         group_id: &str,
     ) -> Result<RemovedTicketTagGroup, Error> {
         write_scope::run(&self.connection, |scope| {
-            let group = scope
-                .query_row(
-                    "SELECT id, name FROM ticket_tag_groups WHERE id = ?1",
-                    [group_id],
-                    |row| {
-                        Ok(TicketTagGroup {
-                            id: row.get(0)?,
-                            name: row.get(1)?,
-                        })
-                    },
-                )
-                .optional()?
-                .ok_or(Error::TicketTagGroupNotFound)?;
+            let group = group_by_id(scope, group_id)?.ok_or(Error::TicketTagGroupNotFound)?;
             let previous_order = group_positions(scope)?
                 .into_iter()
                 .map(|(_, id)| id)

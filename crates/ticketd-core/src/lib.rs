@@ -86,6 +86,11 @@ mod ticket_tag_group_organizing;
 pub use ticket_tag_group_organizing::RemovedTicketTagGroup;
 mod ticket_tag_groups;
 pub use ticket_tag_groups::{TicketTag, TicketTagGroup, TicketTagVocabulary};
+mod ticket_tag_moves;
+pub use ticket_tag_moves::{
+    AppliedTicketTagMove, TicketTagMove, TicketTagMoveCandidate, TicketTagMoveChoice,
+    TicketTagMoveConflict, TicketTagMoveDestination, TicketTagMovePreview, TicketTagMoveTag,
+};
 mod write_scope;
 pub use plans::{
     Plan, PlanContext, PlanContextDependency, PlanContextDocument, PlanContextHeader,
@@ -438,6 +443,16 @@ pub enum Error {
     TicketTagNotInGroup,
     #[error("the tag group choice on '{0}' changed; reload the ticket before editing again")]
     TicketTagGroupValueChanged(String),
+    #[error("tag assignments changed while you reviewed the move")]
+    TicketTagMoveReviewChanged,
+    #[error("the tag membership changed; reopen Workspace Tags and choose the tag again")]
+    TicketTagMoveMembershipChanged,
+    #[error("choose one of the competing values for each ticket before moving the tags")]
+    InvalidTicketTagMoveChoices,
+    #[error("choose one or more distinct tags outside the destination")]
+    InvalidTicketTagMove,
+    #[error("the move can no longer be reversed: {0}")]
+    TicketTagMoveUndoChanged(String),
     #[error("ticket '{0}' is in trash; restore it before editing")]
     Trashed(String),
     #[error("document '{0}' is in trash; restore it with `ticketd document restore {0}` first")]
@@ -843,7 +858,7 @@ impl Workspace {
         agent: Option<&str>,
     ) -> Result<Ticket, Error> {
         write_scope::run(&self.connection, |scope| {
-            // Putting a ticket in Trash and restoring it are the writes a ticket in Trash allows.
+            // Trash and Restore change the ticket state even when it is already in Trash.
             let id = scope.even_if_trashed(reference)?;
             let old: bool =
                 scope.query_row("SELECT trashed FROM tickets WHERE id = ?1", [&id], |row| {

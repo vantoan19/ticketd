@@ -64,12 +64,7 @@ impl Workspace {
         read_scope::run(&self.connection, |connection| {
             let groups = connection
                 .prepare_cached("SELECT id, name FROM ticket_tag_groups ORDER BY position")?
-                .query_map([], |row| {
-                    Ok(TicketTagGroup {
-                        id: row.get(0)?,
-                        name: row.get(1)?,
-                    })
-                })?
+                .query_map([], group_from_row)?
                 .collect::<Result<_, _>>()?;
             let tags = connection
                 .prepare_cached(
@@ -97,22 +92,11 @@ impl Workspace {
             .map(|tag| tags::normalize_new(tag))
             .collect::<Result<Vec<_>, _>>()?;
         write_scope::run(&self.connection, |scope| {
-            let id = Uuid::new_v4().to_string();
-            let inserted = scope.execute(
-                "INSERT INTO ticket_tag_groups (id, name, name_key) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(name_key) DO NOTHING",
-                params![id, name, name.to_lowercase()],
-            )?;
-            if inserted == 0 {
-                return Err(Error::TicketTagGroupNameTaken(name.to_owned()));
-            }
+            let group = insert_group(scope, name)?;
             for tag in new_tags {
-                create_tag(scope, &id, &tag)?;
+                create_tag(scope, &group.id, &tag)?;
             }
-            Ok(TicketTagGroup {
-                id,
-                name: name.to_owned(),
-            })
+            Ok(group)
         })
     }
 
@@ -167,17 +151,47 @@ impl Workspace {
 
 pub(crate) fn validate_group_name(name: &str) -> Result<&str, Error> {
     let name = name.trim();
-    const MAX_GROUP_NAME: usize = 100;
-    if name.is_empty() || name.chars().count() > MAX_GROUP_NAME || name.contains(['\n', '\r', '\t'])
-    {
-        return Err(Error::InvalidTicketTagGroupName {
-            max: MAX_GROUP_NAME,
-        });
+    const MAX: usize = 100;
+    if name.is_empty() || name.chars().count() > MAX || name.contains(['\n', '\r', '\t']) {
+        return Err(Error::InvalidTicketTagGroupName { max: MAX });
     }
     Ok(name)
 }
 
-fn tag_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TicketTag> {
+pub(crate) fn insert_group(connection: &Connection, name: &str) -> Result<TicketTagGroup, Error> {
+    let id = Uuid::new_v4().to_string();
+    let inserted = connection.execute(
+        "INSERT INTO ticket_tag_groups (id, name, name_key) VALUES (?1, ?2, ?3)
+         ON CONFLICT(name_key) DO NOTHING",
+        params![id, name, name.to_lowercase()],
+    )?;
+    if inserted == 0 {
+        return Err(Error::TicketTagGroupNameTaken(name.to_owned()));
+    }
+    Ok(TicketTagGroup {
+        id,
+        name: name.to_owned(),
+    })
+}
+
+fn group_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TicketTagGroup> {
+    Ok(TicketTagGroup {
+        id: row.get(0)?,
+        name: row.get(1)?,
+    })
+}
+
+pub(crate) fn group_by_id(
+    connection: &Connection,
+    id: &str,
+) -> Result<Option<TicketTagGroup>, Error> {
+    Ok(connection
+        .prepare_cached("SELECT id, name FROM ticket_tag_groups WHERE id = ?1")?
+        .query_row([id], group_from_row)
+        .optional()?)
+}
+
+pub(crate) fn tag_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TicketTag> {
     Ok(TicketTag {
         id: row.get(0)?,
         name: row.get(1)?,
@@ -198,7 +212,11 @@ fn require_group(connection: &Connection, group_id: &str) -> Result<(), Error> {
     }
 }
 
-fn create_tag(connection: &Connection, group_id: &str, name: &str) -> Result<TicketTag, Error> {
+pub(crate) fn create_tag(
+    connection: &Connection,
+    group_id: &str,
+    name: &str,
+) -> Result<TicketTag, Error> {
     if !tags::ensure_name(connection, name)? {
         return Err(Error::TicketTagNameTaken(name.to_owned()));
     }

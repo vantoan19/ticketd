@@ -9,6 +9,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { TagsPage } from "./TagsPage";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { StatusLineRegion } from "@/components/ui/status-line";
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -68,7 +69,7 @@ test("Tags creates a group and reads its saved tags back", async () => {
   fireEvent.change(within(dialog).getByLabelText("Group name"), {
     target: { value: "Type" },
   });
-  fireEvent.click(within(dialog).getByRole("button", { name: /New tags/ }));
+  fireEvent.click(within(dialog).getByRole("button", { name: /^Tags/ }));
   const search = await screen.findByLabelText("Search tags");
   fireEvent.change(search, { target: { value: "bug" } });
   fireEvent.click(await screen.findByRole("option", { name: "Create “bug”" }));
@@ -90,4 +91,243 @@ test("Tags creates a group and reads its saved tags back", async () => {
     tags: ["bug"],
   });
   expect(within(section).getByText("bug")).toBeTruthy();
+});
+
+test("Tags reviews a move, lets each ticket override a common choice and retries an interrupted apply", async () => {
+  const group = { id: "group-1", name: "Type" };
+  const bug = { id: "tag-1", name: "bug", group_id: null };
+  const design = { id: "tag-2", name: "design", group_id: group.id };
+  const preview = {
+    destination_name: "Type",
+    affected_tickets: 3,
+    basis: "preview-1",
+    conflicts: [
+      {
+        reference: "T-1",
+        title: "Fix the picker",
+        trashed: false,
+        candidates: [bug, design],
+      },
+      {
+        reference: "T-2",
+        title: "Write the design notes",
+        trashed: true,
+        candidates: [bug, design],
+      },
+    ],
+  };
+  let readyToSave = false;
+  let submitted: unknown;
+  invoke.mockImplementation((command, args) => {
+    if (command === "ticket_tag_vocabulary")
+      return Promise.resolve({
+        ...empty,
+        groups: [group],
+        tags: [readyToSave ? { ...bug, group_id: group.id } : bug, design],
+      });
+    if (command === "preview_ticket_tag_move") return Promise.resolve(preview);
+    if (command === "apply_ticket_tag_move") {
+      if (!submitted) {
+        submitted = args;
+        return Promise.reject(new Error("Response lost"));
+      }
+      expect(args).toEqual(submitted);
+      expect(args.choices).toEqual([
+        { reference: "T-1", tag_id: bug.id },
+        { reference: "T-2", tag_id: design.id },
+      ]);
+      readyToSave = true;
+      return Promise.resolve({
+        destination_name: "Type",
+        affected_tickets: 3,
+        changed_tickets: 2,
+      });
+    }
+    throw new Error(`Unexpected command ${command}`);
+  });
+  render(
+    <TestReads>
+      <TagsPage />
+    </TestReads>,
+  );
+
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Move bug" }), {
+    key: "Enter",
+  });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Type" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Move bug to Type?",
+  });
+  const move = within(dialog).getByRole("button", { name: "Move bug" });
+  expect(move.hasAttribute("disabled")).toBe(true);
+  expect(within(dialog).getByText("Fix the picker")).toBeTruthy();
+  expect(within(dialog).getByText("In Trash")).toBeTruthy();
+  expect(within(dialog).queryByRole("radio", { checked: true })).toBeNull();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Keep bug" }));
+  fireEvent.click(
+    within(within(dialog).getByRole("radiogroup", { name: /T-2/ })).getByRole(
+      "radio",
+      { name: "design" },
+    ),
+  );
+  expect(move.hasAttribute("disabled")).toBe(false);
+  fireEvent.click(move);
+  expect(await within(dialog).findByRole("alert")).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Retry move" }));
+  const section = await screen.findByRole("region", { name: "Type" });
+  expect(await within(section).findByText("bug")).toBeTruthy();
+});
+
+test("New group previews distinct tickets and refreshes only the changed choices", async () => {
+  const bug = { id: "tag-1", name: "bug", group_id: null };
+  const design = { id: "tag-2", name: "design", group_id: null };
+  const research = { id: "tag-3", name: "research", group_id: null };
+  const one = {
+    reference: "T-1",
+    title: "Fix the picker",
+    trashed: false,
+    candidates: [bug, design, research],
+  };
+  const two = {
+    reference: "T-2",
+    title: "Update the settings copy",
+    trashed: false,
+    candidates: [bug, design],
+  };
+  let changed = false;
+  invoke.mockImplementation((command, args) => {
+    if (command === "ticket_tag_vocabulary") {
+      return Promise.resolve({ ...empty, tags: [bug, design, research] });
+    }
+    if (command === "preview_ticket_tag_move") {
+      return Promise.resolve({
+        destination_name: "Type",
+        affected_tickets: 2,
+        basis: changed ? "preview-2" : "preview-1",
+        conflicts: changed
+          ? [{ ...one, candidates: [bug, design] }, two]
+          : [one, two],
+      });
+    }
+    if (command === "apply_ticket_tag_move") {
+      expect(args.change.tags).toEqual(
+        [bug, design, research].map(({ id, group_id }) => ({ id, group_id })),
+      );
+      changed = true;
+      return Promise.reject({
+        code: "review_changed",
+        message: "Assignments changed",
+      });
+    }
+    throw new Error(`Unexpected command ${command}`);
+  });
+  render(
+    <TestReads>
+      <TagsPage />
+    </TestReads>,
+  );
+  await screen.findByText("No tag groups yet");
+  fireEvent.click(screen.getByRole("button", { name: "New group" }));
+  const form = await screen.findByRole("dialog", { name: "New group" });
+  fireEvent.change(within(form).getByLabelText("Group name"), {
+    target: { value: "Type" },
+  });
+  fireEvent.click(within(form).getByRole("button", { name: /^Tags/ }));
+  for (const name of ["bug", "design", "research"]) {
+    fireEvent.click(await screen.findByRole("option", { name }));
+  }
+  fireEvent.keyDown(screen.getByLabelText("Search tags"), { key: "Escape" });
+  expect(
+    await within(form).findByText("2 tickets get a value in Type."),
+  ).toBeTruthy();
+  fireEvent.click(within(form).getByRole("button", { name: "Create group" }));
+  const review = await screen.findByRole("dialog", {
+    name: "Choose tags for Type",
+  });
+  const ticketOne = within(review).getByRole("radiogroup", { name: /T-1/ });
+  const ticketTwo = within(review).getByRole("radiogroup", { name: /T-2/ });
+  expect(
+    within(ticketOne).getByRole("radio", { name: "research" }),
+  ).toBeTruthy();
+  expect(
+    within(ticketTwo).queryByRole("radio", { name: "research" }),
+  ).toBeNull();
+  fireEvent.click(within(review).getByRole("button", { name: "Keep bug" }));
+  const create = within(review).getByRole("button", { name: "Create group" });
+  fireEvent.click(create);
+  expect(
+    await within(review).findByText(/Tag assignments changed/),
+  ).toBeTruthy();
+  expect(within(ticketOne).queryByRole("radio", { checked: true })).toBeNull();
+  expect(
+    within(ticketTwo).getByRole("radio", { name: "bug", checked: true }),
+  ).toBeTruthy();
+  expect(
+    within(review)
+      .getByRole("button", { name: "Create group" })
+      .hasAttribute("disabled"),
+  ).toBe(true);
+  fireEvent.click(within(review).getByRole("button", { name: "Cancel" }));
+  expect(await screen.findByText("No tag groups yet")).toBeTruthy();
+});
+
+test("Add tag reuses a free tag and offers Undo without a conflict review", async () => {
+  const group = { id: "group-1", name: "Type" };
+  const bug = { id: "tag-1", name: "bug", group_id: null };
+  let applied: string | null = null;
+  invoke.mockImplementation((command, args) => {
+    if (command === "ticket_tag_vocabulary")
+      return Promise.resolve({
+        ...empty,
+        groups: [group],
+        tags: [applied ? { ...bug, group_id: group.id } : bug],
+      });
+    if (command === "preview_ticket_tag_move") {
+      expect(args.change.tags).toEqual([{ id: bug.id, group_id: null }]);
+      return Promise.resolve({
+        destination_name: "Type",
+        affected_tickets: 1,
+        basis: "preview-1",
+        conflicts: [],
+      });
+    }
+    if (command === "apply_ticket_tag_move") {
+      expect(args.choices).toEqual([]);
+      applied = args.requestId;
+      return Promise.resolve({
+        destination_name: "Type",
+        affected_tickets: 1,
+        changed_tickets: 0,
+      });
+    }
+    if (command === "undo_ticket_tag_move") {
+      expect(args.moveRequestId).toBe(applied);
+      applied = null;
+      return Promise.resolve(null);
+    }
+    throw new Error(`Unexpected command ${command}`);
+  });
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <TagsPage />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  const section = await screen.findByRole("region", { name: "Type" });
+  fireEvent.click(within(section).getByRole("button", { name: "Add tag" }));
+  const dialog = await screen.findByRole("dialog", { name: "Add tag to Type" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Tag: none" }));
+  fireEvent.click(await screen.findByRole("option", { name: "bug" }));
+  fireEvent.keyDown(screen.getByLabelText("Search tags"), { key: "Escape" });
+  expect(
+    await within(dialog).findByText("1 ticket gets a value in Type."),
+  ).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Add tag" }));
+  expect(await within(section).findByText("bug")).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  expect(
+    await screen.findByRole("region", { name: "Other tags" }),
+  ).toBeTruthy();
+  expect(within(section).queryByText("bug")).toBeNull();
 });

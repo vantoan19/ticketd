@@ -1,11 +1,7 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { GripVertical, Plus, Tag } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { TagPicker } from "@/components/ui/tag-picker";
 import { Tooltip } from "@/components/ui/tooltip";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
@@ -15,12 +11,12 @@ import {
   SettingsRowTile,
 } from "@/features/settings/layout/SettingsList";
 import { sectionMeta } from "@/features/settings/settings-sections";
-import { describeFailure } from "@/lib/api/describe-failure";
+import type { TicketTagVocabulary } from "@/lib/api/ticket-tag-groups";
 import {
-  ticketTagGroupsClient,
-  type TicketTagGroup,
-  type TicketTagVocabulary,
-} from "@/lib/api/ticket-tag-groups";
+  TicketTagGroupEditDialog,
+  type TicketTagGroupEdit,
+} from "@/features/settings/tags/TicketTagGroupEditDialog";
+import { TagMoveMenu } from "@/features/settings/tags/TagMoveMenu";
 import { emptyCopy } from "@/lib/empty-copy";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import {
@@ -32,9 +28,8 @@ import {
 import { TagGroupActions } from "./TagGroupActions";
 import { useTagGroupOrganizing } from "./use-tag-group-organizing";
 
-type Edit = { kind: "new-group" } | { kind: "add-tag"; group: TicketTagGroup };
 export function TagsPage() {
-  const [edit, setEdit] = useState<Edit | null>(null);
+  const [edit, setEdit] = useState<TicketTagGroupEdit | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const workspaceBlocked = editingBlockedReason(useWorkspaceState());
   const {
@@ -44,6 +39,10 @@ export function TagsPage() {
     retry,
   } = useRead(ticketTagVocabularyRead, null);
   const wrote = useWrote();
+  const saved = useCallback(() => {
+    setEdit(null);
+    void wrote();
+  }, [wrote]);
   const blocked =
     workspaceBlocked ??
     (vocabulary?.read_only ? "This workspace is read-only." : null);
@@ -60,6 +59,19 @@ export function TagsPage() {
           <SettingsRow
             key={tag.id}
             title={tag.name}
+            trailing={
+              vocabulary && (
+                <TagMoveMenu
+                  tag={tag}
+                  groups={vocabulary.groups}
+                  disabled={!!blocked || !!failure}
+                  onMove={(destination, name, trigger) => {
+                    opener.current = trigger;
+                    setEdit({ kind: "move", tag, destination, name });
+                  }}
+                />
+              )
+            }
             leading={
               <SettingsRowTile>
                 <Tag aria-hidden />
@@ -169,110 +181,16 @@ export function TagsPage() {
       {other.length > 0 && (
         <SettingsSection title="Other tags">{tagList(other)}</SettingsSection>
       )}
-      {edit && (
-        <TagGroupDialog
+      {edit && vocabulary && (
+        <TicketTagGroupEditDialog
           edit={edit}
+          vocabulary={vocabulary}
           blocked={blocked}
           opener={opener}
           onClose={() => setEdit(null)}
-          onSaved={() => {
-            setEdit(null);
-            void wrote();
-          }}
+          onSaved={saved}
         />
       )}
     </SettingsPage>
-  );
-}
-
-function TagGroupDialog({
-  edit,
-  blocked,
-  opener,
-  onClose,
-  onSaved,
-}: {
-  edit: Edit;
-  blocked: string | null;
-  opener: React.RefObject<HTMLElement | null>;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const [name, setName] = useState("");
-  const [tags, setTags] = useState<string[]>([]);
-  const [error, setError] = useState("");
-  const [pending, setPending] = useState(false);
-  const creating = edit.kind === "new-group";
-  async function save() {
-    if (pending || blocked || !name.trim()) return;
-    setPending(true);
-    setError("");
-    try {
-      if (edit.kind === "new-group") {
-        await ticketTagGroupsClient.create(name, tags);
-      } else {
-        await ticketTagGroupsClient.addTag(edit.group.id, name);
-      }
-      onSaved();
-    } catch (reason) {
-      const failure = describeFailure(
-        reason,
-        creating ? "create the group" : "add the tag",
-        { readable: true },
-      );
-      setError(`${failure.title}. ${failure.sentence}`);
-    } finally {
-      setPending(false);
-    }
-  }
-  return (
-    <DialogShell
-      open
-      title={
-        edit.kind === "new-group"
-          ? "New group"
-          : `Add tag to ${edit.group.name}`
-      }
-      {...(creating && {
-        description: "A ticket gets at most one tag from a group.",
-      })}
-      primaryLabel={creating ? "Create group" : "Add tag"}
-      blockedReason={blocked ?? (name.trim() ? null : "")}
-      error={error}
-      busy={pending}
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-      onSubmit={() => void save()}
-      returnFocus={opener}
-    >
-      <FieldGroup>
-        <Field>
-          <FieldLabel htmlFor="ticket-tag-name">
-            {creating ? "Group name" : "Tag name"}
-          </FieldLabel>
-          <Input
-            id="ticket-tag-name"
-            value={name}
-            maxLength={100}
-            placeholder={creating ? "Type" : "research"}
-            disabled={pending || !!blocked}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </Field>
-        {creating && (
-          <Field>
-            <FieldLabel>New tags</FieldLabel>
-            <TagPicker
-              label="New tags"
-              values={tags}
-              placeholder="Add new tags"
-              disabled={pending || !!blocked}
-              onChange={setTags}
-            />
-          </Field>
-        )}
-      </FieldGroup>
-    </DialogShell>
   );
 }

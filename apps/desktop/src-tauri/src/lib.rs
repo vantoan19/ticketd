@@ -132,7 +132,8 @@ impl From<ticketd_core::Error> for BridgeFailure {
                 message: source.to_string(),
             },
             ticketd_core::Error::DependencyReviewChanged
-            | ticketd_core::Error::SyncReviewChanged => {
+            | ticketd_core::Error::SyncReviewChanged
+            | ticketd_core::Error::TicketTagMoveReviewChanged => {
                 Self::coded("review_changed", error.to_string())
             }
             ticketd_core::Error::DependencyReviewMode(_) => {
@@ -1229,6 +1230,53 @@ fn add_ticket_tag_to_group(
 ) -> Result<ticketd_core::TicketTag, BridgeFailure> {
     open_workspace()
         .and_then(|mut workspace| workspace.add_ticket_tag_to_group(&group_id, &name))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn preview_ticket_tag_move(
+    change: ticketd_core::TicketTagMove,
+) -> Result<ticketd_core::TicketTagMovePreview, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.preview_ticket_tag_move(&change))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn apply_ticket_tag_move(
+    change: ticketd_core::TicketTagMove,
+    basis: String,
+    choices: Vec<ticketd_core::TicketTagMoveChoice>,
+    request_id: String,
+) -> Result<ticketd_core::AppliedTicketTagMove, BridgeFailure> {
+    let result = open_workspace()
+        .and_then(|mut workspace| {
+            workspace.write(
+                Some(&request_id),
+                WriteRequest::ApplyTicketTagMove {
+                    change,
+                    basis,
+                    choices,
+                },
+            )
+        })
+        .map_err(BridgeFailure::from)?;
+    match result {
+        WriteResult::TicketTagMove(move_outcome) => Ok(move_outcome),
+        _ => Err(BridgeFailure::plain("Unexpected write result")),
+    }
+}
+
+#[tauri::command(async)]
+fn undo_ticket_tag_move(move_request_id: String, request_id: String) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| {
+            workspace.write(
+                Some(&request_id),
+                WriteRequest::UndoTicketTagMove { move_request_id },
+            )
+        })
+        .map(|_| ())
         .map_err(BridgeFailure::from)
 }
 
@@ -2844,6 +2892,9 @@ pub fn run() -> Result<(), tauri::Error> {
             tag_group_organizing_commands::move_ticket_tag_group,
             tag_group_organizing_commands::remove_ticket_tag_group,
             tag_group_organizing_commands::undo_ticket_tag_group_removal,
+            preview_ticket_tag_move,
+            apply_ticket_tag_move,
+            undo_ticket_tag_move,
             add_tag,
             remove_tag,
             preview_duplicate_dependencies,
