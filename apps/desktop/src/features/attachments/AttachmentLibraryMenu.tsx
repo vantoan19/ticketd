@@ -1,22 +1,14 @@
-import {
-  Archive,
-  ArrowDownWideNarrow,
-  BrushCleaning,
-  Ellipsis,
-  ListFilter,
-  Settings,
-} from "lucide-react";
+import { useId } from "react";
+import { Archive, Ellipsis, Settings } from "lucide-react";
 import { Count } from "@/components/ui/count";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
@@ -40,6 +32,7 @@ export function AttachmentLibraryMenu({
   sort,
   fileType,
   counts,
+  unusedCount,
   onSort,
   onType,
   onCleanup,
@@ -49,68 +42,70 @@ export function AttachmentLibraryMenu({
   sort: AttachmentBrowseSort;
   fileType: AttachmentBrowseType;
   counts: AttachmentBrowseCounts | null;
+  unusedCount: number | undefined;
   onSort: (sort: AttachmentBrowseSort) => void;
   onType: (fileType: AttachmentBrowseType) => void;
   onCleanup: (() => void) | undefined;
   onQuarantine: () => void;
   onSettings: (() => void) | undefined;
 }) {
+  const sortLabel = useId();
+  const typeLabel = useId();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <IconButton label="More library actions">
+        <IconButton label="More library actions" size="icon-compact">
           <Ellipsis />
         </IconButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" sideOffset={4}>
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger>
-            <ArrowDownWideNarrow aria-hidden="true" />
+      <DropdownMenuContent
+        align="end"
+        alignOffset={-16}
+        sideOffset={6}
+        className="w-59"
+      >
+        <DropdownMenuRadioGroup
+          aria-labelledby={sortLabel}
+          value={sort}
+          onValueChange={(value) => {
+            const match = SORTS.find(([order]) => order === value);
+            if (match) onSort(match[0]);
+          }}
+        >
+          <DropdownMenuLabel id={sortLabel} size="compact">
             Sort by
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent>
-            <DropdownMenuRadioGroup
-              value={sort}
-              onValueChange={(value) => {
-                const match = SORTS.find(([order]) => order === value);
-                if (match) onSort(match[0]);
-              }}
-            >
-              {SORTS.map(([key, label]) => (
-                <DropdownMenuRadioItem key={key} value={key}>
-                  {label}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger>
-            <ListFilter aria-hidden="true" />
+          </DropdownMenuLabel>
+          {SORTS.map(([key, label]) => (
+            <DropdownMenuRadioItem key={key} value={key} fillSelected>
+              {label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator variant="group" />
+        <DropdownMenuRadioGroup
+          aria-labelledby={typeLabel}
+          value={fileType}
+          onValueChange={(value) => {
+            const match = fileTypes.find((type) => type === value);
+            if (match) onType(match);
+          }}
+        >
+          <DropdownMenuLabel id={typeLabel} size="compact">
             Type
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent>
-            <DropdownMenuRadioGroup
-              value={fileType}
-              onValueChange={(value) => {
-                const match = fileTypes.find((type) => type === value);
-                if (match) onType(match);
-              }}
-            >
-              {fileTypes.map((key) => (
-                <DropdownMenuRadioItem key={key} value={key}>
-                  {FILE_TYPE_LABELS[key]}
-                  {counts && <Count className="ml-auto">{counts[key]}</Count>}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-        <DropdownMenuSeparator />
+          </DropdownMenuLabel>
+          {fileTypes.map((key) => (
+            <DropdownMenuRadioItem key={key} value={key} count={counts?.[key]}>
+              {FILE_TYPE_LABELS[key]}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator variant="group" />
         {onCleanup && (
           <DropdownMenuItem onSelect={onCleanup}>
-            <BrushCleaning aria-hidden="true" />
             Clean up unused files…
+            {unusedCount !== undefined && (
+              <Count className="ml-auto">{unusedCount}</Count>
+            )}
           </DropdownMenuItem>
         )}
         <DropdownMenuItem onSelect={onQuarantine}>

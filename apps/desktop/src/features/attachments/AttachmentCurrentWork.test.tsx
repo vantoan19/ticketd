@@ -563,6 +563,15 @@ test("Finished work and Unused load on opening, page in, and offer Clean up", as
   });
   expect(finishedFold.getAttribute("aria-expanded")).toBe("false");
   expect(unusedFold.getAttribute("aria-expanded")).toBe("false");
+  const more = screen.getByRole("button", { name: "More library actions" });
+  fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
+  const menu = await screen.findByRole("menu");
+  expect(
+    within(menu).getByRole("menuitem", {
+      name: /^Clean up unused files…\s*51$/,
+    }),
+  ).toBeTruthy();
+  fireEvent.keyDown(menu, { key: "Escape" });
   expect(invoke).not.toHaveBeenCalledWith(
     "finished_attachments",
     expect.anything(),

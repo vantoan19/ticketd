@@ -10,7 +10,7 @@ export function FilesListLoading({
   return (
     <div role="status">
       <span className="sr-only">{label}</span>
-      <div aria-hidden="true">
+      <div aria-hidden="true" className="attachment-rows">
         {Array.from({ length: count }, (_, index) => (
           <div key={index} className="attachment-mrow-main">
             <Skeleton className="h-9 w-12 shrink-0" />

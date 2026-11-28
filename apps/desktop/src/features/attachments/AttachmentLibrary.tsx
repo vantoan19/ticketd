@@ -72,6 +72,7 @@ import {
   useAttachmentHomeSet,
   useBrowseFiles,
   useFileTypeCounts,
+  useFilesCurrentWork,
 } from "./file-reads";
 import { useAttachmentWork } from "./use-attachment-work";
 import { ATTACHMENT_PAGE, useAttachmentSearch } from "./use-attachment-search";
@@ -260,6 +261,8 @@ function Library({
     openedHere,
     fileType,
   );
+  // Cleanup is workspace-wide. Reuse the all-types read when browsing has loaded it.
+  const cleanupCount = useFilesCurrentWork("all", false, holdLiveChanges);
   const countRead = useFileTypeCounts(quarantined, listShown, holdLiveChanges);
   const counts = countRead.value ?? null;
   const recent = useBrowseFiles(
@@ -514,10 +517,11 @@ function Library({
         ) : undefined
       }
       actions={
-        <>
-          {!searching && (
+        !searching && (
+          <>
             <IconButton
               ref={searchTrigger}
+              size="icon-compact"
               label="Search files"
               shortcut={shortcutLabel("attachments-search")}
               aria-keyshortcuts={ariaKeyShortcuts("attachments-search")}
@@ -525,38 +529,38 @@ function Library({
             >
               <Search />
             </IconButton>
-          )}
-          <IconButton
-            label="Add files"
-            shortcut={shortcutLabel("attachments-add")}
-            ref={addTrigger}
-            aria-keyshortcuts={ariaKeyShortcuts("attachments-add")}
-            onClick={() => setPicker(true)}
-          >
-            <Plus aria-hidden="true" />
-          </IconButton>
-          {(!libraryEmpty || openSettings || Boolean(counts?.quarantined)) && (
-            <AttachmentLibraryMenu
-              sort={sort}
-              fileType={fileType}
-              counts={counts}
-              onSort={(order) => {
-                setSort(order);
-                if (!quarantined) setView("recent");
-                if (searching) closeSearch();
-              }}
-              onType={chooseType}
-              onCleanup={libraryEmpty ? undefined : () => setCleanup(true)}
-              onQuarantine={() => {
-                if (searching) closeSearch();
-                setQuarantined(true);
-              }}
-              onSettings={
-                openSettings ? () => openSettings("files") : undefined
-              }
-            />
-          )}
-        </>
+            <IconButton
+              size="icon-compact"
+              label="Add files"
+              shortcut={shortcutLabel("attachments-add")}
+              ref={addTrigger}
+              aria-keyshortcuts={ariaKeyShortcuts("attachments-add")}
+              onClick={() => setPicker(true)}
+            >
+              <Plus aria-hidden="true" />
+            </IconButton>
+            {(!libraryEmpty ||
+              openSettings ||
+              Boolean(counts?.quarantined)) && (
+              <AttachmentLibraryMenu
+                sort={sort}
+                fileType={fileType}
+                counts={counts}
+                unusedCount={cleanupCount.value?.unused}
+                onSort={(order) => {
+                  setSort(order);
+                  if (!quarantined) setView("recent");
+                }}
+                onType={chooseType}
+                onCleanup={libraryEmpty ? undefined : () => setCleanup(true)}
+                onQuarantine={() => setQuarantined(true)}
+                onSettings={
+                  openSettings ? () => openSettings("files") : undefined
+                }
+              />
+            )}
+          </>
+        )
       }
     >
       {!searching && !quarantined && (
@@ -577,12 +581,16 @@ function Library({
       )}
     </PaneHeader>
   );
-  const renderRow = (row: AttachmentSearchResult | AttachmentBrowseRow) => {
+  const renderRow = (
+    row: AttachmentSearchResult | AttachmentBrowseRow,
+    homeInSet = false,
+  ) => {
     const file = row.attachment;
     return (
       <AttachmentRow
         key={file.id}
         row={row}
+        homeInSet={homeInSet}
         availability={availability.of(file.id)}
         availabilityKnown={availability.known}
         open={selected?.id === file.id}
@@ -642,6 +650,7 @@ function Library({
               renderRow={renderRow}
               isThumbnailAvailable={isThumbnailAvailable}
               onSelectStack={selectStack}
+              selectedStackId={sheet?.stack?.id}
             />
           )}
           onCleanup={() => setCleanup(true)}
@@ -656,10 +665,10 @@ function Library({
     else
       body = (
         <>
-          {recentGroups.map(({ id, label, entries }) => (
+          {recentGroups.map(({ id, label, count, entries }) => (
             <section key={id}>
-              <h2 className="px-4 pb-1.5 pt-3.5 text-xs font-medium text-muted-foreground">
-                {label}
+              <h2 className="attachment-list-heading">
+                {label} <Count>{count}</Count>
               </h2>
               <AttachmentListRows
                 entries={entries}
@@ -669,12 +678,13 @@ function Library({
                 renderRow={renderRow}
                 isThumbnailAvailable={isThumbnailAvailable}
                 onSelectStack={selectStack}
+                selectedStackId={sheet?.stack?.id}
               />
             </section>
           ))}
           {sort !== "added" && (
             <ul className="attachment-rows" aria-label="Files">
-              {recentFiles.map(renderRow)}
+              {recentFiles.map((row) => renderRow(row))}
             </ul>
           )}
           {browsePager}
@@ -702,7 +712,7 @@ function Library({
       body = (
         <>
           <ul className="attachment-rows" aria-label="Quarantined files">
-            {quarantine.rows.map(renderRow)}
+            {quarantine.rows.map((row) => renderRow(row))}
           </ul>
           {browsePager}
         </>
@@ -727,8 +737,8 @@ function Library({
         {matches ? (
           <div aria-busy={pending}>
             {matches.names_count > 0 && (
-              <section aria-label="Names">
-                <h2 className="attachment-search-heading">
+              <section aria-label="Names" className="attachment-search-section">
+                <h2 className="attachment-list-heading">
                   Names <Count>{matches.names_count}</Count>
                 </h2>
                 <AttachmentListRows
@@ -742,8 +752,11 @@ function Library({
               </section>
             )}
             {matches.work_count > 0 && (
-              <section aria-label="In tickets and Plans">
-                <h2 className="attachment-search-heading">
+              <section
+                aria-label="In tickets and Plans"
+                className="attachment-search-section"
+              >
+                <h2 className="attachment-list-heading">
                   In tickets and Plans <Count>{matches.work_count}</Count>
                 </h2>
                 <AttachmentListRows
@@ -754,6 +767,7 @@ function Library({
                   renderRow={renderRow}
                   isThumbnailAvailable={isThumbnailAvailable}
                   onSelectStack={selectStack}
+                  selectedStackId={sheet?.stack?.id}
                   query={query}
                 />
               </section>
@@ -765,7 +779,7 @@ function Library({
             aria-label={quarantined ? "Quarantined files" : "Files"}
             aria-busy={pending}
           >
-            {files.map(renderRow)}
+            {files.map((row) => renderRow(row))}
           </ul>
         )}
         {more && (

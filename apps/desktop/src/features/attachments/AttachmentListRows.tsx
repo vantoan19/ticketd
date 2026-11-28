@@ -29,15 +29,17 @@ export function AttachmentListRows({
   renderRow,
   isThumbnailAvailable,
   onSelectStack,
+  selectedStackId,
   query = "",
 }: {
   entries: readonly AttachmentListEntry[];
   label: string;
   folds: ReturnType<typeof useGroupFolds>;
   item: (id: string) => GroupedListItemProps;
-  renderRow: (row: AttachmentBrowseRow) => ReactNode;
+  renderRow: (row: AttachmentBrowseRow, homeInSet?: boolean) => ReactNode;
   isThumbnailAvailable: (id: string) => boolean;
   onSelectStack?: (stack: AttachmentStack) => void;
+  selectedStackId?: string | undefined;
   query?: string;
 }) {
   return (
@@ -48,6 +50,7 @@ export function AttachmentListRows({
             key={entry.id}
             stack={entry}
             open={folds.isOpen(entry.id, false)}
+            selected={selectedStackId === entry.id}
             onOpenChange={(open) => folds.setOpen(entry.id, open)}
             roving={item(entry.id)}
             renderRow={renderRow}
@@ -66,6 +69,7 @@ export function AttachmentListRows({
 function AttachmentStackRow({
   stack,
   open,
+  selected,
   onOpenChange,
   roving,
   renderRow,
@@ -75,9 +79,10 @@ function AttachmentStackRow({
 }: {
   stack: AttachmentStack;
   open: boolean;
+  selected: boolean;
   onOpenChange: (open: boolean) => void;
   roving: GroupedListItemProps;
-  renderRow: (row: AttachmentBrowseRow) => ReactNode;
+  renderRow: (row: AttachmentBrowseRow, homeInSet?: boolean) => ReactNode;
   isThumbnailAvailable: (id: string) => boolean;
   onSelect: ((stack: AttachmentStack) => void) | undefined;
   query: string;
@@ -101,6 +106,7 @@ function AttachmentStackRow({
         <div
           className="attachment-stack-header"
           data-expanded={open || undefined}
+          data-open={selected || undefined}
         >
           <button
             type="button"
@@ -110,6 +116,7 @@ function AttachmentStackRow({
             className="attachment-mrow-main"
             {...roving}
             aria-expanded={open}
+            aria-current={selected || undefined}
             aria-controls={open ? listId : undefined}
             aria-label={`${source.title}, ${count}`}
             aria-describedby={captionId}
@@ -129,13 +136,13 @@ function AttachmentStackRow({
             {open ? (
               <>
                 <span className="attachment-stack-source" id={captionId}>
-                  {unread && <FileUnreadDot />}
+                  {unread && <span className="sr-only">Not opened yet</span>}
                   {source.kind === "ticket" ? (
-                    <StatusIcon status={source.status} />
+                    <StatusIcon status={source.status} size={14} />
                   ) : source.kind === "document" ? (
-                    <FileText size={16} aria-hidden="true" />
+                    <FileText size={14} aria-hidden="true" />
                   ) : (
-                    <Layers size={16} aria-hidden="true" />
+                    <Layers size={14} aria-hidden="true" />
                   )}
                   {reference && (
                     <Reference>
@@ -143,7 +150,7 @@ function AttachmentStackRow({
                     </Reference>
                   )}
                 </span>
-                <span className="attachment-mrow-name">
+                <span className="attachment-set-title">
                   <SearchHighlight text={source.title} terms={[query]} />
                 </span>
                 <Count>{files.length}</Count>
@@ -153,7 +160,9 @@ function AttachmentStackRow({
                 stack={stack}
                 count={count}
                 unread={unread}
-                reference={reference}
+                reference={
+                  reference ?? (source.kind === "plan" ? "Plan" : "Document")
+                }
                 captionId={captionId}
                 query={query}
                 isThumbnailAvailable={isThumbnailAvailable}
@@ -165,6 +174,7 @@ function AttachmentStackRow({
               type="button"
               label={`${open ? "Collapse" : "Expand"} stack for ${source.title}`}
               tooltipSide="top"
+              size="icon-card"
               tabIndex={-1}
               aria-expanded={open}
               aria-controls={open ? listId : undefined}
@@ -184,7 +194,12 @@ function AttachmentStackRow({
           className="attachment-rows attachment-stack-files"
           aria-label={source.title}
         >
-          {files.map(renderRow)}
+          {files.map((row) =>
+            renderRow(
+              row,
+              source.kind === row.home?.kind && source.id === row.home.id,
+            ),
+          )}
         </ul>
       )}
     </li>
@@ -203,7 +218,7 @@ function CollapsedStack({
   stack: AttachmentStack;
   count: string;
   unread: boolean;
-  reference: string | null;
+  reference: string;
   captionId: string;
   query: string;
   isThumbnailAvailable: (id: string) => boolean;
@@ -254,12 +269,8 @@ function CollapsedStack({
                 </Tooltip>
               </>
             )}
-            {reference && (
-              <>
-                {" · "}
-                <SearchHighlight text={reference} terms={[query]} />
-              </>
-            )}
+            {" · "}
+            <SearchHighlight text={reference} terms={[query]} />
           </span>
         </span>
       </span>

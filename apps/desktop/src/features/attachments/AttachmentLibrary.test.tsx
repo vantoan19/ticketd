@@ -266,6 +266,9 @@ test("a Files row has one tab stop and opens its actions from the keyboard", asy
   expect(await screen.findByRole("menuitem", { name: "Rename…" })).toBeTruthy();
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   await waitFor(() => expect(document.activeElement).toBe(fileRow));
+
+  fireEvent.contextMenu(fileRow);
+  expect(await screen.findByRole("menuitem", { name: "Rename…" })).toBeTruthy();
 });
 
 test("a rejected cleanup keeps its review and original request identity for explicit retry", async () => {
@@ -389,9 +392,6 @@ test("library searches core metadata and Type and opens the chosen stable file",
   // The file opens in the detail pane beside the list.
   expect(await screen.findByRole("region", { name: "Trace" })).toBeTruthy();
   await openMenu("More library actions");
-  fireEvent.keyDown(screen.getByRole("menuitem", { name: "Type" }), {
-    key: "ArrowRight",
-  });
   fireEvent.click(
     await screen.findByRole("menuitemradio", { name: /^Text and logs/ }),
   );

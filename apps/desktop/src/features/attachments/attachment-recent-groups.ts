@@ -16,6 +16,7 @@ export function attachmentRecentGroups(rows: readonly AttachmentBrowseRow[]) {
   return Array.from(groups, ([day, files]) => ({
     id: `recent:${day ?? "undated"}`,
     label: day === null ? "Date unknown" : recentDayLabel(new Date(day), today),
+    count: files.length,
     entries: attachmentListEntries(files, `recent:${day ?? "undated"}`),
   }));
 }
