@@ -74,6 +74,24 @@ function serveFiles(home: AttachmentHome = ticket) {
           unused: 0,
           unused_size_bytes: 0,
         };
+      case "search_attachments":
+        return [];
+      case "search_files":
+        return {
+          names: [],
+          homes: [
+            {
+              source: {
+                kind: "plan",
+                id: "plan-1",
+                title: "Release checklist",
+              },
+              files: homeRows,
+            },
+          ],
+          names_count: 0,
+          work_count: homeRows.length,
+        };
       case "attachment_home_set":
         return homeRows;
       case "attachment_availability":
@@ -265,4 +283,30 @@ test("a narrow contact sheet takes the pane and Back to Files restores its stack
   fireEvent.click(within(sheet).getByRole("button", { name: "Back to Files" }));
   expect(screen.queryByRole("region", { name: "Contact sheet" })).toBeNull();
   expect(document.activeElement).toBe(stack);
+});
+
+test("a Plan search stack opens its matching files and can open the Plan", async () => {
+  serveFiles();
+  const openPlan = vi.fn();
+  render(<AttachmentLibrary onOpenPlan={openPlan} />);
+  fireEvent.click(screen.getByRole("button", { name: "Search files" }));
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search files" }), {
+    target: { value: "release" },
+  });
+  const stack = await screen.findByRole("button", {
+    name: "Release checklist, 5 files",
+  });
+  fireEvent.click(stack);
+  const sheet = screen.getByRole("region", { name: "Contact sheet" });
+  const tiles = within(sheet).getByRole("list", {
+    name: "Contact sheet files",
+  });
+  expect(within(tiles).getAllByRole("button")).toHaveLength(5);
+  fireEvent.click(within(sheet).getByRole("button", { name: "Open Plan" }));
+  expect(openPlan).toHaveBeenCalledWith("plan-1");
+  fireEvent.click(within(tiles).getByRole("button", { name: "Before dark" }));
+  expect(
+    await screen.findByRole("heading", { name: "Before dark" }),
+  ).toBeTruthy();
+  expect(stack.getAttribute("aria-expanded")).toBe("true");
 });

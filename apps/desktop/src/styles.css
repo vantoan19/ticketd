@@ -4202,10 +4202,6 @@ kbd,
   outline-offset: -2px;
   border-radius: var(--radius-segment);
 }
-.document-list mark {
-  background: var(--accent);
-  color: inherit;
-}
 .document-bar {
   box-shadow: 0 1px 0 var(--header-boundary);
   font-size: var(--text-ui);

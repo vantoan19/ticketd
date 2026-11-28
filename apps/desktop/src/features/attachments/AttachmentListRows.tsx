@@ -4,6 +4,7 @@ import { Count } from "@/components/ui/count";
 import { IconButton } from "@/components/ui/icon-button";
 import { Item } from "@/components/ui/item";
 import { Reference } from "@/components/ui/reference";
+import { SearchHighlight } from "@/components/ui/search-highlight";
 import { Tooltip } from "@/components/ui/tooltip";
 import type {
   GroupedListItemProps,
@@ -28,6 +29,7 @@ export function AttachmentListRows({
   renderRow,
   isThumbnailAvailable,
   onSelectStack,
+  query = "",
 }: {
   entries: readonly AttachmentListEntry[];
   label: string;
@@ -36,6 +38,7 @@ export function AttachmentListRows({
   renderRow: (row: AttachmentBrowseRow) => ReactNode;
   isThumbnailAvailable: (id: string) => boolean;
   onSelectStack?: (stack: AttachmentStack) => void;
+  query?: string;
 }) {
   return (
     <ul className="attachment-rows" aria-label={label}>
@@ -50,6 +53,7 @@ export function AttachmentListRows({
             renderRow={renderRow}
             isThumbnailAvailable={isThumbnailAvailable}
             onSelect={onSelectStack}
+            query={query}
           />
         ) : (
           renderRow(entry)
@@ -67,6 +71,7 @@ function AttachmentStackRow({
   renderRow,
   isThumbnailAvailable,
   onSelect,
+  query,
 }: {
   stack: AttachmentStack;
   open: boolean;
@@ -75,6 +80,7 @@ function AttachmentStackRow({
   renderRow: (row: AttachmentBrowseRow) => ReactNode;
   isThumbnailAvailable: (id: string) => boolean;
   onSelect: ((stack: AttachmentStack) => void) | undefined;
+  query: string;
 }) {
   const main = useRef<HTMLButtonElement>(null);
   const listId = useId();
@@ -131,9 +137,15 @@ function AttachmentStackRow({
                   ) : (
                     <Layers size={16} aria-hidden="true" />
                   )}
-                  {reference && <Reference>{reference}</Reference>}
+                  {reference && (
+                    <Reference>
+                      <SearchHighlight text={reference} terms={[query]} />
+                    </Reference>
+                  )}
                 </span>
-                <span className="attachment-mrow-name">{source.title}</span>
+                <span className="attachment-mrow-name">
+                  <SearchHighlight text={source.title} terms={[query]} />
+                </span>
                 <Count>{files.length}</Count>
               </>
             ) : (
@@ -143,6 +155,7 @@ function AttachmentStackRow({
                 unread={unread}
                 reference={reference}
                 captionId={captionId}
+                query={query}
                 isThumbnailAvailable={isThumbnailAvailable}
               />
             )}
@@ -184,6 +197,7 @@ function CollapsedStack({
   unread,
   reference,
   captionId,
+  query,
   isThumbnailAvailable,
 }: {
   stack: AttachmentStack;
@@ -191,6 +205,7 @@ function CollapsedStack({
   unread: boolean;
   reference: string | null;
   captionId: string;
+  query: string;
   isThumbnailAvailable: (id: string) => boolean;
 }) {
   const { source, files } = stack;
@@ -224,7 +239,9 @@ function CollapsedStack({
         ))}
       </span>
       <span className="attachment-mrow-text">
-        <span className="attachment-mrow-name">{source.title}</span>
+        <span className="attachment-mrow-name">
+          <SearchHighlight text={source.title} terms={[query]} />
+        </span>
         <span className="attachment-mrow-caption" id={captionId}>
           {unread && <FileUnreadDot />}
           <span className="attachment-mrow-caption-text">
@@ -237,7 +254,12 @@ function CollapsedStack({
                 </Tooltip>
               </>
             )}
-            {reference && ` · ${reference}`}
+            {reference && (
+              <>
+                {" · "}
+                <SearchHighlight text={reference} terms={[query]} />
+              </>
+            )}
           </span>
         </span>
       </span>

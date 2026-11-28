@@ -267,22 +267,22 @@ test("library searches core metadata and state and opens the chosen stable file"
     locator: "stable/bytes/trace.log",
   };
   vi.mocked(invoke).mockImplementation(async (command, args) => {
-    if (command === "search_attachments") {
-      const { query } = args as { query: { search: string; state: string } };
-      return query.search === "no match"
-        ? []
-        : [
-            {
-              attachment: file,
-              related: false,
-              usage: {
-                eligible: true,
-                legacy_drafts_pending: false,
-                protections: [],
-              },
-            },
-          ];
+    if (command === "search_files") {
+      expect(args).toEqual({ search: "no match", state: "unused", limit: 50 });
+      return bridgeDefault(command);
     }
+    if (command === "search_attachments")
+      return [
+        {
+          attachment: file,
+          related: false,
+          usage: {
+            eligible: true,
+            legacy_drafts_pending: false,
+            protections: [],
+          },
+        },
+      ];
     throw new Error(`Unexpected ${command}`);
   });
   render(<AttachmentLibrary />);
@@ -418,14 +418,16 @@ test("typing a search keeps the rows in place until the new answer arrives", asy
     related: false,
     usage: { eligible: true, legacy_drafts_pending: false, protections: [] },
   });
-  let answer: (rows: unknown[]) => void = () => {};
+  let answer: (result: unknown) => void = () => {};
   vi.mocked(invoke).mockImplementation(async (command, args) => {
-    if (command !== "search_attachments") return [];
-    const { query } = args as { query: { search: string } };
-    if (query.search === "") return [row("Trace"), row("Notes")];
-    return new Promise((done) => {
-      answer = done;
-    });
+    if (command === "search_attachments") return [row("Trace"), row("Notes")];
+    if (command === "search_files") {
+      expect(args).toEqual({ search: "no", state: "all", limit: 50 });
+      return new Promise((done) => {
+        answer = done;
+      });
+    }
+    return bridgeDefault(command);
   });
   render(<AttachmentLibrary />);
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
@@ -435,14 +437,31 @@ test("typing a search keeps the rows in place until the new answer arrives", asy
     target: { value: "no" },
   });
   await waitFor(() =>
-    expect(invoke).toHaveBeenCalledWith("search_attachments", {
-      query: expect.objectContaining({ search: "no" }),
+    expect(invoke).toHaveBeenCalledWith("search_files", {
+      search: "no",
+      state: "all",
+      limit: 50,
     }),
   );
   // No blank "Loading files…" between keystrokes: the old rows stay.
   expect(screen.queryByText("Loading files…")).toBeNull();
   expect(screen.getByRole("button", { name: "Trace" })).toBeTruthy();
-  answer([row("Notes")]);
+  answer({
+    names: [
+      {
+        attachment: row("Notes").attachment,
+        family: "text",
+        home: null,
+        used_in: 0,
+        legacy_drafts_pending: false,
+        opened: false,
+        last_opened_at: null,
+      },
+    ],
+    homes: [],
+    names_count: 1,
+    work_count: 0,
+  });
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: "Trace" })).toBeNull(),
   );

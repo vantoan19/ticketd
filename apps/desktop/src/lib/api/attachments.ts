@@ -108,6 +108,27 @@ const attachmentBrowseRowSchema = lazySchema(() =>
   }),
 );
 export type AttachmentBrowseRow = z.infer<typeof attachmentBrowseRowSchema>;
+const attachmentFilesSearchSchema = lazySchema(() =>
+  z.object({
+    names: z.array(attachmentBrowseRowSchema),
+    homes: z.array(
+      z.object({
+        source: z.union([
+          attachmentHomeSchema,
+          z.object({
+            kind: z.literal("plan"),
+            id: z.string(),
+            title: z.string(),
+          }),
+        ]),
+        files: z.array(attachmentBrowseRowSchema),
+      }),
+    ),
+    names_count: z.number().int().nonnegative(),
+    work_count: z.number().int().nonnegative(),
+  }),
+);
+export type AttachmentFilesSearch = z.infer<typeof attachmentFilesSearchSchema>;
 const attachmentCurrentWorkSchema = lazySchema(() =>
   z.object({
     groups: z.array(
@@ -511,6 +532,11 @@ export const attachments = {
     return z
       .array(attachmentSearchResultSchema)
       .parse(await invoke("search_attachments", { query }));
+  },
+  async searchFiles(search: string, state: AttachmentState, limit: number) {
+    return attachmentFilesSearchSchema.parse(
+      await invoke("search_files", { search, state, limit }),
+    );
   },
   async recordOpen(workspace: string, id: string) {
     return z
