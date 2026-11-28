@@ -11,11 +11,13 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEventHandler,
   type ReactNode,
   type Ref,
 } from "react";
 import {
   ArrowDown,
+  ArrowUp,
   Check,
   ChevronDown,
   ChevronRight,
@@ -1659,6 +1661,36 @@ function NewMarker({ markerRef }: { markerRef: Ref<HTMLDivElement> }) {
   );
 }
 
+/** Matching controls for the two directions through the transcript. */
+export function TranscriptNavigationButton({
+  direction,
+  busy = false,
+  onClick,
+}: {
+  direction: "earlier" | "latest";
+  busy?: boolean;
+  onClick: MouseEventHandler<HTMLButtonElement>;
+}) {
+  const earlier = direction === "earlier";
+  const Icon = busy ? LoaderCircle : earlier ? ArrowUp : ArrowDown;
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      busy={busy}
+      onClick={onClick}
+    >
+      <Icon
+        aria-hidden
+        data-icon="inline-start"
+        className={busy ? "chat-spin" : undefined}
+      />
+      {earlier ? "Load earlier messages" : "Jump to latest"}
+    </Button>
+  );
+}
+
 /**
  * "Jump to latest", centred above the dock whenever the reader is not following.
  * From the keyboard it also moves focus to the message box.
@@ -1679,14 +1711,11 @@ export function JumpToLatest({
       <Presence initial={false}>
         {shown && (
           <Appear key="jump">
-            <Button
-              variant="outline"
-              size="sm"
+            <TranscriptNavigationButton
+              direction="latest"
               // A click from the keyboard has no pointer position.
               onClick={(event) => onJump(event.detail === 0)}
-            >
-              <ArrowDown aria-hidden /> Jump to latest
-            </Button>
+            />
           </Appear>
         )}
       </Presence>

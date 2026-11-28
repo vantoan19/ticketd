@@ -130,6 +130,7 @@ import {
 import {
   JumpToLatest,
   Transcript,
+  TranscriptNavigationButton,
   type ShowSubAgent,
   type TranscriptActions,
 } from "@/features/chats/Transcript";
@@ -1390,26 +1391,26 @@ export function ChatDetail({
   const client = useChatClient();
   const { snapshot, error, retry, history, loadEarlier } = useChat(id);
   const historyControl = snapshot?.earlier && (
-    <div className="flex flex-col items-start gap-2">
-      <Button
-        variant="outline"
-        size="sm"
-        aria-disabled={history?.loading || undefined}
+    <div className="flex min-h-10 flex-col items-center justify-center gap-2">
+      <TranscriptNavigationButton
+        direction="earlier"
+        busy={history?.loading ?? false}
         onClick={(event) => {
-          if (history?.loading) return;
           event.currentTarget.closest<HTMLElement>(".chat-scroll")?.focus({
             preventScroll: true,
           });
           loadEarlier();
         }}
-      >
-        Load earlier messages
-      </Button>
+      />
       <span className="sr-only" role="status">
         {history?.loading ? "Loading earlier messages…" : ""}
       </span>
       {history?.error && (
-        <FailureAlert size="compact" failure={history.error} />
+        <FailureAlert
+          size="compact"
+          className="self-stretch"
+          failure={history.error}
+        />
       )}
     </div>
   );
