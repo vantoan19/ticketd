@@ -1222,3 +1222,8 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + column chat_turns.origin_by
 + column chat_turns.origin_sub_agent
 + column chats.restart_notice
+
+## 106
++ table attachment_opens
++ column attachment_opens.attachment_id
++ column attachment_opens.last_opened_at

@@ -76,6 +76,8 @@ function serveFiles(home: AttachmentHome = ticket) {
         return homeRows;
       case "attachment_availability":
         return [];
+      case "record_attachment_open":
+        return null;
       case "attachment_workspace_id":
         return "workspace-id";
       case "attachment_preview": {

@@ -68,6 +68,7 @@ import type {
   AttachmentStack,
 } from "./attachment-list-entries";
 import { purged } from "./file-words";
+import { useAttachmentOpenTimes } from "./attachment-opens";
 import { AttachmentWorkList } from "./AttachmentWorkList";
 import { useAttachmentHomeSet } from "./use-attachment-home-set";
 import { useAttachmentWork } from "./use-attachment-work";
@@ -246,7 +247,13 @@ function Library({
       holdLiveChanges,
       !showCurrent,
     );
-  const current = useAttachmentWork(showCurrent, refresh, holdLiveChanges);
+  const openedHere = useAttachmentOpenTimes();
+  const current = useAttachmentWork(
+    showCurrent,
+    refresh,
+    holdLiveChanges,
+    openedHere,
+  );
   function currentStackFor(fileId: string): AttachmentStack | undefined {
     const entries: AttachmentListEntry[] = [
       ...current.groups.flatMap(({ entries }) => entries),

@@ -9,6 +9,7 @@ import {
 import { IconButton } from "@/components/ui/icon-button";
 import { Item } from "@/components/ui/item";
 import { Progress } from "@/components/ui/progress";
+import { StatusDot } from "@/components/ui/status-dot";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { GroupedListItemProps } from "@/components/ui/use-grouped-list";
@@ -22,6 +23,15 @@ import { AttachmentThumbnailFrame } from "./AttachmentThumbnail";
 import { useNearStill } from "./attachment-still";
 import { fileHomeLabel, fileType, stateWord, usageWord } from "./file-words";
 import { formatSize } from "./format-size";
+
+export function FileUnreadDot() {
+  return (
+    <span className="inline-flex">
+      <StatusDot tone="unread" size={6} />
+      <span className="sr-only">Not opened yet</span>
+    </span>
+  );
+}
 
 export function AttachmentRow({
   row,
@@ -90,6 +100,7 @@ export function AttachmentRow({
     .filter(Boolean)
     .join(" · ");
   const captionId = `attachment-row-${file.id}`;
+  const unread = "opened" in row && !row.opened;
   return (
     <Item asChild variant="navigator">
       <li className="attachment-mrow" data-open={open || undefined}>
@@ -132,6 +143,7 @@ export function AttachmentRow({
                   value={availability.progress ?? 0}
                 />
               )}
+              {unread && <FileUnreadDot />}
               <span className="attachment-mrow-caption-text">
                 {addedAt && time && (
                   <Tooltip content={formatDateTime(addedAt)}>

@@ -30,6 +30,7 @@ import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { FileSetStrip } from "./FileSetStrip";
 import { PreviewDetails } from "./PreviewDetails";
+import { useRecordAttachmentOpen } from "./attachment-opens";
 import {
   PreviewHeader,
   type AttachmentPreviewCommands,
@@ -96,14 +97,21 @@ function PreviewBody({
   detailsShown,
   onNavigate,
   notice,
+  visible = true,
   strip,
   ...stage
 }: ComponentProps<typeof PreviewStage> & {
   detailsShown: boolean;
   onNavigate?: () => void;
   notice?: ReactNode;
+  visible?: boolean;
   strip?: ReactNode;
 }) {
+  const { workspace, info, gone } = stage.preview;
+  useRecordAttachmentOpen(
+    workspace,
+    visible && !gone ? info?.attachment.id : undefined,
+  );
   return (
     <div className="attachment-preview-body">
       <div className="attachment-preview-main">
@@ -481,6 +489,7 @@ export function AttachmentPreview({
               </div>
               <PreviewBody
                 preview={preview}
+                visible={presence.dialog.open}
                 detailsShown={details.shown}
                 renaming={renaming}
                 onNavigate={close}
