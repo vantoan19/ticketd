@@ -10,7 +10,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { TagPicker } from "@/components/ui/tag-picker";
 import { useStatusLine } from "@/components/ui/use-status-line";
-import { toFailure } from "@/lib/api/bridge-failure";
+import { BridgeFailure, toFailure } from "@/lib/api/bridge-failure";
 import { describeFailure } from "@/lib/api/describe-failure";
 import {
   ticketTagGroupsClient,
@@ -40,8 +40,11 @@ export type TicketTagGroupEdit =
 type Review = { change: TicketTagMove; preview: TicketTagMovePreview };
 type Attempt = { id: string; choices: TicketTagMoveChoice[] };
 type PreviewRead =
-  | { change: TicketTagMove; value: TicketTagMovePreview }
+  | { change: TicketTagMove; review: Review }
   | { change: TicketTagMove; error: string };
+
+const updatedReview =
+  "The move changed. Review the updated tickets before applying.";
 
 function describe(reason: unknown, action: string) {
   const failure = describeFailure(reason, action, { readable: true });
@@ -60,6 +63,45 @@ function tagMembership({ id, group_id }: Tag) {
 
 function findTag(tags: Tag[], name: string) {
   return tags.find((tag) => tag.name === name.trim().toLowerCase());
+}
+
+async function previewCurrentMembership({
+  destination,
+  tags,
+}: TicketTagMove): Promise<Review> {
+  const vocabulary = await ticketTagGroupsClient.read();
+  const current = new Map(vocabulary.tags.map((tag) => [tag.id, tag]));
+  const destinationId =
+    destination.kind === "group"
+      ? destination.id
+      : destination.kind === "other_tags"
+        ? null
+        : undefined;
+  const memberships = tags.flatMap(({ id }) => {
+    const tag = current.get(id);
+    if (!tag)
+      throw new BridgeFailure(
+        "conflict",
+        "A selected tag is no longer available",
+      );
+    return tag.group_id === destinationId ? [] : [tagMembership(tag)];
+  });
+  if (!memberships.length)
+    throw new BridgeFailure(
+      "conflict",
+      "The selected tags are already in the destination",
+    );
+  const change = { destination, tags: memberships };
+  return { change, preview: await ticketTagMovesClient.preview(change) };
+}
+
+async function previewMove(change: TicketTagMove): Promise<Review> {
+  try {
+    return { change, preview: await ticketTagMovesClient.preview(change) };
+  } catch (reason) {
+    if (toFailure(reason).code !== "review_changed") throw reason;
+    return previewCurrentMembership(change);
+  }
 }
 
 export function TicketTagGroupEditDialog({
@@ -119,8 +161,9 @@ export function TicketTagGroupEditDialog({
       : null;
   }, [edit, name, names, vocabulary.tags]);
   const readyRead = read?.change === change ? read : null;
-  const formPreview =
-    readyRead && "value" in readyRead ? readyRead.value : null;
+  const formReview =
+    readyRead && "review" in readyRead ? readyRead.review : null;
+  const formPreview = formReview?.preview;
   const previewError = readyRead && "error" in readyRead ? readyRead.error : "";
   const reviewing = review !== null;
 
@@ -128,7 +171,7 @@ export function TicketTagGroupEditDialog({
     setNeedsRefresh(true);
     setPending(true);
     try {
-      const current = await ticketTagMovesClient.preview(change);
+      const current = await previewCurrentMembership(change);
       const old = new Map(
         preview.conflicts.map(({ reference, candidates }) => [
           reference,
@@ -137,7 +180,7 @@ export function TicketTagGroupEditDialog({
       );
       setChoices((selected) =>
         Object.fromEntries(
-          current.conflicts.flatMap(({ reference, candidates }) =>
+          current.preview.conflicts.flatMap(({ reference, candidates }) =>
             selected[reference] &&
             old.get(reference) ===
               JSON.stringify(candidates.map(({ id }) => id))
@@ -146,10 +189,8 @@ export function TicketTagGroupEditDialog({
           ),
         ),
       );
-      setReview({ change, preview: current });
-      setError(
-        "Tag assignments changed. Review the updated tickets before applying.",
-      );
+      setReview(current);
+      setError(updatedReview);
       setNeedsRefresh(false);
     } catch (reason) {
       setError(describe(reason, "refresh the move review"));
@@ -218,20 +259,20 @@ export function TicketTagGroupEditDialog({
   useEffect(() => {
     if (!change || reviewing || blocked) return;
     let active = true;
-    void ticketTagMovesClient.preview(change).then(
-      (preview) => {
+    void previewMove(change).then(
+      (review) => {
         if (!active) return;
         if (!moving) {
-          setRead({ change, value: preview });
+          setRead({ change, review });
           return;
         }
-        if (preview.conflicts.length) {
-          setReview({ change, preview });
+        if (review.change !== change) {
+          setReview(review);
+          setError(updatedReview);
+        } else if (review.preview.conflicts.length) {
+          setReview(review);
         } else {
-          void submit(
-            { change, preview },
-            { id: crypto.randomUUID(), choices: [] },
-          );
+          void submit(review, { id: crypto.randomUUID(), choices: [] });
         }
       },
       (reason: unknown) => {
@@ -270,14 +311,10 @@ export function TicketTagGroupEditDialog({
       return;
     }
     if (change) {
-      if (!formPreview) return;
-      if (formPreview.conflicts.length)
-        setReview({ change, preview: formPreview });
-      else
-        await submit(
-          { change, preview: formPreview },
-          { id: crypto.randomUUID(), choices: [] },
-        );
+      if (!formReview) return;
+      if (formReview.preview.conflicts.length || formReview.change !== change)
+        setReview(formReview);
+      else await submit(formReview, { id: crypto.randomUUID(), choices: [] });
       return;
     }
     setPending(true);

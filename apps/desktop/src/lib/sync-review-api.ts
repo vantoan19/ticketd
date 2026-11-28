@@ -39,6 +39,14 @@ const conflictSummarySchema = z.object({
 });
 export type ConflictSummary = z.infer<typeof conflictSummarySchema>;
 
+// The native bridge also decodes the PNG and checks its dimensions and byte limit.
+const iconPreviewSchema = z
+  .base64()
+  .max(65_536)
+  .startsWith("iVBORw0KGgo")
+  .optional()
+  .catch(undefined);
+
 const conflictSchema = conflictSummarySchema.extend({
   /** This desktop's name. */
   local_device: z.string(),
@@ -58,9 +66,11 @@ const conflictSchema = conflictSummarySchema.extend({
         })
         .nullable(),
       local: z.string(),
+      local_image_png: iconPreviewSchema,
       /** When this desktop last changed the field; null when nothing recorded it. */
       local_changed_at: z.string().nullable(),
       remote: z.string(),
+      remote_image_png: iconPreviewSchema,
       /** When Drive received the other value; null when Drive could not say. */
       remote_changed_at: z.string().nullable(),
       /** Name of the desktop the other value came from. */

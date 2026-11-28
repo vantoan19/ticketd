@@ -244,6 +244,10 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
         "bookkeeping that makes a retried write return its first result",
     ),
     (
+        "ticket_tag_group_removals",
+        "device-local receipts for undoing a tag group removal",
+    ),
+    (
         "source_connections",
         "device-local settings and credential references",
     ),

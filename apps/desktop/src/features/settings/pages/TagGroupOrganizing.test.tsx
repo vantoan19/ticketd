@@ -130,6 +130,7 @@ test("Removing a group moves its tags to Other and Undo explains the conflicting
       removed = true;
       return Promise.resolve({
         group: type,
+        removal_id: "020a4358-5dfb-4283-a2b6-a55d38978605",
         previous_order: [type.id, area.id],
         tags: [{ id: bug.id, name: bug.name }],
       });

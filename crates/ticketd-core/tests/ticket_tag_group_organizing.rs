@@ -152,6 +152,31 @@ fn undo_names_the_ticket_with_overlapping_values_and_protects_its_newer_assignme
 }
 
 #[test]
+fn undo_restores_only_the_latest_removal_of_a_group() {
+    let root = tempdir().unwrap();
+    let path = root.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let group = workspace.create_ticket_tag_group("Type", &[]).unwrap();
+    let first = workspace.remove_ticket_tag_group(&group.id).unwrap();
+    workspace.undo_ticket_tag_group_removal(&first).unwrap();
+    workspace
+        .update_ticket_tag_look(Some(&group.id), TicketTagLook::Solid)
+        .unwrap();
+    let latest = workspace.remove_ticket_tag_group(&group.id).unwrap();
+    drop(workspace);
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    let error = workspace.undo_ticket_tag_group_removal(&first).unwrap_err();
+    assert_eq!(error.kind(), FailureKind::Conflict);
+    assert!(workspace.ticket_tag_vocabulary().unwrap().groups.is_empty());
+    workspace.undo_ticket_tag_group_removal(&latest).unwrap();
+    assert_eq!(
+        workspace.ticket_tag_vocabulary().unwrap().groups[0].look,
+        TicketTagLook::Solid
+    );
+}
+
+#[test]
 fn undo_preserves_newer_order_when_predecessor_and_successor_have_crossed() {
     let root = tempdir().unwrap();
     let mut workspace = Workspace::open(root.path().join("workspace.sqlite3")).unwrap();

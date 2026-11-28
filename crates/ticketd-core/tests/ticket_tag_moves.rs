@@ -95,6 +95,75 @@ fn membership(workspace: &Workspace, name: &str) -> TicketTagMoveTag {
 }
 
 #[test]
+fn an_undone_move_cannot_restore_assignments_during_a_later_move() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let group = workspace
+        .create_ticket_tag_group("Type", &["design".into()])
+        .unwrap();
+    let ticket = workspace.create_ticket("Fix the picker").unwrap().reference;
+    workspace.add_tag(&ticket, "bug").unwrap();
+    workspace.add_tag(&ticket, "design").unwrap();
+    let bug = membership(&workspace, "bug");
+    let change = TicketTagMove {
+        destination: TicketTagMoveDestination::Group { id: group.id },
+        tags: vec![bug.clone()],
+    };
+    let first_preview = workspace.preview_ticket_tag_move(&change).unwrap();
+    let first_move = || WriteRequest::ApplyTicketTagMove {
+        change: change.clone(),
+        basis: first_preview.basis.clone(),
+        choices: vec![ticketd_core::TicketTagMoveChoice {
+            reference: ticket.clone(),
+            tag_id: bug.id.clone(),
+        }],
+    };
+    let first_result = workspace.write(Some("first-move"), first_move()).unwrap();
+    let undo = |id: &str| WriteRequest::UndoTicketTagMove {
+        move_request_id: id.into(),
+    };
+    workspace
+        .write(Some("undo-first"), undo("first-move"))
+        .unwrap();
+    workspace.remove_tag(&ticket, "design").unwrap();
+    let second_preview = workspace.preview_ticket_tag_move(&change).unwrap();
+    workspace
+        .write(
+            Some("second-move"),
+            WriteRequest::ApplyTicketTagMove {
+                change: change.clone(),
+                basis: second_preview.basis,
+                choices: vec![],
+            },
+        )
+        .unwrap();
+    drop(workspace);
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    assert_eq!(
+        workspace.write(Some("first-move"), first_move()).unwrap(),
+        first_result
+    );
+    assert_eq!(
+        workspace
+            .write(Some("undo-first"), undo("first-move"))
+            .unwrap(),
+        WriteResult::Deleted
+    );
+    assert!(matches!(
+        workspace.write(Some("another-undo-first"), undo("first-move")),
+        Err(ticketd_core::Error::TicketTagMoveUndoChanged(_))
+    ));
+    assert_eq!(workspace.show_ticket(&ticket).unwrap().tags, ["bug"]);
+    workspace
+        .write(Some("undo-second"), undo("second-move"))
+        .unwrap();
+    assert_eq!(workspace.show_ticket(&ticket).unwrap().tags, ["bug"]);
+    assert_eq!(membership(&workspace, "bug").group_id, None);
+}
+
+#[test]
 fn creating_a_group_resolves_every_competing_value_and_undo_restores_original_assignments() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("workspace.sqlite3");

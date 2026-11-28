@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Error, TicketTagGroup, Workspace, WriteResult, history, read_scope, tags,
+    Error, TicketTagGroup, Workspace, WriteRequest, WriteResult, history, read_scope, tags,
     ticket_tag_groups::{self, TagMembership},
     write_scope,
 };
@@ -392,6 +392,18 @@ fn set_group(connection: &Connection, id: &str, group_id: Option<&str>) -> Resul
     Ok(())
 }
 
+// request_outcomes retains the canonical WriteRequest JSON, with the operation first.
+// Index only these small receipts, which let a new Undo detect an earlier successful one.
+const UNDO_REQUEST_FILTER: &str = r#"request GLOB '{"operation":"undo_ticket_tag_move",*'"#;
+
+pub(crate) fn index_undo_receipts(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(&format!(
+        "CREATE INDEX IF NOT EXISTS ticket_tag_move_undo_receipts ON request_outcomes (request)
+         WHERE {UNDO_REQUEST_FILTER};"
+    ))?;
+    Ok(())
+}
+
 pub(crate) fn undo(connection: &Connection, move_request_id: &str) -> Result<(), Error> {
     write_scope::run(connection, |scope| {
         let outcome: Option<String> = scope
@@ -408,6 +420,24 @@ pub(crate) fn undo(connection: &Connection, move_request_id: &str) -> Result<(),
                 "the original move is missing".into(),
             ));
         };
+        // Workspace::write has already handled replay of the same request ID. It holds
+        // the write lock until both the restoration and its successful receipt commit.
+        let request = serde_json::to_string(&WriteRequest::UndoTicketTagMove {
+            move_request_id: move_request_id.to_owned(),
+        })?;
+        let undone = scope.query_row(
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM request_outcomes WHERE request = ?1
+                 AND {UNDO_REQUEST_FILTER})"
+            ),
+            [request],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if undone {
+            return Err(Error::TicketTagMoveUndoChanged(
+                "the original move was already undone".into(),
+            ));
+        }
         undo_move(scope, saved)
     })
 }
