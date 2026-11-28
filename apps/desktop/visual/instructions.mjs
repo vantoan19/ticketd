@@ -297,6 +297,14 @@ async function currentInstructions(page, capture, release) {
   await editor(page, "Workflow guide");
   await dot(guide);
   await focusedEditorFrame(page, guide, capture);
+  await button(guide, "Edit Markdown source").click();
+  await named(guide, "textbox", "Your thought source")
+    .and(page.locator(":focus"))
+    .waitFor();
+  await button(guide, "Use rich editor").click();
+  await named(guide, "textbox", "Your thought rich text")
+    .and(page.locator(":focus"))
+    .waitFor();
 
   await button(guide, "Close").click();
   await guide.waitFor({ state: "hidden" });

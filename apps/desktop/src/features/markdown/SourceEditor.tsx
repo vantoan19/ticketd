@@ -63,15 +63,21 @@ const sourceExtensions = [
 
 export type SourceEditorProps = Omit<
   ReactCodeMirrorProps,
-  "extensions" | "theme"
+  "autoFocus" | "extensions" | "theme"
 > & {
   ref?: Ref<ReactCodeMirrorRef>;
+  autoFocus?: boolean | (() => boolean);
   /** Names the editable text itself, beside the wrapper's `aria-label`. */
   contentLabel?: string;
 };
 
 /** Markdown source editing, highlighted with the theme's syntax tokens. */
-export function SourceEditor({ contentLabel, ...props }: SourceEditorProps) {
+export function SourceEditor({
+  autoFocus,
+  contentLabel,
+  onCreateEditor,
+  ...props
+}: SourceEditorProps) {
   const extensions = useMemo(
     () =>
       contentLabel === undefined
@@ -82,5 +88,16 @@ export function SourceEditor({ contentLabel, ...props }: SourceEditorProps) {
           ],
     [contentLabel],
   );
-  return <CodeMirror {...props} theme="none" extensions={extensions} />;
+  return (
+    <CodeMirror
+      {...props}
+      theme="none"
+      extensions={extensions}
+      autoFocus={autoFocus === true}
+      onCreateEditor={(view, state) => {
+        onCreateEditor?.(view, state);
+        if (typeof autoFocus === "function" && autoFocus()) view.focus();
+      }}
+    />
+  );
 }
