@@ -163,7 +163,7 @@ fn the_json_write_command_keeps_instruction_actions_in_settings() {
         serde_json::json!({ "operation": "undo_trash_workflow_guide", "id": "guide", "was_active": true }),
     ] {
         std::fs::write(&file, request.to_string()).unwrap();
-        let output = invoke(&workspace, &["write", "--file", file.to_str().unwrap()]);
+        let output = invoke(&workspace, &["write", file.to_str().unwrap()]);
         assert!(!output.status.success(), "{request}");
         assert!(
             String::from_utf8_lossy(&output.stderr)
