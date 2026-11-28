@@ -10,7 +10,6 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Switch } from "@/components/ui/switch";
-import { useChatFeature } from "@/features/chats/use-chats";
 import {
   SettingsList,
   SettingsRow,
@@ -21,7 +20,6 @@ import "@/features/settings/pages/attention.css";
 /** Personal attention preferences; they belong to the person on this computer. */
 export function AttentionCard() {
   const { followCreated, notifyChats } = usePreferences();
-  const { enabled: chatsOn } = useChatFeature();
   const permission = useNotificationPermission();
   const allowed = permission?.state === "allowed";
   const [followFailure, setFollowFailure] = useState("");
@@ -72,9 +70,7 @@ export function AttentionCard() {
   // Windows and Linux cannot read the system's setting: "allowed" is then a
   // fallback (ticketd tries to notify), not an answer from the system.
   const unreported = allowed && !permission.reported;
-  const what = chatsOn
-    ? "Due reminders, and Chats that need you, while ticketd is open."
-    : "Due reminders while ticketd is open.";
+  const what = "Due reminders, and Chats that need you, while ticketd is open.";
 
   return (
     <>
@@ -159,32 +155,30 @@ export function AttentionCard() {
               </div>
             )}
           </SettingsRow>
-          {chatsOn && (
-            <SettingsRow
-              variant="top"
-              title="Chat notifications"
-              titleId="notify-chats-label"
-              description="Approvals, questions, failures and finished turns. Mute one Chat from its menu."
-              trailing={
-                // Never a switch that promises what the system drops: until
-                // notifications are allowed it reads off. The choice is kept.
-                <Switch
-                  aria-labelledby="notify-chats-label"
-                  checked={allowed && notifyChats}
-                  disabled={!allowed}
-                  onCheckedChange={changeChats}
-                />
-              }
-            >
-              {chatFailure && (
-                <div className="attention-failure">
-                  <Alert tone="error" size="compact">
-                    <AlertDescription>{chatFailure}</AlertDescription>
-                  </Alert>
-                </div>
-              )}
-            </SettingsRow>
-          )}
+          <SettingsRow
+            variant="top"
+            title="Chat notifications"
+            titleId="notify-chats-label"
+            description="Approvals, questions, failures and finished turns. Mute one Chat from its menu."
+            trailing={
+              // Never a switch that promises what the system drops: until
+              // notifications are allowed it reads off. The choice is kept.
+              <Switch
+                aria-labelledby="notify-chats-label"
+                checked={allowed && notifyChats}
+                disabled={!allowed}
+                onCheckedChange={changeChats}
+              />
+            }
+          >
+            {chatFailure && (
+              <div className="attention-failure">
+                <Alert tone="error" size="compact">
+                  <AlertDescription>{chatFailure}</AlertDescription>
+                </Alert>
+              </div>
+            )}
+          </SettingsRow>
         </SettingsList>
       </SettingsSection>
     </>

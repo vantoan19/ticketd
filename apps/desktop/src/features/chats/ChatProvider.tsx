@@ -25,16 +25,14 @@ function quitText({ chats, runs }: Stopping) {
 }
 
 /**
- * Holds what every screen needs to know about Chat: whether it is on, how
- * many Chats need the person, and the confirmation shown when Quit would stop
- * working Chats. Counts come from the host's own events, not the workspace poll.
+ * Shares Chat navigation, counts from the host, and the confirmation shown
+ * when Quit would stop working Chats.
  */
 export function ChatProvider({ children }: { children: ReactNode }) {
   const client = useChatClient();
-  const [enabled, setEnabledState] = useState(false);
-  const [checking, setChecking] = useState(true);
   const [overview, setOverview] = useState<ChatOverview>(NO_CHAT_OVERVIEW);
   const [revision, setRevision] = useState(0);
+  const [workspaceGeneration, setWorkspaceGeneration] = useState(0);
   const [openRequest, setOpenRequest] = useState<{
     request: OpenRequest;
     n: number;
@@ -43,38 +41,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     request: ChatRequest;
     n: number;
   } | null>(null);
-  // Turning Chat off drops its requests: the Chats screen, mounted again when
-  // Chat comes back, must not replay them.
-  if (!enabled && (openRequest || chatRequest)) {
-    setOpenRequest(null);
-    setChatRequest(null);
-  }
   const { notifyChats } = usePreferences();
   const [quitting, setQuitting] = useState<Stopping | null>(null);
 
   useEffect(() => {
-    let current = true;
-    client.getEnabled().then(
-      (value) => {
-        if (!current) return;
-        setEnabledState(value);
-        setChecking(false);
-      },
-      () => current && setChecking(false),
-    );
     const stopQuit = client.onQuitRequested((stopping) => {
       // Nothing is working: there is nothing to confirm.
       if (stopping.chats + stopping.runs === 0) void client.answerQuit(true);
       else setQuitting(stopping);
     });
-    return () => {
-      current = false;
-      stopQuit();
-    };
+    return stopQuit;
   }, [client]);
 
   useEffect(() => {
-    if (!enabled) return;
     let current = true;
     const apply = (next: ChatOverview) => {
       if (!current) return;
@@ -93,41 +72,30 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       stop();
       stopOpen();
     };
-  }, [client, enabled]);
+  }, [client]);
 
-  // The backend starts with notifications on; it is told the person's choice.
+  // Pass the saved notification choice to the backend.
   useEffect(() => {
-    if (enabled) void client.setNotify(notifyChats).catch(() => {});
-  }, [client, enabled, notifyChats]);
+    void client.setNotify(notifyChats).catch(() => {});
+  }, [client, notifyChats]);
 
   const feature = useMemo(
     () => ({
-      enabled,
-      checking,
-      overview: enabled ? overview : NO_CHAT_OVERVIEW,
+      overview,
       revision,
+      workspaceGeneration,
       openRequest,
       chatRequest,
       replaceWorkspace: () => {
         discardChatDrafts(client);
+        setWorkspaceGeneration((generation) => generation + 1);
         setOpenRequest(null);
         setChatRequest(null);
       },
       requestChat: (request: ChatRequest) =>
         setChatRequest((last) => ({ request, n: (last?.n ?? 0) + 1 })),
-      setEnabled: async (value: boolean) => {
-        try {
-          await client.setEnabled(value);
-          setEnabledState(value);
-        } catch (reason) {
-          // A refusal can still have changed the switch, such as Chat turned off
-          // with a harness that would not confirm it stopped. Show what holds now.
-          await client.getEnabled().then(setEnabledState, () => {});
-          throw reason;
-        }
-      },
     }),
-    [client, enabled, checking, overview, revision, openRequest, chatRequest],
+    [client, overview, revision, workspaceGeneration, openRequest, chatRequest],
   );
   const answerQuit = (quit: boolean) => {
     setQuitting(null);

@@ -10,19 +10,12 @@ export function PopoverFooter({ className, ...props }: ComponentProps<"div">) {
 
 export function PopoverFooterRow({
   children,
-  className,
   external,
   ...props
 }: ComponentProps<typeof Button> & { external?: boolean }) {
   const End = external ? ArrowUpRight : ChevronRight;
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="card"
-      className={cn("ui-popover-footer-row", className)}
-      {...props}
-    >
+    <Button type="button" variant="ghost" size="popover-row" {...props}>
       <span>{children}</span>
       <End aria-hidden="true" />
     </Button>

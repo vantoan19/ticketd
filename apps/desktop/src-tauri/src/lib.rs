@@ -2571,6 +2571,7 @@ pub fn run() -> Result<(), tauri::Error> {
             tauri::Manager::manage(app, runner);
             tauri::Manager::manage(app, chat);
             chat_commands::on_notification_click(app.handle());
+            chat_commands::watch_overview(app.handle());
             updates::start(app.handle());
             agent_skills::refresh_at_launch();
             publish_source_refresh_activity(app.handle().clone(), coordinator.activity());
@@ -2829,8 +2830,6 @@ pub fn run() -> Result<(), tauri::Error> {
             remove_dependency,
             set_parent,
             detach_child,
-            chat_commands::chat_enabled,
-            chat_commands::chat_set_enabled,
             chat_commands::chat_overview,
             chat_commands::chat_set_notify,
             chat_commands::chat_mark_read,
@@ -2841,7 +2840,6 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_list,
             chat_commands::chat_harnesses,
             chat_commands::chat_harness_catalog,
-            chat_commands::chat_installed_harnesses,
             chat_commands::chat_harness_options,
             chat_commands::chat_harness_skills,
             chat_commands::chat_folder_use,
@@ -2877,7 +2875,6 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_open_folder,
             project_icon,
             chat_commands::chat_answer_quit,
-            chat_commands::chat_stopping,
             chat_commands::close_keeps_running,
             webview_report::report_webview_error,
             sync_commands::sync_conflicts,

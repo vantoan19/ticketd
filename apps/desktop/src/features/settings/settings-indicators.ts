@@ -3,7 +3,7 @@ import type { CliStatus } from "@/lib/api/cli";
 import type { HarnessStatus } from "@/features/chats/client";
 
 /**
- * True when Chat is on but no harness can start a Chat: neither Claude Code
+ * True when no harness can start a Chat: neither Claude Code
  * nor Codex is installed, compatible and usable. Settings › Agents lists why.
  */
 export function chatNeedsSetup(harnesses: HarnessStatus[]) {

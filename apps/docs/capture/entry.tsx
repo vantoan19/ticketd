@@ -11,9 +11,7 @@ installWidthQueries(document.body);
 createRoot(document.getElementById("root")!).render(
   <MotionProvider>
     <DraftRecoveryProvider>
-      <ChatClientContext
-        value={createMockChatClient({ enabled: window.captureAutomations })}
-      >
+      <ChatClientContext value={createMockChatClient()}>
         <App />
       </ChatClientContext>
     </DraftRecoveryProvider>

@@ -11,14 +11,14 @@ import type { TicketAgent } from "@/features/chats/ticket-agents";
  */
 export function useTicketAgents(ticketId: string | null): TicketAgent[] | null {
   const client = useChatClient();
-  const { enabled, revision } = useChatFeature();
+  const { revision } = useChatFeature();
   const [state, setState] = useState<{
     ticketId: string;
     agents: TicketAgent[];
   } | null>(null);
   const read = useEffectEvent((id: string) => client.ticketAgents(id));
   useEffect(() => {
-    if (!enabled || !ticketId) return;
+    if (!ticketId) return;
     let current = true;
     read(ticketId).then(
       (agents) => current && setState({ ticketId, agents }),
@@ -27,7 +27,7 @@ export function useTicketAgents(ticketId: string | null): TicketAgent[] | null {
     return () => {
       current = false;
     };
-  }, [client, enabled, ticketId, revision]);
-  if (!enabled || !ticketId) return [];
+  }, [client, ticketId, revision]);
+  if (!ticketId) return [];
   return state?.ticketId === ticketId ? state.agents : null;
 }

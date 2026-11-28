@@ -845,7 +845,14 @@ function InboxContent({
       >
         {loading && !entries.length && !error && <InboxRowsSkeleton />}
         {error && (
-          <FailureAlert size="compact" failure={error} onRetry={reload} />
+          <FailureAlert
+            size="compact"
+            failure={error}
+            onRetry={() => {
+              setNavigationError(null);
+              reload();
+            }}
+          />
         )}
         {!loading &&
           !error &&

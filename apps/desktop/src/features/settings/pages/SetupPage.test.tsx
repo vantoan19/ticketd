@@ -15,7 +15,6 @@ import { SettingsNav } from "@/features/settings/SettingsNav";
 import { SettingsView } from "@/features/settings/SettingsView";
 import { SettingsStateProvider } from "@/features/settings/settings-state";
 import type { SettingsPageId } from "@/features/settings/settings-sections";
-import { ChatFeatureContext } from "@/features/chats/use-chats";
 import { SetupActionsContext } from "@/features/setup/setup-actions";
 import { agentSkillsClient, type AgentSkill } from "@/lib/api/agent-skills";
 import { client } from "@/lib/api/client";
@@ -140,50 +139,36 @@ function Settings({
   initial = "setup",
   sync = null,
   revision = 0,
-  chats = false,
 }: {
   initial?: SettingsPageId;
   sync?: SyncStatus | null;
   revision?: number;
-  chats?: boolean;
 }) {
   const [selected, setSelected] = useState<SettingsPageId>(initial);
   return (
     <WorkspaceChangeProvider value={revision}>
-      <ChatFeatureContext.Provider
+      <SyncStatusContext.Provider
         value={{
-          enabled: chats,
-          setEnabled: async () => {},
-          overview: { needs_you: 0, unread: 0, app_icon: 0, working: 0 },
-          revision: 0,
-          openRequest: null,
-          chatRequest: null,
-          requestChat: () => {},
+          status: sync,
+          apply: () => {},
+          refresh: () => Promise.reject(new Error("unused")),
+          openSettings: () => {},
+          openReview: () => {},
         }}
       >
-        <SyncStatusContext.Provider
-          value={{
-            status: sync,
-            apply: () => {},
-            refresh: () => Promise.reject(new Error("unused")),
-            openSettings: () => {},
-            openReview: () => {},
-          }}
-        >
-          <SettingsStateProvider onOpenPage={setSelected}>
-            <SettingsNav
-              selected={selected}
-              onSelect={setSelected}
-              onBack={() => {}}
-            />
-            <SettingsView
-              selected={selected}
-              onSelect={setSelected}
-              onRestore={async () => {}}
-            />
-          </SettingsStateProvider>
-        </SyncStatusContext.Provider>
-      </ChatFeatureContext.Provider>
+        <SettingsStateProvider onOpenPage={setSelected}>
+          <SettingsNav
+            selected={selected}
+            onSelect={setSelected}
+            onBack={() => {}}
+          />
+          <SettingsView
+            selected={selected}
+            onSelect={setSelected}
+            onRestore={async () => {}}
+          />
+        </SettingsStateProvider>
+      </SyncStatusContext.Provider>
     </WorkspaceChangeProvider>
   );
 }
@@ -299,7 +284,7 @@ test("step 2 names the newest Ready ticket in a prompt to copy, once agents can 
   expect(setupRow()?.textContent).toBe("Set up ticketd 1 of 5");
 });
 
-test("with no ticket yet, step 2 offers New ticket, and Start a Chat while Chats are on", async () => {
+test("with no ticket yet, step 2 offers New ticket, and Start a Chat", async () => {
   vi.mocked(client.findTicketRows).mockResolvedValue([]);
   const newTicket = vi.fn();
   const startChat = vi.fn();
@@ -307,7 +292,7 @@ test("with no ticket yet, step 2 offers New ticket, and Start a Chat while Chats
     <SetupActionsContext.Provider
       value={{ newTicket, startChat, newTicketDisabledReason: null }}
     >
-      <Settings chats />
+      <Settings />
     </SetupActionsContext.Provider>,
   );
   await settle();
