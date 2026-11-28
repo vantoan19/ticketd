@@ -207,13 +207,13 @@ test("Settings opens on the page that needs the person, ahead of Set up ticketd,
   // The default bridge has no ticketd command on this computer.
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  await act(async () => {});
-  fireEvent.click(
-    await screen.findByRole("button", {
-      name: "Settings",
-      description: "Command needs setup",
-    }),
+  const settings = await screen.findByRole("button", { name: "Settings" });
+  await waitFor(() =>
+    expect(settings.getAttribute("aria-description")).toBe(
+      "Command needs setup",
+    ),
   );
+  fireEvent.click(settings);
   expect(
     await screen.findByRole("heading", { level: 1, name: "Command line" }),
   ).toBeTruthy();
@@ -11087,7 +11087,12 @@ test("pointer Delete removes existing evidence directly and Undo restores its fi
     await screen.findByRole("button", { name: "Actions for Branch" }),
   ).toBeTruthy();
   expect(screen.getByText("feature/retained")).toBeTruthy();
-  expect(screen.getAllByText(/codex/).length).toBeGreaterThan(0);
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "add_evidence",
+    expect.objectContaining({
+      input: expect.objectContaining({ editing_agent: original.editing_agent }),
+    }),
+  );
 });
 
 test("Activity folds recorded changes between authored updates and expands every record in order", async () => {
