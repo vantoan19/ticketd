@@ -157,7 +157,7 @@ impl GithubConnector {
                 } else {
                     Method::Get
                 },
-                url: url.to_owned(),
+                url: url.to_string(),
                 headers: request_headers(&token, body.is_some()),
                 body: body.map(<[u8]>::to_vec),
             };
@@ -1517,7 +1517,7 @@ fn host_of(url: &str) -> String {
 }
 
 fn credential_may_travel(url: &url::Url) -> bool {
-    url.scheme() == "https"
+    (url.scheme() == "https" || transport::is_debug_loopback(url))
         && url.username().is_empty()
         && url.password().is_none()
         && url.query().is_none()

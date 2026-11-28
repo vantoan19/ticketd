@@ -94,13 +94,7 @@ pub struct UreqTransport {
 
 impl UreqTransport {
     pub fn new() -> Self {
-        Self {
-            agent: Self::config().build().into(),
-        }
-    }
-
-    fn config() -> ureq::config::ConfigBuilder<ureq::config::AgentScope> {
-        ureq::Agent::config_builder()
+        let agent = ureq::Agent::config_builder()
             .https_only(true)
             .tls_config(
                 ureq::tls::TlsConfig::builder()
@@ -111,7 +105,16 @@ impl UreqTransport {
             // Only the connector can follow a redirect after validating the target.
             .max_redirects(0)
             .max_redirects_will_error(false)
+            .build()
+            .into();
+        Self { agent }
     }
+}
+
+// The end-to-end CLI fixtures run the debug binary against an explicitly
+// configured local server. Release builds require TLS on every API request.
+pub(super) fn is_debug_loopback(url: &url::Url) -> bool {
+    cfg!(debug_assertions) && url.scheme() == "http" && url.host_str() == Some("127.0.0.1")
 }
 
 /// Describe the failure without rendering a URL or the response body.
@@ -142,26 +145,33 @@ impl HttpTransport for UreqTransport {
         request: &HttpRequest,
         timeout: Duration,
     ) -> Result<HttpResponse, TransportError> {
+        let loopback = url::Url::parse(&request.url).is_ok_and(|url| is_debug_loopback(&url));
         let result = match request.method {
             Method::Get => {
-                let mut builder = self
+                let mut config = self
                     .agent
                     .get(&request.url)
                     .config()
-                    .timeout_global(Some(timeout))
-                    .build();
+                    .timeout_global(Some(timeout));
+                if loopback {
+                    config = config.https_only(false).proxy(None);
+                }
+                let mut builder = config.build();
                 for (name, value) in &request.headers {
                     builder = builder.header(name, value);
                 }
                 builder.call()
             }
             Method::Post => {
-                let mut builder = self
+                let mut config = self
                     .agent
                     .post(&request.url)
                     .config()
-                    .timeout_global(Some(timeout))
-                    .build();
+                    .timeout_global(Some(timeout));
+                if loopback {
+                    config = config.https_only(false).proxy(None);
+                }
+                let mut builder = config.build();
                 for (name, value) in &request.headers {
                     builder = builder.header(name, value);
                 }
@@ -220,7 +230,7 @@ where
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
     use std::{
@@ -230,14 +240,8 @@ mod tests {
 
     #[test]
     fn the_http_adapter_returns_the_first_publication_response() {
-        assert!(UreqTransport::new().agent.config().https_only());
-        let transport = UreqTransport {
-            agent: UreqTransport::config()
-                .https_only(false)
-                .proxy(None)
-                .build()
-                .into(),
-        };
+        let transport = UreqTransport::new();
+        assert!(transport.agent.config().https_only());
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let url = format!("http://{}/issues", listener.local_addr().unwrap());
         let response = std::thread::scope(|scope| {

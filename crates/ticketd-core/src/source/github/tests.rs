@@ -2302,6 +2302,7 @@ fn a_credential_requires_a_valid_https_api_address() {
         ("https://ghe.corp.example/api/v3", true),
         ("http://ghe.corp.example/api/v3", false),
         ("http://localhost:8080", false),
+        ("http://127.0.0.1:8080", cfg!(debug_assertions)),
         ("https://ghe.corp.example:9443/api/v3", true),
         ("https://user@ghe.corp.example/api/v3", false),
         ("https://ghe.corp.example/api/v3?query=1", false),

@@ -1,8 +1,9 @@
-//! `ticketd source` through `gh` against a loopback GitHub API fixture.
+//! `ticketd source` with `gh` credentials against a loopback GitHub API fixture.
 //! The desktop is never involved, and nothing here reaches the real network.
 // Clippy exempts #[test] functions but not the fake connector and fixture helpers they
 // share; those unwrap so a broken setup fails the test loudly.
 #![allow(clippy::unwrap_used)]
+#![cfg(debug_assertions)]
 
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -94,10 +95,10 @@ fn serve_site_with_login(
             let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
             let request_headers = request.to_lowercase();
             let second = request_headers
-                .contains(&format!("authorization: token {SECOND_TOKEN}").to_lowercase());
+                .contains(&format!("authorization: bearer {SECOND_TOKEN}").to_lowercase());
             let authorized = second
                 || request_headers
-                    .contains(&format!("authorization: token {TOKEN}").to_lowercase());
+                    .contains(&format!("authorization: bearer {TOKEN}").to_lowercase());
             let (status, body) = if !authorized {
                 ("401 Unauthorized", json!({"message": "Bad credentials"}))
             } else if request.starts_with("POST ") && path == "/repos/o/r/issues" {

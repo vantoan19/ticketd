@@ -1,8 +1,8 @@
-//! GitHub's driver translates the shared scenarios into recorded GitHub CLI responses.
+//! GitHub's driver translates the shared scenarios into recorded GitHub HTTP responses.
 
 use super::{
     API, Cursor, Fixture as TransportFixture, GithubConnector, TOKEN, TransportError, config,
-    created, gh, gh_comment, issue, json, ok, ok_with, status,
+    created, gh_comment, issue, json, ok, ok_with, status,
 };
 use crate::source::{
     ExternalIdentity, ExternalRef, PublicationSearch, PublishRequest,
