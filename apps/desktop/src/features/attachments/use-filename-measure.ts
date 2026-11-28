@@ -2,8 +2,17 @@ import { useLayoutEffect, useState, type RefObject } from "react";
 
 /** Measures text in the font the element draws with; null where there is no canvas (a test). */
 function measureIn(element: Element): ((text: string) => number) | null {
-  if (typeof OffscreenCanvas === "undefined") return null;
-  const context = new OffscreenCanvas(1, 1).getContext("2d");
+  let context:
+    CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null =
+    typeof OffscreenCanvas === "undefined"
+      ? null
+      : new OffscreenCanvas(1, 1).getContext("2d");
+  if (!context && typeof CanvasRenderingContext2D !== "undefined") {
+    // Some desktop WebViews only expose a 2D context on an HTML canvas.
+    const canvas = element.ownerDocument.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    context = canvas.getContext("2d");
+  }
   if (!context) return null;
   // The `font` shorthand reads empty in some engines, so it is assembled.
   const style = getComputedStyle(element);
