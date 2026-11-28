@@ -9,7 +9,6 @@ import {
 } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { ChatFeatureContext } from "@/features/chats/use-chats";
 import { SettingsView } from "@/features/settings/SettingsView";
 import { SettingsNav } from "@/features/settings/SettingsNav";
 import { SettingsStateProvider } from "@/features/settings/settings-state";
@@ -167,7 +166,10 @@ test("the nav lists the decided groups and pages in order, with no entry per con
     ["Setup", [expect.stringMatching(/^Set up ticketd \d of 5$/)]],
     ["Preferences", ["Appearance", "Attention"]],
     ["Workspace", ["Workspace sync", "Files", "Backups & export"]],
-    ["AI", ["Command line", "Agent skills", "Agents", "Instructions"]],
+    [
+      "AI",
+      ["Command line", "Agent skills", "Agents", "Instructions", "Automations"],
+    ],
     ["Connections", ["Ticket sources"]],
     ["Help", ["Keyboard shortcuts", "Diagnostics", "About"]],
   ]);
@@ -214,44 +216,9 @@ test("every page opens with its title and one job line, and no page says changes
   }
 });
 
-test("Instructions follows Agents under AI and Automations appears only while Chats are on", async () => {
-  const ai = () =>
-    within(screen.getByRole("group", { name: "AI" }))
-      .getAllByRole("button")
-      .map((button) => button.textContent);
-  const { unmount } = render(<Settings />);
+test("Automations opens from Settings", async () => {
+  render(<Settings />);
   await act(async () => {});
-  expect(ai()).toEqual([
-    "Command line",
-    "Agent skills",
-    "Agents",
-    "Instructions",
-  ]);
-  unmount();
-
-  render(
-    <ChatFeatureContext
-      value={{
-        enabled: true,
-        setEnabled: async () => {},
-        overview: { needs_you: 0, unread: 0, app_icon: 0, working: 0 },
-        revision: 0,
-        openRequest: null,
-        chatRequest: null,
-        requestChat: () => {},
-      }}
-    >
-      <Settings />
-    </ChatFeatureContext>,
-  );
-  await act(async () => {});
-  expect(ai()).toEqual([
-    "Command line",
-    "Agent skills",
-    "Agents",
-    "Instructions",
-    "Automations",
-  ]);
   fireEvent.click(navItem("Automations"));
   expect(
     screen.getByRole("heading", { level: 1, name: "Automations" }),

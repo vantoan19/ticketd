@@ -77,7 +77,7 @@ async function open(
   Motion: (props: { children: ReactNode }) => ReactNode = Fragment,
 ) {
   const chats: MockChat[] = [{ chat: chatState(over), items }];
-  const client = createMockChatClient({ enabled: true, chats, records: [] });
+  const client = createMockChatClient({ chats, records: [] });
   render(
     <ChatClientContext value={client}>
       <ChatProvider>

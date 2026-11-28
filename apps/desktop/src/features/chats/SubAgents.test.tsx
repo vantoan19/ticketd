@@ -42,7 +42,7 @@ afterEach(() => {
 });
 
 async function open(chat: MockChat) {
-  const client = createMockChatClient({ enabled: true, chats: [chat] });
+  const client = createMockChatClient({ chats: [chat] });
   render(
     <ChatClientContext value={client}>
       <ChatProvider>

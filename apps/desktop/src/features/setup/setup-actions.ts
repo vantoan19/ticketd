@@ -8,8 +8,8 @@ import { createContext } from "react";
 export interface SetupActions {
   /** Opens New ticket; focus returns to `trigger` when it closes. */
   newTicket: (trigger: HTMLButtonElement) => void;
-  /** Opens a new Chat; null while Chats are off. */
-  startChat: (() => void) | null;
+  /** Opens a new Chat. */
+  startChat: () => void;
   /** Why New ticket can't open now, if it can't. */
   newTicketDisabledReason: string | null;
 }

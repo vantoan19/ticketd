@@ -33,7 +33,7 @@ fn workspace_path() -> std::path::PathBuf {
         .into()
 }
 
-/// With Chat on, sync not set up and no Automation, the loops are started as the
+/// With sync not set up and no Automation, the loops are started as the
 /// desktop starts them and left alone for a minute.
 #[test]
 #[ignore = "takes a minute; see the module comment"]
@@ -43,8 +43,7 @@ fn runtime_trace_idle_minute() {
     let runtime = tauri::async_runtime::handle();
     let opener: WorkspaceOpener = Arc::new(counted);
     let chats = Chats::new(opener.clone(), Vec::new(), Vec::new(), None);
-    runtime.block_on(chats.set_enabled(true));
-    chats.start().unwrap();
+    chats.automation_host().unwrap();
     let runner = AutomationRunner::new(chats, opener, Arc::new(|_| Ok(())));
     runtime.spawn(crate::automation_runner::run(runner));
     let sync = Arc::new(Scheduler::new(

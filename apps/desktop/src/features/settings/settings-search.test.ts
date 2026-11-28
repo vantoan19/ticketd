@@ -3,7 +3,6 @@ import { SETTINGS_SECTIONS, sourceSection } from "./settings-sections";
 import {
   SETTINGS_ENTRIES,
   searchSettings,
-  searchSettingsFor,
   sourceEntries,
   splitMatch,
   supportEntries,
@@ -185,11 +184,11 @@ test("harness finds the agents on this computer", () => {
   expect(first).toMatchObject({ title: "On this computer", section: "agents" });
 });
 
-test("experimental finds the Agents and Automations pages", () => {
+test("experimental finds the Automations page", () => {
   const sections = searchSettings("experimental", SETTINGS_ENTRIES).map(
     (hit) => hit.section,
   );
-  expect(sections).toEqual(expect.arrayContaining(["agents", "automations"]));
+  expect(sections).toEqual(["automations"]);
 });
 
 test("a description from the page finds its row", () => {
@@ -209,23 +208,6 @@ test("splitMatch marks a word start, not the middle of a word", () => {
     "short",
     "cuts",
   ]);
-});
-
-test("while Chat is off, an Automations word finds the Agents page, not the hidden rows", () => {
-  const off = searchSettingsFor("tray", SETTINGS_ENTRIES, false);
-  expect(off).toHaveLength(1);
-  expect(off[0]).toMatchObject({ title: "Agents", section: "agents" });
-  expect(off[0]?.description).toMatch(/turn on chats.*automations/i);
-  const on = searchSettingsFor("tray", SETTINGS_ENTRIES, true);
-  expect(on.map((hit) => hit.title)).toEqual([
-    "Start ticketd when you sign in",
-  ]);
-  // Words that already find a visible Chat row need no stand-in.
-  expect(
-    searchSettingsFor("chat", SETTINGS_ENTRIES, false).filter(
-      (hit) => hit.title === "Agents" && hit.section === "agents",
-    ),
-  ).toEqual([]);
 });
 
 test("About's Support cards are found by what they are for", () => {

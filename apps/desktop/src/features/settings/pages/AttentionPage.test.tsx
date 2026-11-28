@@ -9,10 +9,6 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
-  ChatFeatureContext,
-  type ChatFeature,
-} from "@/features/chats/use-chats";
-import {
   notificationClient,
   type NotificationPermission,
 } from "@/lib/api/notifications";
@@ -37,15 +33,8 @@ const ALLOWED: NotificationPermission = {
 const NOT_ASKED: NotificationPermission = { ...ALLOWED, state: "not_asked" };
 const BLOCKED: NotificationPermission = { ...ALLOWED, state: "blocked" };
 
-const CHATS_ON = { enabled: true } as ChatFeature;
-const CHATS_OFF = { enabled: false } as ChatFeature;
-
-function page(chats: ChatFeature = CHATS_ON) {
-  return render(
-    <ChatFeatureContext value={chats}>
-      <AttentionPage />
-    </ChatFeatureContext>,
-  );
+function page() {
+  return render(<AttentionPage />);
 }
 
 beforeEach(() => {
@@ -203,13 +192,6 @@ test("blocked, then allowed in System Settings: the row is read again when the w
   await screen.findByText("Allowed");
   expect(screen.queryByText("Blocked")).toBeNull();
   expect(chatSwitch().getAttribute("aria-checked")).toBe("true");
-});
-
-test("without Chats the page has no Chat notifications row and the description drops Chats", async () => {
-  page(CHATS_OFF);
-  await screen.findByText("Allowed");
-  expect(screen.queryByText("Chat notifications")).toBeNull();
-  expect(screen.getByText("Due reminders while ticketd is open.")).toBeTruthy();
 });
 
 test("a failed ask is reported in the row", async () => {

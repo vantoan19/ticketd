@@ -31,7 +31,6 @@ const travelMs = () => spring("travel").duration * 1000;
 
 async function showList() {
   const client = createMockChatClient({
-    enabled: true,
     chats: [
       { chat: chatState({ id: "c1", title: "Limiter" }) },
       { chat: chatState({ id: "c2", title: "Retries" }) },
@@ -96,7 +95,6 @@ test("the header count is one child, so a changed number crossfades", async () =
 
 test("a Chat that now needs you travels to its group, then its fill arrives", async () => {
   const client = createMockChatClient({
-    enabled: true,
     chats: [
       { chat: chatState({ id: "c1", title: "Limiter" }) },
       { chat: chatState({ id: "c2", title: "Retries" }) },

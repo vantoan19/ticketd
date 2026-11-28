@@ -48,7 +48,7 @@ function Asker({
 }
 
 function show(chat: MockChat, request: ChatRequest, then?: ChatRequest) {
-  const client = createMockChatClient({ enabled: true, chats: [chat] });
+  const client = createMockChatClient({ chats: [chat] });
   render(
     <ChatClientContext value={client}>
       <ChatProvider>
@@ -63,7 +63,7 @@ function show(chat: MockChat, request: ChatRequest, then?: ChatRequest) {
   return client;
 }
 
-/** Asks once Chat is on and its list is read: a request before that is dropped. */
+/** Asks when the Chat list is ready. */
 async function ask(title: string) {
   await screen.findByRole("button", { name: new RegExp(`^${title}`) });
   fireEvent.click(screen.getByRole("button", { name: "Ask to open" }));

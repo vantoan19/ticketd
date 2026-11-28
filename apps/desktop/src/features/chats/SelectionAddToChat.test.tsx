@@ -48,7 +48,6 @@ test("⌘L on selected rendered text offers linked Chats first and quotes the te
     status: "Todo",
   };
   const client = createMockChatClient({
-    enabled: true,
     chats: [
       {
         chat: chatState({ id: "recent", title: "Recent work" }),
@@ -72,7 +71,6 @@ test("⌘L on selected rendered text offers linked Chats first and quotes the te
       </ChatProvider>
     </ChatClientContext>,
   );
-  await waitFor(() => expect(client.getEnabled()).resolves.toBe(true));
   act(() => selectText(screen.getByText("Lock the account after five tries.")));
   fireEvent.keyDown(document, { key: "l", metaKey: true });
   await screen.findAllByRole("menuitem");
@@ -88,7 +86,7 @@ test("⌘L on selected rendered text offers linked Chats first and quotes the te
 });
 
 test("a triple-clicked last paragraph, whose selection ends at the next block, still offers Add to chat", async () => {
-  const client = createMockChatClient({ enabled: true, chats: [] });
+  const client = createMockChatClient({ chats: [] });
   render(
     <ChatClientContext value={client}>
       <ChatProvider>
@@ -104,7 +102,6 @@ test("a triple-clicked last paragraph, whose selection ends at the next block, s
       </ChatProvider>
     </ChatClientContext>,
   );
-  await waitFor(() => expect(client.getEnabled()).resolves.toBe(true));
   // WebKit selects a paragraph up to offset 0 of the block after it.
   act(() => {
     const range = document.createRange();
@@ -125,7 +122,7 @@ test("a triple-clicked last paragraph, whose selection ends at the next block, s
 });
 
 test("a selection running past the source into other text is not offered", async () => {
-  const client = createMockChatClient({ enabled: true, chats: [] });
+  const client = createMockChatClient({ chats: [] });
   render(
     <ChatClientContext value={client}>
       <ChatProvider>
@@ -138,7 +135,6 @@ test("a selection running past the source into other text is not offered", async
       </ChatProvider>
     </ChatClientContext>,
   );
-  await waitFor(() => expect(client.getEnabled()).resolves.toBe(true));
   act(() => {
     const range = document.createRange();
     range.setStart(
@@ -155,7 +151,7 @@ test("a selection running past the source into other text is not offered", async
 });
 
 test("LIVE-19: ⌘L with nothing selected says to select text first", async () => {
-  const client = createMockChatClient({ enabled: true, chats: [] });
+  const client = createMockChatClient({ chats: [] });
   render(
     <ChatClientContext value={client}>
       <ChatProvider>
@@ -167,7 +163,6 @@ test("LIVE-19: ⌘L with nothing selected says to select text first", async () =
       </ChatProvider>
     </ChatClientContext>,
   );
-  await waitFor(() => expect(client.getEnabled()).resolves.toBe(true));
   act(() => document.getSelection()?.removeAllRanges());
   await waitFor(() => {
     fireEvent.keyDown(document, { key: "l", metaKey: true });
@@ -179,7 +174,6 @@ test("LIVE-19: ⌘L with nothing selected says to select text first", async () =
 
 test("REG-01: a working Chat's menu row keeps its spinner", async () => {
   const client = createMockChatClient({
-    enabled: true,
     chats: [
       {
         chat: chatState({ id: "busy", title: "Busy", activity: "working" }),
@@ -200,7 +194,6 @@ test("REG-01: a working Chat's menu row keeps its spinner", async () => {
       </ChatProvider>
     </ChatClientContext>,
   );
-  await waitFor(() => expect(client.getEnabled()).resolves.toBe(true));
   act(() => selectText(screen.getByText("Lock the account after five tries.")));
   fireEvent.keyDown(document, { key: "l", metaKey: true });
   await screen.findAllByRole("menuitem");
