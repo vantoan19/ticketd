@@ -461,7 +461,7 @@ test.each(["rich", "source"])(
 );
 
 test.each(["paste", "drop"])(
-  "%s captures file bytes in the shared source editor without native paths or premature links",
+  "%s captures file bytes in the source editor even when the attachment button is hidden",
   async (kind) => {
     vi.mocked(invoke).mockImplementation(async (command) =>
       command === "attachment_upload_destination" ||
@@ -481,6 +481,7 @@ test.each(["paste", "drop"])(
       return (
         <MarkdownEditor
           chrome="session"
+          showAttachmentButton={false}
           value={value}
           onChange={(next) => {
             setValue(next);

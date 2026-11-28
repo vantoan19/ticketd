@@ -475,9 +475,28 @@ test("below 768px Cmd+F opens the nav sheet and focuses the search field in it",
   expect(screen.queryByRole("searchbox")).toBeNull();
   fireEvent.keyDown(window, { key: "f", metaKey: true });
   const sheet = await screen.findByRole("dialog", { name: "Settings" });
-  await vi.waitFor(() =>
-    expect(document.activeElement).toBe(within(sheet).getByRole("searchbox")),
+  await vi.waitFor(() => expect(document.activeElement).toBe(field()));
+  const navItem = within(sheet).getByRole("button", { name: "About" });
+  navItem.focus();
+  expect(fireEvent.keyDown(navItem, { key: "f", metaKey: true })).toBe(false);
+  expect(document.activeElement).toBe(field());
+});
+
+test("Settings leaves Cmd+F to the focused dialog", async () => {
+  onPlatform("MacIntel");
+  render(
+    <>
+      <Settings initial="about" />
+      <div role="dialog" aria-label="Editor">
+        <textarea aria-label="Body" />
+      </div>
+    </>,
   );
+  await act(async () => {});
+  const editor = screen.getByRole("textbox", { name: "Body" });
+  editor.focus();
+  expect(fireEvent.keyDown(editor, { key: "f", metaKey: true })).toBe(true);
+  expect(document.activeElement).toBe(editor);
 });
 
 test("typing in the search field shows the results in place of the page and selects no entry", async () => {

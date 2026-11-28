@@ -135,11 +135,11 @@ export function SettingsView({
     }
     function onKeyDown(event: KeyboardEvent) {
       if (!isFindShortcut(event) || event.defaultPrevented) return;
-      if (
-        event.target instanceof Element &&
-        event.target.closest("[role=dialog]")
-      )
-        return;
+      const dialog =
+        event.target instanceof Element
+          ? event.target.closest("[role=dialog], [role=alertdialog]")
+          : null;
+      if (dialog && !dialog.hasAttribute("data-settings-nav-sheet")) return;
       event.preventDefault();
       onSelect?.("search");
       if (mobile && !document.getElementById(SEARCH_INPUT_ID))

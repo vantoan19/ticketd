@@ -637,8 +637,7 @@ function LinkButton({
 
 /**
  * The formatting part of the session row (P16): the essentials as icon
- * buttons with tooltips, and the rest in "…" with their keys. Insertions live
- * in the slash menu only.
+ * buttons with tooltips, and the rest in "…" with their keys.
  */
 function SessionFormatting({
   onAttach,
@@ -646,7 +645,7 @@ function SessionFormatting({
   more,
   onMenuOpenChange,
 }: {
-  onAttach: () => void;
+  onAttach: (() => void) | undefined;
   floating?: boolean;
   /** The "…" menu opened or closed (Export reads the selection then). */
   onMenuOpenChange: (open: boolean) => void;
@@ -704,17 +703,15 @@ function SessionFormatting({
         </>
       )}
       <LinkButton open={linkOpen} onOpenChange={setLinkOpen} />
-      {!floating && (
-        <>
-          <IconButton
-            type="button"
-            label="Insert attachment"
-            onMouseDown={keepFocus}
-            onClick={onAttach}
-          >
-            <Paperclip />
-          </IconButton>
-        </>
+      {!floating && onAttach && (
+        <IconButton
+          type="button"
+          label="Insert attachment"
+          onMouseDown={keepFocus}
+          onClick={onAttach}
+        >
+          <Paperclip />
+        </IconButton>
       )}
       <DropdownMenu onOpenChange={onMenuOpenChange}>
         <DropdownMenuTrigger asChild>
@@ -737,10 +734,12 @@ function SessionFormatting({
                 <ListChecks aria-hidden="true" />
                 Checklist
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={onAttach}>
-                <Paperclip aria-hidden="true" />
-                Insert attachment
-              </DropdownMenuItem>
+              {onAttach && (
+                <DropdownMenuItem onSelect={onAttach}>
+                  <Paperclip aria-hidden="true" />
+                  Insert attachment
+                </DropdownMenuItem>
+              )}
             </DropdownMenuGroup>
           )}
           <DropdownMenuGroup>
@@ -1094,7 +1093,7 @@ export interface MarkdownEditorProps {
   chromeHost?: HTMLElement | null;
   /** Another field currently owns the shared controls host. */
   controlsHidden?: boolean;
-  /** Whether the controls row offers an Insert attachment button. */
+  /** Whether the controls offer an Insert attachment action. */
   showAttachmentButton?: boolean;
   /** Escape with nothing open inside the editor: finish editing. */
   onEscape?: () => void;
@@ -2032,7 +2031,7 @@ export function MarkdownEditor({
             controls(
               <SessionFormatting
                 floating={chrome === "floating"}
-                onAttach={beginAttachment}
+                onAttach={showAttachmentButton ? beginAttachment : undefined}
                 more={moreItems}
                 onMenuOpenChange={captureExport}
               />,

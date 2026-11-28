@@ -219,6 +219,7 @@ export function SettingsNav({
           showCloseButton={false}
           size="nav"
           aria-label="Settings"
+          data-settings-nav-sheet=""
         >
           <SheetTitle className="sr-only">Settings</SheetTitle>
           <SheetDescription className="sr-only">
