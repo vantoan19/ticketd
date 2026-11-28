@@ -4,14 +4,15 @@ use ticketd_core::{
     WriteResult,
 };
 
+#[allow(clippy::expect_used)] // A missing fixture tag should fail the test.
 fn tag(workspace: &Workspace, name: &str) -> TicketTag {
     workspace
         .ticket_tag_vocabulary()
-        .unwrap()
+        .expect("read the workspace tag vocabulary")
         .tags
         .into_iter()
         .find(|tag| tag.name == name)
-        .unwrap()
+        .expect("find the fixture tag")
 }
 
 #[test]
