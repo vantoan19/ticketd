@@ -810,6 +810,8 @@ const BoardCard = memo(function BoardCard({
   const { tagsFor, primaryHasIcons } = useContext(BoardTagDisplay);
   const tags = useMemo(() => tagsFor(ticket.tags), [tagsFor, ticket.tags]);
   const primary = tags[0]?.primary ? tags[0] : undefined;
+  const describedPrimary =
+    !copy && primary && !primary.icon && primary.description ? primary : null;
   const footerTags = useMemo(
     () => (primary ? tags.slice(1) : tags),
     [primary, tags],
@@ -822,6 +824,12 @@ const BoardCard = memo(function BoardCard({
   });
   const hasContext = !!context || !ticket.project_id;
   const footerContext = useRef<HTMLSpanElement>(null);
+  const saving = pending && (
+    <span className="board-card-pending" role="status">
+      <Loader2 aria-hidden="true" className="animate-spin" />
+      Saving…
+    </span>
+  );
   return (
     <TakesItsInitial>
       <m.div
@@ -861,7 +869,10 @@ const BoardCard = memo(function BoardCard({
               {ticket.status} {ticket.reference}
             </span>
           )}
-          <span className="board-card-top">
+          <span
+            className="board-card-top"
+            data-tag-disclosure={!!describedPrimary || undefined}
+          >
             <Reference>{ticket.reference}</Reference>{" "}
             <span className="sr-only">{ticket.status}</span>{" "}
             {primary?.icon || (!primary && primaryHasIcons) ? (
@@ -870,17 +881,12 @@ const BoardCard = memo(function BoardCard({
               primary && (
                 <TicketTagPill
                   tag={primary}
-                  disclosure={copy ? "none" : "hover"}
+                  disclosure={copy || describedPrimary ? "none" : "hover"}
                 />
               )
             )}
             <SourcePill ticket={ticket} />
-            {pending && (
-              <span className="board-card-pending" role="status">
-                <Loader2 aria-hidden="true" className="animate-spin" />
-                Saving…
-              </span>
-            )}
+            {saving}
           </span>{" "}
           <Tooltip content={ticket.title} overflowOnly>
             <span className="board-card-title">{ticket.title}</span>
@@ -950,6 +956,14 @@ const BoardCard = memo(function BoardCard({
             </span>
           )}
         </Button>
+        {describedPrimary && (
+          <span className="board-card-top board-card-tag-disclosure">
+            <Reference aria-hidden>{ticket.reference}</Reference>
+            <TicketTagPill tag={describedPrimary} disclosure="focus" />
+            <SourcePill ticket={ticket} />
+            {saving}
+          </span>
+        )}
         {primary?.icon && (
           <span className="board-card-primary-icon ticket-primary-icon">
             <Reference aria-hidden data-tag-reference={ticket.reference} />

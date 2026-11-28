@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Ticket } from "@/lib/api/client";
 import type { TicketCommandScope } from "@/lib/ticket-command-actions";
 import { deferred } from "@/lib/workspace-reads/test-support";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 import { useTicketCommands } from "./use-ticket-commands";
 
@@ -64,7 +65,7 @@ function mount(
         refresh,
         ...props,
       }),
-    { initialProps: { open: true, initialTicket } },
+    { initialProps: { open: true, initialTicket }, wrapper: TestReads },
   );
   return { hook, close, refresh };
 }

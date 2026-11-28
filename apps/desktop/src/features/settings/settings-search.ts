@@ -2,6 +2,7 @@ import { BUY_ME_A_COFFEE_URL } from "@/lib/support-links";
 import {
   SETTINGS_SECTIONS,
   navSectionOf,
+  sectionMeta,
   type SettingsPageId,
   type SettingsSectionId,
 } from "@/features/settings/settings-sections";
@@ -77,7 +78,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   },
   {
     title: "Tags",
-    description: "Organize ticket tags into groups with one value per ticket.",
+    description: sectionMeta("tags").lede,
     keywords: "classification type bug design new group",
     section: "tags",
   },

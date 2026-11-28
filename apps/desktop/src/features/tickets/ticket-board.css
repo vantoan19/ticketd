@@ -131,6 +131,20 @@
   min-width: 0;
   flex-shrink: 1;
 }
+.board-card-top[data-tag-disclosure] > .ui-badge-ticket-tag,
+.board-card-tag-disclosure > :not(.ui-badge-ticket-tag) {
+  visibility: hidden;
+}
+.board-card-tag-disclosure {
+  /* Mirror the reference lane so the tag can be focused beside the card button. */
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline: 12px;
+  pointer-events: none;
+}
+.board-card-tag-disclosure > .ui-badge-ticket-tag {
+  pointer-events: auto;
+}
 .board-card-primary-icon {
   position: absolute;
   inset-block-start: 8px;

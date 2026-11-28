@@ -559,3 +559,57 @@ test("a compact tag icon discloses its name and description without opening its 
   fireEvent.keyDown(primary, { key: "Escape" });
   expect(screen.queryByRole("tooltip")).toBeNull();
 });
+
+test("the navigator keeps all tag icons in order and discloses tag details on keyboard focus", async () => {
+  const glyph = { kind: "builtin", glyph: "bug" };
+  bridge.invoke.mockResolvedValue({
+    groups: [
+      { id: "type", name: "Type" },
+      { id: "area", name: "Area" },
+    ],
+    tags: [
+      {
+        id: "bug",
+        name: "bug",
+        group_id: "type",
+        description: "A broken behavior",
+      },
+      { id: "code", name: "code", group_id: "area", icon: glyph },
+      { id: "alpha", name: "alpha", group_id: null, icon: glyph },
+      {
+        id: "urgent",
+        name: "urgent",
+        group_id: null,
+        color: "red",
+        icon: glyph,
+      },
+    ],
+    read_only: false,
+  });
+  const onOpen = vi.fn();
+  const { container } = renderList(
+    [ticket({ tags: ["alpha", "bug", "code", "urgent"] })],
+    { selected: "T-KQ1", onOpen },
+  );
+  const pill = await screen.findByRole("img", { name: "Type: bug" });
+  const area = screen.getByRole("button", { name: "Area: code" });
+  const urgent = screen.getByRole("button", { name: "urgent" });
+  const alpha = screen.getByRole("button", { name: "alpha" });
+  const caption = container.querySelector(".ticket-navigator-caption");
+  expect(Array.from(caption?.querySelectorAll("button") ?? [])).toEqual([
+    area,
+    urgent,
+    alpha,
+  ]);
+  expect(area.parentElement?.closest("button")).toBeNull();
+  expect(pill.tabIndex).toBe(0);
+  fireEvent.keyDown(area, { key: "Tab", shiftKey: true });
+  fireEvent.focus(pill);
+  expect((await screen.findByRole("tooltip")).textContent).toContain(
+    "A broken behavior",
+  );
+  fireEvent.keyDown(pill, { key: "Escape" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.click(area);
+  expect(onOpen).not.toHaveBeenCalled();
+});

@@ -60,9 +60,13 @@ export function RowTags({
       );
       const countWidths = widths.splice(tags.length);
       const room = lane.clientWidth - (context ? context.offsetWidth + 8 : 0);
+      const unmeasured =
+        lane.clientWidth === 0 || widths.some((width) => width === 0);
       const shown =
-        compact || lane.clientWidth === 0 || widths.some((width) => width === 0)
-          ? 1
+        compact || unmeasured
+          ? iconSurface === "navigator"
+            ? tags.length
+            : 1
           : fittingTags(
               widths,
               room,
