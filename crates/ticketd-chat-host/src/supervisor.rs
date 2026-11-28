@@ -3202,9 +3202,14 @@ impl Supervisor {
             context.or_else(|| (needs_first_context && guide.is_some()).then(|| Arc::from("")));
         let (guide_title, guide_text) = match guide {
             Some(guide) => {
-                let title = format!("Workflow guide: {}", guide.title.escape_debug());
-                let text = format!("{title}\n\n{}\n\nEnd of workflow guide.", guide.markdown);
-                (Some(title), Some(text))
+                let title = guide.title.escape_debug();
+                let text = format!(
+                    "Workflow guide for this Workspace: {title}\n\n\
+                     Follow this guide for ticketd work. The person's request comes first.\n\n\
+                     {}\n\nEnd of workflow guide.",
+                    guide.markdown
+                );
+                (Some(format!("Workflow guide: {title}")), Some(text))
             }
             None => (None, None),
         };

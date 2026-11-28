@@ -1078,6 +1078,59 @@ async fn automation_dispatches_its_prompt_without_draining_older_ordinary_input(
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_automation_chat_keeps_the_guide_sent_with_its_prompt() {
+    use ticketd_core::{DocumentPatch, WriteRequest, WriteResult};
+
+    let f = Fixture::new(FakeAdapter::codex());
+    let (chat_id, unattended) = f.automation_chat();
+    let mut core = f.core();
+    let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
+    else {
+        panic!("expected a workflow guide");
+    };
+    core.change_document(
+        &guide.id,
+        DocumentPatch {
+            title: Some(Some("Triage workflow".into())),
+            body: Some("Identify duplicate reports.".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let run = tokio::spawn({
+        let host = f.host.clone();
+        let chat_id = chat_id.clone();
+        async move {
+            host.run_unattended(
+                &chat_id,
+                "Run-owned Prompt",
+                unattended,
+                Duration::from_secs(60),
+            )
+            .await
+        }
+    });
+    let submissions = f.wait_for_submissions(1).await;
+    assert!(submissions[0].text.contains("Identify duplicate reports."));
+    assert!(submissions[0].text.ends_with("\n\nRun-owned Prompt"));
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    assert!(matches!(run.await.unwrap(), Ok(TurnEnd::Finished)));
+
+    core.change_document(
+        &guide.id,
+        DocumentPatch {
+            body: Some("Check delivery times.".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let stored = f.core().chat_workflow_guide(&chat_id).unwrap().unwrap();
+    assert_eq!(stored.title, "Triage workflow");
+    assert_eq!(stored.markdown, "Identify duplicate reports.");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_cold_automation_prompt_waits_for_its_harness_lookup_to_recover() {
     let f = Fixture::new(FakeAdapter::codex());
     let (chat, unattended) = f.automation_chat();
@@ -1733,7 +1786,20 @@ async fn a_chat_without_links_sends_its_frozen_guide_instead_of_the_current_docu
     assert!(sent[0].text.ends_with("\n\nfirst"));
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
 
+    let status = core
+        .chat_workflow_guide_status(&f.chat.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(status.document_id, guide.id);
+    assert!(!status.changed);
+    assert!(status.available);
     update(&mut core, "Renamed workflow", "Edited guide text.");
+    let status = core
+        .chat_workflow_guide_status(&f.chat.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(status.title, "Everyday workflow");
+    assert!(status.changed);
     let ticket = core.create_ticket("New link").unwrap();
     f.host
         .send_linking(
