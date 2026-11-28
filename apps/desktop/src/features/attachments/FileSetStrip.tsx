@@ -25,26 +25,27 @@ export function FileSetStrip({
         const active = file.id === currentId;
         const stored = availability.of(file.id)?.state;
         return (
-          <Tooltip key={file.id} content={file.display_name} side="top">
-            <Button
-              ref={active ? current : undefined}
-              variant="ghost"
-              size="card"
-              className="attachment-set-file"
-              aria-label={file.display_name}
-              aria-current={active || undefined}
-              onClick={() => onSelect(file)}
-            >
-              <AttachmentThumbnail
-                file={file}
-                size="strip"
-                available={
-                  availability.known &&
-                  (stored === undefined || stored === "downloaded")
-                }
-              />
-            </Button>
-          </Tooltip>
+          <div key={file.id} className="attachment-set-file">
+            <Tooltip content={file.display_name} side="top">
+              <Button
+                ref={active ? current : undefined}
+                variant="ghost"
+                size="card"
+                aria-label={file.display_name}
+                aria-current={active || undefined}
+                onClick={() => onSelect(file)}
+              >
+                <AttachmentThumbnail
+                  file={file}
+                  size="strip"
+                  available={
+                    availability.known &&
+                    (stored === undefined || stored === "downloaded")
+                  }
+                />
+              </Button>
+            </Tooltip>
+          </div>
         );
       })}
     </div>

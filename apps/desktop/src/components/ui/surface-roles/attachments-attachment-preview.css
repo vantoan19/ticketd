@@ -67,7 +67,8 @@
   background: var(--surface);
   box-shadow: inset 0 1px 0 var(--group-hairline);
 }
-.attachment-set-file[aria-current="true"] {
+.attachment-set-file:has([aria-current="true"]) {
+  border-radius: var(--radius);
   box-shadow: 0 0 0 2px var(--ring);
 }
 .attachment-unsupported-card {

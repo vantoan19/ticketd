@@ -31,6 +31,7 @@
   min-width: 0;
 }
 .attachment-preview-plan {
+  display: inline-flex;
   flex: 0 10 auto;
   min-width: 0;
   max-width: 33%;
@@ -129,6 +130,10 @@
   height: 76px;
   padding-inline: 12px;
   overflow-x: auto;
+}
+.attachment-set-file {
+  display: flex;
+  flex: none;
 }
 .attachment-preview-details {
   flex: none;

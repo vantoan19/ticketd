@@ -367,22 +367,22 @@ export function PreviewHeader({
           <span className="attachment-preview-crumb">
             {plan && (
               <>
-                <Tooltip content={plan.name} overflowOnly>
-                  {onOpenPlan ? (
-                    <Button
-                      variant="ghost"
-                      size="inline"
-                      className="attachment-preview-plan"
-                      onClick={() => onOpenPlan(plan.id)}
-                    >
+                <span className="attachment-preview-plan">
+                  <Tooltip content={plan.name} overflowOnly>
+                    {onOpenPlan ? (
+                      <Button
+                        variant="ghost"
+                        size="inline"
+                        className="min-w-0 max-w-full"
+                        onClick={() => onOpenPlan(plan.id)}
+                      >
+                        <span className="truncate">{plan.name}</span>
+                      </Button>
+                    ) : (
                       <span className="truncate">{plan.name}</span>
-                    </Button>
-                  ) : (
-                    <span className="attachment-preview-plan truncate">
-                      {plan.name}
-                    </span>
-                  )}
-                </Tooltip>
+                    )}
+                  </Tooltip>
+                </span>
                 <span aria-hidden="true" className="text-muted-foreground">
                   /
                 </span>
