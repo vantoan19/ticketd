@@ -154,7 +154,7 @@ fn undo_names_the_ticket_with_overlapping_values_and_protects_its_newer_assignme
 #[test]
 fn undo_preserves_newer_order_when_predecessor_and_successor_have_crossed() {
     let root = tempdir().unwrap();
-    let mut workspace = Workspace::open(&root.path().join("workspace.sqlite3")).unwrap();
+    let mut workspace = Workspace::open(root.path().join("workspace.sqlite3")).unwrap();
     let area = workspace.create_ticket_tag_group("Area", &[]).unwrap();
     let group = workspace.create_ticket_tag_group("Type", &[]).unwrap();
     let effort = workspace.create_ticket_tag_group("Effort", &[]).unwrap();

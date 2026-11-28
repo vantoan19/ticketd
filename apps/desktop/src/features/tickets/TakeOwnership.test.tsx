@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Ticket, TicketSource } from "@/lib/api/client";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { SourceUnavailableNotice } from "./SourceUnavailableNotice";
 import { TicketProperties } from "./TicketProperties";
 import { describeChange } from "./history-sentence";
@@ -170,6 +171,7 @@ test("the rail never offers Take ownership (the unavailable notice does), and lo
   };
   const { rerender } = render(
     <TicketProperties ticket={ticket()} {...props} />,
+    { wrapper: TestReads },
   );
   const section = () =>
     screen.getByRole("heading", { name: "Source" }).closest("section")!;
