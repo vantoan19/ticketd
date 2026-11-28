@@ -14,6 +14,7 @@ import { StatusIcon } from "@/features/tickets/StatusIcon";
 import type { AttachmentBrowseRow } from "@/lib/api/attachments";
 import { formatDateTime, listTime } from "@/lib/format";
 import { ariaKeyShortcuts, matchesShortcut } from "@/lib/shortcuts";
+import { FileUnreadDot } from "./AttachmentRow";
 import { AttachmentThumbnail } from "./AttachmentThumbnail";
 import type {
   AttachmentListEntry,
@@ -85,6 +86,7 @@ function AttachmentStackRow({
   const listId = useId();
   const captionId = useId();
   const { source, files } = stack;
+  const unread = files.some((file) => !file.opened);
   const count = `${files.length} ${files.length === 1 ? "file" : "files"}`;
   const reference =
     source.kind === "ticket"
@@ -125,6 +127,7 @@ function AttachmentStackRow({
             {open ? (
               <>
                 <span className="attachment-stack-source" id={captionId}>
+                  {unread && <FileUnreadDot />}
                   {source.kind === "ticket" ? (
                     <StatusIcon status={source.status} />
                   ) : source.kind === "document" ? (
@@ -147,6 +150,7 @@ function AttachmentStackRow({
               <CollapsedStack
                 stack={stack}
                 count={count}
+                unread={unread}
                 reference={reference}
                 captionId={captionId}
                 query={query}
@@ -188,6 +192,7 @@ function AttachmentStackRow({
 function CollapsedStack({
   stack,
   count,
+  unread,
   reference,
   captionId,
   query,
@@ -195,6 +200,7 @@ function CollapsedStack({
 }: {
   stack: AttachmentStack;
   count: string;
+  unread: boolean;
   reference: string | null;
   captionId: string;
   query: string;
@@ -235,6 +241,7 @@ function CollapsedStack({
           <SearchHighlight text={source.title} terms={[query]} />
         </span>
         <span className="attachment-mrow-caption" id={captionId}>
+          {unread && <FileUnreadDot />}
           <span className="attachment-mrow-caption-text">
             {count}
             {time && newest && (

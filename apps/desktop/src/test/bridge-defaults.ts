@@ -82,6 +82,8 @@ export function bridgeDefault(
       return [];
     case "search_files":
       return { names: [], homes: [], names_count: 0, work_count: 0 };
+    case "record_attachment_open":
+      return "2026-11-28T00:00:00.000Z";
     case "current_work_attachments":
       return {
         groups: [],

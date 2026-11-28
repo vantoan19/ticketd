@@ -102,6 +102,8 @@ const attachmentBrowseRowSchema = lazySchema(() =>
     family: attachmentFamilySchema,
     home: attachmentHomeSchema.nullable(),
     used_in: z.number().int().nonnegative(),
+    opened: z.boolean(),
+    last_opened_at: z.string().nullable(),
     legacy_drafts_pending: z.boolean(),
   }),
 );
@@ -535,6 +537,11 @@ export const attachments = {
     return attachmentFilesSearchSchema.parse(
       await invoke("search_files", { search, state, limit }),
     );
+  },
+  async recordOpen(workspace: string, id: string) {
+    return z
+      .string()
+      .parse(await invoke("record_attachment_open", { workspace, id }));
   },
   async currentWork() {
     return attachmentCurrentWorkSchema.parse(

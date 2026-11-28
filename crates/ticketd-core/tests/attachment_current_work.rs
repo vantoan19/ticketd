@@ -2,10 +2,72 @@
 
 use ticketd_core::{Attachment, AttachmentHome, Status, TicketPatch, Workspace};
 
+#[path = "support/old_workspace.rs"]
+mod old_workspace;
+
 fn import(workspace: &mut Workspace, name: &str, bytes: &[u8]) -> Attachment {
     workspace
         .import_attachment_bytes(name, name, bytes, |_, _| true)
         .unwrap()
+}
+
+#[test]
+fn opening_one_file_is_remembered_only_on_this_computer() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let ticket = workspace.create_ticket("Review the release").unwrap();
+    let first = import(&mut workspace, "results.png", b"first");
+    let second = import(&mut workspace, "followup.png", b"second");
+    for file in [&first, &second] {
+        workspace
+            .set_ticket_attachment(&ticket.reference, &file.id, true)
+            .unwrap();
+    }
+
+    let before = workspace.current_work_attachments().unwrap();
+    assert!(before.groups[0].files.iter().all(|file| !file.opened));
+    let token = workspace.change_token().unwrap();
+    let exported = workspace.export().unwrap();
+    let device = workspace.attachment_workspace_id().unwrap();
+    let opened_at = workspace
+        .record_attachment_open(&device, &first.id)
+        .unwrap();
+    assert_eq!(workspace.change_token().unwrap(), token);
+    assert_eq!(workspace.export().unwrap(), exported);
+    drop(workspace);
+
+    let workspace = Workspace::open(&path).unwrap();
+    let work = workspace.current_work_attachments().unwrap();
+    let rows = &work.groups[0].files;
+    assert_eq!(rows[0].attachment.id, first.id);
+    assert!(rows[0].opened);
+    assert_eq!(rows[0].last_opened_at.as_deref(), Some(opened_at.as_str()));
+    assert_eq!(rows[1].attachment.id, second.id);
+    assert!(!rows[1].opened);
+    assert_eq!(rows[1].last_opened_at, None);
+}
+
+#[test]
+fn a_file_from_before_open_history_starts_unread_and_can_be_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let id = old_workspace::workspace_with_attachment(&path, 105, "existing.txt", b"contents");
+    let workspace = Workspace::open(&path).unwrap();
+    let device = workspace.attachment_workspace_id().unwrap();
+    let row = &workspace.unused_attachments_page(1, 0).unwrap()[0];
+    assert_eq!(row.attachment.id, id);
+    assert!(!row.opened);
+
+    assert!(
+        workspace
+            .record_attachment_open("another-workspace", &id)
+            .is_err()
+    );
+    assert!(!workspace.unused_attachments_page(1, 0).unwrap()[0].opened);
+
+    workspace.record_attachment_open(&device, &id).unwrap();
+    assert!(workspace.unused_attachments_page(1, 0).unwrap()[0].opened);
 }
 
 #[test]

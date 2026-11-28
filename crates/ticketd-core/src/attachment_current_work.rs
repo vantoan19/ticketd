@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{Row, params};
+use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -23,6 +23,8 @@ pub struct AttachmentBrowseRow {
     pub home: Option<AttachmentHome>,
     pub used_in: u32,
     pub legacy_drafts_pending: bool,
+    pub opened: bool,
+    pub last_opened_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,7 +72,37 @@ pub enum AttachmentSearchSource {
     },
 }
 
+pub(crate) fn migrate_attachment_opens(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.execute_batch(
+        "CREATE TABLE attachment_opens (
+             attachment_id TEXT PRIMARY KEY NOT NULL REFERENCES attachments(id) ON DELETE CASCADE,
+             last_opened_at TEXT NOT NULL
+         );",
+    )?;
+    Ok(())
+}
+
 impl Workspace {
+    /// Record a file shown on this computer and return the time of this visit.
+    /// Stills and reads ahead use the preview reads without calling this method.
+    pub fn record_attachment_open(&self, workspace: &str, id: &str) -> Result<String, Error> {
+        self.connection
+            .query_row(
+                "INSERT INTO attachment_opens (attachment_id, last_opened_at)
+                 SELECT a.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 FROM attachments a JOIN attachment_workspace w ON w.singleton = 1
+                 WHERE a.id = ?1 AND w.id = ?2 AND a.purge_state = 'retained'
+                 ON CONFLICT(attachment_id) DO UPDATE SET last_opened_at = excluded.last_opened_at
+                 RETURNING last_opened_at",
+                params![id, workspace],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| {
+                Error::Attachment("this file is no longer available in this workspace".into())
+            })
+    }
+
     /// Files classified by their live home, with Current work grouped by Plan.
     /// Counts and rows come from the same snapshot without inspecting stored bytes.
     pub fn current_work_attachments(&self) -> Result<AttachmentCurrentWork, Error> {
@@ -88,7 +120,7 @@ impl Workspace {
                        row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row
                 FROM classified_work w WHERE bucket = 'current'
              ), {usage}
-             SELECT {ATTACHMENT_COLUMNS}, w.*,
+             SELECT {ATTACHMENT_COLUMNS}, w.*, o.last_opened_at,
                     coalesce(u.used_in, 0) AS used_in,
                     (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending,
                     totals.*,
@@ -96,6 +128,7 @@ impl Workspace {
              FROM totals LEFT JOIN shown w ON 1
              LEFT JOIN attachments a ON a.id = w.attachment_id
              LEFT JOIN usage_counts u ON u.attachment_id = a.id
+             LEFT JOIN attachment_opens o ON o.attachment_id = a.id
              {ORDER_JOINS}"
         ))?;
         let mut rows = statement.query([])?;
@@ -191,19 +224,20 @@ impl Workspace {
                 FROM ranked_entries m LEFT JOIN attachment_homes h ON h.attachment_id = m.attachment_id
                 WHERE entry_rank <= ?3
              ), {usage}
-             SELECT {ATTACHMENT_COLUMNS}, w.*, totals.*,
+             SELECT {ATTACHMENT_COLUMNS}, w.*, totals.*, o.last_opened_at,
                     coalesce(u.used_in, 0) AS used_in,
                     (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending,
                     {ORDER_COLUMNS}
              FROM totals LEFT JOIN shown w ON 1
              LEFT JOIN attachments a ON a.id = w.attachment_id
              LEFT JOIN usage_counts u ON u.attachment_id = a.id
+             LEFT JOIN attachment_opens o ON o.attachment_id = a.id
              {ORDER_JOINS}
              ORDER BY w.name_match DESC, w.entry_rank, w.position"
         ))?;
         let mut rows = statement.query(params![query, state, limit])?;
         let mut results = AttachmentFilesSearch::default();
-        let mut stacks = Vec::<(String, AttachmentSearchSource, Vec<OrderedFile>)>::new();
+        let mut stacks = Vec::<(u32, AttachmentSearchSource, Vec<OrderedFile>)>::new();
         let mut positions = HashMap::new();
         while let Some(row) = rows.next()? {
             results.names_count = row.get("names_count")?;
@@ -211,10 +245,10 @@ impl Workspace {
             match row.get("name_match")? {
                 Some(true) => results.names.push(browse_row(row)?),
                 Some(false) => {
-                    let id: String = row.get("entry_id")?;
+                    let rank = row.get("entry_rank")?;
                     let file = OrderedFile::read(row, &mut positions)?;
                     if let Some((last, _, files)) = stacks.last_mut()
-                        && *last == id
+                        && *last == rank
                     {
                         files.push(file);
                     } else {
@@ -236,11 +270,11 @@ impl Workspace {
                             }
                         } else {
                             AttachmentSearchSource::Plan {
-                                id: id.clone(),
+                                id: row.get("entry_id")?,
                                 title: row.get("plan_name")?,
                             }
                         };
-                        stacks.push((id, source, vec![file]));
+                        stacks.push((rank, source, vec![file]));
                     }
                 }
                 None => break,
@@ -276,12 +310,13 @@ impl Workspace {
                 FROM attachment_homes w JOIN selected_home h
                   ON w.ticket_id IS h.ticket_id AND w.document_id IS h.document_id
              ), {usage}
-             SELECT {ATTACHMENT_COLUMNS}, w.*,
+             SELECT {ATTACHMENT_COLUMNS}, w.*, o.last_opened_at,
                     coalesce(u.used_in, 0) AS used_in,
                     (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending,
                     {ORDER_COLUMNS}
              FROM shown w JOIN attachments a ON a.id = w.attachment_id
              LEFT JOIN usage_counts u ON u.attachment_id = a.id
+             LEFT JOIN attachment_opens o ON o.attachment_id = a.id
              {ORDER_JOINS}"
         ))?;
         let mut rows = statement.query([id])?;
@@ -324,11 +359,12 @@ impl Workspace {
                 FROM classified_work w JOIN attachments a ON a.id = w.attachment_id
                 WHERE bucket = ?1 ORDER BY a.added_at DESC, a.rowid DESC LIMIT ?2 OFFSET ?3
              ), {usage}
-             SELECT {ATTACHMENT_COLUMNS}, w.*,
+             SELECT {ATTACHMENT_COLUMNS}, w.*, o.last_opened_at,
                     coalesce(u.used_in, 0) AS used_in,
                     (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending
              FROM shown w JOIN attachments a ON a.id = w.attachment_id
              LEFT JOIN usage_counts u ON u.attachment_id = a.id
+             LEFT JOIN attachment_opens o ON o.attachment_id = a.id
              ORDER BY a.added_at DESC, a.rowid DESC"
         ))?;
         Ok(statement
@@ -383,12 +419,15 @@ fn browse_row(row: &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow> {
     let has_home = row.get::<_, Option<String>>("ticket_id")?.is_some()
         || row.get::<_, Option<String>>("document_id")?.is_some();
     let attachment = attachment_row(row)?;
+    let last_opened_at: Option<String> = row.get("last_opened_at")?;
     Ok(AttachmentBrowseRow {
         family: attachment.family(),
         attachment,
         home: has_home.then(|| home_from_row(row)).transpose()?,
         used_in: row.get("used_in")?,
         legacy_drafts_pending: row.get("legacy_drafts_pending")?,
+        opened: last_opened_at.is_some(),
+        last_opened_at,
     })
 }
 

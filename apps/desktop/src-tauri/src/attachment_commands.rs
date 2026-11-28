@@ -411,6 +411,13 @@ pub fn list_attachments(limit: u32, offset: u32) -> Result<Vec<Attachment>, Brid
 }
 
 #[tauri::command(async)]
+pub fn record_attachment_open(workspace: String, id: String) -> Result<String, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.record_attachment_open(&workspace, &id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
 pub fn current_work_attachments() -> Result<ticketd_core::AttachmentCurrentWork, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.current_work_attachments())

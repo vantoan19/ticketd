@@ -71,6 +71,10 @@ import { AttachmentRow } from "./AttachmentRow";
 import { PurgeAttachment } from "./PurgeAttachment";
 import { RemoveRemoteAttachment } from "./RemoveRemoteAttachment";
 import { purged } from "./file-words";
+import {
+  applyAttachmentOpens,
+  useAttachmentOpenTimes,
+} from "./attachment-opens";
 import { AttachmentWorkList } from "./AttachmentWorkList";
 import { useAttachmentWork } from "./use-attachment-work";
 import { ATTACHMENT_PAGE, useAttachmentSearch } from "./use-attachment-search";
@@ -247,16 +251,26 @@ function Library({
       !showCurrent,
       searching,
     );
-  const current = useAttachmentWork(showCurrent, refresh, holdLiveChanges);
+  const openedHere = useAttachmentOpenTimes();
+  const current = useAttachmentWork(
+    showCurrent,
+    refresh,
+    holdLiveChanges,
+    openedHere,
+  );
   const searchFolds = current.folds;
+  const searchNames = useMemo(
+    () => (matches ? applyAttachmentOpens(matches.names, openedHere) : []),
+    [matches, openedHere],
+  );
   const searchEntries = useMemo<AttachmentStack[]>(
     () =>
       matches?.homes.map(({ source, files }) => ({
         id: `stack:search:${source.kind}:${source.id}`,
         source,
-        files,
+        files: applyAttachmentOpens(files, openedHere),
       })) ?? [],
-    [matches],
+    [matches, openedHere],
   );
   const searchTotal = matches
     ? matches.names_count + matches.work_count
@@ -277,7 +291,7 @@ function Library({
   const visibleFiles = showCurrent
     ? current.visibleFiles
     : matches
-      ? [...matches.names, ...searchEntries.flatMap((entry) => entry.files)]
+      ? [...searchNames, ...searchEntries.flatMap((entry) => entry.files)]
       : files;
   const availability = useAvailability(
     visibleFiles
@@ -298,7 +312,7 @@ function Library({
       ? current.visibleIds
       : matches
         ? attachmentEntryIds(
-            [...matches.names, ...searchEntries],
+            [...searchNames, ...searchEntries],
             searchFolds.isOpen,
           )
         : files.map(({ attachment }) => attachment.id),
@@ -578,7 +592,7 @@ function Library({
                   Names <Count>{matches.names_count}</Count>
                 </h2>
                 <AttachmentListRows
-                  entries={matches.names}
+                  entries={searchNames}
                   folds={searchFolds}
                   label="Name matches"
                   item={roving.item}
