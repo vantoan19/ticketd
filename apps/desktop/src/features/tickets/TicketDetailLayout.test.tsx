@@ -262,7 +262,7 @@ test("wide ticket relationships open from their rail rows and return to Linked b
     [/^Parent/, "Parent ticket"],
     [/^Blocks/, "Dependent ticket"],
     [/^Related/, "Related ticket"],
-    [/^1 mention$/, "Mentioning ticket"],
+    [/^1 ticket$/, "Mentioning ticket"],
   ] as const) {
     fireEvent.click(linked.getByRole("button", { name, expanded: false }));
     expect(linked.getByText(text)).toBeTruthy();
