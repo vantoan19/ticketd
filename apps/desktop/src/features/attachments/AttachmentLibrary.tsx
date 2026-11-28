@@ -44,6 +44,8 @@ import { StatusLineRegion } from "@/components/ui/status-line";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { emptyCopy } from "@/lib/empty-copy";
 import { SettingsNavigation } from "@/lib/settings-navigation";
+import { setPreference, usePreferences } from "@/lib/preferences";
+import { useWorkspaceChange } from "@/lib/workspace-change";
 import {
   attachments,
   type Attachment,
@@ -51,7 +53,10 @@ import {
   type AttachmentBrowseRow,
   type AttachmentState,
 } from "@/lib/api/attachments";
-import { describeFailure } from "@/lib/api/describe-failure";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 import { useAvailability } from "@/features/sync-review/availability";
 import { AttachmentCleanup } from "./AttachmentCleanup";
 import { AttachmentPicker } from "./AttachmentPicker";
@@ -81,13 +86,15 @@ export type AttachmentCommands = {
 };
 export function AttachmentLibrary({
   onCommandsChange,
+  onOpenPlan,
 }: {
   onCommandsChange?: (commands: AttachmentCommands | null) => void;
+  onOpenPlan?: (id: string) => void;
 }) {
   return (
     <div className="attachment-library-host">
       <StatusLineRegion>
-        <Library onCommandsChange={onCommandsChange} />
+        <Library onCommandsChange={onCommandsChange} onOpenPlan={onOpenPlan} />
       </StatusLineRegion>
     </div>
   );
@@ -95,8 +102,10 @@ export function AttachmentLibrary({
 
 function Library({
   onCommandsChange,
+  onOpenPlan,
 }: {
   onCommandsChange: ((commands: AttachmentCommands | null) => void) | undefined;
+  onOpenPlan: ((id: string) => void) | undefined;
 }) {
   const statusLine = useStatusLine();
   const openSettings = useContext(SettingsNavigation);
@@ -110,8 +119,65 @@ function Library({
   const [cleanup, setCleanup] = useState(false);
   const [purging, setPurging] = useState<Attachment | null>(null);
   const [removing, setRemoving] = useState<Attachment | null>(null);
-  const [selected, setSelected] = useState<Attachment | null>(null);
-  const [renameRequest, setRenameRequest] = useState(0);
+  const [selection, setSelection] = useState<{
+    file: Attachment;
+    anchor: string;
+    renameRequest: number;
+  } | null>(null);
+  const selected = selection?.file ?? null;
+  function selectFile(file: Attachment, rename = false) {
+    setSelection((previous) => ({
+      file,
+      anchor: file.id,
+      renameRequest: rename ? (previous?.renameRequest ?? 0) + 1 : 0,
+    }));
+  }
+  const { openFiles } = usePreferences();
+  const workspace = useRef<HTMLDivElement>(null);
+  const [narrow, setNarrow] = useState(false);
+  useLayoutEffect(() => {
+    const pane = workspace.current;
+    if (!pane || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry?.contentRect.width ?? 0;
+      if (width > 0) setNarrow(width < 880);
+    });
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, []);
+  const expanded = !narrow && openFiles === "expanded";
+  const listShown = !selected || (!narrow && !expanded);
+  const anchor = expanded ? (selection?.anchor ?? null) : null;
+  const revision = useWorkspaceChange();
+  const [homeSet, setHomeSet] = useState<{
+    anchor: string;
+    rows: AttachmentBrowseRow[];
+    failure: FailureDescription | null;
+  } | null>(null);
+  useEffect(() => {
+    if (!anchor) return;
+    let current = true;
+    void attachments.homeSet(anchor).then(
+      (rows) => {
+        if (current) setHomeSet({ anchor, rows, failure: null });
+      },
+      (reason: unknown) => {
+        if (current)
+          setHomeSet((previous) => ({
+            anchor,
+            rows: previous?.anchor === anchor ? previous.rows : [],
+            failure: describeFailure(reason, "load the file set"),
+          }));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [anchor, refresh, revision]);
+  const currentSet = homeSet?.anchor === anchor ? homeSet : null;
+  const setMember = currentSet?.rows.find(
+    ({ attachment }) => attachment.id === selected?.id,
+  );
   const addTrigger = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const searchTrigger = useRef<HTMLButtonElement>(null);
@@ -119,10 +185,10 @@ function Library({
     useState<AttachmentPreviewCommands | null>(null);
   const returnRow = useRef<string | null>(null);
   const closePreview = useCallback(() => {
-    if (!selected) return;
-    returnRow.current = selected.id;
-    setSelected(null);
-  }, [selected]);
+    if (!selection) return;
+    returnRow.current = selection.anchor;
+    setSelection(null);
+  }, [selection]);
   useLayoutEffect(() => {
     if (selected || !returnRow.current) return;
     const id = returnRow.current;
@@ -141,15 +207,19 @@ function Library({
     setSearching(false);
     requestAnimationFrame(() => searchTrigger.current?.focus());
   };
+  const openSearch = useCallback(() => {
+    if (!listShown) closePreview();
+    setSearching(true);
+  }, [listShown, closePreview]);
   const commands = useMemo<AttachmentCommands>(
     () => ({
-      search: () => setSearching(true),
+      search: openSearch,
       add: () => setPicker(true),
       open: previewCommands?.open ?? null,
       more: previewCommands?.more ?? null,
       back: selected ? closePreview : null,
     }),
-    [previewCommands, selected, closePreview],
+    [previewCommands, selected, closePreview, openSearch],
   );
   useEffect(() => {
     onCommandsChange?.(commands);
@@ -159,7 +229,7 @@ function Library({
   const [listFocused, setListFocused] = useState(false);
   const changed = () => setRefresh((value) => value + 1);
   const showCurrent = view === "current" && !searching;
-  const holdLiveChanges = hovered || listFocused;
+  const holdLiveChanges = listShown && (hovered || listFocused);
   const { files, loading, pending, error, answered, more, known } =
     useAttachmentSearch(
       search,
@@ -242,15 +312,10 @@ function Library({
       <>
         {!inPreview && (
           <>
-            <DropdownMenuItem onSelect={() => setSelected(file)}>
+            <DropdownMenuItem onSelect={() => selectFile(file)}>
               Open
             </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() => {
-                setSelected(file);
-                setRenameRequest((value) => value + 1);
-              }}
-            >
+            <DropdownMenuItem onSelect={() => selectFile(file, true)}>
               Rename…
             </DropdownMenuItem>
             {availability.of(file.id)?.state === "not_downloaded" && (
@@ -409,7 +474,7 @@ function Library({
         availabilityKnown={availability.known}
         open={selected?.id === file.id}
         roving={roving.item(file.id)}
-        onOpen={() => setSelected(file)}
+        onOpen={() => selectFile(file)}
         menu={fileActions(file, false)}
       />
     );
@@ -474,12 +539,14 @@ function Library({
   return (
     <div
       className="attachment-workspace"
-      data-open={selected ? "" : undefined}
+      ref={workspace}
+      data-narrow={narrow || undefined}
       data-empty={libraryEmpty ? "" : undefined}
       onKeyDownCapture={(event) => {
         if (
           event.key === "Escape" &&
           searching &&
+          listShown &&
           !(
             event.target instanceof HTMLElement &&
             event.target.closest("[role='dialog'], [role='menu']")
@@ -496,7 +563,7 @@ function Library({
           event.target.closest("[role='dialog'], [role='menu']")
         )
           return;
-        if (event.key === "Escape" && searching) {
+        if (event.key === "Escape" && searching && listShown) {
           event.preventDefault();
           event.stopPropagation();
           closeSearch();
@@ -510,7 +577,7 @@ function Library({
         if (matchesShortcut(event, "attachments-search")) {
           event.preventDefault();
           event.stopPropagation();
-          setSearching(true);
+          openSearch();
         } else if (matchesShortcut(event, "attachments-add")) {
           event.preventDefault();
           setPicker(true);
@@ -524,6 +591,7 @@ function Library({
       <section
         className="attachment-list-pane"
         aria-label="Files"
+        hidden={!listShown}
         onPointerEnter={() => setHovered(true)}
         onPointerLeave={() => setHovered(false)}
         onFocusCapture={() => setListFocused(true)}
@@ -554,13 +622,57 @@ function Library({
           {body}
         </div>
       </section>
-      {!libraryEmpty && (
-        <section className="attachment-detail-pane" aria-label="File preview">
+      {(!libraryEmpty || selected) && (
+        <section
+          className="attachment-detail-pane"
+          aria-label="File preview"
+          hidden={narrow && !selected}
+        >
           {selected ? (
             <AttachmentPreviewPane
-              key={selected.id}
               file={selected}
-              renameRequest={renameRequest}
+              renameRequest={selection?.renameRequest ?? 0}
+              paneWidth={
+                narrow
+                  ? undefined
+                  : {
+                      expanded,
+                      toggle: () =>
+                        setPreference(
+                          "openFiles",
+                          expanded ? "split" : "expanded",
+                        ),
+                    }
+              }
+              initialHome={setMember?.home}
+              onOpenPlan={onOpenPlan}
+              notice={
+                currentSet?.failure && (
+                  <FailureAlert
+                    failure={currentSet.failure}
+                    onRetry={changed}
+                    size="compact"
+                  />
+                )
+              }
+              browse={
+                currentSet && (!currentSet.failure || setMember)
+                  ? {
+                      files: setMember
+                        ? currentSet.rows.map(({ attachment }) =>
+                            attachment.id === selected.id
+                              ? selected
+                              : attachment,
+                          )
+                        : [selected],
+                      onSelect: (file) =>
+                        setSelection(
+                          (previous) =>
+                            previous && { ...previous, file, renameRequest: 0 },
+                        ),
+                    }
+                  : undefined
+              }
               onClose={closePreview}
               onCommandsChange={setPreviewCommands}
               onChanged={changed}
@@ -616,7 +728,7 @@ function Library({
             statusLine.show({
               message: `Deleted ${purging.display_name} permanently`,
             });
-            if (selected?.id === purging.id) setSelected(null);
+            if (selected?.id === purging.id) setSelection(null);
           }}
         />
       )}
@@ -626,7 +738,7 @@ function Library({
           onClose={() => setRemoving(null)}
           onChanged={() => {
             changed();
-            if (selected?.id === removing.id) setSelected(null);
+            if (selected?.id === removing.id) setSelection(null);
           }}
           onRemovedFocus={() => addTrigger.current?.focus()}
         />

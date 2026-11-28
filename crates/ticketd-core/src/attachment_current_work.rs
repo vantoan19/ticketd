@@ -1,4 +1,4 @@
-//! Files of Current work, plus metadata-only pages for Finished work and Unused.
+//! Files of Current work, Finished work, Unused, and the ordered files of one home.
 
 use std::collections::HashMap;
 
@@ -60,16 +60,11 @@ impl Workspace {
                     coalesce(u.used_in, 0) AS used_in,
                     (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending,
                     totals.*,
-                    a.rowid AS added_order,
-                    CASE WHEN w.source_row = 1 AND w.priority > 0 THEN
-                        coalesce(d.body, n.brief, t.body)
-                    END AS source_markdown
+                    {ORDER_COLUMNS}
              FROM totals LEFT JOIN shown w ON 1
              LEFT JOIN attachments a ON a.id = w.attachment_id
              LEFT JOIN usage_counts u ON u.attachment_id = a.id
-             LEFT JOIN documents d ON d.id = w.source_id AND w.priority IN (2, 3)
-             LEFT JOIN activities n ON n.id = w.source_id AND w.priority = 2
-             LEFT JOIN tickets t ON t.id = w.source_id AND w.priority = 1"
+             {ORDER_JOINS}"
         ))?;
         let mut rows = statement.query([])?;
         let mut work = AttachmentCurrentWork {
@@ -89,26 +84,45 @@ impl Workspace {
             if work.current == 0 {
                 break;
             }
-            let source_id: String = row.get("source_id")?;
-            if let Some(markdown) = row.get::<_, Option<String>>("source_markdown")? {
-                let mut positions = HashMap::new();
-                for (index, uri) in destinations_in_order(&markdown).enumerate() {
-                    positions.entry(uri).or_insert(index);
-                }
-                source_positions.insert(source_id.clone(), positions);
-            }
-            current.push(OrderedFile {
-                row: browse_row(row)?,
-                added_order: row.get("added_order")?,
-                priority: row.get("priority")?,
-                source_order: row.get("source_order")?,
-                reference_order: row.get("reference_order")?,
-                source_id,
-                source_uri: row.get("source_uri")?,
-            });
+            current.push(OrderedFile::read(row, &mut source_positions)?);
         }
         work.groups = group_work(current, &source_positions);
         Ok(work)
+    }
+
+    /// The complete set in the file's live home, in the order that home shows.
+    /// An unused file has no set. This is a metadata read and works independently
+    /// of the list's view, filters, and paging.
+    pub fn attachment_home_set(&self, id: &str) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        let homes = home_ctes();
+        let usage = usage();
+        let mut statement = self.connection.prepare(&format!(
+            "WITH attachment_ids AS (
+                SELECT id FROM attachments WHERE quarantined = 0 AND purge_state = 'retained'
+             ), {homes}, selected_home AS (
+                SELECT ticket_id, document_id FROM attachment_homes WHERE attachment_id = ?1
+             ), shown AS (
+                SELECT w.*,
+                       row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row
+                FROM attachment_homes w JOIN selected_home h
+                  ON w.ticket_id IS h.ticket_id AND w.document_id IS h.document_id
+             ), {usage}
+             SELECT {ATTACHMENT_COLUMNS}, w.*,
+                    coalesce(u.used_in, 0) AS used_in,
+                    (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending,
+                    {ORDER_COLUMNS}
+             FROM shown w JOIN attachments a ON a.id = w.attachment_id
+             LEFT JOIN usage_counts u ON u.attachment_id = a.id
+             {ORDER_JOINS}"
+        ))?;
+        let mut rows = statement.query([id])?;
+        let mut files = Vec::new();
+        let mut positions = HashMap::new();
+        while let Some(row) = rows.next()? {
+            files.push(OrderedFile::read(row, &mut positions)?);
+        }
+        sort_home(&mut files, &positions);
+        Ok(files.into_iter().map(|file| file.row).collect())
     }
 
     pub fn finished_attachments_page(
@@ -153,6 +167,15 @@ impl Workspace {
             .collect::<Result<_, _>>()?)
     }
 }
+
+// Include a Markdown source once even when it contains dozens of files.
+const ORDER_COLUMNS: &str = "a.rowid AS added_order,
+    CASE WHEN w.source_row = 1 AND w.priority > 0 THEN
+        coalesce(d.body, n.brief, t.body)
+    END AS source_markdown";
+const ORDER_JOINS: &str = "LEFT JOIN documents d ON d.id = w.source_id AND w.priority IN (2, 3)
+    LEFT JOIN activities n ON n.id = w.source_id AND w.priority = 2
+    LEFT JOIN tickets t ON t.id = w.source_id AND w.priority = 1";
 
 fn classified() -> String {
     let homes = home_ctes();
@@ -211,6 +234,26 @@ struct OrderedFile {
 }
 
 impl OrderedFile {
+    fn read(row: &Row<'_>, source_positions: &mut SourcePositions) -> rusqlite::Result<Self> {
+        let source_id: String = row.get("source_id")?;
+        if let Some(markdown) = row.get::<_, Option<String>>("source_markdown")? {
+            let mut positions = HashMap::new();
+            for (index, uri) in destinations_in_order(&markdown).enumerate() {
+                positions.entry(uri).or_insert(index);
+            }
+            source_positions.insert(source_id.clone(), positions);
+        }
+        Ok(Self {
+            row: browse_row(row)?,
+            added_order: row.get("added_order")?,
+            priority: row.get("priority")?,
+            source_order: row.get("source_order")?,
+            reference_order: row.get("reference_order")?,
+            source_id,
+            source_uri: row.get("source_uri")?,
+        })
+    }
+
     fn newest(&self) -> (Option<&str>, i64) {
         (self.row.attachment.added_at.as_deref(), self.added_order)
     }
@@ -226,6 +269,26 @@ impl OrderedFile {
 
 type SourcePositions = HashMap<String, HashMap<String, usize>>;
 
+fn sort_home(files: &mut [OrderedFile], positions: &SourcePositions) {
+    files.sort_by(|left, right| {
+        let markdown_position = |file: &OrderedFile| {
+            file.source_uri.as_ref().and_then(|uri| {
+                positions
+                    .get(&file.source_id)
+                    .and_then(|source| source.get(uri))
+                    .copied()
+            })
+        };
+        left.priority
+            .cmp(&right.priority)
+            .then_with(|| left.source_order.cmp(&right.source_order))
+            .then_with(|| left.source_id.cmp(&right.source_id))
+            .then_with(|| markdown_position(left).cmp(&markdown_position(right)))
+            .then_with(|| left.added_order.cmp(&right.added_order))
+            .then_with(|| left.reference_order.cmp(&right.reference_order))
+    });
+}
+
 fn group_work(rows: Vec<OrderedFile>, positions: &SourcePositions) -> Vec<AttachmentWorkGroup> {
     let mut homes = HashMap::<String, Vec<OrderedFile>>::new();
     for file in rows {
@@ -239,23 +302,7 @@ fn group_work(rows: Vec<OrderedFile>, positions: &SourcePositions) -> Vec<Attach
             continue;
         };
         let key = plan.map(|plan| plan.id.clone());
-        files.sort_by(|left, right| {
-            let markdown_position = |file: &OrderedFile| {
-                file.source_uri.as_ref().and_then(|uri| {
-                    positions
-                        .get(&file.source_id)
-                        .and_then(|source| source.get(uri))
-                        .copied()
-                })
-            };
-            left.priority
-                .cmp(&right.priority)
-                .then_with(|| left.source_order.cmp(&right.source_order))
-                .then_with(|| left.source_id.cmp(&right.source_id))
-                .then_with(|| markdown_position(left).cmp(&markdown_position(right)))
-                .then_with(|| left.added_order.cmp(&right.added_order))
-                .then_with(|| left.reference_order.cmp(&right.reference_order))
-        });
+        sort_home(&mut files, positions);
         groups.entry(key).or_default().push(files);
     }
     let mut groups: Vec<_> = groups.into_iter().collect();

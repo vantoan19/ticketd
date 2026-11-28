@@ -41,3 +41,12 @@
   object-fit: cover;
   object-position: top;
 }
+
+.file-thumb[data-size="strip"] {
+  width: 64px;
+  height: 48px;
+}
+.file-thumb[data-size="strip"] img {
+  object-fit: cover;
+  object-position: top;
+}
