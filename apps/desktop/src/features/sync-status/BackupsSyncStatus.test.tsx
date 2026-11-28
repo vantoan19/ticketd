@@ -287,6 +287,37 @@ test("the native snapshot and a later subscription recover from a failed listene
   ).toBeTruthy();
 });
 
+test("the idle sidebar reconciles a missed daily failure event", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.useFakeTimers();
+  render(
+    <SyncStatusProvider>
+      <SidebarSyncStatus />
+    </SyncStatusProvider>,
+    { wrapper: RestorePointsProvider },
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(
+    screen.getByRole("button", { name: "Sync status: Everything is synced" }),
+  ).toBeTruthy();
+
+  vi.mocked(invoke).mockClear();
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(invoke).toHaveBeenCalledWith("daily_restore_point_status");
+  expect(invoke).not.toHaveBeenCalledWith("restore_points");
+
+  dailySnapshot = {
+    revision: 1,
+    running: false,
+    failure: { code: "failed", message: "disk is full" },
+  };
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(
+    screen.getByRole("button", { name: "Sync status: 1 thing needs you" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 test("a manual restore point does not clear a daily backup failure", async () => {
   vi.stubGlobal("__TAURI_INTERNALS__", {});
   dailySnapshot = {

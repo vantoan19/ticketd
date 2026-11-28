@@ -19,6 +19,7 @@ import {
 } from "./restore-points";
 
 const RECONCILE_DAILY_STATUS_MS = 5_000;
+const RECONCILE_IDLE_DAILY_STATUS_MS = 60_000;
 
 export function RestorePointsProvider({ children }: { children: ReactNode }) {
   const [listing, setListing] = useState<RestorePointListing>({
@@ -65,11 +66,13 @@ export function RestorePointsProvider({ children }: { children: ReactNode }) {
     function scheduleReconciliation() {
       if (!active || reading) return;
       window.clearTimeout(retry);
-      if (!stop || snapshotUnavailable || running)
-        retry = window.setTimeout(
-          () => void reconcile(),
-          RECONCILE_DAILY_STATUS_MS,
-        );
+      // Even an idle listener can miss a whole run. The fallback only reads
+      // the desktop's in-memory status unless the revision changes.
+      const delay =
+        !stop || snapshotUnavailable || running
+          ? RECONCILE_DAILY_STATUS_MS
+          : RECONCILE_IDLE_DAILY_STATUS_MS;
+      retry = window.setTimeout(() => void reconcile(), delay);
     }
 
     function changed(next: DailyRestorePointStatus) {
