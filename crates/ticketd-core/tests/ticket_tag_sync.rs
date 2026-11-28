@@ -902,6 +902,121 @@ fn a_clear_stays_in_review_when_an_existing_groups_new_tags_arrive_late() {
 }
 
 #[test]
+fn delayed_layout_preserves_an_ordinary_tag_sharing_a_pending_group_slot() {
+    use ticketd_core::{
+        TicketPatch, TicketTagMove, TicketTagMoveDestination, TicketTagMoveTag, WriteRequest,
+        sync::remote::RemoteKind,
+    };
+
+    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    let studio = &mut devices.workspaces[0];
+    let kind = studio
+        .create_ticket_tag_group("Type", &["design".into()])
+        .unwrap();
+    studio
+        .create_ticket_tag_group("Area", &["bug".into()])
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+
+    let studio = &mut devices.workspaces[0];
+    let vocabulary = studio.ticket_tag_vocabulary().unwrap();
+    for (name, destination) in [
+        ("design", TicketTagMoveDestination::OtherTags),
+        (
+            "bug",
+            TicketTagMoveDestination::Group {
+                id: kind.id.clone(),
+            },
+        ),
+    ] {
+        let tag = vocabulary.tags.iter().find(|tag| tag.name == name).unwrap();
+        let change = TicketTagMove {
+            destination,
+            tags: vec![TicketTagMoveTag {
+                id: tag.id.clone(),
+                group_id: tag.group_id.clone(),
+            }],
+        };
+        let preview = studio.preview_ticket_tag_move(&change).unwrap();
+        studio
+            .write(
+                Some(&format!("move-{name}")),
+                WriteRequest::ApplyTicketTagMove {
+                    change,
+                    basis: preview.basis,
+                    choices: Vec::new(),
+                },
+            )
+            .unwrap();
+    }
+    let ticket = studio.create_ticket("Classified").unwrap();
+    studio.add_tag(&ticket.reference, "bug").unwrap();
+    studio.add_tag(&ticket.reference, "design").unwrap();
+    studio
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                body: Some("Keep the whole ticket".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    devices.sync(0);
+
+    let layout = devices
+        .versions()
+        .into_keys()
+        .find(|key| key.kind == RemoteKind::TicketTagLayout)
+        .unwrap();
+    devices
+        .remote
+        .omit_from_next_listing(std::slice::from_ref(&layout));
+    devices.sync(1);
+    let saved = devices.workspaces[1]
+        .show_ticket(&ticket.reference)
+        .unwrap();
+    assert_eq!(saved.body, "Keep the whole ticket");
+    let first_tags = saved.tags;
+
+    devices.workspaces[1] = devices.desks.launched_again("Laptop");
+    devices.remote.omit_from_next_listing(&[layout]);
+    devices.sync(1);
+    let retried_tags = devices.workspaces[1]
+        .show_ticket(&ticket.reference)
+        .unwrap()
+        .tags;
+    let retried_notices = devices.workspaces[1].sync_notices().unwrap();
+    devices.sync(1);
+    devices.sync(0);
+
+    for workspace in &devices.workspaces {
+        assert_eq!(
+            workspace.show_ticket(&ticket.reference).unwrap().tags,
+            ["bug", "design"]
+        );
+        let vocabulary = workspace.ticket_tag_vocabulary().unwrap();
+        let bug = vocabulary
+            .tags
+            .iter()
+            .find(|tag| tag.name == "bug")
+            .unwrap();
+        let design = vocabulary
+            .tags
+            .iter()
+            .find(|tag| tag.name == "design")
+            .unwrap();
+        assert_eq!(bug.group_id.as_deref(), Some(kind.id.as_str()));
+        assert_eq!(design.group_id, None);
+        assert!(workspace.sync_notices().unwrap().is_empty());
+        assert!(workspace.sync_conflicts().unwrap().is_empty());
+    }
+    assert_eq!(first_tags, ["design"]);
+    assert_eq!(retried_tags, ["design"]);
+    assert!(retried_notices.is_empty());
+}
+
+#[test]
 fn a_tag_moved_to_a_delayed_group_does_not_restore_the_old_groups_cleared_value() {
     retain_clear_with_delayed_layout(false);
 }

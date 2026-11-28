@@ -668,7 +668,9 @@ fn project_ticket(
             .insert(GROUP_VALUES.into(), SyncValue::Flag(true));
     }
     for (group, names) in grouped {
-        if names.len() == 1 {
+        // Keep the pending encoded choice in its own field and retain any
+        // names the current layout projects into that same group.
+        if names.len() == 1 && !pending.contains_key(&group) {
             if let Some(name) = names.into_iter().next() {
                 record
                     .fields
@@ -822,5 +824,8 @@ pub(super) fn waiting_candidates(
     }
     let pending = pending_group_values(connection, record)?;
     let Assignments { mut grouped, .. } = classify(connection, assignment_names(record, &pending))?;
-    Ok(grouped.remove(group).unwrap_or_default())
+    Ok(grouped
+        .remove(group)
+        .filter(|candidates| candidates.len() > 1)
+        .unwrap_or_default())
 }
