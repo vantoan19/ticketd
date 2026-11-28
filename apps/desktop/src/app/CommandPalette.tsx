@@ -125,7 +125,6 @@ export function CommandPalette({
   onOpenChange,
   go,
   ticket,
-  chatsEnabled,
   returnFocus,
   resolveReturnFocus,
   reference,
@@ -174,7 +173,6 @@ export function CommandPalette({
   onOpenChange: (open: boolean) => void;
   go: (target: GoTo) => void;
   ticket: (reference: string) => void;
-  chatsEnabled: boolean;
 }) {
   const navigateSettings = useContext(SettingsNavigation);
   const openGraph = useContext(ContextGraphNavigation);
@@ -294,9 +292,7 @@ export function CommandPalette({
   });
   const chat = useChatFeature();
   const { list: linkedChats } = useLinkedChats(
-    open && chatsEnabled && actions.ticket
-      ? { kind: "ticket", id: actions.ticket.id }
-      : null,
+    open && actions.ticket ? { kind: "ticket", id: actions.ticket.id } : null,
   );
   const icons = {
     Status: Circle,
@@ -994,22 +990,12 @@ export function CommandPalette({
                               ? `Automations, ${automationCount} ${automationCount === 1 ? "run needs" : "runs need"} you`
                               : undefined
                           }
-                          disabled={
-                            (target.id === "chats" ||
-                              target.id === "automations") &&
-                            !chatsEnabled
-                          }
                           onSelect={() => run(() => go(target.id))}
                         >
                           <target.icon aria-hidden="true" />
                           <span className="flex-1">
                             <CommandMatch text={target.label} query={filter} />
                           </span>
-                          {(target.id === "chats" ||
-                            target.id === "automations") &&
-                            !chatsEnabled && (
-                              <CommandShortcut>Chat is off</CommandShortcut>
-                            )}
                           {target.id === "automations" &&
                             automationCount !== null &&
                             automationCount > 0 && (
@@ -1141,10 +1127,7 @@ export function CommandPalette({
                       <CommandItem
                         key={item.id}
                         value={`create-${item.id}`}
-                        disabled={
-                          !!createDisabledReason ||
-                          (item.id === "chat" && !chatsEnabled)
-                        }
+                        disabled={!!createDisabledReason}
                         onSelect={() => run(() => create(item.id))}
                       >
                         <item.icon aria-hidden="true" />

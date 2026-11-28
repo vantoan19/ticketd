@@ -38,7 +38,6 @@ test("what the command sends reads as the label and a sub-agent's name opens its
     chat.chat.id,
   ]);
   const client = createMockChatClient({
-    enabled: true,
     chats: [chat],
     ticketAgents: { [ticket.id]: agents },
   });

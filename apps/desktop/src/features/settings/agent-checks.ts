@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import {
   describeFailure,
   type FailureDescription,
@@ -6,7 +6,6 @@ import {
 import {
   useChatClient,
   type ChatClient,
-  type HarnessInstallation,
   type HarnessStatus,
 } from "@/features/chats/client";
 
@@ -27,14 +26,12 @@ export type AgentChecks =
 const NONE: readonly HarnessStatus[] = [];
 
 /**
- * The one place the agents' sign-in checks run. Checking starts the agents'
- * own programs, so only a caller that knows Chats are on may call `refresh`.
+ * The one place the agents' sign-in checks run.
  * The Agents page, an opened agent and the sidebar's setup dot all read it,
  * so one check answers all three.
  */
 function checksStore(client: ChatClient) {
   let snapshot: AgentChecks = { phase: "idle", harnesses: NONE };
-  let round = 0;
   let reading: Promise<void> | null = null;
   const listeners = new Set<() => void>();
   const publish = (next: AgentChecks) => {
@@ -54,16 +51,14 @@ function checksStore(client: ChatClient) {
      */
     refresh(): Promise<void> {
       if (reading) return reading;
-      const mine = ++round;
       publish({ phase: "loading", harnesses: snapshot.harnesses });
       const read: Promise<void> = client
         .harnesses()
         .then(
           (harnesses) => {
-            if (mine === round) publish({ phase: "done", harnesses });
+            publish({ phase: "done", harnesses });
           },
           (reason: unknown) => {
-            if (mine !== round) return;
             publish({
               phase: "failed",
               failure: describeFailure(reason, "check the agents"),
@@ -72,17 +67,10 @@ function checksStore(client: ChatClient) {
           },
         )
         .finally(() => {
-          if (reading === read) reading = null;
+          reading = null;
         });
       reading = read;
       return read;
-    },
-    /** Forgets the answer, as when Chats are turned off. */
-    reset() {
-      round++;
-      reading = null;
-      if (snapshot.phase !== "idle")
-        publish({ phase: "idle", harnesses: NONE });
     },
   };
 }
@@ -99,70 +87,21 @@ export function agentChecksStore(client: ChatClient) {
 }
 
 /**
- * The agents' sign-in checks, while `active` (Chats are on). Inactive, nothing
- * is checked at all: no first read and no read when the window regains focus.
- * Active, they are read when the page shows (`readOnShow`, unless an answer
- * is already here to show) and again whenever the window regains focus, as a
+ * Reads sign-in when the page shows and again whenever the window regains focus, as a
  * person fixes a sign-in in a terminal and comes back.
  */
 export function useAgentChecks({
-  active,
   readOnShow = true,
-}: {
-  active: boolean;
-  readOnShow?: boolean;
-}) {
+}: { readOnShow?: boolean } = {}) {
   const client = useChatClient();
   const store = agentChecksStore(client);
   const checks = useSyncExternalStore(store.subscribe, store.getSnapshot);
   useEffect(() => {
-    if (!active) {
-      store.reset();
-      return;
-    }
     if (readOnShow || store.getSnapshot().phase === "idle")
       void store.refresh();
     const onFocus = () => void store.refresh();
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [active, readOnShow, store]);
+  }, [readOnShow, store]);
   return { checks, checkAgain: () => void store.refresh() };
-}
-
-/** What is installed, read without any sign-in check. */
-export type InstalledAgents =
-  | { phase: "loading" }
-  | { phase: "failed"; failure: FailureDescription }
-  | { phase: "done"; agents: readonly HarnessInstallation[] };
-
-/**
- * The agents found on this computer with their versions, for the page while
- * Chats are off. It only asks each program its version, never its sign-in, and
- * reads again when the window regains focus (a person installs one, comes back).
- */
-export function useInstalledAgents({ active }: { active: boolean }) {
-  const client = useChatClient();
-  const [found, setFound] = useState<InstalledAgents>({ phase: "loading" });
-  useEffect(() => {
-    if (!active) return;
-    let current = true;
-    const read = () =>
-      client.installedHarnesses().then(
-        (agents) => current && setFound({ phase: "done", agents }),
-        (reason: unknown) =>
-          current &&
-          setFound({
-            phase: "failed",
-            failure: describeFailure(reason, "look for the agents"),
-          }),
-      );
-    void read();
-    const onFocus = () => void read();
-    window.addEventListener("focus", onFocus);
-    return () => {
-      current = false;
-      window.removeEventListener("focus", onFocus);
-    };
-  }, [active, client]);
-  return found;
 }

@@ -85,7 +85,7 @@ async function show(
   chats: MockChat[],
   extra: Parameters<typeof createMockChatClient>[0] = {},
 ) {
-  const client = createMockChatClient({ enabled: true, chats, ...extra });
+  const client = createMockChatClient({ chats, ...extra });
   render(
     <ChatClientContext value={client}>
       <ChatProvider>

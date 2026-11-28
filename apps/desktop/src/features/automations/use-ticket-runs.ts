@@ -7,16 +7,12 @@ import {
   automationsClient,
   type TicketRun,
 } from "@/features/automations/client";
-import { useChatFeature } from "@/features/chats/use-chats";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 
 /**
- * The runs that acted on a ticket, newest first, following the Workspace. Read
- * while Chat is off too: a run that needs attention still says so on its
- * ticket, though nothing can open it until Chat is on (`chatOn`).
+ * The runs that acted on a ticket, newest first, following the Workspace.
  */
 export function useTicketRuns(reference: string, active: boolean) {
-  const chatOn = useChatFeature().enabled;
   const version = useWorkspaceChange();
   const [runs, setRuns] = useState<TicketRun[]>([]);
   const [error, setError] = useState<FailureDescription | null>(null);
@@ -51,6 +47,5 @@ export function useTicketRuns(reference: string, active: boolean) {
     runs: active ? runs : [],
     error: active ? error : null,
     reload,
-    chatOn,
   };
 }

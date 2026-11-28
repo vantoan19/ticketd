@@ -63,9 +63,9 @@ const TICK: Duration = Duration::from_secs(5);
 
 /// The one Automation runner of this process, so that the loop and the commands that
 /// end runs reach the same one. It is created when the desktop starts, before any command
-/// is served and whether or not Chat is on: creating it ends the runs a process that is
+/// is served: creating it ends the runs a process that is
 /// gone left Running, and a Stop that came first would find them already ended. It
-/// asks the Chats for the host each time, so it follows Chat being switched off and on.
+/// asks the Chats for the host each time, so it respects Workspace replacement.
 #[derive(Clone)]
 pub struct AutomationRunner {
     chats: Arc<Chats>,
@@ -117,8 +117,8 @@ impl AutomationRunner {
         Ok(runner)
     }
 
-    /// Whether a pass may run: false while Chat is off, a backup is being restored or
-    /// the host could not start, when nothing is matched.
+    /// Whether a pass may run: false while a backup is being restored or the host
+    /// could not start.
     fn host_available(&self) -> bool {
         self.chats.automation_host().is_ok()
     }
@@ -148,8 +148,8 @@ impl AutomationRunner {
     }
 }
 
-/// Starts the loop, after the start-up pass. While Chat is off, or a backup is being
-/// restored, there is no host and nothing is matched; each Automation's cursor holds,
+/// Starts the loop, after the start-up pass. While a backup is being restored,
+/// there is no host and nothing is matched; each Automation's cursor holds,
 /// so changes made meanwhile start their runs at the first pass afterwards.
 pub fn start(runner: AutomationRunner, app: AppHandle) {
     open_on_click(&app);
