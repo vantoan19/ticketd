@@ -18,17 +18,18 @@ export function useAttachmentWork(
   const folds = useGroupFolds("fileGroups");
   const finishedCount = work?.finished ?? 0;
   const unusedCount = work?.unused ?? 0;
+  const currentCounts = active && read.current;
   const finishedPage = useWorkGroup(
     { fileType, group: "finished" },
     active && finishedCount > 0 && folds.isOpen("finished", false),
     holdLiveChanges,
-    finishedCount,
+    currentCounts ? finishedCount : undefined,
   );
   const unusedPage = useWorkGroup(
     { fileType, group: "unused" },
     active && unusedCount > 0 && folds.isOpen("unused", false),
     holdLiveChanges,
-    unusedCount,
+    currentCounts ? unusedCount : undefined,
   );
   const finished = {
     ...finishedPage,
@@ -77,6 +78,7 @@ export function useAttachmentWork(
     finishedEntries,
     unused,
     unusedCount,
+    unusedTotal: currentCounts ? unusedCount : undefined,
     finishedCount,
     visibleIds,
     visibleFiles,

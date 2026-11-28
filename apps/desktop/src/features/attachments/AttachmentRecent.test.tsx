@@ -156,28 +156,34 @@ test("Recent shows a known page count even for a PDF too large for a still", asy
 
 test("the Files menu requests each Recent sort", async () => {
   const recent = file("Follow-up plan.pdf", addedOn(0));
-  vi.mocked(invoke).mockImplementation(async (command) =>
-    command === "browse_attachments" ? [recent] : bridgeDefault(command),
-  );
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "current_work_attachments")
+      return {
+        current: 0,
+        groups: [],
+        finished: 0,
+        unused: 1,
+        unused_size_bytes: 10,
+      };
+    if (command === "browse_attachments") return [recent];
+    return bridgeDefault(command);
+  });
 
   render(<AttachmentLibrary />, { wrapper: TestReads });
-  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
-  await screen.findByRole("button", { name: "Follow-up plan.pdf" });
+  await screen.findByRole("button", { name: /Unused/ });
   for (const [label, sort] of [
     ["Recently opened", "opened"],
     ["Name", "name"],
     ["Largest first", "largest"],
     ["Recently added", "added"],
   ] as const) {
+    const firstCall = vi.mocked(invoke).mock.calls.length;
     await choose("Sort by", label);
     await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith("browse_attachments", {
-        fileType: "all",
-        sort,
-        quarantined: false,
-        limit: 50,
-        offset: 0,
-      }),
+      expect(vi.mocked(invoke).mock.calls.slice(firstCall)).toContainEqual([
+        "browse_attachments",
+        { fileType: "all", sort, quarantined: false, limit: 50, offset: 0 },
+      ]),
     );
   }
 });
@@ -272,6 +278,150 @@ test("Quarantine is reachable from the menu even when it holds the only file", a
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Back to Files" }));
   expect(await screen.findByText("No files yet")).toBeTruthy();
+});
+
+test("Quarantine's Recently opened order updates after the navigator releases its hold", async () => {
+  const first = file("Previously opened.pdf", addedOn(0));
+  const second = file("Open next.pdf", addedOn(1));
+  for (const row of [first, second]) row.attachment.quarantined = true;
+  first.last_opened_at = addedOn(1).toISOString();
+  first.opened = true;
+  const openedAt = new Date().toISOString();
+  let visited = false;
+  const readOpened = vi.fn(() =>
+    visited
+      ? [{ ...second, opened: true, last_opened_at: openedAt }, first]
+      : [first, second],
+  );
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_browse_counts")
+      return { ...browseCounts(2), quarantined: 2 };
+    if (command === "browse_attachments")
+      return args && "sort" in args && args.sort === "opened"
+        ? readOpened()
+        : [first, second];
+    if (command === "attachment_preview")
+      return {
+        attachment: second.attachment,
+        status: "unsupported",
+        home: null,
+        message: null,
+        media_type: null,
+        can_open: false,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    if (command === "record_attachment_open") {
+      visited = true;
+      return openedAt;
+    }
+    return bridgeDefault(command);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(
+    within(await filesMenu()).getByRole("menuitem", {
+      name: /^Quarantine\s*2$/,
+    }),
+  );
+  await choose("Sort by", "Recently opened");
+  await waitFor(() => expect(readOpened).toHaveBeenCalledTimes(1));
+  const navigator = screen.getByRole("region", { name: "Files" });
+  const list = await within(navigator).findByRole("list", {
+    name: "Quarantined files",
+  });
+  const fileOrder = () =>
+    within(list)
+      .getAllByRole("button", { name: /^(Previously opened|Open next)\.pdf$/ })
+      .map((row) => row.getAttribute("aria-label"));
+
+  fireEvent.pointerEnter(navigator);
+  fireEvent.click(within(list).getByRole("button", { name: "Open next.pdf" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("record_attachment_open", {
+      workspace: "workspace-test",
+      id: second.attachment.id,
+    }),
+  );
+  expect(readOpened).toHaveBeenCalledTimes(1);
+  expect(fileOrder()).toEqual(["Previously opened.pdf", "Open next.pdf"]);
+
+  fireEvent.pointerLeave(navigator);
+  await waitFor(() =>
+    expect(fileOrder()).toEqual(["Open next.pdf", "Previously opened.pdf"]),
+  );
+  expect(readOpened).toHaveBeenCalledTimes(2);
+});
+
+test("the cleanup menu omits the inactive Current work count after a change", async () => {
+  const signal = fakeChangeSignal();
+  let unused = 1;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "current_work_attachments")
+      return {
+        current: 0,
+        groups: [],
+        finished: 0,
+        unused,
+        unused_size_bytes: 10,
+      };
+    if (command === "browse_attachments")
+      return [file("Evidence.pdf", addedOn(0))];
+    return bridgeDefault(command);
+  });
+  render(
+    <TestReads signal={signal}>
+      <AttachmentLibrary />
+    </TestReads>,
+  );
+  const menu = await filesMenu();
+  expect(
+    within(menu).getByRole("menuitem", {
+      name: /^Clean up unused files…\s*1$/,
+    }),
+  ).toBeTruthy();
+  fireEvent.keyDown(menu, { key: "Escape" });
+
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await screen.findByRole("button", { name: "Evidence.pdf" });
+  unused = 2;
+  await act(async () => signal.change());
+  expect(
+    within(await filesMenu()).getByRole("menuitem", {
+      name: "Clean up unused files…",
+    }),
+  ).toBeTruthy();
+});
+
+test("Recent continues paging when a failed type count is older than the page", async () => {
+  const signal = fakeChangeSignal();
+  const firstPage = Array.from({ length: 50 }, (_, index) =>
+    file(`Report ${index + 1}.pdf`, addedOn(0)),
+  );
+  let changed = false;
+  const readFirst = vi.fn(() => firstPage);
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_browse_counts") {
+      if (changed) throw new Error("The Workspace is busy");
+      return browseCounts(50);
+    }
+    if (command === "browse_attachments" && args && "offset" in args)
+      return args.offset === 0
+        ? readFirst()
+        : [file("New report.pdf", addedOn(0))];
+    return bridgeDefault(command);
+  });
+  render(
+    <TestReads signal={signal}>
+      <AttachmentLibrary />
+    </TestReads>,
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await screen.findByRole("button", { name: "Report 1.pdf" });
+  changed = true;
+  await act(async () => signal.change());
+  await screen.findByRole("alert");
+  await waitFor(() => expect(readFirst).toHaveBeenCalledTimes(2));
+  fireEvent.click(screen.getByRole("button", { name: "Show 50 more files" }));
+  await screen.findByRole("button", { name: "New report.pdf" });
 });
 
 test.each(["Recent", "Quarantine"] as const)(

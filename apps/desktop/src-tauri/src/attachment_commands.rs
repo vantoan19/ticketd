@@ -466,6 +466,15 @@ pub fn attachment_home_set(
 }
 
 #[tauri::command(async)]
+pub fn attachment_plan_set(
+    id: String,
+) -> Result<Vec<ticketd_core::AttachmentBrowseRow>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.attachment_plan_set(&id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
 pub fn browse_attachments(
     file_type: ticketd_core::AttachmentBrowseType,
     sort: ticketd_core::AttachmentBrowseSort,

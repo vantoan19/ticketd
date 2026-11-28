@@ -616,6 +616,11 @@ export const attachments = {
       .array(attachmentBrowseRowSchema)
       .parse(await invoke("attachment_home_set", { id }));
   },
+  async planSet(id: string) {
+    return z
+      .array(attachmentBrowseRowSchema)
+      .parse(await invoke("attachment_plan_set", { id }));
+  },
   async finished(offset: number, fileType: AttachmentBrowseType) {
     return z.array(attachmentBrowseRowSchema).parse(
       await invoke("finished_attachments", {

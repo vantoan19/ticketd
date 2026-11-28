@@ -33,6 +33,12 @@ const homeSet = read({
   failure: "load the file set",
 });
 
+const planSet = read({
+  key: "file-plan-set",
+  call: (id: string) => attachments.planSet(id),
+  failure: "load the Plan's files",
+});
+
 type Browse = {
   fileType: AttachmentBrowseType;
   sort: AttachmentBrowseSort;
@@ -88,6 +94,10 @@ export function useAttachmentHomeSet(anchor: string | null) {
   return useRead(homeSet, anchor ?? skip);
 }
 
+export function useAttachmentPlanSet(id: string | null) {
+  return useRead(planSet, id ?? skip);
+}
+
 export function useBrowseFiles(
   args: Browse,
   open: boolean,
@@ -105,7 +115,7 @@ export function useWorkGroup(
   args: WorkGroup,
   open: boolean,
   defer: boolean,
-  total: number,
+  total: number | undefined,
 ) {
   return filePage(
     usePagedRead(workGroup, args, { active: open, defer }),
@@ -120,7 +130,7 @@ function filePage(
   total: number | undefined,
 ) {
   const rows = open ? (page.value ?? []) : [];
-  const remaining = total === undefined ? ATTACHMENT_PAGE : total - rows.length;
+  const remaining = (total ?? 0) - rows.length;
   return {
     open,
     rows,
@@ -129,6 +139,12 @@ function filePage(
     retry: page.retry,
     showMore: page.showMore,
     loadingMore: page.loadingMore,
-    more: page.more ? Math.max(0, Math.min(ATTACHMENT_PAGE, remaining)) : 0,
+    // A separately read total can lag behind a full page. It only labels the
+    // next page when it accounts for files beyond the rows already loaded.
+    more: page.more
+      ? remaining > 0
+        ? Math.min(ATTACHMENT_PAGE, remaining)
+        : ATTACHMENT_PAGE
+      : 0,
   };
 }

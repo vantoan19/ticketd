@@ -203,6 +203,58 @@ test("the full-width header, J and K, and the strip walk the complete home set",
   expect(last.getAttribute("aria-current")).toBe("true");
 });
 
+test("a rename finishing after a file strip selection leaves the new file and editor in place", async () => {
+  serveFiles();
+  const serve = vi.mocked(invoke).getMockImplementation()!;
+  let resolveRename!: (attachment: Attachment) => void;
+  const saving = new Promise<Attachment>((resolve) => {
+    resolveRename = resolve;
+  });
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "rename_attachment") return saving;
+    if (command === "open_attachment") return;
+    return serve(command, args);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  await openFromRecent();
+  fireEvent.click(screen.getByRole("button", { name: "View full width" }));
+  const strip = await screen.findByRole("group", { name: "File set" });
+  const pane = screen.getByRole("region", { name: "File preview" });
+  async function startRename() {
+    const more = within(pane).getByRole("button", { name: "More actions" });
+    fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
+    return screen.getByRole("textbox", { name: "Display name" });
+  }
+  const displayName = "After with a new name";
+  fireEvent.change(await startRename(), { target: { value: displayName } });
+  fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+  expect(invoke).toHaveBeenCalledWith(
+    "rename_attachment",
+    expect.objectContaining({ id: after.id }),
+  );
+
+  const other = await within(strip).findByRole("button", {
+    name: before.display_name,
+  });
+  fireEvent.click(other);
+  await within(pane).findByRole("img", { name: before.display_name });
+  expect(other.getAttribute("aria-current")).toBe("true");
+  expect(await startRename()).toHaveProperty("value", before.display_name);
+  await act(async () => resolveRename({ ...after, display_name: displayName }));
+  expect(screen.getByRole("textbox", { name: "Display name" })).toHaveProperty(
+    "value",
+    before.display_name,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(
+    within(pane).getByRole("heading", { name: before.display_name }),
+  ).toBeTruthy();
+  fireEvent.click(within(pane).getByRole("button", { name: "Open file" }));
+  expect(invoke).toHaveBeenCalledWith("open_attachment", { id: before.id });
+});
+
 test.each(["Finished work", "a saved link"])(
   "a file from %s keeps all files in its home",
   async (source) => {

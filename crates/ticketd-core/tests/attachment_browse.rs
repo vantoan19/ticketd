@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)] // Setup failures fail the test.
 
+use std::path::Path;
 use ticketd_core::{
     Attachment, AttachmentBrowseSort as Sort, AttachmentBrowseType as Type, AttachmentState,
     Workspace,
@@ -9,6 +10,87 @@ fn import(workspace: &mut Workspace, name: &str, bytes: &[u8]) -> Attachment {
     workspace
         .import_attachment_bytes(name, name, bytes, |_, _| true)
         .unwrap()
+}
+
+fn workspace_with_abandoned_upload(directory: &Path) -> Workspace {
+    let path = directory.join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let faults = rusqlite::Connection::open(&path).unwrap();
+    faults
+        .execute_batch(
+            "CREATE TRIGGER fail_upload BEFORE INSERT ON attachments
+             BEGIN SELECT RAISE(ABORT, 'failed metadata save'); END;",
+        )
+        .unwrap();
+    assert!(
+        workspace
+            .import_attachment_bytes("abandoned", "Recovered.pdf", b"report", |_, _| true)
+            .is_err()
+    );
+    faults.execute_batch("DROP TRIGGER fail_upload;").unwrap();
+    workspace
+}
+
+#[test]
+fn recent_recovers_a_completed_upload_before_browsing() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = workspace_with_abandoned_upload(dir.path());
+
+    let rows = workspace
+        .browse_attachments(Type::Pdfs, Sort::Added, false, 10, 0)
+        .unwrap();
+
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].attachment.original_filename, "Recovered.pdf");
+}
+
+#[test]
+fn type_totals_recover_a_completed_upload_before_counting() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = workspace_with_abandoned_upload(dir.path());
+
+    let counts = workspace.attachment_browse_counts(false).unwrap();
+
+    assert_eq!(counts.all, 1);
+    assert_eq!(counts.pdfs, 1);
+    assert_eq!(counts.quarantined, 0);
+}
+
+#[test]
+fn current_work_recovers_a_completed_upload_in_its_unused_total() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = workspace_with_abandoned_upload(dir.path());
+
+    let work = workspace.current_work_attachments().unwrap();
+
+    assert_eq!((work.current, work.finished, work.unused), (0, 0, 1));
+}
+
+#[test]
+fn unused_files_recovers_a_completed_upload_before_paging() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = workspace_with_abandoned_upload(dir.path());
+
+    let rows = workspace.unused_attachments_page(10, 0).unwrap();
+
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].attachment.original_filename, "Recovered.pdf");
+}
+
+#[test]
+fn files_search_recovers_a_completed_upload_before_matching_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = workspace_with_abandoned_upload(dir.path());
+
+    let matches = workspace
+        .search_files("Recovered", AttachmentState::All, 10)
+        .unwrap();
+
+    assert_eq!(matches.names_count, 1);
+    assert_eq!(
+        matches.names[0].attachment.original_filename,
+        "Recovered.pdf"
+    );
 }
 
 #[test]

@@ -20,6 +20,8 @@ import type {
 import { Visibility } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { bridgeDefault } from "@/test/bridge-defaults";
+import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 import { AttachmentPreview } from "./AttachmentPreview";
 
@@ -53,12 +55,12 @@ const rows = [
   attachment: {
     id: String(index),
     display_name: name,
-    original_filename: `${index}.png`,
+    original_filename: index === 4 ? "notes.pdf" : `${index}.png`,
     size_bytes: 1024,
     kind: "local_snapshot",
     locator: `${index}/bytes/${index}.png`,
   },
-  family: "image",
+  family: index === 4 ? "pdf" : "image",
   home: ticket,
   used_in: 1,
   pdf_pages: null,
@@ -85,21 +87,37 @@ function serveFiles(home: AttachmentHome = ticket) {
       case "search_files":
         return {
           names: [],
-          homes: [
-            {
-              source: {
-                kind: "plan",
-                id: "plan-1",
-                title: "Release checklist",
-              },
-              files: homeRows,
-            },
-          ],
+          homes:
+            args && "search" in args && args.search === "release"
+              ? [
+                  {
+                    source: {
+                      kind: "plan",
+                      id: "plan-1",
+                      title: "Release checklist",
+                    },
+                    files: homeRows.slice(0, 4),
+                  },
+                ]
+              : [],
           names_count: 0,
-          work_count: homeRows.length,
+          work_count:
+            args && "search" in args && args.search === "release" ? 4 : 0,
         };
       case "attachment_home_set":
+      case "attachment_plan_set":
         return homeRows;
+      case "attachment_browse_counts":
+        return {
+          all: 5,
+          pictures: 4,
+          pdfs: 1,
+          reports: 0,
+          text: 0,
+          archives: 0,
+          video: 0,
+          quarantined: 0,
+        };
       case "attachment_availability":
         return [];
       case "record_attachment_open":
@@ -122,7 +140,7 @@ function serveFiles(home: AttachmentHome = ticket) {
         };
       }
       default:
-        throw new Error(`Unexpected ${command}`);
+        return bridgeDefault(command);
     }
   });
 }
@@ -330,7 +348,7 @@ test("the viewer crumb shows the complete Document home and any tile can open in
   await waitFor(() => expect(close).toHaveBeenCalledOnce());
 });
 
-test("a narrow contact sheet takes the pane and Back to Files restores its stack focus", async () => {
+function mockNarrowViewport() {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -353,6 +371,10 @@ test("a narrow contact sheet takes the pane and Back to Files restores its stack
       unobserve() {}
     },
   );
+}
+
+test("a narrow contact sheet takes the pane and Back to Files restores its stack focus", async () => {
+  mockNarrowViewport();
   serveFiles();
   render(<AttachmentLibrary />, { wrapper: TestReads });
 
@@ -372,28 +394,113 @@ test("a narrow contact sheet takes the pane and Back to Files restores its stack
   expect(document.activeElement).toBe(stack);
 });
 
-test("a Plan search stack opens its matching files and can open the Plan", async () => {
-  serveFiles();
+test("a filtered Plan stack opens and walks the whole set, then restores focus after opening a file outside the filter", async () => {
+  mockNarrowViewport();
+  serveFiles({
+    ...ticket,
+    plan: { id: "plan-1", name: "Release checklist", archived: false },
+  });
   const openPlan = vi.fn();
   render(<AttachmentLibrary onOpenPlan={openPlan} />, { wrapper: TestReads });
+  fireEvent.pointerDown(
+    await screen.findByRole("button", { name: "More library actions" }),
+    { button: 0, ctrlKey: false },
+  );
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: /^Pictures\s*4$/ }),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Search files" }));
   fireEvent.change(screen.getByRole("searchbox", { name: "Search files" }), {
     target: { value: "release" },
   });
   const stack = await screen.findByRole("button", {
-    name: "Release checklist, 5 files",
+    name: "Release checklist, 4 files",
   });
   fireEvent.click(stack);
   const sheet = screen.getByRole("region", { name: "Contact sheet" });
-  const tiles = within(sheet).getByRole("list", {
+  const tiles = await within(sheet).findByRole("list", {
     name: "Contact sheet files",
   });
   expect(within(tiles).getAllByRole("button")).toHaveLength(5);
+  expect(invoke).toHaveBeenCalledWith(
+    "search_files",
+    expect.objectContaining({ fileType: "pictures" }),
+  );
+  expect(invoke).toHaveBeenCalledWith("attachment_plan_set", { id: "plan-1" });
   fireEvent.click(within(sheet).getByRole("button", { name: "Open Plan" }));
   expect(openPlan).toHaveBeenCalledWith("plan-1");
-  fireEvent.click(within(tiles).getByRole("button", { name: "Before dark" }));
+
+  fireEvent.click(
+    within(sheet).getByRole("button", { name: "Go through all" }),
+  );
+  const viewer = await screen.findByRole("dialog", { name: "Before light" });
+  expect(within(viewer).getByText("1 of 5")).toBeTruthy();
+  fireEvent.click(within(viewer).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  fireEvent.click(within(tiles).getByRole("button", { name: "Release notes" }));
+  const pane = screen.getByRole("region", { name: "File preview" });
   expect(
-    await screen.findByRole("heading", { name: "Before dark" }),
+    await within(pane).findByRole("heading", { name: "Release notes" }),
   ).toBeTruthy();
+  fireEvent.click(within(pane).getByRole("button", { name: "Back to Files" }));
+  expect(screen.queryByRole("button", { name: "Release notes" })).toBeNull();
   expect(stack.getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(stack);
+});
+
+test("Back focuses the search input when the originating stack is gone", async () => {
+  serveFiles();
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("button", { name: "Search files" }));
+  const field = screen.getByRole("searchbox", { name: "Search files" });
+  fireEvent.change(field, { target: { value: "release" } });
+  const stack = await screen.findByRole("button", {
+    name: "Release checklist, 4 files",
+  });
+  fireEvent.click(stack);
+  await screen.findByRole("list", { name: "Contact sheet files" });
+
+  fireEvent.change(field, { target: { value: "new query" } });
+  await screen.findByText("No files match “new query”");
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Contact sheet" })).getByRole(
+      "button",
+      { name: "Back to Files" },
+    ),
+  );
+  expect(stack.isConnected).toBe(false);
+  expect(document.activeElement).toBe(field);
+});
+
+test("refreshing a contact sheet keeps its scroll while another home opens at the top", () => {
+  serveFiles();
+  const source = {
+    kind: "plan",
+    id: "plan-1",
+    title: "Release checklist",
+  } as const;
+  const actions = {
+    onRetry: vi.fn(),
+    onBrowse: vi.fn(),
+    onSelect: vi.fn(),
+    onBack: vi.fn(),
+  };
+  const sheet = (id: string, files: typeof rows) => (
+    <AttachmentContactSheet
+      source={{ ...source, id }}
+      rows={files}
+      failure={null}
+      backLabel="Back to Files"
+      {...actions}
+    />
+  );
+  const view = render(sheet(source.id, rows), { wrapper: TestReads });
+  const scroller = () =>
+    screen.getByRole("list", { name: "Contact sheet files" }).parentElement!;
+  scroller().scrollTop = 240;
+  view.rerender(sheet(source.id, rows.slice(1)));
+  expect(scroller().scrollTop).toBe(240);
+  view.rerender(sheet("plan-2", rows));
+  expect(scroller().scrollTop).toBe(0);
 });

@@ -17,7 +17,12 @@ import { syncApi } from "@/lib/sync-api";
 import { DriveAccessRecovery } from "./DriveAccessRecovery";
 import { HtmlStage } from "./HtmlStage";
 import { ImageStage } from "./ImageStage";
-import { PdfStage, type StageKeys } from "./PdfStage";
+import {
+  PdfStage,
+  type CapturePdfPosition,
+  type PdfReadingPosition,
+  type StageKeys,
+} from "./PdfStage";
 import { PreviewLoading, PreviewState, RetryActions } from "./PreviewState";
 import { SVG_LIMIT, SvgStage } from "./SvgStage";
 import { TextStage } from "./TextStage";
@@ -88,6 +93,8 @@ export function PreviewStage({
   stageRef,
   place,
   fading = false,
+  capturePdfPosition,
+  pdfReadingPosition,
 }: {
   preview: Preview;
   /** The viewer's stage takes focus when it opens, so the reading keys work at once. */
@@ -96,6 +103,8 @@ export function PreviewStage({
   place?: string | undefined;
   /** A file reached by Previous or Next fades in; the first one does not. */
   fading?: boolean;
+  capturePdfPosition?: CapturePdfPosition;
+  pdfReadingPosition?: PdfReadingPosition | undefined;
   onReplace: (() => void) | undefined;
   onRestoreBackup: (() => void) | undefined;
   onChanged: (() => void) | undefined;
@@ -384,6 +393,8 @@ export function PreviewStage({
         onRetry={preview.retry}
         scrollerRef={scroller}
         keysRef={stageKeys}
+        capturePosition={capturePdfPosition}
+        readingPosition={pdfReadingPosition}
       />
     );
   } else if (info?.html && file) {

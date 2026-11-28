@@ -614,3 +614,33 @@ test("Finished work and Unused load on opening, page in, and offer Clean up", as
     await screen.findByRole("dialog", { name: "Clean up unused files" }),
   ).toBeTruthy();
 });
+
+test("Unused pages past an older Current work count", async () => {
+  const unused = Array.from({ length: 51 }, (_, index) => ({
+    ...row(`Unused file ${index + 1}`),
+    home: null,
+    used_in: 0,
+  }));
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "current_work_attachments")
+      return {
+        current: 0,
+        groups: [],
+        finished: 0,
+        unused: 50,
+        unused_size_bytes: 200,
+      };
+    if (command === "unused_attachments" && args && "offset" in args) {
+      const offset = Number(args.offset);
+      return unused.slice(offset, offset + 50);
+    }
+    return bridgeDefault(command);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Unused · 200 B\s*50/ }),
+  );
+  await screen.findByRole("button", { name: "Unused file 1" });
+  fireEvent.click(screen.getByRole("button", { name: "Show 50 more files" }));
+  await screen.findByRole("button", { name: "Unused file 51" });
+});

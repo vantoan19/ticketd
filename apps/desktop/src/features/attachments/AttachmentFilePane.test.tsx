@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -14,7 +15,7 @@ import type { Attachment, AttachmentHome } from "@/lib/api/attachments";
 import { setPreference } from "@/lib/preferences";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
-import { AttachmentPreview } from "./AttachmentPreview";
+import { AttachmentPreview, AttachmentPreviewPane } from "./AttachmentPreview";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -151,6 +152,44 @@ test.each([
     ).toBeTruthy();
   },
 );
+
+test("a stale row home stops showing once the loaded preview has no home", async () => {
+  let resolvePreview!: (response: unknown) => void;
+  const pending = new Promise((resolve) => {
+    resolvePreview = resolve;
+  });
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_availability") return [];
+    if (command === "attachment_preview") return pending;
+    return null;
+  });
+  render(
+    <AttachmentPreviewPane
+      file={file}
+      initialHome={ticket}
+      onOpenHome={() => {}}
+      onClose={() => {}}
+      onChanged={() => {}}
+    />,
+  );
+  expect(screen.getByRole("button", { name: ticket.reference })).toBeTruthy();
+  await act(async () =>
+    resolvePreview({
+      attachment: file,
+      home: null,
+      status: "available",
+      media_type: "image/png",
+      can_open: true,
+      message: null,
+      usage: { total: 0, entries: [], legacy_drafts_pending: false },
+    }),
+  );
+  expect(
+    await screen.findByRole("img", { name: file.display_name }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: ticket.reference })).toBeNull();
+});
 
 test("I opens Details, and Files and the viewer remember the same choice", async () => {
   setPreference("attachmentDetails", false);

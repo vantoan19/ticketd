@@ -70,9 +70,9 @@ import { AttachmentWorkList } from "./AttachmentWorkList";
 import { FilesListLoading } from "./FilesListLoading";
 import {
   useAttachmentHomeSet,
+  useAttachmentPlanSet,
   useBrowseFiles,
   useFileTypeCounts,
-  useFilesCurrentWork,
 } from "./file-reads";
 import { useAttachmentWork } from "./use-attachment-work";
 import { ATTACHMENT_PAGE, useAttachmentSearch } from "./use-attachment-search";
@@ -85,6 +85,12 @@ export type AttachmentCommands = {
   more: (() => void) | null;
   back: (() => void) | null;
 };
+
+type Selection = { anchor: string; stackId?: string | undefined } & (
+  | { kind: "file"; file: Attachment; renameRequest: number }
+  | { kind: "sheet"; source: AttachmentStack["source"] }
+);
+
 export function AttachmentLibrary({
   onCommandsChange,
   onOpenPlan,
@@ -122,25 +128,17 @@ function Library({
   const [cleanup, setCleanup] = useState(false);
   const [purging, setPurging] = useState<Attachment | null>(null);
   const [removing, setRemoving] = useState<Attachment | null>(null);
-  const [selection, setSelection] = useState<
-    | { kind: "file"; file: Attachment; anchor: string; renameRequest: number }
-    | {
-        kind: "sheet";
-        source: AttachmentStack["source"];
-        anchor: string;
-        stack?: AttachmentStack;
-      }
-    | null
-  >(null);
+  const [selection, setSelection] = useState<Selection | null>(null);
   const chosenFile = selection?.kind === "file" ? selection : null;
   const sheet = selection?.kind === "sheet" ? selection : null;
   const selected = chosenFile?.file ?? null;
   const [walkFile, setWalkFile] = useState<Attachment | null>(null);
-  function selectFile(file: Attachment, rename = false) {
+  function selectFile(file: Attachment, rename = false, stackId?: string) {
     setSelection((previous) => ({
       kind: "file",
       file,
       anchor: file.id,
+      stackId,
       renameRequest:
         rename && previous?.kind === "file"
           ? previous.renameRequest + 1
@@ -150,10 +148,20 @@ function Library({
   function selectStack(stack: AttachmentStack) {
     const anchor = stack.files[0]?.attachment.id;
     if (anchor)
-      setSelection({ kind: "sheet", source: stack.source, anchor, stack });
+      setSelection({
+        kind: "sheet",
+        source: stack.source,
+        anchor,
+        stackId: stack.id,
+      });
   }
   function openHome(home: AttachmentHome, file: Attachment) {
-    setSelection({ kind: "sheet", source: home, anchor: file.id });
+    setSelection({
+      kind: "sheet",
+      source: home,
+      anchor: file.id,
+      stackId: chosenFile?.stackId,
+    });
   }
   const { openFiles } = usePreferences();
   const workspace = useRef<HTMLDivElement>(null);
@@ -170,42 +178,49 @@ function Library({
   }, []);
   const expanded = !narrow && openFiles === "expanded";
   const listShown = !selection || (!narrow && (!expanded || sheet !== null));
-  const anchor =
-    sheet?.source.kind === "plan"
+  const sheetPlan = sheet?.source.kind === "plan" ? sheet.source : null;
+  const currentSet = useAttachmentHomeSet(
+    sheetPlan
       ? null
-      : (sheet?.anchor ?? (expanded ? chosenFile?.anchor : null) ?? null);
-  const currentSet = useAttachmentHomeSet(anchor);
-  const sheetRows =
-    sheet?.source.kind === "plan" ? sheet.stack?.files : currentSet.value;
+      : (sheet?.anchor ?? (expanded ? chosenFile?.anchor : null) ?? null),
+  );
+  const planSet = useAttachmentPlanSet(sheetPlan?.id ?? null);
+  const sheetSet = sheetPlan ? planSet : currentSet;
+  const sheetRows = sheetSet.value;
   const setMember = currentSet.value?.find(
     ({ attachment }) => attachment.id === selected?.id,
   );
   const addTrigger = useRef<HTMLButtonElement>(null);
+  const listPane = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const searchTrigger = useRef<HTMLButtonElement>(null);
   const [previewCommands, setPreviewCommands] =
     useState<AttachmentPreviewCommands | null>(null);
-  const returnRow = useRef<string | null>(null);
+  const returnTo = useRef<readonly (string | undefined)[] | null>(null);
   const closePreview = useCallback(() => {
     if (!selection) return;
-    returnRow.current =
+    returnTo.current =
       selection.kind === "sheet"
-        ? (selection.stack?.id ?? selection.anchor)
-        : selection.anchor;
+        ? [selection.stackId, selection.anchor]
+        : [selection.anchor, selection.stackId];
     setSelection(null);
   }, [selection]);
   useLayoutEffect(() => {
-    if (selection || !returnRow.current) return;
-    const id = returnRow.current;
-    returnRow.current = null;
+    if (selection || !returnTo.current) return;
+    const ids = returnTo.current;
+    returnTo.current = null;
     const rows = [
       ...(list.current?.querySelectorAll<HTMLButtonElement>(
         "[data-slot='attachment-row']",
       ) ?? []),
     ];
-    (
-      rows.find((row) => row.dataset.id === id) ?? searchTrigger.current
-    )?.focus();
+    const row = ids
+      .map((id) => id && rows.find((row) => row.dataset.id === id))
+      .find(Boolean);
+    const search = listPane.current?.querySelector<HTMLInputElement>(
+      "input[type='search']",
+    );
+    (row || search || searchTrigger.current)?.focus();
   }, [selection]);
   const closeSearch = () => {
     setSearch("");
@@ -241,6 +256,7 @@ function Library({
   const showCurrent = view === "current" && !searching && !quarantined;
   const showRecent = view === "recent" && !searching && !quarantined;
   const showQuarantine = quarantined && !searching;
+  const showBrowse = showRecent || showQuarantine;
   const holdLiveChanges = listShown && (hovered || listFocused);
   const { files, matches, loading, pending, error, answered, more, known } =
     useAttachmentSearch(
@@ -261,50 +277,45 @@ function Library({
     openedHere,
     fileType,
   );
-  // Cleanup is workspace-wide. Reuse the all-types read when browsing has loaded it.
-  const cleanupCount = useFilesCurrentWork("all", false, holdLiveChanges);
   const countRead = useFileTypeCounts(quarantined, listShown, holdLiveChanges);
   const counts = countRead.value ?? null;
-  const recent = useBrowseFiles(
-    { fileType, sort, quarantined: false },
-    showRecent && listShown,
+  const browse = useBrowseFiles(
+    { fileType, sort, quarantined },
+    showBrowse && listShown,
     holdLiveChanges,
-    !quarantined ? counts?.[fileType] : undefined,
-  );
-  const quarantine = useBrowseFiles(
-    { fileType, sort, quarantined: true },
-    showQuarantine && listShown,
-    holdLiveChanges,
-    quarantined ? counts?.[fileType] : undefined,
+    countRead.current ? counts?.[fileType] : undefined,
   );
   // Visits are device-local. Refresh only the active sort that uses them,
   // after the user leaves the list so an open file cannot jump under the pointer.
-  const openOrder = useRef(openedHere);
-  const retryRecent = recent.retry;
+  const openOrder = useRef(new Map<string, ReadonlyMap<string, string>>());
+  const browseScope = `${quarantined}:${fileType}`;
+  const retryBrowse = browse.retry;
   useEffect(() => {
     if (
       !listShown ||
       holdLiveChanges ||
-      !showRecent ||
+      !showBrowse ||
       sort !== "opened" ||
-      !recent.loaded ||
-      openOrder.current === openedHere
+      !browse.loaded ||
+      !openedHere.size ||
+      openOrder.current.get(browseScope) === openedHere
     )
       return;
-    openOrder.current = openedHere;
-    void retryRecent();
+    openOrder.current.set(browseScope, openedHere);
+    void retryBrowse();
   }, [
     listShown,
     holdLiveChanges,
-    showRecent,
+    showBrowse,
     sort,
-    recent.loaded,
+    browse.loaded,
+    browseScope,
     openedHere,
-    retryRecent,
+    retryBrowse,
   ]);
-  const recentFiles = applyAttachmentOpens(recent.rows, openedHere);
+  const browseFiles = applyAttachmentOpens(browse.rows, openedHere);
   const recentGroups =
-    sort === "added" ? attachmentRecentGroups(recentFiles) : [];
+    showRecent && sort === "added" ? attachmentRecentGroups(browseFiles) : [];
   const searchFolds = current.folds;
   const searchNames = useMemo(
     () => (matches ? applyAttachmentOpens(matches.names, openedHere) : []),
@@ -332,14 +343,14 @@ function Library({
       : showRecent
         ? recentGroups.flatMap(({ entries }) => entries)
         : searchEntries;
-    const stack =
-      entries.find(
-        (entry): entry is AttachmentStack =>
-          "files" in entry &&
-          entry.files.some(({ attachment }) => attachment.id === file.id),
-      ) ?? sheet?.stack;
-    if (stack) current.folds.setOpen(stack.id, true);
-    selectFile(file);
+    const stack = entries.find(
+      (entry): entry is AttachmentStack =>
+        "files" in entry &&
+        entry.files.some(({ attachment }) => attachment.id === file.id),
+    );
+    const stackId = stack?.id ?? sheet?.stackId;
+    if (stackId) current.folds.setOpen(stackId, true);
+    selectFile(file, false, sheet?.stackId ?? stackId);
   }
   const hasCurrentFiles = Boolean(
     current.work &&
@@ -351,7 +362,7 @@ function Library({
     (showCurrent
       ? current.work !== null && !hasCurrentFiles
       : showRecent
-        ? recent.loaded && !recent.failure && recentFiles.length === 0
+        ? browse.loaded && !browse.failure && browseFiles.length === 0
         : !loading &&
           !error &&
           !hasSearchFiles &&
@@ -359,13 +370,11 @@ function Library({
           answered.search.trim() === "");
   const visibleFiles = showCurrent
     ? current.visibleFiles
-    : showRecent
-      ? recentFiles
-      : showQuarantine
-        ? quarantine.rows
-        : matches
-          ? [...searchNames, ...searchEntries.flatMap((entry) => entry.files)]
-          : files;
+    : showBrowse
+      ? browseFiles
+      : matches
+        ? [...searchNames, ...searchEntries.flatMap((entry) => entry.files)]
+        : files;
   const availability = useAvailability(
     visibleFiles
       .filter(({ attachment }) => attachment.kind === "local_snapshot")
@@ -395,7 +404,7 @@ function Library({
     list,
     visibleIds,
     "attachments-move",
-    selected?.id ?? sheet?.stack?.id,
+    selected?.id ?? sheet?.stackId,
   );
   function restore(file: Attachment) {
     void attachments
@@ -443,12 +452,6 @@ function Library({
       <>
         {!inPreview && (
           <>
-            <DropdownMenuItem onSelect={() => selectFile(file)}>
-              Open
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => selectFile(file, true)}>
-              Rename…
-            </DropdownMenuItem>
             {availability.of(file.id)?.state === "not_downloaded" && (
               <DropdownMenuItem onSelect={() => download(file)}>
                 Download
@@ -546,7 +549,9 @@ function Library({
                 sort={sort}
                 fileType={fileType}
                 counts={counts}
-                unusedCount={cleanupCount.value?.unused}
+                unusedCount={
+                  fileType === "all" ? current.unusedTotal : undefined
+                }
                 onSort={(order) => {
                   setSort(order);
                   if (!quarantined) setView("recent");
@@ -596,6 +601,7 @@ function Library({
         open={selected?.id === file.id}
         roving={roving.item(file.id)}
         onOpen={() => selectFile(file)}
+        onRename={() => selectFile(file, true)}
         menu={fileActions(file, false)}
         query={searching ? query : ""}
       />
@@ -620,7 +626,7 @@ function Library({
     />
   );
   const loadingFiles = <FilesListLoading />;
-  const filePage = showRecent ? recent : showQuarantine ? quarantine : null;
+  const filePage = showBrowse ? browse : null;
   const browsePager = filePage && (
     <Pager
       more={filePage.more}
@@ -650,18 +656,18 @@ function Library({
               renderRow={renderRow}
               isThumbnailAvailable={isThumbnailAvailable}
               onSelectStack={selectStack}
-              selectedStackId={sheet?.stack?.id}
+              selectedStackId={sheet?.stackId}
             />
           )}
           onCleanup={() => setCleanup(true)}
         />
       );
   } else if (showRecent) {
-    if (recent.failure && !recent.loaded)
-      body = <FailureState failure={recent.failure} onRetry={recent.retry} />;
-    else if (!recent.loaded) body = loadingFiles;
+    if (browse.failure && !browse.loaded)
+      body = <FailureState failure={browse.failure} onRetry={browse.retry} />;
+    else if (!browse.loaded) body = loadingFiles;
     else if (libraryEmpty) body = empty;
-    else if (!recentFiles.length) body = emptyType;
+    else if (!browseFiles.length) body = emptyType;
     else
       body = (
         <>
@@ -678,25 +684,23 @@ function Library({
                 renderRow={renderRow}
                 isThumbnailAvailable={isThumbnailAvailable}
                 onSelectStack={selectStack}
-                selectedStackId={sheet?.stack?.id}
+                selectedStackId={sheet?.stackId}
               />
             </section>
           ))}
           {sort !== "added" && (
             <ul className="attachment-rows" aria-label="Files">
-              {recentFiles.map((row) => renderRow(row))}
+              {browseFiles.map((row) => renderRow(row))}
             </ul>
           )}
           {browsePager}
         </>
       );
   } else if (showQuarantine) {
-    if (quarantine.failure && !quarantine.loaded)
-      body = (
-        <FailureState failure={quarantine.failure} onRetry={quarantine.retry} />
-      );
-    else if (!quarantine.loaded) body = loadingFiles;
-    else if (!quarantine.rows.length) {
+    if (browse.failure && !browse.loaded)
+      body = <FailureState failure={browse.failure} onRetry={browse.retry} />;
+    else if (!browse.loaded) body = loadingFiles;
+    else if (!browseFiles.length) {
       const copy = emptyCopy("attachments-quarantine");
       body =
         fileType === "all" ? (
@@ -712,7 +716,7 @@ function Library({
       body = (
         <>
           <ul className="attachment-rows" aria-label="Quarantined files">
-            {quarantine.rows.map((row) => renderRow(row))}
+            {browseFiles.map((row) => renderRow(row))}
           </ul>
           {browsePager}
         </>
@@ -767,7 +771,7 @@ function Library({
                   renderRow={renderRow}
                   isThumbnailAvailable={isThumbnailAvailable}
                   onSelectStack={selectStack}
-                  selectedStackId={sheet?.stack?.id}
+                  selectedStackId={sheet?.stackId}
                   query={query}
                 />
               </section>
@@ -857,6 +861,7 @@ function Library({
       }}
     >
       <section
+        ref={listPane}
         className="attachment-list-pane"
         aria-label="Files"
         hidden={!listShown}
@@ -905,14 +910,10 @@ function Library({
         >
           {sheet ? (
             <AttachmentContactSheet
-              source={
-                sheet.source.kind === "plan"
-                  ? sheet.source
-                  : (sheetRows?.[0]?.home ?? sheet.source)
-              }
+              source={sheetPlan ?? sheetRows?.[0]?.home ?? sheet.source}
               rows={sheetRows}
-              failure={currentSet.failure}
-              onRetry={currentSet.retry}
+              failure={sheetSet.failure}
+              onRetry={sheetSet.retry}
               onBack={closePreview}
               backLabel="Back to Files"
               onBrowse={setWalkFile}

@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useAvailability } from "@/features/sync-review/availability";
 import { useSyncStatus } from "@/features/sync/sync-status";
 import {
@@ -18,6 +24,11 @@ import type { Size } from "./image-layout";
 export type PreviewTarget =
   { uri: string } | { id: string; initial?: Attachment };
 
+type PreviewError = {
+  source: "read" | "action";
+  failure: FailureDescription;
+};
+
 /**
  * Everything the preview knows and does about one file, shared by the viewer
  * dialog and the library's detail pane. Viewing never edits content.
@@ -35,7 +46,8 @@ export function usePreview(
   const [attempt, setAttempt] = useState(0);
   const refreshDrive = useCallback(() => setAttempt((value) => value + 1), []);
   const [failed, setFailed] = useState(false);
-  const [error, setError] = useState<FailureDescription | null>(null);
+  const [previewError, setError] = useState<PreviewError | null>(null);
+  const error = previewError?.failure ?? null;
   const [busy, setBusy] = useState(false);
   const generation = useRef(0);
   const id = "id" in target ? target.id : undefined;
@@ -51,7 +63,6 @@ export function usePreview(
   // What the viewer shows now, for work that finishes later: it must not touch
   // the state of a file that was stepped to in the meantime.
   const latest = useRef({
-    identity,
     visit,
     fileId: undefined as string | undefined,
   });
@@ -69,8 +80,8 @@ export function usePreview(
   const availability = useAvailability(
     file && file.kind !== "external_reference" ? [file.id] : [],
   );
-  useEffect(() => {
-    latest.current = { identity, visit, fileId: file?.id };
+  useLayoutEffect(() => {
+    latest.current = { visit, fileId: file?.id };
   });
   const stored = file ? availability.of(file.id) : undefined;
   // The bytes are still in the sync storage, or on their way: there is nothing to preview
@@ -102,7 +113,10 @@ export function usePreview(
       .catch((reason: unknown) => {
         // The failure belongs to the file that started the download.
         if (latest.current.fileId === absent)
-          setError(describeFailure(reason, "download"));
+          setError({
+            source: "action",
+            failure: describeFailure(reason, "download"),
+          });
       });
   }, [absent, download]);
   useEffect(() => {
@@ -118,6 +132,7 @@ export function usePreview(
       setWorkspace(owningWorkspace);
       setFile(preview.attachment);
       setInfo(preview);
+      setError((previous) => (previous?.source === "read" ? null : previous));
       read = true;
       setCopy(null);
       if (preview.attachment.kind === "external_reference") {
@@ -128,7 +143,10 @@ export function usePreview(
       if (generation.current !== current) return;
       // A neighbor read ahead is not kept over a read of the file itself that failed.
       if (!read) setInfo(null);
-      setError(describeFailure(reason, "load the preview"));
+      setError({
+        source: "read",
+        failure: describeFailure(reason, "load the preview"),
+      });
     });
     return () => {
       generation.current += 1;
@@ -145,7 +163,7 @@ export function usePreview(
       await run();
     } catch (reason) {
       if (latest.current.visit === target)
-        setError(describeFailure(reason, verb));
+        setError({ source: "action", failure: describeFailure(reason, verb) });
     } finally {
       if (latest.current.visit === target) setBusy(false);
     }
@@ -179,6 +197,8 @@ export function usePreview(
     if (latest.current.fileId === fileId) retry();
   }
   function renamed(next: Attachment) {
+    if (latest.current.visit !== visit || latest.current.fileId !== next.id)
+      return;
     setFile(next);
     setInfo((previous) =>
       previous ? { ...previous, attachment: next } : null,
@@ -204,7 +224,6 @@ export function usePreview(
     retryIfShown,
     renamed,
     error,
-    setError,
     busy,
     action,
     availability,

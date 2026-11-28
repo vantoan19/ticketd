@@ -108,6 +108,7 @@ impl Workspace {
         &self,
         quarantined: bool,
     ) -> Result<AttachmentBrowseCounts, Error> {
+        self.recover_uploads()?;
         let mut statement = self.connection.prepare(
             "SELECT original_filename, quarantined FROM attachments
              WHERE purge_state = 'retained' OR (quarantined = 1 AND purge_state = 'pending')",
@@ -146,6 +147,7 @@ impl Workspace {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        self.recover_uploads()?;
         let order = sort.order();
         let homes = home_ctes();
         let usage = usage();

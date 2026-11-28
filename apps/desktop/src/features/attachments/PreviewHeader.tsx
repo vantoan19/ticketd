@@ -7,6 +7,7 @@ import {
   useState,
   type ReactElement,
   type ReactNode,
+  type Ref,
 } from "react";
 import {
   ArrowLeft,
@@ -166,9 +167,11 @@ function BrowseControls({
 function HomeCrumb({
   home,
   onOpenHome,
+  buttonRef,
 }: {
   home: AttachmentHome;
   onOpenHome: ((home: AttachmentHome) => void) | undefined;
+  buttonRef: Ref<HTMLButtonElement> | undefined;
 }) {
   const name = home.kind === "ticket" ? home.reference : home.title;
   const label =
@@ -187,6 +190,7 @@ function HomeCrumb({
         >
           {onOpenHome ? (
             <Button
+              ref={buttonRef}
               variant="ghost"
               size="inline"
               className="min-w-0 max-w-full"
@@ -231,6 +235,7 @@ export function PreviewHeader({
   position,
   onCommandsChange,
   onOpenHome,
+  homeCrumbRef,
   onOpenPlan,
   initialHome,
   paneWidth,
@@ -255,13 +260,14 @@ export function PreviewHeader({
   menuItems: ReactNode;
   pane?: boolean;
   onOpenHome?: ((home: AttachmentHome) => void) | undefined;
+  homeCrumbRef?: Ref<HTMLButtonElement>;
   onCommandsChange?:
     ((commands: AttachmentPreviewCommands | null) => void) | undefined;
   renaming: boolean;
   onRenamingChange: (renaming: boolean) => void;
 }) {
   const { file, info, busy, external, uploadedCopy, workspace } = preview;
-  const home = info?.home ?? initialHome;
+  const home = info ? info.home : initialHome;
   const expanded = paneWidth?.expanded ?? false;
   const plan = expanded ? home?.plan : null;
   const widthToggle = useRef<HTMLButtonElement>(null);
@@ -358,6 +364,7 @@ export function PreviewHeader({
       titleEditor={
         renaming && file ? (
           <RenameAttachment
+            key={file.id}
             file={file}
             onClose={() => onRenamingChange(false)}
             onRenamed={(next) => {
@@ -390,7 +397,13 @@ export function PreviewHeader({
                 </span>
               </>
             )}
-            {home && <HomeCrumb home={home} onOpenHome={onOpenHome} />}
+            {home && (
+              <HomeCrumb
+                home={home}
+                onOpenHome={onOpenHome}
+                buttonRef={homeCrumbRef}
+              />
+            )}
             <span aria-hidden="true" className="ui-pane-header-icon">
               <FileIcon family={family} />
             </span>

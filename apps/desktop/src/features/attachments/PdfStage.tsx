@@ -1,5 +1,7 @@
 import {
+  useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
@@ -39,6 +41,16 @@ type Loaded =
 /** What the stage's key handler is: the stage takes the keys, this reads them. */
 export type StageKeys = RefObject<((event: KeyboardEvent) => void) | null>;
 
+export type PdfReadingPosition = {
+  page: number;
+  zoom: number | "fit";
+  /** Distance from the page's top in the PDF's unscaled units. */
+  pageOffset: number;
+  left: number;
+};
+
+export type CapturePdfPosition = RefObject<(() => PdfReadingPosition) | null>;
+
 /**
  * A stored PDF: its pages as one scrolling column of paper (DESIGN.md section
  * 10), with a view bar for the page and the zoom. The bytes come from one
@@ -52,6 +64,8 @@ export function PdfStage({
   onRetry,
   scrollerRef,
   keysRef,
+  capturePosition,
+  readingPosition,
 }: {
   workspace: string;
   file: Attachment;
@@ -61,6 +75,8 @@ export function PdfStage({
   /** The scrolling stage this renders into. */
   scrollerRef: RefObject<HTMLElement | null>;
   keysRef: StageKeys;
+  capturePosition?: CapturePdfPosition | undefined;
+  readingPosition?: PdfReadingPosition | undefined;
 }) {
   const key = `${workspace}/${file.id}/${attempt}`;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -126,6 +142,8 @@ export function PdfStage({
       document={current.document}
       scrollerRef={scrollerRef}
       keysRef={keysRef}
+      capturePosition={capturePosition}
+      readingPosition={readingPosition}
     />
   );
 }
@@ -134,19 +152,24 @@ function PdfPages({
   document,
   scrollerRef,
   keysRef,
+  capturePosition,
+  readingPosition,
 }: {
   document: PdfDocument;
   scrollerRef: RefObject<HTMLElement | null>;
   keysRef: StageKeys;
+  capturePosition: CapturePdfPosition | undefined;
+  readingPosition: PdfReadingPosition | undefined;
 }) {
   const { pages } = document;
   const columnRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [pannable, setPannable] = useState(false);
   const { dragging, startPan } = useDragPan(scrollerRef);
-  const [zoom, setZoom] = useState<number | "fit">("fit");
-  const [page, setPage] = useState(1);
+  const [zoom, setZoom] = useState(readingPosition?.zoom ?? "fit");
+  const [page, setPage] = useState(readingPosition?.page ?? 1);
   const [draft, setDraft] = useState<string | null>(null);
+  const resume = useRef(readingPosition);
   // The point of the document in the middle of the view, kept across a zoom.
   const anchorRef = useRef<number | null>(null);
   // Where the view's middle was when it last scrolled: a resize that changes the Fit
@@ -158,7 +181,7 @@ function PdfPages({
   const jumped = useRef<{ index: number; top: number } | null>(null);
 
   // Fit follows the stage's width. Dragging is available when the page column overflows.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const stage = scrollerRef.current;
     const column = columnRef.current;
     if (!stage || !column) return;
@@ -180,10 +203,10 @@ function PdfPages({
   const layout = pageTops(pages, scale);
 
   /** The column's top, in the stage's scrolling content. */
-  function origin(stage: HTMLElement) {
+  const origin = useCallback((stage: HTMLElement) => {
     const top = columnRef.current?.getBoundingClientRect().top ?? 0;
     return top - stage.getBoundingClientRect().top + stage.scrollTop;
-  }
+  }, []);
 
   // The page that fills most of the view follows the scroll.
   useEffect(() => {
@@ -251,6 +274,37 @@ function PdfPages({
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scale]);
+
+  useLayoutEffect(() => {
+    const position = resume.current;
+    const stage = scrollerRef.current;
+    // Fit needs the new stage width before restoring the paper's position.
+    if (!position || !stage || !width || width !== stage.clientWidth) return;
+    resume.current = undefined;
+    const index = Math.min(position.page, pages.length) - 1;
+    stage.scrollTop =
+      origin(stage) + layout.tops[index]! + position.pageOffset * scale;
+    stage.scrollLeft = position.left;
+    jumped.current = { index, top: stage.scrollTop };
+    centerRef.current =
+      (stage.scrollTop - origin(stage) + stage.clientHeight / 2) / layout.total;
+  }, [layout, origin, pages.length, scale, scrollerRef, width]);
+
+  useImperativeHandle(
+    capturePosition,
+    () => () => {
+      const stage = scrollerRef.current;
+      return {
+        page,
+        zoom,
+        pageOffset: stage
+          ? (stage.scrollTop - origin(stage) - layout.tops[page - 1]!) / scale
+          : 0,
+        left: stage?.scrollLeft ?? 0,
+      };
+    },
+    [layout.tops, origin, page, scale, scrollerRef, zoom],
+  );
 
   function jump(target: number) {
     const stage = scrollerRef.current;

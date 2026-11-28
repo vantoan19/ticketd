@@ -14,10 +14,12 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { AttachmentPreview } from "./AttachmentPreview";
 import { ShellSlotProvider } from "@/components/ui/list-header";
-import type { Attachment } from "@/lib/api/attachments";
+import type { Attachment, AttachmentHome } from "@/lib/api/attachments";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { setPreference } from "@/lib/preferences";
+import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import reportSource from "@/test/fixtures/attachment-report.html?raw";
 import { fakePdf } from "@/test/fake-pdf";
 import { openPdf, PdfUnreadable } from "./pdf-document";
@@ -854,6 +856,145 @@ function servePdf() {
   });
 }
 
+test("the viewer returns from a home sheet to the PDF's reading position and breadcrumb", async () => {
+  let stageWidth = 800;
+  const clientWidth = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "clientWidth",
+  )!.get!;
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
+    function (this: Element) {
+      return this.classList.contains("attachment-preview-stage")
+        ? stageWidth
+        : clientWidth.call(this);
+    },
+  );
+  // jsdom has no layout. As the PDF scrolls, the column moves within the stage.
+  const bounds = Element.prototype.getBoundingClientRect;
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: Element) {
+      if (this.classList.contains("attachment-pdf"))
+        return new DOMRect(
+          0,
+          -(this.closest(".attachment-preview-stage")?.scrollTop ?? 0),
+        );
+      return bounds.call(this);
+    },
+  );
+  const home = {
+    kind: "ticket",
+    id: "ticket",
+    reference: "T-KQ12",
+    title: "Review refunds",
+    status: "In review",
+    plan: null,
+  } satisfies AttachmentHome;
+  const otherPdf = {
+    ...pdfFile,
+    id: "other-pdf",
+    display_name: "Other report",
+  };
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_availability") return [];
+    if (command === "attachment_preview")
+      return {
+        ...pdfPreview,
+        attachment:
+          (args as { id: string }).id === pdfFile.id ? pdfFile : otherPdf,
+        home,
+      };
+    if (command === "attachment_pdf") return new Uint8Array([37, 80, 68, 70]);
+    if (command === "attachment_home_set")
+      return [pdfFile, otherPdf].map((attachment) => ({
+        attachment,
+        family: "pdf",
+        pdf_pages: 8,
+        missing: false,
+        home,
+        used_in: 1,
+        opened: true,
+        last_opened_at: null,
+        legacy_drafts_pending: false,
+      }));
+    return null;
+  });
+  vi.mocked(openPdf).mockImplementation(async () => fakePdf(8).document);
+  const close = vi.fn();
+  render(<AttachmentPreview target={{ id: pdfFile.id }} onClose={close} />, {
+    wrapper: TestReads,
+  });
+  const page = () => screen.findByRole("textbox", { name: "Page" });
+  const crumb = () => screen.getByRole("button", { name: home.reference });
+  const stage = (name: string) => screen.getByRole("group", { name });
+  const sheetName = `${home.title} contact sheet`;
+  async function openSheet() {
+    fireEvent.click(crumb());
+    const sheet = await screen.findByRole("dialog", { name: sheetName });
+    expect(screen.getAllByRole("dialog")).toEqual([sheet]);
+    expect(screen.queryByRole("textbox", { name: "Page" })).toBeNull();
+    return sheet;
+  }
+  const field = await page();
+  fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+  fireEvent.change(field, { target: { value: "5" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  const top = stage("Refunds API, PDF").scrollTop;
+  expect(top).toBeGreaterThan(0);
+  expect(screen.getByText("110%")).toBeTruthy();
+
+  const firstSheet = await openSheet();
+  fireEvent.click(
+    within(firstSheet).getByRole("button", { name: "Back to file" }),
+  );
+  expect(document.activeElement).toBe(crumb());
+  expect(await page()).toHaveProperty("value", "5");
+  expect(screen.getByText("110%")).toBeTruthy();
+  expect(stage("Refunds API, PDF").scrollTop).toBe(top);
+
+  await openSheet();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(document.activeElement).toBe(crumb());
+  expect(await page()).toHaveProperty("value", "5");
+  expect(screen.getByText("110%")).toBeTruthy();
+  expect(close).not.toHaveBeenCalled();
+
+  let sheet = await openSheet();
+  fireEvent.click(
+    await within(sheet).findByRole("button", { name: pdfFile.display_name }),
+  );
+  expect(await page()).toHaveProperty("value", "5");
+  expect(screen.getByText("110%")).toBeTruthy();
+  expect(stage("Refunds API, PDF, 1 of 2").scrollTop).toBe(top);
+
+  fireEvent.click(screen.getByRole("button", { name: "Fit" }));
+  const fitPage = await page();
+  fireEvent.change(fitPage, { target: { value: "5" } });
+  fireEvent.keyDown(fitPage, { key: "Enter" });
+  // The jump leaves a 16px gap above page 5. Move 100px inside the page,
+  // then shrink from 125% to 100% Fit while the sheet is open.
+  stage("Refunds API, PDF, 1 of 2").scrollTop += 116;
+  sheet = await openSheet();
+  stageWidth = 644;
+  fireEvent.click(within(sheet).getByRole("button", { name: "Back to file" }));
+  expect(await page()).toHaveProperty("value", "5");
+  expect(screen.getByText("100%")).toBeTruthy();
+  // Four 792px pages plus the gutters precede the 80px scaled offset.
+  expect(stage("Refunds API, PDF, 1 of 2").scrollTop).toBe(3328);
+
+  sheet = await openSheet();
+  fireEvent.click(
+    await within(sheet).findByRole("button", { name: otherPdf.display_name }),
+  );
+  expect(await page()).toHaveProperty("value", "1");
+  expect(
+    screen.getByRole("button", { name: "Fit", pressed: true }),
+  ).toBeTruthy();
+  const otherStage = stage("Other report, PDF, 2 of 2");
+  expect(otherStage.scrollTop).toBe(0);
+  expect(document.activeElement).toBe(otherStage);
+});
+
 test("a PDF opens as pages with its view bar, and the original stays exportable", async () => {
   servePdf();
   const pdf = fakePdf(4);
@@ -1521,6 +1662,83 @@ test("a report is not read until the storage has said it is on this computer", a
   // Once it has, the file reads as it always did.
   await act(async () => answer([]));
   expect(await screen.findByLabelText("Report: E2E report")).toBeTruthy();
+});
+
+test("a preview that recovers after a download drops its old read error", async () => {
+  let availability = "not_downloaded";
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "sync_settings")
+      return {
+        desktop_name: "Desktop",
+        device_code: "AB",
+        poll_interval_secs: 30,
+        attachment_download: "automatic",
+      };
+    if (command === "attachment_availability")
+      return [{ id: reportFile.id, state: availability, progress: null }];
+    if (command === "attachment_preview") {
+      if (availability === "not_downloaded") throw new Error("bytes pending");
+      return reportPreview;
+    }
+    if (command === "attachment_html") return reportSource;
+    return null;
+  });
+  const viewer = (version: number) => (
+    <WorkspaceChangeProvider value={version}>
+      <AttachmentPreview
+        target={{ id: reportFile.id, initial: reportFile }}
+        onClose={() => {}}
+      />
+    </WorkspaceChangeProvider>
+  );
+  const { rerender } = render(viewer(0));
+  await screen.findByText("Couldn't load the preview");
+  availability = "downloaded";
+  rerender(viewer(1));
+  await screen.findByLabelText("Report: E2E report");
+  expect(screen.queryByText(/Couldn't load the preview/)).toBeNull();
+});
+
+test("a successful preview read preserves a newer Open failure", async () => {
+  let availability = "downloading";
+  let recoveryRequested = false;
+  let resolveRecovery!: (preview: typeof reportPreview) => void;
+  const recovery = new Promise<typeof reportPreview>((resolve) => {
+    resolveRecovery = resolve;
+  });
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_availability")
+      return [{ id: reportFile.id, state: availability, progress: null }];
+    if (command === "attachment_preview") {
+      if (availability === "downloading") return reportPreview;
+      recoveryRequested = true;
+      return recovery;
+    }
+    if (command === "attachment_html") return reportSource;
+    if (command === "open_attachment") throw new Error("could not open");
+    return null;
+  });
+  const viewer = (version: number) => (
+    <WorkspaceChangeProvider value={version}>
+      <AttachmentPreview
+        target={{ id: reportFile.id, initial: reportFile }}
+        onClose={() => {}}
+      />
+    </WorkspaceChangeProvider>
+  );
+  const { rerender } = render(viewer(0));
+  await screen.findByRole("heading", { name: "Downloading…" });
+  await act(async () => {});
+  availability = "downloaded";
+  rerender(viewer(1));
+  await waitFor(() => expect(recoveryRequested).toBe(true));
+  await screen.findByLabelText("Report: E2E report");
+  fireEvent.click(screen.getByRole("button", { name: "Open file" }));
+  await screen.findByText("Couldn't open the file.");
+  await act(async () => resolveRecovery(reportPreview));
+  expect(screen.getByText("Couldn't open the file.")).toBeTruthy();
 });
 
 test("a viewer opened with the mouse returns focus to the card that was pressed, though WebKit never focused it", async () => {

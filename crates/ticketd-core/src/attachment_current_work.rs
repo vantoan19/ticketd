@@ -149,6 +149,7 @@ impl Workspace {
         &self,
         file_type: AttachmentBrowseType,
     ) -> Result<AttachmentCurrentWork, Error> {
+        self.recover_uploads()?;
         let classified = classified();
         let usage = usage();
         let mut statement = self.connection.prepare(&format!(
@@ -221,6 +222,7 @@ impl Workspace {
         if query.is_empty() {
             return Ok(AttachmentFilesSearch::default());
         }
+        self.recover_uploads()?;
         let state = match state {
             AttachmentState::All => "all",
             AttachmentState::InUse => "in_use",
@@ -353,18 +355,47 @@ impl Workspace {
     /// An unused file has no set. This is a metadata read and works independently
     /// of the list's view, filters, and paging.
     pub fn attachment_home_set(&self, id: &str) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        let (mut files, positions) = self.ordered_attachment_set(AttachmentSet::Home(id))?;
+        sort_home(&mut files, &positions);
+        Ok(files.into_iter().map(|file| file.row).collect())
+    }
+
+    /// The complete set of files whose live homes belong to the Plan. Homes are
+    /// ordered by their newest file and each home keeps its own file order.
+    /// Includes finished work in archived Plans and ignores navigator filters.
+    pub fn attachment_plan_set(&self, id: &str) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        let (files, positions) = self.ordered_attachment_set(AttachmentSet::Plan(id))?;
+        Ok(group_work(files, &positions)
+            .into_iter()
+            .flat_map(|group| group.files)
+            .collect())
+    }
+
+    fn ordered_attachment_set(
+        &self,
+        set: AttachmentSet<'_>,
+    ) -> Result<(Vec<OrderedFile>, SourcePositions), Error> {
+        self.recover_uploads()?;
+        let (id, filter) = match set {
+            AttachmentSet::Home(id) => (
+                id,
+                "WHERE EXISTS (
+                     SELECT 1 FROM attachment_homes h
+                     WHERE h.attachment_id = ?1
+                       AND w.ticket_id IS h.ticket_id AND w.document_id IS h.document_id
+                 )",
+            ),
+            AttachmentSet::Plan(id) => (id, "WHERE w.plan_id = ?1"),
+        };
         let homes = home_ctes();
         let usage = usage();
         let mut statement = self.connection.prepare(&format!(
             "WITH attachment_ids AS (
                 SELECT id FROM attachments WHERE quarantined = 0 AND purge_state = 'retained'
-             ), {homes}, selected_home AS (
-                SELECT ticket_id, document_id FROM attachment_homes WHERE attachment_id = ?1
-             ), shown AS (
+             ), {homes}, shown AS (
                 SELECT w.*,
                        row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row
-                FROM attachment_homes w JOIN selected_home h
-                  ON w.ticket_id IS h.ticket_id AND w.document_id IS h.document_id
+                FROM attachment_homes w {filter}
              ), {usage}
              SELECT {ATTACHMENT_COLUMNS}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,
                     coalesce(u.used_in, 0) AS used_in,
@@ -382,8 +413,7 @@ impl Workspace {
         while let Some(row) = rows.next()? {
             files.push(OrderedFile::read(self, row, &mut positions)?);
         }
-        sort_home(&mut files, &positions);
-        Ok(files.into_iter().map(|file| file.row).collect())
+        Ok((files, positions))
     }
 
     pub fn finished_attachments_page(
@@ -427,6 +457,7 @@ impl Workspace {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        self.recover_uploads()?;
         let classified = classified();
         let usage = usage();
         let mut statement = self.connection.prepare(&format!(
@@ -451,6 +482,11 @@ impl Workspace {
             )?
             .collect::<Result<_, _>>()?)
     }
+}
+
+enum AttachmentSet<'a> {
+    Home(&'a str),
+    Plan(&'a str),
 }
 
 // Include a Markdown source once even when it contains dozens of files.

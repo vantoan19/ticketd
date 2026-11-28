@@ -29,6 +29,7 @@ import { matchesShortcut } from "@/lib/shortcuts";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { FileSetStrip } from "./FileSetStrip";
+import type { PdfReadingPosition } from "./PdfStage";
 import { PreviewDetails } from "./PreviewDetails";
 import { useRecordAttachmentOpen } from "./attachment-opens";
 import {
@@ -245,6 +246,7 @@ export function AttachmentPreview({
   const fromOpeningPlace = homeWalk === null;
   const [warm] = useState(() => new Map<string, PreviewInfo>());
   const preview = usePreview(target, warm);
+  const { file } = preview;
   const presence = useDialogPresence(onClose);
   const [picking, setPicking] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -254,6 +256,13 @@ export function AttachmentPreview({
   const compact = useCompact();
   const details = usePreviewDetails();
   const stage = useRef<HTMLDivElement>(null);
+  const homeCrumb = useRef<HTMLButtonElement>(null);
+  const capturePdfPosition = useRef<(() => PdfReadingPosition) | null>(null);
+  const [savedPdfPosition, setSavedPdfPosition] = useState<{
+    id: string;
+    attempt: number;
+    position: PdfReadingPosition;
+  } | null>(null);
   // What the reviewer was looking at when the viewer opened, to put back on close.
   // It stays the opener while files are stepped through.
   const [origin] = useState(captureOrigin);
@@ -262,20 +271,31 @@ export function AttachmentPreview({
   const walking = browse !== undefined && ids.length > 1 && at >= 0;
   const [fading, setFading] = useState(false);
   const [announcement, setAnnouncement] = useState("");
-  const returningFromSheet = useRef(false);
+  const returningFromSheet = useRef<"crumb" | "stage" | null>(null);
+  function openHome(home: AttachmentHome) {
+    if (!file) return;
+    const position = capturePdfPosition.current?.();
+    setSavedPdfPosition(
+      position ? { id: file.id, attempt: preview.attempt, position } : null,
+    );
+    setSheet({ home, anchor: file.id });
+  }
   function returnToFile() {
-    returningFromSheet.current = true;
+    returningFromSheet.current = "crumb";
     setSheet(null);
   }
   function chooseFromHome(file: Attachment, files: Attachment[]) {
     setHomeWalk({ files, selected: file });
+    if (file.id !== sheet?.anchor) setSavedPdfPosition(null);
     setFading(true);
     setAnnouncement("");
-    returnToFile();
+    returningFromSheet.current = "stage";
+    setSheet(null);
   }
   const step = (delta: -1 | 1) => {
     const next = browse?.files[at + delta];
     if (!browse || !walking || !next) return;
+    setSavedPdfPosition(null);
     setFading(true);
     setRenaming(false);
     setAnnouncement(
@@ -289,13 +309,21 @@ export function AttachmentPreview({
     warm,
   );
   const shownId = "id" in target ? target.id : "";
-  // Each file opens at its top, and focus that has nowhere useful to stay goes to the stage.
+  // Stepping opens the next file at its top. After the sheet, focus returns to
+  // the crumb that opened it or moves to the stage of the tile that was chosen.
   useLayoutEffect(() => {
     if (sheet) return;
     const fromSheet = returningFromSheet.current;
-    returningFromSheet.current = false;
+    returningFromSheet.current = null;
     if (!fading && !fromSheet) return;
-    if (stage.current) stage.current.scrollTop = 0;
+    if (fromSheet === "crumb") {
+      (homeCrumb.current ?? stage.current)?.focus({ preventScroll: true });
+      return;
+    }
+    if (!fromSheet && stage.current) {
+      stage.current.scrollTop = 0;
+      stage.current.scrollLeft = 0;
+    }
     const active = document.activeElement;
     // Focus on the viewer itself is what a click on Previous or Next leaves in
     // WebKit, which does not focus buttons: the reading keys should still work.
@@ -322,7 +350,6 @@ export function AttachmentPreview({
           setPicking(true);
         }
       : undefined;
-  const { file } = preview;
   if (picking && onReplace && file)
     return (
       <AttachmentPicker
@@ -456,9 +483,8 @@ export function AttachmentPreview({
               data-overlay-details={compact || undefined}
             >
               <PreviewHeader
-                onOpenHome={(home) =>
-                  file && setSheet({ home, anchor: file.id })
-                }
+                onOpenHome={openHome}
+                homeCrumbRef={homeCrumb}
                 preview={preview}
                 title={(name) => <DialogTitle>{name}</DialogTitle>}
                 onClose={close}
@@ -489,6 +515,13 @@ export function AttachmentPreview({
                 onNavigate={close}
                 notice={fromOpeningPlace ? notice : undefined}
                 stageRef={stage}
+                capturePdfPosition={capturePdfPosition}
+                pdfReadingPosition={
+                  savedPdfPosition?.id === file?.id &&
+                  savedPdfPosition?.attempt === preview.attempt
+                    ? savedPdfPosition.position
+                    : undefined
+                }
                 place={position && `${position.index} of ${position.total}`}
                 fading={fading}
                 onReplace={replace}

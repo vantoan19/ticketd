@@ -81,9 +81,10 @@ function ContactSheet({
 }: ContactSheetProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
+  const sourceKey = `${source.kind}:${source.id}`;
   useLayoutEffect(() => {
     heading.current?.focus({ preventScroll: true });
-  }, [source.id]);
+  }, [sourceKey]);
   const openTicket = useContext(TicketNavigation);
   const openDocument = useContext(DocumentNavigation);
   const openPlan = useContext(PlanNavigation);
@@ -209,7 +210,7 @@ function ContactSheet({
       />
       {failure && <FailureAlert failure={failure} onRetry={onRetry} />}
       {rows?.length ? (
-        <ContactSheetTiles rows={rows} onSelect={onSelect} />
+        <ContactSheetTiles key={sourceKey} rows={rows} onSelect={onSelect} />
       ) : failure ? null : rows ? (
         <EmptyState
           size="hint"

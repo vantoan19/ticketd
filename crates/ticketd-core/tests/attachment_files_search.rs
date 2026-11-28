@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)] // Setup failures fail the test.
 
-use ticketd_core::{Attachment, AttachmentState, DocumentPatch, Workspace};
+use ticketd_core::{Attachment, AttachmentBrowseType, AttachmentState, DocumentPatch, Workspace};
 
 fn import(workspace: &mut Workspace, name: &str) -> Attachment {
     workspace
@@ -87,4 +87,52 @@ fn file_names_are_found_before_the_work_the_files_belong_to() {
         .search_files(&named.id, AttachmentState::All, 50)
         .unwrap();
     assert_eq!(id.names[0].attachment.id, named.id);
+}
+
+#[test]
+fn a_plan_set_includes_all_of_its_homes_in_order_even_when_search_omits_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let plan = workspace.create_plan("Release evidence").unwrap();
+    let ticket = workspace.create_ticket("Compare screenshots").unwrap();
+    workspace
+        .set_plan(&ticket.reference, Some(&plan.id), None)
+        .unwrap();
+    let before = import(&mut workspace, "z-before.png");
+    let after = import(&mut workspace, "a-after.pdf");
+    for file in [&before, &after] {
+        workspace
+            .set_ticket_attachment(&ticket.reference, &file.id, true)
+            .unwrap();
+    }
+    let notes = import(&mut workspace, "release notes.pdf");
+    let spec = workspace
+        .create_document(
+            Some("Spec"),
+            &format!("[Notes]({})", workspace.attachment_uri(&notes.id).unwrap()),
+        )
+        .unwrap();
+    workspace.set_plan_spec(&plan.id, Some(&spec.id)).unwrap();
+    import(&mut workspace, "unused.pdf");
+    workspace.change_plan(&plan.id, None, Some(true)).unwrap();
+
+    let filtered = workspace
+        .search_files_of_type(
+            "release",
+            AttachmentState::All,
+            1,
+            AttachmentBrowseType::Pdfs,
+        )
+        .unwrap();
+    assert_eq!(filtered.names[0].attachment.id, notes.id);
+    assert_eq!(filtered.homes[0].files[0].attachment.id, after.id);
+    assert_eq!(filtered.homes[0].files.len(), 1);
+
+    let set = workspace.attachment_plan_set(&plan.id).unwrap();
+    assert_eq!(
+        set.into_iter()
+            .map(|row| row.attachment.id)
+            .collect::<Vec<_>>(),
+        vec![notes.id, before.id, after.id]
+    );
 }

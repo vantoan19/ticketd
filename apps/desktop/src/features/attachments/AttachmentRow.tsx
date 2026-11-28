@@ -1,9 +1,11 @@
 import { useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Ellipsis } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
@@ -12,6 +14,7 @@ import { Progress } from "@/components/ui/progress";
 import { StatusDot } from "@/components/ui/status-dot";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Tooltip } from "@/components/ui/tooltip";
+import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import type { GroupedListItemProps } from "@/components/ui/use-grouped-list";
 import type {
   AttachmentBrowseRow,
@@ -47,6 +50,7 @@ export function AttachmentRow({
   open,
   roving,
   onOpen,
+  onRename,
   menu,
   query = "",
 }: {
@@ -58,6 +62,7 @@ export function AttachmentRow({
   open: boolean;
   roving: GroupedListItemProps;
   onOpen: () => void;
+  onRename: () => void;
   menu: ReactNode;
   query?: string;
 }) {
@@ -105,6 +110,12 @@ export function AttachmentRow({
   const ticketHome = "home" in row && row.home?.kind === "ticket";
   const captionId = `attachment-row-${file.id}`;
   const unread = "opened" in row && !row.opened;
+  function openFromMenu(event: Event, openPreview: () => void) {
+    event.preventDefault();
+    // Release the menu's focus trap before the preview mounts.
+    flushSync(() => setActionsOpen(false));
+    openPreview();
+  }
   return (
     <Item asChild variant="navigator">
       <li
@@ -207,10 +218,21 @@ export function AttachmentRow({
             <DropdownMenuContent
               align="end"
               onCloseAutoFocus={(event) => {
+                if (preserveNewerFocus(event)) return;
                 event.preventDefault();
                 primary.current?.focus();
               }}
             >
+              <DropdownMenuItem
+                onSelect={(event) => openFromMenu(event, onOpen)}
+              >
+                Open
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={(event) => openFromMenu(event, onRename)}
+              >
+                Rename…
+              </DropdownMenuItem>
               {menu}
             </DropdownMenuContent>
           </DropdownMenu>

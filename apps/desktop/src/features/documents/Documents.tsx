@@ -695,6 +695,7 @@ export function Documents({
   }, [active, commands, onCommandsChange]);
   /** The dot between the parts of a row's meta line. */
   const separator = <span aria-hidden="true">·</span>;
+  const renderedDocumentIds = new Set<string>();
   /** `grouped` rows sit under a header that names their Plan, so they do not repeat it. */
   const list = (
     items: DocumentSummary[],
@@ -703,13 +704,11 @@ export function Documents({
       inTrash = false,
       grouped = false,
       passages = false,
-      pinnedSection = false,
     }: {
       mark?: string;
       inTrash?: boolean;
       grouped?: boolean;
       passages?: boolean;
-      pinnedSection?: boolean;
     } = {},
   ) => (
     <ul className="document-list">
@@ -719,11 +718,8 @@ export function Documents({
         const context = grouped
           ? groupRowContext(doc)
           : documentRowContext(doc);
-        const duplicate =
-          !pinnedSection &&
-          !showTrash &&
-          !searching &&
-          groupPins.some((pin) => pin.id === doc.id);
+        const duplicate = renderedDocumentIds.has(doc.id);
+        renderedDocumentIds.add(doc.id);
         const row = roving.item(doc.id, duplicate);
         const snippet =
           passages && doc.snippet && !sameText(doc.snippet, doc.heading)
@@ -941,6 +937,15 @@ export function Documents({
         {list(items, { mark: query, passages: !titles })}
       </section>
     );
+  const pagedWorkRows = (page: typeof finished, noun: string) => {
+    // The page exposes only visible rows. Count them in order alongside the groups above.
+    const rows = list(page.rows);
+    return (
+      <PagedGroupBody page={page} noun={noun} loadingText="Loading Documents…">
+        {() => rows}
+      </PagedGroupBody>
+    );
+  };
   const pinnedSection = !showTrash && !searching && groupPins.length > 0 && (
     <section aria-label="Pinned">
       <h2 className="documents-group">
@@ -948,7 +953,7 @@ export function Documents({
         Pinned
         <Count>{groupPins.length}</Count>
       </h2>
-      {list(groupPins, { pinnedSection: true })}
+      {list(groupPins)}
       {pins.length >= pinOffset + 50 && (
         <Pager
           noun="pinned Documents"
@@ -957,7 +962,7 @@ export function Documents({
       )}
     </section>
   );
-  // Built only when shown: building its rows claims the list's Tab stop.
+  // Render pinned rows first so their copies in Current work come second.
   const currentWorkSection = view === "current" && !showTrash && !searching && (
     <section aria-label="Current work">
       {work === null ? (
@@ -1000,13 +1005,7 @@ export function Documents({
                 work.finished,
                 finishedOpen,
               )}
-              <PagedGroupBody
-                page={finished}
-                noun="Documents of finished work"
-                loadingText="Loading Documents…"
-              >
-                {(rows) => list(rows)}
-              </PagedGroupBody>
+              {pagedWorkRows(finished, "Documents of finished work")}
             </div>
           )}
           {work.unlinked > 0 && (
@@ -1017,13 +1016,7 @@ export function Documents({
                 work.unlinked,
                 unlinkedOpen,
               )}
-              <PagedGroupBody
-                page={unlinked}
-                noun="Documents with no Plan or ticket"
-                loadingText="Loading Documents…"
-              >
-                {(rows) => list(rows)}
-              </PagedGroupBody>
+              {pagedWorkRows(unlinked, "Documents with no Plan or ticket")}
             </div>
           )}
         </div>

@@ -2,6 +2,7 @@ import { attachmentBrowseFixture, bridgeDefault } from "@/test/bridge-defaults";
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -235,41 +236,73 @@ test("searching from Quarantine keeps its scope and recovery actions", async () 
   expect(screen.getByRole("menuitem", { name: "Restore" })).toBeTruthy();
 });
 
-test("a Files row has one tab stop and opens its actions from the keyboard", async () => {
-  const file = {
-    id: "actionable",
-    display_name: "Actionable trace",
-    original_filename: "trace.log",
-    kind: "local_snapshot",
-    locator: "actionable/bytes/trace.log",
-    size_bytes: 20,
-  };
-  vi.mocked(invoke).mockImplementation(async (command) =>
-    command === "browse_attachments"
-      ? [attachmentBrowseFixture(file, "text")]
-      : bridgeDefault(command),
-  );
+test.each([
+  { action: "Open", role: "heading", name: "Actionable trace" },
+  { action: "Rename…", role: "textbox", name: "Display name" },
+])(
+  "a Files row restores focus on Escape and gives $action focus to the preview",
+  async ({ action, role, name }) => {
+    const file = {
+      id: "actionable",
+      display_name: "Actionable trace",
+      original_filename: "trace.log",
+      kind: "local_snapshot",
+      locator: "actionable/bytes/trace.log",
+      size_bytes: 20,
+    };
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "browse_attachments")
+        return [attachmentBrowseFixture(file, "text")];
+      if (command === "attachment_preview")
+        return {
+          attachment: file,
+          status: "available",
+          media_type: null,
+          message: null,
+          can_open: true,
+          text_excerpt: { text: "Trace", truncated: false },
+          usage: { total: 0, entries: [], legacy_drafts_pending: false },
+        };
+      if (command === "record_attachment_open")
+        return "2026-11-28T12:45:00.000Z";
+      return bridgeDefault(command);
+    });
 
-  render(<AttachmentLibrary />, { wrapper: TestReads });
-  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
-  const fileRow = await screen.findByRole("button", {
-    name: "Actionable trace",
-  });
-  fileRow.focus();
-  expect(fileRow.tabIndex).toBe(0);
-  expect(
-    screen.getByRole("button", { name: "More actions for Actionable trace" })
-      .tabIndex,
-  ).toBe(-1);
+    render(<AttachmentLibrary />, { wrapper: TestReads });
+    fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+    const fileRow = await screen.findByRole("button", {
+      name: "Actionable trace",
+    });
+    fileRow.focus();
+    expect(fileRow.tabIndex).toBe(0);
+    expect(
+      screen.getByRole("button", { name: "More actions for Actionable trace" })
+        .tabIndex,
+    ).toBe(-1);
 
-  fireEvent.keyDown(fileRow, { key: "F10", shiftKey: true });
-  expect(await screen.findByRole("menuitem", { name: "Rename…" })).toBeTruthy();
-  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-  await waitFor(() => expect(document.activeElement).toBe(fileRow));
+    fireEvent.keyDown(fileRow, { key: "F10", shiftKey: true });
+    expect(
+      await screen.findByRole("menuitem", { name: "Rename…" }),
+    ).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(fileRow));
 
-  fireEvent.contextMenu(fileRow);
-  expect(await screen.findByRole("menuitem", { name: "Rename…" })).toBeTruthy();
-});
+    fireEvent.contextMenu(fileRow);
+    expect(
+      await screen.findByRole("menuitem", { name: "Rename…" }),
+    ).toBeTruthy();
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByRole("menuitem", { name: action }));
+      // Radix returns focus on a timer after the menu unmounts.
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(document.activeElement).toBe(screen.getByRole(role, { name }));
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 test("a rejected cleanup keeps its review and original request identity for explicit retry", async () => {
   const file = {
