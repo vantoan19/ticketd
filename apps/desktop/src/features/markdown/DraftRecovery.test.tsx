@@ -25,6 +25,7 @@ import { OpenTicketFor } from "@/features/tickets/open-ticket/parts/activity-tes
 import { LazySourceEditor, MarkdownEditor } from "./MarkdownEditor";
 import { TicketEditor } from "@/features/tickets/TicketEditor";
 import type { Ticket } from "@/lib/api/client";
+import { TestReads } from "@/lib/workspace-reads/testing";
 
 // Source mode's editor loads lazily (see SourceEditorLoading.test.tsx); load it
 // up front so these tests can read it at once.
@@ -96,6 +97,8 @@ async function typeSource(label: string, text: string) {
 test("unpublished new-ticket content is core-retained and recovers after a failed submission and restart", async () => {
   const records = new Map<string, Record<string, unknown>>();
   vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "ticket_tag_vocabulary")
+      return { groups: [], tags: [], read_only: false };
     if (command === "draft_cutover_pending") return false;
     if (command === "draft_retentions") return [...records.values()];
     if (command === "retain_draft") {
@@ -122,7 +125,7 @@ test("unpublished new-ticket content is core-retained and recovers after a faile
       </DraftRecoveryProvider>
     );
   }
-  const first = render(<Host />);
+  const first = render(<Host />, { wrapper: TestReads });
   fireEvent.change(await screen.findByRole("textbox", { name: "Title" }), {
     target: { value: "Recover me" },
   });
@@ -159,7 +162,7 @@ test("unpublished new-ticket content is core-retained and recovers after a faile
     ]),
   );
   first.unmount();
-  render(<Host />);
+  render(<Host />, { wrapper: TestReads });
   expect(await screen.findByRole("textbox", { name: "Title" })).toHaveProperty(
     "value",
     "Recover me",
@@ -620,6 +623,8 @@ function Band() {
 test("failed draft protection is visible and blocks publication until explicit retry succeeds", async () => {
   let fail = true;
   vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "ticket_tag_vocabulary")
+      return { groups: [], tags: [], read_only: false };
     if (command === "draft_retentions") return [];
     if (command === "draft_cutover_pending") return false;
     if (command === "retain_draft") {
@@ -643,6 +648,7 @@ test("failed draft protection is visible and blocks publication until explicit r
         create={create}
       />
     </DraftRecoveryProvider>,
+    { wrapper: TestReads },
   );
   fireEvent.change(await screen.findByRole("textbox", { name: "Title" }), {
     target: { value: "Keep my draft" },
@@ -669,6 +675,8 @@ test("late retention completion cannot publish or replace newer typing before it
   let first = true;
   const records = new Map<string, Record<string, unknown>>();
   vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "ticket_tag_vocabulary")
+      return { groups: [], tags: [], read_only: false };
     if (command === "draft_retentions") return [];
     if (command === "draft_cutover_pending") return false;
     if (command === "retain_draft") {
@@ -704,6 +712,7 @@ test("late retention completion cannot publish or replace newer typing before it
         create={create}
       />
     </DraftRecoveryProvider>,
+    { wrapper: TestReads },
   );
   const title = await screen.findByRole("textbox", { name: "Title" });
   fireEvent.change(title, { target: { value: "Older" } });
