@@ -155,7 +155,13 @@ export function ImageStage({
           data-dragging={dragging ? "" : undefined}
           style={
             natural
-              ? { width: Math.round(natural.width * scale), height: "auto" }
+              ? {
+                  // Rounding up can push the proportional height past the stage.
+                  width: fitted
+                    ? natural.width * scale
+                    : Math.round(natural.width * scale),
+                  height: "auto",
+                }
               : undefined
           }
           onLoad={(event) => {
