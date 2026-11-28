@@ -212,6 +212,27 @@ fn create_workflow_guide(request_id: String) -> Result<Document, BridgeFailure> 
 }
 
 #[tauri::command(async)]
+fn choose_workflow_guide(id: Option<String>, request_id: String) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| w.write(Some(&request_id), WriteRequest::ChooseWorkflowGuide { id }))
+        .map(|_| ())
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn duplicate_workflow_guide(id: String, request_id: String) -> Result<Document, BridgeFailure> {
+    match open_workspace().and_then(|mut w| {
+        w.write(
+            Some(&request_id),
+            WriteRequest::DuplicateWorkflowGuide { id },
+        )
+    })? {
+        WriteResult::Document(document) => Ok(document),
+        _ => Err("Unexpected workflow guide result".into()),
+    }
+}
+
+#[tauri::command(async)]
 fn recent_documents(
     offset: u32,
     include_support: bool,
@@ -2697,6 +2718,8 @@ pub fn run() -> Result<(), tauri::Error> {
             create_topic_instructions,
             workspace_instructions,
             create_workflow_guide,
+            choose_workflow_guide,
+            duplicate_workflow_guide,
             recent_documents,
             keep_document,
             pinned_documents,

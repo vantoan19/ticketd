@@ -418,10 +418,15 @@ rules. Agent attribution never substitutes for Chat identity or permission.
 
 `ticketd-chat-host` builds that context as text from the Chat's current links
 (`context`) and finds the CLI the same way Settings does (`cli`). The text names
-each record, the command that returns it, and the bundled `chat` guide; it holds no
-record content and the host writes nothing into harness settings, skills or hooks.
-When links change, the next new turn of a live session carries the context again,
-and a resumed native session gets it when it differs from what it was last given.
+each linked record, the command that returns it, the bundled `chat` guide, and
+the topics with instructions and their CLI commands. The first recorded
+submission freezes the active workflow guide, or its absence, for that Chat.
+The host carries the Markdown as ordinary message context, with the guide's title
+in the context Step and only the person's input in the transcript. When links
+change, the next new turn of a live session carries the context again, using the
+same guide. A resumed native session gets the context when it differs from what
+it was last given. Automation agent Chats take the same path. See
+[ADR 0032](adr/0032-chats-keep-their-first-workflow-guide.md).
 Agents change records only by running the CLI. At the end of a Turn, the core keeps
 the status moves and Activities attributed to it with the transcript. The host
 starts each harness process with the Chat's ID in `TICKETD_CHAT_ID` (only the ID);

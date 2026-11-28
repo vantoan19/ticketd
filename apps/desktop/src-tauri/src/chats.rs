@@ -819,6 +819,7 @@ fn surroundings(
         .collect();
     Ok(Surroundings {
         trashed_links,
+        workflow_guide: workspace.chat_workflow_guide_status(&chat.id)?,
         checked_turn,
         folder_missing,
         shared_with,
@@ -2030,6 +2031,7 @@ impl Chats {
             self.mark_seen(chat_id).await,
         );
         let projects = self.projects.subscribe();
+        let workspace_changes = crate::wake::CHANGED.subscribe();
         let (attached, subscription) = host
             .attach_with_history(chat_id, history_start, load_earlier)
             .await?;
@@ -2085,7 +2087,14 @@ impl Chats {
         let chats = self.clone();
         tokio::spawn(async move {
             chats
-                .feed(view, subscription, projects, resynced, sink)
+                .feed(
+                    view,
+                    subscription,
+                    projects,
+                    workspace_changes,
+                    resynced,
+                    sink,
+                )
                 .await;
             lock(&chats.feeds).remove(&id);
         });
@@ -2118,6 +2127,7 @@ impl Chats {
         mut view: View,
         mut subscription: Subscription,
         mut projects: watch::Receiver<Arc<Vec<Project>>>,
+        mut workspace_changes: watch::Receiver<()>,
         mut resynced: oneshot::Receiver<()>,
         sink: Sink,
     ) {
@@ -2130,10 +2140,12 @@ impl Chats {
             enum Update {
                 Chat(Option<ChatUpdate>),
                 Projects,
+                Workspace,
             }
             let update = tokio::select! {
                 update = subscription.next() => Update::Chat(update),
                 Ok(()) = projects.changed() => Update::Projects,
+                Ok(()) = workspace_changes.changed() => Update::Workspace,
                 // Closed by the view (nobody is listening) or asked to resync.
                 _ = &mut resynced => Update::Chat(None),
             };
@@ -2146,6 +2158,17 @@ impl Chats {
                     let projects = projects.borrow_and_update().clone();
                     if let Some(around) = &mut view.around {
                         refresh_project_surroundings(around, &view.chat, &projects);
+                    }
+                    Vec::new()
+                }
+                Update::Workspace => {
+                    if let Some(around) = &mut view.around
+                        && around.workflow_guide.is_some()
+                        && let Ok(guide) = self.workspace().and_then(|workspace| {
+                            Ok(workspace.chat_workflow_guide_status(&view.chat.id)?)
+                        })
+                    {
+                        around.workflow_guide = guide;
                     }
                     Vec::new()
                 }

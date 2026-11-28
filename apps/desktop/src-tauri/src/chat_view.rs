@@ -559,6 +559,7 @@ pub struct ChatState {
     pub links: Vec<LinkedRecord>,
     pub queue: Vec<Queued>,
     pub queue_paused: bool,
+    pub workflow_guide: Option<ticketd_core::ChatWorkflowGuideStatus>,
     /// How full the live session's context window is, when the harness reported it.
     pub context: Option<ContextView>,
     /// The live session's settings, when the harness reported them.
@@ -697,6 +698,7 @@ pub struct Surroundings {
     /// have been cut from it (`title_may_be_cut`).
     pub first_line: Option<String>,
     pub queue: Vec<Queued>,
+    pub workflow_guide: Option<ticketd_core::ChatWorkflowGuideStatus>,
     pub project: Option<ProjectRef>,
     /// Read only for an open Chat; list rows do not show it.
     pub branch: Option<Branch>,
@@ -1729,11 +1731,19 @@ fn steps_while(
         awaiting: false,
     };
     if tool.name == CONTEXT_RECORD_NAME {
+        let output = [
+            (!tool.input.is_empty()).then_some(tool.input.as_str()),
+            tool.output.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n\n");
         return vec![Step {
             target: format!("ticketd gave {harness} this Chat's context"),
             targets: Vec::new(),
             result: None,
-            output: Some(tool.input.clone()),
+            output: Some(output),
             full_output: None,
             ..base
         }];
@@ -2786,6 +2796,7 @@ pub fn chat_state(
                 .iter()
                 .find(|message| !message.editing)
                 .is_some_and(|message| live.prepared_queue_edits.contains(&message.id)),
+        workflow_guide: around.workflow_guide.clone(),
         context: chat_reports::context(live),
         settings: chat_reports::settings(live),
         unseen: chat.marked_unread

@@ -376,7 +376,7 @@ fn conflict(
         fields,
     } = workspace.sync_conflict(kind, id)?;
     let record = workspace.export_sync_record(kind, &id)?;
-    let label = |value| {
+    let label = |value: Option<&SyncValue>| {
         if kind == SyncKind::WorkspaceInstructions {
             display_guide(workspace, value)
         } else {
