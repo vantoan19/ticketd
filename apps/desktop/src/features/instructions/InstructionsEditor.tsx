@@ -1,14 +1,47 @@
-import { BookOpenText } from "lucide-react";
-import { useContext, type ComponentProps, type ReactNode } from "react";
+import {
+  BookOpenText,
+  CircleCheck,
+  CircleMinus,
+  Copy,
+  FileText,
+  MoreHorizontal,
+} from "lucide-react";
+import {
+  useContext,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import { IconButton } from "@/components/ui/icon-button";
 import { StatusDot } from "@/components/ui/status-dot";
-import { DocumentEditor } from "@/features/documents/DocumentEditor";
+import {
+  DocumentEditor,
+  type ModalCaptureAfterSave,
+} from "@/features/documents/DocumentEditor";
 import type { Document } from "@/features/documents/api";
 import {
   DocumentNavigation,
   PlanNavigation,
 } from "@/features/documents/navigation";
 import { TicketNavigation } from "@/features/tickets/navigation";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import { useWrote } from "@/lib/workspace-reads";
+import { instructions } from "./api";
 
 type Capture = NonNullable<
   ComponentProps<typeof DocumentEditor>["modalCapture"]
@@ -16,33 +49,169 @@ type Capture = NonNullable<
 
 /** Edits a saved workflow guide or topic Document in Capture from any view. */
 export function InstructionsEditor({
-  document,
+  document: original,
   activeGuideId,
   newlyCreated,
   metadata,
   onClose,
-  headerActions,
+  menuActions,
   resolveReturnFocus,
 }: {
   document: Document;
-  activeGuideId: string | null;
+  activeGuideId?: string | null;
   newlyCreated?: boolean;
-  /** Topic timing or a guide's available action. */
+  /** Topic timing below the title. */
   metadata?: ReactNode;
   onClose: () => void;
-  headerActions?: Capture["headerActions"];
+  /** Additional menu items, after the standard actions and a separator. */
+  menuActions?: (afterSave: ModalCaptureAfterSave) => ReactNode;
   resolveReturnFocus?: Capture["resolveReturnFocus"];
 }) {
   const openDocument = useContext(DocumentNavigation);
   const openPlan = useContext(PlanNavigation);
   const openTicket = useContext(TicketNavigation);
   const wrote = useWrote();
+  const blockedReason = editingBlockedReason(useWorkspaceState());
+  const running = useRef(false);
+  const useButton = useRef<HTMLButtonElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const destination = useRef<string | null>(null);
+  const [closeRequest, setCloseRequest] = useState(0);
+  const [copy, setCopy] = useState<Document | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{
+    failure: FailureDescription;
+    retry: () => void;
+  } | null>(null);
+  const document = copy ?? original;
   const isTopic = document.role?.kind === "instructions";
+  const active = activeGuideId === document.id;
+  const choiceLabel = active ? "Stop using this guide" : "Use this guide";
+  const ChoiceIcon = active ? CircleMinus : CircleCheck;
+
+  async function run(goal: string, action: () => Promise<void>) {
+    if (running.current || blockedReason) return;
+    running.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+      await wrote();
+    } catch (reason) {
+      setError({
+        failure: describeFailure(reason, goal),
+        retry: () => void run(goal, action),
+      });
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  }
+
+  function choose(id: string | null) {
+    const requestId = crypto.randomUUID();
+    void run(
+      id ? "use this workflow guide" : "stop using this workflow guide",
+      async () => {
+        await instructions.chooseGuide(id, requestId);
+        if (window.document.activeElement === useButton.current)
+          menuButton.current?.focus();
+      },
+    );
+  }
+
+  function duplicate(id: string) {
+    const requestId = crypto.randomUUID();
+    void run("duplicate the workflow guide", async () => {
+      setCopy(await instructions.duplicateGuide(id, requestId));
+    });
+  }
+
+  function actions(afterSave: ModalCaptureAfterSave) {
+    const showInDocuments = openDocument
+      ? () =>
+          afterSave((saved) => {
+            destination.current = saved.id;
+            setCloseRequest((request) => request + 1);
+          })
+      : undefined;
+    if (isTopic && !menuActions)
+      return showInDocuments ? (
+        <IconButton
+          type="button"
+          label="Open in Documents"
+          onClick={showInDocuments}
+        >
+          <FileText aria-hidden />
+        </IconButton>
+      ) : null;
+    return (
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
+          <IconButton
+            ref={menuButton}
+            type="button"
+            label={isTopic ? "Instructions actions" : "Workflow guide actions"}
+            busy={busy}
+          >
+            <MoreHorizontal aria-hidden />
+          </IconButton>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="end"
+          className="w-55 max-w-(--radix-dropdown-menu-content-available-width)"
+        >
+          <DropdownMenuGroup>
+            {!isTopic && (
+              <>
+                <DropdownMenuItem
+                  disabled={!!blockedReason}
+                  reason={blockedReason}
+                  onSelect={() =>
+                    afterSave((saved) => choose(active ? null : saved.id))
+                  }
+                >
+                  <ChoiceIcon aria-hidden />
+                  {choiceLabel}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={!!blockedReason}
+                  reason={blockedReason}
+                  onSelect={() => afterSave((saved) => duplicate(saved.id))}
+                >
+                  <Copy aria-hidden />
+                  Duplicate
+                </DropdownMenuItem>
+              </>
+            )}
+            {showInDocuments && (
+              <DropdownMenuItem onSelect={showInDocuments}>
+                <FileText aria-hidden />
+                Open in Documents
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuGroup>
+          {menuActions && (
+            <>
+              {(!isTopic || showInDocuments) && <DropdownMenuSeparator />}
+              <DropdownMenuGroup>{menuActions(afterSave)}</DropdownMenuGroup>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  }
+
   return (
     <DocumentEditor
       key={document.id}
       initial={document}
-      onClose={onClose}
+      closeRequest={closeRequest}
+      onClose={() => {
+        const target = destination.current;
+        onClose();
+        if (target) openDocument?.(target);
+      }}
       onSaved={() => void wrote()}
       {...(openDocument && { onOpenDocument: openDocument })}
       {...(openPlan && { onOpenPlan: openPlan })}
@@ -51,20 +220,46 @@ export function InstructionsEditor({
         title: isTopic ? "Instructions" : "Workflow guide",
         icon: BookOpenText,
         readOnlyTitle: isTopic,
-        ...(newlyCreated && { newlyCreated }),
-        ...(headerActions && { headerActions }),
+        ...(newlyCreated && !copy && { newlyCreated }),
+        headerActions: actions,
         ...(resolveReturnFocus && { resolveReturnFocus }),
         metadata:
           metadata ??
           (!isTopic &&
-            (activeGuideId === document.id ? (
+            (active ? (
               <span className="document-meta-part">
                 <StatusDot tone="positive" size={6} />
                 Active workflow guide
               </span>
             ) : (
-              "Workflow guide"
+              (afterSave) => (
+                <span className="document-meta-part">
+                  Workflow guide
+                  <span className="text-(--disabled-foreground)" aria-hidden>
+                    ·
+                  </span>
+                  <Button
+                    ref={useButton}
+                    type="button"
+                    variant="link"
+                    size="inline"
+                    disabled={!!blockedReason}
+                    title={blockedReason ?? undefined}
+                    busy={busy}
+                    onClick={() => afterSave((saved) => choose(saved.id))}
+                  >
+                    Use this guide
+                  </Button>
+                </span>
+              )
             ))),
+        feedback: error && (
+          <FailureAlert
+            failure={error.failure}
+            onRetry={error.retry}
+            size="compact"
+          />
+        ),
       }}
     />
   );
