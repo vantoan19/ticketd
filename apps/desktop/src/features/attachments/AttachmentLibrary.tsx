@@ -704,7 +704,11 @@ function FileRow({
             }
           }}
         >
-          <AttachmentThumbnail file={file} size="navigator" />
+          <AttachmentThumbnail
+            file={file}
+            size="navigator"
+            available={availabilityKnown && !notDownloaded && !downloading}
+          />
           <span className="attachment-mrow-text">
             <span className="attachment-mrow-name">{file.display_name}</span>
             <span className="attachment-mrow-caption" id={captionId}>

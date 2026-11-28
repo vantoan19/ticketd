@@ -36,16 +36,29 @@ export function stillKind(file: Attachment): "image" | "html" | "pdf" | null {
   return null;
 }
 
+type PictureStill = {
+  id: string;
+  kind: "image";
+  url: string;
+  loaded: boolean;
+  onLoad: () => void;
+  onError: () => void;
+};
+
 export type Still =
-  | { id: string; kind: "image"; url: string }
+  | PictureStill
   | { id: string; kind: "html"; srcdoc: string }
   | { id: string; kind: "pdf"; url: string; pages: number };
 
-// Reports are read whole, one or two at a time, and the last few are kept so
-// folding a list or revisiting a ticket does not read them again. A replaced
-// file has a new id, so an entry is never stale. `null` is "no still" for a report;
-// a PDF that failed to draw is not kept, so it is tried again.
+// The native media protocol accepts two simultaneous reads. Keep the slot until
+// the passive image answers, including when the image is outside browser lazy-loading range.
 const CONCURRENT = 2;
+const IMAGE_ANSWER_MS = 10_000;
+const RETRY_MS = [50, 150, 400, 1000];
+let retryNumber = 0;
+
+// Keep a few report and PDF stills so folding a list or revisiting a ticket
+// doesn't read them again. A replacement has its own identity.
 const KEPT = 8;
 const kept = new Map<string, string | null>();
 const keptPages = new Map<string, { url: string; pages: number }>();
@@ -135,44 +148,119 @@ async function pdfStill(
   return still;
 }
 
+function loadPicture(id: string, show: (still: PictureStill | null) => void) {
+  let active = true;
+  let approvedUrl: string | undefined;
+  let cancelImage: (() => void) | undefined;
+  let retryTimer: number | undefined;
+  let attempt = 0;
+
+  async function run() {
+    const loaded = await schedule(
+      async () => {
+        if (!approvedUrl) {
+          const workspace = await cardWorkspace();
+          if (!active) return;
+          const info = await readCardPreview(workspace, id);
+          if (
+            info.status !== "available" ||
+            !info.media_type?.startsWith("image/")
+          )
+            return;
+          approvedUrl = attachments.mediaUrl(workspace, id);
+        }
+        if (!active) return;
+
+        const url =
+          attempt === 0
+            ? approvedUrl
+            : `${approvedUrl}?thumbnail_retry=${++retryNumber}`;
+        return new Promise<boolean>((resolve) => {
+          let finished = false;
+          const finish = (ok: boolean) => {
+            if (finished) return;
+            finished = true;
+            cancelImage = undefined;
+            window.clearTimeout(timer);
+            if (active) show(ok ? { ...picture, loaded: true } : null);
+            resolve(ok);
+          };
+          const timer = window.setTimeout(() => finish(false), IMAGE_ANSWER_MS);
+          cancelImage = () => finish(false);
+          const picture: PictureStill = {
+            id,
+            kind: "image",
+            url,
+            loaded: false,
+            onLoad: () => finish(true),
+            onError: () => finish(false),
+          };
+          show(picture);
+        });
+      },
+      () => !active,
+    );
+    if (!active || loaded !== false) return;
+
+    // A passive <img> can't distinguish a 503 from a decode error. Retry a
+    // bounded number of times, releasing the slot during each backoff.
+    const delay = RETRY_MS[attempt++];
+    if (delay !== undefined) retryTimer = window.setTimeout(start, delay);
+  }
+
+  function start() {
+    void run().catch(() => {});
+  }
+
+  start();
+  return () => {
+    active = false;
+    window.clearTimeout(retryTimer);
+    cancelImage?.();
+  };
+}
+
 /**
- * The still for a card, asked for only once `wanted` (the card is near the
- * viewport). A failure, an unsupported file or a report that cannot show leaves
- * the labeled tile, silently.
+ * The still for a card or thumbnail, asked for only when it is near the
+ * viewport and the file is here. Leave the family tile on a permanent failure.
  */
-export function useStill(file: Attachment, wanted: boolean): Still | null {
-  const kind = stillKind(file);
+export function useStill(
+  file: Attachment,
+  wanted: boolean,
+  formats: "all" | "picture" | "picture-or-pdf" = "all",
+): Still | null {
+  const candidate = stillKind(file);
+  const kind =
+    candidate === "image" ||
+    formats === "all" ||
+    (candidate === "pdf" && formats === "picture-or-pdf")
+      ? candidate
+      : null;
+  const id = wanted && kind ? file.id : null;
   const [still, setStill] = useState<Still | null>(null);
+  const [request, setRequest] = useState({ id, kind });
+  if (request.id !== id || request.kind !== kind) {
+    setRequest({ id, kind });
+    setStill(null);
+  }
   useEffect(() => {
-    if (!wanted || !kind) return;
+    if (!id || !kind) return;
+    if (kind === "image") return loadPicture(id, setStill);
+
     let current = true;
     void (async () => {
       const workspace = await cardWorkspace();
-      if (kind === "image") {
-        const info = await readCardPreview(workspace, file.id);
-        if (
-          current &&
-          info.status === "available" &&
-          info.media_type?.startsWith("image/")
-        )
-          setStill({
-            id: file.id,
-            kind,
-            url: attachments.mediaUrl(workspace, file.id),
-          });
-        return;
-      }
       if (kind === "pdf") {
-        const page = await pdfStill(workspace, file.id, () => !current);
-        if (current && page) setStill({ id: file.id, kind, ...page });
+        const page = await pdfStill(workspace, id, () => !current);
+        if (current && page) setStill({ id, kind, ...page });
         return;
       }
-      const srcdoc = await reportStill(workspace, file.id, () => !current);
-      if (current && srcdoc) setStill({ id: file.id, kind, srcdoc });
+      const srcdoc = await reportStill(workspace, id, () => !current);
+      if (current && srcdoc) setStill({ id, kind, srcdoc });
     })().catch(() => {});
     return () => {
       current = false;
     };
-  }, [wanted, kind, file.id]);
-  return wanted && kind && still?.id === file.id ? still : null;
+  }, [id, kind]);
+  return still;
 }
