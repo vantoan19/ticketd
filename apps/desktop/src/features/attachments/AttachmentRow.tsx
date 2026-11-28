@@ -10,6 +10,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Item } from "@/components/ui/item";
 import { Progress } from "@/components/ui/progress";
 import { StatusLabel } from "@/components/ui/status-label";
+import { Tooltip } from "@/components/ui/tooltip";
 import type { GroupedListItemProps } from "@/components/ui/use-grouped-list";
 import type {
   AttachmentBrowseRow,
@@ -116,9 +117,7 @@ export function AttachmentRow({
             {...thumbnail}
           />
           <span className="attachment-mrow-text">
-            <span className="attachment-mrow-name" title={file.display_name}>
-              {file.display_name}
-            </span>
+            <span className="attachment-mrow-name">{file.display_name}</span>
             <span className="attachment-mrow-caption" id={captionId}>
               {state === "Missing" ? (
                 <StatusLabel tone="attention" size="caption">
@@ -135,9 +134,9 @@ export function AttachmentRow({
               )}
               <span className="attachment-mrow-caption-text">
                 {addedAt && time && (
-                  <time dateTime={addedAt} title={formatDateTime(addedAt)}>
-                    {time}
-                  </time>
+                  <Tooltip content={formatDateTime(addedAt)}>
+                    <time dateTime={addedAt}>{time}</time>
+                  </Tooltip>
                 )}
                 {time && facts && " · "}
                 {facts}
