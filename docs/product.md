@@ -744,6 +744,14 @@ collect OAuth tokens, proxy model requests, or change billing. Settings › Agen
 the agents found on this computer, their readiness, and a fix for a missing sign-in.
 Opening an agent shows its sign-in, its program, and the choices last used in New Chat.
 
+The Agents group in the sidebar Sync status popup shows agent readiness and
+the ticketd skill on this computer. Codex reads available subscription usage
+from its installed app-server before any Chat starts. The row shows the most
+consumed current window and flags 80% or more, with the reported windows and
+their reset times in the details card. Use the row action for a fresh read.
+Account and usage details stay on this computer. Antigravity shows its setup
+and skill status with usage marked “Not reported.”
+
 - **Identity.** A Chat is a standalone Workspace conversation that can start without a
   project or ticket and link to several projects, tickets, and Documents without being
   owned by any. It keeps the harness it was created with and needs an execution folder

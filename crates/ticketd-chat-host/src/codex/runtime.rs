@@ -544,6 +544,7 @@ pub(super) async fn probe_usage(io: Io, options: Options) -> HarnessUsage {
         if let CallOutcome::Reply(limits) = limits
             && updates == connection.rpc.state().peer.account_updates
             && super::usage::same_account(&before, &after)
+            && super::usage::limits_for_account(&limits, &after)
         {
             super::usage::apply_limits(&mut usage, &limits);
         }

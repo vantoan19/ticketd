@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
 import { StatusDot } from "@/components/ui/status-dot";
+import type { UsageWindow } from "./agent-usage";
 import type { SyncStatusTone } from "./sync-status-model";
 
 export function SyncStatusIndicator({
@@ -49,4 +50,63 @@ export function SyncStatusProgress({
       )}
     </span>
   );
+}
+
+export function SyncStatusUsageWindows({
+  windows,
+  now,
+}: {
+  windows: UsageWindow[];
+  now: number;
+}) {
+  return (
+    <div className="sync-status-usage-windows">
+      {windows.map((window, index) => {
+        const reset =
+          window.resets_at === null
+            ? null
+            : resetTime(window.resets_at * 1000, now);
+        return (
+          <div
+            className="sync-status-usage-window"
+            key={`${window.label}-${index}`}
+          >
+            <div className="sync-status-usage-window-label">
+              <span>
+                {window.label}
+                {reset && (
+                  <span className="sync-status-usage-reset"> {reset}</span>
+                )}
+              </span>
+              <span className="sync-status-percent" aria-hidden="true">
+                {window.used_percent >= 80 && <StatusDot tone="attention" />}
+                {window.used_percent}%
+              </span>
+            </div>
+            <SyncStatusProgress
+              label={window.label}
+              percent={window.used_percent}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function resetTime(reset: number, now: number) {
+  const minutes = Math.max(1, Math.ceil((reset - now) / 60_000));
+  const hours = Math.floor(minutes / 60);
+  if (hours < 1) return `resets in ${minutes} min`;
+  if (hours < 6)
+    return `resets in ${hours} h ${String(minutes % 60).padStart(2, "0")} min`;
+  const time = new Date(reset);
+  const clock = new Intl.DateTimeFormat(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(time);
+  return time.toDateString() === new Date(now).toDateString()
+    ? `resets at ${clock}`
+    : `resets ${new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(time)} ${clock}`;
 }

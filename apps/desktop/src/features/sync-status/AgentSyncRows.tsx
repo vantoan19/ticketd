@@ -1,7 +1,6 @@
 import { useContext, useEffect, useState } from "react";
 import { SquareTerminal } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { StatusDot } from "@/components/ui/status-dot";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import type { HarnessStatus } from "@/features/chats/client";
 import { useAgentChecks } from "@/features/settings/agent-checks";
@@ -17,7 +16,11 @@ import {
   type UsageReading,
   type UsageWindow,
 } from "./agent-usage";
-import { SyncStatusIndicator, SyncStatusProgress } from "./SyncStatusParts";
+import {
+  SyncStatusIndicator,
+  SyncStatusProgress,
+  SyncStatusUsageWindows,
+} from "./SyncStatusParts";
 import type { SyncStatusRow } from "./sync-status-model";
 
 const STALE_AFTER_MS = 15 * 60_000;
@@ -258,7 +261,7 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
             ? "Could not update the ticketd skill. Try again."
             : description,
         children: current.length ? (
-          <UsageWindows windows={current} now={now} />
+          <SyncStatusUsageWindows windows={current} now={now} />
         ) : undefined,
         facts: [
           ...(reported?.account && ready
@@ -326,63 +329,4 @@ function usageStatus(
   if (reading.phase === "unavailable" || reading.phase === "done")
     return "Usage unavailable";
   return "Not read yet";
-}
-
-function UsageWindows({
-  windows,
-  now,
-}: {
-  windows: UsageWindow[];
-  now: number;
-}) {
-  return (
-    <div className="sync-status-usage-windows">
-      {windows.map((window, index) => {
-        const reset =
-          window.resets_at === null
-            ? null
-            : resetTime(window.resets_at * 1000, now);
-        return (
-          <div
-            className="sync-status-usage-window"
-            key={`${window.label}-${index}`}
-          >
-            <div className="sync-status-usage-window-label">
-              <span>
-                {window.label}
-                {reset && (
-                  <span className="sync-status-usage-reset"> {reset}</span>
-                )}
-              </span>
-              <span className="sync-status-percent" aria-hidden="true">
-                {window.used_percent >= 80 && <StatusDot tone="attention" />}
-                {window.used_percent}%
-              </span>
-            </div>
-            <SyncStatusProgress
-              label={window.label}
-              percent={window.used_percent}
-            />
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function resetTime(reset: number, now: number) {
-  const minutes = Math.max(1, Math.ceil((reset - now) / 60_000));
-  const hours = Math.floor(minutes / 60);
-  if (hours < 1) return `resets in ${minutes} min`;
-  if (hours < 6)
-    return `resets in ${hours} h ${String(minutes % 60).padStart(2, "0")} min`;
-  const time = new Date(reset);
-  const clock = new Intl.DateTimeFormat(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).format(time);
-  return time.toDateString() === new Date(now).toDateString()
-    ? `resets at ${clock}`
-    : `resets ${new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(time)} ${clock}`;
 }

@@ -32,6 +32,9 @@ pub(super) fn account_usage(reply: &Value) -> HarnessUsage {
 /// the two reads still check the observed auth mode and detect account events.
 pub(super) fn same_account(before: &Value, after: &Value) -> bool {
     login_state(after) == LoginState::SignedIn
+        && before["userId"] == after["userId"]
+        && before.pointer("/workspaceRouting/chatgptAccountId")
+            == after.pointer("/workspaceRouting/chatgptAccountId")
         && [
             "userId",
             "email",
@@ -41,6 +44,18 @@ pub(super) fn same_account(before: &Value, after: &Value) -> bool {
         ]
         .iter()
         .all(|field| before["account"][field] == after["account"][field])
+}
+
+pub(super) fn limits_for_account(limits: &Value, account: &Value) -> bool {
+    match (
+        text(&limits["accountId"]),
+        account
+            .pointer("/workspaceRouting/chatgptAccountId")
+            .and_then(text),
+    ) {
+        (Some(used), Some(current)) => used == current,
+        _ => true,
+    }
 }
 
 pub(super) fn apply_limits(usage: &mut HarnessUsage, limits: &Value) {
@@ -90,7 +105,9 @@ fn bucket_windows<'a>(
         let duration = match window["windowDurationMins"].as_u64() {
             Some(300) => if name.is_some() { "session" } else { "Session" }.to_owned(),
             Some(10080) => if name.is_some() { "weekly" } else { "Weekly" }.to_owned(),
-            Some(minutes) if minutes > 0 && minutes % 60 == 0 => format!("{} h", minutes / 60),
+            Some(minutes) if minutes > 0 && minutes.is_multiple_of(60) => {
+                format!("{} h", minutes / 60)
+            }
             Some(minutes) if minutes > 0 => format!("{minutes} min"),
             _ => if key == "primary" {
                 "Primary"
