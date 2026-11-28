@@ -1,13 +1,18 @@
 import { useId, useRef, useState } from "react";
+import { Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Reference } from "@/components/ui/reference";
 import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
-import { AttachmentThumbnail } from "@/features/attachments/AttachmentThumbnail";
+import {
+  AttachmentThumbnail,
+  FileIcon,
+} from "@/features/attachments/AttachmentThumbnail";
 import { extensionLabel, fileType } from "@/features/attachments/file-words";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import type { FileWalk, usePlanOverviewFiles } from "./usePlanOverviewFiles";
+import "./plan-overview-work.css";
 import "./plan-overview-files.css";
 
 const INITIAL_GROUPS = 3;
@@ -44,6 +49,7 @@ export function PlanOverviewFiles({
                 size="compact"
                 onClick={() => setWalk({ groups, index: 0 })}
               >
+                <Play data-icon="inline-start" aria-hidden="true" />
                 Go through all
               </Button>
             )}
@@ -58,34 +64,47 @@ export function PlanOverviewFiles({
                   (group) => (
                     <div key={group.reference}>
                       <h3 className="plan-overview-file-ticket text-sm">
-                        <StatusIcon status={group.status} size={14} />{" "}
+                        <StatusIcon
+                          status={group.status}
+                          size={14}
+                          className="plan-overview-row-status"
+                        />{" "}
                         <Reference>{group.reference}</Reference>{" "}
-                        <span>{group.title}</span>
+                        <span className="plan-overview-row-title">
+                          {group.title}
+                        </span>
                       </h3>
                       <div className="plan-overview-file-thumbnails">
                         {group.files
                           .slice(0, THUMBNAILS_PER_GROUP)
-                          .map((file, index) => (
-                            <Button
-                              key={file.id}
-                              variant="outline"
-                              size="card"
-                              className="overflow-hidden"
-                              data-overview-file-tile=""
-                              aria-label={file.display_name}
-                              onClick={() => openGroup(group, index)}
-                            >
-                              {fileType(file.original_filename).family ===
-                              "image" ? (
-                                <AttachmentThumbnail file={file} size="tile" />
-                              ) : (
-                                extensionLabel(file.original_filename)
-                              )}
-                            </Button>
-                          ))}
+                          .map((file, index) => {
+                            const { family } = fileType(file.original_filename);
+                            return (
+                              <Button
+                                key={file.id}
+                                variant="ghost"
+                                size="card"
+                                data-overview-file-tile=""
+                                aria-label={file.display_name}
+                                onClick={() => openGroup(group, index)}
+                              >
+                                {family === "image" ? (
+                                  <AttachmentThumbnail
+                                    file={file}
+                                    size="tile"
+                                  />
+                                ) : (
+                                  <span className="plan-overview-file-kind text-xs font-medium">
+                                    <FileIcon family={family} />
+                                    {extensionLabel(file.original_filename)}
+                                  </span>
+                                )}
+                              </Button>
+                            );
+                          })}
                         {group.files.length > THUMBNAILS_PER_GROUP && (
                           <Button
-                            variant="outline"
+                            variant="ghost"
                             size="card"
                             data-overview-file-tile=""
                             aria-label={`Show ${group.files.length - THUMBNAILS_PER_GROUP} more files for ${group.reference}`}

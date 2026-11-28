@@ -1,4 +1,9 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import {
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+} from "react";
 import { Tooltip, TooltipSide } from "@/components/ui/tooltip";
 import type { PlanOverviewWork } from "./PlanOverview";
 
@@ -20,21 +25,74 @@ type StripProps = {
   onOpen: (reference: string, trigger: HTMLElement) => void;
 };
 
-export function PlanOverviewStrip(props: StripProps) {
-  const { strip, selected } = props;
+export function PlanOverviewStrip({ strip, selected, onOpen }: StripProps) {
   if (!strip.length) return null;
+  const grouped = strip.length > 60;
+  const counts = new Map<Status, number>();
+  let current: Status | undefined;
+  for (const { ticket, group } of strip) {
+    counts.set(group, (counts.get(group) ?? 0) + 1);
+    if (selected === ticket.reference) current = group;
+  }
+  const groups = [...counts.keys()];
+
   return (
-    <TooltipSide side="bottom">
-      {strip.length > 60 ? (
-        <PlanOverviewStatusRuns strip={strip} selected={selected} />
-      ) : (
-        <PlanOverviewTicketSegments {...props} />
-      )}
+    <TooltipSide side="top">
+      <div className="plan-overview-strip-scroll">
+        <div
+          className="plan-overview-strip"
+          role={grouped ? "group" : undefined}
+          aria-label={grouped ? "Plan progress" : undefined}
+          style={
+            {
+              "--plan-strip-tickets": grouped ? 0 : strip.length,
+            } as CSSProperties
+          }
+        >
+          <div
+            className="plan-overview-strip-track"
+            aria-hidden={!grouped || undefined}
+          >
+            {Object.entries(statusStyles).map(([name, status]) => {
+              const group = name as Status;
+              const count = counts.get(group) ?? 0;
+              const label = `${count} ${group.toLowerCase()}`;
+              const band = (
+                <span
+                  key={group}
+                  className="plan-overview-strip-band"
+                  data-status={status}
+                  data-first={group === groups[0] || undefined}
+                  data-last={group === groups.at(-1) || undefined}
+                  style={{ flexGrow: count }}
+                  role={grouped && count ? "img" : undefined}
+                  aria-label={grouped && count ? label : undefined}
+                  aria-current={(grouped && group === current) || undefined}
+                />
+              );
+              return grouped ? (
+                <Tooltip key={group} content={label} disabled={count === 0}>
+                  {band}
+                </Tooltip>
+              ) : (
+                band
+              );
+            })}
+          </div>
+          {!grouped && (
+            <PlanOverviewTicketTargets
+              strip={strip}
+              selected={selected}
+              onOpen={onOpen}
+            />
+          )}
+        </div>
+      </div>
     </TooltipSide>
   );
 }
 
-function PlanOverviewTicketSegments({ strip, selected, onOpen }: StripProps) {
+function PlanOverviewTicketTargets({ strip, selected, onOpen }: StripProps) {
   const toolbar = useRef<HTMLDivElement>(null);
   const [focused, setFocused] = useState<string | null>(null);
   // Start at the first segment when entering the toolbar, then let Tab leave
@@ -69,7 +127,7 @@ function PlanOverviewTicketSegments({ strip, selected, onOpen }: StripProps) {
   return (
     <div
       ref={toolbar}
-      className="plan-overview-strip"
+      className="plan-overview-strip-targets"
       role="toolbar"
       aria-label="Plan progress"
       onBlur={(event) => {
@@ -98,50 +156,6 @@ function PlanOverviewTicketSegments({ strip, selected, onOpen }: StripProps) {
                 aria-hidden="true"
               />
             </button>
-          </Tooltip>
-        );
-      })}
-    </div>
-  );
-}
-
-function PlanOverviewStatusRuns({
-  strip,
-  selected,
-}: {
-  strip: Strip;
-  selected: string | null;
-}) {
-  const runs = new Map<Status, number>();
-  let current: Status | undefined;
-  for (const { ticket, group } of strip) {
-    runs.set(group, (runs.get(group) ?? 0) + 1);
-    if (selected === ticket.reference) current = group;
-  }
-
-  return (
-    <div
-      className="plan-overview-strip"
-      role="group"
-      aria-label="Plan progress"
-    >
-      {Array.from(runs, ([group, count]) => {
-        const name = `${count} ${group.toLowerCase()}`;
-        return (
-          <Tooltip key={group} content={name}>
-            <span
-              className="plan-overview-strip-target"
-              style={{ flexGrow: count }}
-              role="img"
-              aria-label={name}
-              aria-current={group === current || undefined}
-            >
-              <span
-                className="plan-overview-strip-mark"
-                data-status={statusStyles[group]}
-                aria-hidden="true"
-              />
-            </span>
           </Tooltip>
         );
       })}

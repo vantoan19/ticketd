@@ -1229,6 +1229,17 @@ body:has([data-slot="dialog-overlay"])
   align-items: center;
   gap: 8px;
 }
+.ui-notice-callout {
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+}
+.ui-notice-callout .ui-notice-title {
+  font-weight: 600;
+}
+.ui-notice-callout .ui-notice-description {
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
 .ui-notice-error {
   background: var(--error-surface);
   box-shadow: none;
@@ -1721,6 +1732,10 @@ body:has([data-slot="dialog-overlay"])
   height: 18px;
   padding: 0 6px;
   line-height: 18px;
+}
+.ui-badge-filled {
+  background: var(--recessed);
+  box-shadow: none;
 }
 .ui-badge-raised {
   background: var(--surface);

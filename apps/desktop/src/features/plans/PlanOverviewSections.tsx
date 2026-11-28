@@ -1,8 +1,9 @@
 import { useId, useState, type ReactNode } from "react";
-import { Paperclip } from "lucide-react";
+import { MessageSquare, Paperclip } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
 import { Disclosure } from "@/components/ui/disclosure";
+import { Reference } from "@/components/ui/reference";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Time } from "@/components/ui/time";
 import { useChatAboutTicket } from "@/features/chats/use-ticket-chats";
@@ -52,7 +53,7 @@ export function PlanOverviewSections({
     { label: "Done", items: done, folded: true, extra: notCounted },
   ];
   const rows = (items: readonly WorkItem[]) => (
-    <ul className="plan-overview-work-rows" role="list">
+    <ul className="plan-overview-ticket-rows" role="list">
       {items.map((item) => (
         <PlanOverviewRow
           key={item.ticket.reference}
@@ -155,7 +156,7 @@ function FoldedWorkSection({
     if (selection !== null) setOpen(true);
   }
   return (
-    <section aria-labelledby={title}>
+    <section aria-labelledby={title} className="plan-overview-folded-section">
       <Disclosure
         variant="gutter"
         label={<span id={title}>{label}</span>}
@@ -164,7 +165,9 @@ function FoldedWorkSection({
         open={open}
         onOpenChange={setOpen}
       >
-        <div aria-hidden={!open}>{children}</div>
+        <div className="plan-overview-folded-rows" aria-hidden={!open}>
+          {children}
+        </div>
       </Disclosure>
     </section>
   );
@@ -240,8 +243,7 @@ function PlanOverviewRow({
 
   return (
     <li
-      className="plan-overview-work-row"
-      data-note={note ? "" : undefined}
+      className="plan-overview-ticket-row"
       data-selected={selected ? "" : undefined}
     >
       <button
@@ -254,7 +256,7 @@ function PlanOverviewRow({
         }
         aria-current={selected || undefined}
         data-overview-reference={ticket.reference}
-        className="plan-overview-row-open"
+        className="plan-overview-row-open plan-overview-ticket-row-button"
         onClick={(event) => onOpen(ticket.reference, event.currentTarget)}
       >
         <StatusIcon
@@ -263,7 +265,7 @@ function PlanOverviewRow({
           size={14}
           decorative
         />
-        <span className="plan-overview-row-reference">{ticket.reference}</span>
+        <Reference>{ticket.reference}</Reference>
         <span className="plan-overview-row-title">{ticket.title}</span>
         {meta && (
           <span className="plan-overview-row-meta" id={metaId}>
@@ -301,19 +303,15 @@ function PlanOverviewRow({
           aria-label={`Start in Chat: ${ticket.reference}`}
           onClick={chat}
         >
+          <MessageSquare data-icon="inline-start" aria-hidden="true" />
           Start in Chat
         </Button>
       )}
-      <PlanOverviewRowTime timestamp={timestamp} />
+      {timestamp && (
+        <span className="plan-overview-row-time">
+          <Time value={timestamp} format="compact" />
+        </span>
+      )}
     </li>
-  );
-}
-
-function PlanOverviewRowTime({ timestamp }: { timestamp: string | undefined }) {
-  if (!timestamp) return null;
-  return (
-    <span className="plan-overview-row-time">
-      <Time value={timestamp} format="compact" />
-    </span>
   );
 }

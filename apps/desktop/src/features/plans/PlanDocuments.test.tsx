@@ -213,6 +213,7 @@ test("the spec shows first and Show all reveals the remaining Documents", () => 
       open={open}
     />,
   );
+  expect(screen.getByRole("heading", { name: "Documents 8" })).toBeTruthy();
   expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toEqual(
     [
       "Document 8Spec",

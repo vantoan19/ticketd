@@ -635,46 +635,51 @@ ticket properties and Chat links append “(archived)” to the Project name.
 A Plan opens on Overview. List, Board and Flow are ticket views and use all
 the space below the shared pane header for tickets.
 
-- **Header:** the 16px Plan ring, name and full ticket count, then the Overview,
-  List, Board and Flow switch, outline "+ Add tickets" and More. More contains
+- **Header:** the 16px Plan ring, name and full ticket count, then the outline
+  Start chat action when Chats are enabled and the Plan is loaded. It opens an
+  editable draft about the Plan with its spec Document when available. The
+  action becomes icon-only below an 800px workspace pane. The Overview, List,
+  Board and Flow switch, outline "+ Add tickets" and More follow. More contains
   Rename (F2), Link a Document…, Open graph, Filter and display… and Archive Plan.
   Rename occupies the title's slot. An archived Plan shows Archived, Reactivate
   and Open graph. Below a 640px pane, the shared responsive PaneHeader keeps
   the Plan name and count above the actions.
 - **Overview:** the list pane shows one centered column on `--surface`, at most
-  720px wide, with 36px above, 32px at the sides, and 40px between sections.
+  640px wide, with 36px above, 32px at the sides, and 40px between sections.
   The Plan name uses `--text-doc-title`. Purpose edits in place and shows two
   lines, with Show more for text over 150 characters. Quiet links to the spec
   and the newest pull request in the Plan's implementation evidence share one
   line when present. The pull request shows its number and opens in the browser.
-  Countable progress leads the line in ink, with nonzero swatches for In review,
-  In progress, Ready and Blocked, and the last change at the right. Tickets
+  Countable progress leads the line at 18px semibold, with 8px square swatches
+  for nonzero states and the last change at the right. Tickets
   held by their source still count and get a separate swatch when present.
   Canceled and Duplicate are excluded. Loading keeps the head and shows
   skeletons for the count, strip and three rows. A failed read shows Retry
   below the head. After a failed refresh the last successful work stays visible.
-- **Empty Plan:** Overview, Board and Flow share the centered block
-  EmptyState with a Layers icon and “No tickets yet” above “Let an agent break
-  the spec into tickets, or add tickets you already have.” The Overview
-  places it below the head with the standard section gap and omits progress.
-  On Board and Flow it takes the place of the columns below the header.
-  Small outline actions read Plan it with an agent (while Chat is enabled)
-  and Add tickets, in that order. The first opens New Chat with an editable
+- **Empty Plan:** Overview uses a left-aligned callout below the head and omits
+  progress. Board and Flow use the centered EmptyState with a Layers icon
+  in place of the columns below the header. Both say “No tickets yet” above
+  “Let an agent break the spec into tickets, or add tickets you already have.”
+  The actions read Plan it with an agent (while Chat is enabled) and Add
+  tickets, in that order. The Overview uses the primary style for Plan it with
+  an agent. That action opens New Chat with an editable
   draft naming the Plan and mentioning its spec Document when available.
   Send links the mentioned Document. Add tickets opens the standard Plan
   picker. An empty archived Plan prompts the person to reactivate it.
-- **Overview progress strip:** one segment per counted ticket, ordered Done
-  (oldest first), In review, In progress, Ready, Blocked, then Held by source,
-  with open work ordered by how many tickets it unblocks. Each 8px segment sits
-  in a 24px-tall fine-pointer target, with 2px gaps. On touch the strip scrolls
-  horizontally within the column with 44px targets. Segments and swatches use `--seg-done`,
-  `--seg-review`, `--seg-progress` and `--track`, with a 1px
-  `--control-boundary` outline for Blocked. Hover or keyboard focus shows the
-  reference, title and status. Click or Enter opens the ticket beside the
-  Overview. Tab enters at the first segment, Left and Right move between
-  segments, and Home and End reach the ends. The open ticket's segment is
-  taller and carries `aria-current`. Above 60 counted tickets, proportional
-  status runs show the counts.
+- **Overview progress strip:** one continuous, rounded 8px track with contiguous
+  proportional bands for Done, In review, In progress, Ready, Blocked and Held
+  by source. The bands resize smoothly when counts change and respect reduced
+  motion. Bands and swatches use `--seg-done`, `--seg-review`,
+  `--seg-progress` and `--track`, with a 1px `--control-boundary`
+  outline for Blocked. Up to 60 counted tickets, each ticket has a 24px-tall
+  fine-pointer target along the track. Done goes oldest first and open work is
+  ordered by how many tickets it unblocks. On touch the track scrolls within the
+  column with 44px targets. Hover, focus and selection raise the corresponding
+  ticket to 12px with a surface-colored edge. A tooltip names the reference,
+  title and status above the track. Click or Enter opens the ticket beside the
+  Overview. Tab enters at the first ticket, Left and Right move between
+  tickets, and Home and End reach the ends. The open ticket carries
+  `aria-current`. Above 60 counted tickets, the bands expose their status counts.
 - **Ready to wrap up** sits in an inline notice between progress and the work
   sections on an active, nonempty Plan when all open tickets are blocked
   solely by tickets outside the Plan. With no open tickets it says “Every
@@ -682,12 +687,15 @@ the space below the shared pane header for tickets.
   another Plan.” For several it says “N tickets are left, blocked by other
   Plans.” The outline Move T-X… or Move N tickets… button opens the shared
   Plan choices for those tickets. The primary Archive Plan button acts at
-  once, with Undo on the status line and Retry for a failed archive.
+  once, with Undo on the status line and Retry for a failed archive. The actions
+  sit at the notice's right edge and wrap beneath the description when narrow.
 - **Overview work:** Needs you leads with an orange dot, followed by In progress,
-  Ready, Blocked, Held by source and Done. Each heading has a muted count. Status icons and
-  disclosure chevrons sit in the gutter. Rows are at least 36px tall, with a
-  62px muted mono reference column, a single-line title, metadata and time at
-  the right. Time is measured from entry into the ticket's current status.
+  Ready, Blocked, Held by source and Done. Each heading has a muted count.
+  Disclosure chevrons sit in the gutter. Rows are at least 36px tall, with
+  a 26px status column at the content edge and a 72px muted mono reference
+  column. A single-line title, metadata and time follow. Hover and selection
+  fill a rounded row with 8px of overhang on each side. Time is measured from
+  entry into the ticket's current status.
   Done shows when it was completed. Hover or focus shows the exact local time.
   Needs you puts the reviews that unblock the most tickets first, then the
   longest waiting.
@@ -704,7 +712,7 @@ the space below the shared pane header for tickets.
   ticket, and the open row has `aria-current`. Focus uses a 2px `--ring` outline.
 - **Overview files:** after Done, Files shows the total and Go through all.
   Direct Attachments are grouped in Overview reading order, with each ticket's
-  status icon, reference and title. Each group shows up to five 96 × 72px tiles
+  status icon, reference and title aligned to the work rows. Each group shows up to five 96 × 72px tiles
   with an image or extension. The +N tile opens the first additional file.
   Three groups show before Show N more tickets. Go through all walks every
   attachment in order using the shared viewer. Its source line above the file
@@ -712,20 +720,23 @@ the space below the shared pane header for tickets.
   the heading and Go through all. The section is hidden when there are no files.
 - **Since you last looked:** after Files and before Documents, up to five 36px
   rows show the latest status change, join or authored update for different
-  tickets. A status change shows its icon, ticket title and new status. A new
+  tickets, with the event time at the right. The icon, reference and title
+  align with the work rows. A status change shows its icon, ticket title and new status. A new
   member reads “Joined · {title}”. An update shows its first sentence. Each row
   opens its ticket in the detail pane. The section appears on active Plans
   with changes after this computer's last look, recorded when leaving the Plan.
-- **Overview documents:** the spec appears first with a Spec badge, then
+- **Overview documents:** the heading shows the Document count. The spec
+  appears first with a filled Spec badge at the end of the row, then
   Documents in newest-first order. Six display before Show all. Each directly
   opens the Document, with Back to the Plan in the reader. On active Plans
   each row has actions for the spec and removing the Document.
 - **Split panes:** opening a ticket from Overview keeps the Overview beside
   the detail. The detail's previous and next follow the Overview's reading order.
   Closing detail restores focus to the ticket's entry. At pane widths up to
-  600px, measured through the shared width queries, the purpose, head links
+  600px, measured through the shared width queries, the column uses 24px
+  top and side padding and the Plan title uses `--text-title`. The purpose, head links
   and status words after the progress count hide. Work titles take up to two
-  lines and row metadata moves under the title. The Files thumbnails hide,
+  lines, notes fit one line, and row metadata moves under the title. The Files thumbnails hide,
   while the paperclips and Go through all remain available.
 - **List:** Done starts folded. Its 32px disclosure sits within the 36px group header, with a right-pointing chevron, name and ticket count. Opening the group turns the chevron down and shows the rows in place. The choice is remembered per Plan on this computer. A parent or project label shared by all displayed rows is hidden.
 - **Feedback:** archiving, Remove from Plan, removing or unsetting a Document and adding tickets act at once and say so on the status line with Undo; a failure is the status line's failure with Retry, never a banner pushed into the header. Archive/reactivate stays distinct from completing tickets.

@@ -1,0 +1,68 @@
+.plan-overview-callout {
+  margin-inline: -8px;
+}
+.plan-overview-callout [data-slot="alert-actions"] > button {
+  max-inline-size: 100%;
+  height: auto;
+  min-height: 32px;
+  white-space: normal;
+}
+.plan-overview-empty.ui-notice {
+  padding: 24px;
+}
+.plan-overview-wrap-up.ui-notice {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 16px 18px;
+}
+.plan-overview-wrap-up-copy {
+  flex: 1 1 280px;
+  min-inline-size: 0;
+}
+
+.plan-overview-documents > li {
+  position: relative;
+  gap: 4px;
+}
+.plan-overview-documents .plan-overview-document {
+  flex: 1;
+}
+.plan-overview-documents .plan-overview-document > [data-slot="record-title"] {
+  flex: 1;
+  gap: 10px;
+}
+.plan-overview-document-title {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .plan-overview-documents {
+    --plan-overview-document-action-overhang: 20px;
+  }
+  :where([data-width~="max-600"]) .plan-overview-documents {
+    /* Leave room for the focus outline when a scrollbar takes up the gutter. */
+    --plan-overview-document-action-overhang: max(
+      0px,
+      calc(20px - var(--plan-overview-scrollbar))
+    );
+  }
+  .plan-overview-documents
+    .plan-overview-document:has(+ .plan-overview-document-action) {
+    padding-inline-end: calc(
+      24px - var(--plan-overview-document-action-overhang)
+    );
+  }
+  .plan-overview-document-action {
+    position: absolute;
+    inset-inline-end: calc(-1 * var(--plan-overview-document-action-overhang));
+  }
+  .plan-overview-documents
+    > li:not(:hover, :focus-within)
+    .plan-overview-document-action:not([aria-expanded="true"]) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}

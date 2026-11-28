@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { ArrowRightLeft } from "lucide-react";
 import {
   Alert,
   AlertActions,
@@ -20,6 +21,7 @@ import { plural } from "@/lib/format";
 import { planAssignmentChoices } from "./plan-assignment";
 import { planWrapUp } from "./plan-work-model";
 import { useArchivePlan, type PlanViewState } from "./usePlanView";
+import "./plan-overview-panels.css";
 
 export function PlanOverviewWrapUp({
   view,
@@ -44,11 +46,18 @@ export function PlanOverviewWrapUp({
         : `${remaining.length} tickets are left, blocked by other Plans.`;
 
   return (
-    <Alert role="region" aria-labelledby={titleId}>
-      <AlertTitle id={titleId} level={2}>
-        Ready to wrap up
-      </AlertTitle>
-      <AlertDescription>{description}</AlertDescription>
+    <Alert
+      presentation="callout"
+      className="plan-overview-callout plan-overview-wrap-up"
+      role="region"
+      aria-labelledby={titleId}
+    >
+      <div className="plan-overview-wrap-up-copy">
+        <AlertTitle id={titleId} level={2}>
+          Ready to wrap up
+        </AlertTitle>
+        <AlertDescription>{description}</AlertDescription>
+      </div>
       <AlertActions>
         {first && (
           <MoveRemainingTickets
@@ -144,6 +153,7 @@ function MoveRemainingTickets({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="outline" size="sm" disabled={state.pending}>
+          <ArrowRightLeft data-icon="inline-start" aria-hidden="true" />
           Move {subject}…
         </Button>
       </PopoverTrigger>

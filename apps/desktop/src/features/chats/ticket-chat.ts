@@ -9,6 +9,7 @@ type PlanStart = {
   planName: string;
   spec: Extract<LinkedRecord, { kind: "document" }> | null;
   folder: null;
+  intent?: "discuss";
 };
 export type ChatStart = TicketStart | PlanStart;
 
@@ -65,18 +66,24 @@ export function chatStartPrompt(start: ChatStart): {
   if ("ticket" in start)
     return { label: start.ticket.reference, ...ticketPrompt(start.ticket) };
 
-  const { planName, spec } = start;
+  const { planName, spec, intent } = start;
+  const discuss = intent === "discuss";
   if (!spec)
     return {
       label: planName,
-      text: `Break the Plan ${planName} into tickets`,
+      text: discuss
+        ? `Discuss the Plan ${planName}`
+        : `Break the Plan ${planName} into tickets`,
       tokens: [],
     };
 
-  const lead = "Break ";
+  const lead = discuss ? `Discuss the Plan ${planName} using ` : "Break ";
+  const tail = discuss
+    ? " as context."
+    : ` into tickets in the Plan ${planName}`;
   return {
     label: planName,
-    text: `${lead}${spec.title} into tickets in the Plan ${planName}`,
+    text: `${lead}${spec.title}${tail}`,
     tokens: [
       {
         kind: "record",

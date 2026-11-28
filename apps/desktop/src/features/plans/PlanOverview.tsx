@@ -1,6 +1,7 @@
 import {
   useContext,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -58,6 +59,20 @@ export function PlanOverview({
 }) {
   const { view, loadError, reload } = state;
   const titleId = useId();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current;
+    if (!scroll || typeof ResizeObserver === "undefined") return;
+    const update = () => {
+      const width = `${scroll.offsetWidth - scroll.clientWidth}px`;
+      if (scroll.style.getPropertyValue("--plan-overview-scrollbar") !== width)
+        scroll.style.setProperty("--plan-overview-scrollbar", width);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(scroll);
+    return () => observer.disconnect();
+  }, []);
   const openDocument = useContext(DocumentNavigation);
   const current = view?.plan.id === plan.id ? view.plan : plan;
   const files = usePlanOverviewFiles(
@@ -75,7 +90,7 @@ export function PlanOverview({
       ref={paneRef}
     >
       <StatusLineRegion host={paneRef}>
-        <div className="plan-overview-scroll">
+        <div className="plan-overview-scroll" ref={scrollRef}>
           <div className="plan-overview-column">
             <header className="plan-overview-head">
               <h1
@@ -156,6 +171,7 @@ export function PlanOverview({
                   </>
                 ) : (
                   <PlanEmptyState
+                    variant="overview"
                     view={view}
                     onAdd={() => state.setAdding(true)}
                   />
@@ -170,14 +186,18 @@ export function PlanOverview({
                 role="status"
                 aria-label="Loading Plan"
               >
-                <Skeleton className="h-4 w-32" />
+                <Skeleton className="h-6 w-32" />
                 <div className="plan-overview-strip" aria-hidden="true">
-                  <Skeleton className="h-2 w-full" />
+                  <Skeleton className="plan-overview-strip-track" />
                 </div>
-                <div className="plan-overview-loading-rows">
-                  <Skeleton className="h-4 w-4/5" />
-                  <Skeleton className="h-4 w-3/5" />
-                  <Skeleton className="h-4 w-4/5" />
+                <div className="plan-overview-loading-rows" aria-hidden="true">
+                  {[1, 2, 3].map((row) => (
+                    <div className="plan-overview-loading-row" key={row}>
+                      <Skeleton className="h-4" />
+                      <Skeleton className="h-4" />
+                      <Skeleton className="h-4" />
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -293,7 +313,7 @@ function PlanOverviewProgress({
         : age;
   return (
     <div className="plan-overview-progress-line">
-      <span>
+      <span className="plan-overview-progress-count">
         {counts.done} of{" "}
         {counts.done + counts.todo + counts.in_review + counts.in_progress} done
       </span>

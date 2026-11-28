@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Count } from "@/components/ui/count";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   Popover,
@@ -20,6 +21,7 @@ import { DocumentNavigation } from "@/features/documents/navigation";
 import { DocumentPicker } from "@/features/tickets/DocumentPicker";
 import { plansClient, type View } from "@/lib/api/plans";
 import { usePlanAction, type PlanViewState } from "./usePlanView";
+import "./plan-overview-panels.css";
 
 type PlanDocument = View["documents"][number];
 type Actions = Pick<PlanViewState, "apply" | "pending">;
@@ -63,10 +65,10 @@ export function PlanDocuments({ view, state }: { view: View; state: Actions }) {
     );
   return (
     <section aria-labelledby={headingId}>
-      <h2 id={headingId} className="plan-overview-section-heading">
-        Documents
+      <h2 className="plan-overview-section-heading flex items-center gap-2">
+        <span id={headingId}>Documents</span> <Count>{documents.length}</Count>
       </h2>
-      <ul className="plan-overview-documents">
+      <ul className="plan-overview-documents" role="list">
         {shown.map((doc) => (
           <li key={doc.id}>
             <RecordLink
@@ -81,16 +83,25 @@ export function PlanDocuments({ view, state }: { view: View; state: Actions }) {
                 .join(", ")}
               onClick={() => openDocument?.(doc.id, `Back to ${planName}`)}
             >
-              <FileText size={16} aria-hidden="true" />
-              <span>{doc.heading}</span>
-              {doc.id === specId && <Badge size="sm">Spec</Badge>}
+              <FileText
+                size={16}
+                aria-hidden="true"
+                className="text-muted-foreground"
+              />
+              <span className="plan-overview-document-title">
+                {doc.heading}
+              </span>
+              {doc.id === specId && <Badge variant="filled">Spec</Badge>}
               {doc.trashed && <Badge size="sm">In Trash</Badge>}
             </RecordLink>
             {!archived && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <IconButton
+                    className="plan-overview-document-action"
                     label={`Actions for ${doc.heading}`}
+                    size="icon-row-action"
+                    tooltipSide="top"
                     disabled={state.pending}
                   >
                     <MoreHorizontal />

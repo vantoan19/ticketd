@@ -10,12 +10,14 @@ import {
   Archive,
   ArchiveRestore,
   FileText,
+  MessageCircle,
   MoreHorizontal,
   Network,
   Pencil,
   Plus,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
 import {
   DropdownMenu,
@@ -34,6 +36,8 @@ import {
   PopoverContent,
 } from "@/components/ui/popover";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { Tooltip } from "@/components/ui/tooltip";
+import { useChatFeature } from "@/features/chats/use-chats";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
 import { noun } from "@/lib/format";
 import { PLAN_NAME_MAX_LENGTH } from "@/lib/limits";
@@ -69,7 +73,8 @@ export function PlanHeader({
   /** Filter and Display controls, reached through More. */
   controls?: ReactNode;
 }) {
-  const { view, pending, adding, setAdding } = state;
+  const { view, loadError, pending, adding, setAdding } = state;
+  const { enabled: chatsEnabled, requestChat } = useChatFeature();
   const act = usePlanAction(state);
   const openGraph = useContext(ContextGraphNavigation);
   const [renaming, setRenaming] = useState(false);
@@ -151,6 +156,24 @@ export function PlanHeader({
       `reactivate ${current.name}`,
     );
 
+  function startChat() {
+    const specId = view?.plan.spec_document_id;
+    const spec = view?.documents.find(
+      (document) => document.id === specId && !document.trashed,
+    );
+    requestChat({
+      kind: "new",
+      start: {
+        intent: "discuss",
+        planName: current.name,
+        spec: spec
+          ? { kind: "document", id: spec.id, title: spec.heading }
+          : null,
+        folder: null,
+      },
+    });
+  }
+
   // Counts include parents and subtickets; a Duplicate is resolved by its
   // original and a Canceled ticket will not be done, so neither holds
   // progress back.
@@ -217,6 +240,22 @@ export function PlanHeader({
         }
         actions={
           <>
+            {chatsEnabled && view && !loadError && (
+              <span className="plan-start-chat">
+                <Tooltip content="Start a chat with this plan" side="bottom">
+                  <Button
+                    aria-label="Start a chat with this plan"
+                    variant="outline"
+                    size="compact"
+                    className="w-full"
+                    onClick={startChat}
+                  >
+                    <MessageCircle aria-hidden="true" />
+                    <span>Start chat</span>
+                  </Button>
+                </Tooltip>
+              </span>
+            )}
             {viewSwitch}
             {current.archived ? (
               <PaneHeaderButton

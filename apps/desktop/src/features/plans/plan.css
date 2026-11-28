@@ -6,6 +6,18 @@
   flex: none;
   flex-direction: column;
 }
+.plan-start-chat {
+  display: flex;
+  inline-size: 112px;
+  margin-inline-end: 8px;
+}
+:where([data-width~="max-799"]) .plan-start-chat {
+  inline-size: 30px;
+  margin-inline-end: 4px;
+}
+:where([data-width~="max-799"]) .plan-start-chat button > span {
+  display: none;
+}
 .plan-workspace {
   /* Measured by lib/width-queries (data-width), not a query container: WebKit
      restyles a container's whole subtree each time it resizes. */

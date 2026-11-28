@@ -61,7 +61,7 @@ export function usePlanView(planId: string) {
         setLoaded((previous) => ({
           id: planId,
           view: previous?.id === planId ? previous.view : null,
-          error: describeFailure(reason, "load this Plan"),
+          error: describeFailure(reason, "load this Plan's tickets"),
         }));
     }
   }, [planId]);

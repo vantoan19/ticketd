@@ -353,6 +353,78 @@ test.each([
   },
 );
 
+test.each([
+  {
+    archived: false,
+    spec: { id: "spec", heading: "Release specification", trashed: false },
+    prompt: "Discuss the Plan Launch using Release specification as context.",
+  },
+  {
+    archived: true,
+    spec: { id: "spec", heading: "Release specification", trashed: true },
+    prompt: "Discuss the Plan Launch",
+  },
+])(
+  "the header opens an editable discussion for a Plan (archived=$archived)",
+  async ({ archived, spec, prompt }) => {
+    plans = [{ id: "e1", name: "Launch", archived, purpose: "" }];
+    documents = [spec];
+    setPreference("chat", true);
+    setPreference("notifyChats", false);
+    const chat = createHostChatClient({
+      ...tauriBridge(),
+      listen: async () => () => {},
+      channel: () => undefined,
+    });
+    render(
+      <ChatClientContext value={chat}>
+        <App />
+      </ChatClientContext>,
+    );
+    if (archived) {
+      fireEvent.click(await screen.findByRole("button", { name: "Plans" }));
+      fireEvent.click(await screen.findByRole("radio", { name: "Archived" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Open Plan Launch" }),
+      );
+    } else {
+      fireEvent.click(await screen.findByRole("button", { name: "Launch" }));
+    }
+    const start = await screen.findByRole("button", {
+      name: "Start a chat with this plan",
+    });
+    expect(start.textContent).toBe("Start chat");
+    fireEvent.click(start);
+
+    const newChat = await screen.findByRole("region", { name: "New Chat" });
+    const draft = within(newChat).getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Describe a task or ask a question",
+    });
+    expect(draft.value).toBe(prompt);
+    const message = `${prompt} What should we verify?`;
+    fireEvent.change(draft, { target: { value: message } });
+    expect(draft.value).toBe(message);
+    const send = within(newChat).getByRole<HTMLButtonElement>("button", {
+      name: /^Send/,
+    });
+    await waitFor(() => expect(send.disabled).toBe(false));
+    expect(calls.some(([command]) => command === "chat_create")).toBe(false);
+    fireEvent.click(send);
+
+    await waitFor(() =>
+      expect(calls).toContainEqual([
+        "chat_create",
+        {
+          input: expect.objectContaining({
+            message,
+            links: spec.trashed ? [] : [{ kind: "document", id: spec.id }],
+          }),
+        },
+      ]),
+    );
+  },
+);
+
 test("the header counts the Plan's tickets and its progress, and Remove from Plan offers Undo", async () => {
   tickets.push({
     id: "4",
@@ -361,6 +433,9 @@ test("the header counts the Plan's tickets and its progress, and Remove from Pla
     plan: "e1",
   });
   await openLaunch();
+  expect(
+    screen.queryByRole("button", { name: "Start a chat with this plan" }),
+  ).toBeNull();
   expect(within(context()).getByText("1 of 2 done")).toBeTruthy();
   fireEvent.click(screen.getByRole("radio", { name: "List" }));
   // An active Plan shows no state chip (plans PL-05).

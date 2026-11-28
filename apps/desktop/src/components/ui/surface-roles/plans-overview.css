@@ -1,6 +1,10 @@
 .plan-overview {
-  background: var(--surface);
+  --plan-overview-background: var(--surface);
+  background: var(--plan-overview-background);
   color: var(--foreground);
+}
+.plan-overview:where([data-width~="max-600"]) {
+  --plan-overview-background: var(--background);
 }
 .plan-overview-purpose,
 .plan-overview-links,
@@ -19,6 +23,10 @@
 .plan-overview-purpose-text {
   overflow-wrap: anywhere;
 }
+:where([data-width~="max-600"]) .plan-overview-title {
+  font-size: var(--text-title);
+  line-height: var(--text-title-line);
+}
 .plan-overview :is(button, a, time[tabindex]):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
@@ -29,20 +37,62 @@
   line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
 }
-:is(.plan-overview-swatch, .plan-overview-strip-mark) {
+.plan-overview-progress-count {
+  font-size: var(--text-reading-heading);
+  line-height: var(--text-doc-line);
+  font-weight: 600;
+}
+.plan-overview-strip-track {
   border-radius: var(--radius-segment);
 }
-.plan-overview-strip-mark[data-status="done"] {
+.plan-overview-strip-band[data-first] {
+  border-start-start-radius: var(--radius-segment);
+  border-end-start-radius: var(--radius-segment);
+}
+.plan-overview-strip-band[data-last] {
+  border-start-end-radius: var(--radius-segment);
+  border-end-end-radius: var(--radius-segment);
+}
+.plan-overview-strip-mark {
+  border-radius: calc(var(--radius) / 2);
+  box-shadow: 0 0 0 2px var(--plan-overview-background);
+}
+:is(.plan-overview-strip-band, .plan-overview-strip-mark)[data-status="done"] {
   background: var(--seg-done);
 }
-:is(.plan-overview-swatch, .plan-overview-strip-mark)[data-status="review"] {
+:is(
+  .plan-overview-swatch,
+  .plan-overview-strip-band,
+  .plan-overview-strip-mark
+)[data-status="review"] {
   background: var(--seg-review);
 }
-:is(.plan-overview-swatch, .plan-overview-strip-mark)[data-status="progress"] {
+:is(
+  .plan-overview-swatch,
+  .plan-overview-strip-band,
+  .plan-overview-strip-mark
+)[data-status="progress"] {
   background: var(--seg-progress);
 }
-:is(.plan-overview-swatch, .plan-overview-strip-mark)[data-status="ready"] {
+:is(
+  .plan-overview-swatch,
+  .plan-overview-strip-band,
+  .plan-overview-strip-mark
+)[data-status="ready"] {
   background: var(--track);
+}
+.plan-overview-strip-band[data-status="blocked"] {
+  box-shadow: inset 0 0 0 1px var(--control-boundary);
+}
+.plan-overview-strip-band[data-status="held"]::after {
+  content: "";
+  display: block;
+  height: 100%;
+  border: 1px dashed var(--control-boundary);
+  border-radius: inherit;
+}
+.plan-overview-strip-mark:is([data-status="blocked"], [data-status="held"]) {
+  background: var(--plan-overview-background);
 }
 :is(.plan-overview-swatch, .plan-overview-strip-mark)[data-status="blocked"] {
   border: 1px solid var(--control-boundary);
