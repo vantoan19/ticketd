@@ -413,9 +413,6 @@
   inset-inline-start: 40px;
   gap: 6px;
 }
-.ui-item-navigator .ticket-list-primary-icon > [data-tag-reference] {
-  line-height: var(--text-caption-line);
-}
 .ui-item-navigator .ticket-navigator-caption > :last-child {
   overflow: hidden;
   text-overflow: ellipsis;

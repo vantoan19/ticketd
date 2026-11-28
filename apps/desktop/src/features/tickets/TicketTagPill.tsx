@@ -33,6 +33,7 @@ export function TicketTagPill({
     label
   );
   if (tag.icon && iconSurface) {
+    if (measure) return <span className="ticket-tag-icon-only" />;
     const glyph = (
       <TagChoiceIcon
         color={tag.color}

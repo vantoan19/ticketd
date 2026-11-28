@@ -99,6 +99,7 @@
 /* Drag feedback: allowed columns take a hairline, the target the ring; a
    refused column says so in its header. */
 .board-card-container {
+  --board-reference-inset: 19px;
   position: relative;
   /* Cards out of view skip layout and paint; a column holds hundreds. The
      margin keeps the card's focus ring and lift unclipped. */
@@ -117,9 +118,6 @@
 [data-board-slot] {
   flex: none;
   min-height: 0;
-}
-.board-card-container {
-  --board-reference-inset: 19px;
 }
 .board-card-top {
   display: flex;
