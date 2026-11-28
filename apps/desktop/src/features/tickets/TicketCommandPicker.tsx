@@ -19,6 +19,7 @@ import { ConfirmLeaveDuplicate } from "./ConfirmLeaveDuplicate";
 import { ReminderDateTime } from "./ReminderDateTime";
 import { localValue } from "./reminder-time";
 import { reminderPresets } from "./reminder-presets";
+import { TagChoiceIcon } from "./TagChoiceIcon";
 
 /** Chip and palette share the same options, mutation, safeguards and Undo controller. */
 export function TicketCommandPicker({
@@ -35,7 +36,7 @@ export function TicketCommandPicker({
   ticket: Ticket;
   projects: Project[];
   plans: Plan[];
-  refresh: () => Promise<void>;
+  refresh: (returned?: Ticket) => Promise<void>;
   scope: TicketCommandScope;
   trigger: ReactNode;
   open?: boolean;
@@ -67,6 +68,7 @@ export function TicketCommandPicker({
     plans,
     close: () => setOpen(false),
     refresh,
+    keepTagPickerOpen: true,
   });
   const time = useReminderTime(draft, occurrence);
   const instants = time.instants;
@@ -91,7 +93,9 @@ export function TicketCommandPicker({
         : scope === "Plan"
           ? (ticket.plan_id ?? "")
           : scope === "Tags"
-            ? ticket.tags
+            ? actions.options
+                .filter((option) => option.selected)
+                .map((option) => option.value)
             : undefined;
   return (
     <>
@@ -178,6 +182,16 @@ export function TicketCommandPicker({
                 ...option,
                 ...(scope === "Status" && {
                   icon: <StatusIcon status={option.value} decorative />,
+                }),
+                ...(option.change && {
+                  icon: (
+                    <TagChoiceIcon
+                      empty={
+                        option.change.kind === "group" &&
+                        option.change.next === null
+                      }
+                    />
+                  ),
                 }),
               }))}
               onSelect={choose}

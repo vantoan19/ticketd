@@ -743,6 +743,21 @@ export const client = {
   ) {
     return ticketSchema.parse(await invoke(command, { reference, tag }));
   },
+  async setTicketTagGroupValue(
+    reference: string,
+    groupId: string,
+    expectedTagId: string | null,
+    nextTagId: string | null,
+  ) {
+    return ticketSchema.parse(
+      await invoke("set_ticket_tag_group_value", {
+        reference,
+        groupId,
+        expectedTagId,
+        nextTagId,
+      }),
+    );
+  },
   async setPlan(reference: string, plan: string | null) {
     return ticketSchema.parse(await invoke("set_plan", { reference, plan }));
   },

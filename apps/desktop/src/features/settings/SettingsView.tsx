@@ -9,6 +9,7 @@ import {
   type SettingsPageId,
 } from "@/features/settings/settings-sections";
 import { useSources } from "@/features/settings/sources/use-sources";
+import { TagsPage } from "@/features/settings/pages/TagsPage";
 import type { SourceEntry } from "@/lib/api/sources";
 import { AboutPage } from "@/features/settings/pages/AboutPage";
 import { AgentPage } from "@/features/settings/pages/AgentPage";
@@ -155,6 +156,7 @@ export function SettingsView({
       {selected === "appearance" && <AppearancePage />}
       {selected === "attention" && <AttentionPage />}
       {selected === "files" && <FilesPage key={restores} />}
+      {selected === "tags" && <TagsPage key={restores} />}
       {selected === "backups-export" && (
         <BackupsExportPage
           onRestore={replaced}

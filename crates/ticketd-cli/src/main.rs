@@ -544,7 +544,9 @@ enum Command {
         #[command(subcommand)]
         command: ActivityCommand,
     },
-    /// Add a tag (trimmed and lowercased; duplicates are ignored)
+    /// List workspace tag groups and their tags
+    TagGroups,
+    /// Add a tag, replacing the previous value from its group if any
     AddTag {
         reference: String,
         tag: String,
@@ -2165,6 +2167,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         Command::History { reference } => {
             serde_json::to_string(&workspace.ticket_history(&reference)?)?
         }
+        Command::TagGroups => serde_json::to_string(&workspace.ticket_tag_vocabulary()?)?,
         Command::AddTag {
             reference,
             tag,

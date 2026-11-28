@@ -117,6 +117,8 @@ impl Error {
             Self::UploadLimit { .. } => FailureKind::TooLarge,
             Self::ProjectArchived(_) => FailureKind::ProjectArchived,
             Self::TicketChanged(_)
+            | Self::TicketTagGroupValueChanged(_)
+            | Self::TicketTagNotInGroup
             | Self::DocumentChanged(_)
             | Self::RequestConflict(_)
             | Self::ConnectSourceChanged
@@ -127,6 +129,7 @@ impl Error {
             | Self::DocumentNotFound(_)
             | Self::ChatNotFound(_)
             | Self::PlanNotFound(_)
+            | Self::TicketTagGroupNotFound
             | Self::ProjectNotFound(_)
             | Self::EvidenceNotFound(_)
             | Self::ActivityNotFound(_)
@@ -179,6 +182,9 @@ impl Error {
             | Self::PlanArchived
             | Self::EmptyTag
             | Self::InvalidTag { .. }
+            | Self::InvalidTicketTagGroupName { .. }
+            | Self::TicketTagGroupNameTaken(_)
+            | Self::TicketTagNameTaken(_)
             | Self::EmptyRequestId
             | Self::Trashed(_)
             | Self::DocumentTrashed(_)

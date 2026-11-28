@@ -31,6 +31,26 @@ fn json(dir: &Path, args: &[&str]) -> serde_json::Value {
 }
 
 #[test]
+fn cli_inspects_tag_groups_and_replaces_a_group_value_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let group = ticketd_core::Workspace::open(root.join("workspace.sqlite3"))
+        .unwrap()
+        .create_ticket_tag_group("Type", &["bug".into(), "design".into()])
+        .unwrap();
+    let vocabulary = json(root, &["tag-groups"]);
+    assert_eq!(vocabulary["groups"][0]["name"], "Type");
+    assert_eq!(vocabulary["tags"][0]["name"], "bug");
+    assert_eq!(vocabulary["tags"][0]["group_id"], group.id);
+
+    json(root, &["create", "Classify a ticket"]);
+    json(root, &["add-tag", "T-KQ1", "bug"]);
+    let changed = json(root, &["add-tag", "T-KQ1", " DESIGN "]);
+    assert_eq!(changed["tags"], serde_json::json!(["design"]));
+    assert_eq!(json(root, &["show", "T-KQ1"])["tags"], changed["tags"]);
+}
+
+#[test]
 fn plan_context_counts_use_the_same_snake_case_keys_as_plan_show() {
     let dir = tempfile::tempdir().unwrap();
     let plan = json(dir.path(), &["plan", "create", "Launch"]);

@@ -613,7 +613,7 @@ impl Workspace {
         self.show_document(id)?;
         crate::write_scope::run(&self.connection, |tx| {
             if present {
-                tx.execute("INSERT OR IGNORE INTO tags(name) VALUES (?1)", [&tag])?;
+                crate::tags::ensure_name(tx, &tag)?;
                 tx.execute(
                     "INSERT OR IGNORE INTO document_tags(document_id, tag_name) VALUES (?1, ?2)",
                     params![id, tag],

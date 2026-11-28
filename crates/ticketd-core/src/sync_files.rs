@@ -1758,7 +1758,7 @@ impl Apply<'_> {
             let mut wanted = set(fields, field);
             if relation.target == "tags" {
                 for tag in &wanted {
-                    c.execute("INSERT OR IGNORE INTO tags (name) VALUES (?1)", [tag])?;
+                    crate::tags::ensure_name(c, tag)?;
                 }
             } else {
                 for member in std::mem::take(&mut wanted) {

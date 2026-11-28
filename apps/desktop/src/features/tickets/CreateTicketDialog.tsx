@@ -14,6 +14,8 @@ import { TITLE_MAX_LENGTH } from "@/lib/limits";
 import { Folder, Layers, Tags, Maximize2, Minimize2 } from "lucide-react";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { DraftPropertyPicker, DraftBlockerPicker } from "./DraftPropertyPicker";
+import { TagChoiceIcon } from "./TagChoiceIcon";
+import { ticketTagChoices, useTicketTagVocabulary } from "./ticket-tag-choices";
 import { IconButton } from "@/components/ui/icon-button";
 import { matchesShortcut, shortcutLabel } from "@/lib/shortcuts";
 import { Switch } from "@/components/ui/switch";
@@ -97,6 +99,7 @@ function RecoveredCreateTicketDialog({
   create,
 }: CreateTicketDialogProps) {
   const recovery = useDraftRecovery();
+  const tagRead = useTicketTagVocabulary(open);
   const [expanded, setExpanded] = useState(false);
   const [savedDraft, setDraft] = useState<Draft | null>(() => {
     const saved = recovery.read("new-ticket", draftSchema);
@@ -193,6 +196,9 @@ function RecoveredCreateTicketDialog({
   // Recovery owns savedDraft; this snapshot only keeps the exiting UI alive.
   const draft = savedDraft ?? (open ? null : closingDraft);
   if (!draft) return null;
+  const tagChoices = tagRead.vocabulary
+    ? ticketTagChoices(draft.tags, vocabulary, tagRead.vocabulary)
+    : [];
   const update = (patch: Partial<Draft>) =>
     setDraft((old) => old && { ...old, ...patch });
   function close() {
@@ -566,24 +572,66 @@ function RecoveredCreateTicketDialog({
               label="Tags"
               display={draft.tags.length ? draft.tags.join(", ") : "Tags"}
               icon={<Tags />}
-              selected={draft.tags}
+              selected={tagChoices
+                .filter((option) => option.selected)
+                .map((option) => option.value)}
               disabled={fieldsLocked}
               shortcut="ticket-tags"
-              options={[...new Set([...draft.tags, ...vocabulary])].map(
-                (tag) => ({ value: tag, label: tag }),
-              )}
-              onSelect={(tag) =>
-                update({
-                  tags: draft.tags.includes(tag)
-                    ? draft.tags.filter((value) => value !== tag)
-                    : [...draft.tags, tag],
-                })
-              }
-              onCreate={(value) => {
-                const tag = value.trim().toLowerCase();
-                if (tag && !draft.tags.includes(tag))
-                  update({ tags: [...draft.tags, tag] });
+              options={tagChoices.map((option) => ({
+                ...option,
+                icon: (
+                  <TagChoiceIcon
+                    empty={
+                      option.change.kind === "group" &&
+                      option.change.next === null
+                    }
+                  />
+                ),
+              }))}
+              {...(!tagRead.vocabulary && {
+                notice: tagRead.error ? (
+                  <span>
+                    {tagRead.error}{" "}
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="inline"
+                      onClick={tagRead.retry}
+                    >
+                      Retry
+                    </Button>
+                  </span>
+                ) : (
+                  "Loading tags…"
+                ),
+              })}
+              onSelect={(value) => {
+                const choice = tagChoices.find(
+                  (option) => option.value === value,
+                )?.change;
+                if (!choice) return;
+                if (choice.kind === "group") {
+                  if (choice.previous?.id === choice.next?.id) return;
+                  const tags = draft.tags.filter(
+                    (tag) => tag !== choice.previous?.name,
+                  );
+                  if (choice.next) tags.push(choice.next.name);
+                  update({ tags });
+                } else {
+                  update({
+                    tags: choice.removing
+                      ? draft.tags.filter((tag) => tag !== choice.name)
+                      : [...draft.tags, choice.name],
+                  });
+                }
               }}
+              {...(tagRead.vocabulary && {
+                onCreate: (value: string) => {
+                  const tag = value.trim().toLowerCase();
+                  if (tag && !draft.tags.includes(tag))
+                    update({ tags: [...draft.tags, tag] });
+                },
+              })}
             />
             <DraftBlockerPicker
               values={draft.blockers ?? []}
