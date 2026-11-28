@@ -26,6 +26,7 @@ function PopoverTrigger({
  * floating over content (the editor's selection bubble): 4px padding, as wide
  * as its buttons. `compact-list` uses 260px for caret block choices.
  * `compact-form` uses an 8px inset and lets its content own scrolling.
+ * `form-footer` leaves the padding to PopoverBody so footer rows reach the edges.
  */
 function PopoverContent({
   className,
@@ -40,6 +41,7 @@ function PopoverContent({
 }: React.ComponentProps<typeof PopoverPrimitive.Content> & {
   variant?:
     | "form"
+    | "form-footer"
     | "compact-form"
     | "workspace"
     | "list"
@@ -63,6 +65,7 @@ function PopoverContent({
         className={cn(
           "ui-popover z-50 origin-(--radix-popover-content-transform-origin) outline-hidden",
           (variant === "form" || variant === "workspace") && "w-72 p-4",
+          variant === "form-footer" && "w-72",
           className,
         )}
         {...props}
@@ -79,6 +82,12 @@ function PopoverAnchor({
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Anchor>) {
   return <PopoverPrimitive.Anchor data-slot="popover-anchor" {...props} />;
+}
+
+function PopoverBody({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div data-slot="popover-body" className={cn("p-4", className)} {...props} />
+  );
 }
 
 function PopoverHeader({ className, ...props }: React.ComponentProps<"div">) {
@@ -119,6 +128,7 @@ export {
   PopoverTrigger,
   PopoverContent,
   PopoverAnchor,
+  PopoverBody,
   PopoverHeader,
   PopoverTitle,
   PopoverDescription,

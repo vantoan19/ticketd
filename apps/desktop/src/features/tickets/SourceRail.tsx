@@ -1,16 +1,20 @@
 import { useEffect, useState } from "react";
 import { Cloud, LaptopMinimal, RefreshCw, Settings2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { FailureDetails } from "@/components/ui/failure-alert";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import {
   Popover,
+  PopoverBody,
   PopoverContent,
   PopoverHeader,
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import {
+  PopoverFooter,
+  PopoverFooterRow,
+} from "@/components/ui/popover-footer";
 import { StatusDot } from "@/components/ui/status-dot";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import { client, type Ticket } from "@/lib/api/client";
@@ -42,7 +46,7 @@ export function SourceRail({
   refresh: () => Promise<void>;
   /** A chip that opens the section in a popover, for a narrow pane. */
   chip?: boolean;
-  /** Only the source details, within another labeled surface. */
+  /** Source details and actions within the read-only explanation popover. */
   embedded?: boolean;
 }) {
   const now = useNow();
@@ -52,6 +56,15 @@ export function SourceRail({
   const sync = useTicketRefresh(ticket.reference, refresh);
   const ownerName = owner ? owner.provider_name : "";
   const connectionUnavailable = owner ? connectionUnavailableText(owner) : null;
+  const popup = chip || embedded;
+  const availableOwner = owner && !owner.unavailable ? owner : null;
+  const refreshFailure = sync.failure && !sync.running && (
+    <FailureAlert
+      size="compact"
+      failure={sync.failure}
+      onRetry={() => void sync.run(true)}
+    />
+  );
   const providerIcon = owner?.provider_icon_svg ? (
     <SourceIcon svg={owner.provider_icon_svg} size={16} />
   ) : (
@@ -141,7 +154,7 @@ export function SourceRail({
           )}
           {/* Unavailable, the notice at the top of the document owns Retry and
               Take ownership; the rail only says where things stand. */}
-          {!owner.unavailable && !chip && (
+          {availableOwner && !popup && (
             <>
               <RailRow
                 icon={<RefreshCw aria-hidden="true" />}
@@ -154,39 +167,13 @@ export function SourceRail({
               <RailRow
                 icon={<Settings2 aria-hidden="true" />}
                 muted
-                onClick={() => activity.openSettings(owner.provider)}
+                onClick={() => activity.openSettings(availableOwner.provider)}
               >
                 Discovery settings
               </RailRow>
             </>
           )}
-          {!owner.unavailable && chip && (
-            <div className="rail-source-actions">
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={sync.running}
-                onClick={() => void sync.run()}
-              >
-                <RefreshCw data-icon="inline-start" />
-                Refresh
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => activity.openSettings(owner.provider)}
-              >
-                Discovery settings
-              </Button>
-            </div>
-          )}
-          {sync.failure && !sync.running && (
-            <FailureAlert
-              size="compact"
-              failure={sync.failure}
-              onRetry={() => void sync.run(true)}
-            />
-          )}
+          {(!popup || !availableOwner) && refreshFailure}
         </div>
       ) : ticket.source ? (
         <div className="rail-source">
@@ -216,8 +203,37 @@ export function SourceRail({
       )}
     </>
   );
-  if (embedded) return body;
-  if (!chip) return <RailSection label="Source">{body}</RailSection>;
+  if (!popup) return <RailSection label="Source">{body}</RailSection>;
+  const content = (
+    <>
+      <PopoverBody>
+        {chip && (
+          <PopoverHeader className="mb-3">
+            <PopoverTitle>Source</PopoverTitle>
+          </PopoverHeader>
+        )}
+        {body}
+      </PopoverBody>
+      {availableOwner && (
+        <PopoverFooter>
+          <PopoverFooterRow
+            action
+            disabled={sync.running}
+            onClick={() => void sync.run()}
+          >
+            Refresh
+          </PopoverFooterRow>
+          <PopoverFooterRow
+            onClick={() => activity.openSettings(availableOwner.provider)}
+          >
+            Discovery settings
+          </PopoverFooterRow>
+          {refreshFailure && <PopoverBody>{refreshFailure}</PopoverBody>}
+        </PopoverFooter>
+      )}
+    </>
+  );
+  if (embedded) return content;
   const name = owner ? owner.display : "Local";
   return (
     <Popover>
@@ -229,11 +245,8 @@ export function SourceRail({
           {name}
         </RailRow>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-72" aria-label="Source">
-        <PopoverHeader>
-          <PopoverTitle>Source</PopoverTitle>
-        </PopoverHeader>
-        {body}
+      <PopoverContent align="start" aria-label="Source" variant="form-footer">
+        {content}
       </PopoverContent>
     </Popover>
   );

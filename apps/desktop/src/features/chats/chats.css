@@ -1421,7 +1421,7 @@
   text-overflow: ellipsis;
 }
 /* The Chat context popover (header button and composer count): 280px, four
-   groups split by one hairline: folder, harness, context, then ghost rows. */
+   groups split by a hairline: folder, harness, context, then destinations. */
 .chat-pop {
   display: flex;
   flex-direction: column;
@@ -1565,36 +1565,15 @@
   gap: 8px;
   padding: 2px 0;
 }
-/* Ghost rows: text in line with the groups above, hover to the edge. */
-.chat-pop-rows {
-  display: flex;
-  flex-direction: column;
-  margin-inline: -8px;
-}
-.chat-pop-rows > button,
-.chat-pop-sublist > button,
-.chat-pop-row {
-  justify-content: flex-start;
-  width: 100%;
-  padding-inline: 8px;
-  gap: 8px;
-}
-.chat-pop-rows > button > .chat-pop-truncate {
-  flex: 1 1 auto;
-}
-.chat-pop-row {
-  min-height: 32px;
-}
-.chat-pop-sublist {
-  display: flex;
-  flex-direction: column;
-  padding-left: 12px;
+.chat-pop-project {
+  min-height: 36px;
+  padding-inline: 16px;
 }
 .chat-pop-aside {
   flex: none;
 }
-.chat-pop-rows > small {
-  padding: 0 8px 4px;
+.chat-pop-reveal-failure {
+  padding: 0 16px 4px;
 }
 /* A path inside a notice's sentence: the popover's path, kept in the line and
    in the sentence's weight; a long one shortens in the middle, then the tail. */

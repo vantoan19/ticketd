@@ -11,7 +11,6 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   Popover,
-  PopoverAnchor,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
@@ -234,9 +233,6 @@ export function SyncStatusPopup({
 
   return (
     <Popover open={open} onOpenChange={toggle}>
-      <PopoverAnchor asChild>
-        <span className="sync-status-anchor" />
-      </PopoverAnchor>
       <PopoverTrigger asChild>
         <IconButton
           data-sync-status-trigger=""
