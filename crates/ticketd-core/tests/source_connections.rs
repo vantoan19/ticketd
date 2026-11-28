@@ -6,7 +6,7 @@ use std::path::Path;
 use rusqlite::Connection;
 use ticketd_core::source::{
     Clock, Engine, PublicationError, PublishOptions, RefreshCoordinator, RefreshOptions,
-    RefreshPolicy, Resolution, ResolveOptions, Run,
+    RefreshPolicy, Resolution, ResolveOptions, Run, VerifiedGithubLogin,
 };
 use ticketd_core::{self, Status, SyncKind, SyncRecord, TicketPatch, Workspace};
 
@@ -43,7 +43,7 @@ fn migrates_the_predecessor_and_keeps_publication_and_recovery_evidence() {
     ).unwrap();
     drop(old);
 
-    let workspace = Workspace::open(&path).unwrap();
+    let mut workspace = Workspace::open(&path).unwrap();
     assert!(workspace.saved_sources().unwrap().is_empty());
     assert_eq!(
         workspace.github_repositories().unwrap()[0].rule.repository,
@@ -54,6 +54,21 @@ fn migrates_the_predecessor_and_keeps_publication_and_recovery_evidence() {
     assert_eq!(ticket.title, "Cached title");
     assert_eq!(source.id, "123");
     assert_eq!(source.last_error.unwrap().code, "unauthenticated");
+    assert_eq!(
+        workspace.source_statuses().unwrap()[0].last_checked_tickets,
+        None
+    );
+    let notices = workspace
+        .reconcile_github_migration(|host, login| {
+            assert_eq!(host, "github.com");
+            assert!(login.is_none());
+            Some(VerifiedGithubLogin {
+                login: "first-account".into(),
+                account_id: Some("id:1".into()),
+            })
+        })
+        .unwrap();
+    assert!(notices.is_empty());
     assert_eq!(
         workspace.source_statuses().unwrap()[0].last_checked_tickets,
         Some(1)
