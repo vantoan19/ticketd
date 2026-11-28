@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -7,10 +8,13 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { AttachmentBrowseRow } from "@/lib/api/attachments";
 import { bridgeDefault } from "@/test/bridge-defaults";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
@@ -51,6 +55,8 @@ function file(name: string, date: Date, sameHome = false): AttachmentBrowseRow {
       : null,
     used_in: sameHome ? 1 : 0,
     legacy_drafts_pending: false,
+    pdf_pages: null,
+    missing: false,
     opened: false,
     last_opened_at: null,
   };
@@ -73,7 +79,7 @@ test("Recent puts same-day files from one home in a stack under local day headin
     return bridgeDefault(command);
   });
 
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   const today = await screen.findByRole("list", { name: "Today" });
   expect(screen.getByRole("heading", { name: "Today" })).toBeTruthy();
@@ -131,13 +137,32 @@ async function choose(name: string, option: string | RegExp) {
   fireEvent.click(await screen.findByRole("menuitemradio", { name: option }));
 }
 
+test("Recent shows a known page count even for a PDF too large for a still", async () => {
+  const large = file("Release report.pdf", addedOn(0));
+  large.attachment.id = "large-pdf";
+  large.attachment.size_bytes = 16 * 1024 * 1024;
+  large.pdf_pages = 25;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "browse_attachments") return [large];
+    return bridgeDefault(command);
+  });
+
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await screen.findByRole("button", {
+    name: "Release report.pdf",
+    description: /PDF · 25 pages/,
+  });
+  expect(invoke).not.toHaveBeenCalledWith("attachment_pdf", expect.anything());
+});
+
 test("the Files menu requests each Recent sort", async () => {
   const recent = file("Follow-up plan.pdf", addedOn(0));
   vi.mocked(invoke).mockImplementation(async (command) =>
     command === "browse_attachments" ? [recent] : bridgeDefault(command),
   );
 
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "Follow-up plan.pdf" });
   for (const [label, sort] of [
@@ -181,7 +206,7 @@ test("the Files menu counts types and clears its one Type chip", async () => {
     return bridgeDefault(command);
   });
 
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "Archive.zip" });
   await choose("Type", /^PDFs\s*1$/);
@@ -226,7 +251,7 @@ test("Quarantine is reachable from the menu even when it holds the only file", a
     return bridgeDefault(command);
   });
 
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   await screen.findByText("No files yet");
   const menu = await filesMenu();
   fireEvent.click(
@@ -238,3 +263,122 @@ test("Quarantine is reachable from the menu even when it holds the only file", a
   fireEvent.click(screen.getByRole("button", { name: "Back to Files" }));
   expect(await screen.findByText("No files yet")).toBeTruthy();
 });
+
+test.each(["Recent", "Quarantine"] as const)(
+  "%s keeps its rows if Show more fails and only requests the next offset",
+  async (view) => {
+    const quarantined = view === "Quarantine";
+    const initial = Array.from({ length: 50 }, (_, index) =>
+      file(`Report ${index + 1}.pdf`, addedOn(0)),
+    );
+    const last = file("Second page.pdf", addedOn(0));
+    if (quarantined) {
+      for (const row of [...initial, last]) row.attachment.quarantined = true;
+    }
+    const offsets: number[] = [];
+    let canRead = false;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "attachment_browse_counts")
+        return { ...browseCounts(51), quarantined: quarantined ? 51 : 0 };
+      if (command === "browse_attachments" && args && "offset" in args) {
+        const offset = Number(args.offset);
+        offsets.push(offset);
+        if (offset === 0) return initial;
+        if (!canRead) throw new Error("The Workspace is busy");
+        return [last];
+      }
+      return bridgeDefault(command);
+    });
+
+    render(
+      <TestReads>
+        <AttachmentLibrary />
+      </TestReads>,
+    );
+    if (quarantined) {
+      const menu = await filesMenu();
+      fireEvent.click(
+        await within(menu).findByRole("menuitem", {
+          name: /^Quarantine\s*51$/,
+        }),
+      );
+    } else {
+      fireEvent.click(screen.getByRole("radio", { name: view }));
+    }
+    await screen.findByRole("button", { name: "Report 1.pdf" });
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 more files" }));
+    const failure = await screen.findByRole("alert");
+    expect(screen.getByRole("button", { name: "Report 1.pdf" })).toBeTruthy();
+    expect(offsets).toEqual([0, 50]);
+
+    canRead = true;
+    fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+    await screen.findByRole("button", { name: "Second page.pdf" });
+    expect(offsets).toEqual([0, 50, 50]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+
+test("Files waits while the navigator is hovered, then keeps old type counts on a failed refresh", async () => {
+  const signal = fakeChangeSignal();
+  let count = 4;
+  let canRead = true;
+  const readCounts = vi.fn(() => {
+    if (!canRead) throw new Error("The Workspace is busy");
+    return browseCounts(count);
+  });
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_browse_counts") return readCounts();
+    if (command === "browse_attachments")
+      return [file("Evidence.pdf", addedOn(0))];
+    return bridgeDefault(command);
+  });
+  const user = userEvent.setup();
+  render(
+    <TestReads signal={signal}>
+      <AttachmentLibrary />
+    </TestReads>,
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await screen.findByRole("button", { name: "Evidence.pdf" });
+  await waitFor(() => expect(readCounts).toHaveBeenCalledTimes(1));
+
+  const navigator = screen.getByRole("region", { name: "Files" });
+  fireEvent.pointerEnter(navigator);
+  canRead = false;
+  await act(async () => signal.change());
+  expect(readCounts).toHaveBeenCalledTimes(1);
+  fireEvent.pointerLeave(navigator);
+
+  const failure = await within(navigator).findByRole("alert");
+  expect(failure.textContent).toContain("type counts");
+  let menu = await filesMenu();
+  fireEvent.keyDown(within(menu).getByRole("menuitem", { name: "Type" }), {
+    key: "ArrowRight",
+  });
+  await screen.findByRole("menuitemradio", { name: /^PDFs\s*4$/ });
+  await user.keyboard("{Escape}{Escape}");
+
+  count = 6;
+  canRead = true;
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  menu = await filesMenu();
+  fireEvent.keyDown(within(menu).getByRole("menuitem", { name: "Type" }), {
+    key: "ArrowRight",
+  });
+  await screen.findByRole("menuitemradio", { name: /^PDFs\s*6$/ });
+});
+
+function browseCounts(pdfs: number) {
+  return {
+    all: pdfs,
+    pictures: 0,
+    pdfs,
+    reports: 0,
+    text: 0,
+    archives: 0,
+    video: 0,
+    quarantined: 0,
+  };
+}

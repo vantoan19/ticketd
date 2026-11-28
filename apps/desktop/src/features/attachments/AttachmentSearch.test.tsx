@@ -10,6 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { AttachmentBrowseRow } from "@/lib/api/attachments";
 import { bridgeDefault } from "@/test/bridge-defaults";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
@@ -47,6 +48,8 @@ function fileRow(
     home,
     used_in: Number(Boolean(home)),
     legacy_drafts_pending: false,
+    pdf_pages: null,
+    missing: false,
     opened: false,
     last_opened_at: null,
   } satisfies AttachmentBrowseRow;
@@ -69,7 +72,7 @@ test("Files search shows name matches and matching work with file counts", async
       };
     return bridgeDefault(command);
   });
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("button", { name: "Search files" }));
   fireEvent.change(screen.getByRole("searchbox", { name: "Search files" }), {
     target: { value: "trace" },

@@ -11,6 +11,7 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Attachment, AttachmentHome } from "@/lib/api/attachments";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -50,6 +51,8 @@ const row = (attachment: Attachment, owner: AttachmentHome | null) => ({
   home: owner,
   used_in: owner ? 1 : 0,
   legacy_drafts_pending: false,
+  pdf_pages: null,
+  missing: false,
   opened: false,
   last_opened_at: null,
 });
@@ -114,7 +117,7 @@ async function openFromRecent() {
 
 test("Files remembers whether a file opens beside the list or at full width", async () => {
   serveFiles();
-  const first = render(<AttachmentLibrary />);
+  const first = render(<AttachmentLibrary />, { wrapper: TestReads });
   await openFromRecent();
   fireEvent.click(screen.getByRole("button", { name: "View full width" }));
   expect(screen.queryByRole("radio", { name: "Recent" })).toBeNull();
@@ -123,7 +126,7 @@ test("Files remembers whether a file opens beside the list or at full width", as
   ).toBeTruthy();
   first.unmount();
 
-  const reopened = render(<AttachmentLibrary />);
+  const reopened = render(<AttachmentLibrary />, { wrapper: TestReads });
   await openFromRecent();
   expect(screen.queryByRole("radio", { name: "Recent" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Show the Files list" }));
@@ -133,7 +136,7 @@ test("Files remembers whether a file opens beside the list or at full width", as
   ).toBeTruthy();
   reopened.unmount();
 
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   await openFromRecent();
   expect(screen.getByRole("button", { name: "View full width" })).toBeTruthy();
 });
@@ -141,7 +144,7 @@ test("Files remembers whether a file opens beside the list or at full width", as
 test("the full-width header, J and K, and the strip walk the complete home set", async () => {
   serveFiles();
   const openPlan = vi.fn();
-  render(<AttachmentLibrary onOpenPlan={openPlan} />);
+  render(<AttachmentLibrary onOpenPlan={openPlan} />, { wrapper: TestReads });
   await openFromRecent();
   fireEvent.click(screen.getByRole("button", { name: "View full width" }));
   const browse = await screen.findByRole("group", { name: "Browse files" });
@@ -204,7 +207,7 @@ test.each(["Finished work", "a saved link"])(
   "a file from %s keeps all files in its home",
   async (source) => {
     serveFiles();
-    render(<AttachmentLibrary />);
+    render(<AttachmentLibrary />, { wrapper: TestReads });
     if (source === "Finished work") {
       fireEvent.click(
         await screen.findByRole("button", { name: /Finished work/ }),
@@ -236,7 +239,7 @@ test.each(["Finished work", "a saved link"])(
 
 test("a file without a home has a one-file set", async () => {
   serveFiles(false);
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   await openFromRecent();
   fireEvent.click(screen.getByRole("button", { name: "View full width" }));
   expect(await screen.findByText("1 of 1")).toBeTruthy();
@@ -286,7 +289,7 @@ test("a narrow Files panel takes turns even with full width preferred", async ()
     "ticketd.preferences",
     JSON.stringify({ openFiles: "expanded" }),
   );
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   await openFromRecent();
 
   expect(screen.queryByRole("region", { name: "Files" })).toBeNull();

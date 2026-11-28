@@ -39,7 +39,7 @@ import {
 } from "./PreviewHeader";
 import { PreviewStage } from "./PreviewStage";
 import { fileType } from "./file-words";
-import { useAttachmentHomeSet } from "./use-attachment-home-set";
+import { useAttachmentHomeSet } from "./file-reads";
 import {
   usePreview,
   useReadAhead,
@@ -231,8 +231,6 @@ export function AttachmentPreview({
     files: Attachment[];
     selected: Attachment;
   } | null>(null);
-  const [sheetRefresh, setSheetRefresh] = useState(0);
-  const homeSet = useAttachmentHomeSet(sheet?.anchor ?? null, sheetRefresh);
   const target = homeWalk
     ? { id: homeWalk.selected.id, initial: homeWalk.selected }
     : openingTarget;
@@ -269,12 +267,8 @@ export function AttachmentPreview({
     returningFromSheet.current = true;
     setSheet(null);
   }
-  function chooseFromHome(file: Attachment) {
-    if (!homeSet) return;
-    setHomeWalk({
-      files: homeSet.rows.map(({ attachment }) => attachment),
-      selected: file,
-    });
+  function chooseFromHome(file: Attachment, files: Attachment[]) {
+    setHomeWalk({ files, selected: file });
     setFading(true);
     setAnnouncement("");
     returnToFile();
@@ -447,15 +441,12 @@ export function AttachmentPreview({
               <DialogDescription className="sr-only">
                 Files in home order
               </DialogDescription>
-              <AttachmentContactSheet
-                source={homeSet?.rows[0]?.home ?? sheet.home}
-                rows={homeSet?.rows}
-                failure={homeSet?.failure}
-                onRetry={() => setSheetRefresh((previous) => previous + 1)}
+              <ViewerContactSheet
+                home={sheet.home}
+                anchor={sheet.anchor}
+                visible={presence.dialog.open}
                 onBack={returnToFile}
-                backLabel="Back to file"
                 onClose={close}
-                onBrowse={chooseFromHome}
                 onSelect={chooseFromHome}
               />
             </>
@@ -522,6 +513,45 @@ export function AttachmentPreview({
  * (Delete permanently…, Remove from ticketd…) after a separator in "…";
  * `onChanged` refreshes the list after a rename or restore.
  */
+function ViewerContactSheet({
+  home,
+  anchor,
+  visible,
+  onBack,
+  onClose,
+  onSelect,
+}: {
+  home: AttachmentHome;
+  anchor: string;
+  visible: boolean;
+  onBack: () => void;
+  onClose: () => void;
+  onSelect: (file: Attachment, files: Attachment[]) => void;
+}) {
+  const read = useAttachmentHomeSet(visible ? anchor : null);
+  function select(file: Attachment) {
+    if (read.value)
+      onSelect(
+        file,
+        read.value.map(({ attachment }) => attachment),
+      );
+  }
+
+  return (
+    <AttachmentContactSheet
+      source={read.value?.[0]?.home ?? home}
+      rows={read.value}
+      failure={read.failure}
+      onRetry={read.retry}
+      backLabel="Back to file"
+      onBack={onBack}
+      onClose={onClose}
+      onBrowse={select}
+      onSelect={select}
+    />
+  );
+}
+
 export function AttachmentPreviewPane({
   file: initial,
   onClose,

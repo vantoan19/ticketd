@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Ellipsis } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -9,7 +9,6 @@ import {
 import { IconButton } from "@/components/ui/icon-button";
 import { Item } from "@/components/ui/item";
 import { Progress } from "@/components/ui/progress";
-import { SearchHighlight } from "@/components/ui/search-highlight";
 import { StatusDot } from "@/components/ui/status-dot";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -21,9 +20,15 @@ import type {
 import { formatDateTime, listTime } from "@/lib/format";
 import type { Availability } from "@/lib/sync-review-api";
 import { AttachmentThumbnailFrame } from "./AttachmentThumbnail";
+import { FittedFilename } from "./FittedFilename";
 import { useNearStill } from "./attachment-still";
-import { fileHomeLabel, fileType, stateWord, usageWord } from "./file-words";
-import { formatSize } from "./format-size";
+import {
+  fileCaption,
+  fileHomeLabel,
+  fileType,
+  stateWord,
+  usageWord,
+} from "./file-words";
 
 export function FileUnreadDot() {
   return (
@@ -55,6 +60,8 @@ export function AttachmentRow({
   query?: string;
 }) {
   const file = row.attachment;
+  const primary = useRef<HTMLButtonElement>(null);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const context =
     "usage" in row
       ? usageWord(row.usage)
@@ -65,11 +72,7 @@ export function AttachmentRow({
   const downloading = availability?.state === "downloading";
   const notDownloaded = availability?.state === "not_downloaded";
   const missing =
-    "missing" in row &&
-    Boolean(row.missing) &&
-    availabilityKnown &&
-    !notDownloaded &&
-    !downloading;
+    Boolean(row.missing) && availabilityKnown && !notDownloaded && !downloading;
   const state = stateWord(file, missing);
   const storage =
     file.kind === "external_reference"
@@ -84,19 +87,15 @@ export function AttachmentRow({
     availabilityKnown && !notDownloaded && !downloading,
     "picture-or-pdf",
   );
-  const pages = thumbnail.still?.kind === "pdf" ? thumbnail.still.pages : null;
+  const pages =
+    ("pdf_pages" in row ? row.pdf_pages : null) ??
+    (thumbnail.still?.kind === "pdf" ? thumbnail.still.pages : null);
   const addedAt = file.added_at;
   const time = addedAt ? listTime(addedAt) : null;
-  const type = fileType(file.original_filename);
-  const family = "family" in row ? row.family : type.family;
-  const fileFacts = [
-    type.word.replace(/ archive$/, ""),
-    pages
-      ? `${pages} ${pages === 1 ? "page" : "pages"}`
-      : file.size_bytes !== null && formatSize(file.size_bytes),
-  ].filter(Boolean);
+  const family =
+    "family" in row ? row.family : fileType(file.original_filename).family;
   const facts = [
-    ...(family === "image" ? [] : fileFacts),
+    family !== "image" && fileCaption(file, pages),
     downloading ? "Downloading…" : storage,
     context,
   ]
@@ -108,6 +107,7 @@ export function AttachmentRow({
     <Item asChild variant="navigator">
       <li className="attachment-mrow" data-open={open || undefined}>
         <button
+          ref={primary}
           type="button"
           data-slot="attachment-row"
           data-id={file.id}
@@ -117,11 +117,19 @@ export function AttachmentRow({
           aria-current={open || undefined}
           {...roving}
           onClick={onOpen}
-          aria-keyshortcuts={roving["aria-keyshortcuts"] + " Enter"}
+          aria-keyshortcuts={
+            roving["aria-keyshortcuts"] + " Enter Shift+F10 ContextMenu"
+          }
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();
               onOpen();
+            } else if (
+              event.key === "ContextMenu" ||
+              (event.key === "F10" && event.shiftKey)
+            ) {
+              event.preventDefault();
+              setActionsOpen(true);
             } else roving.onKeyDown(event);
           }}
         >
@@ -131,9 +139,11 @@ export function AttachmentRow({
             {...thumbnail}
           />
           <span className="attachment-mrow-text">
-            <span className="attachment-mrow-name">
-              <SearchHighlight text={file.display_name} terms={[query]} />
-            </span>
+            <FittedFilename
+              className="attachment-mrow-name"
+              name={file.display_name}
+              query={query}
+            />
             <span className="attachment-mrow-caption" id={captionId}>
               {state === "Missing" ? (
                 <StatusLabel tone="attention" size="caption">
@@ -162,16 +172,25 @@ export function AttachmentRow({
           </span>
         </button>
         <span className="attachment-mrow-actions">
-          <DropdownMenu>
+          <DropdownMenu open={actionsOpen} onOpenChange={setActionsOpen}>
             <DropdownMenuTrigger asChild>
               <IconButton
                 label={`More actions for ${file.display_name}`}
                 tooltipSide="top"
+                tabIndex={-1}
               >
                 <Ellipsis />
               </IconButton>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">{menu}</DropdownMenuContent>
+            <DropdownMenuContent
+              align="end"
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                primary.current?.focus();
+              }}
+            >
+              {menu}
+            </DropdownMenuContent>
           </DropdownMenu>
         </span>
       </li>

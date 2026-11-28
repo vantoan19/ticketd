@@ -6,6 +6,13 @@ import {
 
 export type ReadStatus = "idle" | "loading" | "failed" | "ready";
 
+export type ReadOptions = {
+  /** Whether this part of its enclosing view is shown. */
+  active?: boolean;
+  /** Hold background updates during an interaction. Explicit reads still run. */
+  defer?: boolean;
+};
+
 /** What a view sees of one read. */
 export type ReadState<V> = {
   value: V | undefined;

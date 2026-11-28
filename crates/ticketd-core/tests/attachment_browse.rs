@@ -102,3 +102,95 @@ fn type_totals_count_active_files_and_quarantine_separately() {
         pdf.id
     );
 }
+
+#[test]
+fn active_browse_rows_report_missing_and_short_snapshots() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let intact = import(&mut workspace, "Intact.log", b"intact");
+    let missing = import(&mut workspace, "Missing.log", b"gone");
+    let short = import(&mut workspace, "Short.log", b"truncated");
+    let ticket = workspace.create_ticket("Current work").unwrap();
+    workspace
+        .set_ticket_attachment(&ticket.reference, &missing.id, true)
+        .unwrap();
+    let snapshots = dir.path().join("workspace.sqlite3.attachments");
+    std::fs::remove_file(snapshots.join(&missing.locator)).unwrap();
+    std::fs::write(snapshots.join(&short.locator), b"short").unwrap();
+
+    let recent = workspace
+        .browse_attachments(Type::All, Sort::Name, false, 50, 0)
+        .unwrap();
+    assert_eq!(
+        recent
+            .iter()
+            .map(|row| (row.attachment.id.as_str(), row.missing))
+            .collect::<Vec<_>>(),
+        [
+            (intact.id.as_str(), false),
+            (missing.id.as_str(), true),
+            (short.id.as_str(), true)
+        ]
+    );
+    let work = workspace.current_work_attachments().unwrap();
+    assert!(work.groups[0].files[0].missing);
+    let search = workspace
+        .search_files("Short", AttachmentState::All, 50)
+        .unwrap();
+    assert!(search.names[0].missing);
+}
+
+#[test]
+fn pdf_page_counts_are_remembered_for_one_local_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let known = import(&mut workspace, "Known.pdf", b"pdf preview input");
+    let unknown = import(&mut workspace, "Unread.pdf", b"other");
+    let ticket = workspace.create_ticket("Reports").unwrap();
+    workspace
+        .set_ticket_attachment(&ticket.reference, &known.id, true)
+        .unwrap();
+    let device = workspace.attachment_workspace_id().unwrap();
+
+    assert!(
+        workspace
+            .browse_attachments(Type::Pdfs, Sort::Name, false, 50, 0)
+            .unwrap()
+            .iter()
+            .all(|row| row.pdf_pages.is_none())
+    );
+    workspace
+        .record_attachment_pdf_pages("another-workspace", &unknown.id, 40)
+        .unwrap();
+    let previous_token = workspace.change_token().unwrap();
+    workspace
+        .record_attachment_pdf_pages(&device, &known.id, 25)
+        .unwrap();
+    let learned_token = workspace.change_token().unwrap();
+    assert!(learned_token > previous_token);
+    workspace
+        .record_attachment_pdf_pages(&device, &known.id, 25)
+        .unwrap();
+    assert_eq!(workspace.change_token().unwrap(), learned_token);
+    drop(workspace);
+
+    let workspace = Workspace::open(&path).unwrap();
+    let rows = workspace
+        .browse_attachments(Type::Pdfs, Sort::Name, false, 50, 0)
+        .unwrap();
+    assert_eq!(rows[0].pdf_pages, Some(25));
+    assert_eq!(rows[1].pdf_pages, None);
+    assert_eq!(
+        workspace.current_work_attachments().unwrap().groups[0].files[0].pdf_pages,
+        Some(25)
+    );
+    assert_eq!(
+        workspace
+            .search_files("Known", AttachmentState::All, 50)
+            .unwrap()
+            .names[0]
+            .pdf_pages,
+        Some(25)
+    );
+}

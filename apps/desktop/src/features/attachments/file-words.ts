@@ -5,6 +5,7 @@ import type {
   AttachmentHome,
   AttachmentUsage,
 } from "@/lib/api/attachments";
+import { formatSize } from "./format-size";
 
 /** What a file is, for its icon: one glyph per family (shell AT-24). */
 export type FileFamily = AttachmentFamily;
@@ -102,6 +103,16 @@ export function fileType(
     word: ext && ext.length <= 5 ? `${ext.toUpperCase()} file` : "File",
     family: "file",
   };
+}
+
+/** Type and page count or size, shared by Files rows and contact sheets. */
+export function fileCaption(file: Attachment, pages: number | null) {
+  const type = fileType(file.original_filename).word.replace(/ archive$/, "");
+  if (pages !== null)
+    return `${type} · ${pages} ${pages === 1 ? "page" : "pages"}`;
+  return file.size_bytes === null
+    ? type
+    : `${type} · ${formatSize(file.size_bytes)}`;
 }
 
 export function fileHomeLabel(home: AttachmentHome | null): string | null {

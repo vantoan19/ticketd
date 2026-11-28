@@ -4,7 +4,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rusqlite::OptionalExtension;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -378,7 +377,7 @@ impl Workspace {
             return false;
         }
         matches!(
-            open_snapshot(&self.connection, attachment),
+            retained_snapshot(&self.connection, attachment, |_| Ok(())),
             Err(SnapshotFailure {
                 status: PreviewStatus::Missing | PreviewStatus::Incomplete,
                 ..
@@ -387,63 +386,53 @@ impl Workspace {
     }
 
     fn preview_usage(&self, id: &str) -> Result<PreviewUsage, Error> {
-        // Reuse the authoritative accounting; this is only a bounded display projection.
-        let usage = self.attachment_usage(id)?;
-        let total = usage.protections.len();
-        let mut entries = Vec::new();
-        for protection in usage.protections.into_iter().take(20) {
-            let target = if protection.kind == "document_body" {
-                Some(PreviewUseTarget::Document(protection.owner.clone()))
-            } else if let Some(ticket_id) = &protection.ticket_id {
-                self.connection
-                    .query_row(
-                        "SELECT reference FROM tickets WHERE id=?1",
-                        [ticket_id],
-                        |row| row.get(0),
-                    )
-                    .optional()?
-                    .map(PreviewUseTarget::Ticket)
-            } else {
-                None
-            };
-            let label = if let Some(ticket_id) = &protection.ticket_id {
-                self.connection
-                    .query_row(
-                        "SELECT reference || ' · ' || substr(title,1,200) FROM tickets WHERE id=?1",
-                        [ticket_id],
-                        |row| row.get::<_, String>(0),
-                    )
-                    .optional()?
-                    .unwrap_or_else(|| "Ticket context".into())
-            } else if protection.kind == "document_body" {
-                self.connection
-                    .query_row(
-                        &format!(
-                            "SELECT {} FROM documents d WHERE id=?1",
-                            crate::documents::HEADING
-                        ),
-                        [&protection.owner],
-                        |row| row.get::<_, String>(0),
-                    )
-                    .optional()?
-                    .unwrap_or_else(|| "Document context".into())
-            } else if protection.kind == "undo" {
-                "Undo history".into()
-            } else {
-                "Recoverable draft".into()
-            };
-            entries.push(PreviewUse {
-                kind: protection.kind,
-                owner: protection.owner,
-                label,
-                trashed: protection.trashed,
-                target,
-            });
-        }
-        Ok(PreviewUsage {
-            total,
-            entries,
-            legacy_drafts_pending: usage.legacy_drafts_pending,
+        crate::read_scope::run(&self.connection, |tx| {
+            // Use the same references as cleanup and resolve their destinations together.
+            let protections = crate::attachment_retention::protection_cte("shown");
+            let document_heading = crate::documents::HEADING;
+            let mut statement = tx.prepare(&format!(
+                "WITH shown(attachment_id) AS (SELECT ?1), {protections}
+                 SELECT p.kind, p.owner, p.trashed, t.reference,
+                        CASE WHEN p.ticket_id IS NOT NULL THEN
+                            coalesce(t.reference || ' · ' || substr(t.title, 1, 200), 'Ticket context')
+                        WHEN p.kind = 'document_body' THEN
+                            coalesce({document_heading}, 'Document context')
+                        WHEN p.kind = 'undo' THEN 'Undo history'
+                        ELSE 'Recoverable draft' END AS label
+                 FROM attachment_protections p
+                 LEFT JOIN tickets t ON t.id = p.ticket_id
+                 LEFT JOIN documents d ON p.kind = 'document_body' AND d.id = p.owner
+                 ORDER BY p.kind, p.owner"
+            ))?;
+            let entries = statement
+                .query_map([id], |row| {
+                    let kind: String = row.get(0)?;
+                    let owner: String = row.get(1)?;
+                    let target = if kind == "document_body" {
+                        Some(PreviewUseTarget::Document(owner.clone()))
+                    } else {
+                        row.get::<_, Option<String>>(3)?
+                            .map(PreviewUseTarget::Ticket)
+                    };
+                    Ok(PreviewUse {
+                        kind,
+                        owner,
+                        label: row.get(4)?,
+                        trashed: row.get(2)?,
+                        target,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let legacy_drafts_pending = tx.query_row(
+                "SELECT pending FROM attachment_draft_cutover WHERE singleton = 1",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok(PreviewUsage {
+                total: entries.len(),
+                entries,
+                legacy_drafts_pending,
+            })
         })
     }
 
@@ -918,6 +907,19 @@ pub(crate) fn open_snapshot(
         ));
     }
 
+    retained_snapshot(connection, attachment, |path| {
+        let file = File::open(path).map_err(snapshot_io)?;
+        verify_snapshot_size(&file.metadata().map_err(snapshot_io)?, attachment)?;
+        Ok((path.to_owned(), file))
+    })
+}
+
+/// Inspect the trusted paths and metadata shared by browse and by native byte access.
+fn retained_snapshot<T>(
+    connection: &rusqlite::Connection,
+    attachment: &Attachment,
+    inspect: impl Fn(&Path) -> Result<T, SnapshotFailure>,
+) -> Result<T, SnapshotFailure> {
     let invalid = || {
         SnapshotFailure::new(
             PreviewStatus::Unavailable,
@@ -951,27 +953,33 @@ pub(crate) fn open_snapshot(
         if !canonical_path.starts_with(&canonical_root) {
             return Err(invalid());
         }
-        // Reject special files before open (a pipe can block), then verify the actual handle too.
-        if !fs::metadata(&canonical_path)
-            .map_err(snapshot_io)?
-            .is_file()
-        {
-            return Err(SnapshotFailure::new(
-                PreviewStatus::Incomplete,
-                "Stored bytes are not a regular file. Restore the snapshot and retry, or choose a replacement for this reference.",
-            ));
-        }
-        let file = File::open(&canonical_path).map_err(snapshot_io)?;
-        let metadata = file.metadata().map_err(snapshot_io)?;
-        if !metadata.is_file() || Some(metadata.len()) != attachment.size_bytes {
-            return Err(SnapshotFailure::new(
-                PreviewStatus::Incomplete,
-                "Stored bytes are incomplete. Restore the snapshot and retry, or choose a replacement for this reference.",
-            ));
-        }
-        Ok((canonical_path, file))
+        // Reject special files before open (a pipe can block).
+        verify_snapshot_size(
+            &fs::metadata(&canonical_path).map_err(snapshot_io)?,
+            attachment,
+        )?;
+        inspect(&canonical_path)
     };
     open_retained_location(open_at)
+}
+
+fn verify_snapshot_size(
+    metadata: &fs::Metadata,
+    attachment: &Attachment,
+) -> Result<(), SnapshotFailure> {
+    if !metadata.is_file() {
+        return Err(SnapshotFailure::new(
+            PreviewStatus::Incomplete,
+            "Stored bytes are not a regular file. Restore the snapshot and retry, or choose a replacement for this reference.",
+        ));
+    }
+    if Some(metadata.len()) != attachment.size_bytes {
+        return Err(SnapshotFailure::new(
+            PreviewStatus::Incomplete,
+            "Stored bytes are incomplete. Restore the snapshot and retry, or choose a replacement for this reference.",
+        ));
+    }
+    Ok(())
 }
 
 fn open_retained_location<T>(

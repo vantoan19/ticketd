@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AttachmentBrowseRow, AttachmentFamily, Error, Workspace,
-    attachment_current_work::{browse_row, usage},
+    attachment_current_work::usage,
     attachment_home::home_ctes,
     attachments::{ATTACHMENT_COLUMNS, attachment_extension},
 };
@@ -162,18 +162,19 @@ impl Workspace {
                        h.status, h.plan_id, h.plan_name, h.plan_archived, h.spec
                 FROM attachment_ids f LEFT JOIN attachment_homes h ON h.attachment_id = f.id
              ), {usage}
-             SELECT {ATTACHMENT_COLUMNS}, w.*, o.last_opened_at,
+             SELECT {ATTACHMENT_COLUMNS}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,
                     coalesce(u.used_in, 0) AS used_in,
                     (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending
              FROM shown w JOIN attachments a ON a.id = w.attachment_id
              LEFT JOIN usage_counts u ON u.attachment_id = a.id
              LEFT JOIN attachment_opens o ON o.attachment_id = a.id
+             LEFT JOIN attachment_pdf_pages pdf ON pdf.attachment_id = a.id
              ORDER BY {order}"
         ))?;
         Ok(statement
             .query_map(
                 params![quarantined, file_type.key(), limit.min(100), offset],
-                browse_row,
+                |row| self.browse_row(row),
             )?
             .collect::<Result<_, _>>()?)
     }

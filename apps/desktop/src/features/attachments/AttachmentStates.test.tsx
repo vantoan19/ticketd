@@ -12,6 +12,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { SettingsNavigation } from "@/lib/settings-navigation";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { AttachmentPreview } from "./AttachmentPreview";
@@ -82,6 +83,7 @@ test("a missing file is flagged in the library and its preview offers a real way
     <SettingsNavigation.Provider value={openSettings}>
       <AttachmentLibrary />
     </SettingsNavigation.Provider>,
+    { wrapper: TestReads },
   );
   fireEvent.click(screen.getByRole("button", { name: "Search files" }));
   const row = await screen.findByRole("button", { name: "notes.txt" });

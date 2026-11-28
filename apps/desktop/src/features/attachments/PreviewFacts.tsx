@@ -114,11 +114,6 @@ export function PreviewFacts({
                   </li>
                 ))}
               </ul>
-              {info.usage.total > info.usage.entries.length && (
-                <small className="attachment-facts-muted">
-                  And {info.usage.total - info.usage.entries.length} more.
-                </small>
-              )}
             </>
           )}
         </dd>

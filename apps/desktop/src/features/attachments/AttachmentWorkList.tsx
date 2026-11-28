@@ -4,6 +4,7 @@ import { GroupHeader, PagedGroupBody } from "@/components/ui/grouped-list";
 import type { GroupedListItemProps } from "@/components/ui/use-grouped-list";
 import type { AttachmentListEntry } from "./attachment-list-entries";
 import { formatSize } from "./format-size";
+import { FilesListLoading } from "./FilesListLoading";
 import type { useAttachmentWork } from "./use-attachment-work";
 
 export function AttachmentWorkList({
@@ -49,8 +50,10 @@ export function AttachmentWorkList({
             foldShortcut="attachments-fold"
           />
           <PagedGroupBody
-            page={view.finished}
-            loadingText="Loading Finished work…"
+            page={{ ...view.finished, retainOnFailure: true }}
+            loading={
+              <FilesListLoading count={2} label="Loading Finished work" />
+            }
             noun="files"
           >
             {() => renderRows(view.finishedEntries, "Finished work")}
@@ -75,8 +78,10 @@ export function AttachmentWorkList({
             </div>
           )}
           <PagedGroupBody
-            page={view.unused}
-            loadingText="Loading Unused files…"
+            page={{ ...view.unused, retainOnFailure: true }}
+            loading={
+              <FilesListLoading count={2} label="Loading Unused files" />
+            }
             noun="files"
           >
             {(rows) => renderRows(rows, "Unused files")}

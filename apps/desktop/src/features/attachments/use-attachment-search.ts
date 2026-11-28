@@ -111,6 +111,9 @@ export function useAttachmentSearch(
         if (current)
           setResult((previous) => ({
             ...previous,
+            ...(previous.answered.state === state
+              ? {}
+              : { answered, files: [], matches: null, known: false }),
             key,
             error: describeFailure(reason, "load files"),
           }));
@@ -120,19 +123,20 @@ export function useAttachmentSearch(
       current = false;
     };
   }, [query, state, ticket, limit, key, enabled, searchWork, fileType]);
-  const matches = searchWork ? result.matches : null;
+  const sameState = result.answered.state === state;
+  const matches = searchWork && sameState ? result.matches : null;
   return {
-    files: result.files,
+    files: sameState ? result.files : [],
     matches,
-    known: result.known,
-    error: result.error,
+    known: sameState && result.known,
+    error: sameState ? result.error : null,
     answered: result.answered,
-    loading: result.key === null,
+    loading: !sameState || result.key === null,
     pending: result.key !== key || query !== search,
     more: matches
       ? matches.names.length < matches.names_count ||
         matches.homes.reduce((count, home) => count + home.files.length, 0) <
           matches.work_count
-      : result.files.length >= result.answered.limit,
+      : sameState && result.files.length >= result.answered.limit,
   };
 }

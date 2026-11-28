@@ -28,7 +28,7 @@ use crate::{
 
 /// The workspace format version this application reads and writes. The next
 /// format change bumps this and adds one step to [`LADDER`]; nothing else holds the number.
-pub const FORMAT_VERSION: i64 = 106;
+pub const FORMAT_VERSION: i64 = 107;
 
 /// One change to what a Workspace stores. The second argument is the format version
 /// the run started from, `0` for a new Workspace.
@@ -189,6 +189,9 @@ const LADDER: [(i64, Step); FORMAT_VERSION as usize] = [
     }),
     (106, |tx, _| {
         attachment_current_work::migrate_attachment_opens(tx)
+    }),
+    (107, |tx, _| {
+        attachment_current_work::migrate_attachment_pdf_pages(tx)
     }),
 ];
 

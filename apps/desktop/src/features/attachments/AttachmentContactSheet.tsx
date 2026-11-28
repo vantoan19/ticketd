@@ -23,7 +23,10 @@ import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader, PaneHeaderButton } from "@/components/ui/list-header";
 import { Reference } from "@/components/ui/reference";
 import { Tooltip } from "@/components/ui/tooltip";
-import { useCopy } from "@/components/ui/use-copy";
+import { Skeleton } from "@/components/ui/skeleton";
+import { StatusLineRegion } from "@/components/ui/status-line";
+import { useStatusLine } from "@/components/ui/use-status-line";
+import { writeClipboard } from "@/lib/clipboard";
 import {
   DocumentNavigation,
   PlanNavigation,
@@ -34,26 +37,16 @@ import { StatusIcon } from "@/features/tickets/StatusIcon";
 import type { Attachment, AttachmentBrowseRow } from "@/lib/api/attachments";
 import type { FailureDescription } from "@/lib/api/describe-failure";
 import { AttachmentThumbnailFrame } from "./AttachmentThumbnail";
+import { FittedFilename } from "./FittedFilename";
 import { useNearStill } from "./attachment-still";
 import type { AttachmentStack } from "./attachment-list-entries";
-import { fileType } from "./file-words";
+import { fileCaption } from "./file-words";
 import { formatSize } from "./format-size";
 import "./attachment-contact-sheet.css";
 
 type Source = AttachmentStack["source"];
 
-export function AttachmentContactSheet({
-  source,
-  rows,
-  failure,
-  onRetry,
-  onBrowse,
-  onSelect,
-  onBack,
-  backLabel,
-  onClose,
-  onOpenPlan,
-}: {
+type ContactSheetProps = {
   source: Source;
   rows: readonly AttachmentBrowseRow[] | undefined;
   failure: FailureDescription | null | undefined;
@@ -64,7 +57,28 @@ export function AttachmentContactSheet({
   backLabel: string;
   onClose?: () => void;
   onOpenPlan?: ((id: string) => void) | undefined;
-}) {
+};
+
+export function AttachmentContactSheet(props: ContactSheetProps) {
+  return (
+    <StatusLineRegion>
+      <ContactSheet {...props} />
+    </StatusLineRegion>
+  );
+}
+
+function ContactSheet({
+  source,
+  rows,
+  failure,
+  onRetry,
+  onBrowse,
+  onSelect,
+  onBack,
+  backLabel,
+  onClose,
+  onOpenPlan,
+}: ContactSheetProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
   useLayoutEffect(() => {
@@ -86,7 +100,13 @@ export function AttachmentContactSheet({
       : source.kind === "document"
         ? "Open Document"
         : "Open Plan";
-  const { copy, copied, error } = useCopy();
+  const { show } = useStatusLine();
+  async function copy(label: string, text: string) {
+    const failure = await writeClipboard(text);
+    if (failure)
+      show({ tone: "error", message: `Couldn't copy ${label}. ${failure}.` });
+    else show({ message: `Copied ${label}` });
+  }
   const first = rows?.[0]?.attachment;
   const count = rows?.length ?? 0;
   const size = rows?.reduce(
@@ -185,20 +205,33 @@ export function AttachmentContactSheet({
           </>
         }
       />
-      <span className="sr-only" role="status">
-        {copied ? `Copied ${copied}` : error}
-      </span>
       {failure && <FailureAlert failure={failure} onRetry={onRetry} />}
       {rows?.length ? (
         <ContactSheetTiles rows={rows} onSelect={onSelect} />
-      ) : !failure ? (
+      ) : failure ? null : rows ? (
         <EmptyState
           size="hint"
           className="flex-1"
-          {...(!rows && { role: "status" as const })}
-          title={rows ? "No files in this home" : "Loading files…"}
+          title="No files in this home"
         />
-      ) : null}
+      ) : (
+        <div className="attachment-contact-scroll">
+          <div role="status">
+            <span className="sr-only">Loading files</span>
+            <div aria-hidden="true" className="attachment-contact-grid">
+              {[0, 1, 2, 3].map((index) => (
+                <div key={index}>
+                  <Skeleton className="aspect-[4/3]" />
+                  <div className="attachment-contact-caption">
+                    <Skeleton className="h-3 w-3/4" />
+                    <Skeleton className="h-3 w-1/2" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -222,13 +255,12 @@ function ContactSheetTiles({
         data-many={rows.length > 4 || undefined}
         aria-label="Contact sheet files"
       >
-        {rows.map(({ attachment: file, family }) => {
-          const state = availability.of(file.id)?.state;
+        {rows.map((row) => {
+          const state = availability.of(row.attachment.id)?.state;
           return (
-            <li key={file.id}>
+            <li key={row.attachment.id}>
               <ContactSheetTile
-                file={file}
-                family={family}
+                row={row}
                 available={
                   availability.known &&
                   state !== "not_downloaded" &&
@@ -245,28 +277,20 @@ function ContactSheetTiles({
 }
 
 function ContactSheetTile({
-  file,
-  family,
+  row,
   available,
   onSelect,
 }: {
-  file: Attachment;
-  family: AttachmentBrowseRow["family"];
+  row: AttachmentBrowseRow;
   available: boolean;
   onSelect: (file: Attachment) => void;
 }) {
+  const { attachment: file, family } = row;
   const captionId = useId();
   const thumbnail = useNearStill(file, available, "picture-or-pdf");
-  const type = fileType(file.original_filename);
-  const pages = thumbnail.still?.kind === "pdf" ? thumbnail.still.pages : null;
-  const facts = [
-    type.word.replace(/ archive$/, ""),
-    pages
-      ? `${pages} ${pages === 1 ? "page" : "pages"}`
-      : file.size_bytes !== null && formatSize(file.size_bytes),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const pages =
+    row.pdf_pages ??
+    (thumbnail.still?.kind === "pdf" ? thumbnail.still.pages : null);
   return (
     <button
       type="button"
@@ -277,10 +301,11 @@ function ContactSheetTile({
     >
       <AttachmentThumbnailFrame family={family} size="contact" {...thumbnail} />
       <span className="attachment-contact-caption">
-        <Tooltip content={file.display_name} overflowOnly>
-          <span className="attachment-contact-name">{file.display_name}</span>
-        </Tooltip>
-        <small id={captionId}>{facts}</small>
+        <FittedFilename
+          className="attachment-contact-name"
+          name={file.display_name}
+        />
+        <small id={captionId}>{fileCaption(file, pages)}</small>
       </span>
     </button>
   );

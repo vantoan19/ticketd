@@ -808,7 +808,10 @@ embedded, Document, draft, Undo and Trash usage from one read snapshot. Literal
 filename/metadata search and in-use/unused filtering run in core before paging;
 current-ticket context ranks related files ahead of recent workspace uploads.
 Ranking never turns linked Document files into direct ticket associations.
-Desktop library and insertion search use this same query as the independent CLI.
+The insertion picker and CLI use this query. The Files view uses
+`Workspace::search_files` to group matches by display name, original filename or
+file ID first, then by matching ticket titles, ticket references and Plan names.
+Filename search within Quarantine keeps its storage scope and recovery actions.
 Display-name changes use `rename_attachment` and the retryable write interface;
 they never rewrite Markdown labels, original filenames, upload outcomes or bytes.
 

@@ -113,3 +113,19 @@ test("a cut never splits an emoji or a letter from its accent", () => {
     expect(fitTitle(name, 100, measure).text).not.toMatch(broken);
   }
 });
+
+test("the Files navigator keeps the check number, comparison and theme on line two", () => {
+  const prefix = "Responsive command center screenshots — ";
+  for (const suffix of [
+    "check 09 (before, light).png",
+    "check 10 (after, dark).png",
+  ]) {
+    const result = fitName(prefix + suffix, (text) => text.length * 6.3, {
+      width: 185,
+      keep: 28,
+    });
+    expect(result.lines?.[0]).toBe("Responsive command center ");
+    expect(result.lines?.[1]).toContain("…");
+    expect(result.lines?.[1]?.endsWith(suffix)).toBe(true);
+  }
+});
