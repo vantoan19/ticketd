@@ -162,6 +162,7 @@ it("opens a saved Document in modal Capture, autosaves edits, and closes on Esca
   expect(close).toHaveBeenCalledOnce();
 });
 it("runs a modal Capture header action only after the draft saves", async () => {
+  vi.useFakeTimers();
   const initial = {
     id: "d1",
     title: "Instructions for files",
@@ -202,11 +203,16 @@ it("runs a modal Capture header action only after the draft saves", async () => 
   });
   const action = screen.getByRole("button", { name: "Open in Documents" });
   fireEvent.click(action);
-  await screen.findByText(/Couldn't save the Document/);
+  await tick(0);
+  expect(screen.getByText(/Couldn't save the Document/)).toBeTruthy();
   expect(openDocument).not.toHaveBeenCalled();
 
   fireEvent.click(action);
-  await waitFor(() => expect(openDocument).toHaveBeenCalledOnce());
+  await tick(0);
+  expect(openDocument).toHaveBeenCalledExactlyOnceWith({
+    ...initial,
+    body: "Include screenshots.",
+  });
   expect(documents.save).toHaveBeenCalledTimes(2);
   expect(vi.mocked(documents.save).mock.calls[1]).toEqual(
     vi.mocked(documents.save).mock.calls[0],
