@@ -353,28 +353,36 @@ function PlanPurpose({ plan, state }: { plan: Plan; state: PlanViewState }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLInputElement>(null);
   const saving = useRef(false);
   const { purpose } = plan;
   const purposeId = useId();
   function close(source: "blur" | "keyboard") {
+    const restoreFocus =
+      source === "keyboard" && field.current === document.activeElement;
     setDraft(null);
-    if (source === "keyboard") window.setTimeout(() => button.current?.focus());
+    if (restoreFocus)
+      window.setTimeout(() => {
+        if (document.activeElement === document.body) button.current?.focus();
+      });
   }
   async function commit(source: "blur" | "keyboard") {
     if (draft === null || saving.current) return;
     if (draft.trim() === purpose.trim()) return close(source);
+    const editor = field.current;
     saving.current = true;
     const saved = await act(
       () => plansClient.setPurpose(plan.id, draft.trim()),
       "save the purpose",
     );
     saving.current = false;
-    if (saved) close(source);
+    if (saved && field.current === editor) close(source);
   }
   if (draft !== null)
     return (
       <div className="plan-overview-purpose">
         <Input
+          ref={field}
           variant="inline"
           aria-label="Purpose"
           placeholder="e.g. Make the board feel stable and fast"

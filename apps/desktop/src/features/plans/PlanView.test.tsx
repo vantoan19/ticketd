@@ -263,6 +263,7 @@ beforeEach(() => {
       case "list_projects":
         return [];
       case "count_tickets":
+      case "plan_flow":
         return bridgeDefault(command);
       default:
         return [];
@@ -947,6 +948,48 @@ test.each([false, true])(
   },
 );
 
+test("Purpose keeps Tab focus when an Enter save finishes later", async () => {
+  documents = [
+    { id: "spec", heading: "Release specification", trashed: false },
+  ];
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const answer = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command: string, args: never) => {
+    if (command === "set_plan_purpose") await pending;
+    return answer(command, args);
+  });
+
+  await openLaunch();
+  const overview = within(context());
+  const next = overview.getByRole("button", {
+    name: "Spec: Release specification",
+  });
+  const user = userEvent.setup();
+  await user.click(overview.getByRole("button", { name: "Add purpose" }));
+  await user.type(
+    overview.getByRole("textbox", { name: "Purpose" }),
+    "Ship safely",
+  );
+  await user.keyboard("{Enter}");
+  await user.tab();
+  expect(document.activeElement).toBe(next);
+
+  await act(async () => finish());
+  await overview.findByRole("button", { name: /^Edit purpose: ?Ship safely$/ });
+  await act(async () => {
+    await new Promise((resolve) => window.setTimeout(resolve));
+  });
+  expect(document.activeElement).toBe(next);
+  expect(
+    bridge.invoke.mock.calls.filter(
+      ([command]) => command === "set_plan_purpose",
+    ),
+  ).toHaveLength(1);
+});
+
 test("an open purpose draft does not carry over to another Plan", async () => {
   plans.push({ id: "e2", name: "Beta", archived: false, purpose: "" });
   await openLaunch();
@@ -1237,6 +1280,44 @@ test("a first visit records a last look only after leaving the Plan", async () =
   expect(loadPreferences().planLastLook.e1).toBeUndefined();
   fireEvent.click(screen.getByRole("button", { name: "Plans" }));
   await screen.findByRole("heading", { name: "Plans" });
+  expect(loadPreferences().planLastLook.e1).toBe(timestamp);
+});
+
+test("a last look that could not be saved on departure is saved on quit", async () => {
+  const old = "2026-02-01T00:00:00.000Z";
+  const timestamp = "2026-02-02T00:00:00.000Z";
+  setPreference("planLastLook", { e1: old });
+  const answer = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command: string, args: never) =>
+    command === "plan_activity"
+      ? [
+          {
+            reference: "T-KQ1",
+            title: "New member",
+            timestamp,
+            editing_agent: null,
+            kind: "joined",
+          },
+        ]
+      : answer(command, args),
+  );
+
+  await openLaunch();
+  await screen.findByText("Joined · New member");
+  const storage = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(() => {
+      throw new DOMException("Storage unavailable", "QuotaExceededError");
+    });
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Plans" }));
+    await screen.findByRole("heading", { name: "Plans" });
+    expect(loadPreferences().planLastLook.e1).toBe(old);
+  } finally {
+    storage.mockRestore();
+  }
+
+  fireEvent(window, new Event(windowQuittingEvent));
   expect(loadPreferences().planLastLook.e1).toBe(timestamp);
 });
 
@@ -1607,6 +1688,13 @@ test.each([
   expect(new Set(restores.map((batch) => batch.requestId)).size).toBe(
     restores.length,
   );
+  const forwardIds = new Set(
+    batches
+      .filter((batch) => !batch.skipConflicts)
+      .map((batch) => batch.requestId),
+  );
+  for (const restore of restores)
+    expect(forwardIds.has(restore.requestId)).toBe(false);
 });
 
 test("wrap-up names a single ticket left blocked outside the Plan", async () => {

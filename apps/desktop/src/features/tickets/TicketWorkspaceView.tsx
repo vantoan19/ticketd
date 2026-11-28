@@ -388,26 +388,26 @@ export function TicketWorkspaceView({
             }
           />
         )}
-        {dependenciesOpen &&
-          (planState.view?.members.length === 0 ? (
-            <section aria-label="Plan Flow" className="overflow-auto">
-              <PlanEmptyState
-                view={planState.view}
-                onAdd={() => planState.setAdding(true)}
-              />
-            </section>
-          ) : (
-            <PlanFlow
-              key={`flow:${scopedPlan.id}`}
-              id={scopedPlan.id}
-              revision={workspace.revision}
-              onOpen={(reference) => {
-                setPlanView("tickets");
-                setSelected(reference);
-                setNarrowDetail(true);
-              }}
-            />
-          ))}
+        {dependenciesOpen && (
+          <PlanFlow
+            key={`flow:${scopedPlan.id}`}
+            id={scopedPlan.id}
+            revision={workspace.revision}
+            emptyPlan={
+              planState.view && (
+                <PlanEmptyState
+                  view={planState.view}
+                  onAdd={() => planState.setAdding(true)}
+                />
+              )
+            }
+            onOpen={(reference) => {
+              setPlanView("tickets");
+              setSelected(reference);
+              setNarrowDetail(true);
+            }}
+          />
+        )}
         <ResizablePanelGroup
           orientation="horizontal"
           resizeTargetMinimumSize={{ fine: 8, coarse: 44 }}

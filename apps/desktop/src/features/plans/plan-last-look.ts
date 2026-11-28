@@ -2,14 +2,19 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { windowQuittingEvent } from "@/lib/api/window";
 import { loadPreferences, setPreference } from "@/lib/preferences";
 
-function rememberLastLook(id: string, time: number | undefined) {
-  if (time === undefined) return;
+function rememberLastLook(id: string, time: number): boolean {
   const { planLastLook } = loadPreferences();
-  if (time <= Date.parse(planLastLook[id] ?? "")) return;
-  setPreference("planLastLook", {
+  if (time <= Date.parse(planLastLook[id] ?? "")) return true;
+  return setPreference("planLastLook", {
     ...planLastLook,
     [id]: new Date(time).toISOString(),
   });
+}
+
+function saveLastLooks(seen: Map<string, number>, visiblePlan?: string) {
+  for (const [id, time] of seen) {
+    if (id !== visiblePlan && rememberLastLook(id, time)) seen.delete(id);
+  }
 }
 
 export type ReportPlanActivity = (
@@ -20,23 +25,16 @@ export type ReportPlanActivity = (
 
 /** Keep the Overview's cutoff for this visit across the Plan's other views. */
 export function usePlanLastLook(visiblePlan: string) {
-  const previous = useRef("");
   const seen = useRef(new Map<string, number>());
   useLayoutEffect(() => {
-    const left = previous.current;
-    previous.current = visiblePlan;
     // A hidden workspace remains mounted. StrictMode also replays effects, so
     // an effect cleanup does not tell us whether the person left the Plan.
-    if (left && left !== visiblePlan) {
-      rememberLastLook(left, seen.current.get(left));
-      seen.current.delete(left);
-    }
+    saveLastLooks(seen.current, visiblePlan);
   }, [visiblePlan]);
 
   useEffect(() => {
     function leavingPage() {
-      const id = previous.current;
-      if (id) rememberLastLook(id, seen.current.get(id));
+      saveLastLooks(seen.current);
     }
     window.addEventListener("pagehide", leavingPage);
     window.addEventListener(windowQuittingEvent, leavingPage);

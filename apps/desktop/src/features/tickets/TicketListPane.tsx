@@ -147,6 +147,16 @@ function TicketListBody({
         )
       : null;
   const headerTotal = boardTotal ?? total;
+  const boardEmpty =
+    boardTotal === 0 &&
+    !loading &&
+    !queryError &&
+    !refreshFailed &&
+    tickets.length === 0 &&
+    workspace.board.columns.every(
+      (column) =>
+        !column.loading && !column.error && column.tickets.length === 0,
+    );
   // Back from the Board, or in place of the placeholders, the rows fade up top
   // first, once.
   const waiting = loading && tickets.length === 0;
@@ -532,14 +542,14 @@ function TicketListBody({
                 key="board"
                 workspace={workspace}
                 empty={
-                  planState.view?.members.length === 0 ? (
+                  !boardEmpty ? null : planState.view?.members.length === 0 ? (
                     <PlanEmptyState
                       view={planState.view}
                       onAdd={() => planState.setAdding(true)}
                     />
-                  ) : !loading && !queryError && tickets.length === 0 ? (
+                  ) : (
                     emptyView
-                  ) : null
+                  )
                 }
                 onOpen={onOpen}
                 {...(!addDisabled &&

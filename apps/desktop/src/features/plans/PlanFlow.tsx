@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -69,10 +70,12 @@ const FIRST_TICKET_STEPS = 2;
 export function PlanFlow({
   id,
   revision,
+  emptyPlan,
   onOpen,
 }: {
   id: string;
   revision: number;
+  emptyPlan?: ReactNode;
   onOpen: (reference: string) => void;
 }) {
   const [snapshot, setSnapshot] = useState<PlanFlowSnapshot | null>(null);
@@ -191,6 +194,12 @@ export function PlanFlow({
     observer.observe(element);
     return () => observer.disconnect();
   }, [flow, selected]);
+  if (snapshot?.members.length === 0 && emptyPlan)
+    return (
+      <section aria-label="Plan Flow" className="overflow-auto">
+        {emptyPlan}
+      </section>
+    );
   return (
     <section
       className="plan-flow"

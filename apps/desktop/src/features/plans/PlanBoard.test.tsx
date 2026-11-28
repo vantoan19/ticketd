@@ -13,6 +13,7 @@ import type { FindFilter, Ticket } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 import { chooseFilter } from "@/test/filters";
+import { planFlowFixture } from "@/test/plan-work-fixture";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
@@ -228,6 +229,53 @@ test("workspace changes refresh Plan membership, status, counts, and readiness w
   expect(screen.getByLabelText(/not in the current results/i)).toBeTruthy();
   chooseView("Overview");
   expect(screen.getByText("0 of 2 done")).toBeTruthy();
+});
+
+test("Board and Flow show new tickets when their empty Plan summary cannot refresh", async () => {
+  saved = [];
+  let failPlanRead = false;
+  const answer = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "show_plan" && args?.id === "launch" && failPlanRead)
+      throw { code: "workspace_locked", message: "workspace busy" };
+    if (command === "plan_flow" && args?.id === "launch")
+      return planFlowFixture(saved, [
+        saved.map((item) => item.reference),
+        [],
+        [],
+      ]);
+    return answer(command, args);
+  });
+  render(<App />);
+  await settle();
+  await openPlan();
+  chooseView("Board");
+  await settle();
+  expect(screen.getByText("No tickets yet")).toBeTruthy();
+
+  saved = [ticket(4)];
+  failPlanRead = true;
+  change++;
+  await settle(2000);
+  await settle();
+
+  const header = within(
+    screen
+      .getByRole("radiogroup", { name: "Plan view" })
+      .closest<HTMLElement>(".plan-header")!,
+  );
+  expect(header.getByRole("button", { name: "Retry" })).toBeTruthy();
+  const board = within(
+    screen.getByRole("region", { name: "Ticket status board" }),
+  );
+  expect(board.getByRole("button", { name: /^T-KQ4\D/ })).toBeTruthy();
+  expect(board.queryByText("No tickets yet")).toBeNull();
+
+  chooseView("Flow");
+  await settle();
+  const flow = within(screen.getByRole("region", { name: "Plan Flow" }));
+  expect(flow.getByRole("button", { name: /^T-KQ4\D/ })).toBeTruthy();
+  expect(flow.queryByText("No tickets yet")).toBeNull();
 });
 
 test("a delayed previous Plan response cannot replace the current Plan's Board or header", async () => {
