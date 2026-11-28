@@ -21,6 +21,7 @@ export function useBackupsSyncRow(visible: boolean): SyncStatusRow {
   const newest = points.find(({ problem }) => problem === null);
   const readFailure = listing.status === "failed" ? listing.failure : null;
   const failure = saveFailure ?? readFailure;
+  const needsAttention = !!failure || (points.length > 0 && !newest);
   const latest = newest
     ? when(newest.saved_at)
     : points.length > 0
@@ -41,14 +42,14 @@ export function useBackupsSyncRow(visible: boolean): SyncStatusRow {
     icon: <Archive />,
     detail,
     busy,
-    ...(failure && !busy && { urgency: "attention", tone: "attention" }),
+    ...(needsAttention && !busy && { urgency: "attention", tone: "attention" }),
     action: {
       label: "Back up now",
       onClick: () => void save(),
     },
     card: {
       status:
-        busy || failure ? (
+        busy || needsAttention ? (
           <SyncStatusIndicator
             busy={busy}
             tone={busy ? undefined : "attention"}

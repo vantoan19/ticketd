@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager};
 
-use ticketd_core::{RestorePoint, RestorePointList, WorkspaceGuard};
+use ticketd_core::{DailyRestorePointOutcome, RestorePoint, RestorePointList, WorkspaceGuard};
 
 use crate::BridgeFailure;
 
@@ -73,19 +73,23 @@ pub(crate) fn start(
                     workspace.save_daily_restore_point_with(|| publish(&app, true, None))
                 });
                 match result {
-                    Ok(saved) => {
-                        let recovered = reported.take().is_some();
-                        if let Some(point) = saved {
-                            tracing::info!(
-                                size_bytes = point.size_bytes,
-                                restorable = point.problem.is_none(),
-                                "daily restore point saved"
-                            );
-                            publish(&app, false, point.problem.map(BridgeFailure::from));
-                        } else if recovered {
+                    Ok(DailyRestorePointOutcome::Saved(point)) => {
+                        reported = None;
+                        tracing::info!(
+                            size_bytes = point.size_bytes,
+                            restorable = point.problem.is_none(),
+                            "daily restore point saved"
+                        );
+                        publish(&app, false, point.problem.map(BridgeFailure::from));
+                    }
+                    Ok(DailyRestorePointOutcome::AlreadyVerified) => {
+                        reported = None;
+                        let recovered = app.state::<DailyRestorePoints>().lock().failure.is_some();
+                        if recovered {
                             publish(&app, false, None);
                         }
                     }
+                    Ok(DailyRestorePointOutcome::Skipped) => {}
                     Err(error) => {
                         let message = error.to_string();
                         if reported.as_deref() != Some(message.as_str()) {

@@ -89,7 +89,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function openBackups() {
+async function openBackups(status = "Everything is synced") {
   render(
     <SyncStatusProvider>
       <SettingsNavigation value={openSettings}>
@@ -103,7 +103,7 @@ async function openBackups() {
     screen.getByRole("region", { name: "Restore points" }),
   );
   const trigger = await screen.findByRole("button", {
-    name: "Sync status: Everything is synced",
+    name: `Sync status: ${status}`,
   });
   fireEvent.click(trigger);
   const popup = screen.getByRole("dialog");
@@ -173,6 +173,34 @@ test("daily backup activity reaches both screens and shows the new verified poin
     popup.getByRole("heading", { name: "Everything is synced" }),
   ).toBeTruthy();
   expect(save).not.toHaveBeenCalled();
+});
+
+test("a damaged restore history needs attention until a verified point is saved", async () => {
+  points = [{ ...point(1, 9), problem: "an attachment is missing" }];
+  const { popup, card } = await openBackups("1 thing needs you");
+  expect(
+    popup.getByRole("heading", { name: "1 thing needs you" }),
+  ).toBeTruthy();
+  expect(
+    popup.getByRole("button", {
+      name: "Backups",
+      description: "No verified restore point",
+    }),
+  ).toBeTruthy();
+  expect(card.getByText("No verified restore point")).toBeTruthy();
+  expect(card.getByText("Can't be restored")).toBeTruthy();
+  expect(card.queryByText("A restore point every day")).toBeNull();
+
+  const saved = point(0, 10, "manual");
+  save.mockImplementationOnce(async () => {
+    points = [saved, ...points];
+    return saved;
+  });
+  fireEvent.click(popup.getByRole("button", { name: "Back up now" }));
+  expect(
+    await popup.findByRole("heading", { name: "Everything is synced" }),
+  ).toBeTruthy();
+  expect(card.getByText("A restore point every day")).toBeTruthy();
 });
 
 test("a failed Settings backup keeps the verified point in the popup and leaves the action available", async () => {
