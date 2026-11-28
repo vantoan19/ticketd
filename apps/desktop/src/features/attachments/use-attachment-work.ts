@@ -6,12 +6,14 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useWorkspaceChange } from "@/lib/workspace-change";
+import { applyAttachmentOpens } from "./attachment-opens";
 import { ATTACHMENT_PAGE } from "./use-attachment-search";
 
 export function useAttachmentWork(
   active: boolean,
   refresh: number,
   holdLiveChanges: boolean,
+  openedHere: ReadonlyMap<string, string>,
 ) {
   const incomingRevision = useWorkspaceChange();
   const [revision, setRevision] = useState(incomingRevision);
@@ -40,7 +42,7 @@ export function useAttachmentWork(
   const folds = useGroupFolds("fileGroups");
   const finishedCount = work?.finished ?? 0;
   const unusedCount = work?.unused ?? 0;
-  const finished = usePagedGroup({
+  const finishedPage = usePagedGroup({
     open: active && finishedCount > 0 && folds.isOpen("finished", false),
     readPage: attachments.finished,
     revision: `${revision}:${refresh}:${finishedCount}`,
@@ -48,7 +50,7 @@ export function useAttachmentWork(
     pageSize: ATTACHMENT_PAGE,
     total: finishedCount,
   });
-  const unused = usePagedGroup({
+  const unusedPage = usePagedGroup({
     open: active && unusedCount > 0 && folds.isOpen("unused", false),
     readPage: attachments.unused,
     revision: `${revision}:${refresh}:${unusedCount}`,
@@ -56,9 +58,22 @@ export function useAttachmentWork(
     pageSize: ATTACHMENT_PAGE,
     total: unusedCount,
   });
+  const finished = {
+    ...finishedPage,
+    rows: applyAttachmentOpens(finishedPage.rows, openedHere),
+  };
+  const unused = {
+    ...unusedPage,
+    rows: applyAttachmentOpens(unusedPage.rows, openedHere),
+  };
   const groups = (work?.groups ?? []).map((group) => {
     const id = group.plan ? `plan:${group.plan.id}` : "open-tickets";
-    return { ...group, id, open: folds.isOpen(id) };
+    return {
+      ...group,
+      files: applyAttachmentOpens(group.files, openedHere),
+      id,
+      open: folds.isOpen(id),
+    };
   });
   const visibleFiles = [
     ...groups.flatMap((group) => (group.open ? group.files : [])),

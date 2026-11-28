@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
@@ -44,8 +45,72 @@ function row(name: string, id = name) {
     home,
     used_in: 1,
     legacy_drafts_pending: false,
+    opened: true,
+    last_opened_at: "2026-11-28T00:00:00.000Z",
   };
 }
+
+test("the Files pane clears the opened file's dot and leaves other rows unread", async () => {
+  const first = row("Baseline trace", "baseline");
+  const second = row("Follow-up trace", "follow-up");
+  const files = [first, second].map((file) => ({
+    ...file,
+    opened: false,
+    last_opened_at: null,
+  }));
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "current_work_attachments") {
+      return {
+        current: files.length,
+        groups: [{ plan, files }],
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
+    }
+    if (command === "attachment_preview") {
+      return {
+        attachment: first.attachment,
+        status: "unsupported",
+        message: null,
+        media_type: null,
+        can_open: false,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    }
+    if (command === "record_attachment_open") return "2026-11-28T12:45:00.000Z";
+    return bridgeDefault(command);
+  });
+  render(<AttachmentLibrary />);
+  const baseline = await screen.findByRole("button", {
+    name: "Baseline trace",
+  });
+  expect(
+    screen.getByRole("button", {
+      name: "Baseline trace",
+      description: /Not opened yet/,
+    }),
+  ).toBe(baseline);
+  fireEvent.click(baseline);
+  expect(
+    await screen.findByRole("heading", { name: "Baseline trace" }),
+  ).toBeTruthy();
+  await waitFor(() => {
+    expect(
+      screen.queryByRole("button", {
+        name: "Baseline trace",
+        description: /Not opened yet/,
+      }),
+    ).toBeNull();
+  });
+  expect(
+    screen.getByRole("button", {
+      name: "Follow-up trace",
+      description: /Not opened yet/,
+    }),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Baseline trace" })).toBe(baseline);
+});
 
 test("Files opens on Current work, remembers group folds, and switches to Recent", async () => {
   const planned = row("Release trace");

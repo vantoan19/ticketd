@@ -2526,6 +2526,7 @@ pub fn run() -> Result<(), tauri::Error> {
             attachment_commands::attachment_workspace_id,
             attachment_commands::set_attachment_upload_limit,
             attachment_commands::list_attachments,
+            attachment_commands::record_attachment_open,
             attachment_commands::current_work_attachments,
             attachment_commands::finished_attachments,
             attachment_commands::unused_attachments,

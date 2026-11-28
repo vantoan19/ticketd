@@ -213,6 +213,25 @@ fn a_workspace_is_uploaded_to_its_own_folder_and_another_desk_replaces_its_own_w
 }
 
 #[test]
+fn sync_keeps_file_opens_on_the_desk_where_the_file_was_opened() {
+    let desks = desks();
+    let (mut a, _, id) = desks.uploaded("Desk A");
+    let attachment_workspace = a.attachment_workspace_id().unwrap();
+    a.record_attachment_open(&attachment_workspace, &id)
+        .unwrap();
+    a.sync_now(&desks.remote).unwrap();
+
+    let mut b = desks.joined("Desk B", AttachmentDownload::Automatic);
+    b.sync_now(&desks.remote).unwrap();
+    let work_b = b.current_work_attachments().unwrap();
+    assert_eq!(work_b.groups[0].files[0].attachment.id, id);
+    assert!(!work_b.groups[0].files[0].opened);
+
+    a.sync_now(&desks.remote).unwrap();
+    assert!(a.current_work_attachments().unwrap().groups[0].files[0].opened);
+}
+
+#[test]
 fn a_saved_change_is_pending_until_the_next_run_uploads_it() {
     let desks = desks();
     let (mut a, reference, _) = desks.uploaded("Desk A");

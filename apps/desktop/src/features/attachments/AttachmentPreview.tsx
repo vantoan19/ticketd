@@ -28,6 +28,7 @@ import { SettingsNavigation } from "@/lib/settings-navigation";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { PreviewDetails } from "./PreviewDetails";
+import { useRecordAttachmentOpen } from "./attachment-opens";
 import {
   PreviewHeader,
   type AttachmentPreviewCommands,
@@ -92,12 +93,19 @@ function PreviewBody({
   detailsShown,
   onNavigate,
   notice,
+  visible = true,
   ...stage
 }: ComponentProps<typeof PreviewStage> & {
   detailsShown: boolean;
   onNavigate?: () => void;
   notice?: ReactNode;
+  visible?: boolean;
 }) {
+  const { workspace, info, gone } = stage.preview;
+  useRecordAttachmentOpen(
+    workspace,
+    visible && !gone ? info?.attachment.id : undefined,
+  );
   return (
     <div className="attachment-preview-body">
       <div className="attachment-preview-main">
@@ -402,6 +410,7 @@ export function AttachmentPreview({
             </div>
             <PreviewBody
               preview={preview}
+              visible={presence.dialog.open}
               detailsShown={details.shown}
               renaming={renaming}
               onNavigate={close}

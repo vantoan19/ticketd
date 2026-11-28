@@ -60,6 +60,7 @@ import { AttachmentRow } from "./AttachmentRow";
 import { PurgeAttachment } from "./PurgeAttachment";
 import { RemoveRemoteAttachment } from "./RemoveRemoteAttachment";
 import { purged } from "./file-words";
+import { useAttachmentOpenTimes } from "./attachment-opens";
 import { AttachmentWorkList } from "./AttachmentWorkList";
 import { useAttachmentWork } from "./use-attachment-work";
 import { ATTACHMENT_PAGE, useAttachmentSearch } from "./use-attachment-search";
@@ -170,7 +171,13 @@ function Library({
       holdLiveChanges,
       !showCurrent,
     );
-  const current = useAttachmentWork(showCurrent, refresh, holdLiveChanges);
+  const openedHere = useAttachmentOpenTimes();
+  const current = useAttachmentWork(
+    showCurrent,
+    refresh,
+    holdLiveChanges,
+    openedHere,
+  );
   const hasCurrentFiles = Boolean(
     current.work &&
     current.work.current + current.finishedCount + current.unusedCount > 0,
