@@ -218,23 +218,20 @@ export function BackupsSection({
                 </SettingsLink>
               }
             >
-              {failure ? (
-                <FailureAlert size="compact" failure={failure} />
-              ) : (
+              {summary.join(" · ")}
+              {points.length > SHOWN && (
                 <>
-                  {summary.join(" · ")}
-                  {points.length > SHOWN && (
-                    <>
-                      {summary.length > 0 && " · "}
-                      <SettingsLink onClick={() => setShowAll(!showAll)}>
-                        {showAll ? "Show fewer" : "Show all"}
-                      </SettingsLink>
-                    </>
-                  )}
+                  {summary.length > 0 && " · "}
+                  <SettingsLink onClick={() => setShowAll(!showAll)}>
+                    {showAll ? "Show fewer" : "Show all"}
+                  </SettingsLink>
                 </>
               )}
             </SettingsListFooter>
           </SettingsList>
+        )}
+        {failure && (
+          <FailureAlert size="compact" failure={failure} className="mt-3" />
         )}
         <p role="status" className="sr-only">
           {message}

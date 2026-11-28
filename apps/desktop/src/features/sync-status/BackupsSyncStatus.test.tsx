@@ -347,6 +347,31 @@ test("a manual restore point does not clear a daily backup failure", async () =>
   expect(card.queryByRole("alert")).toBeNull();
 });
 
+test("the daily warning leaves an older verified restore point reachable in Settings", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  dailySnapshot = {
+    revision: 1,
+    running: false,
+    failure: { code: "failed", message: "today's copy is damaged" },
+  };
+  points = [0, 1, 2].map((day) => ({
+    ...point(day, 9),
+    problem: "an attachment is missing",
+  }));
+  points.push(point(3, 9));
+
+  const { card, settings } = await openBackups("1 thing needs you");
+  expect(
+    await card.findByText(/^Daily backup failed · Last verified /),
+  ).toBeTruthy();
+  expect(settings.queryByRole("button", { name: /^Restore…/ })).toBeNull();
+  fireEvent.click(settings.getByRole("button", { name: "Show all" }));
+  expect(settings.getByRole("button", { name: /^Restore…/ })).toBeTruthy();
+  expect(settings.getByRole("alert").textContent).toContain(
+    "Couldn't save the daily restore point",
+  );
+});
+
 test("a failed Settings backup keeps the verified point in the popup and leaves the action available", async () => {
   points = [{ ...point(0, 9), problem: "an attachment is missing" }, ...points];
   save.mockRejectedValueOnce({ code: "failed", message: "disk is full" });
