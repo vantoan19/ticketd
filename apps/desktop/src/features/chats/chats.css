@@ -1420,8 +1420,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The Chat context popover (header button and composer count): 280px, four
-   groups split by one hairline: folder, harness, context, then ghost rows. */
+/* The Chat context popover (header button and composer count): 280px, five
+   groups split by one hairline: folder, harness, guide, context, then ghost rows. */
 .chat-pop {
   display: flex;
   flex-direction: column;
@@ -1516,6 +1516,9 @@
 .chat-pop [data-recheck] {
   align-self: flex-start;
   margin: 4px 0 -6px -8px;
+}
+.chat-pop-guide > small {
+  margin-top: 4px;
 }
 .chat-pop-context-head {
   display: flex;
