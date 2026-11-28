@@ -24,6 +24,7 @@ test("choices persist and unknown stored values fall back to defaults", () => {
     theme: "system",
     openTickets: "split",
     openDocuments: "split",
+    openFiles: "split",
     ticketLayout: "list",
     ticketRows: "simple",
     sidebarCollapsed: false,

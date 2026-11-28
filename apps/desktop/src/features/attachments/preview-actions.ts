@@ -1,0 +1,32 @@
+import { attachments, type Attachment } from "@/lib/api/attachments";
+import type { Preview } from "./use-attachment-preview";
+
+/** Why neither Open nor Export can work right now, or null when the bytes are here. */
+export function storedBlocked(preview: Preview): string | null {
+  if (preview.gone) return "Its stored copy was deleted.";
+  if (preview.missing) return "It’s missing from this computer.";
+  if (preview.stored?.state === "downloading") return "Downloading…";
+  if (preview.signedOut) return "Sign in to download it.";
+  if (preview.awaited) return "Download it first.";
+  if (!preview.external && preview.info?.status === "unavailable")
+    return "ticketd can’t read the stored copy.";
+  return null;
+}
+
+/** Why Open can't work right now, or null when it can. */
+export function openBlocked(preview: Preview): string | null {
+  return (
+    storedBlocked(preview) ??
+    (preview.info?.can_open === false
+      ? "No app on this computer opens it."
+      : null)
+  );
+}
+
+export function exportFile(preview: Preview, file: Attachment) {
+  void preview.action("export the file", () => attachments.export(file));
+}
+
+export function copyableLink(preview: Preview) {
+  return preview.gone || preview.file?.quarantined ? "" : preview.link;
+}

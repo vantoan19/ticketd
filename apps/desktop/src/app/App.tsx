@@ -1512,6 +1512,10 @@ function AppContent() {
                                           onCommandsChange={
                                             setAttachmentCommands
                                           }
+                                          onOpenPlan={(id) => {
+                                            scope("all", "all", id);
+                                            setView("tickets");
+                                          }}
                                         />
                                       )}
                                     {projectsMounted && (

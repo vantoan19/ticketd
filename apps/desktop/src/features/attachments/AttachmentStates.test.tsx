@@ -5,10 +5,12 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { save } from "@tauri-apps/plugin-dialog";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 import { AttachmentPicker } from "./AttachmentPicker";
@@ -60,8 +62,17 @@ test("sizes read as people say them, without MiB or a trailing .0", () => {
 
 test("a missing file is flagged in the library and its preview offers a real way back", async () => {
   vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "current_work_attachments")
+      return {
+        groups: [],
+        current: 0,
+        finished: 0,
+        unused: 1,
+        unused_size_bytes: 17,
+      };
     if (command === "search_attachments")
       return [{ attachment: notes, usage, related: false, missing: true }];
+    if (command === "attachment_availability") return [];
     if (command === "attachment_workspace_id") return "workspace";
     if (command === "attachment_preview") return preview("missing");
     throw new Error(`Unexpected ${command}`);
@@ -72,6 +83,7 @@ test("a missing file is flagged in the library and its preview offers a real way
       <AttachmentLibrary />
     </SettingsNavigation.Provider>,
   );
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   const row = await screen.findByRole("button", { name: "notes.txt" });
   expect(await within(row).findByText("Missing")).toBeTruthy();
   fireEvent.click(row);
@@ -112,7 +124,11 @@ test("plain text previews as text, and other formats say so once without Retry",
     },
   };
   render(<AttachmentPreview target={{ id: notes.id }} onClose={() => {}} />);
-  expect(await screen.findByText("No preview for PDF files")).toBeTruthy();
+  expect(
+    await screen.findByText(
+      "ticketd can't preview this file. Open it in its app or export a copy.",
+    ),
+  ).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
@@ -163,15 +179,45 @@ function previewing(answer: object) {
   render(<AttachmentPreview target={{ id: notes.id }} onClose={() => {}} />);
 }
 
-test("a format with no preview says its one sentence, with its extension on the tile", async () => {
+test("an archive without native Open puts Export and the file facts on the stage", async () => {
+  vi.mocked(save).mockResolvedValue("/exports/traces.zip");
   previewing(
-    preview("unsupported", { attachment: stored("traces.zip", 48_000_000) }),
+    preview("unsupported", {
+      attachment: {
+        ...stored("traces.zip", 48_000_000),
+        display_name: "Run traces",
+      },
+      can_open: false,
+    }),
   );
-  expect(await screen.findByText("No preview for ZIP archives")).toBeTruthy();
+  const sentence =
+    "ticketd can't show what's inside a ZIP archive. Export it to open it in another app.";
+  await screen.findByText(sentence);
   expect(
-    screen.getByText("Open it in its app to see what’s inside."),
+    screen.getByRole("heading", { name: "Run traces", level: 3 }),
   ).toBeTruthy();
-  expect(screen.getByText("ZIP", { selector: "span" })).toBeTruthy();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "Open file" })
+      .disabled,
+  ).toBe(true);
+  expect(screen.getByText("ZIP")).toBeTruthy();
+  expect(screen.getByText("46 MB")).toBeTruthy();
+  expect(screen.getByText("ZIP archive")).toBeTruthy();
+  expect(screen.getByText("traces.zip")).toBeTruthy();
+  expect(screen.getByText("On this computer")).toBeTruthy();
+  expect(screen.getByText("Unused")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Export…" }));
+  expect(save).toHaveBeenCalledWith({
+    title: "Export file",
+    defaultPath: "traces.zip",
+  });
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("export_attachment", {
+      id: notes.id,
+      destination: "/exports/traces.zip",
+    }),
+  );
 });
 
 test("a file too large to preview says its size and what to do", async () => {
@@ -180,9 +226,10 @@ test("a file too large to preview says its size and what to do", async () => {
       attachment: stored("recording.mov", 1_932_735_283),
     }),
   );
-  expect(await screen.findByText("Too large to preview")).toBeTruthy();
   expect(
-    screen.getByText("It’s 1.8 GB. Open it in its app to watch it."),
+    await screen.findByText(
+      "This file is too large to preview (1.8 GB). Open it in its app or export a copy.",
+    ),
   ).toBeTruthy();
 });
 

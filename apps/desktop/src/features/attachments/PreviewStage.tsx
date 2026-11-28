@@ -21,8 +21,10 @@ import { PdfStage, type StageKeys } from "./PdfStage";
 import { PreviewLoading, PreviewState, RetryActions } from "./PreviewState";
 import { SVG_LIMIT, SvgStage } from "./SvgStage";
 import { TextStage } from "./TextStage";
+import { UnsupportedPreview } from "./UnsupportedPreview";
 import { extensionLabel, fileType } from "./file-words";
 import { formatProgress, formatSize } from "./format-size";
+import { openBlocked } from "./preview-actions";
 import type { Preview } from "./use-attachment-preview";
 
 /** The largest file the app previews at all (100 MiB); a picture under it that is too large has too many pixels. */
@@ -81,6 +83,8 @@ export function PreviewStage({
   onReplace,
   onRestoreBackup,
   onChanged,
+  onNavigate,
+  renaming,
   stageRef,
   place,
   fading = false,
@@ -95,6 +99,8 @@ export function PreviewStage({
   onReplace: (() => void) | undefined;
   onRestoreBackup: (() => void) | undefined;
   onChanged: (() => void) | undefined;
+  onNavigate?: (() => void) | undefined;
+  renaming: boolean;
 }) {
   const { file, info, busy, error, external, awaited, failed } = preview;
   const { apply, status: syncStatus } = useSyncStatus();
@@ -112,13 +118,18 @@ export function PreviewStage({
   const provider = syncStatus?.provider;
   const storage = storageName(provider);
   const label = extensionLabel(file?.original_filename ?? "");
-  // What the one sentence says a person can do with a file that has no preview.
-  const see =
-    type.family === "video"
-      ? "watch it"
-      : type.family === "audio"
-        ? "listen to it"
-        : "see it";
+  const noPreview = (reason: string) =>
+    file && (
+      <UnsupportedPreview
+        preview={preview}
+        file={file}
+        family={type.family}
+        label={label}
+        reason={reason}
+        renaming={renaming}
+        onNavigate={onNavigate}
+      />
+    );
   const notice = file?.quarantined && !preview.gone && (
     <Alert size="compact">
       <Info aria-hidden="true" />
@@ -314,7 +325,11 @@ export function PreviewStage({
         label={label}
         role="alert"
         title={`Couldn’t show this ${type.word.toLowerCase()}`}
-        sentence="ticketd may not play how it was saved. Open it in its app, or retry."
+        sentence={
+          !renaming && !busy && openBlocked(preview) === null
+            ? "ticketd may not play how it was saved. Open it in its app, or retry."
+            : "ticketd may not play how it was saved."
+        }
         action={<RetryActions onRetry={preview.retry} />}
       />
     );
@@ -358,14 +373,7 @@ export function PreviewStage({
       />
     );
   else if (info?.status === "unsupported" && file?.size_bytes === 0)
-    body = (
-      <PreviewState
-        family={type.family}
-        label={label}
-        title="Empty file"
-        sentence="It has no content, so there’s nothing to show."
-      />
-    );
+    body = noPreview("This file is empty.");
   else if (info?.pdf && file) {
     pdfShown = true;
     body = (
@@ -386,6 +394,7 @@ export function PreviewStage({
         file={file}
         attempt={preview.attempt}
         onRetry={preview.retry}
+        renderUnusable={noPreview}
       />
     );
   } else if (
@@ -441,34 +450,22 @@ export function PreviewStage({
         )}
       </div>
     );
-  else if (info?.status === "too_large")
-    body = (
-      <PreviewState
-        family={type.family}
-        label={label}
-        title="Too large to preview"
-        sentence={
-          // A picture within the file-size limit is held back by its pixels, not its bytes.
-          type.family === "image" &&
-          file?.size_bytes != null &&
-          file.size_bytes <= PREVIEW_BYTES
-            ? "Its picture has too many pixels to show here. Open it in its app to see it."
-            : `${file?.size_bytes != null ? `It’s ${formatSize(file.size_bytes)}. ` : ""}Open it in its app to ${see}.`
-        }
-      />
+  else if (info?.status === "too_large") {
+    // A picture within the file-size limit is held back by its pixels, not its bytes.
+    const size = file?.size_bytes;
+    const tooManyPixels =
+      type.family === "image" && size != null && size <= PREVIEW_BYTES;
+    const sizeNote = size == null ? "" : ` (${formatSize(size)})`;
+    body = noPreview(
+      tooManyPixels
+        ? "Its picture has too many pixels to show here."
+        : `This file is too large to preview${sizeNote}.`,
     );
-  else if (info)
-    body = (
-      <PreviewState
-        family={type.family}
-        label={label}
-        title={
-          type.family === "file"
-            ? "No preview for this file"
-            : `No preview for ${type.family === "archive" ? `${type.word}s` : `${type.word} files`}`
-        }
-        sentence={`Open it in its app to ${type.family === "archive" ? "see what’s inside" : see}.`}
-      />
+  } else if (info)
+    body = noPreview(
+      type.family === "archive"
+        ? `ticketd can't show what's inside a ${type.word}.`
+        : "ticketd can't preview this file.",
     );
   else if (error && !awaited)
     body = <FailureState failure={error} onRetry={preview.retry} />;
