@@ -98,6 +98,44 @@ pub struct Attachment {
     pub added_at: Option<String>,
 }
 
+/// A browsing category inferred from the original filename, without reading bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttachmentFamily {
+    Image,
+    Audio,
+    Video,
+    Text,
+    Code,
+    Table,
+    Pdf,
+    Archive,
+    File,
+}
+
+impl Attachment {
+    pub(crate) fn family(&self) -> AttachmentFamily {
+        let extension = Path::new(&self.original_filename)
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        match extension.as_str() {
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "heic" => {
+                AttachmentFamily::Image
+            }
+            "mp3" | "wav" | "ogg" | "m4a" => AttachmentFamily::Audio,
+            "mp4" | "webm" | "mov" | "ogv" => AttachmentFamily::Video,
+            "txt" | "md" | "log" => AttachmentFamily::Text,
+            "json" | "yaml" | "yml" | "xml" | "html" | "htm" | "har" => AttachmentFamily::Code,
+            "csv" => AttachmentFamily::Table,
+            "pdf" => AttachmentFamily::Pdf,
+            "zip" | "gz" | "tgz" | "tar" | "7z" => AttachmentFamily::Archive,
+            _ => AttachmentFamily::File,
+        }
+    }
+}
+
 // Kept with the synced bytes so a failed database commit never loses upload identity.
 #[derive(Serialize, Deserialize)]
 struct CompletedUpload {

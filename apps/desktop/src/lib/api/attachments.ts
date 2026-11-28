@@ -82,9 +82,24 @@ const attachmentSearchResultSchema = lazySchema(() =>
 export type AttachmentSearchResult = z.infer<
   typeof attachmentSearchResultSchema
 >;
+const attachmentFamilySchema = lazySchema(() =>
+  z.enum([
+    "image",
+    "audio",
+    "video",
+    "text",
+    "code",
+    "table",
+    "pdf",
+    "archive",
+    "file",
+  ]),
+);
+export type AttachmentFamily = z.infer<typeof attachmentFamilySchema>;
 const attachmentBrowseRowSchema = lazySchema(() =>
   z.object({
     attachment: attachmentSchema,
+    family: attachmentFamilySchema,
     home: attachmentHomeSchema.nullable(),
     used_in: z.number().int().nonnegative(),
     legacy_drafts_pending: z.boolean(),

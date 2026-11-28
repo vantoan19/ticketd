@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type Ref } from "react";
 import {
   Archive,
   File,
@@ -10,8 +10,7 @@ import {
   FileVideo,
 } from "lucide-react";
 import type { Attachment } from "@/lib/api/attachments";
-import { useStill } from "./attachment-still";
-import { useNearViewport } from "./use-near-viewport";
+import { useNearStill, type Still } from "./attachment-still";
 import { fileType, type FileFamily } from "./file-words";
 import "./attachment-thumbnail.css";
 
@@ -39,11 +38,11 @@ export function FileIcon({
   return <Icon aria-hidden="true" {...(className && { className })} />;
 }
 
+type ThumbnailSize = "icon" | "row" | "tile" | "navigator";
+
 /**
  * Decorative only: the file's authored name and actions remain outside the thumbnail.
- * `icon` is the 36px tile of the rail and pickers, `row` the 24px tile of a
- * library row, `tile` the 96×72 image tile a Chat message shows. Images sit
- * on a checkerboard so a white or transparent one stays visible.
+ * Images sit on a checkerboard so a white or transparent one stays visible.
  */
 export function AttachmentThumbnail({
   file,
@@ -51,15 +50,34 @@ export function AttachmentThumbnail({
   available = true,
 }: {
   file: Attachment;
-  size?: "icon" | "row" | "tile" | "navigator";
+  size?: ThumbnailSize;
   available?: boolean;
 }) {
-  const [ref, near] = useNearViewport<HTMLSpanElement>();
-  const still = useStill(
+  const thumbnail = useNearStill(
     file,
-    near && available,
+    available,
     size === "navigator" ? "picture-or-pdf" : "picture",
   );
+  return (
+    <AttachmentThumbnailFrame
+      family={fileType(file.original_filename).family}
+      size={size}
+      {...thumbnail}
+    />
+  );
+}
+
+export function AttachmentThumbnailFrame({
+  ref,
+  family,
+  size,
+  still,
+}: {
+  ref: Ref<HTMLSpanElement>;
+  family: FileFamily;
+  size: ThumbnailSize;
+  still: Still | null;
+}) {
   const [failedPdf, setFailedPdf] = useState<string | null>(null);
   const picture = still?.kind === "image" ? still : null;
   const pdf = still?.kind === "pdf" && failedPdf !== still.url ? still : null;
@@ -72,7 +90,7 @@ export function AttachmentThumbnail({
       data-image={shown ? "" : undefined}
       aria-hidden="true"
     >
-      {!shown && <FileIcon family={fileType(file.original_filename).family} />}
+      {!shown && <FileIcon family={family} />}
       {picture && (
         <img
           key={picture.url}

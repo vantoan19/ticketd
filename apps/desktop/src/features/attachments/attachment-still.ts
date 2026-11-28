@@ -4,6 +4,7 @@ import { prepareReport } from "./html-report";
 import { purged } from "./file-words";
 import { openPdf } from "./pdf-document";
 import { cardWorkspace, readCardPreview } from "./card-preview";
+import { useNearViewport } from "./use-near-viewport";
 
 /** A picture's still is the picture itself, up to the inline limit. */
 const IMAGE_LIMIT = 5 * 1024 * 1024;
@@ -263,4 +264,15 @@ export function useStill(
     };
   }, [id, kind]);
   return still;
+}
+
+/** Share the thumbnail's viewport gate with consumers of its still metadata. */
+export function useNearStill(
+  file: Attachment,
+  available: boolean,
+  formats: "picture" | "picture-or-pdf",
+) {
+  const [ref, near] = useNearViewport<HTMLSpanElement>();
+  const still = useStill(file, near && available, formats);
+  return { ref, still };
 }
