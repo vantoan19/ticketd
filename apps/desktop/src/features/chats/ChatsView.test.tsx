@@ -13,6 +13,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import {
   ChatClientContext,
+  type ChatSnapshot,
   type HarnessSetting,
   type LinkedRecord,
   type Step,
@@ -26,6 +27,7 @@ import { addQuote, clearQuotes } from "@/features/chats/quotes";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { ProjectNavigation } from "@/features/documents/navigation";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import {
   chatState,
   createMockChatClient,
@@ -132,6 +134,77 @@ const conversation = () =>
 const working = () => document.querySelector(".chat-working")?.textContent;
 const openMenu = (name: string) =>
   fireEvent.keyDown(button(name), { key: "Enter" });
+
+test("older replies can be loaded from the top of a long Chat", async () => {
+  await open(
+    one({ id: "c1", title: "Long Chat" }, [
+      reply("earliest", "An older reply"),
+      ...Array.from({ length: 200 }, (_, index) => ({
+        id: `recent-${index}`,
+        at,
+        kind: "user" as const,
+        text: `Recent message ${index}`,
+        delivery: "delivered" as const,
+      })),
+    ]),
+  );
+  expect(conversation().queryByText("An older reply")).toBeNull();
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Load earlier messages" }),
+  );
+
+  expect(await conversation().findByText("An older reply")).toBeTruthy();
+  expect(conversation().getAllByText("Recent message 0")).toHaveLength(1);
+  noButton("Load earlier messages");
+});
+
+test("a feed that gaps during a failed history load reconnects to the same history", async () => {
+  const message = (id: string, text: string): TranscriptItem => ({
+    id,
+    at,
+    kind: "user",
+    text,
+    delivery: "delivered",
+  });
+  const client = await open(
+    one({ id: "c1", title: "Long Chat" }, [
+      reply("earliest", "An older reply"),
+      ...Array.from({ length: 200 }, (_, index) =>
+        message(`recent-${index}`, `Recent message ${index}`),
+      ),
+    ]),
+  );
+  const page = deferred<ChatSnapshot>();
+  const openChat = vi
+    .spyOn(client, "openChat")
+    .mockReturnValueOnce(page.promise);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Load earlier messages" }),
+  );
+  const loadingSignal = openChat.mock.calls[0]?.[1];
+
+  act(() => client.push("c1", message("live", "An update while loading")));
+  expect(conversation().getByText("An update while loading")).toBeTruthy();
+
+  act(() => {
+    client.dropChanges("c1", 1);
+    client.push("c1", message("missed", "An update missed by the feed"));
+    client.push("c1", message("next", "An update after the gap"));
+  });
+  expect(openChat).toHaveBeenCalledTimes(1);
+
+  await act(async () => page.reject(new Error("History load failed")));
+  expect(
+    await conversation().findByText("An update missed by the feed"),
+  ).toBeTruthy();
+  expect(conversation().getByText("Recent message 0")).toBeTruthy();
+  expect(loadingSignal?.aborted).toBe(true);
+  expect(openChat.mock.calls[1]?.[1]).not.toBe(loadingSignal);
+
+  fireEvent.click(button("Load earlier messages"));
+  expect(await conversation().findByText("An older reply")).toBeTruthy();
+});
 
 test("an idle Chat sends what was typed and shows the turn as working, not done", async () => {
   await open(one({ id: "c1", title: "Limiter" }));
@@ -2509,6 +2582,32 @@ test("a view that missed changes resyncs from a snapshot instead of showing a br
   );
 });
 
+test("a reconnect keeps the first prompt of a Chat that opened empty", async () => {
+  const client = await open(one({ id: "c1", title: "Empty Chat" }));
+  const message = (id: string, text: string): TranscriptItem => ({
+    id,
+    at,
+    kind: "user",
+    text,
+    delivery: "delivered",
+  });
+  act(() => client.push("c1", message("first", "The original prompt")));
+  expect(conversation().getByText("The original prompt")).toBeTruthy();
+
+  act(() => {
+    for (let index = 0; index < 200; index += 1) {
+      client.push("c1", message(`later-${index}`, `Later message ${index}`));
+    }
+    client.dropChanges("c1", 1);
+    client.push("c1", message("missed", "An update missed by the feed"));
+    client.push("c1", message("latest", "The latest message"));
+  });
+
+  expect(await conversation().findByText("The latest message")).toBeTruthy();
+  expect(conversation().getByText("The original prompt")).toBeTruthy();
+  expect(conversation().getByText("An update missed by the feed")).toBeTruthy();
+});
+
 test("a large transcript keeps up with many small streamed updates", async () => {
   const history: TranscriptItem[] = Array.from({ length: 300 }, (_, index) =>
     index % 2
@@ -2527,7 +2626,10 @@ test("a large transcript keeps up with many small streamed updates", async () =>
       { id: "live", at, kind: "response", text: "", state: "streaming" },
     ]),
   );
-  expect(screen.getByText("Message 0")).toBeTruthy();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Load earlier messages" }),
+  );
+  expect(await conversation().findByText("Message 0")).toBeTruthy();
   // Deltas arrive in separate ticks, as coalesced host updates do.
   for (let batch = 0; batch < 20; batch += 1)
     act(() => {

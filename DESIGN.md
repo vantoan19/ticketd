@@ -1153,6 +1153,8 @@ What a harness did not report is not drawn: no row, pill, card, files row or con
 
 ### Scroll and the New marker
 
+When a Chat has older history to load, “Load earlier messages” sits centred at the top of the transcript. It uses the same small outline button as “Jump to latest,” with an up arrow that becomes a spinner while loading. Earlier messages appear above the current page while the first visible item keeps its place.
+
 The transcript follows only while you are at the bottom. Only your own scrolling up (wheel, touch, keys or the scrollbar) stops following; content that shrinks, a dock card leaving or a turn folding, never does. Reaching the bottom, sending, or "Jump to latest" resumes it. "Jump to latest" is an outline button in its own 40px strip between the transcript and the dock, so it never covers text; it fades in and out in 120ms. Otherwise the first visible item keeps its place. A divider with the unread dot and "New" marks the first item that arrived while you were away; your own messages never count. A Chat opens at the bottom when everything new fits, otherwise with the marker a quarter down; the marker stays until you send or leave. With nothing new it reopens where you left it this session. Opening or closing a row keeps that row in place, and a turn folding keeps the answer you are reading where it is.
 
 ### Activity dock and composer

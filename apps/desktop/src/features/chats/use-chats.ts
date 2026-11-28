@@ -3,6 +3,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useRef,
   useState,
 } from "react";
 import {
@@ -141,50 +142,107 @@ export function useChat(id: string) {
   const client = useChatClient();
   const [snapshot, setSnapshot] = useState<ChatSnapshot | null>(null);
   const [error, setError] = useState<FailureDescription | null>(null);
-  // Bumped to open the Chat again after a resync.
-  const [attempt, setAttempt] = useState(0);
+  const [history, setHistory] = useState<{
+    id: string;
+    loading: boolean;
+    error?: FailureDescription;
+  } | null>(null);
+  const commands = useRef<{
+    loadEarlier: () => void;
+    retry: () => void;
+  } | null>(null);
   useEffect(() => {
-    const view = new AbortController();
-    const { signal } = view;
-    let unsubscribe: (() => void) | undefined;
-    const stop = () => {
-      view.abort();
-      unsubscribe?.();
-      unsubscribe = undefined;
-    };
-    client.openChat(id, signal).then(
-      (opened) => {
-        if (signal.aborted) return;
-        let latest = opened;
-        setSnapshot(opened);
-        setError(null);
-        unsubscribe = client.subscribe(
-          id,
-          opened.cursor,
-          (change) => {
-            if (signal.aborted) return;
-            const next = applyChange(latest, change);
-            if (next === "resync") {
-              stop();
-              setAttempt((count) => count + 1);
-              return;
-            }
-            latest = next;
-            setSnapshot(next);
-          },
-          signal,
-        );
-        // Subscribe can replay a resync before returning its cleanup.
-        if (signal.aborted) stop();
+    let pending: AbortController | undefined;
+    let stopFeed: (() => void) | undefined;
+    let latest: ChatSnapshot | undefined;
+
+    function open(loadEarlier = false) {
+      const request = new AbortController();
+      const { signal } = request;
+      pending = request;
+      // An empty snapshot still starts at the beginning of the Chat.
+      const history = latest
+        ? { start: latest.history_start ?? 0, loadEarlier }
+        : undefined;
+      client.openChat(id, signal, history).then(
+        (opened) => {
+          if (signal.aborted) return;
+          pending = undefined;
+          // The previous feed stays readable until the wider snapshot is ready.
+          stopFeed?.();
+          latest = opened;
+          setSnapshot(opened);
+          setError(null);
+          setHistory(null);
+
+          let unsubscribe: (() => void) | undefined;
+          const stop = () => {
+            request.abort();
+            unsubscribe?.();
+            unsubscribe = undefined;
+          };
+          stopFeed = stop;
+          unsubscribe = client.subscribe(
+            id,
+            opened.cursor,
+            (change) => {
+              if (signal.aborted || !latest) return;
+              const next = applyChange(latest, change);
+              if (next === "resync") {
+                stopFeed = undefined;
+                stop();
+                if (!pending) open();
+                return;
+              }
+              latest = next;
+              setSnapshot(next);
+            },
+            signal,
+          );
+          // Subscribe can replay a resync before returning its cleanup.
+          if (signal.aborted) stop();
+        },
+        (reason: unknown) => {
+          if (signal.aborted) return;
+          pending = undefined;
+          request.abort();
+          if (loadEarlier) {
+            setHistory({
+              id,
+              loading: false,
+              error: describeFailure(reason, "load earlier messages"),
+            });
+            // A resync during the failed read left no feed to keep the Chat current.
+            if (!stopFeed) open();
+          } else {
+            setError(describeFailure(reason, "open this Chat"));
+          }
+        },
+      );
+    }
+
+    open();
+    commands.current = {
+      loadEarlier() {
+        if (pending || !latest?.earlier) return;
+        setHistory({ id, loading: true });
+        open(true);
       },
-      (reason: unknown) =>
-        !signal.aborted && setError(describeFailure(reason, "open this Chat")),
-    );
-    return stop;
-  }, [client, id, attempt]);
+      retry() {
+        if (!pending) open();
+      },
+    };
+    return () => {
+      commands.current = null;
+      pending?.abort();
+      stopFeed?.();
+    };
+  }, [client, id]);
   return {
     snapshot: snapshot?.chat.id === id ? snapshot : null,
     error,
-    retry: () => setAttempt((count) => count + 1),
+    retry: () => commands.current?.retry(),
+    history: history?.id === id ? history : null,
+    loadEarlier: () => commands.current?.loadEarlier(),
   };
 }

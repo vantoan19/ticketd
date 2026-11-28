@@ -277,14 +277,19 @@ export function createHostChatClient(
         .parse(await call("chat_folder_use", { path })),
     createChat: async (input) =>
       createdChatSchema.parse(await call("chat_create", { input })),
-    async openChat(id, signal) {
+    async openChat(id, signal, history) {
       const key = signal ?? id;
       const feed: Feed = { key, waiting: [], last: 0, closed: false };
       const changes = bridge.channel((message) => receive(feed, message));
       let opened;
       try {
         opened = openedSchema.parse(
-          await call("chat_open", { chatId: id, changes }),
+          await call("chat_open", {
+            chatId: id,
+            ...(history && { historyStart: history.start }),
+            ...(history?.loadEarlier && { loadEarlier: true }),
+            changes,
+          }),
         );
       } catch (reason) {
         feed.closed = true;

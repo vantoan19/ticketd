@@ -937,6 +937,8 @@ export type ChatState = z.infer<typeof chatStateSchema>;
 export const chatSnapshotSchema = z.object({
   chat: chatStateSchema,
   items: z.array(transcriptItemSchema),
+  earlier: z.boolean().optional(),
+  history_start: z.number().int().nullish(),
   /** Sequence number of the last change the snapshot includes. */
   cursor: z.number().int().nonnegative(),
 });
@@ -1099,8 +1101,12 @@ export interface ChatClient {
     effort?: string;
     permission?: string;
   }): Promise<CreatedChat>;
-  /** Give each open view its own signal to cancel and claim its feed. */
-  openChat(id: string, signal?: AbortSignal): Promise<ChatSnapshot>;
+  /** Give each open request its own signal to cancel and claim its feed. */
+  openChat(
+    id: string,
+    signal?: AbortSignal,
+    history?: { start: number; loadEarlier?: boolean },
+  ): Promise<ChatSnapshot>;
   /** Changes after `cursor`, in order. Use the same signal as the open. */
   subscribe(
     id: string,
