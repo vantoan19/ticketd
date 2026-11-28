@@ -307,7 +307,7 @@ pub struct Chat {
     pub id: String,
     pub title: Option<String>,
     /// An explicit title is displayed verbatim, without the first-message title rules.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub title_is_custom: bool,
     pub harness: String,
     pub execution_folder: String,
