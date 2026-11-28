@@ -1093,6 +1093,8 @@ export interface MarkdownEditorProps {
   chromeHost?: HTMLElement | null;
   /** Another field currently owns the shared controls host. */
   controlsHidden?: boolean;
+  /** Whether the controls row offers an Insert attachment button. */
+  showAttachmentButton?: boolean;
   /** Escape with nothing open inside the editor: finish editing. */
   onEscape?: () => void;
   /** Recovery owner to explain independent Undo protection in attachment usage. */
@@ -1116,6 +1118,7 @@ export function MarkdownEditor({
   chrome = "compact",
   chromeHost,
   controlsHidden = false,
+  showAttachmentButton = true,
   onEscape,
   recoveryOwner = label,
   attachmentTicketReference = null,
@@ -1789,7 +1792,7 @@ export function MarkdownEditor({
         <FileCode2 />
       </IconButton>
     ));
-  const attach = !readOnly && (
+  const attach = !readOnly && showAttachmentButton && (
     <IconButton
       type="button"
       label="Insert attachment"
