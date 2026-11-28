@@ -80,6 +80,8 @@ export function bridgeDefault(
     case "source_configuration_summary":
     case "list_sources": // no built-in connector unless a test supplies one
       return [];
+    case "search_files":
+      return { names: [], homes: [], names_count: 0, work_count: 0 };
     case "current_work_attachments":
       return {
         groups: [],

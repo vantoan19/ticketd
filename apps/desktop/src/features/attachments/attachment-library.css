@@ -58,6 +58,13 @@
   gap: 6px;
   padding: 8px 16px;
 }
+.attachment-search-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding: 14px 18px 0;
+}
 .attachment-rows {
   display: flex;
   flex-direction: column;

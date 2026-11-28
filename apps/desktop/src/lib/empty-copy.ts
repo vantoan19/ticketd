@@ -124,7 +124,7 @@ const COPY = {
   },
   "attachments-search": {
     title: "No files match “{query}”",
-    sentence: "Searched names and metadata in {name}.",
+    sentence: "Searched file names, tickets and Plans in {name}.",
     action: "Clear search",
   },
   "attachments-in-use": {
