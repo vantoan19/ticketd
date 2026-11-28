@@ -175,6 +175,95 @@ test("explicit local cleanup reviews protections and restores quarantine", async
   ).toBe(false);
 });
 
+const attachmentCounts = {
+  all: 0,
+  pictures: 0,
+  pdfs: 0,
+  reports: 0,
+  text: 0,
+  archives: 0,
+  video: 0,
+  quarantined: 0,
+};
+
+test("searching from Quarantine keeps its scope and recovery actions", async () => {
+  const file = {
+    id: "quarantined",
+    display_name: "Quarantined report",
+    original_filename: "report.log",
+    kind: "local_snapshot",
+    locator: "quarantined/bytes/report.log",
+    size_bytes: 20,
+    quarantined: true,
+  };
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_browse_counts")
+      return { ...attachmentCounts, quarantined: 1 };
+    if (command === "search_attachments") {
+      expect(args).toMatchObject({ query: { state: "quarantined" } });
+      const query = args?.query as { search: string };
+      if (query.search === "report.log")
+        return [
+          {
+            attachment: file,
+            related: false,
+            usage: {
+              eligible: false,
+              legacy_drafts_pending: false,
+              protections: [],
+            },
+          },
+        ];
+    }
+    return bridgeDefault(command);
+  });
+
+  render(<AttachmentLibrary />);
+  await openMenu("More library actions");
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Quarantine/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Search files" }));
+  const search = screen.getByRole("searchbox", { name: "Search files" });
+  fireEvent.change(search, { target: { value: "report.log" } });
+
+  await screen.findByRole("button", { name: "Quarantined report" });
+  expect(screen.getByRole("button", { name: "Back to Files" })).toBeTruthy();
+  await openMenu("More actions for Quarantined report");
+  expect(screen.getByRole("menuitem", { name: "Restore" })).toBeTruthy();
+});
+
+test("a Files row has one tab stop and opens its actions from the keyboard", async () => {
+  const file = {
+    id: "actionable",
+    display_name: "Actionable trace",
+    original_filename: "trace.log",
+    kind: "local_snapshot",
+    locator: "actionable/bytes/trace.log",
+    size_bytes: 20,
+  };
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "browse_attachments"
+      ? [attachmentBrowseFixture(file, "text")]
+      : bridgeDefault(command),
+  );
+
+  render(<AttachmentLibrary />);
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  const fileRow = await screen.findByRole("button", {
+    name: "Actionable trace",
+  });
+  fileRow.focus();
+  expect(fileRow.tabIndex).toBe(0);
+  expect(
+    screen.getByRole("button", { name: "More actions for Actionable trace" })
+      .tabIndex,
+  ).toBe(-1);
+
+  fireEvent.keyDown(fileRow, { key: "F10", shiftKey: true });
+  expect(await screen.findByRole("menuitem", { name: "Rename…" })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(fileRow));
+});
+
 test("a rejected cleanup keeps its review and original request identity for explicit retry", async () => {
   const file = {
     id: "retry",

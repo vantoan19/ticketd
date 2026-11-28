@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Ellipsis } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -55,6 +55,8 @@ export function AttachmentRow({
   query?: string;
 }) {
   const file = row.attachment;
+  const primary = useRef<HTMLButtonElement>(null);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const context =
     "usage" in row
       ? usageWord(row.usage)
@@ -108,6 +110,7 @@ export function AttachmentRow({
     <Item asChild variant="navigator">
       <li className="attachment-mrow" data-open={open || undefined}>
         <button
+          ref={primary}
           type="button"
           data-slot="attachment-row"
           data-id={file.id}
@@ -117,11 +120,19 @@ export function AttachmentRow({
           aria-current={open || undefined}
           {...roving}
           onClick={onOpen}
-          aria-keyshortcuts={roving["aria-keyshortcuts"] + " Enter"}
+          aria-keyshortcuts={
+            roving["aria-keyshortcuts"] + " Enter Shift+F10 ContextMenu"
+          }
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();
               onOpen();
+            } else if (
+              event.key === "ContextMenu" ||
+              (event.key === "F10" && event.shiftKey)
+            ) {
+              event.preventDefault();
+              setActionsOpen(true);
             } else roving.onKeyDown(event);
           }}
         >
@@ -162,16 +173,25 @@ export function AttachmentRow({
           </span>
         </button>
         <span className="attachment-mrow-actions">
-          <DropdownMenu>
+          <DropdownMenu open={actionsOpen} onOpenChange={setActionsOpen}>
             <DropdownMenuTrigger asChild>
               <IconButton
                 label={`More actions for ${file.display_name}`}
                 tooltipSide="top"
+                tabIndex={-1}
               >
                 <Ellipsis />
               </IconButton>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">{menu}</DropdownMenuContent>
+            <DropdownMenuContent
+              align="end"
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                primary.current?.focus();
+              }}
+            >
+              {menu}
+            </DropdownMenuContent>
           </DropdownMenu>
         </span>
       </li>

@@ -406,7 +406,9 @@ display name. The per-file limit is 100 MiB.
   by Plan, followed by Open tickets. A Document's files are current if the Document
   belongs to an Active Plan or is linked to an open ticket. Finished work and
   Unused are folded below. Unused shows its total size and offers Clean up. Recent
-  lists files newest first. Search covers names, filenames, IDs, and sizes. Images, video, and audio preview locally. Drag an image or PDF to pan when it extends past the preview. A self-contained HTML report renders read-only and offline in the viewer, a PDF opens as pages with a page number, zoom and Fit, and a log or text file opens with line numbers, Find, Wrap lines and copy (the whole file up to 20 MB, otherwise its last 5 MB, and the viewer says which).
+  lists files newest first. Search shows matches by display name, original filename,
+  and file ID first, then the files of matching tickets and Plans. Images, video,
+  and audio preview locally. Drag an image or PDF to pan when it extends past the preview. A self-contained HTML report renders read-only and offline in the viewer, a PDF opens as pages with a page number, zoom and Fit, and a log or text file opens with line numbers, Find, Wrap lines and copy (the whole file up to 20 MB, otherwise its last 5 MB, and the viewer says which).
 - Cleanup is explicit and reversible: unused files move to quarantine, can be
   restored, and are removed only by a confirmed purge that rechecks every protecting
   reference (saved references, drafts, Undo, Trash).

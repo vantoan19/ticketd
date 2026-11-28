@@ -212,7 +212,6 @@ function Library({
   };
   const openSearch = useCallback(() => {
     if (!listShown) closePreview();
-    setQuarantined(false);
     setSearching(true);
   }, [listShown, closePreview]);
   const commands = useMemo<AttachmentCommands>(
@@ -234,11 +233,12 @@ function Library({
   const changed = () => setRefresh((value) => value + 1);
   const showCurrent = view === "current" && !searching && !quarantined;
   const showRecent = view === "recent" && !searching && !quarantined;
+  const showQuarantine = quarantined && !searching;
   const holdLiveChanges = listShown && (hovered || listFocused);
   const { files, matches, loading, pending, error, answered, more, known } =
     useAttachmentSearch(
       search,
-      "all",
+      quarantined ? "quarantined" : "all",
       null,
       limit,
       refresh,
@@ -276,7 +276,7 @@ function Library({
     total: showRecent ? counts?.[fileType] : undefined,
   });
   const quarantine = useAttachmentBrowse({
-    open: quarantined,
+    open: showQuarantine,
     fileType,
     sort,
     quarantined: true,
@@ -342,7 +342,7 @@ function Library({
     ? current.visibleFiles
     : showRecent
       ? recentFiles
-      : quarantined
+      : showQuarantine
         ? quarantine.rows
         : matches
           ? [...searchNames, ...searchEntries.flatMap((entry) => entry.files)]
@@ -473,6 +473,7 @@ function Library({
     current.unused.resetPaging();
   };
   const leaveQuarantine = () => {
+    if (searching) closeSearch();
     setQuarantined(false);
     if (selected?.quarantined) setSelection(null);
     requestAnimationFrame(() => searchTrigger.current?.focus());
@@ -578,7 +579,7 @@ function Library({
         roving={roving.item(file.id)}
         onOpen={() => selectFile(file)}
         menu={fileActions(file, false)}
-        query={matches ? query : ""}
+        query={searching ? query : ""}
       />
     );
   };
@@ -662,7 +663,7 @@ function Library({
           <Pager more={recent.more} noun="files" onMore={recent.showMore} />
         </>
       );
-  } else if (quarantined) {
+  } else if (showQuarantine) {
     if (quarantine.failure)
       body = (
         <FailureState failure={quarantine.failure} onRetry={quarantine.retry} />
@@ -748,7 +749,7 @@ function Library({
         ) : (
           <ul
             className="attachment-rows"
-            aria-label="Files"
+            aria-label={quarantined ? "Quarantined files" : "Files"}
             aria-busy={pending}
           >
             {files.map(renderRow)}
