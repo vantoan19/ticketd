@@ -15,15 +15,21 @@ const proofIcons = {
   branch: GitBranch,
 };
 
-export function TicketReviewProof({ onEvidence }: { onEvidence: () => void }) {
+export function TicketReviewProof({
+  onEvidence,
+  review,
+}: {
+  onEvidence: () => void;
+  review: boolean;
+}) {
   const { value } = useOpenTicket("evidence");
   if (!value?.total) return null;
   const hidden = value.total - value.proof.length;
   return (
     <div
-      className="ticket-decision-row"
+      className="ticket-decision-row ticket-report-proof"
       role="group"
-      aria-label="Review evidence"
+      aria-label={review ? "Review evidence" : "Update evidence"}
     >
       {value.proof.map((item) => {
         const kind = item.kind;

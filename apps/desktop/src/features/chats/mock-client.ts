@@ -351,6 +351,7 @@ export function chatState(
 export type MockChat = {
   chat: ChatState;
   items?: TranscriptItem[];
+  created_at?: string;
   updated_at?: string;
   /** Attachment inputs by seeded queued message ID. */
   queuedFiles?: Record<string, ChatAttachmentInput[]>;
@@ -366,6 +367,7 @@ type ChangeListener = (change: ChatChange) => void;
 type Stored = {
   chat: ChatState;
   items: TranscriptItem[];
+  created_at: string;
   updated_at: string;
   seq: number;
   log: ChatChange[];
@@ -582,6 +584,7 @@ export function createMockChatClient(
     chats.set(entry.chat.id, {
       chat: entry.chat,
       items: entry.items ?? [],
+      created_at: entry.created_at ?? entry.updated_at ?? now,
       updated_at: entry.updated_at ?? now,
       seq: 0,
       log: [],
@@ -676,6 +679,7 @@ export function createMockChatClient(
               : null,
       first_change: firstChange(items.filter((item) => !item.owner)) ?? null,
       preview: last("response")?.text.slice(0, 120) ?? null,
+      created_at: entry.created_at,
       updated_at: entry.updated_at,
     });
   };

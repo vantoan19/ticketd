@@ -63,7 +63,15 @@ pub(crate) fn lock_file(path: &Path) -> Result<File, Error> {
 /// Copies `source` into `destination`, which is left a single file whatever the
 /// journal mode of `source`: the copy takes its header, WAL flag included.
 pub(crate) fn copy(source: &Connection, destination: &mut Connection) -> Result<(), Error> {
-    Backup::new(source, destination)?.run_to_completion(100, Duration::from_millis(25), None)?;
+    #[cfg(test)]
+    let progress = Some(tests::after_copy_step as fn(_));
+    #[cfg(not(test))]
+    let progress = None;
+    Backup::new(source, destination)?.run_to_completion(
+        100,
+        Duration::from_millis(25),
+        progress,
+    )?;
     crate::session::single_file(destination)
 }
 
@@ -224,7 +232,7 @@ pub(crate) fn save_snapshot_packed(
         .map_err(|e| crate::path_error("destination folder", parent, e))?;
     let mut destination = Connection::open(staged.path())?;
     // Byte-restoring reference writes take only the SQLite writer lock. Freeze them
-    // for the snapshot/path inventory, never for hashing/copying large file bodies.
+    // while pinning the database snapshot and capturing the matching file inventory.
     let barrier = if let Some(path) = source.path().filter(|path| !path.is_empty()) {
         let barrier = Connection::open(path)?;
         crate::session::configure(&barrier)?;
@@ -233,9 +241,15 @@ pub(crate) fn save_snapshot_packed(
     } else {
         None
     };
-    copy(source, &mut destination)?;
-    let files = crate::backup_archive::retained_file_inventory(root)?;
-    drop(barrier);
+    let files = crate::read_scope::run(source, |snapshot| {
+        // BEGIN DEFERRED alone does not pin a snapshot. Read before letting writers
+        // through, then let them commit in WAL mode while copying its older pages.
+        snapshot.query_row("SELECT count(*) FROM main.sqlite_schema", [], |_| Ok(()))?;
+        let files = crate::backup_archive::retained_file_inventory(root)?;
+        drop(barrier);
+        copy(snapshot, &mut destination)?;
+        Ok(files)
+    })?;
     if check_schema {
         crate::source::forget_connections(&destination)?;
     }
@@ -259,4 +273,83 @@ pub(crate) fn save_snapshot_packed(
         }
     })?;
     crate::backup_archive::sync_directory(parent)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+    use crate::{ChatObservation, NewChat};
+    use rusqlite::backup::Progress;
+
+    thread_local! {
+        static DURING_COPY: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn after_copy_step(progress: Progress) {
+        if progress.remaining > 0
+            && progress.remaining < progress.pagecount
+            && let Some(write) = DURING_COPY.take()
+        {
+            // SQLite waits for this callback to return before copying more pages.
+            write();
+        }
+    }
+
+    #[test]
+    fn a_chat_can_write_while_a_restore_point_copies_its_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let backup_workspace = Workspace::open(&path).unwrap();
+        backup_workspace
+            .connection
+            .pragma_update(None, "journal_mode", "WAL")
+            .unwrap();
+        // Ensure the backup takes more than one incremental copy step.
+        backup_workspace
+            .connection
+            .execute_batch("CREATE TABLE backup_fixture AS SELECT zeroblob(1024 * 1024)")
+            .unwrap();
+        let mut writer = Workspace::open(&path).unwrap();
+        let chat = writer
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: dir.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let before = writer.chat_change_sequence().unwrap();
+        writer.connection.busy_timeout(Duration::ZERO).unwrap();
+
+        DURING_COPY.set(Some(Box::new(move || {
+            let written = writer
+                .record_chat_observations(
+                    &chat.id,
+                    vec![ChatObservation::Notice {
+                        notice_id: "during-backup".into(),
+                        text: "Still working".into(),
+                        from_harness: false,
+                    }],
+                )
+                .unwrap();
+            assert_eq!(written, before + 1);
+        })));
+        let point = backup_workspace
+            .save_daily_restore_point()
+            .unwrap()
+            .unwrap();
+        assert!(DURING_COPY.take().is_none(), "no write ran during the copy");
+        assert_eq!(point.problem, None);
+        let snapshot = Connection::open(&point.path).unwrap();
+        let notices: i64 = snapshot
+            .query_row("SELECT count(*) FROM chat_notices", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(notices, 0, "the copy must retain the earlier snapshot");
+    }
 }

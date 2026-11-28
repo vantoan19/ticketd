@@ -2,6 +2,7 @@
 //! and a temporary workspace behind the real core. No window and no real harness.
 #![allow(clippy::unwrap_used, clippy::panic)] // test setup and assertions
 
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use serde_json::json;
@@ -22,6 +23,7 @@ struct Fixture {
     dir: tempfile::TempDir,
     fake: FakeAdapter,
     chats: Arc<Chats>,
+    storage_locked: Arc<AtomicBool>,
 }
 
 #[tokio::test]
@@ -112,13 +114,29 @@ impl Fixture {
                 "Claude Code is unavailable: the bridge is missing.".to_owned(),
             )],
         };
+        let storage_locked = Arc::new(AtomicBool::new(false));
+        let locked = Arc::clone(&storage_locked);
         let chats = Chats::new(
-            Arc::new(move || ticketd_core::WorkspaceSession::for_file(&path)?.workspace()),
+            Arc::new(move || {
+                if locked.load(Ordering::SeqCst) {
+                    return Err(rusqlite::Error::SqliteFailure(
+                        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                        Some("database is locked".to_owned()),
+                    )
+                    .into());
+                }
+                ticketd_core::WorkspaceSession::for_file(&path)?.workspace()
+            }),
             adapters,
             unavailable,
             None,
         );
-        Self { dir, fake, chats }
+        Self {
+            dir,
+            fake,
+            chats,
+            storage_locked,
+        }
     }
 
     fn core(&self) -> Workspace {
@@ -3154,6 +3172,72 @@ async fn antigravity_sign_in_problem_supplies_the_command_and_only_additional_de
         assert!(chat.queue_paused);
         assert_eq!(chat.queue[0].text, "First message");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn checking_again_recovers_chat_storage_without_sending_input() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.emit(EventKind::MessageCompleted {
+        turn: turn(),
+        item: NativeItemId::new("saved"),
+        text: "Saved response".to_owned(),
+    })
+    .await;
+    f.chats.send(&id, "queued", SendMode::Queue).await.unwrap();
+    f.chats.resume_queue(&id).await.unwrap();
+
+    f.storage_locked.store(true, Ordering::SeqCst);
+    f.emit(EventKind::TextDelta {
+        turn: turn(),
+        item: NativeItemId::new("unsaved"),
+        text: "Unsaved response".to_owned(),
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert!(matches!(
+        f.chats.live(&id).problem,
+        Some(ChatProblem::StorageFailed { ref detail }) if detail.contains("database is locked")
+    ));
+    let error = f.chats.check_again(&id).await.unwrap_err();
+    assert!(error.message.contains("database is locked"));
+
+    f.storage_locked.store(false, Ordering::SeqCst);
+    let (opened, seen) = f.open(&id).await;
+    assert_eq!(
+        opened.snapshot.chat.problem.unwrap().kind,
+        ChatProblemKind::Failed
+    );
+
+    f.chats.check_again(&id).await.unwrap();
+    settle().await;
+    let (opened, _) = f.open(&id).await;
+    assert!(
+        opened.snapshot.chat.problem.is_none(),
+        "the storage notice should clear"
+    );
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|update| { update["kind"] == "chat" && update["chat"]["problem"].is_null() })
+    );
+    assert_eq!(opened.snapshot.chat.queue[0].text, "queued");
+    assert_eq!(f.submitted(), ["first"]);
+    assert_eq!(f.fake.opens().len(), 1);
+    assert!(opened.snapshot.items.iter().any(|item| matches!(
+        item, Item::Response { text, .. } if text == "Saved response"
+    )));
+    let stopped = f.core().chat_latest_turn(&id).unwrap().unwrap();
+    assert_eq!(stopped.state, ChatTurnState::Unknown);
+    assert_eq!(
+        TurnEnding::of(&stopped),
+        Some(TurnEnding::StoppedByTicketd(StopReason::StorageFailed)),
+    );
+
+    f.chats.resume_queue(&id).await.unwrap();
+    settle().await;
+    assert_eq!(f.submitted(), ["first", "queued"]);
 }
 
 #[tokio::test(start_paused = true)]

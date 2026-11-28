@@ -9,7 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Check, ListChecks, Undo2 } from "lucide-react";
 import { Kbd } from "@/components/ui/kbd";
 import {
   ariaKeyShortcuts,
@@ -265,7 +265,7 @@ export function TicketDecisionCard({
           retry={latestUpdate.retry}
           newUpdate={update !== null && isNewUpdate(update, seenTime)}
         />
-        {review && <TicketReviewProof onEvidence={onEvidence} />}
+        <TicketReviewProof onEvidence={onEvidence} review={review} />
         {latest && (
           <DraftRecoveryGate>
             <TicketReply active={active} disabled={opening || blocked} />
@@ -288,9 +288,9 @@ export function TicketDecisionCard({
           />
         )}
         {review && !draft && (
-          <div className="ticket-decision-row">
+          <div className="ticket-decision-row ticket-report-actions">
             {owner ? (
-              <Button asChild variant="outline" size="compact">
+              <Button asChild variant="outline" size="sm">
                 <SourceLink url={owner.url}>
                   Open on {owner.provider_name}
                 </SourceLink>
@@ -298,13 +298,14 @@ export function TicketDecisionCard({
             ) : (
               <Button
                 type="button"
-                size="compact"
+                size="sm"
                 variant={blockerCount ? "outline" : "default"}
                 disabled={!canMove}
                 busy={pending}
                 onClick={startMove}
                 aria-keyshortcuts={ariaKeyShortcuts("ticket-review-done")}
               >
+                <Check aria-hidden="true" data-icon="inline-start" />
                 Move to Done
                 <Kbd aria-hidden="true">
                   {shortcutLabel("ticket-review-done")}
@@ -315,11 +316,12 @@ export function TicketDecisionCard({
               ref={sendButton}
               type="button"
               variant="outline"
-              size="compact"
+              size="sm"
               disabled={!canSend || pending}
               onClick={openSendBack}
               aria-keyshortcuts={ariaKeyShortcuts("ticket-review-send-back")}
             >
+              <Undo2 aria-hidden="true" data-icon="inline-start" />
               Send back
               <Kbd aria-hidden="true">
                 {shortcutLabel("ticket-review-send-back")}
@@ -515,13 +517,13 @@ function TicketReport({
   const state = review ? "Ready for review" : "Latest update";
   return (
     <>
-      <h3 className="ticket-decision-title">{state}</h3>
+      <h3 className="sr-only">{state}</h3>
       {failure && (
         <FailureState size="inline" failure={failure} onRetry={retry} />
       )}
       {update ? (
         <>
-          <div className="ticket-decision-byline">
+          <div className="ticket-decision-byline ticket-report-byline">
             <HarnessMark
               harness={editingHarness(name)}
               name={name}
@@ -563,7 +565,7 @@ function TicketReport({
         )
       )}
       {review && ((acceptance?.total ?? 0) > 0 || blockers) && (
-        <div className="ticket-decision-row">
+        <div className="ticket-decision-row ticket-report-meta">
           {acceptance && acceptance.total > 0 && (
             <Button
               type="button"
@@ -571,6 +573,7 @@ function TicketReport({
               size="compact"
               onClick={() => onAcceptance(acceptance.start)}
             >
+              <ListChecks aria-hidden="true" data-icon="inline-start" />
               Acceptance {acceptance.done} of {acceptance.total}
             </Button>
           )}

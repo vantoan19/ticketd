@@ -2265,6 +2265,69 @@ test("opens a ticket from the list at full width when Open tickets says so", asy
   expect(container.querySelector(".ticket-workspace.expanded")).toBeNull();
 });
 
+test("opening a linked ticket from Chat goes straight to full width from the Board", async () => {
+  await import("@/features/chats/ChatsView");
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const ticket = bulkTicket(1);
+  const link = {
+    kind: "ticket" as const,
+    id: ticket.id,
+    reference: ticket.reference,
+    title: "First",
+    status: "Todo",
+  };
+  const client = createMockChatClient({
+    records: [link],
+    chats: [
+      {
+        chat: chatState({
+          id: "board-chat",
+          title: "Discuss the first ticket",
+          links: [link],
+        }),
+      },
+    ],
+  });
+  setPreference("ticketLayout", "board");
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "find_tickets")
+      return !args?.filter?.status || args.filter.status === ticket.status
+        ? [ticket]
+        : [];
+    if (command === "show_ticket") return ticket;
+    return bridgeDefault(command, args);
+  });
+  const { container } = render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  const boardCard = await screen.findByRole("button", { name: /T-KQ1.*First/ });
+  fireEvent.click(boardCard);
+  expect(container.querySelector(".ticket-workspace[data-peek]")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Chats" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Discuss the first ticket/ }),
+  );
+  const linkedTicket = await screen.findByRole("button", {
+    name: "Open T-KQ1 First",
+  });
+  linkedTicket.focus();
+  fireEvent.click(linkedTicket);
+
+  expect(container.querySelector(".ticket-workspace.expanded")).toBeTruthy();
+  expect(container.querySelector(".ticket-workspace[data-peek]")).toBeNull();
+  const heading = screen.getByRole("heading", { name: "T-KQ1" });
+  expect(document.activeElement).toBe(heading);
+  fireEvent.keyDown(heading, { key: "Escape" });
+  expect(container.querySelector(".ticket-workspace.expanded")).toBeNull();
+  fireEvent.click(boardCard);
+  expect(container.querySelector(".ticket-workspace[data-peek]")).toBeTruthy();
+});
+
 test("the narrow navigation trigger sits in the view's header and gets focus back when the sheet closes", async () => {
   vi.useFakeTimers();
   narrowViewport = true;
@@ -5629,6 +5692,7 @@ test("ticket state lanes join ranked linked Chats without changing unrelated row
       retention: "active",
       activity: "working",
       needs_you: rank === "approval",
+      created_at: "2026-11-15T00:00:00Z",
       updated_at: "2026-11-15T00:00:00Z",
       status: {
         rank,

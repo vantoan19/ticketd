@@ -486,12 +486,7 @@ export function TicketContextLine({
       picker={picker}
       trigger={
         rail ? (
-          <Button
-            ref={addTriggerRef}
-            type="button"
-            variant="ghost"
-            size="compact"
-          >
+          <Button ref={addTriggerRef} type="button" variant="ghost" size="xs">
             <Plus aria-hidden="true" /> Add property
           </Button>
         ) : (
@@ -554,11 +549,11 @@ export function TicketContextLine({
       aria-label="Ticket properties"
     >
       {chips}
-      {rail ? (
-        add
-      ) : add ? (
-        <span className="ticket-context-add">{add}</span>
-      ) : null}
+      {add && (
+        <span className={rail ? "ticket-rail-add" : "ticket-context-add"}>
+          {add}
+        </span>
+      )}
     </div>
   );
 }

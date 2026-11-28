@@ -50,15 +50,20 @@
 .ticket-follow-feedback {
   white-space: nowrap;
 }
-.ticket-rail-label,
+.ticket-rail-label {
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
 .ticket-rail-heading,
 .ticket-detail-rail .linked-work .ui-section-header > h2 {
   color: var(--muted-foreground);
   font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
   font-weight: 500;
 }
 .ticket-outline ul {
-  border-inline-start: 1px solid var(--group-hairline);
+  border-inline-start: 2px solid var(--group-hairline);
 }
 .ticket-outline .ui-button {
   color: var(--muted-foreground);
@@ -81,6 +86,25 @@
 }
 .header-source-link {
   white-space: nowrap;
+}
+.ticket-parent-line > button {
+  font-size: var(--text-meta);
+  text-decoration: none;
+}
+.ticket-parent-line > button:hover {
+  text-decoration: underline;
+}
+.source-description.ui-card {
+  background: transparent;
+  box-shadow: none;
+}
+.source-description > .ui-card-header {
+  background: transparent;
+  box-shadow: none;
+}
+.source-card-actions .ui-button {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
 }
 .source-link:where(:not([data-slot="button"])) {
   color: var(--link-foreground);
