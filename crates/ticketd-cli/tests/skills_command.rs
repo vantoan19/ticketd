@@ -94,6 +94,14 @@ fn the_context_guide_asks_for_documents_people_can_skim() {
 }
 
 #[test]
+fn the_core_guide_directs_agents_to_workspace_instructions() {
+    let dir = tempfile::tempdir().unwrap();
+    let guide = run(dir.path(), &["skills", "get"]);
+    assert!(guide.contains("`ticketd instructions`"));
+    assert!(guide.contains("`ticketd instructions <topic>`"));
+}
+
+#[test]
 fn installation_is_repeatable_and_preserves_differing_files_until_explicit_replacement() {
     let dir = tempfile::tempdir().unwrap();
     // Relative destinations work for either harness and can contain spaces.
