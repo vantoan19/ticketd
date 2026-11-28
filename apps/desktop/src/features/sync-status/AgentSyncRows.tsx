@@ -11,6 +11,7 @@ import { agentSkillsClient, type AgentSkill } from "@/lib/api/agent-skills";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { useNow } from "@/lib/use-now";
 import {
+  formatUsageResetTime,
   useAgentUsage,
   type UsageReading,
   type UsageWindow,
@@ -79,6 +80,20 @@ function setupFix(agent: HarnessStatus, signedOut: boolean) {
   }
 }
 
+function claudeWaitUntil(windows: readonly UsageWindow[]): number | null {
+  // Claude reports account-wide Session and Weekly buckets as well as model buckets.
+  const exhausted = windows.filter(
+    ({ label, used_percent }) =>
+      used_percent === 100 && (label === "Session" || label === "Weekly"),
+  );
+  let latest = 0;
+  for (const window of exhausted) {
+    if (window.resets_at === null) return null;
+    latest = Math.max(latest, window.resets_at);
+  }
+  return latest > 0 ? latest * 1000 : null;
+}
+
 export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
   const { checks, checkAgain } = useAgentChecks({ readOnShow: false });
   const settings = useContext(SettingsNavigation);
@@ -143,6 +158,7 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
     );
     const used = tightest?.used_percent;
     const reached = used === 100;
+    const exhaustedClaude = reached && agent.id === "claude-code";
     const readiness = agentLine(agent);
     const readinessFix = setupFix(agent, signedOut);
     const signIn = signedOut ? signInCommand(agent) : null;
@@ -190,6 +206,15 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
         : reading?.answer !== observed
           ? `${lastRead} · Couldn’t refresh usage`
           : lastRead;
+    }
+    const waitUntil = exhaustedClaude ? claudeWaitUntil(current) : null;
+    if (waitUntil !== null) {
+      const { localTime } = formatUsageResetTime(waitUntil, now);
+      const wait = `Chats wait until ${localTime}`;
+      caption =
+        isReading || reading?.answer !== observed
+          ? `${wait} · ${caption.charAt(0).toLowerCase()}${caption.slice(1)}`
+          : wait;
     }
     const rowNeedsAttention =
       signedOut ||
@@ -268,7 +293,7 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
                 },
               ]
             : []),
-          ...(skill
+          ...(skill && (!exhaustedClaude || needsSkill)
             ? [
                 {
                   label: "ticketd skill",

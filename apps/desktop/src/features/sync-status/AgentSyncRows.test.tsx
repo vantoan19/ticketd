@@ -80,6 +80,7 @@ function mockAgents(
 async function openPopup(
   skill: "installed" | "update_available" = "installed",
   client = mockAgents(),
+  skillAgent = "codex",
 ) {
   render(
     <ChatClientContext value={client}>
@@ -93,8 +94,8 @@ async function openPopup(
             refreshIndicators,
             agentSkills: [
               {
-                id: "codex",
-                name: "Codex",
+                id: skillAgent,
+                name: skillAgent === "claude-code" ? "Claude Code" : "Codex",
                 path: "",
                 detected: true,
                 state: skill,
@@ -215,7 +216,7 @@ test("drops an in-flight reading when the window regains focus and checks the ne
   expect(screen.queryByText("sam@example.com")).toBeNull();
 });
 
-test("shows Claude Code's read, plan, model window and reached session reset", async () => {
+test("shows when exhausted Claude Code can resume Chats and omits a healthy skill", async () => {
   const now = Math.floor(Date.now() / 1000);
   let resolveUsage!: (usage: HarnessUsage) => void;
   read.mockReturnValue(
@@ -223,7 +224,7 @@ test("shows Claude Code's read, plan, model window and reached session reset", a
       resolveUsage = resolve;
     }),
   );
-  await openPopup("installed", mockAgents("claude-code"));
+  await openPopup("installed", mockAgents("claude-code"), "claude-code");
   const row = screen.getByRole("button", { name: "Claude Code" });
   fireEvent.click(row, { detail: 1 });
   const card = within(
@@ -249,7 +250,10 @@ test("shows Claude Code's read, plan, model window and reached session reset", a
   expect(await screen.findByText("Limit reached")).toBeTruthy();
   expect(card.getByText("Max")).toBeTruthy();
   expect(card.getByText("sample@example.com")).toBeTruthy();
-  expect(card.getByText(/usage read just now/i)).toBeTruthy();
+  expect(
+    card.getByText(/^Limit reached · chats wait until (?:\w{3} )?\d{2}:\d{2}$/),
+  ).toBeTruthy();
+  expect(card.queryByText("ticketd skill")).toBeNull();
   expect(
     within(card.getByText("Session")).getByText(
       /^resets (at |\w{3} )\d{2}:\d{2}$/,
@@ -377,4 +381,24 @@ test("drops an exhausted Claude Code observation when the reported plan changes"
   expect(card.getByText("Not reported")).toBeTruthy();
   expect(card.queryByRole("progressbar")).toBeNull();
   expect(screen.queryByText("Limit reached")).toBeNull();
+});
+
+test("an exhausted Claude model window keeps the skill fix without a chat-wide wait", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  read.mockResolvedValue({
+    ...readUsage(100),
+    windows: [
+      { label: "Fable weekly", used_percent: 100, resets_at: now + 60 },
+    ],
+  });
+  await openPopup("update_available", mockAgents("claude-code"), "claude-code");
+  const row = screen.getByRole("button", { name: "Claude Code" });
+  fireEvent.click(row, { detail: 1 });
+  const card = within(
+    screen.getByRole("region", { name: "Claude Code details" }),
+  );
+  expect(await card.findByText(/Limit reached · usage read/)).toBeTruthy();
+  expect(card.queryByText(/chats wait until/)).toBeNull();
+  expect(card.getByText("Older than this app")).toBeTruthy();
+  expect(card.getByRole("button", { name: "Update skill" })).toBeTruthy();
 });

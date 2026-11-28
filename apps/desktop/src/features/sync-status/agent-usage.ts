@@ -28,6 +28,20 @@ export type UsageReading = {
   observation: HarnessUsage | null;
 };
 
+export function formatUsageResetTime(reset: number, now: number) {
+  const time = new Date(reset);
+  const clock = new Intl.DateTimeFormat(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(time);
+  const today = time.toDateString() === new Date(now).toDateString();
+  const localTime = today
+    ? clock
+    : `${new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(time)} ${clock}`;
+  return { localTime, today };
+}
+
 export const agentUsageClient = {
   async read(harnessId: string): Promise<HarnessUsage> {
     return harnessUsage.parse(

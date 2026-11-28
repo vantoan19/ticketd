@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
 import { StatusDot } from "@/components/ui/status-dot";
-import type { UsageWindow } from "./agent-usage";
+import { formatUsageResetTime, type UsageWindow } from "./agent-usage";
 import type { SyncStatusTone } from "./sync-status-model";
 
 export function SyncStatusIndicator({
@@ -106,13 +106,6 @@ function resetTime(reset: number, now: number, relative: boolean) {
       ? `resets in ${minutes} min`
       : `resets in ${hours} h ${String(minutes % 60).padStart(2, "0")} min`;
   }
-  const time = new Date(reset);
-  const clock = new Intl.DateTimeFormat(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).format(time);
-  return time.toDateString() === new Date(now).toDateString()
-    ? `resets at ${clock}`
-    : `resets ${new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(time)} ${clock}`;
+  const { localTime, today } = formatUsageResetTime(reset, now);
+  return today ? `resets at ${localTime}` : `resets ${localTime}`;
 }
