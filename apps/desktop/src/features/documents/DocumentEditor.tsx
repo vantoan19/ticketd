@@ -281,6 +281,16 @@ type ModalCapture = {
   headerActions?: (afterSave: (action: () => void) => void) => ReactNode;
 };
 
+function ModalCaptureActions({
+  render,
+  afterSave,
+}: {
+  render: NonNullable<ModalCapture["headerActions"]>;
+  afterSave: (action: () => void) => void;
+}) {
+  return render(afterSave);
+}
+
 type DocumentEditorProps = {
   initial: Document | null;
   reading?: DocumentReading;
@@ -1554,7 +1564,12 @@ function RecoveredDocumentEditor({
         <>
           {statusLine}
           {capture && <span ref={setSessionHost} />}
-          {modalCapture?.headerActions?.(runAfterSave)}
+          {modalCapture?.headerActions && (
+            <ModalCaptureActions
+              render={modalCapture.headerActions}
+              afterSave={runAfterSave}
+            />
+          )}
         </>
       }
       error={capture && (saveError || external || discarded) && editorFeedback}
