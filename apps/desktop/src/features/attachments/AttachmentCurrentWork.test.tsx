@@ -9,9 +9,14 @@ import {
 } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
-import type { AttachmentFamily } from "@/lib/api/attachments";
+import type {
+  AttachmentBrowseRow,
+  AttachmentFamily,
+  AttachmentHome,
+} from "@/lib/api/attachments";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { AttachmentLibrary } from "./AttachmentLibrary";
+import { AttachmentPreview } from "./AttachmentPreview";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
@@ -30,8 +35,8 @@ const home = {
   title: "Review the release",
   status: "In review",
   plan,
-};
-function row(name: string, id = name) {
+} satisfies AttachmentHome;
+function row(name: string, id = name): AttachmentBrowseRow {
   return {
     attachment: {
       id,
@@ -410,6 +415,121 @@ test("the stack folds by chevron and arrow keys and remembers its open state", a
   fireEvent.keyDown(remembered, { key: "ArrowLeft" });
   expect(remembered.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByRole("button", { name: "Before" })).toBeNull();
+});
+
+test("a stack stays unread until its final file opens in the viewer", async () => {
+  const last = {
+    ...row("Light"),
+    opened: false,
+    last_opened_at: null,
+  };
+  const dark = row("Dark");
+  const files = [row("Before"), row("After"), dark, last];
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "current_work_attachments") {
+      return {
+        current: files.length,
+        groups: [{ plan, files }],
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
+    }
+    if (command === "attachment_preview") {
+      const id = args && "id" in args ? args.id : undefined;
+      return {
+        attachment: files.find((file) => file.attachment.id === id)?.attachment,
+        status: "unsupported",
+        message: null,
+        media_type: null,
+        can_open: false,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    }
+    return bridgeDefault(command);
+  });
+  const view = render(
+    <>
+      <AttachmentLibrary />
+    </>,
+  );
+  const name = /Review the release.*4 files/;
+  const stack = await screen.findByRole("button", { name, expanded: false });
+  expect(
+    screen.getByRole("button", { name, description: /Not opened yet/ }),
+  ).toBe(stack);
+  fireEvent.keyDown(stack, { key: "ArrowRight" });
+  expect(
+    screen.getByRole("button", {
+      name,
+      expanded: true,
+      description: /Not opened yet/,
+    }),
+  ).toBe(stack);
+
+  const onClose = vi.fn();
+  function withViewer(target: AttachmentBrowseRow["attachment"]) {
+    view.rerender(
+      <>
+        <AttachmentLibrary />
+        <AttachmentPreview
+          target={{ id: target.id }}
+          onClose={onClose}
+          browse={{
+            files: files.map(({ attachment }) => attachment),
+            onSelect: withViewer,
+          }}
+        />
+      </>,
+    );
+  }
+  withViewer(dark.attachment);
+  const darkViewer = await screen.findByRole("dialog", { name: "Dark" });
+  await waitFor(() => {
+    expect(invoke).toHaveBeenCalledWith("attachment_preview", {
+      workspace: "workspace-test",
+      id: last.attachment.id,
+    });
+  });
+  fireEvent.click(within(darkViewer).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(onClose).toHaveBeenCalled());
+  view.rerender(
+    <>
+      <AttachmentLibrary />
+    </>,
+  );
+  expect(
+    screen.getByRole("button", {
+      name,
+      expanded: true,
+      description: /Not opened yet/,
+    }),
+  ).toBe(stack);
+  expect(
+    screen.getByRole("button", {
+      name: "Light",
+      description: /Not opened yet/,
+    }),
+  ).toBeTruthy();
+
+  withViewer(last.attachment);
+  const lightViewer = await screen.findByRole("dialog", { name: "Light" });
+  await waitFor(() => {
+    expect(invoke).toHaveBeenCalledWith("record_attachment_open", {
+      workspace: "workspace-test",
+      id: last.attachment.id,
+    });
+  });
+  fireEvent.click(within(lightViewer).getByRole("button", { name: "Close" }));
+  view.rerender(
+    <>
+      <AttachmentLibrary />
+    </>,
+  );
+  expect(
+    screen.queryByRole("button", { name, description: /Not opened yet/ }),
+  ).toBeNull();
+  expect(screen.getByRole("button", { name, expanded: true })).toBe(stack);
 });
 
 test("Finished work and Unused load on opening, page in, and offer Clean up", async () => {
