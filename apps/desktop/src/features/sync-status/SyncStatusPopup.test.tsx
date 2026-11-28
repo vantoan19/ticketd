@@ -164,15 +164,23 @@ it("opens an obscured row's card by touch without a hover delay", () => {
   );
   fireEvent.click(screen.getByRole("button", { name: /Sync status/ }));
   const row = screen.getByRole("button", { name: "Google Drive" });
-  fireEvent.pointerDown(row, { pointerType: "touch" });
+  const touch = { pointerType: "touch", pointerId: 1, isPrimary: true };
+  fireEvent.pointerDown(row, touch);
+  fireEvent.pointerUp(row, touch);
   fireEvent.click(row, { detail: 1 });
   const primary = screen.getByRole("button", { name: "Set up" });
   expect(document.activeElement).toBe(primary);
 });
 
-it.each(["cancel", "outside"] as const)(
-  "restores keyboard focus behavior after a %s pointer press",
-  async (end) => {
+it.each([
+  { name: "canceled", start: 0, end: "cancel" },
+  { name: "released outside", start: 0, end: "outside" },
+  { name: "secondary", start: 2, end: "row" },
+  { name: "chorded", start: 0, end: "row" },
+  { name: "held", start: 0, end: "held" },
+])(
+  "opens a card on keyboard focus after a $name pointer press",
+  async ({ start, end }) => {
     const user = userEvent.setup();
     render(
       <SyncStatusPopup
@@ -188,21 +196,62 @@ it.each(["cancel", "outside"] as const)(
     );
     await user.click(screen.getByRole("button", { name: /Sync status/ }));
     const row = screen.getByRole("button", { name: "Google Drive" });
-    fireEvent.pointerDown(row, { pointerType: "mouse", pointerId: 1 });
-    if (end === "cancel")
-      fireEvent.pointerCancel(row, { pointerType: "mouse", pointerId: 1 });
-    else
-      fireEvent.pointerUp(document.body, {
-        pointerType: "mouse",
-        pointerId: 1,
-      });
-    await user.keyboard("{ArrowDown}");
+    const mouse = { pointerType: "mouse", pointerId: 1, isPrimary: true };
+    fireEvent.pointerDown(row, { ...mouse, button: start });
+    if (end === "cancel") fireEvent.pointerCancel(row, mouse);
+    else if (end === "outside") fireEvent.pointerUp(document.body, mouse);
+    else if (end === "row") fireEvent.pointerUp(row, { ...mouse, button: 2 });
+    if (end === "held") await user.keyboard("{ArrowDown}");
+    else act(() => row.focus());
     expect(document.activeElement).toBe(row);
-    expect(
-      screen.getByRole("region", { name: "Google Drive details" }),
-    ).toBeTruthy();
+    expect(row.getAttribute("aria-expanded")).toBe("true");
   },
 );
+
+it("returns keyboard focus to the row when its action starts syncing", async () => {
+  const user = userEvent.setup();
+  const refresh = vi.fn();
+  const popup = (busy: boolean) => (
+    <SyncStatusPopup
+      groups={[
+        {
+          id: "workspace",
+          label: "Workspace",
+          rows: [
+            {
+              id: "drive",
+              name: "Google Drive",
+              icon: null,
+              busy,
+              action: { label: "Sync now", onClick: refresh },
+              card: {},
+            },
+            { id: "backups", name: "Backups", icon: null, card: {} },
+          ],
+        },
+      ]}
+      links={[]}
+    />
+  );
+  const { rerender } = render(popup(false));
+  await user.click(screen.getByRole("button", { name: /Sync status/ }));
+  await user.keyboard("{ArrowDown}");
+  await user.tab();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Sync now" }),
+  );
+  await user.keyboard("{Enter}");
+  expect(refresh).toHaveBeenCalledTimes(1);
+  rerender(popup(true));
+  expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Google Drive" }),
+  );
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Backups" }),
+  );
+});
 
 it("routes arrows from a row action and leaves Enter to the action button", async () => {
   const user = userEvent.setup();

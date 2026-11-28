@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -99,13 +100,24 @@ export function SyncStatusPopup({
   const popup = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLElement>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const rowOfRemovedAction = useRef<HTMLElement | null>(null);
+  const trackRowAction = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      // Remember the row before removing its focused action clears focus.
+      if (document.activeElement === button)
+        rowOfRemovedAction.current = button.closest<HTMLElement>(
+          "[data-sync-status-row]",
+        );
+    };
+  }, []);
   const timer = useRef<number | undefined>(undefined);
   const pointerRow = useRef<string | null>(null);
   const pointerCard = useRef(false);
   const keyboardOwnsCard = useRef(false);
   const pointerPress = useRef<{
     id: number;
-    type: string;
+    touch: boolean;
     button: HTMLButtonElement;
   } | null>(null);
   const returnFocus = useRef(false);
@@ -119,27 +131,42 @@ export function SyncStatusPopup({
 
   useEffect(() => {
     if (!open) return;
-    function endPress(event: PointerEvent) {
-      const press = pointerPress.current;
-      if (!press || press.id !== event.pointerId) return;
-      const target = press.button.hasPointerCapture?.(press.id)
-        ? document.elementFromPoint(event.clientX, event.clientY)
-        : event.target;
-      if (event.type === "pointercancel" || !isInside(press.button, target))
-        pointerPress.current = null;
-    }
     function clearPress() {
       pointerPress.current = null;
     }
+    function endPress(event: PointerEvent) {
+      const press = pointerPress.current;
+      if (!press || press.id !== event.pointerId) return;
+      if (event.type === "pointercancel" || !press.touch) {
+        clearPress();
+        return;
+      }
+      // A tap can still synthesize focus and click after the touch release.
+      const target = press.button.hasPointerCapture?.(press.id)
+        ? document.elementFromPoint(event.clientX, event.clientY)
+        : event.target;
+      if (!isInside(press.button, target)) clearPress();
+    }
     window.addEventListener("pointerup", endPress, true);
     window.addEventListener("pointercancel", endPress, true);
+    window.addEventListener("keydown", clearPress, true);
     window.addEventListener("blur", clearPress);
     return () => {
       window.removeEventListener("pointerup", endPress, true);
       window.removeEventListener("pointercancel", endPress, true);
+      window.removeEventListener("keydown", clearPress, true);
       window.removeEventListener("blur", clearPress);
     };
   }, [open]);
+
+  useLayoutEffect(() => {
+    const row = rowOfRemovedAction.current;
+    rowOfRemovedAction.current = null;
+    if (open && row?.isConnected && document.activeElement === document.body) {
+      const id = row.dataset.syncStatusRow;
+      if (id) buttons.current.get(id)?.focus();
+    }
+  });
 
   function cancelTimer() {
     window.clearTimeout(timer.current);
@@ -371,29 +398,38 @@ export function SyncStatusPopup({
                         }
                         tabIndex={focused?.id === row.id ? 0 : -1}
                         onPointerDown={(event) => {
+                          if (event.button !== 0 || !event.isPrimary) return;
                           pointerPress.current = {
                             id: event.pointerId,
-                            type: event.pointerType,
+                            touch: event.pointerType === "touch",
                             button: event.currentTarget,
                           };
                         }}
-                        onFocus={() => {
+                        onFocus={(event) => {
                           setFocusId(row.id);
-                          if (pointerPress.current || returnFocus.current)
+                          if (
+                            pointerPress.current?.button ===
+                              event.currentTarget ||
+                            returnFocus.current
+                          )
                             return;
                           cancelTimer();
                           keyboardOwnsCard.current = true;
                           setActiveId(row.card ? row.id : null);
                         }}
                         onClick={(event) => {
-                          const kind = pointerPress.current?.type;
-                          pointerPress.current = null;
+                          const press = pointerPress.current;
+                          const pressed = press?.button === event.currentTarget;
+                          if (pressed) pointerPress.current = null;
                           if (!row.card) {
                             if (action && !action.disabled && !row.busy) {
                               if (action.closeOnSelect) toggle(false);
                               action.onClick();
                             }
-                          } else if (event.detail === 0 || kind === "touch")
+                          } else if (
+                            event.detail === 0 ||
+                            (pressed && press.touch)
+                          )
                             enterCard(row);
                           else {
                             cancelTimer();
@@ -427,6 +463,7 @@ export function SyncStatusPopup({
                       {action && !row.busy && (
                         <span className="sync-status-row-action">
                           <Button
+                            ref={trackRowAction}
                             variant={
                               isTextAction ? "ghost-foreground" : "ghost"
                             }
