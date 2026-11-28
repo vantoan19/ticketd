@@ -5,7 +5,8 @@ import { describeFailure } from "@/lib/api/describe-failure";
 import { useWrote } from "@/lib/workspace-reads";
 import { instructions } from "./api";
 
-type Target = Pick<DocumentSummary, "id" | "heading" | "role">;
+type TrashTarget = Pick<DocumentSummary, "id" | "heading">;
+type Target = TrashTarget & Pick<DocumentSummary, "role">;
 type MoveOptions = {
   /** Closes the saved editor so the pane's outcome and Retry are reachable. */
   onSettled?: () => void;
@@ -18,6 +19,45 @@ export function useInstructionTrash() {
   const running = useRef(false);
   const [pendingId, setPendingId] = useState<string | null>(null);
 
+  function showRestored(target: TrashTarget) {
+    statusLine.show({ message: `Restored ${target.heading}` });
+  }
+
+  function showUndo(
+    target: TrashTarget,
+    undo: (requestId: string) => Promise<unknown>,
+  ) {
+    const requestId = crypto.randomUUID();
+    statusLine.show({
+      message: `Moved ${target.heading} to Trash`,
+      undo: async () => {
+        await undo(requestId);
+        await wrote();
+        showRestored(target);
+      },
+    });
+  }
+
+  async function restore(target: TrashTarget, requestId: string) {
+    const document = await documents.setTrashed(target.id, false, requestId);
+    await wrote();
+    showRestored(target);
+    return document;
+  }
+
+  async function changeGuideTrash(
+    target: TrashTarget,
+    trashed: boolean,
+    requestId: string,
+  ) {
+    if (!trashed) return restore(target, requestId);
+    const wasActive = await instructions.trashGuide(target.id, requestId);
+    await wrote();
+    showUndo(target, (undoId) =>
+      instructions.undoTrashGuide(target.id, wasActive, undoId),
+    );
+  }
+
   async function setTrashed(
     target: Target,
     trashed: boolean,
@@ -27,30 +67,16 @@ export function useInstructionTrash() {
     if (running.current) return;
     running.current = true;
     setPendingId(target.id);
-    const restored = { message: `Restored ${target.heading}` };
     try {
-      let wasActive: boolean | undefined;
-      if (trashed && target.role?.kind === "workflow_guide")
-        wasActive = await instructions.trashGuide(target.id, requestId);
-      else await documents.setTrashed(target.id, trashed, requestId);
-      await wrote();
-      if (trashed) {
-        const undoRequestId = crypto.randomUUID();
-        statusLine.show({
-          message: `Moved ${target.heading} to Trash`,
-          undo: async () => {
-            if (wasActive !== undefined)
-              await instructions.undoTrashGuide(
-                target.id,
-                wasActive,
-                undoRequestId,
-              );
-            else await documents.setTrashed(target.id, false, undoRequestId);
-            await wrote();
-            statusLine.show(restored);
-          },
-        });
-      } else statusLine.show(restored);
+      if (target.role?.kind === "workflow_guide")
+        await changeGuideTrash(target, trashed, requestId);
+      else if (trashed) {
+        await documents.setTrashed(target.id, true, requestId);
+        await wrote();
+        showUndo(target, (undoId) =>
+          documents.setTrashed(target.id, false, undoId),
+        );
+      } else await restore(target, requestId);
     } catch (reason) {
       const failure = describeFailure(
         reason,
@@ -76,5 +102,5 @@ export function useInstructionTrash() {
     }
   }
 
-  return { pendingId, setTrashed };
+  return { pendingId, setTrashed, changeGuideTrash };
 }

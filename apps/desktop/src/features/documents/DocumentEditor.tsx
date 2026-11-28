@@ -326,8 +326,14 @@ type DocumentEditorProps = {
   /** Reader header pin toggle; omitted when the host cannot pin. */
   pinned?: boolean;
   onTogglePin?: () => void;
-  /** Guide selection comes from the Workspace’s Instructions read. */
-  workflowGuide?: { menuItem: ReactNode };
+  workflowGuide?: {
+    menuItem: ReactNode;
+    setTrashed: (
+      target: Pick<DocumentSummary, "id" | "heading">,
+      trashed: boolean,
+      requestId: string,
+    ) => Promise<Document | undefined>;
+  };
   /** Bumped by the host (sidebar "Documents") to ask the reader to save and return to the list. */
   closeRequest?: number;
   /** Label of the reader's footer button; the Documents list says where it returns to. */
@@ -664,19 +670,28 @@ function RecoveredDocumentEditor({
     if (!transition.current || !id.current) return;
     setTransitioning(true);
     try {
-      const result = await documents.setTrashed(
-        id.current,
-        transition.current.trashed,
-        transition.current.requestId,
-      );
-      applyTrashed(result.trashed);
-      lastVersion.current = `${result.updated_at}|${result.trashed}`;
+      const intent = transition.current;
+      const result =
+        role?.kind === "workflow_guide" && workflowGuide
+          ? await workflowGuide.setTrashed(
+              { id: id.current, heading },
+              intent.trashed,
+              intent.requestId,
+            )
+          : await documents.setTrashed(
+              id.current,
+              intent.trashed,
+              intent.requestId,
+            );
+      const movedToTrash = result?.trashed ?? intent.trashed;
+      applyTrashed(movedToTrash);
+      lastVersion.current = `${result?.updated_at ?? revision.current}|${movedToTrash}`;
       transition.current = null;
       failedTransition.current = null;
       setFailed(false);
-      setStatus(result.trashed ? "Moved to Trash" : "Restored");
+      setStatus(movedToTrash ? "Moved to Trash" : "Restored");
       // A draft kept while the Document was in Trash can be saved now.
-      if (!result.trashed) void save();
+      if (!movedToTrash) void save();
     } catch (error) {
       failedTransition.current = transition.current;
       transition.current = null;

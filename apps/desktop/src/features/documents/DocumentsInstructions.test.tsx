@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { StatusLineRegion } from "@/components/ui/status-line";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { listTime } from "@/lib/format";
@@ -48,6 +49,7 @@ const items = [everyday, revised, topic];
 
 function renderDocuments() {
   let activeGuideId: string | null = everyday.id;
+  const trashed = new Set<string>();
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     const id = args && "id" in args ? args.id : undefined;
     const item = items.find((document) => document.id === id);
@@ -57,10 +59,12 @@ function renderDocuments() {
           groups: [
             { plan: null, documents: [{ id: "notes", heading: "Open notes" }] },
           ],
-          instructions: items.map((document) => ({
-            ...document,
-            active_workflow_guide: activeGuideId === document.id,
-          })),
+          instructions: items
+            .filter((entry) => !trashed.has(entry.id))
+            .map((document) => ({
+              ...document,
+              active_workflow_guide: activeGuideId === document.id,
+            })),
           finished: 1,
           unlinked: 1,
           trashed: 0,
@@ -77,29 +81,52 @@ function renderDocuments() {
           throw new Error("Expected a guide choice");
         activeGuideId = item?.id ?? null;
         return null;
+      case "trash_workflow_guide": {
+        if (!item) throw new Error("Expected a guide to trash");
+        const wasActive = activeGuideId === item.id;
+        if (wasActive) activeGuideId = null;
+        trashed.add(item.id);
+        return wasActive;
+      }
+      case "undo_trash_workflow_guide":
+        if (!item) throw new Error("Expected a guide to restore");
+        trashed.delete(item.id);
+        if (args && "wasActive" in args && args.wasActive)
+          activeGuideId = item.id;
+        return null;
+      case "set_document_trashed":
+        if (!item) throw new Error("Expected a Document");
+        if (args && "trashed" in args && args.trashed) {
+          trashed.add(item.id);
+          if (activeGuideId === item.id) activeGuideId = null;
+        } else trashed.delete(item.id);
+        return { ...item, trashed: trashed.has(item.id) };
+      case "show_document":
       case "open_document":
-        return item;
+        return item && { ...item, trashed: trashed.has(item.id) };
       case "document_row":
         return (
           item && { ...item, active_workflow_guide: item.id === activeGuideId }
         );
       case "document_version":
-        return [updatedAt, false];
+        return [updatedAt, item ? trashed.has(item.id) : false];
       default:
         return bridgeDefault(command);
     }
   });
   return render(
     <TestReads>
-      <Documents
-        active
-        capture={false}
-        onCaptureClose={vi.fn()}
-        currentTicket={null}
-        onOpenTicket={vi.fn()}
-        onOpenPlan={vi.fn()}
-        target={null}
-      />
+      <StatusLineRegion>
+        <Documents
+          active
+          capture={false}
+          onCaptureClose={vi.fn()}
+          currentTicket={null}
+          onOpenTicket={vi.fn()}
+          onOpenPlan={vi.fn()}
+          target={null}
+        />
+      </StatusLineRegion>
     </TestReads>,
   );
 }
@@ -180,6 +207,57 @@ it("chooses and stops using a guide from its normal Document reader", async () =
   );
   expect(invoke).toHaveBeenCalledWith("choose_workflow_guide", {
     id: null,
+    requestId: expect.any(String),
+  });
+  await waitFor(() =>
+    expect(screen.queryByText("Active workflow guide")).toBeNull(),
+  );
+});
+
+it("undoes guide Trash from the reader and restores the guide in use", async () => {
+  renderDocuments();
+  fireEvent.click(await screen.findByRole("button", { name: everyday.title }));
+  await waitFor(() =>
+    expect(screen.getAllByText("Active workflow guide")).toHaveLength(2),
+  );
+  openMenu();
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Move to Trash" }),
+  );
+
+  expect(
+    await screen.findByText(
+      "Moved Everyday workflow to Trash",
+      {},
+      { timeout: 2000 },
+    ),
+  ).toBeTruthy();
+  expect(screen.getByText("In Trash")).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith("trash_workflow_guide", {
+    id: everyday.id,
+    requestId: expect.any(String),
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+
+  expect(await screen.findByText("Restored Everyday workflow")).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith("undo_trash_workflow_guide", {
+    id: everyday.id,
+    wasActive: true,
+    requestId: expect.any(String),
+  });
+  await waitFor(() =>
+    expect(screen.getAllByText("Active workflow guide")).toHaveLength(2),
+  );
+  expect(screen.queryByText("In Trash")).toBeNull();
+
+  openMenu();
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Move to Trash" }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
+  expect(invoke).toHaveBeenCalledWith("set_document_trashed", {
+    id: everyday.id,
+    trashed: false,
     requestId: expect.any(String),
   });
   await waitFor(() =>

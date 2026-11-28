@@ -1,10 +1,35 @@
+import type { ComponentProps } from "react";
 import { CircleCheck, CircleMinus } from "lucide-react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { DocumentEditor } from "@/features/documents/DocumentEditor";
+import type { Document } from "@/features/documents/api";
 import { useWrote } from "@/lib/workspace-reads";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import { instructions, useWorkspaceInstructions } from "./api";
+import { useInstructionTrash } from "./use-instruction-trash";
 
-export function WorkflowGuideMenuItem({
+export function WorkflowGuideReader({
+  onAction,
+  ...editor
+}: Omit<ComponentProps<typeof DocumentEditor>, "workflowGuide" | "initial"> & {
+  onAction: (goal: string, action: () => Promise<unknown>) => void;
+  initial: Document;
+}) {
+  const { changeGuideTrash } = useInstructionTrash();
+  return (
+    <DocumentEditor
+      {...editor}
+      workflowGuide={{
+        menuItem: (
+          <WorkflowGuideMenuItem id={editor.initial.id} onAction={onAction} />
+        ),
+        setTrashed: changeGuideTrash,
+      }}
+    />
+  );
+}
+
+function WorkflowGuideMenuItem({
   id,
   onAction,
 }: {
