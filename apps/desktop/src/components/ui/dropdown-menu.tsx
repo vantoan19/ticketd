@@ -2,6 +2,7 @@ import * as React from "react";
 import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import { useClosingOverlayRef } from "@/components/ui/use-closing-overlay-ref";
 import { cn } from "cn";
+import { Count } from "@/components/ui/count";
 import { CheckIcon, ChevronRightIcon } from "lucide-react";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import { useOverlayBoundary } from "@/components/ui/overlay-boundary";
@@ -186,19 +187,32 @@ function DropdownMenuRadioGroup({
 function DropdownMenuRadioItem({
   className,
   children,
+  count,
+  fillSelected = false,
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.RadioItem>) {
+}: React.ComponentProps<typeof DropdownMenuPrimitive.RadioItem> & {
+  /** An available count shares the trailing slot with the selection check. */
+  count?: number | undefined;
+  fillSelected?: boolean;
+}) {
   return (
     <DropdownMenuPrimitive.RadioItem
       data-slot="dropdown-menu-radio-item"
       className={cn(
         "relative flex cursor-default items-center gap-2 rounded-sm py-1.5 pr-8 pl-2 text-sm outline-hidden select-none focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:text-(--disabled-foreground) [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        count !== undefined && "group/menu-radio data-[state=unchecked]:pr-2",
+        fillSelected && "data-[state=checked]:bg-accent",
         className,
       )}
       {...props}
     >
       <RowHighlight />
       {children}
+      {count !== undefined && (
+        <Count className="ml-auto group-data-[state=checked]/menu-radio:sr-only">
+          {count}
+        </Count>
+      )}
       {/* The current value wears a trailing check, as in every choice list (P3). */}
       <span className="pointer-events-none absolute right-2 flex size-4 items-center justify-center">
         <DropdownMenuPrimitive.ItemIndicator>
@@ -212,9 +226,11 @@ function DropdownMenuRadioItem({
 function DropdownMenuLabel({
   className,
   inset,
+  size = "default",
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Label> & {
   inset?: boolean;
+  size?: "default" | "compact";
 }) {
   return (
     <DropdownMenuPrimitive.Label
@@ -222,7 +238,8 @@ function DropdownMenuLabel({
       data-inset={inset}
       className={cn(
         // A section label (P3): 12/16 muted, never a second heading.
-        "px-2 pt-2 pb-1 text-xs/4 text-muted-foreground data-[inset]:pl-8",
+        "px-2 pb-1 text-xs/4 text-muted-foreground data-[inset]:pl-8",
+        size === "compact" ? "pt-1.5" : "pt-2",
         className,
       )}
       {...props}
@@ -232,12 +249,19 @@ function DropdownMenuLabel({
 
 function DropdownMenuSeparator({
   className,
+  variant = "default",
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Separator>) {
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Separator> & {
+  variant?: "default" | "group";
+}) {
   return (
     <DropdownMenuPrimitive.Separator
       data-slot="dropdown-menu-separator"
-      className={cn("-mx-1 my-1 h-px bg-border", className)}
+      className={cn(
+        "my-1 h-px",
+        variant === "group" ? "bg-(--group-hairline)" : "-mx-1 bg-border",
+        className,
+      )}
       {...props}
     />
   );

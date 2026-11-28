@@ -6,10 +6,10 @@
 .attachment-mrow-main {
   text-align: start;
 }
-.attachment-list-header .ui-segmented {
+.attachment-list-pane > [data-slot="pane-header"] .ui-segmented {
   box-shadow: var(--shadow-border-base);
 }
-.attachment-list-header .ui-segmented [role="radio"] {
+.attachment-list-pane > [data-slot="pane-header"] .ui-segmented [role="radio"] {
   font-size: var(--text-ui);
 }
 .attachment-list-scroll .ui-group-toggle {

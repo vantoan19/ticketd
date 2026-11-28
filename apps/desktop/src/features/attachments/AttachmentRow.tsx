@@ -178,12 +178,13 @@ export function AttachmentRow({
                 {time && facts && " · "}
                 {facts}
               </span>
+              {context && (time || facts) ? " " : null}
               {context && (
                 <span
                   className={homeInSet ? "sr-only" : "attachment-mrow-home"}
                   data-reference={ticketHome || undefined}
                 >
-                  {(time || facts) && " · "}
+                  {(time || facts) && "· "}
                   {context}
                 </span>
               )}

@@ -495,7 +495,6 @@ function Library({
   };
   const header = (
     <PaneHeader
-      className="attachment-list-header"
       title={quarantined ? "Quarantine" : "Files"}
       hideTitle={!quarantined}
       leading={

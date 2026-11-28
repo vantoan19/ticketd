@@ -62,7 +62,7 @@ export function AttachmentLibraryMenu({
         align="end"
         alignOffset={-16}
         sideOffset={6}
-        className="w-[236px]"
+        className="w-59"
       >
         <DropdownMenuRadioGroup
           aria-labelledby={sortLabel}
@@ -72,20 +72,16 @@ export function AttachmentLibraryMenu({
             if (match) onSort(match[0]);
           }}
         >
-          <DropdownMenuLabel id={sortLabel} className="pt-1.5">
+          <DropdownMenuLabel id={sortLabel} size="compact">
             Sort by
           </DropdownMenuLabel>
           {SORTS.map(([key, label]) => (
-            <DropdownMenuRadioItem
-              key={key}
-              value={key}
-              className="data-[state=checked]:bg-accent"
-            >
+            <DropdownMenuRadioItem key={key} value={key} fillSelected>
               {label}
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator className="mx-0 bg-(--group-hairline)" />
+        <DropdownMenuSeparator variant="group" />
         <DropdownMenuRadioGroup
           aria-labelledby={typeLabel}
           value={fileType}
@@ -94,25 +90,16 @@ export function AttachmentLibraryMenu({
             if (match) onType(match);
           }}
         >
-          <DropdownMenuLabel id={typeLabel} className="pt-1.5">
+          <DropdownMenuLabel id={typeLabel} size="compact">
             Type
           </DropdownMenuLabel>
           {fileTypes.map((key) => (
-            <DropdownMenuRadioItem
-              key={key}
-              value={key}
-              className={fileType === key ? undefined : "pr-2"}
-            >
+            <DropdownMenuRadioItem key={key} value={key} count={counts?.[key]}>
               {FILE_TYPE_LABELS[key]}
-              {counts && (
-                <Count className={fileType === key ? "sr-only" : "ml-auto"}>
-                  {counts[key]}
-                </Count>
-              )}
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator className="mx-0 bg-(--group-hairline)" />
+        <DropdownMenuSeparator variant="group" />
         {onCleanup && (
           <DropdownMenuItem onSelect={onCleanup}>
             Clean up unused files…
