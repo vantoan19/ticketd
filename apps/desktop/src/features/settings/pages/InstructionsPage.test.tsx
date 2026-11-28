@@ -63,11 +63,13 @@ function renderInstructions() {
         guide = newGuide;
         return guide;
       case "save_document":
+        if (!args || !("title" in args) || !("body" in args))
+          throw new Error("Expected the guide title and body");
         guide = {
           ...newGuide,
-          title: String(args?.title),
-          heading: String(args?.title),
-          body: String(args?.body),
+          title: String(args.title),
+          heading: String(args.title),
+          body: String(args.body),
           updated_at: updatedAt,
         };
         return guide;
@@ -104,6 +106,9 @@ test("writes the first guide from the Workspace outline and reopens the saved ed
   expect(body).toHaveProperty("value", outline);
   await within(editor).findByText("Active workflow guide");
   expect(within(editor).getByText("Kept in Documents")).toBeTruthy();
+  expect(
+    within(editor).getByText("Start writing. We’ll save as you go."),
+  ).toBeTruthy();
 
   fireEvent.change(title, { target: { value: "Everyday workflow" } });
   fireEvent.change(body, { target: { value: "Use one Type tag." } });
