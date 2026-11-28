@@ -329,26 +329,27 @@
 }
 
 .workspace-sync-progress,
-.workspace-sync-pending,
-.workspace-sync-pending ul,
+.sync-status-card-list,
+.sync-status-card-list ul,
 .workspace-sync-review {
   display: grid;
   gap: 4px;
 }
 
 .workspace-sync-progress > span:first-child,
-.workspace-sync-pending li > span:last-child {
+.sync-status-card-list p,
+.sync-status-card-list li > span:last-child {
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
 
-.workspace-sync-pending li {
+.sync-status-card-list li {
   display: flex;
   justify-content: space-between;
   gap: 8px;
 }
 
-.workspace-sync-pending li > span:first-child {
+.sync-status-card-list li > span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

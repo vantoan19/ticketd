@@ -7,7 +7,8 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
 import { useSourceConnectionRefresh } from "@/features/tickets/useSourceConnectionRefresh";
 import { SourceActivityContext } from "@/features/tickets/source-activity";
 import type { SourceEntry, SourceStatus } from "@/lib/api/sources";
@@ -27,6 +28,12 @@ vi.mock("@tauri-apps/plugin-opener", () => ({
   openUrl: vi.fn(async () => {}),
   revealItemInDir: vi.fn(),
 }));
+
+const restorePoints = { points: [], total_bytes: 0 };
+
+beforeEach(() => {
+  native.invoke.mockResolvedValue(restorePoints);
+});
 
 afterEach(() => {
   cleanup();
@@ -67,7 +74,7 @@ function health(id: string, error: SourceStatus["error"]): SourceStatus {
   };
 }
 
-test("opens the exact signed-out GitHub account while its other account stays synced", () => {
+test("opens the exact signed-out GitHub account while its other account stays synced", async () => {
   const openSettings = vi.fn();
   function Shell() {
     const connectionRefreshes = useSourceConnectionRefresh([], () => {}, false);
@@ -93,9 +100,23 @@ test("opens the exact signed-out GitHub account while its other account stays sy
       </SourceActivityContext.Provider>
     );
   }
-  render(<Shell />);
-  fireEvent.click(screen.getByRole("button", { name: /Sync status:/ }));
-  const group = within(screen.getByRole("region", { name: "Ticket sources" }));
+  render(<Shell />, { wrapper: RestorePointsProvider });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /Sync status:/ }));
+  });
+  const workspace = screen.getByRole("region", { name: "Workspace" });
+  const sources = screen.getByRole("region", { name: "Ticket sources" });
+  const storage = within(workspace).getByRole("button", {
+    name: "Google Drive",
+  });
+  const backups = within(workspace).getByRole("button", { name: "Backups" });
+  expect(storage.compareDocumentPosition(backups)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  expect(workspace.compareDocumentPosition(sources)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  const group = within(sources);
   fireEvent.click(group.getByRole("button", { name: "GitHub at work" }), {
     detail: 1,
   });
@@ -142,6 +163,9 @@ test("keeps a queued manual refresh separate from background progress and retrie
   const empty = { generation: 0, finished: 0, connections: {} };
   native.invoke.mockImplementation(async (command, args) => {
     if (command === "source_refresh_activity") return empty;
+    if (command === "restore_points") return restorePoints;
+    if (command === "daily_restore_point_status")
+      return { revision: 0, running: false, failure: null };
     if (command === "refresh_sources") {
       return new Promise((resolve, reject) => {
         pending.push({ args, resolve, reject });
@@ -177,8 +201,10 @@ test("keeps a queued manual refresh separate from background progress and retrie
       </SourceActivityContext.Provider>
     );
   }
-  render(<Shell />);
-  fireEvent.click(screen.getByRole("button", { name: /Sync status:/ }));
+  render(<Shell />, { wrapper: RestorePointsProvider });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /Sync status:/ }));
+  });
   const group = within(screen.getByRole("region", { name: "Ticket sources" }));
   act(() =>
     onActivity({
@@ -256,7 +282,7 @@ test("keeps a queued manual refresh separate from background progress and retrie
   );
 });
 
-test("offers Add when there are no saved ticket sources", () => {
+test("offers Add when there are no saved ticket sources", async () => {
   const openSettings = vi.fn();
   render(
     <SourceActivityContext.Provider
@@ -271,8 +297,11 @@ test("offers Add when there are no saved ticket sources", () => {
     >
       <SidebarSyncStatus />
     </SourceActivityContext.Provider>,
+    { wrapper: RestorePointsProvider },
   );
-  fireEvent.click(screen.getByRole("button", { name: /Sync status:/ }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /Sync status:/ }));
+  });
   const group = within(screen.getByRole("region", { name: "Ticket sources" }));
   expect(group.getByText("No ticket sources")).toBeTruthy();
   fireEvent.click(group.getByRole("button", { name: "Add" }));
@@ -280,7 +309,7 @@ test("offers Add when there are no saved ticket sources", () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-test("shows the saved Linear team label and opens Linear and the exact Settings page", () => {
+test("shows the saved Linear team label and opens Linear and the exact Settings page", async () => {
   const openSettings = vi.fn();
   const entry: SourceEntry = {
     connector: {
@@ -330,8 +359,11 @@ test("shows the saved Linear team label and opens Linear and the exact Settings 
     >
       <SidebarSyncStatus />
     </SourceActivityContext.Provider>,
+    { wrapper: RestorePointsProvider },
   );
-  fireEvent.click(screen.getByRole("button", { name: /Sync status:/ }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /Sync status:/ }));
+  });
   fireEvent.click(screen.getByRole("button", { name: "Linear" }), {
     detail: 1,
   });

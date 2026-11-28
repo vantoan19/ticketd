@@ -1,14 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Plus } from "lucide-react";
 import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import {
-  workspaceClient,
-  type RestorePoint,
-  type RestorePointList,
-} from "@/lib/api/workspace";
+import { workspaceClient, type RestorePoint } from "@/lib/api/workspace";
+import { useRestorePoints } from "@/features/backups/restore-points";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
@@ -33,11 +30,6 @@ import "@/features/settings/restore-review.css";
 const SHOWN = 3;
 /** The footer says how much disk the points use only from here. */
 const SIZE_SHOWN_FROM = 1024 ** 3;
-
-type Listing =
-  | { status: "loading" }
-  | { status: "failed"; failure: FailureDescription }
-  | { status: "ready"; list: RestorePointList };
 
 /** Why a point that was not a daily one was saved, or nothing for a daily one. */
 function labelOf(point: RestorePoint): string | null {
@@ -128,70 +120,27 @@ export function BackupsSection({
   onWorkspaceReplaced,
   onOpenSync,
 }: BackupsProps) {
-  const [listing, setListing] = useState<Listing>({ status: "loading" });
-  const [failure, setFailure] = useState<FailureDescription | null>(null);
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { listing, saveFailure, message, busy, save, refresh } =
+    useRestorePoints();
+  const [fileFailure, setFileFailure] = useState<FailureDescription | null>(
+    null,
+  );
+  const failure = fileFailure ?? saveFailure;
   const [showAll, setShowAll] = useState(false);
   // What the review is of: a restore point, or a file the person chose.
   const [restoring, setRestoring] = useState<{
     path: string;
     point?: RestorePoint;
   } | null>(null);
-  const saving = useRef(false);
-  const read = useCallback(async () => {
-    try {
-      return {
-        status: "ready" as const,
-        list: await workspaceClient.restorePoints(),
-      };
-    } catch (reason) {
-      return {
-        status: "failed" as const,
-        failure: describeFailure(reason, "list the restore points"),
-      };
-    }
-  }, []);
-  const load = useCallback(async () => {
-    setListing({ status: "loading" });
-    setListing(await read());
-  }, [read]);
-  useEffect(() => {
-    // The first read: state starts as "loading", so only the result is set.
-    let current = true;
-    void read().then((next) => {
-      if (current) setListing(next);
-    });
-    return () => {
-      current = false;
-    };
-  }, [read]);
-  async function backUp() {
-    if (saving.current) return;
-    saving.current = true;
-    setBusy(true);
-    setFailure(null);
-    setMessage("");
-    try {
-      await workspaceClient.saveRestorePoint();
-      setMessage("Restore point saved.");
-      setListing(await read());
-    } catch (reason) {
-      setFailure(describeFailure(reason, "save a restore point"));
-    } finally {
-      saving.current = false;
-      setBusy(false);
-    }
-  }
   async function chooseFile() {
-    setFailure(null);
+    setFileFailure(null);
     try {
       const path = await workspaceClient.chooseBackupFile({
         title: "Choose a ticketd backup",
       });
       if (path !== null) setRestoring({ path });
     } catch (reason) {
-      setFailure(describeFailure(reason, "open the file dialog"));
+      setFileFailure(describeFailure(reason, "open the file dialog"));
     }
   }
   const points = listing.status === "ready" ? listing.list.points : [];
@@ -219,7 +168,10 @@ export function BackupsSection({
             variant="ghost"
             size="sm"
             busy={busy}
-            onClick={() => void backUp()}
+            onClick={() => {
+              setFileFailure(null);
+              void save();
+            }}
           >
             <Plus aria-hidden="true" />
             {busy ? "Backing up…" : "Back up now"}
@@ -230,7 +182,7 @@ export function BackupsSection({
           <FailureState
             size="inline"
             failure={listing.failure}
-            onRetry={() => void load()}
+            onRetry={() => void refresh(true)}
           />
         ) : (
           <SettingsList aria-label="Restore points" role="group">
@@ -294,7 +246,7 @@ export function BackupsSection({
           onWorkspaceReplaced={onWorkspaceReplaced}
           onOpenSync={onOpenSync}
           onRestored={async () => {
-            await load();
+            await refresh(true);
             await onRestore();
           }}
         />

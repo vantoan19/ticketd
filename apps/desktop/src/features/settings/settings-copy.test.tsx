@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ChatClientContext } from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
@@ -191,6 +192,7 @@ test("every search entry's title and description are on the page it opens", asyn
           />
         </SyncStatusProvider>
       </TestReads>,
+      { wrapper: RestorePointsProvider },
     );
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 100));

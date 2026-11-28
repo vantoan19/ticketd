@@ -81,6 +81,7 @@ import {
 import { useIsMobile } from "@/hooks/use-mobile";
 import { SourceActivityContext } from "@/features/tickets/source-activity";
 import { ExitDialog } from "@/features/sync/ExitDialog";
+import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
 import { SyncStatusProvider } from "@/features/sync/SyncStatusProvider";
 import { useSyncNavigation } from "@/features/sync/sync-status";
 import { TicketNavigation } from "@/features/tickets/navigation";
@@ -229,14 +230,16 @@ export function App() {
     <WorkspaceReads>
       {/* One tooltip delay for the whole app (DESIGN.md section 4). */}
       <TooltipProvider>
-        <SyncStatusProvider>
-          <ChatProvider>
-            <InboxAttentionProvider>
-              <UpdateShell />
-            </InboxAttentionProvider>
-          </ChatProvider>
-          <ExitDialog />
-        </SyncStatusProvider>
+        <RestorePointsProvider>
+          <SyncStatusProvider>
+            <ChatProvider>
+              <InboxAttentionProvider>
+                <UpdateShell />
+              </InboxAttentionProvider>
+            </ChatProvider>
+            <ExitDialog />
+          </SyncStatusProvider>
+        </RestorePointsProvider>
       </TooltipProvider>
     </WorkspaceReads>
   );

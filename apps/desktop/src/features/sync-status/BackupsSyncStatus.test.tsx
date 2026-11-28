@@ -1,0 +1,198 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
+import { BackupsSection } from "@/features/settings/pages/BackupsSection";
+import { SyncStatusProvider } from "@/features/sync/SyncStatusProvider";
+import { syncSettings, syncStatus } from "@/features/sync/sync-fixtures";
+import type { RestorePoint } from "@/lib/api/workspace";
+import { SettingsNavigation } from "@/lib/settings-navigation";
+import { SidebarSyncStatus } from "./SidebarSyncStatus";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
+
+function point(
+  daysAgo: number,
+  hour: number,
+  kind: RestorePoint["kind"] = "daily",
+): RestorePoint {
+  const saved = new Date();
+  saved.setDate(saved.getDate() - daysAgo);
+  saved.setHours(hour, 12, 0, 0);
+  return {
+    path: `/workspace/restore-points/${daysAgo}-${hour}.sqlite3`,
+    saved_at: saved.toISOString(),
+    size_bytes: 14889779,
+    kind,
+    summary: {
+      last_change: null,
+      tickets: 1,
+      documents: 0,
+      activities: 0,
+      evidence: 0,
+      projects: 0,
+      plans: 0,
+    },
+    problem: null,
+  };
+}
+
+const save = vi.fn<() => Promise<RestorePoint>>();
+const openSettings = vi.fn();
+let points: RestorePoint[];
+let dailyChanged: (payload: unknown) => void;
+
+beforeEach(() => {
+  points = [point(1, 9)];
+  dailyChanged = () => {};
+  vi.mocked(listen).mockImplementation(async (event, handler) => {
+    if (event === "restore-points-daily-status") {
+      dailyChanged = (payload) => handler({ event, payload, id: 1 });
+    }
+    return () => {};
+  });
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "sync_status":
+        return syncStatus();
+      case "sync_settings":
+        return syncSettings();
+      case "sync_devices":
+        return [];
+      case "restore_points":
+        return { points, total_bytes: 14889779 };
+      case "daily_restore_point_status":
+        return { revision: 0, running: false, failure: null };
+      case "save_restore_point":
+        return save();
+      default:
+        throw new Error(`Unexpected command ${command}`);
+    }
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function openBackups() {
+  render(
+    <SyncStatusProvider>
+      <SettingsNavigation value={openSettings}>
+        <SidebarSyncStatus />
+        <BackupsSection onRestore={async () => {}} />
+      </SettingsNavigation>
+    </SyncStatusProvider>,
+    { wrapper: RestorePointsProvider },
+  );
+  const settings = within(
+    screen.getByRole("region", { name: "Restore points" }),
+  );
+  const trigger = await screen.findByRole("button", {
+    name: "Sync status: Everything is synced",
+  });
+  fireEvent.click(trigger);
+  const popup = screen.getByRole("dialog");
+  const row = within(popup).getByRole("button", { name: "Backups" });
+  fireEvent.click(row, { detail: 1 });
+  const card = within(screen.getByRole("region", { name: "Backups details" }));
+  return { popup: within(popup), card, settings };
+}
+
+test("Back up now in the sidebar shows the shared running state and refreshes both lists", async () => {
+  let complete: (saved: RestorePoint) => void = () => {};
+  save.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        complete = resolve;
+      }),
+  );
+  const { popup, card, settings } = await openBackups();
+  expect(await card.findByText(/^Yesterday /)).toBeTruthy();
+  expect(card.getByText("14.2 MB")).toBeTruthy();
+  expect(card.getByText("A restore point every day")).toBeTruthy();
+
+  fireEvent.click(popup.getByRole("button", { name: "Back up now" }));
+  expect(popup.getByRole("heading", { name: "Syncing…" })).toBeTruthy();
+  expect(
+    settings
+      .getByRole("button", { name: "Backing up…" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+  fireEvent.click(settings.getByRole("button", { name: "Backing up…" }));
+
+  const saved = point(0, 10, "manual");
+  points = [saved, ...points];
+  complete(saved);
+  expect(await card.findByText(/^Today /)).toBeTruthy();
+  expect(await settings.findByText("Saved by you")).toBeTruthy();
+  expect(
+    popup.getByRole("heading", { name: "Everything is synced" }),
+  ).toBeTruthy();
+  expect(save).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(card.getByRole("button", { name: "Open Backups" }));
+  expect(openSettings).toHaveBeenCalledWith("backups-export");
+});
+
+test("daily backup activity reaches both screens and shows the new verified point", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  const { popup, card, settings } = await openBackups();
+  expect(await card.findByText(/^Yesterday /)).toBeTruthy();
+  act(() => dailyChanged({ revision: 1, running: true, failure: null }));
+  expect(popup.getByRole("heading", { name: "Syncing…" })).toBeTruthy();
+  expect(
+    settings
+      .getByRole("button", { name: "Backing up…" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+  fireEvent.click(popup.getByRole("button", { name: "Backing up…" }));
+
+  points = [point(0, 9), ...points];
+  act(() => dailyChanged({ revision: 2, running: false, failure: null }));
+  expect(await card.findByText(/^Today /)).toBeTruthy();
+  expect(await settings.findByText(/^Today, /)).toBeTruthy();
+  expect(
+    popup.getByRole("heading", { name: "Everything is synced" }),
+  ).toBeTruthy();
+  expect(save).not.toHaveBeenCalled();
+});
+
+test("a failed Settings backup keeps the verified point in the popup and leaves the action available", async () => {
+  points = [{ ...point(0, 9), problem: "an attachment is missing" }, ...points];
+  save.mockRejectedValueOnce({ code: "failed", message: "disk is full" });
+  const { popup, card, settings } = await openBackups();
+  expect(await card.findByText(/^Yesterday /)).toBeTruthy();
+  expect(
+    popup.getByRole("button", { name: "Backups", description: /^Yesterday / }),
+  ).toBeTruthy();
+  expect(card.getByText("Can't be restored")).toBeTruthy();
+
+  fireEvent.click(settings.getByRole("button", { name: "Back up now" }));
+  expect((await card.findByRole("alert")).textContent).toContain(
+    "Couldn't save a restore point",
+  );
+  expect(settings.getByRole("alert").textContent).toContain(
+    "Couldn't save a restore point",
+  );
+  expect(
+    popup.getByRole("heading", { name: "1 thing needs you" }),
+  ).toBeTruthy();
+  expect(card.getByText(/^Yesterday /)).toBeTruthy();
+  expect(
+    popup
+      .getByRole("button", { name: "Back up now" })
+      .getAttribute("aria-disabled"),
+  ).toBeNull();
+});

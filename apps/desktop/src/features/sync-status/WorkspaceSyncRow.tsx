@@ -361,7 +361,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
           )}
           {waiting > 0 && (
             <section
-              className="workspace-sync-pending"
+              className="sync-status-card-list"
               aria-label="Pending uploads"
             >
               <p>
