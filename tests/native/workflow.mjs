@@ -103,8 +103,10 @@ const rowText = (title) =>
   );
 const rowReports = (title, text) => async () =>
   (await rowText(title))?.includes(text) ?? false;
-const header = () =>
-  browser.$('section[aria-labelledby="detail-heading"] .detail-header');
+const ticketActions = () =>
+  browser.$(
+    'section[aria-labelledby="detail-heading"] .detail-header button[aria-label="Ticket actions"]',
+  );
 try {
   const newTicket = await browser.$('button[aria-label="New ticket"]');
   await newTicket.waitForDisplayed({ timeout: 15000 });
@@ -211,9 +213,7 @@ try {
       ),
     { timeout: 10000, timeoutMsg: "Explicit desktop note did not save" },
   );
-  await (
-    await (await header()).$('button[aria-label="Ticket actions"]')
-  ).click();
+  await (await ticketActions()).click();
   await (
     await browser.$(
       '//*[@role="menuitem" and normalize-space(.)="Open in graph"]',
@@ -312,33 +312,45 @@ try {
       timeoutMsg: "External readiness change did not refresh",
     },
   );
-  await (
-    await (await header()).$('button[aria-label="Ticket actions"]')
-  ).click();
+  await (await ticketActions()).click();
   await (
     await browser.$('//*[@role="menuitem" and text()="Move to Trash"]')
   ).click();
+  await browser.waitUntil(() => run("show", evidence.reference).trashed, {
+    timeout: 10000,
+    timeoutMsg: "Move to Trash did not save",
+  });
   await (
     await (
       await browser.$('nav[aria-label="Trash and settings"]')
     ).$('button[aria-label="Trash"]')
   ).click();
   // The outgoing page can still contain the same ticket while it fades out.
-  const trash = await browser.$(
-    '[data-slot="view-region"]:not([data-departing])',
+  const trashView = '[data-slot="view-region"]:not([data-departing])';
+  const trashedTicket = `${trashView} .ticket-rows button[data-ticket-reference="${evidence.reference}"]`;
+  await browser.waitUntil(
+    () =>
+      browser.execute(
+        (heading, ticket) =>
+          document.querySelector(heading)?.textContent.trim() === "Trash" &&
+          document.querySelector(ticket) !== null,
+        `${trashView} h1`,
+        trashedTicket,
+      ),
+    { timeout: 10000, timeoutMsg: "Trash did not show the moved ticket" },
   );
-  await (await trash.$("h1=Trash")).waitForDisplayed({ timeout: 10000 });
-  const trashed = await (
-    await trash.$(".ticket-rows")
-  ).$(`button*=${evidence.title}`);
-  await trashed.waitForDisplayed({ timeout: 10000 });
-  await trashed.click();
-  await (await detail()).waitForDisplayed({ timeout: 10000 });
-  await (
-    await (await header()).$('button[aria-label="Ticket actions"]')
-  ).click();
+  await (await browser.$(trashedTicket)).click();
+  const restoreActions = await ticketActions();
+  await restoreActions.waitForDisplayed({
+    timeout: 10000,
+    timeoutMsg: "The ticket in Trash did not open",
+  });
+  await restoreActions.click();
   await (await browser.$('//*[@role="menuitem" and text()="Restore"]')).click();
-  assert.equal(run("show", evidence.reference).trashed, false);
+  await browser.waitUntil(() => !run("show", evidence.reference).trashed, {
+    timeout: 10000,
+    timeoutMsg: "Restore did not save",
+  });
   assert.equal(
     run("show", evidence.reference).parent.reference,
     outcome.reference,

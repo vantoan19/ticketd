@@ -1,18 +1,9 @@
 import { Item } from "@/components/ui/item";
 import { EmptyState } from "@/components/ui/empty-state";
 import { emptyCopy } from "@/lib/empty-copy";
-import {
-  Fragment,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { Fragment, useContext, useLayoutEffect, useRef, useState } from "react";
 import { m } from "motion/react";
-import { Arrival } from "@/components/ui/motion";
 import { glide } from "@/components/ui/row-motion";
-import { spring } from "@/lib/motion-tokens";
 import {
   ArrowLeft,
   BellOff,
@@ -54,10 +45,9 @@ import { ChatStatus } from "@/features/chats/ChatStatus";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
-import { chatTime, emphasised } from "@/features/chats/model";
+import { chatTime, emphasised, isLive } from "@/features/chats/model";
 import { NewChat } from "@/features/chats/NewChat";
 import { useChatFeature, useChatList } from "@/features/chats/use-chats";
-import { usePlaced } from "@/features/chats/use-placed";
 
 /** The title names the scope once and is its menu's trigger (CH-04). */
 const SCOPES: { id: Retention; title: string }[] = [
@@ -138,7 +128,6 @@ function moveInList(event: React.KeyboardEvent<HTMLElement>) {
 
 function ChatRow({
   chat,
-  needs,
   active,
   tabStop,
   now,
@@ -147,13 +136,11 @@ function ChatRow({
   onResult,
 }: {
   chat: ChatSummary;
-  /** In the "Needs you" group. */
-  needs: boolean;
   active: boolean;
   /** The row the list's one Tab stop lands on. */
   tabStop: boolean;
   now: number;
-  /** The list's order (the ids joined): rows are measured for a glide only when it changes. */
+  /** Rows are measured for a glide only when the list's layout changes. */
   order: string;
   onOpen: () => void;
   onResult: (failure: ChatFailureNotice | null) => void;
@@ -162,19 +149,6 @@ function ChatRow({
   const [menu, setMenu] = useState(false);
   const strong = emphasised(chat.status);
   const more = useRef<HTMLSpanElement>(null);
-  // A row that moves up into "Needs you" glides there, then its fill arrives.
-  const [arrival, setArrival] = useState<number>();
-  const wasNeeds = useRef(needs);
-  useEffect(() => {
-    const was = wasNeeds.current;
-    wasNeeds.current = needs;
-    if (!needs || was) return;
-    const timer = setTimeout(
-      () => setArrival((count) => (count ?? 0) + 1),
-      spring("travel").duration * 1000,
-    );
-    return () => clearTimeout(timer);
-  }, [needs]);
   // The actions are reached with Right Arrow, not Tab.
   useLayoutEffect(() => {
     more.current?.querySelector("button")?.setAttribute("tabindex", "-1");
@@ -182,12 +156,11 @@ function ChatRow({
   return (
     <m.li
       // Read in render, never cached, so a held key and reduced motion reach it.
-      {...glide(`${order}:${needs}`, needs ? "travel" : "smooth")}
+      {...glide(order)}
       data-arrive="row"
       className="chat-row-item"
       onKeyDown={moveInList}
     >
-      <Arrival {...(arrival !== undefined && { at: arrival })} />
       <Item asChild variant="navigator">
         <button
           ref={row}
@@ -351,9 +324,17 @@ export function ChatsView({
     setNewFocus((count) => count + 1);
   }
   const list = useChatList(scope);
-  const [pointerOver, setPointerOver] = useState(false);
-  const placed = usePlaced(list?.chats, pointerOver);
-  const order = placed.map(({ chat }) => chat.id).join();
+  const placed = (list?.chats ?? [])
+    .map((chat) => ({ chat, working: scope === "active" && isLive(chat) }))
+    .sort(
+      (a, b) =>
+        Number(b.working) - Number(a.working) ||
+        Date.parse(b.chat.created_at) - Date.parse(a.chat.created_at) ||
+        a.chat.id.localeCompare(b.chat.id),
+    );
+  const order = placed
+    .map(({ chat, working }) => `${chat.id}:${working}`)
+    .join();
   const now = useNow();
   const workspaceRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrowPane(workspaceRef, STACK_MIN_WIDTH);
@@ -487,27 +468,21 @@ export function ChatsView({
       {list && !list.error && list.chats.length === 0 && (
         <ChatListEmpty scope={scope} />
       )}
-      <ul
-        className="chat-rows"
-        aria-label="Chats"
-        onPointerEnter={() => setPointerOver(true)}
-        onPointerLeave={() => setPointerOver(false)}
-      >
+      <ul className="chat-rows" aria-label="Chats">
         {list &&
-          placed.map(({ chat, needs }, index) => (
+          placed.map(({ chat, working }, index) => (
             <Fragment key={chat.id}>
               {scope === "active" &&
-                (index === 0 || placed[index - 1]?.needs !== needs) && (
+                (index === 0 || placed[index - 1]?.working !== working) && (
                   <li
                     className="chat-list-group text-xs text-muted-foreground"
                     role="presentation"
                   >
-                    {needs ? "Needs you" : "Recent"}
+                    {working ? "Working" : "Not working"}
                   </li>
                 )}
               <ChatRow
                 chat={chat}
-                needs={needs}
                 now={now}
                 order={order}
                 active={open?.kind === "chat" && open.id === chat.id}
