@@ -76,6 +76,12 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "backups-export",
   },
   {
+    title: "Tags",
+    description: "Organize ticket tags into groups with one value per ticket.",
+    keywords: "classification type bug design new group",
+    section: "tags",
+  },
+  {
     title: "New files",
     description: "Files you already attached stay where they are.",
     keywords:
