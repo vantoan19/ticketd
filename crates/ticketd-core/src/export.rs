@@ -292,6 +292,10 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
         "ticket_tag_sync_format",
         "device-local Workspace sync format markers",
     ),
+    (
+        "ticket_tag_sync_known_groups",
+        "device-local history of the group identities used by Workspace sync",
+    ),
     ("sync_notices", "device-local Workspace sync state"),
     ("sync_state", "device-local Workspace sync state"),
     ("ticket_graph_fts", "a search index derived from tickets"),

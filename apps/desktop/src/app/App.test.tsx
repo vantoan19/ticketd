@@ -5138,16 +5138,18 @@ test.each(["All tickets", "Plan"])(
         await screen.findByRole("button", { name: /^Narrow Plan/ }),
       );
     const row = await screen.findByRole("button", { name: /Narrow list row/ });
+    const caption = () =>
+      row.closest("li")?.querySelector(".ticket-navigator-caption");
     expect(row.closest("li")?.getAttribute("data-variant")).toBe("ledger");
     expect(within(row).getByText("T-KQ1")).toBeTruthy();
     expect(within(row).queryByText("narrow")).toBeNull();
-    expect(row.querySelector(".ticket-navigator-caption")).toBeNull();
+    expect(caption()).toBeNull();
 
     fireEvent.click(row);
     await screen.findByRole("textbox", { name: "Title" });
     expect(row.closest("li")?.getAttribute("data-variant")).toBe("navigator");
     expect(within(row).getByText("T-KQ1")).toBeTruthy();
-    expect(row.querySelector(".ticket-navigator-caption")).toBeTruthy();
+    expect(caption()).toBeTruthy();
     expect(within(row).queryByText("narrow")).toBeNull();
     expect(row.querySelector(".ticket-row-state")).toBeNull();
 
@@ -5157,6 +5159,7 @@ test.each(["All tickets", "Plan"])(
     await vi.waitFor(() =>
       expect(row.closest("li")?.getAttribute("data-variant")).toBe("ledger"),
     );
+    expect(caption()).toBeNull();
     expect(document.activeElement).toBe(row);
   },
 );
