@@ -28,6 +28,8 @@ import { addQuote, clearQuotes } from "@/features/chats/quotes";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { ProjectNavigation } from "@/features/documents/navigation";
+import { SettingsNavigation } from "@/lib/settings-navigation";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import {
@@ -84,7 +86,15 @@ const approval: TranscriptItem = {
 async function open(
   chats: MockChat[],
   title?: string,
-  openProject: (id: string) => void = () => {},
+  {
+    openProject = () => {},
+    openSettings = null,
+    signal = fakeChangeSignal(),
+  }: {
+    openProject?: (id: string) => void;
+    openSettings?: React.ContextType<typeof SettingsNavigation>;
+    signal?: ReturnType<typeof fakeChangeSignal>;
+  } = {},
 ) {
   const client = createMockChatClient({
     enabled: true,
@@ -102,16 +112,18 @@ async function open(
     ],
   });
   render(
-    <TestReads>
-      <ProjectNavigation.Provider value={openProject}>
-        <ChatClientContext value={client}>
-          <ChatProvider>
-            <StatusLineRegion>
-              <ChatsView />
-            </StatusLineRegion>
-          </ChatProvider>
-        </ChatClientContext>
-      </ProjectNavigation.Provider>
+    <TestReads signal={signal}>
+      <SettingsNavigation.Provider value={openSettings}>
+        <ProjectNavigation.Provider value={openProject}>
+          <ChatClientContext value={client}>
+            <ChatProvider>
+              <StatusLineRegion>
+                <ChatsView />
+              </StatusLineRegion>
+            </ChatProvider>
+          </ChatClientContext>
+        </ProjectNavigation.Provider>
+      </SettingsNavigation.Provider>
     </TestReads>,
   );
   const first = chats[0];
@@ -3795,7 +3807,7 @@ test("the context popover opens the other Chats here and the Project's tickets",
       ...one({ id: "c2", title: "Alert on-call" }),
     ],
     undefined,
-    openProject,
+    { openProject },
   );
   void client;
   fireEvent.click(button(/^Folder web-app/));
@@ -3979,7 +3991,9 @@ test("a first message that was not sent opens the Chat with the text, and New Ch
   render(
     <ChatClientContext value={client}>
       <ChatProvider>
-        <ChatsView />
+        <TestReads>
+          <ChatsView />
+        </TestReads>
       </ChatProvider>
     </ChatClientContext>,
   );
@@ -4038,7 +4052,9 @@ test.each([false, true])(
     render(
       <ChatClientContext value={{ ...mock, createChat, send }}>
         <ChatProvider>
-          <ChatsView />
+          <TestReads>
+            <ChatsView />
+          </TestReads>
         </ChatProvider>
       </ChatClientContext>,
     );
@@ -4192,7 +4208,7 @@ test("a signed-out Antigravity Chat shows one sign-in instruction and holds its 
 
 test("a linked Project opens its ticket scope and can still be unlinked", async () => {
   const openProject = vi.fn();
-  await open(one({ id: "c1", title: "Limiter" }), undefined, openProject);
+  await open(one({ id: "c1", title: "Limiter" }), undefined, { openProject });
   await linkFromMenu();
   fireEvent.change(
     await screen.findByLabelText(
@@ -4610,7 +4626,9 @@ test("New Chat keeps its Project link and removes it from mentions when the Proj
       <ChatClientContext value={client}>
         <ChatProvider>
           <StatusLineRegion>
-            <ChatsView projects={[{ ...project, archived }]} />
+            <TestReads>
+              <ChatsView projects={[{ ...project, archived }]} />
+            </TestReads>
           </StatusLineRegion>
         </ChatProvider>
       </ChatClientContext>
@@ -5101,34 +5119,111 @@ test("the notice, the request and the message box are one tray; options carry no
   expect(option.getAttribute("aria-keyshortcuts")).toBe("1");
 });
 
-test.each([true, false])(
-  "New Chat shows its guide only when one is in use (%s)",
-  async (active) => {
-    vi.mocked(invoke).mockImplementation(async (command) => {
-      if (command === "workspace_instructions") {
+const workflowGuide = {
+  id: "guide-1",
+  title: "Everyday workflow",
+  body: "## Ticket types",
+  created_at: at,
+  updated_at: at,
+  trashed: false,
+  role: { kind: "workflow_guide" },
+};
+
+function mockWorkflowGuide(active: () => boolean = () => true) {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "workspace_instructions":
         return {
-          active_guide_id: active ? "guide-1" : null,
-          guides: [{ id: "guide-1", heading: "Everyday workflow" }],
+          active_guide_id: active() ? workflowGuide.id : null,
+          guides: [{ id: workflowGuide.id, heading: workflowGuide.title }],
           trashed_guide: null,
           topics: [],
         };
-      }
-      return [];
-    });
-    await open([]);
-    await screen.findByRole("heading", { name: "New Chat" });
-    await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith("workspace_instructions", undefined),
-    );
-    if (active) {
-      expect(
-        await screen.findByRole("button", { name: "Guide: Everyday workflow" }),
-      ).toBeTruthy();
-    } else {
-      noButton(/^Guide:/);
+      case "show_document":
+        return workflowGuide;
+      case "document_version":
+        return [at, false];
+      default:
+        return [];
     }
-  },
-);
+  });
+}
+
+test("New Chat shows its guide only while one is in use", async () => {
+  const signal = fakeChangeSignal();
+  let active = true;
+  mockWorkflowGuide(() => active);
+  await open([], undefined, { signal });
+  expect(
+    await screen.findByRole("button", { name: "Guide: Everyday workflow" }),
+  ).toBeTruthy();
+
+  active = false;
+  act(() => signal.change());
+  await waitFor(() => noButton(/^Guide:/));
+});
+
+test("New Chat opens the active guide over the draft and restores focus when it closes", async () => {
+  mockWorkflowGuide();
+  await open([], undefined, { openSettings: vi.fn() });
+  const user = userEvent.setup();
+  const input = composer("Describe a task or ask a question");
+  await user.type(input, "A draft to keep");
+  const trigger = await screen.findByRole("button", {
+    name: "Guide: Everyday workflow",
+  });
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  const popover = await screen.findByRole("dialog", { name: "Workflow guide" });
+  expect(within(popover).getByText(workflowGuide.title)).toBeTruthy();
+  expect(
+    within(popover).getByText(
+      "Workflow guide, sent with your first message. It isn't shown in the Chat.",
+    ),
+  ).toBeTruthy();
+  expect(
+    within(popover).getByRole("button", { name: "Open Instructions" }),
+  ).toBeTruthy();
+  const edit = within(popover).getByRole("button", { name: "Open guide" });
+  await user.tab();
+  expect(document.activeElement).toBe(edit);
+  await user.keyboard("{Enter}");
+  const editor = await screen.findByRole("dialog", { name: "Workflow guide" });
+  expect(invoke).toHaveBeenCalledWith("show_document", {
+    id: workflowGuide.id,
+  });
+  expect(within(editor).getByRole("textbox", { name: "Title" })).toHaveProperty(
+    "value",
+    workflowGuide.title,
+  );
+  expect(within(editor).getByText("Active workflow guide")).toBeTruthy();
+  expect(within(editor).getByText("Kept in Documents")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(input).toHaveProperty("value", "A draft to keep");
+});
+
+test("the New Chat guide popover opens Instructions in Settings", async () => {
+  mockWorkflowGuide();
+  const openSettings = vi.fn();
+  await open([], undefined, { openSettings });
+  const trigger = await screen.findByRole("button", {
+    name: "Guide: Everyday workflow",
+  });
+  const user = userEvent.setup();
+  await user.click(trigger);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+
+  await user.click(trigger);
+  await user.click(
+    await screen.findByRole("button", { name: "Open Instructions" }),
+  );
+  expect(openSettings).toHaveBeenCalledWith("instructions");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
 
 test("with no Chat open the detail pane is New Chat, and the pencil keeps its draft", async () => {
   await open(one({ id: "c1", title: "Limiter" }));

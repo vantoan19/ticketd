@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { TestReads } from "@/lib/workspace-reads/testing";
 import {
   act,
   cleanup,
@@ -89,7 +90,9 @@ async function show(
   render(
     <ChatClientContext value={client}>
       <ChatProvider>
-        <ChatsView />
+        <TestReads>
+          <ChatsView />
+        </TestReads>
       </ChatProvider>
     </ChatClientContext>,
   );

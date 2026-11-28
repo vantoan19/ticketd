@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { TestReads } from "@/lib/workspace-reads/testing";
 import {
   act,
   cleanup,
@@ -66,7 +67,9 @@ async function open(chat: MockChat, tree = (view: React.ReactNode) => view) {
       <ChatProvider>
         {tree(
           <StatusLineRegion>
-            <ChatsView />
+            <TestReads>
+              <ChatsView />
+            </TestReads>
           </StatusLineRegion>,
         )}
       </ChatProvider>
@@ -157,7 +160,9 @@ test("a Chat asks the pane's status line to rise from its tray, not from the pan
     <ChatClientContext value={client}>
       <ChatProvider>
         <StatusLineContext value={region}>
-          <ChatsView />
+          <TestReads>
+            <ChatsView />
+          </TestReads>
         </StatusLineContext>
       </ChatProvider>
     </ChatClientContext>,
