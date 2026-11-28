@@ -1,10 +1,6 @@
 .plan-overview {
-  --plan-overview-background: var(--surface);
-  background: var(--plan-overview-background);
+  background: var(--surface);
   color: var(--foreground);
-}
-.plan-overview:where([data-width~="max-600"]) {
-  --plan-overview-background: var(--background);
 }
 .plan-overview-purpose,
 .plan-overview-links,
@@ -17,6 +13,7 @@
   line-height: var(--text-doc-line);
 }
 .plan-overview-purpose-edit {
+  font-size: inherit;
   text-align: start;
 }
 .plan-overview-title,
@@ -55,7 +52,7 @@
 }
 .plan-overview-strip-mark {
   border-radius: calc(var(--radius) / 2);
-  box-shadow: 0 0 0 2px var(--plan-overview-background);
+  box-shadow: 0 0 0 2px var(--surface);
 }
 :is(.plan-overview-strip-band, .plan-overview-strip-mark)[data-status="done"] {
   background: var(--seg-done);
@@ -92,7 +89,7 @@
   border-radius: inherit;
 }
 .plan-overview-strip-mark:is([data-status="blocked"], [data-status="held"]) {
-  background: var(--plan-overview-background);
+  background: var(--surface);
 }
 :is(.plan-overview-swatch, .plan-overview-strip-mark)[data-status="blocked"] {
   border: 1px solid var(--control-boundary);
