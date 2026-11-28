@@ -2619,12 +2619,17 @@ impl Chats {
         Ok(())
     }
 
-    /// Probes the Chat's harness again. When it is not usable, says why. When it is:
-    /// a Chat stopped by a failed start tries that start again, and a failure of the
-    /// last turn stops being told as a problem, since what the probe can see is in
-    /// order. No input is sent by this.
+    /// Checks the current problem. A storage failure is reconciled by the supervisor.
+    /// For harness problems, a readiness probe can clear a past failure or retry a start.
+    /// No input is sent by this.
     pub async fn check_again(&self, chat_id: &str) -> Outcome<()> {
         let host = self.host()?;
+        if matches!(
+            self.live(chat_id).problem,
+            Some(ChatProblem::StorageFailed { .. })
+        ) {
+            return Ok(host.recover_storage(chat_id).await?);
+        }
         self.recheck_folders().await?;
         let workspace = self.workspace()?;
         let chat = workspace.chat(chat_id)?;
