@@ -41,6 +41,7 @@ export function FileUnreadDot() {
 
 export function AttachmentRow({
   row,
+  homeInSet,
   availability,
   availabilityKnown,
   open,
@@ -50,6 +51,7 @@ export function AttachmentRow({
   query = "",
 }: {
   row: AttachmentSearchResult | AttachmentBrowseRow;
+  homeInSet: boolean;
   availability: Availability | undefined;
   /** Until the desktop's copies are known, a file in the sync storage is not called missing. */
   availabilityKnown: boolean;
@@ -97,15 +99,23 @@ export function AttachmentRow({
   const facts = [
     family !== "image" && fileCaption(file, pages),
     downloading ? "Downloading…" : storage,
-    context,
   ]
     .filter(Boolean)
     .join(" · ");
+  const ticketHome = "home" in row && row.home?.kind === "ticket";
   const captionId = `attachment-row-${file.id}`;
   const unread = "opened" in row && !row.opened;
   return (
     <Item asChild variant="navigator">
-      <li className="attachment-mrow" data-open={open || undefined}>
+      <li
+        className="attachment-mrow"
+        data-open={open || undefined}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          primary.current?.focus();
+          setActionsOpen(true);
+        }}
+      >
         <button
           ref={primary}
           type="button"
@@ -159,7 +169,7 @@ export function AttachmentRow({
                 />
               )}
               {unread && <FileUnreadDot />}
-              <span className="attachment-mrow-caption-text">
+              <span className="attachment-mrow-facts">
                 {addedAt && time && (
                   <Tooltip content={formatDateTime(addedAt)}>
                     <time dateTime={addedAt}>{time}</time>
@@ -168,6 +178,15 @@ export function AttachmentRow({
                 {time && facts && " · "}
                 {facts}
               </span>
+              {context && (
+                <span
+                  className={homeInSet ? "sr-only" : "attachment-mrow-home"}
+                  data-reference={ticketHome || undefined}
+                >
+                  {(time || facts) && " · "}
+                  {context}
+                </span>
+              )}
             </span>
           </span>
         </button>
@@ -177,6 +196,8 @@ export function AttachmentRow({
               <IconButton
                 label={`More actions for ${file.display_name}`}
                 tooltipSide="top"
+                variant="secondary"
+                size="icon-row-action"
                 tabIndex={-1}
               >
                 <Ellipsis />

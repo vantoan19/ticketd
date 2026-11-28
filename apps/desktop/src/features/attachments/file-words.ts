@@ -14,7 +14,7 @@ export const FILE_TYPE_LABELS = {
   all: "All types",
   pictures: "Pictures",
   pdfs: "PDFs",
-  reports: "Reports",
+  reports: "Reports (HTML)",
   text: "Text and logs",
   archives: "Archives",
   video: "Video",

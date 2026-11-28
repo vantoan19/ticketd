@@ -26,7 +26,11 @@ export function AttachmentWorkList({
       {view.groups.map(({ plan, id, open, files, entries }) => {
         const label = plan?.name ?? "Open tickets";
         return (
-          <section key={id}>
+          <section
+            key={id}
+            className="attachment-work-group"
+            data-open={open || undefined}
+          >
             <GroupHeader
               label={label}
               count={files.length}
@@ -40,7 +44,10 @@ export function AttachmentWorkList({
         );
       })}
       {view.finishedCount > 0 && (
-        <section>
+        <section
+          className="attachment-work-group attachment-finished-group"
+          data-open={view.finished.open || undefined}
+        >
           <GroupHeader
             label="Finished work"
             count={view.finishedCount}
@@ -61,7 +68,7 @@ export function AttachmentWorkList({
         </section>
       )}
       {view.unusedCount > 0 && (
-        <section>
+        <section className="attachment-work-group">
           <GroupHeader
             label={`Unused · ${formatSize(view.work?.unused_size_bytes ?? 0)}`}
             count={view.unusedCount}

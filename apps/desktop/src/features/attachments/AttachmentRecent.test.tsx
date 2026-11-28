@@ -82,7 +82,7 @@ test("Recent puts same-day files from one home in a stack under local day headin
   render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   const today = await screen.findByRole("list", { name: "Today" });
-  expect(screen.getByRole("heading", { name: "Today" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: /^Today\s*4$/ })).toBeTruthy();
   const stack = within(today).getByRole("button", {
     name: "Release evidence, 4 files",
   });
@@ -96,13 +96,13 @@ test("Recent puts same-day files from one home in a stack under local day headin
   expect(screen.getByRole("button", { name: "Manual.pdf" })).toBeTruthy();
   expect(
     screen.getByRole("heading", {
-      name: older.toLocaleDateString(undefined, {
+      name: `${older.toLocaleDateString(undefined, {
         month: "short",
         day: "numeric",
         ...(older.getFullYear() !== new Date().getFullYear()
           ? { year: "numeric" }
           : {}),
-      }),
+      })} 1`,
     }),
   ).toBeTruthy();
   fireEvent.click(stack);
@@ -131,10 +131,8 @@ async function filesMenu() {
 
 async function choose(name: string, option: string | RegExp) {
   const menu = await filesMenu();
-  fireEvent.keyDown(within(menu).getByRole("menuitem", { name }), {
-    key: "ArrowRight",
-  });
-  fireEvent.click(await screen.findByRole("menuitemradio", { name: option }));
+  const group = within(menu).getByRole("group", { name });
+  fireEvent.click(within(group).getByRole("menuitemradio", { name: option }));
 }
 
 test("Recent shows a known page count even for a PDF too large for a still", async () => {
@@ -209,7 +207,19 @@ test("the Files menu counts types and clears its one Type chip", async () => {
   render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "Archive.zip" });
-  await choose("Type", /^PDFs\s*1$/);
+  const menu = await filesMenu();
+  const sort = within(menu).getByRole("group", { name: "Sort by" });
+  const type = within(menu).getByRole("group", { name: "Type" });
+  expect(within(sort).getAllByRole("menuitemradio")).toHaveLength(4);
+  expect(within(type).getAllByRole("menuitemradio")).toHaveLength(7);
+  expect(
+    within(type).getByRole("menuitemradio", {
+      name: /^Reports \(HTML\)\s*0$/,
+    }),
+  ).toBeTruthy();
+  fireEvent.click(
+    within(type).getByRole("menuitemradio", { name: /^PDFs\s*1$/ }),
+  );
   const clear = await screen.findByRole("button", {
     name: "Remove filter PDFs",
   });
@@ -353,21 +363,19 @@ test("Files waits while the navigator is hovered, then keeps old type counts on 
   const failure = await within(navigator).findByRole("alert");
   expect(failure.textContent).toContain("type counts");
   let menu = await filesMenu();
-  fireEvent.keyDown(within(menu).getByRole("menuitem", { name: "Type" }), {
-    key: "ArrowRight",
-  });
-  await screen.findByRole("menuitemradio", { name: /^PDFs\s*4$/ });
-  await user.keyboard("{Escape}{Escape}");
+  expect(
+    within(menu).getByRole("menuitemradio", { name: /^PDFs\s*4$/ }),
+  ).toBeTruthy();
+  await user.keyboard("{Escape}");
 
   count = 6;
   canRead = true;
   fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   menu = await filesMenu();
-  fireEvent.keyDown(within(menu).getByRole("menuitem", { name: "Type" }), {
-    key: "ArrowRight",
-  });
-  await screen.findByRole("menuitemradio", { name: /^PDFs\s*6$/ });
+  expect(
+    within(menu).getByRole("menuitemradio", { name: /^PDFs\s*6$/ }),
+  ).toBeTruthy();
 });
 
 function browseCounts(pdfs: number) {
