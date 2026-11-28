@@ -7,7 +7,7 @@ import { MotionProvider } from "@/components/ui/motion";
 import type { Ticket } from "@/lib/api/client";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { frames } from "@/test/motion-clock";
-import { motionTestbed } from "@/test/motion-testbed";
+import { motionTestbed, SETTLED_MS } from "@/test/motion-testbed";
 import { TicketListPane } from "./TicketListPane";
 import { useBulkEdit } from "./useBulkEdit";
 import type { TicketWorkspace } from "./useTicketWorkspace";
@@ -20,7 +20,7 @@ import type { TicketWorkspace } from "./useTicketWorkspace";
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
 
-motionTestbed();
+const testbed = motionTestbed();
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   vi.stubGlobal(
@@ -73,9 +73,18 @@ type State = {
   layout: "list" | "board";
   tickets: Ticket[];
   tags?: string;
+  tagGroups?: TicketWorkspace["tagGroups"];
+  selected?: string | null;
 };
 
-function workspaceOf({ loading, layout, tickets, tags = "" }: State) {
+function workspaceOf({
+  loading,
+  layout,
+  tickets,
+  tags = "",
+  tagGroups = [],
+  selected = null,
+}: State) {
   const counts = {
     total: tickets.length,
     todo: tickets.length,
@@ -100,7 +109,7 @@ function workspaceOf({ loading, layout, tickets, tags = "" }: State) {
     plan: "",
     status: "",
     tags,
-    tagGroups: [],
+    tagGroups,
     availability: "",
     family: "",
     source: "all",
@@ -114,7 +123,7 @@ function workspaceOf({ loading, layout, tickets, tags = "" }: State) {
     scopeTotal: tickets.length,
     total: tickets.length,
     grouped: false,
-    selected: null,
+    selected,
     loading,
     refresh: vi.fn(),
     scopeName: "All tickets",
@@ -260,4 +269,33 @@ test("filters changing while the row is open do not close it", () => {
   );
   expect(chipRow()?.getAttribute("data-open")).toBe("true");
   expect(screen.getByLabelText("Active filters").textContent).toContain("ui");
+});
+
+test("a grouped filter releases a selected row that no longer matches", async () => {
+  const first = ticket(1);
+  const second = ticket(2);
+  const { rerender } = render(
+    <Pane
+      loading={false}
+      layout="list"
+      tickets={[first, second]}
+      selected={first.reference}
+    />,
+  );
+  expect(rowOf(first.title)).toBeTruthy();
+  rerender(
+    <Pane
+      loading={false}
+      layout="list"
+      tickets={[second]}
+      selected={first.reference}
+      tagGroups={[
+        { group_id: "type", tag_ids: ["design"], include_empty: false },
+      ]}
+    />,
+  );
+  await frames();
+  await testbed.advance(SETTLED_MS);
+  expect(screen.queryByText(first.title)).toBeNull();
+  expect(rowOf(second.title)).toBeTruthy();
 });

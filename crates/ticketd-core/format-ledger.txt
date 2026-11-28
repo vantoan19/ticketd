@@ -1267,8 +1267,11 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + column ticket_tag_definitions.icon
 
 ## 110
++ table ticket_tag_group_removals
 + table ticket_tag_sync_format
 + table ticket_tag_sync_known_groups
++ column ticket_tag_group_removals.group_id
++ column ticket_tag_group_removals.receipt
 + column ticket_tag_sync_format.ticket_id
 + column ticket_tag_sync_known_groups.id
 + trigger sync_capture_ticket_tag_appearance_INSERT

@@ -10,10 +10,12 @@ use rusqlite::{Connection, params};
 /// Strip tag group schema from a populated fixture representing a format before 107.
 pub fn remove_ticket_tag_group_schema(fixture: &Connection) -> rusqlite::Result<()> {
     fixture.execute_batch(
-        "DROP TRIGGER IF EXISTS ticket_tag_sync_known_group;
-         DROP TABLE IF EXISTS ticket_tag_sync_known_groups;
-         DROP TRIGGER IF EXISTS ticket_tag_sync_format_insert;
+        "DROP TRIGGER IF EXISTS ticket_tag_sync_format_insert;
+         DROP TRIGGER IF EXISTS ticket_tag_sync_known_group;
          DROP TABLE IF EXISTS ticket_tag_sync_format;
+         DROP TABLE IF EXISTS ticket_tag_sync_known_groups;
+         DROP TABLE IF EXISTS ticket_tag_group_removals;
+         DROP INDEX IF EXISTS ticket_tag_move_undo_receipts;
          DROP TRIGGER ticket_tag_one_value;
          DROP INDEX ticket_tags_by_name;
          DROP TABLE ticket_tag_appearance;

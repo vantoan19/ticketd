@@ -10,11 +10,13 @@ export function FieldValue({
   field,
   value,
   against,
+  imagePng,
   mark = "ins",
 }: {
   field: string;
   value: string;
   against?: string;
+  imagePng?: string | undefined;
   mark?: "ins" | "del";
 }) {
   // Choosing an empty value clears the other side's text: say so, never a blank card.
@@ -27,7 +29,20 @@ export function FieldValue({
         {value}
       </span>
     );
-  if (field !== "body") return <span className="sync-value">{value}</span>;
+  if (field !== "body")
+    return (
+      <span className="sync-value">
+        {imagePng && (
+          <img
+            alt=""
+            draggable={false}
+            className="size-8 shrink-0 object-contain"
+            src={`data:image/png;base64,${imagePng}`}
+          />
+        )}
+        {value}
+      </span>
+    );
   const Mark = mark;
   const parts =
     against === undefined

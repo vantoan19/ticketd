@@ -10,7 +10,11 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { BridgeFailure } from "@/lib/api/bridge-failure";
-import { syncReview, type Conflict } from "@/lib/sync-review-api";
+import {
+  syncReview,
+  type Conflict,
+  type ConflictSummary,
+} from "@/lib/sync-review-api";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { ConflictReview } from "./ConflictReview";
 import { dayTime } from "./labels";
@@ -61,10 +65,10 @@ const shown = conflict.fields[0]!.detected_at;
 
 const onClose = vi.fn();
 const onResolved = vi.fn();
-const open = () =>
+const open = (entry: ConflictSummary = summary) =>
   render(
     <ConflictReview
-      conflict={summary}
+      conflict={entry}
       onClose={onClose}
       onResolved={onResolved}
     />,
@@ -107,6 +111,46 @@ test("this desktop's value is preselected and saving keeps it", async () => {
     expect.any(String),
   );
   expect(onClose).toHaveBeenCalled();
+});
+
+test("uploaded tag images are shown beside their corresponding desktop choices", async () => {
+  const local =
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGOQ7DnxH4QBEucE2SaWMZYAAAAASUVORK5CYII=";
+  const remote =
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGN4Fq/xH4QBFcEE2aSWVnsAAAAASUVORK5CYII=";
+  const entry: ConflictSummary = {
+    ...summary,
+    kind: "ticket_tag_appearance",
+    reference: null,
+    title: "bug",
+    fields: ["icon"],
+  };
+  const icon = {
+    ...conflict.fields[0]!,
+    field: "icon",
+    local: "Uploaded image",
+    local_image_png: local,
+    remote: "Uploaded image",
+    remote_image_png: remote,
+  };
+  vi.mocked(syncReview.conflict).mockResolvedValue({
+    ...entry,
+    local_device: conflict.local_device,
+    fields: [icon],
+  });
+  open(entry);
+  const localChoice = await screen.findByRole("radio", {
+    name: "Icon from this desktop: Uploaded image",
+  });
+  const remoteChoice = screen.getByRole("radio", {
+    name: "Icon from Studio desktop: Uploaded image",
+  });
+  expect(localChoice.querySelector("img")?.src).toBe(
+    `data:image/png;base64,${local}`,
+  );
+  expect(remoteChoice.querySelector("img")?.src).toBe(
+    `data:image/png;base64,${remote}`,
+  );
 });
 
 test("a side is picked per field and the Description can be edited instead", async () => {

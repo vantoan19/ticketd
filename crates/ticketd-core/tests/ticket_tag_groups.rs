@@ -42,17 +42,24 @@ fn bulk_classification_replaces_and_records_the_value_on_each_ticket() {
             .collect(),
     };
     let original = workspace.write(Some("classify"), request()).unwrap();
+    assert_eq!(
+        workspace.show_ticket(&typed).unwrap().tags,
+        ["design", "desktop"]
+    );
     drop(workspace);
 
     let mut workspace = Workspace::open(&path).unwrap();
+    workspace.add_tag(&typed, "bug").unwrap();
+    let newer_history = workspace.ticket_history(&typed).unwrap();
     assert_eq!(
         workspace.write(Some("classify"), request()).unwrap(),
         original
     );
     assert_eq!(
         workspace.show_ticket(&typed).unwrap().tags,
-        ["design", "desktop"]
+        ["bug", "desktop"]
     );
+    assert_eq!(workspace.ticket_history(&typed).unwrap(), newer_history);
     assert_eq!(
         workspace.show_ticket(&untyped).unwrap().tags,
         ["design", "urgent"]

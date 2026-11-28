@@ -1,0 +1,9 @@
+# Grouped ticket tag choices use Workspace sync field merging
+
+A set merge can keep two choices made offline for a group that allows one value per ticket. This decision supersedes the set merge in [ADR 0011](0011-markdown-file-sync-through-google-drive.md) for grouped ticket assignments by treating each group as one field, with competing choices or clears going to Needs review. Ordinary ticket tags and Document tags use set merging.
+
+## Consequences
+
+The ordered group layout is one record so membership and order travel together. Each tag's appearance has its own bounded record so independent edits can merge and receiving desktops can render a thumbnail without the source file.
+
+Grouped selections use ticket file format 6, including after a clear or a move to Other tags. Earlier desktops skip those files and hold pending writes until upgraded. The [sync file rules](../sync-file-format.md#ticket-tag-groups) specify retry behavior when the layout and assignments arrive in separate passes.

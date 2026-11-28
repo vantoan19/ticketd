@@ -584,6 +584,7 @@ function TicketListBody({
                         plan,
                         status,
                         tags,
+                        workspace.tagGroups,
                         availability,
                         family,
                         source,

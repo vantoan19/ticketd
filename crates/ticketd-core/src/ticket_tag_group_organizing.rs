@@ -12,6 +12,7 @@ use crate::{
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RemovedTicketTagGroup {
     pub group: TicketTagGroup,
+    removal_id: String,
     previous_order: Vec<String>,
     tags: Vec<RemovedGroupTag>,
 }
@@ -20,6 +21,16 @@ pub struct RemovedTicketTagGroup {
 struct RemovedGroupTag {
     id: String,
     name: String,
+}
+
+pub(crate) fn migrate_removal_receipts(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS ticket_tag_group_removals (
+            group_id TEXT PRIMARY KEY,
+            receipt TEXT NOT NULL
+        );",
+    )?;
+    Ok(())
 }
 
 impl Workspace {
@@ -110,11 +121,18 @@ impl Workspace {
                 [group_id],
             )?;
             scope.execute("DELETE FROM ticket_tag_groups WHERE id = ?1", [group_id])?;
-            Ok(RemovedTicketTagGroup {
+            let removal = RemovedTicketTagGroup {
                 group,
+                removal_id: uuid::Uuid::new_v4().to_string(),
                 previous_order,
                 tags,
-            })
+            };
+            scope.execute(
+                "INSERT INTO ticket_tag_group_removals (group_id, receipt) VALUES (?1, ?2)
+                 ON CONFLICT(group_id) DO UPDATE SET receipt = excluded.receipt",
+                params![group_id, serde_json::to_string(&removal)?],
+            )?;
+            Ok(removal)
         })
     }
 
@@ -129,6 +147,17 @@ impl Workspace {
         }
         write_scope::run(&self.connection, |scope| {
             let name = validate_group_name(&group.name)?;
+            // The Desktop sends the receipt back. Match the whole receipt before
+            // using its values, and roll this deletion back if restoration fails.
+            if scope.execute(
+                "DELETE FROM ticket_tag_group_removals WHERE group_id = ?1 AND receipt = ?2",
+                params![group.id, serde_json::to_string(removal)?],
+            )? == 0
+            {
+                return Err(restore_conflict(
+                    "this group removal is no longer available to undo",
+                ));
+            }
             let name_key = name.to_lowercase();
             let mut groups = group_positions(scope)?;
             if groups.iter().any(|(_, id)| id == &group.id) {

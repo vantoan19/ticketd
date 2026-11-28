@@ -37,7 +37,7 @@ The limit: detection needs the app to be launched on one copy and a run of each 
 
 There are no numeric aliases such as `T-42`.
 
-Each relationship is written in exactly one file (a dependency in the blocked ticket, a parent in the child, tag selections in the tagged record), so no relationship can disagree with itself across two files.
+Each relationship is written in exactly one file (a dependency in the blocked ticket, a parent in the child, tags in the tagged record), so no relationship can disagree with itself across two files.
 
 ## Merging
 
@@ -51,7 +51,7 @@ Each device keeps a copy of every file as it was last synced. When a record chan
 - **Different external issues linked to the same ticket:** a change to the provider or external ID takes its complete source fields with it. When two devices link the ticket to different issues, the lower provider and external ID pair in text order wins on every device. If two devices observe different IDs for an already-linked GitHub issue during host verification or a transfer, the later observation determines the issue ID and location, and authority merges like any other field.
 - **Source fields refreshed on two devices:** the refresh with the later `source_updated_at` wins as a whole for the fields a refresh writes (state category, state name, update time, locator, display, URL, and discovery partition). No review. Who holds authority over the ticket is not part of a refresh and merges like any other field, so taking a ticket over on one device survives a refresh on another.
 
-The Workspace tag layout holds the ordered groups and membership. Each tag has its own bounded appearance file, including a thumbnail if one was uploaded. For ticket assignments each group is one field, so a selection and a clear can conflict. Ordinary ticket tags and all Document tags still merge as sets. A device interprets the selections under the current membership when comparing changes. If a pending layout would create overlapping ticket values, it stays in the last-synced state for retry until the affected assignments fit. See the [ticket tag file rules](../sync-file-format.md#ticket-tag-groups).
+[ADR 0031](0031-grouped-ticket-tag-choices-use-sync-fields.md) specifies the merge rule for grouped ticket tags.
 
 No duplicate ticket or conflict-copy file is ever created. A file that cannot be read is skipped with a Needs attention notice and changes nothing locally.
 

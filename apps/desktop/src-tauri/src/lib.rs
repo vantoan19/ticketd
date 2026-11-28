@@ -133,6 +133,7 @@ impl From<ticketd_core::Error> for BridgeFailure {
             },
             ticketd_core::Error::DependencyReviewChanged
             | ticketd_core::Error::SyncReviewChanged
+            | ticketd_core::Error::TicketTagMoveMembershipChanged
             | ticketd_core::Error::TicketTagMoveReviewChanged => {
                 Self::coded("review_changed", error.to_string())
             }
