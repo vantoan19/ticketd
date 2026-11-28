@@ -41,3 +41,16 @@
   object-fit: cover;
   object-position: top;
 }
+
+.file-thumb[data-size="stack"] {
+  width: 32px;
+  height: 24px;
+}
+.file-thumb[data-size="stack"] img {
+  object-fit: cover;
+  object-position: top;
+}
+.file-thumb[data-size="stack"] svg {
+  width: 14px;
+  height: 14px;
+}
