@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::{Command, Output};
 use ticketd_core::{
-    Document, DocumentPatch, InstructionTopic, Workspace, WriteRequest, WriteResult,
+    Document, DocumentPatch, InstructionTopic, RecordKind, Workspace, WriteRequest, WriteResult,
 };
 
 #[allow(clippy::unwrap_used)]
@@ -161,6 +161,7 @@ fn the_json_write_command_keeps_instruction_actions_in_settings() {
         serde_json::json!({ "operation": "duplicate_workflow_guide", "id": "guide" }),
         serde_json::json!({ "operation": "trash_workflow_guide", "id": "guide" }),
         serde_json::json!({ "operation": "undo_trash_workflow_guide", "id": "guide", "was_active": true }),
+        serde_json::json!({ "operation": "resolve_sync_conflict", "kind": "workspace_instructions", "id": "setting", "resolutions": [] }),
     ] {
         std::fs::write(&file, request.to_string()).unwrap();
         let output = invoke(&workspace, &["write", file.to_str().unwrap()]);
@@ -175,5 +176,132 @@ fn the_json_write_command_keeps_instruction_actions_in_settings() {
     assert_eq!(
         run(&workspace, &["instructions"]),
         "No instructions in this Workspace.\n"
+    );
+}
+
+#[test]
+fn changing_documents_from_the_cli_keeps_instruction_text_in_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let request = dir.path().join("change.json");
+    let file = request.to_str().unwrap();
+    let mut workspace = Workspace::open(&path).unwrap();
+    let guide = write_instructions(
+        &mut workspace,
+        WriteRequest::CreateWorkflowGuide,
+        DocumentPatch::default(),
+    );
+    let topic = write_instructions(
+        &mut workspace,
+        WriteRequest::CreateTopicInstructions {
+            topic: InstructionTopic::Files,
+        },
+        DocumentPatch::default(),
+    );
+    let document = workspace
+        .create_document(Some("Ordinary Document"), "Ordinary body")
+        .unwrap();
+
+    for instruction in [guide, topic] {
+        std::fs::write(
+            &request,
+            serde_json::json!({
+                "operation": "change_document",
+                "id": instruction.id,
+                "patch": { "body": "Agent edit" }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        for command in [
+            vec![
+                "document",
+                "change",
+                &instruction.id,
+                "--body",
+                "Agent edit",
+            ],
+            vec![
+                "document",
+                "change",
+                &instruction.id,
+                "--body",
+                "Agent edit",
+                "--request-id",
+                "change",
+            ],
+            vec!["write", file],
+        ] {
+            let output = invoke(&path, &command);
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{command:?} succeeded");
+            assert!(
+                error.contains("manage Workspace instructions in Settings"),
+                "{error}"
+            );
+        }
+        assert_eq!(
+            workspace.show_document(&instruction.id).unwrap().body,
+            instruction.body
+        );
+
+        workspace
+            .change_document(
+                &instruction.id,
+                DocumentPatch {
+                    body: Some("A person's edit".into()),
+                    ..DocumentPatch::default()
+                },
+            )
+            .unwrap();
+        let version = workspace
+            .versions(RecordKind::Document, &instruction.id)
+            .unwrap()[0]
+            .id;
+        std::fs::write(
+            &request,
+            serde_json::json!({ "operation": "restore_version", "id": version }).to_string(),
+        )
+        .unwrap();
+        let output = invoke(&path, &["write", file]);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && error.contains("manage Workspace instructions in Settings"),
+            "{error}"
+        );
+        assert_eq!(
+            workspace.show_document(&instruction.id).unwrap().body,
+            "A person's edit"
+        );
+
+        run(&path, &["document", "trash", &instruction.id]);
+        assert!(workspace.show_document(&instruction.id).unwrap().trashed);
+        run(&path, &["document", "restore", &instruction.id]);
+        assert!(!workspace.show_document(&instruction.id).unwrap().trashed);
+        assert!(workspace.active_workflow_guide().unwrap().is_none());
+    }
+
+    std::fs::write(
+        &request,
+        serde_json::json!({
+            "operation": "change_document",
+            "id": document.id,
+            "patch": { "body": "JSON edit" }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    run(&path, &["write", file, "--request-id", "ordinary-write"]);
+    assert_eq!(
+        workspace.show_document(&document.id).unwrap().body,
+        "JSON edit"
+    );
+    run(
+        &path,
+        &["document", "change", &document.id, "--body", "Direct edit"],
+    );
+    assert_eq!(
+        workspace.show_document(&document.id).unwrap().body,
+        "Direct edit"
     );
 }

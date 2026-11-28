@@ -236,6 +236,8 @@ pub enum Error {
     NotWorkflowGuide(String),
     #[error("the title of these topic instructions is fixed")]
     FixedInstructionsTitle,
+    #[error("manage Workspace instructions in Settings › AI › Instructions")]
+    InstructionsRequireDesktop,
     #[error(
         "unknown instructions topic '{0}'; use tickets, updates, documents, files, evidence or plans"
     )]
