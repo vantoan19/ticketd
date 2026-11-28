@@ -19,8 +19,10 @@ import {
 } from "@/features/sync/sync-fixtures";
 import { useSyncNavigation, useSyncStatus } from "@/features/sync/sync-status";
 import { workspaceClient } from "@/lib/api/workspace";
+import { s3Api } from "@/lib/s3-api";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { onSyncStatus, syncApi, type SyncStatus } from "@/lib/sync-api";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { SidebarSyncStatus } from "./SidebarSyncStatus";
 
 vi.mock("@/lib/sync-api", async (original) => ({
@@ -148,6 +150,62 @@ test("shows Workspace facts, uploads from the row and opens the existing storage
   expect(api.syncNow).toHaveBeenCalledTimes(1);
 });
 
+test("only the latest folder-opening attempt can show its failure", async () => {
+  const trigger = await mount(syncStatus(), "Everything is synced");
+  const card = await details(trigger, "Google Drive");
+  const openFolder = card.getByRole("button", { name: "Open in Google Drive" });
+  const first = deferred<void>();
+  api.openFolder.mockReturnValueOnce(first.promise).mockResolvedValueOnce();
+
+  fireEvent.click(openFolder);
+  fireEvent.click(openFolder);
+  await act(async () => first.reject(hostFailure("Drive failed")));
+  expect(card.queryByRole("alert")).toBeNull();
+
+  api.openFolder.mockRejectedValueOnce(hostFailure("Drive failed"));
+  fireEvent.click(openFolder);
+  expect((await card.findByRole("alert")).textContent).toContain(
+    "Couldn't open in google drive",
+  );
+});
+
+test("folder-opening failures follow the current Workspace connection", async () => {
+  const drive = syncStatus({ folder: { id: "drive-folder", name: "ticketd" } });
+  const s3 = syncStatus({
+    provider: "s3",
+    account: "AWS account",
+    folder: { id: "s3-folder", name: "ticketd" },
+    s3: {
+      bucket: "example",
+      prefix: "sync/",
+      profile: "work",
+      aws_cli_path: null,
+    },
+  });
+  vi.spyOn(s3Api, "folderLinks").mockResolvedValue({
+    address: "s3://example/sync/ticketd/",
+    console: true,
+  });
+  const trigger = await mount(drive, "Everything is synced");
+  const card = await details(trigger, "Google Drive");
+  api.openFolder.mockRejectedValueOnce(hostFailure("Drive failed"));
+  fireEvent.click(card.getByRole("button", { name: "Open in Google Drive" }));
+  expect(await card.findByRole("alert")).toBeTruthy();
+
+  act(() => sendStatus(s3));
+  const s3Card = within(screen.getByRole("region", { name: "S3 details" }));
+  expect(s3Card.queryByRole("alert")).toBeNull();
+  const opening = deferred<void>();
+  api.openFolder.mockReturnValueOnce(opening.promise);
+  fireEvent.click(
+    await s3Card.findByRole("button", { name: "Open in AWS console" }),
+  );
+  act(() => sendStatus(notConnected()));
+  act(() => sendStatus(s3));
+  await act(async () => opening.reject(hostFailure("S3 failed")));
+  expect(s3Card.queryByRole("alert")).toBeNull();
+});
+
 test("live status changes show definite first-sync progress and settle without polling", async () => {
   const status = syncStatus();
   const trigger = await mount(status, "Everything is synced");
@@ -236,22 +294,33 @@ test("signed-out S3 disables refresh and keeps its sign-in action and progress",
   expect(api.recover).toHaveBeenCalledTimes(1);
 });
 
-test("a conflict takes precedence over offline and Review opens the Inbox", async () => {
-  const trigger = await mount(
-    syncStatus({
-      state: "needs_attention",
-      needs_review: [change],
-      recovery: "offline",
-    }),
-    "1 thing needs you",
-  );
-  const card = await details(trigger, "Google Drive");
-  expect(card.getByText("A Workspace change")).toBeTruthy();
-  expect(card.getByText(/when you are back online/)).toBeTruthy();
-  fireEvent.click(card.getByRole("button", { name: "Review" }));
-  expect(openReview).toHaveBeenCalledTimes(1);
-  expect(screen.queryByRole("dialog")).toBeNull();
-});
+test.each([
+  ["offline", "3 changes are saved here and upload when you are back online."],
+  ["rate_limited", "3 changes are saved here and upload a little later."],
+] as const)(
+  "a conflict takes precedence over %s and Review opens the Inbox",
+  async (recovery, explanation) => {
+    const trigger = await mount(
+      syncStatus({
+        state: "needs_attention",
+        needs_review: [change],
+        recovery,
+        pending_total: 3,
+      }),
+      "1 thing needs you",
+    );
+    const card = await details(trigger, "Google Drive");
+    expect(card.getByText("A Workspace change")).toBeTruthy();
+    const description = card.getByText(/^1 record changed on two computers\./);
+    expect(description.textContent).toContain(explanation);
+    expect(description.textContent?.match(/changes are saved/gi)).toHaveLength(
+      1,
+    );
+    fireEvent.click(card.getByRole("button", { name: "Review" }));
+    expect(openReview).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  },
+);
 
 test("links to Workspace sync and ticket source Settings", async () => {
   const trigger = await mount(syncStatus(), "Everything is synced");
@@ -302,6 +371,9 @@ test("ordinary upload progress stays tied to the current pass as more changes ar
   const status = syncStatus();
   const trigger = await mount(status, "Everything is synced");
   const card = await details(trigger, "Google Drive");
+  const liveProgress = card.getByRole("status");
+  expect(liveProgress.getAttribute("aria-live")).toBe("polite");
+  expect(liveProgress.textContent).toBe("");
   const upload = {
     ...status,
     syncing: true,
@@ -348,6 +420,15 @@ test("ordinary upload progress stays tied to the current pass as more changes ar
   ).toBeTruthy();
   expect(card.getByText("T-AB1 A Workspace change")).toBeTruthy();
 
+  const settings = card.getByRole("button", { name: "Settings" });
+  act(() => settings.focus());
+  expect(liveProgress.textContent).toBe("Uploading 3 of 8 changes");
+  act(() => sendStatus({ ...upload, upload_progress: { done: 4, total: 8 } }));
+  expect(card.getByRole("status")).toBe(liveProgress);
+  expect(liveProgress.textContent).toBe("Uploading 4 of 8 changes");
+  expect(document.activeElement).toBe(settings);
+
   act(() => sendStatus({ ...upload, upload_progress: null }));
   expect(card.queryByRole("progressbar")).toBeNull();
+  expect(liveProgress.textContent).toBe("");
 });

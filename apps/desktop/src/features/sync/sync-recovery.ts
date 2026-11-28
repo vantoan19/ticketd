@@ -156,23 +156,28 @@ export function statusRow(status: SyncStatus, now: number): StatusRow {
   const waiting = pendingCount(status);
   const are = waiting === 1 ? "is" : "are";
   const storage = storageName(status.provider);
+  const reviewing = workspaceSyncNeedsReview(status);
   const kept = (when: string) =>
     waiting
       ? `${changes(waiting)} ${are} saved here and upload ${when}.`
-      : "Your work is saved on this computer.";
+      : reviewing
+        ? `Changes are saved on this computer and upload ${when}.`
+        : "Your work is saved on this computer.";
   const state = connectionState(status);
   const copy = recoveryCopy(status);
-  const row = (description: string): StatusRow => ({ ...state, description });
-  if (workspaceSyncNeedsReview(status)) {
+  const row = (description: string): StatusRow => {
+    if (!reviewing) return { ...state, description };
     const records = status.needs_review.length;
+    const review = records
+      ? `${records} ${records === 1 ? "record" : "records"} changed on two computers.`
+      : "The Inbox says what happened.";
     return {
       tone: "attention",
       label: records ? "Needs review" : "Needs attention",
-      description: records
-        ? `${records} ${records === 1 ? "record" : "records"} changed on two computers.`
-        : "The Inbox says what happened.",
+      description: description ? `${review} ${description}` : review,
     };
-  }
+  };
+  if (reviewing && !status.recovery) return row("");
   switch (status.recovery) {
     case "authorization_expired":
       return row(

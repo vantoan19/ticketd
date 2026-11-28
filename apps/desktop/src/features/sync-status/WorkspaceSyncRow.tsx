@@ -13,12 +13,12 @@ import {
   pendingCount,
   useSyncStatus,
 } from "@/features/sync/sync-status";
+import {
+  useOpenSyncFolder,
+  workspaceSyncBinding,
+} from "@/features/sync/use-open-sync-folder";
 import { useCommand } from "@/features/sync/use-sync-command";
 import { ago } from "@/features/tickets/ticket-source";
-import {
-  describeFailure,
-  type FailureDescription,
-} from "@/lib/api/describe-failure";
 import { s3Api } from "@/lib/s3-api";
 import {
   syncApi,
@@ -60,17 +60,11 @@ type WorkspaceDetails = {
 function useWorkspaceDetails(visible: boolean) {
   const { status } = useSyncStatus();
   const [details, setDetails] = useState<WorkspaceDetails | null>(null);
-  const connected = status?.connection === "connected";
   const s3 = status?.provider === "s3";
-  const binding = JSON.stringify([
-    status?.provider,
-    status?.account,
-    status?.folder,
-    status?.s3,
-  ]);
+  const binding = workspaceSyncBinding(status);
   const syncedAt = status?.last_synced_at;
   useEffect(() => {
-    if (!visible || !connected) return;
+    if (!visible || binding === null) return;
     let current = true;
     void Promise.allSettled([
       syncApi.settings(),
@@ -88,7 +82,7 @@ function useWorkspaceDetails(visible: boolean) {
     return () => {
       current = false;
     };
-  }, [binding, connected, s3, syncedAt, visible]);
+  }, [binding, s3, syncedAt, visible]);
   return details?.binding === binding ? details : null;
 }
 
@@ -98,9 +92,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
   const { busy, failure, run } = useCommand({
     readable: status?.provider === "s3",
   });
-  const [linkFailure, setLinkFailure] = useState<FailureDescription | null>(
-    null,
-  );
+  const { open: openFolder, failure: linkFailure } = useOpenSyncFolder(status);
   const now = useNow();
   const details = useWorkspaceDetails(visible);
   const provider =
@@ -270,14 +262,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
       label,
       external: true,
       closeOnSelect: false,
-      onClick: () => {
-        setLinkFailure(null);
-        void syncApi
-          .openFolder()
-          .catch((reason: unknown) =>
-            setLinkFailure(describeFailure(reason, label.toLowerCase())),
-          );
-      },
+      onClick: () => openFolder(label.toLowerCase()),
     });
   }
   links.push(settingsLink);
@@ -315,10 +300,13 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
   const uploadPercent = progress
     ? Math.floor((progress.done * 100) / progress.total)
     : 0;
+  const progressCount =
+    progress &&
+    `${progress.done} of ${progress.total} ${first ? "files" : "changes"}`;
   const pending = status.pending_uploads.length > 0;
   const shownFailure = failure ?? (activeUpload ? null : linkFailure);
   const description = canReview
-    ? [state.description, recovery?.description].filter(Boolean).join(" ")
+    ? state.description
     : (recovery?.description ??
       (!activeUpload && (working || waiting > 0)
         ? "Changes are saved on this computer."
@@ -363,13 +351,18 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
       ...(description && { description }),
       children: (
         <>
-          {progress && (
+          <p
+            className="sr-only"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {progressCount && `${actionText} ${progressCount}`}
+          </p>
+          {progressCount && (
             <div className="workspace-sync-progress">
               <div className="workspace-sync-progress-label">
-                <span>
-                  {progress.done} of {progress.total}{" "}
-                  {first ? "files" : "changes"}
-                </span>
+                <span>{progressCount}</span>
                 <span className="sync-status-percent" aria-hidden="true">
                   {uploadPercent}%
                 </span>
