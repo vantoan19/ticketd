@@ -265,10 +265,11 @@ export function SyncStatusPopup({
   }
 
   return (
-    <Popover open={open} onOpenChange={toggle}>
+    <Popover open={open} onOpenChange={toggle} modal={narrow}>
       <PopoverTrigger asChild>
         <IconButton
           data-sync-status-trigger=""
+          data-sidebar-dismiss="false"
           size="icon-compact"
           label={`Sync status: ${label}`}
         >
@@ -284,6 +285,7 @@ export function SyncStatusPopup({
         collisionPadding={GUTTER}
         collisionBoundary={[]}
         variant="status"
+        data-sidebar-dismiss="false"
         aria-labelledby={headingId}
         onKeyDown={handleKeys}
         onOpenAutoFocus={(event) => {
@@ -355,6 +357,9 @@ export function SyncStatusPopup({
                           else buttons.current.delete(row.id);
                         }}
                         className="sync-status-row-button"
+                        data-sidebar-dismiss={
+                          !row.card && action?.closeOnSelect ? true : undefined
+                        }
                         aria-label={row.name}
                         aria-describedby={
                           row.detail != null ? detailId : undefined
@@ -428,6 +433,9 @@ export function SyncStatusPopup({
                                 : "icon-compact"
                             }
                             aria-label={action.label}
+                            data-sidebar-dismiss={
+                              action.closeOnSelect || undefined
+                            }
                             disabled={action.disabled}
                             onClick={() => {
                               if (action.closeOnSelect) toggle(false);
@@ -532,6 +540,9 @@ export function SyncStatusPopup({
                     className="w-full"
                     busy={active.card.primary.busy ?? false}
                     disabled={active.card.primary.disabled}
+                    data-sidebar-dismiss={
+                      active.card.primary.closeOnSelect || undefined
+                    }
                     onClick={() => {
                       const primary = active.card?.primary;
                       if (primary?.closeOnSelect) toggle(false);
@@ -571,6 +582,7 @@ function StatusLinks({
         <PopoverFooterRow
           key={label}
           {...props}
+          data-sidebar-dismiss={closeOnSelect || undefined}
           onClick={() => {
             if (closeOnSelect) close();
             onClick();

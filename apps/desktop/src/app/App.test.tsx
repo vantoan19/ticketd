@@ -2355,6 +2355,65 @@ test("the narrow navigation trigger sits in the view's header and gets focus bac
   expect(document.activeElement).toBe(trigger);
 });
 
+test("narrow navigation keeps Sync status open for a backup and closes overlays in order", async () => {
+  narrowViewport = true;
+  bridge.invoke.mockImplementation((command, args) =>
+    command === "save_restore_point"
+      ? {
+          path: "/data/ticketd/restore-points/manual.sqlite3",
+          kind: "manual",
+          saved_at: new Date().toISOString(),
+          size_bytes: 4096,
+          summary: null,
+          problem: null,
+        }
+      : bridgeDefault(command, args),
+  );
+  const user = userEvent.setup();
+  render(<App />);
+  const navigation = await screen.findByRole("button", {
+    name: "Open navigation",
+  });
+  await user.click(navigation);
+  const trigger = screen.getByRole("button", { name: /Sync status:/ });
+  await user.click(trigger);
+  await user.keyboard("{ArrowDown}{ArrowDown}{ArrowRight}");
+  const details = screen.getByRole("region", { name: "Backups details" });
+  expect(details.contains(document.activeElement)).toBe(true);
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("region", { name: "Backups details" })).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Backups" }),
+  );
+
+  await user.click(screen.getByRole("button", { name: "Back up now" }));
+  await waitFor(() =>
+    expect(
+      bridge.invoke.mock.calls.some(
+        ([command]) => command === "save_restore_point",
+      ),
+    ).toBe(true),
+  );
+  screen.getByRole("button", { name: "Backups" }).focus();
+
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(screen.getByRole("dialog", { name: "Navigation" })).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(navigation));
+
+  await user.click(navigation);
+  await user.click(screen.getByRole("button", { name: "Trash" }));
+  expect(await screen.findByRole("heading", { name: "Trash" })).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Open navigation" }));
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  expect(
+    await screen.findByRole("button", { name: /, Settings sections/ }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+});
+
 test("Settings reads fresh data on every visit, checks the CLI at startup and again once opened, and moves focus in and out", async () => {
   hideSetupChecklist();
   vi.useFakeTimers();
