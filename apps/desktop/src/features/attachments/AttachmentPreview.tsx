@@ -451,7 +451,10 @@ export function AttachmentPreview({
               />
             </>
           ) : (
-            <div className="attachment-preview">
+            <div
+              className="attachment-preview"
+              data-overlay-details={compact || undefined}
+            >
               <PreviewHeader
                 onOpenHome={(home) =>
                   file && setSheet({ home, anchor: file.id })
@@ -625,6 +628,7 @@ export function AttachmentPreviewPane({
   return (
     <section
       className="attachment-preview"
+      data-overlay-details={!paneWidth || undefined}
       aria-labelledby={titleId}
       onKeyDown={(event) => {
         if (

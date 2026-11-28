@@ -1,4 +1,5 @@
 import { useContext } from "react";
+import { FileText, Ticket } from "lucide-react";
 import { RecordLink } from "@/components/ui/record-link";
 import { Time } from "@/components/ui/time";
 import { DocumentNavigation } from "@/features/documents/navigation";
@@ -32,6 +33,7 @@ export function PreviewFacts({
   const openTicket = useContext(TicketNavigation);
   if (!file) return null;
   const type = fileType(file.original_filename, info?.media_type);
+  const usage = info?.usage;
   return (
     <div className="attachment-preview-facts">
       <dl className="attachment-facts">
@@ -75,22 +77,23 @@ export function PreviewFacts({
             <dd>Read-only, offline · Scripts and network are off</dd>
           </>
         )}
-        <dt>Used in</dt>
-        <dd>
-          {!info ? (
-            <span className="attachment-facts-muted">…</span>
-          ) : info.usage.total === 0 ? (
-            info.usage.legacy_drafts_pending ? (
-              "Kept for recovery"
-            ) : (
-              "Unused"
-            )
-          ) : (
-            <>
-              <h3 className="sr-only">Used in {info.usage.total}</h3>
-              <ul className="attachment-uses" aria-label="Attachment usage">
-                {info.usage.entries.map((entry) => (
-                  <li key={`${entry.kind}:${entry.owner}`}>
+      </dl>
+      <section className="attachment-preview-usage">
+        <h3>{usage?.total ? `Used in ${usage.total}` : "Used in"}</h3>
+        {!usage ? (
+          <span className="attachment-facts-muted">…</span>
+        ) : usage.total === 0 ? (
+          <span>
+            {usage.legacy_drafts_pending ? "Kept for recovery" : "Unused"}
+          </span>
+        ) : (
+          <ul className="attachment-uses" aria-label="Attachment usage">
+            {usage.entries.map((entry) => {
+              const Icon = entry.target?.kind === "ticket" ? Ticket : FileText;
+              return (
+                <li key={`${entry.kind}:${entry.owner}`}>
+                  <Icon aria-hidden="true" />
+                  <div>
                     {(entry.target?.kind === "ticket" && openTicket) ||
                     (entry.target?.kind === "document" && openDocument) ? (
                       <RecordLink
@@ -111,13 +114,13 @@ export function PreviewFacts({
                       {usageKinds[entry.kind] ?? entry.kind}
                       {entry.trashed ? " · In Trash" : ""}
                     </small>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </dd>
-      </dl>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

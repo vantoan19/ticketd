@@ -9,26 +9,32 @@
   line-height: var(--text-caption-line);
   color: var(--muted-foreground);
 }
-.attachment-contact-scroll {
-  background: var(--recessed);
+.attachment-contact-sheet {
+  background: var(--surface);
 }
 .attachment-contact-tile {
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-border-base);
-  background: var(--surface);
   color: var(--foreground);
   text-align: start;
 }
-.attachment-contact-tile:hover {
+.attachment-contact-tile .file-thumb[data-size="contact"] {
+  border-radius: var(--radius-card);
+}
+.attachment-contact-tile:hover .file-thumb {
   box-shadow: var(--shadow-card-lift);
 }
 .attachment-contact-tile:focus-visible {
   outline: 2px solid var(--ring);
+  outline-offset: 4px;
+  border-radius: var(--radius-card);
 }
-.attachment-contact-tile .file-thumb[data-size="contact"] {
-  border-radius: 0;
+.attachment-contact-tile .file-thumb-fallback {
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-variant-ligatures: none;
 }
 .attachment-contact-name {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-preview);
+  line-height: var(--text-preview-line);
 }

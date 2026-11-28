@@ -40,7 +40,7 @@ import { AttachmentThumbnailFrame } from "./AttachmentThumbnail";
 import { FittedFilename } from "./FittedFilename";
 import { useNearStill } from "./attachment-still";
 import type { AttachmentStack } from "./attachment-list-entries";
-import { fileCaption } from "./file-words";
+import { extensionLabel, fileCaption } from "./file-words";
 import { formatSize } from "./format-size";
 import "./attachment-contact-sheet.css";
 
@@ -119,7 +119,7 @@ function ContactSheet({
         title={source.title}
         titleLevel={2}
         leading={
-          <IconButton label={backLabel} onClick={onBack}>
+          <IconButton label={backLabel} size="icon-compact" onClick={onBack}>
             <ArrowLeft />
           </IconButton>
         }
@@ -160,6 +160,8 @@ function ContactSheet({
               <PaneHeaderButton
                 icon={<ExternalLink aria-hidden="true" />}
                 label={openLabel}
+                variant="outline"
+                size="compact"
                 onClick={() => {
                   onClose?.();
                   navigate(target);
@@ -168,7 +170,7 @@ function ContactSheet({
             )}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <IconButton label="More actions">
+                <IconButton label="More actions" size="icon-compact">
                   <Ellipsis />
                 </IconButton>
               </DropdownMenuTrigger>
@@ -198,7 +200,7 @@ function ContactSheet({
               </DropdownMenuContent>
             </DropdownMenu>
             {onClose && (
-              <IconButton label="Close" onClick={onClose}>
+              <IconButton label="Close" size="icon-compact" onClick={onClose}>
                 <X />
               </IconButton>
             )}
@@ -301,7 +303,12 @@ function ContactSheetTile({
       aria-describedby={captionId}
       onClick={() => onSelect(file)}
     >
-      <AttachmentThumbnailFrame family={family} size="contact" {...thumbnail} />
+      <AttachmentThumbnailFrame
+        family={family}
+        size="contact"
+        fallbackLabel={extensionLabel(file.original_filename)}
+        {...thumbnail}
+      />
       <span className="attachment-contact-caption">
         <FittedFilename
           className="attachment-contact-name"
