@@ -8437,8 +8437,11 @@ test.each(["missing", "quarantined", "unavailable"])(
     const details = within(pane).getByRole("button", { name: "Details" });
     if (details.getAttribute("aria-pressed") !== "true")
       fireEvent.click(details);
+    const detailsPanel = await within(pane).findByRole("complementary", {
+      name: "Details",
+    });
     fireEvent.click(
-      await within(pane).findByRole("button", {
+      within(detailsPanel).getByRole("button", {
         name: "T-KQ1 · Attachment owner",
       }),
     );
