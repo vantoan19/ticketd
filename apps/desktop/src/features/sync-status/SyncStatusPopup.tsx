@@ -316,6 +316,7 @@ export function SyncStatusPopup({
                 {group.rows.map((row) => {
                   const detailId = `${cardId}-${row.id}-detail`;
                   const action = row.action;
+                  const isTextAction = action?.kind === "text";
                   return (
                     <div
                       key={row.id}
@@ -426,11 +427,11 @@ export function SyncStatusPopup({
                       {action && !row.busy && (
                         <span className="sync-status-row-action">
                           <Button
-                            variant="ghost"
+                            variant={
+                              isTextAction ? "ghost-foreground" : "ghost"
+                            }
                             size={
-                              action.kind === "text"
-                                ? "compact"
-                                : "icon-compact"
+                              isTextAction ? "compact-caption" : "icon-compact"
                             }
                             aria-label={action.label}
                             data-sidebar-dismiss={
@@ -442,7 +443,7 @@ export function SyncStatusPopup({
                               action.onClick();
                             }}
                           >
-                            {action.kind === "text"
+                            {isTextAction
                               ? action.label
                               : (action.icon ?? (
                                   <RefreshCw aria-hidden="true" />

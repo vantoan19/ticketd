@@ -745,6 +745,9 @@
   color: var(--muted-foreground);
   background: transparent;
 }
+.ui-button-ghost-foreground {
+  color: var(--foreground);
+}
 .ui-button-link {
   color: var(--link-foreground);
   background: transparent;

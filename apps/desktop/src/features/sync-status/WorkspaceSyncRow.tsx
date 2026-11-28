@@ -130,8 +130,12 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
       },
       card: {
         status: "Not set up",
-        description:
-          "Keep this Workspace the same on your other computers. ticketd keeps a readable copy in your Google Drive.",
+        description: (
+          <span className="text-popover-foreground">
+            Keep this Workspace the same on your other computers. ticketd keeps
+            a readable copy in your Google Drive.
+          </span>
+        ),
         primary: {
           label: "Set up Google Drive…",
           onClick: setup,
