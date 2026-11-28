@@ -91,6 +91,15 @@ pub enum DocumentRole {
 }
 
 impl DocumentRole {
+    pub(crate) fn validate_title(self, title: Option<&str>) -> Result<(), Error> {
+        if let Self::Instructions(topic) = self
+            && title != Some(topic.title())
+        {
+            return Err(Error::FixedInstructionsTitle);
+        }
+        Ok(())
+    }
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::WorkflowGuide => "workflow_guide",

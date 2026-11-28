@@ -674,11 +674,8 @@ impl Workspace {
             if current.trashed {
                 return Err(Error::DocumentTrashed(id.to_owned()));
             }
-            if let (Some(DocumentRole::Instructions(topic)), Some(title)) =
-                (current.role, &patch.title)
-                && title.as_deref() != Some(topic.title())
-            {
-                return Err(Error::FixedInstructionsTitle);
+            if let (Some(role), Some(title)) = (current.role, &patch.title) {
+                role.validate_title(title.as_deref())?;
             }
             if let Some(expected) = &patch.expected_updated_at
                 && *expected != current.updated_at
