@@ -634,7 +634,7 @@ mod daily_tests {
         assert_eq!(check(), DailyRestorePointOutcome::AlreadyVerified);
         assert_eq!(starts.get(), 1);
 
-        let manifest = PathBuf::from(saved.path).with_extension("json");
+        let manifest = Path::new(&saved.path).with_extension("json");
         let mut record: Record = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
         record.problem = Some("test record could not be restored".into());
         fs::write(&manifest, serde_json::to_vec(&record).unwrap()).unwrap();
