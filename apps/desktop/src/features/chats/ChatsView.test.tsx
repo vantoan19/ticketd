@@ -2348,6 +2348,8 @@ test.each(["Chat actions", "Actions for Limiter"])(
     expect(field).toHaveProperty("value", "Limiter");
     fireEvent.change(field, { target: { value: "   " } });
     expect(save).toHaveProperty("disabled", true);
+    fireEvent.change(field, { target: { value: "First\u2028Second" } });
+    expect(save).toHaveProperty("disabled", true);
     fireEvent.change(field, { target: { value: " Sign-in rate limiter " } });
     fireEvent.click(save);
 
@@ -2365,6 +2367,23 @@ test.each(["Chat actions", "Actions for Limiter"])(
     });
   },
 );
+
+test("saving the displayed Chat title still sends a rename", async () => {
+  const client = await open(one({ id: "kept", title: "Limiter" }));
+  const rename = vi.spyOn(client, "rename");
+  openMenu("Chat actions");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Rename Chat…" }),
+  );
+
+  const dialog = await screen.findByRole("dialog", { name: "Rename Chat" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save name" }));
+
+  await waitFor(() => expect(rename).toHaveBeenCalledWith("kept", "Limiter"));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Rename Chat" })).toBeNull(),
+  );
+});
 
 test("archive keeps the work running; trash stops it and restore re-runs nothing", async () => {
   const client = await open(

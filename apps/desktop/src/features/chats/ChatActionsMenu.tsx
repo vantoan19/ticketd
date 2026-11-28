@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { IconButton } from "@/components/ui/icon-button";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { useChatClient, type Retention } from "@/features/chats/client";
+import { validateChatTitle } from "./chat-title";
 import { chatFailure, type ChatFailureNotice } from "./failure";
 
 /** What the menu needs to know about the Chat it acts on. */
@@ -80,23 +81,15 @@ export function ChatActionsMenu({
   const [renameFailure, setRenameFailure] = useState<ChatFailureNotice | null>(
     null,
   );
-  const title = draftTitle.trim();
-  const blockedReason = !title
-    ? "Enter a Chat title."
-    : [...title].length > 1000
-      ? "Use 1000 characters or fewer."
-      : null;
+  const title = validateChatTitle(draftTitle);
+  const blockedReason = title.error;
 
   async function saveTitle() {
-    if (saving || blockedReason) return;
-    if (title === chat.title) {
-      setRenameOpen(false);
-      return;
-    }
+    if (saving || title.error !== null) return;
     setSaving(true);
     setRenameFailure(null);
     try {
-      await client.rename(chat.id, title);
+      await client.rename(chat.id, title.title);
       onResult(null);
       setRenameOpen(false);
     } catch (reason) {
