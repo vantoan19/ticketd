@@ -215,7 +215,9 @@ try {
     await (await header()).$('button[aria-label="Ticket actions"]')
   ).click();
   await (
-    await browser.$('//*[@role="menuitem" and text()="Open graph"]')
+    await browser.$(
+      '//*[@role="menuitem" and normalize-space(.)="Open in graph"]',
+    )
   ).click();
   const graphView = await browser.$('section[aria-label="Graph"]');
   await graphView.waitForDisplayed({ timeout: 10000 });
@@ -318,7 +320,7 @@ try {
   ).click();
   await (
     await (
-      await browser.$('nav[aria-label="Trash and settings"]')
+      await browser.$('nav[aria-label="Workspace controls"]')
     ).$('button[aria-label="Trash"]')
   ).click();
   await (await ticketRow(evidence.title)).click();

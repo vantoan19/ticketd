@@ -5,27 +5,10 @@
   pointer-events: none;
 }
 
-.ui-button.sync-status-trigger {
-  color: var(--muted-foreground);
-}
-
-.sync-status-trigger[data-state="open"] {
-  background: var(--accent);
-  color: var(--foreground);
-}
-
-.sync-status-trigger > [data-slot="status-dot"] {
+[data-sync-status-trigger] > [data-slot="status-dot"] {
   position: absolute;
   top: 4px;
   right: 3px;
-}
-
-.ui-popover.sync-status-popover {
-  width: min(300px, calc(100vw - 24px));
-  min-width: 0;
-  max-width: none;
-  max-height: none;
-  overflow: visible;
 }
 
 .sync-status-panel {
@@ -65,7 +48,8 @@
   font-weight: 400;
 }
 
-:is(.sync-status-trigger, .sync-status-popover) [data-spinning] {
+:is([data-sync-status-trigger], .ui-popover[data-variant="status"])
+  [data-spinning] {
   animation: var(--animate-spin);
 }
 
@@ -152,16 +136,12 @@
   height: 12px;
 }
 
-.ui-button.sync-status-row-action {
+.sync-status-row-action {
+  display: flex;
   position: absolute;
   top: 2px;
   right: 2px;
   visibility: hidden;
-  color: var(--muted-foreground);
-}
-
-.ui-button.sync-status-row-action:disabled {
-  color: var(--disabled-foreground);
 }
 
 .sync-status-row:is(:hover, :focus-within, [data-active])
@@ -288,13 +268,6 @@
 .sync-status-card-facts dd {
   margin: 0;
   overflow-wrap: anywhere;
-}
-
-.ui-button.sync-status-card-primary {
-  width: 100%;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 400;
 }
 
 .sync-status-progress {

@@ -44,7 +44,6 @@ export function SidebarSettingsButton({
       <Settings aria-hidden="true" />
       {!!description && (
         <StatusDot
-          className="sidebar-settings-dot"
           tone={description === "Update ready" ? "unread" : "attention"}
           size={6}
         />
