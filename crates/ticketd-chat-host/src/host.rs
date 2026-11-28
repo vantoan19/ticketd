@@ -18,7 +18,7 @@ use crate::unattended::{UnattendedChat, set_aside_first_message};
 use crate::{
     ContextUsage, HarnessAdapter, HarnessCommand, HarnessOptions, HarnessRuntime, HarnessSettings,
     HarnessUsage, Inspection, InteractionAnswer, InteractionKind, Problem, ProblemKind, SettingKey,
-    SettingOutcome, StartSettings, SteeringBehavior, Subscription,
+    SettingOutcome, StartSettings, SteeringBehavior, Subscription, UsageState,
 };
 use crate::{StopReason, TurnEnding};
 
@@ -387,11 +387,14 @@ impl Board {
     }
 }
 
+type PendingUsage = watch::Receiver<Option<HarnessUsage>>;
+
 struct Inner {
     open_workspace: WorkspaceOpener,
     context: Option<ContextSource>,
     board: Arc<Board>,
     adapters: HashMap<&'static str, Arc<dyn HarnessAdapter>>,
+    usage_reads: Mutex<HashMap<&'static str, PendingUsage>>,
     chats: Mutex<HashMap<String, mpsc::Sender<Command>>>,
     /// The settings of each Chat that is running unattended, read when its
     /// supervisor starts.
@@ -621,6 +624,7 @@ impl ChatHost {
                     .into_iter()
                     .map(|adapter| (adapter.harness().key.as_str(), adapter))
                     .collect(),
+                usage_reads: Mutex::new(HashMap::new()),
                 chats: Mutex::new(HashMap::new()),
                 unattended: Mutex::new(HashMap::new()),
                 prompt_fences: Mutex::new(HashMap::new()),
@@ -662,16 +666,48 @@ impl ChatHost {
     }
 
     pub async fn read_usage(&self, harness: &str) -> Result<HarnessUsage, HostError> {
-        let adapter = self
+        let (&key, adapter) = self
             .inner
             .adapters
-            .get(harness)
+            .get_key_value(harness)
             .ok_or_else(|| HostError::HarnessUnavailable(harness.to_owned()))?;
-        Ok(if adapter.harness().supports_usage {
-            adapter.read_usage().await
-        } else {
-            HarnessUsage::empty(crate::UsageState::NotReported)
-        })
+        if !adapter.harness().supports_usage {
+            return Ok(HarnessUsage::empty(UsageState::NotReported));
+        }
+
+        let mut pending = {
+            let mut reads = self.usage_reads();
+            if let Some(pending) = reads.get(key).filter(|pending| !pending.is_closed()) {
+                pending.clone()
+            } else {
+                let (result, pending) = watch::channel(None);
+                reads.insert(key, pending.clone());
+                let host = self.clone();
+                let adapter = adapter.clone();
+                // The probe owns its process lifecycle even if every caller stops waiting.
+                tokio::spawn(async move {
+                    let usage = adapter.read_usage().await;
+                    // Only callers already waiting for this probe receive its observation.
+                    host.usage_reads().remove(key);
+                    let _ = result.send(Some(usage));
+                });
+                pending
+            }
+        };
+
+        Ok(pending
+            .wait_for(Option::is_some)
+            .await
+            .ok()
+            .and_then(|usage| (*usage).clone())
+            .unwrap_or_else(|| HarnessUsage::empty(UsageState::Unavailable)))
+    }
+
+    fn usage_reads(&self) -> MutexGuard<'_, HashMap<&'static str, PendingUsage>> {
+        self.inner
+            .usage_reads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A snapshot and the updates that follow it. Attaching never starts a harness.

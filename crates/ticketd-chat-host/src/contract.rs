@@ -101,7 +101,7 @@ pub enum LoginState {
 }
 
 /// A device-local account observation from the harness, independent of any Chat.
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 pub struct HarnessUsage {
     pub state: UsageState,
     /// An opaque, process-local key to distinguish accounts with the same display name.
@@ -136,7 +136,7 @@ pub enum UsageState {
     SignedOut,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 pub struct UsageWindow {
     pub label: String,
     pub used_percent: f64,
