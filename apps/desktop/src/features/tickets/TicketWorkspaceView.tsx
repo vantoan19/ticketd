@@ -57,6 +57,7 @@ const BOARD_SPLIT: Layout = { list: 44, detail: 56 };
 export function TicketWorkspaceView({
   workspace,
   bulk,
+  fullWidthRequest = 0,
   hidden,
   inboxTarget,
   onCreate,
@@ -65,6 +66,7 @@ export function TicketWorkspaceView({
 }: {
   workspace: TicketWorkspace;
   bulk: BulkEdit;
+  fullWidthRequest?: number;
   hidden: boolean;
   inboxTarget: { reference: string; id: string; key: number } | null;
   onCreate: (trigger: HTMLButtonElement, status?: string) => void;
@@ -197,6 +199,12 @@ export function TicketWorkspaceView({
     }
     focusPane.current = null;
   });
+  useLayoutEffect(() => {
+    if (fullWidthRequest)
+      workspaceRef.current
+        ?.querySelector<HTMLElement>("#detail-heading")
+        ?.focus({ preventScroll: true });
+  }, [fullWidthRequest]);
   // On the board an open card is a peek over its right side; the columns keep
   // their width (S5). Narrow windows stack as before; Expand takes the page.
   // The panes' motion (use-pane-motion): the layout changes at once and a pane
@@ -283,6 +291,16 @@ export function TicketWorkspaceView({
   if (previousNavigation !== workspace.navigation) {
     setPreviousNavigation(workspace.navigation);
     setNarrowDetail(false);
+  }
+  // A Chat link can reopen the already-selected ticket. Handle the request
+  // independently of selection so the first visible frame is full width.
+  const [seenFullWidthRequest, setSeenFullWidthRequest] =
+    useState(fullWidthRequest);
+  if (seenFullWidthRequest !== fullWidthRequest) {
+    setSeenFullWidthRequest(fullWidthRequest);
+    setShowDependencies(false);
+    setNarrowDetail(true);
+    setExpanded(true);
   }
   return (
     <Visibility hidden={hidden}>
