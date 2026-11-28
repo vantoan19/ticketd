@@ -1183,6 +1183,11 @@ impl ChatHost {
             .await
     }
 
+    /// Reconciles a storage failure without reopening the harness or releasing the queue.
+    pub async fn recover_storage(&self, chat_id: &str) -> Result<(), HostError> {
+        self.ask(chat_id, Command::RecoverStorage).await
+    }
+
     /// Starts a replacement process. Never called automatically after a failure.
     pub async fn resume(&self, chat_id: &str, mode: ResumeMode) -> Result<(), HostError> {
         self.ask(chat_id, |reply| Command::Resume { mode, reply })

@@ -1496,6 +1496,36 @@ async fn a_storage_failure_stops_admission_and_the_runtime_until_storage_returns
 }
 
 #[tokio::test(start_paused = true)]
+async fn storage_recovery_keeps_an_unconfirmed_shutdown_visible() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    let reason = "child processes may remain".to_owned();
+    f.fake.set_close_outcome(CloseOutcome::Unconfirmed {
+        reason: reason.clone(),
+    });
+
+    f.storage_up.store(false, Ordering::SeqCst);
+    assert!(f.fake.emit(text_delta("lost")).await);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    f.storage_up.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        f.live().await.problem,
+        Some(ChatProblem::StorageFailed { .. })
+    ));
+
+    f.host.recover_storage(&f.chat.id).await.unwrap();
+    assert_eq!(
+        f.live().await.problem,
+        Some(ChatProblem::CleanupUnconfirmed { reason })
+    );
+    assert_eq!(
+        f.first_ending(),
+        Some(TurnEnding::StoppedByTicketd(StopReason::StorageFailed))
+    );
+    assert_eq!(f.submits().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_workspace_lock_while_opening_storage_does_not_interrupt_the_turn() {
     let mut f = Fixture::new(FakeAdapter::codex());
     let session = WorkspaceSession::for_file(&f.path).unwrap();

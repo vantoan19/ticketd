@@ -180,6 +180,7 @@ export const chatSummarySchema = z.object({
   first_change: recordChangeSchema.nullish(),
   /** The start of the last response. */
   preview: z.string().nullish(),
+  created_at: z.string(),
   updated_at: z.string(),
   status: chatStatusSchema,
   muted: z.boolean(),
