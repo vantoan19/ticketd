@@ -1,7 +1,7 @@
 use crate::{
     Activity, ActivityPatch, BatchOperation, Document, DocumentPatch, Error, Evidence,
-    EvidenceInput, Plan, Project, RelationshipKind, Status, Ticket, TicketChange, TicketPatch,
-    Workspace,
+    EvidenceInput, InstructionTopic, Plan, Project, RelationshipKind, Status, Ticket, TicketChange,
+    TicketPatch, Workspace,
 };
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -52,6 +52,16 @@ pub enum WriteRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         summary: Option<String>,
         body: String,
+    },
+    CreateWorkflowGuide,
+    CreateTopicInstructions {
+        topic: InstructionTopic,
+    },
+    ChooseWorkflowGuide {
+        id: Option<String>,
+    },
+    DuplicateWorkflowGuide {
+        id: String,
     },
     ChangeDocument {
         id: String,
@@ -293,6 +303,7 @@ pub enum WriteResult {
     RemoteAttachmentRemoved(crate::RemoteAttachmentRemoval),
     Attachment(crate::Attachment),
     Document(Document),
+    WorkflowGuideChosen(Option<String>),
     Ticket(Ticket),
     Tickets(Vec<Ticket>),
     Activity(Activity),
@@ -502,6 +513,19 @@ impl Workspace {
                 summary.as_deref(),
                 &body,
             )?),
+            WriteRequest::CreateWorkflowGuide => {
+                WriteResult::Document(self.create_workflow_guide()?)
+            }
+            WriteRequest::CreateTopicInstructions { topic } => {
+                WriteResult::Document(self.create_topic_instructions(topic)?)
+            }
+            WriteRequest::ChooseWorkflowGuide { id } => {
+                self.choose_workflow_guide(id.as_deref())?;
+                WriteResult::WorkflowGuideChosen(id)
+            }
+            WriteRequest::DuplicateWorkflowGuide { id } => {
+                WriteResult::Document(self.duplicate_workflow_guide(&id)?)
+            }
             WriteRequest::ChangeDocument { id, patch } => {
                 WriteResult::Document(self.change_document(&id, patch)?)
             }

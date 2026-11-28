@@ -182,6 +182,9 @@ impl Error {
             | Self::EmptyRequestId
             | Self::Trashed(_)
             | Self::DocumentTrashed(_)
+            | Self::NotWorkflowGuide(_)
+            | Self::FixedInstructionsTitle
+            | Self::UnknownInstructionTopic(_)
             | Self::MissingRelatedTicket
             | Self::EmptyTitle
             | Self::TitleNotOneLine

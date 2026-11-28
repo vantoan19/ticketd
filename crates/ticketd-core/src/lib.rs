@@ -36,6 +36,8 @@ pub use duplicates::{
     DependencyChoice, DependencyDecision, DependencyEdge, DuplicateDependencyPreview,
     ReplacementIssue, ReviewMode, WaitingOutcome, WaitingTicket,
 };
+mod instructions;
+pub use instructions::{DocumentRole, InstructionTopic, TopicInstructions, WorkspaceInstructions};
 mod evidence;
 mod failure;
 pub use failure::FailureKind;
@@ -224,6 +226,14 @@ pub enum Error {
     DocumentChanged(String),
     #[error("document '{0}' was not found")]
     DocumentNotFound(String),
+    #[error("Document '{0}' is not a workflow guide")]
+    NotWorkflowGuide(String),
+    #[error("the title of these topic instructions is fixed")]
+    FixedInstructionsTitle,
+    #[error(
+        "unknown instructions topic '{0}'; use tickets, updates, documents, files, evidence or plans"
+    )]
+    UnknownInstructionTopic(String),
     #[error("Chat '{0}' was not found")]
     ChatNotFound(String),
     #[error("Chat '{0}' is in trash; restore it before sending")]
