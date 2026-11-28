@@ -15,7 +15,7 @@ import {
   Search,
   SearchX,
 } from "lucide-react";
-import { Badge, FilterChip } from "@/components/ui/badge";
+import { FilterChip } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -31,25 +31,18 @@ import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader, PaneHeaderButton } from "@/components/ui/list-header";
 import { Pager } from "@/components/ui/pager";
-import { Progress } from "@/components/ui/progress";
 import { NavigatorSearch } from "@/components/ui/navigator";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import {
-  useGroupedListFocus,
-  type GroupedListItemProps,
-} from "@/components/ui/use-grouped-list";
-import { Item } from "@/components/ui/item";
+import { useGroupedListFocus } from "@/components/ui/use-grouped-list";
 import {
   ariaKeyShortcuts,
   matchesShortcut,
   shortcutLabel,
 } from "@/lib/shortcuts";
 import type { AttachmentPreviewCommands } from "./AttachmentPreview";
-import { StatusLabel } from "@/components/ui/status-label";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { emptyCopy } from "@/lib/empty-copy";
-import { compactAgo } from "@/lib/format";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { setPreference, usePreferences } from "@/lib/preferences";
 import { useWorkspaceChange } from "@/lib/workspace-change";
@@ -64,24 +57,16 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import type { Availability } from "@/lib/sync-review-api";
 import { useAvailability } from "@/features/sync-review/availability";
 import { AttachmentCleanup } from "./AttachmentCleanup";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { AttachmentPreviewPane } from "./AttachmentPreview";
-import { AttachmentThumbnail } from "./AttachmentThumbnail";
+import { AttachmentRow } from "./AttachmentRow";
 import { PurgeAttachment } from "./PurgeAttachment";
 import { RemoveRemoteAttachment } from "./RemoveRemoteAttachment";
-import {
-  fileType,
-  purged,
-  stateWord,
-  usageWord,
-  usageCountWord,
-} from "./file-words";
+import { purged } from "./file-words";
 import { AttachmentWorkList } from "./AttachmentWorkList";
 import { useAttachmentWork } from "./use-attachment-work";
-import { formatSize } from "./format-size";
 import { ATTACHMENT_PAGE, useAttachmentSearch } from "./use-attachment-search";
 import "./attachment-library.css";
 
@@ -482,7 +467,7 @@ function Library({
   const renderRow = (row: AttachmentSearchResult | AttachmentBrowseRow) => {
     const file = row.attachment;
     return (
-      <FileRow
+      <AttachmentRow
         key={file.id}
         row={row}
         availability={availability.of(file.id)}
@@ -759,129 +744,6 @@ function Library({
         />
       )}
     </div>
-  );
-}
-
-/**
- * One file: a 24px thumbnail, the name, and one caption ("PNG image · 2.1 KB
- * · Used in 1 · 4h") led by a state word where one applies (Quarantined,
- * Missing, Not downloaded). The row opens the preview; its "…" is revealed on
- * hover, focus and the open row.
- */
-function FileRow({
-  row,
-  availability,
-  availabilityKnown,
-  open,
-  roving,
-  onOpen,
-  menu,
-}: {
-  row: AttachmentSearchResult | AttachmentBrowseRow;
-  availability: Availability | undefined;
-  /** Until the desktop's copies are known, a file in the sync storage is not called missing. */
-  availabilityKnown: boolean;
-  open: boolean;
-  roving: GroupedListItemProps;
-  onOpen: () => void;
-  menu: React.ReactNode;
-}) {
-  const file = row.attachment;
-  const usage =
-    "usage" in row
-      ? usageWord(row.usage)
-      : usageCountWord(row.used_in, row.legacy_drafts_pending);
-  const downloading = availability?.state === "downloading";
-  const notDownloaded = availability?.state === "not_downloaded";
-  const missing =
-    "missing" in row &&
-    Boolean(row.missing) &&
-    availabilityKnown &&
-    !notDownloaded &&
-    !downloading;
-  const state = stateWord(file, missing);
-  const storage =
-    file.kind === "external_reference"
-      ? file.uploaded_copy
-        ? "Uploaded copy"
-        : "Google Drive"
-      : notDownloaded
-        ? "Not downloaded"
-        : null;
-  const age = file.added_at ? compactAgo(file.added_at) : null;
-  const caption = [
-    fileType(file.original_filename).word,
-    file.size_bytes !== null && formatSize(file.size_bytes),
-    usage,
-    storage,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const captionId = `attachment-row-${file.id}`;
-  return (
-    <Item asChild variant="navigator">
-      <li className="attachment-mrow" data-open={open || undefined}>
-        <button
-          type="button"
-          data-slot="attachment-row"
-          data-id={file.id}
-          className="attachment-mrow-main"
-          aria-label={file.display_name}
-          aria-describedby={captionId}
-          aria-current={open || undefined}
-          {...roving}
-          onClick={onOpen}
-          aria-keyshortcuts={roving["aria-keyshortcuts"] + " Enter"}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              onOpen();
-            } else roving.onKeyDown(event);
-          }}
-        >
-          <AttachmentThumbnail
-            file={file}
-            size="navigator"
-            available={availabilityKnown && !notDownloaded && !downloading}
-          />
-          <span className="attachment-mrow-text">
-            <span className="attachment-mrow-name">{file.display_name}</span>
-            <span className="attachment-mrow-caption" id={captionId}>
-              {state === "Missing" ? (
-                <StatusLabel tone="attention" size="caption">
-                  Missing
-                </StatusLabel>
-              ) : (
-                state && <Badge size="sm">{state}</Badge>
-              )}
-              {downloading && (
-                <Progress
-                  aria-label={`Downloading ${file.display_name}`}
-                  value={availability.progress ?? 0}
-                />
-              )}
-              <span className="attachment-mrow-caption-text">
-                {downloading ? "Downloading…" : caption}
-              </span>
-            </span>
-          </span>
-          <span className="attachment-mrow-time">{age}</span>
-        </button>
-        <span className="attachment-mrow-actions">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <IconButton
-                label={`More actions for ${file.display_name}`}
-                tooltipSide="top"
-              >
-                <Ellipsis />
-              </IconButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">{menu}</DropdownMenuContent>
-          </DropdownMenu>
-        </span>
-      </li>
-    </Item>
   );
 }
 

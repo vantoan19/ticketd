@@ -6,7 +6,7 @@ use rusqlite::{Row, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Attachment, AttachmentHome, AttachmentHomePlan, Error, Workspace,
+    Attachment, AttachmentFamily, AttachmentHome, AttachmentHomePlan, Error, Workspace,
     attachment_home::{home_ctes, home_from_row},
     attachments::{ATTACHMENT_COLUMNS, attachment_row},
     document_links::DOCUMENT_MENTIONS,
@@ -17,6 +17,7 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentBrowseRow {
     pub attachment: Attachment,
+    pub family: AttachmentFamily,
     pub home: Option<AttachmentHome>,
     pub used_in: u32,
     pub legacy_drafts_pending: bool,
@@ -212,8 +213,10 @@ fn usage() -> String {
 fn browse_row(row: &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow> {
     let has_home = row.get::<_, Option<String>>("ticket_id")?.is_some()
         || row.get::<_, Option<String>>("document_id")?.is_some();
+    let attachment = attachment_row(row)?;
     Ok(AttachmentBrowseRow {
-        attachment: attachment_row(row)?,
+        family: attachment.family(),
+        attachment,
         home: has_home.then(|| home_from_row(row)).transpose()?,
         used_in: row.get("used_in")?,
         legacy_drafts_pending: row.get("legacy_drafts_pending")?,

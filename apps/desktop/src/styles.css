@@ -4498,7 +4498,7 @@ kbd,
   color: var(--muted-foreground);
 }
 .file-thumb[data-size="navigator"] {
-  border-radius: var(--radius);
+  border-radius: var(--radius-segment);
 }
 
 /* Library navigator and file-preview visual variants (S13/S14). */
@@ -4520,13 +4520,12 @@ kbd,
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.attachment-mrow-caption,
-.attachment-mrow-time {
+.attachment-mrow-caption {
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
-.attachment-mrow-time {
+.attachment-mrow-caption time {
   font-variant-numeric: tabular-nums;
 }
 .ui-notice-hint {

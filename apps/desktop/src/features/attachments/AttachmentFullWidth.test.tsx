@@ -46,6 +46,7 @@ const home: AttachmentHome = {
 };
 const row = (attachment: Attachment, owner: AttachmentHome | null) => ({
   attachment,
+  family: "image",
   home: owner,
   used_in: owner ? 1 : 0,
   legacy_drafts_pending: false,
