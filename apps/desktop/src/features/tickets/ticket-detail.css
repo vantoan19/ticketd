@@ -76,9 +76,8 @@
   white-space: nowrap;
 }
 .ticket-rail-add {
-  min-height: 32px;
+  display: flex;
   margin-inline-start: 80px;
-  padding-inline: 8px;
 }
 .ticket-rail-property:has(> .linked-work-disclosure) > * {
   grid-row: 1;
