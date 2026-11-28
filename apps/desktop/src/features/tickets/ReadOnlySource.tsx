@@ -121,9 +121,11 @@ export function SourceDescription({
                   Read-only
                 </Button>
               </PopoverTrigger>
-              <Button asChild variant="link" size="compact">
+              <Button asChild variant="link" size="compact-wrap">
                 <SourceLink url={source.url}>
-                  {label} on {source.provider_name}
+                  <span>
+                    {label} on {source.provider_name}
+                  </span>
                 </SourceLink>
               </Button>
             </span>

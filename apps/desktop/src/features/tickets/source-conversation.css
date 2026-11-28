@@ -1,14 +1,6 @@
 .source-conversation {
   margin-top: 48px;
 }
-.source-card-actions {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-}
-
 .source-conversation [data-slot="section-header"] {
   margin-bottom: 12px;
 }

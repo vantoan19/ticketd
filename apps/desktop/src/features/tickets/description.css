@@ -154,9 +154,9 @@
 .editor-body .rich-document li:has(> input[type="checkbox"]) {
   margin-inline-start: -20px;
 }
-/* A loose Markdown item can have whitespace before its first paragraph. */
+/* A loose Markdown item can have a whitespace span before its first paragraph. */
 .ticket-description li.task-list-item > .markdown-check,
-.ticket-description li.task-list-item > p > .markdown-check,
+.ticket-description li.task-list-item > p:first-of-type > .markdown-check,
 .editor-body .rich-document li > input[type="checkbox"] {
   position: absolute;
   inset-inline-start: 0;
@@ -167,13 +167,8 @@
 .ticket-description-fold > .ui-button {
   display: flex;
   width: 100%;
-  min-height: 28px;
-  height: auto;
-  padding-block: 4px;
   padding-inline-start: 0;
   justify-content: flex-start;
-  white-space: normal;
-  text-align: start;
 }
 
 .ticket-description-fold-content {

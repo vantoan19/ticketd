@@ -286,6 +286,7 @@
 .source-card-header {
   flex-wrap: wrap;
   gap: 0 8px;
+  overflow-wrap: anywhere;
 }
 .source-card-opening {
   min-width: 0;
@@ -295,6 +296,9 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
+  gap: 0 8px;
+  max-width: 100%;
   margin-inline-start: auto;
 }
 .rail-source-actions {

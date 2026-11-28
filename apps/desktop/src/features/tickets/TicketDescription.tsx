@@ -69,7 +69,7 @@ function Fold({
       <Button
         type="button"
         variant="ghost"
-        size="compact"
+        size="compact-wrap"
         aria-expanded={open}
         aria-controls={id}
         onClick={onToggle}

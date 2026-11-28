@@ -124,9 +124,6 @@
   font-size: var(--text-ui);
   line-height: 20px;
 }
-.source-card-actions .ui-button {
-  font-size: var(--text-caption);
-}
 .take-ownership-effects {
   list-style: disc;
   color: var(--secondary-foreground);

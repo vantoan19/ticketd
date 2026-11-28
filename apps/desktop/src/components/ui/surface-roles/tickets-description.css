@@ -92,10 +92,6 @@
   outline-offset: -2px;
 }
 
-.ticket-description-fold > .ui-button {
-  line-height: var(--text-ui-line);
-}
-
 .ticket-description-find {
   background-color: var(--background);
 }
