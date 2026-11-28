@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { StatusLineRegion } from "@/components/ui/status-line";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { SettingsView } from "../SettingsView";
@@ -70,6 +71,7 @@ function renderInstructions(
 ) {
   const guides = [...initialGuides];
   let activeGuideId = initialActiveId;
+  let trashedGuideId: string | null = null;
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     const id = args && "id" in args ? args.id : undefined;
     const guide = guides.find((item) => item.id === id);
@@ -77,8 +79,8 @@ function renderInstructions(
       case "workspace_instructions":
         return {
           active_guide_id: activeGuideId,
-          guides: [...guides],
-          trashed_guide: null,
+          guides: guides.filter((item) => !item.trashed),
+          trashed_guide: guides.find((item) => item.id === trashedGuideId) ?? null,
           topics: [],
         };
       case "create_workflow_guide":
@@ -89,6 +91,25 @@ function renderInstructions(
         if (id !== null && !guide) throw new Error("Expected a guide choice");
         activeGuideId = guide?.id ?? null;
         return null;
+      case "trash_workflow_guide": {
+        if (!guide) throw new Error("Expected a guide to trash");
+        const wasActive = activeGuideId === guide.id;
+        if (wasActive) {
+          activeGuideId = null;
+          trashedGuideId = guide.id;
+        }
+        guides[guides.indexOf(guide)] = { ...guide, trashed: true };
+        return wasActive;
+      }
+      case "undo_trash_workflow_guide":
+      case "set_document_trashed": {
+        if (!guide || !args) throw new Error("Expected a guide to restore");
+        const restored = { ...guide, trashed: false };
+        guides[guides.indexOf(guide)] = restored;
+        if (trashedGuideId === guide.id) trashedGuideId = null;
+        if ("wasActive" in args && args.wasActive) activeGuideId = guide.id;
+        return restored;
+      }
       case "duplicate_workflow_guide": {
         if (!guide) throw new Error("Expected a source guide");
         const copy = {
@@ -124,7 +145,9 @@ function renderInstructions(
   return render(
     <TestReads>
       <DocumentNavigation value={openDocument}>
-        <SettingsView selected="instructions" onRestore={async () => {}} />
+        <StatusLineRegion>
+          <SettingsView selected="instructions" onRestore={async () => {}} />
+        </StatusLineRegion>
       </DocumentNavigation>
     </TestReads>,
   );
@@ -312,4 +335,45 @@ test("duplicates the saved draft without choosing it and opens the copy in Docum
   await waitFor(() => expect(openDocument).toHaveBeenCalledWith("copy-id"));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByText("Everyday workflow")).toBeTruthy();
+});
+
+
+async function trashOpenWorkflowGuide(user: ReturnType<typeof userEvent.setup>) {
+  const editor = await screen.findByRole("dialog", { name: "Workflow guide" });
+  await user.click(
+    within(editor).getByRole("button", { name: "Workflow guide actions" }),
+  );
+  const menu = screen.getByRole("menu");
+  const actions = within(menu).getAllByRole("menuitem");
+  expect(actions.at(-1)?.textContent).toBe("Move to Trash");
+  await user.click(within(menu).getByRole("menuitem", { name: "Move to Trash" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+}
+
+test("undoes moving the chosen guide to Trash and puts it back in use", async () => {
+  renderInstructions([everydayGuide, revisedGuide], everydayGuide.id);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Open" }));
+  await trashOpenWorkflowGuide(user);
+
+  await screen.findByText("Everyday workflow was moved to Trash.");
+  expect(screen.getByText("No guide")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Restore" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Choose" })).toBeTruthy();
+  const status = await screen.findByText("Moved Everyday workflow to Trash");
+  expect(status.closest('[role="status"]')).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+
+  await screen.findByText("Restored Everyday workflow");
+  await screen.findByRole("button", { name: "Change" });
+  expect(screen.getByText("Everyday workflow")).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith("trash_workflow_guide", {
+    id: everydayGuide.id,
+    requestId: expect.any(String),
+  });
+  expect(invoke).toHaveBeenCalledWith("undo_trash_workflow_guide", {
+    id: everydayGuide.id,
+    wasActive: true,
+    requestId: expect.any(String),
+  });
 });
