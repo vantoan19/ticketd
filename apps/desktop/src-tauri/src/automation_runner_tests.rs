@@ -22,7 +22,7 @@ struct Fixture {
 
 impl Fixture {
     /// A Workspace whose Automation has a run the previous process left Running, and
-    /// a runner over it with Chat off.
+    /// a runner over it.
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workspace.sqlite3");
@@ -82,11 +82,10 @@ impl Fixture {
 
 /// A Stop in the first moments after launch must find the run still Running, as the
 /// person saw it, not already ended by the runner's cleanup of the previous process's
-/// runs: the runner exists before any command, and with Chat off.
+/// runs.
 #[tokio::test]
-async fn the_runner_ends_the_runs_a_gone_process_left_going_at_startup_even_with_chat_off() {
+async fn the_runner_ends_the_runs_a_gone_process_left_going_at_startup() {
     let f = Fixture::new();
-    assert!(!f.chats.enabled());
     assert_eq!(f.runs()[0].status, AutomationRunStatus::Running);
 
     f.runner.start_up();
@@ -182,11 +181,6 @@ async fn a_failing_pass_logs_when_it_starts_changes_kind_and_recovers_not_on_eve
 #[tokio::test]
 async fn the_runner_is_told_why_there_is_no_chat_host() {
     let f = Fixture::new();
-    assert!(matches!(
-        f.chats.automation_host(),
-        Err(HostError::TurnedOff)
-    ));
-    let _ = f.chats.set_enabled(true).await;
     assert!(f.chats.automation_host().is_ok());
     let backup = f.dir.path().join("valid.ticketd-backup");
     assert!(f.core().backup(&backup).unwrap());

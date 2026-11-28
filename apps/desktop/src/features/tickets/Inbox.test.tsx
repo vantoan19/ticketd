@@ -1,4 +1,5 @@
 import { ChatClientContext, chatSummarySchema } from "@/features/chats/client";
+import { inboxClient } from "@/lib/api/inbox";
 import { createMockChatClient } from "@/features/chats/mock-client";
 import {
   ChatFeatureContext,
@@ -7,6 +8,7 @@ import {
 // @vitest-environment jsdom
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -16,6 +18,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, vi, test, expect } from "vitest";
 import { Inbox } from "./Inbox";
+import { InboxAttentionProvider } from "./inbox-attention";
+import { useInboxAttention } from "./use-inbox-attention";
 import { InboxTriageContext } from "./inbox-triage-context";
 import type { Entry } from "./inboxModel";
 
@@ -78,7 +82,10 @@ beforeEach(() => {
     }),
   ];
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 test("opening an entry marks it read and shown entries can be marked together", async () => {
   const select = vi.fn();
@@ -286,9 +293,8 @@ test("an old due reminder stays ahead of newer Updates beyond the first page", a
   );
 });
 
-test("approvals lead with the first linked ticket and keep Chat read and open actions", async () => {
-  const client = createMockChatClient();
-  const approval = chatSummarySchema.parse({
+function approvalSummary() {
+  return chatSummarySchema.parse({
     id: "chat-approval",
     title: "Run checks",
     harness_id: "codex",
@@ -304,7 +310,11 @@ test("approvals lead with the first linked ticket and keep Chat read and open ac
     status: { rank: "approval", unseen: true, word: "Approval needed" },
     muted: false,
   });
-  vi.spyOn(client, "listChats").mockResolvedValue([approval]);
+}
+
+test("approvals lead with the first linked ticket and keep Chat read and open actions", async () => {
+  const client = createMockChatClient();
+  vi.spyOn(client, "listChats").mockResolvedValue([approvalSummary()]);
   const markRead = vi.spyOn(client, "markRead").mockResolvedValue();
   const requestChat = vi.fn();
   const select = vi.fn();
@@ -312,8 +322,6 @@ test("approvals lead with the first linked ticket and keep Chat read and open ac
     <ChatClientContext value={client}>
       <ChatFeatureContext
         value={{
-          enabled: true,
-          setEnabled: async () => {},
           overview: NO_CHAT_OVERVIEW,
           revision: 0,
           openRequest: null,
@@ -346,6 +354,128 @@ test("approvals lead with the first linked ticket and keep Chat read and open ac
       ),
   ).toBe(true);
   expect(screen.getByRole("heading", { name: /Needs you/ })).toBeTruthy();
+});
+
+test("a failed Chat refresh keeps approvals visible while new reminders arrive", async () => {
+  const client = createMockChatClient();
+  const listChats = vi
+    .spyOn(client, "listChats")
+    .mockResolvedValue([approvalSummary()]);
+  const view = (revision: number, workspaceGeneration = 0) => (
+    <ChatClientContext value={client}>
+      <ChatFeatureContext
+        value={{
+          overview: NO_CHAT_OVERVIEW,
+          revision,
+          workspaceGeneration,
+          openRequest: null,
+          chatRequest: null,
+          requestChat: vi.fn(),
+        }}
+      >
+        <Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />
+      </ChatFeatureContext>
+    </ChatClientContext>
+  );
+  const { rerender } = render(view(0));
+  await screen.findByRole("button", { name: /T-KQ2.*Run checks/ });
+
+  listChats.mockRejectedValue(new Error("Chat read failed"));
+  store.push(
+    entry({
+      id: 3,
+      title: "New reminder",
+      kind: "reminder",
+      to_value: hours(1),
+    }),
+  );
+  rerender(view(1));
+  expect(await screen.findByText("New reminder")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: /T-KQ2.*Run checks/ }),
+  ).toBeTruthy();
+  expect(await screen.findByText("Couldn't load Chat approvals.")).toBeTruthy();
+
+  listChats.mockResolvedValue([]);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: /T-KQ2.*Run checks/ }),
+    ).toBeNull(),
+  );
+  expect(screen.queryByText("Couldn't load Chat approvals.")).toBeNull();
+
+  listChats.mockResolvedValue([approvalSummary()]);
+  rerender(view(2));
+  await screen.findByRole("button", { name: /T-KQ2.*Run checks/ });
+  vi.spyOn(inboxClient, "list").mockRejectedValue(
+    new Error("Inbox read failed"),
+  );
+  rerender(view(3, 1));
+  expect(
+    screen.queryByRole("button", { name: /T-KQ2.*Run checks/ }),
+  ).toBeNull();
+  expect(await screen.findByText("Couldn't load the Inbox.")).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: /T-KQ2.*Run checks/ }),
+  ).toBeNull();
+});
+
+test("a failing navigation refresh settles the Inbox while its first read is pending", async () => {
+  let finishInitial!: (entries: Entry[]) => void;
+  const list = vi
+    .spyOn(inboxClient, "list")
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishInitial = resolve;
+      }),
+    )
+    .mockRejectedValueOnce(new Error("Inbox read failed"));
+
+  function LoadingState() {
+    const attention = useInboxAttention();
+    return (
+      <output>{attention?.loading ? "Loading Inbox" : "Inbox settled"}</output>
+    );
+  }
+
+  let navigate!: (direction: 1 | -1) => void;
+  render(
+    <InboxAttentionProvider>
+      <LoadingState />
+      <InboxTriageContext
+        value={{
+          selection: null,
+          line: { show: () => {}, dismiss: () => {} },
+          chatId: null,
+          openChat: () => {},
+          position: null,
+          setPosition: () => {},
+          adjacent: () => {},
+          registerWalk: (callback) => {
+            navigate = callback;
+          },
+          choose: () => {},
+        }}
+      >
+        <Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />
+      </InboxTriageContext>
+    </InboxAttentionProvider>,
+  );
+  expect(screen.getByText("Loading Inbox")).toBeTruthy();
+  await act(async () => navigate(1));
+  const title = "Couldn't load the next Inbox entry.";
+  expect(await screen.findByText(title)).toBeTruthy();
+  expect(screen.getByText("Inbox settled")).toBeTruthy();
+
+  await act(async () => finishInitial([]));
+  expect(screen.getByText(title)).toBeTruthy();
+  list.mockRestore();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(
+    await screen.findByRole("button", { name: /T-KQ1.*First/ }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("the open entry's position counts every entry, not only the loaded rows", async () => {

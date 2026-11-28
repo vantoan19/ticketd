@@ -3,7 +3,6 @@ import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ChatClientContext } from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
-import { ChatFeatureContext } from "@/features/chats/use-chats";
 import { SyncStatusProvider } from "@/features/sync/SyncStatusProvider";
 import { syncSettings, syncStatus } from "@/features/sync/sync-fixtures";
 import { SettingsView } from "@/features/settings/SettingsView";
@@ -156,43 +155,24 @@ const plain = (text: string) =>
     .trim()
     .toLowerCase();
 
-const CHAT_ON = {
-  enabled: true,
-  setEnabled: async () => {},
-  overview: { needs_you: 0, unread: 0, app_icon: 0, working: 0 },
-  revision: 0,
-  openRequest: null,
-  chatRequest: null,
-  requestChat: () => {},
-};
-
-test("Agents show harness names only in the agents list, with Chats off and on", async () => {
+test("Agents show harness names only in the agents list", async () => {
   const client = createMockChatClient({
     harnesses: [{ id: "antigravity", name: "Antigravity", status: "ready" }],
   });
-  const page = (enabled: boolean) => (
+  render(
     <ChatClientContext value={client}>
-      <ChatFeatureContext value={{ ...CHAT_ON, enabled }}>
-        <TestReads>
-          <SyncStatusProvider>
-            <SettingsView
-              selected="chat"
-              onSelect={() => {}}
-              onRestore={async () => {}}
-            />
-          </SyncStatusProvider>
-        </TestReads>
-      </ChatFeatureContext>
-    </ChatClientContext>
+      <TestReads>
+        <SyncStatusProvider>
+          <SettingsView
+            selected="agents"
+            onSelect={() => {}}
+            onRestore={async () => {}}
+          />
+        </SyncStatusProvider>
+      </TestReads>
+    </ChatClientContext>,
   );
   const harnessNames = /Claude Code|Codex|Antigravity/i;
-  const { rerender } = render(page(false));
-  const found = await screen.findByRole("list", { name: "Agents" });
-  expect(screen.getAllByText(harnessNames)).toEqual([
-    within(found).getByText("Antigravity"),
-  ]);
-
-  rerender(page(true));
   await screen.findByText("Ready");
   const checked = screen.getByRole("list", { name: "Agents" });
   expect(screen.getAllByText(harnessNames)).toEqual([
@@ -204,17 +184,15 @@ test("every search entry's title and description are on the page it opens", asyn
   const drifted: string[] = [];
   for (const section of SETTINGS_SECTIONS) {
     const { unmount, container } = render(
-      <ChatFeatureContext value={CHAT_ON}>
-        <TestReads>
-          <SyncStatusProvider>
-            <SettingsView
-              selected={section.id}
-              onSelect={() => {}}
-              onRestore={async () => {}}
-            />
-          </SyncStatusProvider>
-        </TestReads>
-      </ChatFeatureContext>,
+      <TestReads>
+        <SyncStatusProvider>
+          <SettingsView
+            selected={section.id}
+            onSelect={() => {}}
+            onRestore={async () => {}}
+          />
+        </SyncStatusProvider>
+      </TestReads>,
     );
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -250,17 +228,15 @@ test("a source page carries the title and description of its search entries", as
     account: "octo",
   });
   render(
-    <ChatFeatureContext value={CHAT_ON}>
-      <TestReads>
-        <SyncStatusProvider>
-          <SettingsView
-            selected="source-github"
-            onSelect={() => {}}
-            onRestore={async () => {}}
-          />
-        </SyncStatusProvider>
-      </TestReads>
-    </ChatFeatureContext>,
+    <TestReads>
+      <SyncStatusProvider>
+        <SettingsView
+          selected="source-github"
+          onSelect={() => {}}
+          onRestore={async () => {}}
+        />
+      </SyncStatusProvider>
+    </TestReads>,
   );
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 100));

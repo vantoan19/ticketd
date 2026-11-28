@@ -35,12 +35,9 @@ export function LinkedChats({
   folder: string | null;
   chip?: boolean;
 }) {
-  const { enabled, requestChat } = useChatFeature();
-  const { list, retry } = useLinkedChats(
-    enabled ? { kind: "ticket", id: ticket.id } : null,
-  );
+  const { requestChat } = useChatFeature();
+  const { list, retry } = useLinkedChats({ kind: "ticket", id: ticket.id });
   const chatAbout = useChatAboutTicket(ticket, folder);
-  if (!enabled) return null;
   const chats = list?.chats ?? [];
   const top = topChat(chats);
   const action = chatAbout && (

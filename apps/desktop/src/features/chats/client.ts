@@ -236,21 +236,6 @@ export const harnessStatusSchema = z.object({
 });
 export type HarnessStatus = z.infer<typeof harnessStatusSchema>;
 
-/**
- * Whether a harness's program is on this computer, and its version. Read
- * without opening a session or checking a sign-in, so it is safe while Chats
- * are off.
- */
-export const harnessInstallationSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  mark_id: z.string().optional(),
-  installed: z.boolean(),
-  version: z.string().nullish(),
-  path: z.string().nullish(),
-});
-export type HarnessInstallation = z.infer<typeof harnessInstallationSchema>;
-
 export const harnessInfoSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -1026,7 +1011,7 @@ export type HistorySelection =
 export type Unsubscribe = () => void;
 
 /**
- * What turning Chat off or quitting would stop: Chats working or waiting, and
+ * What quitting would stop: Chats working or waiting, and
  * Automation runs that are going. A run's own Chat counts as its run.
  */
 export interface Stopping {
@@ -1054,18 +1039,12 @@ export type QueueEditSave = { commandId: string; messageIds: string[] };
 export type QueueEditStatus = { saved: string[]; removed: string[] };
 
 export interface ChatClient {
-  /** The Experimental switch. Off by default. */
-  getEnabled(): Promise<boolean>;
-  /** Turning off stops working Chats first; the caller has already confirmed. */
-  setEnabled(enabled: boolean): Promise<void>;
   overview(): Promise<ChatOverview>;
   /** Fires when any Chat's summary changes; never tied to the workspace poll. */
   subscribeOverview(listener: (overview: ChatOverview) => void): Unsubscribe;
   listChats(scope: Retention): Promise<ChatSummary[]>;
-  /** Probes installation and sign-in again on every call. Only while Chats are on. */
+  /** Probes installation and sign-in again on every call. */
   harnesses(): Promise<HarnessStatus[]>;
-  /** Which programs are installed, with versions; checks no sign-in, works with Chats off. */
-  installedHarnesses(): Promise<HarnessInstallation[]>;
   /** Compiled-in harness data, without probing installations or starting Chat. */
   harnessCatalog(): Promise<HarnessInfo[]>;
   /** What a harness offers before a session; asked of the harness once per version. */
@@ -1224,24 +1203,20 @@ export interface ChatClient {
   /** The person had the transcript in view through `itemId`; kept with the Chat. */
   readThrough(id: string, itemId: string): Promise<void>;
   setMuted(id: string, muted: boolean): Promise<void>;
-  /** Settings > Agents > Notify me about Chats, as the person last chose it. */
+  /** Settings > Attention > Chat notifications, as the person last chose it. */
   setNotify(enabled: boolean): Promise<void>;
   /** The person clicked a Chat's system notification. */
   onOpenRequested(listener: (request: OpenRequest) => void): Unsubscribe;
-  /** What turning Chat off would stop now, for its confirmation. */
-  stopping(): Promise<Stopping>;
   /** Quit was asked for; it would stop `stopping`. */
   onQuitRequested(listener: (stopping: Stopping) => void): Unsubscribe;
   answerQuit(quit: boolean): Promise<void>;
 }
 
 /**
- * Stands in until the host commands are wired: Chat reads as off and cannot
- * be turned on, so no Chat screen renders.
+ * Stands in until the host commands are wired.
  */
 export const unavailableChatClient: ChatClient = new Proxy({} as ChatClient, {
   get: (_, method: string) => {
-    if (method === "getEnabled") return async () => false;
     if (
       method === "subscribeOverview" ||
       method === "onQuitRequested" ||

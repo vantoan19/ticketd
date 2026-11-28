@@ -145,15 +145,14 @@ try {
       });
       try {
         await context.addInitScript(
-          ({ theme, seed, name }) => {
+          ({ theme, seed }) => {
             localStorage.setItem(
               "ticketd.preferences",
               JSON.stringify({ theme }),
             );
             window.captureWorkspace = seed;
-            window.captureAutomations = name.startsWith("rules");
           },
-          { theme, seed, name },
+          { theme, seed },
         );
         const page = await context.newPage();
         await page.clock.setFixedTime(asOf);

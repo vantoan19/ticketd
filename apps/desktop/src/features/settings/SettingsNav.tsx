@@ -10,7 +10,6 @@ import {
 } from "@/components/ui/sheet";
 import { Tooltip } from "@/components/ui/tooltip";
 import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
-import { useChatFeature } from "@/features/chats/use-chats";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
   SEARCH_INPUT_ID,
@@ -47,12 +46,9 @@ interface NavIndicator {
  */
 function useSettingsNavItems() {
   const needs = useNeeds();
-  const chat = useChatFeature();
-  // Automations are part of Chats: their switch shows and hides both.
   // Set up ticketd has a row of its own above the groups (see SettingsNav).
   const items: NavItem[] = SETTINGS_SECTIONS.filter(
-    (section) =>
-      section.id !== "setup" && (section.id !== "automations" || chat.enabled),
+    (section) => section.id !== "setup",
   );
   const indicator = (id: SettingsSectionId): NavIndicator | null => {
     const need = needs.find((candidate) => candidate.page === id);

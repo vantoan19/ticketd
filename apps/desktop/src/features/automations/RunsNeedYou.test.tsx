@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "@/app/App";
 import { ChatClientContext } from "@/features/chats/client";
@@ -124,7 +118,7 @@ afterEach(() => {
 
 const app = () =>
   render(
-    <ChatClientContext value={createMockChatClient({ enabled: true })}>
+    <ChatClientContext value={createMockChatClient()}>
       <App />
     </ChatClientContext>,
   );
@@ -173,25 +167,4 @@ test("an Inbox entry for a run without a reason or a name still reads as a sente
   expect(
     summarize({ ...ENTRY, to_value: "", editing_agent: null, deleted: false }),
   ).toBe("An Automation needs attention");
-});
-
-test("with Chat off, where there is no Automations page, a run's Inbox entry opens its ticket", async () => {
-  waiting = 1;
-  render(
-    <ChatClientContext value={createMockChatClient({ enabled: false })}>
-      <App />
-    </ChatClientContext>,
-  );
-  fireEvent.click(await screen.findByRole("button", { name: /^Inbox/ }));
-  asked = [];
-
-  fireEvent.click(
-    await screen.findByText(`Triage new tickets needs attention: ${LIMIT}`),
-  );
-
-  // Its ticket is opened: the run has no page to open on.
-  await waitFor(() =>
-    expect(asked).toContainEqual(["show_ticket", { reference: "T-ZB8" }]),
-  );
-  expect(asked.map(([command]) => command)).not.toContain("automation_run_get");
 });
