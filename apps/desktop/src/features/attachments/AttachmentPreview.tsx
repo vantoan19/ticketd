@@ -26,6 +26,7 @@ import type {
 import { setPreference, usePreferences } from "@/lib/preferences";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { matchesShortcut } from "@/lib/shortcuts";
+import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { FileSetStrip } from "./FileSetStrip";
 import { PreviewDetails } from "./PreviewDetails";
@@ -37,6 +38,7 @@ import {
 } from "./PreviewHeader";
 import { PreviewStage } from "./PreviewStage";
 import { fileType } from "./file-words";
+import { useAttachmentHomeSet } from "./use-attachment-home-set";
 import {
   usePreview,
   useReadAhead,
@@ -190,13 +192,13 @@ export type Browse = {
  * instead of stacking a second dialog.
  */
 export function AttachmentPreview({
-  target,
+  target: openingTarget,
   onClose,
   onReplace,
   menuItems,
   notice,
   fallbackFocus,
-  browse,
+  browse: openingBrowse,
 }: {
   target: PreviewTarget;
   onClose: () => void;
@@ -213,6 +215,28 @@ export function AttachmentPreview({
   /** Where focus goes on close when what opened the viewer is gone. */
   fallbackFocus?: () => HTMLElement | null;
 }) {
+  const [sheet, setSheet] = useState<{
+    home: AttachmentHome;
+    anchor: string;
+  } | null>(null);
+  const [homeWalk, setHomeWalk] = useState<{
+    files: Attachment[];
+    selected: Attachment;
+  } | null>(null);
+  const [sheetRefresh, setSheetRefresh] = useState(0);
+  const homeSet = useAttachmentHomeSet(sheet?.anchor ?? null, sheetRefresh);
+  const target = homeWalk
+    ? { id: homeWalk.selected.id, initial: homeWalk.selected }
+    : openingTarget;
+  const browse = homeWalk
+    ? {
+        files: homeWalk.files,
+        onSelect: (file: Attachment) =>
+          setHomeWalk({ ...homeWalk, selected: file }),
+      }
+    : openingBrowse;
+  // Detach and Replace belong to the place that opened the viewer.
+  const fromOpeningPlace = homeWalk === null;
   const [warm] = useState(() => new Map<string, PreviewInfo>());
   const preview = usePreview(target, warm);
   const presence = useDialogPresence(onClose);
@@ -232,6 +256,21 @@ export function AttachmentPreview({
   const walking = browse !== undefined && ids.length > 1 && at >= 0;
   const [fading, setFading] = useState(false);
   const [announcement, setAnnouncement] = useState("");
+  const returningFromSheet = useRef(false);
+  function returnToFile() {
+    returningFromSheet.current = true;
+    setSheet(null);
+  }
+  function chooseFromHome(file: Attachment) {
+    if (!homeSet) return;
+    setHomeWalk({
+      files: homeSet.rows.map(({ attachment }) => attachment),
+      selected: file,
+    });
+    setFading(true);
+    setAnnouncement("");
+    returnToFile();
+  }
   const step = (delta: -1 | 1) => {
     const next = browse?.files[at + delta];
     if (!browse || !walking || !next) return;
@@ -250,18 +289,22 @@ export function AttachmentPreview({
   const shownId = "id" in target ? target.id : "";
   // Each file opens at its top, and focus that has nowhere useful to stay goes to the stage.
   useLayoutEffect(() => {
-    if (!fading) return;
+    if (sheet) return;
+    const fromSheet = returningFromSheet.current;
+    returningFromSheet.current = false;
+    if (!fading && !fromSheet) return;
     if (stage.current) stage.current.scrollTop = 0;
     const active = document.activeElement;
     // Focus on the viewer itself is what a click on Previous or Next leaves in
     // WebKit, which does not focus buttons: the reading keys should still work.
     if (
+      fromSheet ||
       active === document.body ||
       active === stage.current?.closest("[role='dialog']") ||
       (active instanceof HTMLButtonElement && active.disabled)
     )
       stage.current?.focus({ preventScroll: true });
-  }, [shownId, fading]);
+  }, [shownId, fading, sheet]);
   const replacementRequest = useRef<AbortController | null>(null);
   const openSettings = useContext(SettingsNavigation);
   useEffect(() => () => replacementRequest.current?.abort(), []);
@@ -269,13 +312,14 @@ export function AttachmentPreview({
     replacementRequest.current?.abort();
     presence.close();
   }
-  const replace = onReplace
-    ? () => {
-        replacementRequest.current?.abort();
-        replacementRequest.current = new AbortController();
-        setPicking(true);
-      }
-    : undefined;
+  const replace =
+    onReplace && fromOpeningPlace
+      ? () => {
+          replacementRequest.current?.abort();
+          replacementRequest.current = new AbortController();
+          setPicking(true);
+        }
+      : undefined;
   const { file } = preview;
   if (picking && onReplace && file)
     return (
@@ -322,6 +366,11 @@ export function AttachmentPreview({
           origin.focus?.isConnected ? origin.focus : (fallbackFocus?.() ?? null)
         }
         onEscapeKeyDown={(event) => {
+          if (sheet) {
+            event.preventDefault();
+            returnToFile();
+            return;
+          }
           // Renaming is a field too: Esc cancels it first. The dialog hears the key
           // before the form does, so it cancels here and keeps the viewer open.
           if (renaming) {
@@ -350,6 +399,7 @@ export function AttachmentPreview({
           if (!presence.dialog.open) presence.dialog.onExitComplete();
         }}
         onKeyDown={(event) => {
+          if (sheet) return;
           if (
             event.target instanceof HTMLElement &&
             event.target.closest(
@@ -381,51 +431,76 @@ export function AttachmentPreview({
       >
         {/* The viewer is a dialog in a portal: it takes none of the shell's header controls. */}
         <ShellSlotProvider nav={null} crumb={null}>
-          <div className="attachment-preview">
-            <PreviewHeader
-              preview={preview}
-              title={(name) => <DialogTitle>{name}</DialogTitle>}
-              onClose={close}
-              close={(button) => <DialogClose asChild>{button}</DialogClose>}
-              onReplace={replace}
-              onChanged={undefined}
-              menuItems={menuItems}
-              renaming={renaming}
-              onRenamingChange={setRenaming}
-              details={details}
-              compact={compact}
-              position={position}
-              onCommandsChange={setCommands}
-            />
-            <DialogDescription className="sr-only">
-              {file
-                ? `${fileType(file.original_filename).word} preview`
-                : "Preview"}
-            </DialogDescription>
-            <div aria-live="polite" className="sr-only">
-              {announcement}
+          {sheet ? (
+            <>
+              <DialogTitle className="sr-only">
+                {sheet.home.title} contact sheet
+              </DialogTitle>
+              <DialogDescription className="sr-only">
+                Files in home order
+              </DialogDescription>
+              <AttachmentContactSheet
+                source={homeSet?.rows[0]?.home ?? sheet.home}
+                rows={homeSet?.rows}
+                failure={homeSet?.failure}
+                onRetry={() => setSheetRefresh((previous) => previous + 1)}
+                onBack={returnToFile}
+                backLabel="Back to file"
+                onClose={close}
+                onBrowse={chooseFromHome}
+                onSelect={chooseFromHome}
+              />
+            </>
+          ) : (
+            <div className="attachment-preview">
+              <PreviewHeader
+                onOpenHome={(home) =>
+                  file && setSheet({ home, anchor: file.id })
+                }
+                preview={preview}
+                title={(name) => <DialogTitle>{name}</DialogTitle>}
+                onClose={close}
+                close={(button) => <DialogClose asChild>{button}</DialogClose>}
+                onReplace={replace}
+                onChanged={undefined}
+                menuItems={fromOpeningPlace ? menuItems : undefined}
+                renaming={renaming}
+                onRenamingChange={setRenaming}
+                details={details}
+                compact={compact}
+                position={position}
+                onCommandsChange={setCommands}
+              />
+              <DialogDescription className="sr-only">
+                {file
+                  ? `${fileType(file.original_filename).word} preview`
+                  : "Preview"}
+              </DialogDescription>
+              <div aria-live="polite" className="sr-only">
+                {announcement}
+              </div>
+              <PreviewBody
+                preview={preview}
+                detailsShown={details.shown}
+                renaming={renaming}
+                onNavigate={close}
+                notice={fromOpeningPlace ? notice : undefined}
+                stageRef={stage}
+                place={position && `${position.index} of ${position.total}`}
+                fading={fading}
+                onReplace={replace}
+                onRestoreBackup={
+                  openSettings
+                    ? () => {
+                        close();
+                        openSettings("backups-export");
+                      }
+                    : undefined
+                }
+                onChanged={undefined}
+              />
             </div>
-            <PreviewBody
-              preview={preview}
-              detailsShown={details.shown}
-              renaming={renaming}
-              onNavigate={close}
-              notice={notice}
-              stageRef={stage}
-              place={position && `${position.index} of ${position.total}`}
-              fading={fading}
-              onReplace={replace}
-              onRestoreBackup={
-                openSettings
-                  ? () => {
-                      close();
-                      openSettings("backups-export");
-                    }
-                  : undefined
-              }
-              onChanged={undefined}
-            />
-          </div>
+          )}
         </ShellSlotProvider>
       </DialogContent>
     </Dialog>

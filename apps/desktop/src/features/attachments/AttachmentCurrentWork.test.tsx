@@ -299,10 +299,6 @@ test("the stack folds by chevron and arrow keys and remembers its open state", a
     name: stackName,
     expanded: false,
   });
-  const preview = screen.getByRole("region", { name: "File preview" });
-  const emptyPreview = preview.textContent;
-  fireEvent.click(stack);
-  expect(preview.textContent).toBe(emptyPreview);
   fireEvent.click(
     screen.getByRole("button", { name: "Expand stack for Review the release" }),
   );

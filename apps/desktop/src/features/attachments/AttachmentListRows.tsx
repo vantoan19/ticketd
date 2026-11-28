@@ -97,6 +97,8 @@ function AttachmentStackRow({
           <button
             type="button"
             ref={main}
+            data-slot="attachment-row"
+            data-id={stack.id}
             className="attachment-mrow-main"
             {...roving}
             aria-expanded={open}

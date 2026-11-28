@@ -142,7 +142,7 @@ test("the full-width header, J and K, and the strip walk the complete home set",
   fireEvent.click(screen.getByRole("button", { name: "View full width" }));
   const browse = await screen.findByRole("group", { name: "Browse files" });
   await within(browse).findByText("2 of 2");
-  const plan = await screen.findByRole("button", { name: home.plan?.name });
+  const plan = await screen.findByRole("button", { name: "Release checklist" });
   const ticket = screen.getByText(home.reference);
   expect(
     plan.compareDocumentPosition(ticket) & Node.DOCUMENT_POSITION_FOLLOWING,
