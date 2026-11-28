@@ -87,7 +87,7 @@ fn committed_move_replays_and_undo_only_restores_tickets_still_without_a_plan() 
     let WriteResult::PlanTicketMove(outcome) = &restored else {
         panic!("expected a Plan move result");
     };
-    assert_eq!(outcome.skipped, [second.clone()]);
+    assert_eq!(outcome.skipped.as_slice(), std::slice::from_ref(&second));
     assert_eq!(outcome.tickets, [workspace.show_ticket(&first).unwrap()]);
     assert_eq!(outcome.tickets[0].plan_id.as_deref(), Some(source.as_str()));
     assert_eq!(workspace.show_ticket(&second).unwrap().plan_id, Some(newer));
