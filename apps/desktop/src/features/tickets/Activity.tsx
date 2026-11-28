@@ -90,6 +90,7 @@ import { useChatFeature } from "@/features/chats/use-chats";
 import { formatDateTime, plural } from "@/lib/format";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { revealInDetail } from "./detail-scroll";
+import { ActivityScrollSection } from "./ActivityScrollSection";
 import { z } from "zod";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { editedUpdateFills, useOpenTicket } from "./open-ticket";
@@ -1037,6 +1038,7 @@ function RecoveredActivity({
                 ? "Selected update"
                 : undefined
             }
+            data-update-id={item.note.id}
             data-open={confirmDelete === item.note.id || undefined}
             header={
               // One line: who · when · edited, then Latest (DB-12, DB-18).
@@ -1144,9 +1146,12 @@ function RecoveredActivity({
     ),
   );
   return (
-    <section
-      className="activity"
-      aria-label="Activity"
+    <ActivityScrollSection
+      active={active}
+      reportId={stub?.activity_id}
+      view={view}
+      earlierOpen={earlierOpen}
+      targetKey={targetKey}
       hidden={
         foldEmpty &&
         !loading &&
@@ -1387,6 +1392,7 @@ function RecoveredActivity({
       {stub && (
         <div
           className="activity-latest-stub activity-muted"
+          data-update-id={stub.activity_id}
           data-open={confirmDelete === stub.activity_id || undefined}
         >
           <p>
@@ -1447,7 +1453,7 @@ function RecoveredActivity({
           onMore={activity.showMore}
         />
       )}
-    </section>
+    </ActivityScrollSection>
   );
 }
 

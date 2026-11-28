@@ -6,6 +6,10 @@
   gap: 16px;
   margin-top: 48px;
 }
+/* Keep the visible item stationary while the surrounding timeline glides. */
+.activity [data-activity-scroll-anchor] {
+  transform: none !important;
+}
 .activity-latest-stub {
   display: flex;
   align-items: center;
