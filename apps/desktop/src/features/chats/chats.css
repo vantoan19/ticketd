@@ -317,15 +317,16 @@
 }
 /* Reserve the loading space as long as earlier history can be read. */
 .chat-scroll:has([data-chat-history-edge]) {
-  --chat-top-padding: 36px;
+  --chat-top-padding: 56px;
 }
 .chat-history-loading {
   position: absolute;
   inset-inline: 0;
   bottom: 100%;
   height: var(--chat-top-padding);
+  padding-top: 12px;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   pointer-events: none;
   animation: chat-history-reveal var(--dur-2) var(--ease-out)
