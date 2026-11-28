@@ -321,7 +321,17 @@ try {
       await browser.$('nav[aria-label="Trash and settings"]')
     ).$('button[aria-label="Trash"]')
   ).click();
-  await (await ticketRow(evidence.title)).click();
+  // The outgoing page can still contain the same ticket while it fades out.
+  const trash = await browser.$(
+    '[data-slot="view-region"]:not([data-departing])',
+  );
+  await (await trash.$("h1=Trash")).waitForDisplayed({ timeout: 10000 });
+  const trashed = await (
+    await trash.$(".ticket-rows")
+  ).$(`button*=${evidence.title}`);
+  await trashed.waitForDisplayed({ timeout: 10000 });
+  await trashed.click();
+  await (await detail()).waitForDisplayed({ timeout: 10000 });
   await (
     await (await header()).$('button[aria-label="Ticket actions"]')
   ).click();
