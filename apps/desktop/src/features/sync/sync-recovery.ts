@@ -4,7 +4,7 @@ import { changes, pendingCount } from "./sync-status";
 import { agoWords } from "./sync-words";
 
 export type RecoveryCopy = {
-  /** The sidebar footer line. */
+  /** Compact wording for the problem. */
   label: string;
   title: string;
   /** Says that local work is safe. */
@@ -121,6 +121,16 @@ export function recoveryCopy(status: SyncStatus): RecoveryCopy | null {
   }
 }
 
+/** A recovery that needs the person takes precedence over the Inbox review. */
+export function workspaceSyncNeedsReview(status: SyncStatus) {
+  return (
+    status.state === "needs_attention" &&
+    (!status.recovery ||
+      ((status.recovery === "offline" || status.recovery === "rate_limited") &&
+        status.needs_review.length > 0))
+  );
+}
+
 /** What the status row at the top of Settings › Workspace sync says. */
 export type StatusRow = {
   tone: "positive" | "neutral" | "attention";
@@ -140,7 +150,7 @@ function signedInAs(status: SyncStatus): string | null {
 /**
  * The status row of a connected Workspace: one dot and word, then one sentence. A
  * problem is the row's own state (never a green dot beside a warning) and says what
- * is kept meanwhile; the fix is `recoveryCopy(status).action`, the status line's too.
+ * is kept meanwhile; the fix is `recoveryCopy(status).action`, the popup's too.
  */
 export function statusRow(status: SyncStatus, now: number): StatusRow {
   const waiting = pendingCount(status);
@@ -153,6 +163,16 @@ export function statusRow(status: SyncStatus, now: number): StatusRow {
   const state = connectionState(status);
   const copy = recoveryCopy(status);
   const row = (description: string): StatusRow => ({ ...state, description });
+  if (workspaceSyncNeedsReview(status)) {
+    const records = status.needs_review.length;
+    return {
+      tone: "attention",
+      label: records ? "Needs review" : "Needs attention",
+      description: records
+        ? `${records} ${records === 1 ? "record" : "records"} changed on two computers.`
+        : "The Inbox says what happened.",
+    };
+  }
   switch (status.recovery) {
     case "authorization_expired":
       return row(
@@ -188,11 +208,20 @@ export function statusRow(status: SyncStatus, now: number): StatusRow {
   const files = status.attachment_downloads.count;
   switch (status.state) {
     case "uploaded":
-      return { tone: "positive", label: "Synced", description };
+      return status.syncing
+        ? { tone: "neutral", label: "Syncing…", description }
+        : status.last_synced_at
+          ? { tone: "positive", label: "Synced", description }
+          : { tone: "neutral", label: "Not synced yet", description };
     case "upload_pending":
       return {
         tone: "neutral",
-        label: waiting ? `Uploading ${changes(waiting)}…` : "Uploading…",
+        label:
+          status.syncing === false
+            ? `${changes(waiting)} waiting`
+            : waiting
+              ? `Uploading ${changes(waiting)}…`
+              : "Uploading…",
         description,
       };
     case "saved_locally":
@@ -203,13 +232,7 @@ export function statusRow(status: SyncStatus, now: number): StatusRow {
         label: `Downloading ${files} ${files === 1 ? "file" : "files"}…`,
         description,
       };
-    case "needs_attention": {
-      const records = status.needs_review.length;
-      return {
-        tone: "attention",
-        label: "Needs review",
-        description: `${records} ${records === 1 ? "record" : "records"} changed on two computers.`,
-      };
-    }
+    case "needs_attention":
+      return { tone: "attention", label: "Needs attention", description };
   }
 }

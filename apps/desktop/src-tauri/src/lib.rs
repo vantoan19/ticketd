@@ -2551,7 +2551,7 @@ pub fn run() -> Result<(), tauri::Error> {
             start_periodic_refresh(coordinator, refresh_registry);
             start_reminder_timer(open_workspace);
             restore_points::start(open_workspace);
-            sync_commands::publish_status(app.handle().clone());
+            sync_commands::publish_status(app.handle().clone(), std::sync::Arc::clone(&sync));
             sync.start(started, sync_commands::at_launch);
             if cfg!(target_os = "macos") {
                 guard_menu_quit(app.handle())?;

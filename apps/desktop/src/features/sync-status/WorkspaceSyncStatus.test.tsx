@@ -1,0 +1,274 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { SyncStatusProvider } from "@/features/sync/SyncStatusProvider";
+import {
+  hostFailure,
+  notConnected,
+  syncSettings,
+  syncStatus,
+} from "@/features/sync/sync-fixtures";
+import { useSyncNavigation, useSyncStatus } from "@/features/sync/sync-status";
+import { SettingsNavigation } from "@/lib/settings-navigation";
+import { onSyncStatus, syncApi, type SyncStatus } from "@/lib/sync-api";
+import { SidebarSyncStatus } from "./SidebarSyncStatus";
+
+vi.mock("@/lib/sync-api", async (original) => ({
+  ...(await original<typeof import("@/lib/sync-api")>()),
+  syncApi: {
+    status: vi.fn(),
+    syncNow: vi.fn(),
+    recover: vi.fn(),
+    settings: vi.fn(),
+    devices: vi.fn(),
+    openFolder: vi.fn(),
+  },
+  onSyncStatus: vi.fn(),
+}));
+
+const api = vi.mocked(syncApi);
+const openSettings = vi.fn();
+const openReview = vi.fn();
+const openPage = vi.fn();
+let sendStatus: (status: SyncStatus) => void = () => {};
+
+beforeEach(() => {
+  api.settings.mockResolvedValue(
+    syncSettings({ desktop_name: "This Mac", poll_interval_secs: 90 }),
+  );
+  api.devices.mockResolvedValue([
+    {
+      id: "first",
+      this: true,
+      name: "This Mac",
+      code: "AB",
+      last_synced_at: null,
+    },
+    {
+      id: "second",
+      this: false,
+      name: "Mac mini",
+      code: "CD",
+      last_synced_at: null,
+    },
+  ]);
+  api.openFolder.mockResolvedValue();
+  vi.mocked(onSyncStatus).mockImplementation(async (handler) => {
+    sendStatus = handler;
+    return () => {};
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+});
+
+function Shell() {
+  useSyncNavigation({ openSettings, openReview });
+  return (
+    <SettingsNavigation value={openPage}>
+      <SidebarSyncStatus />
+    </SettingsNavigation>
+  );
+}
+
+async function mount(status: SyncStatus, headline: string) {
+  api.status.mockResolvedValue(status);
+  render(
+    <SyncStatusProvider>
+      <Shell />
+    </SyncStatusProvider>,
+  );
+  return screen.findByRole("button", { name: `Sync status: ${headline}` });
+}
+
+async function details(trigger: HTMLElement, name: string) {
+  fireEvent.click(trigger);
+  const row = await screen.findByRole("button", { name });
+  fireEvent.click(row, { detail: 1 });
+  return within(await screen.findByRole("region", { name: `${name} details` }));
+}
+
+const change = {
+  kind: "ticket" as const,
+  id: "ticket-id",
+  reference: "T-AB1",
+  title: "A Workspace change",
+};
+
+test.each([
+  ["Set up Google Drive…", "google_drive"],
+  ["Use S3 instead", "s3"],
+])("routes %s into the matching setup path", async (action, provider) => {
+  const trigger = await mount(notConnected(), "Not syncing yet");
+  const card = await details(trigger, "Google Drive");
+  expect(card.getByText("Not set up")).toBeTruthy();
+  fireEvent.click(card.getByRole("button", { name: action }));
+  expect(openSettings).toHaveBeenCalledWith(provider);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("shows Workspace facts, uploads from the row and opens the existing storage folder", async () => {
+  const status = syncStatus();
+  const trigger = await mount(status, "Everything is synced");
+  expect(api.settings).not.toHaveBeenCalled();
+  const card = await details(trigger, "Google Drive");
+  expect(card.getByText("Synced · 1 min ago")).toBeTruthy();
+  expect(card.getByText(status.account!)).toBeTruthy();
+  expect(card.getByText(status.folder!.name)).toBeTruthy();
+  expect(await card.findByText("This Mac, Mac mini")).toBeTruthy();
+  expect(card.getByText("Every 90 s")).toBeTruthy();
+  fireEvent.click(card.getByRole("button", { name: "Open in Google Drive" }));
+  expect(api.openFolder).toHaveBeenCalledTimes(1);
+
+  api.syncNow.mockResolvedValue({
+    ...status,
+    last_synced_at: new Date().toISOString(),
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Sync Google Drive now" }),
+  );
+  expect(await card.findByText("Synced · just now")).toBeTruthy();
+  expect(api.syncNow).toHaveBeenCalledTimes(1);
+});
+
+test("live status changes show definite first-sync progress and settle without polling", async () => {
+  const status = syncStatus();
+  const trigger = await mount(status, "Everything is synced");
+  const card = await details(trigger, "Google Drive");
+  api.status.mockClear();
+  act(() =>
+    sendStatus({
+      ...status,
+      syncing: true,
+      state: "upload_pending",
+      first_sync: { direction: "upload", done: 3, total: 8 },
+      pending_total: 5,
+      pending_uploads: [change],
+    }),
+  );
+  expect(screen.getByRole("heading", { name: "Syncing…" })).toBeTruthy();
+  expect(card.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
+    "38",
+  );
+  expect(card.getByText("3 of 8 files")).toBeTruthy();
+  expect(card.getByText("T-AB1 A Workspace change")).toBeTruthy();
+  act(() => sendStatus({ ...status, syncing: false }));
+  expect(
+    screen.getByRole("heading", { name: "Everything is synced" }),
+  ).toBeTruthy();
+  expect(card.queryByRole("progressbar")).toBeNull();
+  expect(api.status).not.toHaveBeenCalled();
+});
+
+test("offline work is safe, and the row retries through Workspace recovery", async () => {
+  const status = syncStatus({
+    state: "saved_locally",
+    recovery: "offline",
+    pending_total: 3,
+    pending_uploads: [change],
+  });
+  const trigger = await mount(status, "Offline");
+  const card = await details(trigger, "Google Drive");
+  expect(card.getByText("3 changes waiting to upload")).toBeTruthy();
+  api.recover.mockRejectedValue(hostFailure("No connection"));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Try Google Drive again" }),
+  );
+  expect(await card.findByRole("alert")).toBeTruthy();
+  api.recover.mockResolvedValue(syncStatus());
+  fireEvent.click(
+    screen.getByRole("button", { name: "Try Google Drive again" }),
+  );
+  expect(
+    await screen.findByRole("heading", { name: "Everything is synced" }),
+  ).toBeTruthy();
+});
+
+test("signed-out S3 disables refresh and keeps its sign-in action and progress", async () => {
+  const trigger = await mount(
+    syncStatus({
+      provider: "s3",
+      state: "needs_attention",
+      recovery: "authorization_expired",
+    }),
+    "1 thing needs you",
+  );
+  const card = await details(trigger, "S3");
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: "Sign in to sync S3",
+    }).disabled,
+  ).toBe(true);
+  let finish: (status: SyncStatus) => void = () => {};
+  api.recover.mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  fireEvent.click(card.getByRole("button", { name: "Sign in" }));
+  expect(
+    card
+      .getByRole("button", { name: "Waiting for sign-in…" })
+      .getAttribute("aria-busy"),
+  ).toBe("true");
+  act(() => finish(syncStatus({ provider: "s3" })));
+  expect(
+    await screen.findByRole("heading", { name: "Everything is synced" }),
+  ).toBeTruthy();
+  expect(api.recover).toHaveBeenCalledTimes(1);
+});
+
+test("a conflict takes precedence over offline and Review opens the Inbox", async () => {
+  const trigger = await mount(
+    syncStatus({
+      state: "needs_attention",
+      needs_review: [change],
+      recovery: "offline",
+    }),
+    "1 thing needs you",
+  );
+  const card = await details(trigger, "Google Drive");
+  expect(card.getByText("A Workspace change")).toBeTruthy();
+  expect(card.getByText(/when you are back online/)).toBeTruthy();
+  fireEvent.click(card.getByRole("button", { name: "Review" }));
+  expect(openReview).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("links to Workspace sync and ticket source Settings", async () => {
+  const trigger = await mount(syncStatus(), "Everything is synced");
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: "Sync settings" }));
+  expect(openSettings).toHaveBeenCalledTimes(1);
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: "Manage connections" }));
+  expect(openPage).toHaveBeenCalledWith("ticket-sources");
+});
+
+test("an identical status event preserves subscribers' rendered value", async () => {
+  const status = syncStatus();
+  api.status.mockResolvedValue(structuredClone(status));
+  const renderCount = vi.fn();
+  function Reader() {
+    renderCount();
+    return <span>{useSyncStatus().status?.state}</span>;
+  }
+  render(
+    <SyncStatusProvider>
+      <Reader />
+    </SyncStatusProvider>,
+  );
+  await screen.findByText("uploaded");
+  const before = renderCount.mock.calls.length;
+  act(() => sendStatus(structuredClone(status)));
+  await waitFor(() => expect(renderCount).toHaveBeenCalledTimes(before));
+});

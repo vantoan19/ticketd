@@ -4,7 +4,11 @@
 //! binding, so none of it needs a clock or a network to be exercised.
 
 use std::{
-    sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError, mpsc},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError, TryLockError,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -68,6 +72,18 @@ pub struct Scheduler {
     watch: Mutex<Watch>,
     /// Held for the length of a run, so two never overlap.
     running: Mutex<()>,
+    /// The lock also guards Workspace replacement and ticks that have nothing to run.
+    active_pass: AtomicBool,
+}
+
+/// Wake the status publisher when the pass ends, even if it failed.
+struct ActivePass<'a>(&'a AtomicBool);
+
+impl Drop for ActivePass<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+        crate::wake::CHANGED.notify();
+    }
 }
 
 /// What a tick failed with, for the log: the stable kind and the text.
@@ -120,7 +136,12 @@ impl Scheduler {
             upkeep_at: Mutex::default(),
             watch: Mutex::default(),
             running: Mutex::default(),
+            active_pass: AtomicBool::default(),
         }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.active_pass.load(Ordering::Relaxed)
     }
 
     pub fn binding(&self) -> Result<Option<Binding>, Error> {
@@ -254,6 +275,9 @@ impl Scheduler {
         now: Duration,
         run: Run,
     ) -> Result<SyncStatus, Error> {
+        self.active_pass.store(true, Ordering::Relaxed);
+        let _pass = ActivePass(&self.active_pass);
+        crate::wake::CHANGED.notify();
         // What this run takes with it needs no upload of its own afterwards.
         let mut taken = None;
         let result = tracing::info_span!("workspace_sync_pass").in_scope(|| {
@@ -338,10 +362,6 @@ impl Scheduler {
                                 );
                             }
                             reported = failed;
-                            // A run changed the status the interface is shown.
-                            if tick.is_ok() {
-                                crate::wake::CHANGED.notify();
-                            }
                         }
                     }
                     crate::wake::CHANGED.wait(&mut seen, self.until_due(started.elapsed()));
@@ -712,16 +732,19 @@ mod tests {
     #[test]
     fn a_run_in_progress_is_never_joined_by_a_second_one() {
         let desk = desk();
+        assert!(!desk.scheduler.is_running());
         let (open, reached) = gate(&desk);
         let scheduler = Arc::clone(&desk.scheduler);
         let first = std::thread::spawn(move || scheduler.sync_now(Duration::ZERO));
         reached.recv().unwrap();
+        assert!(desk.scheduler.is_running());
 
         // Due, but the first run still holds the storage.
         assert_eq!(desk.scheduler.tick(61 * SECOND).unwrap(), None);
         drop(open);
         let status = first.join().unwrap().unwrap().unwrap();
         assert_eq!(status.pending_uploads, []);
+        assert!(!desk.scheduler.is_running());
     }
 
     #[test]

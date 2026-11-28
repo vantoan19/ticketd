@@ -1,0 +1,27 @@
+.ui-popover-footer {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--group-hairline);
+}
+
+.ui-button.ui-popover-footer-row {
+  width: 100%;
+  min-height: 36px;
+  justify-content: space-between;
+  padding: 4px 12px 4px 16px;
+  border-radius: 0;
+  color: var(--popover-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+  text-align: start;
+  white-space: normal;
+}
+
+.ui-button.ui-popover-footer-row:focus-visible {
+  outline-offset: -2px;
+}
+
+.ui-popover-footer-row > svg:last-child {
+  color: var(--muted-foreground);
+}

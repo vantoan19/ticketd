@@ -103,6 +103,8 @@ const statusSchema = z.object({
   /** The Workspace's Drive folder, once connected. */
   folder: z.object({ id: z.string().optional(), name: z.string() }).nullable(),
   state: z.enum(syncStates),
+  /** True while the desktop scheduler is running a sync pass. */
+  syncing: z.boolean().optional(),
   /** RFC 3339 time of the last completed sync with Drive. */
   last_synced_at: z.string().nullable(),
   /**

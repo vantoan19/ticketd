@@ -34,7 +34,11 @@ import {
 import { useNow } from "@/lib/use-now";
 import { SyncFailure as Failure } from "./SyncFailure";
 import { storageName } from "./storage-name";
-import { recoveryCopy, statusRow } from "./sync-recovery";
+import {
+  recoveryCopy,
+  statusRow,
+  workspaceSyncNeedsReview,
+} from "./sync-recovery";
 import { useSyncStatus } from "./sync-status";
 import { agoWords, placeOf } from "./sync-words";
 import { useCommand } from "./use-sync-command";
@@ -96,7 +100,7 @@ function StatusRow({ status }: { status: SyncStatus }) {
   // names comes first, and Retry is for a person who did that.
   const moved = status.recovery === "service_changed";
   const noCli = status.recovery === "cli_unavailable";
-  const reviewing = status.state === "needs_attention" && !status.recovery;
+  const reviewing = workspaceSyncNeedsReview(status);
   const signIn = status.recovery === "authorization_expired";
   // A picked program is remembered for this computer, so sync tries again at once.
   const chooseProgram = async () => {

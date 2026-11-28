@@ -1048,19 +1048,33 @@ const STATUS_EVENT: &str = "sync-status";
 /// going offline and an expired sign-in move no change token.
 const STATUS_READ: Duration = Duration::from_secs(2);
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DesktopSyncStatus {
+    #[serde(flatten)]
+    status: SyncStatus,
+    syncing: bool,
+}
+
+fn read_desktop_status(scheduler: &Scheduler) -> Outcome<DesktopSyncStatus> {
+    Ok(DesktopSyncStatus {
+        status: open_workspace()?.sync_status()?,
+        syncing: scheduler.is_running(),
+    })
+}
+
 /// Tells the interface the sync status each time it changes, so no view polls it.
 /// It is read when something may have changed it (a local change, a sync command,
 /// a run), every two seconds while connected, and otherwise at the idle fallback.
-pub fn publish_status(app: tauri::AppHandle) {
+pub fn publish_status(app: tauri::AppHandle, scheduler: Arc<Scheduler>) {
     use tauri::Emitter;
     let spawned = std::thread::Builder::new()
         .name("sync-status".into())
         .spawn(move || {
             let mut seen = 0;
-            let mut shown: Option<SyncStatus> = None;
+            let mut shown: Option<DesktopSyncStatus> = None;
             loop {
                 // A failed read keeps what is shown; the next one tries again.
-                if let Ok(status) = open_workspace().and_then(|workspace| workspace.sync_status())
+                if let Ok(status) = read_desktop_status(&scheduler)
                     && shown.as_ref() != Some(&status)
                 {
                     if let Err(error) = app.emit(STATUS_EVENT, &status) {
@@ -1070,7 +1084,7 @@ pub fn publish_status(app: tauri::AppHandle) {
                 }
                 let connected = shown
                     .as_ref()
-                    .is_some_and(|status| status.connection != SyncConnection::NotConnected);
+                    .is_some_and(|status| status.status.connection != SyncConnection::NotConnected);
                 let wait = if connected {
                     STATUS_READ
                 } else {
@@ -1084,8 +1098,8 @@ pub fn publish_status(app: tauri::AppHandle) {
     }
 }
 #[tauri::command(async)]
-pub fn sync_status() -> Outcome<SyncStatus> {
-    Ok(open_workspace()?.sync_status()?)
+pub fn sync_status(host: tauri::State<'_, SyncHost>) -> Outcome<DesktopSyncStatus> {
+    read_desktop_status(&host.scheduler)
 }
 
 /// Wakes the scheduler, whose next look follows what the command changed.

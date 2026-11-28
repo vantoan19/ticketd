@@ -2137,23 +2137,31 @@ html[data-window-bar] {
 .sidebar-group .ui-expand[data-open="false"] > .ui-expand-body {
   transition-duration: var(--dur-1);
 }
-/* Settings and Trash sit at explicit places, like the top row, so the rail's
-   column and the row's pair are one transition on the smooth spring. */
+/* Settings, Trash and Sync status sit at explicit places, like the top row,
+   so the expanded row becomes the rail's column on the smooth spring. */
 .sidebar-footer-actions {
   position: relative;
-  height: 48px;
+  height: 44px;
   transition: height var(--spring-smooth-t) var(--spring-smooth);
 }
 .sidebar-footer-actions > button {
   position: absolute;
-  top: calc((44px - var(--header-control-height)) / 2);
-  left: 10px;
+  top: calc((40px - var(--header-control-height)) / 2);
+  left: 2px;
   transition:
     top var(--spring-smooth-t) var(--spring-smooth),
     left var(--spring-smooth-t) var(--spring-smooth);
 }
-.sidebar-footer-actions > button:last-child {
-  left: calc(10px + var(--header-control-height));
+.sidebar-footer-actions > button:nth-child(2) {
+  left: calc(2px + var(--header-control-height));
+}
+.sidebar-footer-actions > .sync-status-trigger {
+  left: calc(100% - var(--header-control-height));
+}
+.sidebar-settings-dot {
+  position: absolute;
+  top: 4px;
+  right: 3px;
 }
 .sidebar-footer-actions [aria-current="page"] {
   background: var(--accent);
@@ -2182,14 +2190,17 @@ html[data-window-bar] {
     right var(--spring-smooth-t) var(--spring-smooth);
 }
 .sidebar[data-collapsed] .sidebar-footer-actions {
-  height: calc(2 * var(--header-control-height) + 4px);
+  height: calc(3 * var(--header-control-height) + 4px);
 }
 .sidebar[data-collapsed] .sidebar-footer-actions > button {
   top: 0;
   left: calc(50% - var(--header-control-height) / 2);
 }
-.sidebar[data-collapsed] .sidebar-footer-actions > button:last-child {
+.sidebar[data-collapsed] .sidebar-footer-actions > button:nth-child(2) {
   top: var(--header-control-height);
+}
+.sidebar[data-collapsed] .sidebar-footer-actions > .sync-status-trigger {
+  top: calc(2 * var(--header-control-height));
 }
 .sidebar-nav {
   display: grid;

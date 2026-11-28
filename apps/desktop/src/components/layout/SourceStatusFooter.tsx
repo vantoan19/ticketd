@@ -1,4 +1,3 @@
-import { useContext, useEffect } from "react";
 import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -10,23 +9,10 @@ import { ago } from "@/features/tickets/ticket-source";
 import { providerName } from "@/lib/api/sources";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { useNow } from "@/lib/use-now";
-import { SyncStatusLine } from "@/features/sync/SyncStatusLine";
-import { useSyncStatus } from "@/features/sync/sync-status";
 import { usePreferences } from "@/lib/preferences";
 import { useIsMobile } from "@/hooks/use-mobile";
-import {
-  refreshDetailedLogging,
-  useDetailedLogging,
-} from "@/features/settings/detailed-logging";
-import { SettingsNavigation } from "@/lib/settings-navigation";
-import { relativeDateTime } from "@/lib/format";
-import { useNeeds } from "@/features/settings/use-needs";
-import {
-  sourcesNeedYou,
-  updateNeedsYou,
-} from "@/features/settings/settings-needs";
+import { sourcesNeedYou } from "@/features/settings/settings-needs";
 import { SIGNED_OUT } from "@/features/settings/sources/source-rows";
-import { useUpdates } from "@/features/updates/update-state";
 
 /**
  * One problem on the status line: a line that opens its page, and its one
@@ -94,23 +80,6 @@ export function SourceStatusFooter() {
   const { sidebarCollapsed } = usePreferences();
   const isMobile = useIsMobile();
   const folded = sidebarCollapsed && !isMobile;
-  const synced = useSyncStatus().status?.connection === "connected";
-  // An open report keeps detailed logging on until it is saved, so the line stays
-  // visible, as a reminder, wherever the person is.
-  const loggingSince = useDetailedLogging();
-  const openSettingsPage = useContext(SettingsNavigation);
-  useEffect(() => {
-    void refreshDetailedLogging();
-  }, []);
-  // What needs the person, from the one model the Settings nav marks read too.
-  const needs = useNeeds();
-  const needing = (kind: string) => needs.some((need) => need.kind === kind);
-  const updates = useUpdates();
-  const update = updateNeedsYou(updates?.snapshot ?? null);
-  const updateInfo =
-    updates && "update" in updates.snapshot && updates.snapshot.update
-      ? updates.snapshot.update
-      : null;
   // A connection whose extension is missing has no health to show; say it here.
   const missing = sourcesNeedYou(entries, sources).filter(
     (row) =>
@@ -118,91 +87,9 @@ export function SourceStatusFooter() {
       row.entry.saved &&
       !sources.some((status) => status.connection_id === row.entry.saved?.id),
   );
-  const open =
-    (page: Parameters<NonNullable<typeof openSettingsPage>>[0]) => () =>
-      openSettingsPage?.(page);
-  // Beyond the sync and source lines, what else the group says.
-  const others =
-    needing("command-line") ||
-    needing("agent-skills") ||
-    !!update ||
-    missing.length > 0;
-  if (sources.length === 0 && !synced && !loggingSince && !others) return null;
+  if (sources.length === 0 && missing.length === 0) return null;
   return (
-    <div
-      className="sidebar-sources"
-      role="group"
-      aria-label={
-        others
-          ? "Status"
-          : !synced
-            ? sources.length > 0
-              ? "Ticket sources"
-              : "Detailed logging"
-            : sources.length > 0
-              ? "Sync and ticket sources"
-              : "Sync"
-      }
-    >
-      {synced && <SyncStatusLine />}
-      {needing("command-line") && (
-        <NeedLine
-          id="sidebar-command-line"
-          tone="attention"
-          label="Command needs setup"
-          detail="Agents can’t use ticketd yet"
-          action="Set up"
-          actionName="Set up the command line"
-          folded={folded}
-          onOpen={open("command-line")}
-        />
-      )}
-      {needing("agent-skills") && (
-        <NeedLine
-          id="sidebar-agent-skills"
-          tone="attention"
-          label="Skills need setup"
-          detail="An agent doesn’t know ticketd"
-          action="Set up"
-          actionName="Set up agent skills"
-          folded={folded}
-          onOpen={open("agent-skills")}
-        />
-      )}
-      {update && updateInfo && (
-        <NeedLine
-          id="sidebar-update"
-          tone={update === "ready" ? "unread" : "attention"}
-          label={
-            update === "ready"
-              ? "Update ready"
-              : update === "available"
-                ? "Update available"
-                : "Update failed"
-          }
-          detail={`ticketd ${updateInfo.version}`}
-          action={update === "ready" ? "Restart" : "Open About"}
-          {...(update === "ready" && { actionName: "Restart to update" })}
-          folded={folded}
-          onOpen={open("about")}
-          onAct={
-            update === "ready" && updates
-              ? () => updates.openRestart(updateInfo)
-              : open("about")
-          }
-        />
-      )}
-      {loggingSince && (
-        <NeedLine
-          id="sidebar-detailed-logging"
-          tone="attention"
-          label="Detailed logging is on"
-          detail={`Started ${relativeDateTime(loggingSince, now)}`}
-          action="Save report"
-          folded={folded}
-          onOpen={open("diagnostics")}
-        />
-      )}
+    <div className="sidebar-sources" role="group" aria-label="Ticket sources">
       {missing.map((row) => (
         <NeedLine
           key={`missing-${row.id}`}
