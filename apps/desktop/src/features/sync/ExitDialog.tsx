@@ -7,6 +7,7 @@ import {
   Paperclip,
   Ticket,
   Workflow,
+  Tags,
   type LucideIcon,
 } from "lucide-react";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -24,6 +25,8 @@ const ICONS: Record<SyncPendingItem["kind"], LucideIcon> = {
   plan: Layers,
   project: Folder,
   automation_agent: Bot,
+  ticket_tag_layout: Tags,
+  ticket_tag_appearance: Tags,
   automation: Workflow,
   attachment: Paperclip,
 };

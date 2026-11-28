@@ -13,6 +13,8 @@ use sha2::{Digest, Sha256};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RemoteKind {
+    TicketTagLayout,
+    TicketTagAppearance,
     Ticket,
     Document,
     Plan,
@@ -26,7 +28,9 @@ pub enum RemoteKind {
 }
 
 impl RemoteKind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
+        Self::TicketTagLayout,
+        Self::TicketTagAppearance,
         Self::Ticket,
         Self::Document,
         Self::Plan,
@@ -40,6 +44,8 @@ impl RemoteKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Ticket => "ticket",
+            Self::TicketTagLayout => "ticket_tag_layout",
+            Self::TicketTagAppearance => "ticket_tag_appearance",
             Self::Document => "document",
             Self::Plan => "plan",
             Self::Project => "project",

@@ -17,6 +17,8 @@ const recordKindSchema = z.enum([
   "project",
   "automation_agent",
   "automation",
+  "ticket_tag_layout",
+  "ticket_tag_appearance",
 ]);
 export type RecordKind = z.infer<typeof recordKindSchema>;
 export type VersionedKind = "ticket" | "document";
@@ -30,6 +32,7 @@ const conflictSummarySchema = z.object({
   title: z.string(),
   /** Keys of the fields changed on two desktops, such as `status` and `body`. */
   fields: z.array(z.string()),
+  field_labels: z.record(z.string(), z.string()).optional(),
   detected_at: z.string(),
   /** Local Inbox read state of the conflict's entry. */
   read: z.boolean(),
@@ -43,6 +46,7 @@ const conflictSchema = conflictSummarySchema.extend({
     z.object({
       /** The key a choice is sent back under. */
       field: z.string(),
+      label: z.string().optional(),
       /** The Activity or Implementation evidence the field is inside, if any. */
       section: z
         .object({
@@ -114,6 +118,12 @@ const noticeSchema = z.discriminatedUnion("kind", [
   z.object({ ...fileNotice, kind: z.literal("replaced_file") }),
   /** A record of this desktop is too large to upload. */
   z.object({ ...fileNotice, kind: z.literal("oversized_record") }),
+  z.object({
+    ...noticeBase,
+    kind: z.literal("tag_assignments_waiting"),
+    reference: z.string(),
+    title: z.string(),
+  }),
 ]);
 export type Notice = z.infer<typeof noticeSchema>;
 

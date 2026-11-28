@@ -33,7 +33,7 @@ function fromConflict(conflict: ConflictSummary): SyncEntry {
     id: conflict.id,
     reference: conflict.reference,
     title: conflict.title,
-    summary: `Needs review · ${fieldList(conflict.kind, conflict.fields)} changed on two desktops`,
+    summary: `Needs review · ${fieldList(conflict.kind, conflict.fields, conflict.field_labels)} changed on two desktops`,
     timestamp: conflict.detected_at,
     read: conflict.read,
     conflict,
@@ -104,6 +104,17 @@ function fromNotice(
     notice.kind === "oversized_record"
   )
     return fromFileNotice(notice, provider);
+  if (notice.kind === "tag_assignments_waiting")
+    return {
+      id,
+      timestamp,
+      read,
+      reference: notice.reference,
+      title: notice.title,
+      summary:
+        "Tag group change waiting · Open this ticket and keep one value in the affected group",
+      icon: "file",
+    };
   if (notice.kind === "parent_removed")
     return {
       id,

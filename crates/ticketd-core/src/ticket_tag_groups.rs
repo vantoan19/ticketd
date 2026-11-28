@@ -25,7 +25,7 @@ pub enum TicketTagColor {
 }
 
 impl TicketTagColor {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Neutral => "neutral",
             Self::Red => "red",
@@ -135,6 +135,12 @@ impl TicketTagGroupSelection {
         require_group(scope, &self.group_id)?;
         let previous = selected(scope, &ticket_id, &self.group_id)?;
         let next = tag_name_in_group(scope, &self.group_id, self.tag_id.as_deref())?;
+        crate::sync::ticket_tags::supersede_waiting_choice(
+            scope,
+            &ticket_id,
+            &self.group_id,
+            next.as_deref(),
+        )?;
         tags::replace_group_value(
             scope,
             &ticket_id,
@@ -281,15 +287,7 @@ impl Workspace {
         id: &str,
         description: Option<&str>,
     ) -> Result<(), Error> {
-        const MAX_DESCRIPTION: usize = 240;
-        let description = description.map(str::trim).filter(|text| !text.is_empty());
-        if description.is_some_and(|text| {
-            text.chars().count() > MAX_DESCRIPTION || text.contains(['\r', '\n'])
-        }) {
-            return Err(Error::InvalidTicketTagDescription {
-                max: MAX_DESCRIPTION,
-            });
-        }
+        let description = validate_description(description)?;
         write_scope::run(&self.connection, |scope| {
             let changed = scope.execute(
                 "UPDATE ticket_tag_definitions SET description = ?1 WHERE id = ?2",
@@ -378,6 +376,12 @@ impl Workspace {
                 return Err(Error::TicketTagGroupValueChanged(reference.to_owned()));
             }
             let next = tag_name_in_group(scope, group_id, next_tag_id)?;
+            crate::sync::ticket_tags::supersede_waiting_choice(
+                scope,
+                &ticket_id,
+                group_id,
+                next.as_deref(),
+            )?;
             tags::replace_group_value(
                 scope,
                 &ticket_id,
@@ -433,7 +437,7 @@ pub(crate) fn insert_group(connection: &Connection, name: &str) -> Result<Ticket
     })
 }
 
-fn group_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TicketTagGroup> {
+pub(crate) fn group_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TicketTagGroup> {
     Ok(TicketTagGroup {
         id: row.get(0)?,
         name: row.get(1)?,
@@ -503,11 +507,27 @@ pub(crate) fn create_tag(
     )?)
 }
 
-pub(crate) fn define_tag(connection: &Connection, name: &str) -> Result<(), Error> {
-    // Older Workspaces and flat sync files identify a tag by its stored name.
-    // The same name must receive the same initial identity on each device.
+pub(crate) fn validate_description(description: Option<&str>) -> Result<Option<&str>, Error> {
+    const MAX_DESCRIPTION: usize = 240;
+    let description = description.map(str::trim).filter(|text| !text.is_empty());
+    if description
+        .is_some_and(|text| text.chars().count() > MAX_DESCRIPTION || text.contains(['\r', '\n']))
+    {
+        return Err(Error::InvalidTicketTagDescription {
+            max: MAX_DESCRIPTION,
+        });
+    }
+    Ok(description)
+}
+
+pub(crate) fn id_for_name(name: &str) -> String {
+    // Legacy flat sync identifies a tag by its stored name.
     const TAG_NAMESPACE: Uuid = uuid!("e8c8aa24-34c4-4e0a-a898-37456ce30366");
-    let id = Uuid::new_v5(&TAG_NAMESPACE, name.as_bytes()).to_string();
+    Uuid::new_v5(&TAG_NAMESPACE, name.as_bytes()).to_string()
+}
+
+pub(crate) fn define_tag(connection: &Connection, name: &str) -> Result<(), Error> {
+    let id = id_for_name(name);
     connection
         .prepare_cached("INSERT INTO ticket_tag_definitions (tag_name, id) VALUES (?1, ?2)")?
         .execute(params![name, id])?;

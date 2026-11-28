@@ -250,6 +250,8 @@ pub struct ConflictSummary {
     reference: Option<String>,
     title: String,
     fields: Vec<String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    field_labels: std::collections::BTreeMap<String, String>,
     detected_at: String,
     read: bool,
 }
@@ -268,6 +270,8 @@ pub struct Section {
 pub struct ConflictField {
     /// The key the choice is sent back under.
     field: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
     /// Set when the field is inside a section, whose key alone names nothing.
     section: Option<Section>,
     local: String,
@@ -306,6 +310,31 @@ fn section(record: &SyncRecord, field: &str) -> Option<Section> {
     })
 }
 
+fn tag_group_labels(
+    workspace: &Workspace,
+    fields: &[ticketd_core::sync::SyncConflictField],
+) -> Result<std::collections::BTreeMap<String, String>, Error> {
+    if !fields
+        .iter()
+        .any(|field| field.ticket_tag_group_id().is_some())
+    {
+        return Ok(std::collections::BTreeMap::new());
+    }
+    let vocabulary = workspace.ticket_tag_vocabulary()?;
+    Ok(fields
+        .iter()
+        .filter_map(|field| {
+            let group_id = field.ticket_tag_group_id()?;
+            let name = vocabulary
+                .groups
+                .iter()
+                .find(|group| group.id == group_id)
+                .map_or("Tag group", |group| group.name.as_str());
+            Some((field.field.clone(), name.to_owned()))
+        })
+        .collect())
+}
+
 fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
     workspace
         .sync_conflicts()?
@@ -314,6 +343,7 @@ fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
             let record = workspace.export_sync_record(conflict.kind, &conflict.id)?;
             // The list names what changed: a section is named by its kind, once.
             let mut fields: Vec<String> = Vec::new();
+            let field_labels = tag_group_labels(workspace, &conflict.fields)?;
             for field in conflict.fields {
                 let name = match section(&record, &field.field).map(|section| section.kind) {
                     Some(SyncPartKind::Activity) => "activity".to_owned(),
@@ -330,6 +360,7 @@ fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
                 reference: conflict.reference,
                 title: conflict.title,
                 fields,
+                field_labels,
                 detected_at: conflict.detected_at,
                 read: conflict.read,
             })
@@ -353,6 +384,7 @@ fn conflict(
         fields,
     } = workspace.sync_conflict(kind, id)?;
     let record = workspace.export_sync_record(kind, &id)?;
+    let labels = tag_group_labels(workspace, &fields)?;
     Ok(Conflict {
         kind,
         id,
@@ -363,17 +395,38 @@ fn conflict(
         local_device: bound.map_or_else(|| "This desktop".into(), |bound| bound.device.clone()),
         fields: fields
             .into_iter()
-            .map(|field| ConflictField {
-                section: section(&record, &field.field),
-                local: display(workspace, field.local.as_ref()),
-                remote: display(workspace, field.remote.as_ref()),
-                local_changed_at: field.local_changed_at,
-                remote_changed_at: field.remote_changed_at,
-                remote_device: field
-                    .remote_device
-                    .unwrap_or_else(|| "Another desktop".into()),
-                detected_at: field.detected_at,
-                field: field.field,
+            .map(|field| {
+                let label = labels.get(&field.field);
+                let display = |value: Option<&SyncValue>| match (label, value) {
+                    (Some(group), None) => format!("No {}", group.to_lowercase()),
+                    (_, Some(SyncValue::Text(text)))
+                        if kind == SyncKind::TicketTagAppearance && field.field == "icon" =>
+                    {
+                        match serde_json::from_str::<ticketd_core::TicketTagIcon>(text) {
+                            Ok(ticketd_core::TicketTagIcon::Builtin { glyph }) => {
+                                format!("{glyph:?}")
+                            }
+                            Ok(ticketd_core::TicketTagIcon::Image { .. }) => {
+                                "Uploaded image".into()
+                            }
+                            Err(_) => "Icon".into(),
+                        }
+                    }
+                    _ => display(workspace, value),
+                };
+                ConflictField {
+                    section: section(&record, &field.field),
+                    local: display(field.local.as_ref()),
+                    remote: display(field.remote.as_ref()),
+                    local_changed_at: field.local_changed_at,
+                    remote_changed_at: field.remote_changed_at,
+                    remote_device: field
+                        .remote_device
+                        .unwrap_or_else(|| "Another desktop".into()),
+                    detected_at: field.detected_at,
+                    label: label.cloned(),
+                    field: field.field,
+                }
             })
             .collect(),
     })
@@ -417,7 +470,7 @@ fn resolve(
                 // Only Markdown text is edited by hand; other fields have set values.
                 // An Automation's body is its steps: taken whole from one desktop.
                 (Choice::Edited, Some(value))
-                    if kind != SyncKind::Automation
+                    if !matches!(kind, SyncKind::Automation | SyncKind::TicketTagLayout)
                         && (resolution.field == "body" || resolution.field.ends_with(":body")) =>
                 {
                     SyncChoice::Edited(value)

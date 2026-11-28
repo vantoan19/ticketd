@@ -112,14 +112,12 @@ fn files_live_in_a_visible_folder_identified_by_properties_with_readable_names()
         "projects",
         "automations",
         "automation_agents",
+        "ticket_tag_layouts",
+        "ticket_tag_appearances",
     ] {
         assert_eq!(named(name)["parents"], json!([root["id"]]));
     }
-    assert_eq!(
-        items.len(),
-        10,
-        "one folder, seven subfolders and two files"
-    );
+    assert_eq!(items.len(), 12, "one folder, nine subfolders and two files");
 }
 
 #[test]
@@ -144,7 +142,7 @@ fn an_expired_access_token_is_renewed_once_and_a_withdrawn_grant_asks_to_reconne
         put(&remote, &key("b"), None, b"b"),
         Err(RemoteError::Unauthorized)
     );
-    assert_eq!(sim.items().len(), 9, "nothing was written or removed");
+    assert_eq!(sim.items().len(), 11, "nothing was written or removed");
 }
 
 #[test]

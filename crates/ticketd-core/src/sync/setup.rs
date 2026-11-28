@@ -40,7 +40,7 @@ const PENDING_PAGE: usize = 50;
 /// a higher number is not rewritten from here.
 const SHARED_FORMAT: u64 = 1;
 /// The `sync_files.kind` values of records, as opposed to the shared files.
-const RECORDS: &str = "('ticket', 'document', 'plan', 'project', 'automation_agent', 'automation')";
+const RECORDS: &str = "('ticket', 'document', 'plan', 'project', 'automation_agent', 'automation', 'ticket_tag_layout', 'ticket_tag_appearance')";
 
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(
@@ -826,6 +826,10 @@ fn remembered(state: &State, folders: &[RemoteFolder]) -> Option<SyncFolder> {
 fn item(connection: &Connection, kind: RecordKind, id: &str) -> Result<Option<SyncItem>, Error> {
     let sql = match kind {
         RecordKind::Ticket => "SELECT reference, title FROM tickets WHERE id = ?1",
+        RecordKind::TicketTagLayout => "SELECT NULL, 'Ticket tag groups' WHERE ?1 IS NOT NULL",
+        RecordKind::TicketTagAppearance => {
+            "SELECT NULL, tag_name FROM ticket_tag_definitions WHERE id = ?1"
+        }
         RecordKind::Document => "SELECT NULL, COALESCE(title, '') FROM documents WHERE id = ?1",
         RecordKind::Plan => "SELECT NULL, name FROM plans WHERE id = ?1",
         RecordKind::Project => "SELECT NULL, name FROM projects WHERE id = ?1",
@@ -1188,7 +1192,7 @@ impl Workspace {
             pending_total = count(
                 connection,
                 &format!(
-                    "SELECT COUNT(*) FROM sync_dirty d WHERE d.id NOT IN ({HELD_FILE_IDS}) AND ((d.kind = 'ticket' AND d.id IN (SELECT id FROM tickets)) OR (d.kind = 'document' AND d.id IN (SELECT id FROM documents)) OR (d.kind = 'plan' AND d.id IN (SELECT id FROM plans)) OR (d.kind = 'project' AND d.id IN (SELECT id FROM projects)) OR (d.kind = 'automation' AND d.id IN (SELECT id FROM automations)) OR (d.kind = 'automation_agent' AND d.id IN (SELECT id FROM automation_agents)))"
+                    "SELECT COUNT(*) FROM sync_dirty d WHERE d.id NOT IN ({HELD_FILE_IDS}) AND ((d.kind = 'ticket' AND d.id IN (SELECT id FROM tickets)) OR (d.kind = 'document' AND d.id IN (SELECT id FROM documents)) OR (d.kind = 'plan' AND d.id IN (SELECT id FROM plans)) OR (d.kind = 'project' AND d.id IN (SELECT id FROM projects)) OR (d.kind = 'automation' AND d.id IN (SELECT id FROM automations)) OR (d.kind = 'automation_agent' AND d.id IN (SELECT id FROM automation_agents)) OR d.kind = 'ticket_tag_layout' OR (d.kind = 'ticket_tag_appearance' AND d.id IN (SELECT id FROM ticket_tag_definitions)))"
                 ),
             )? + attachments.len() as u64;
             let room = PENDING_PAGE - pending_uploads.len();
@@ -1228,7 +1232,7 @@ impl Workspace {
         // A file replaced from here needs nothing more.
         let unreadable = count(
             connection,
-            &format!("SELECT (SELECT COUNT(*) FROM sync_notices WHERE read = 0 AND json_extract(notice, '$.kind') IN ('unreadable_file', 'oversized_record'))
+            &format!("SELECT (SELECT COUNT(*) FROM sync_notices WHERE read = 0 AND json_extract(notice, '$.kind') IN ('unreadable_file', 'oversized_record', 'tag_assignments_waiting'))
                   + (SELECT COUNT(*) FROM sync_dirty WHERE id IN ({HELD_FILE_IDS}))"),
         )?;
         let blocked = matches!(
@@ -1262,10 +1266,15 @@ impl Workspace {
                     ),
                 )?;
                 let total = match direction {
-                    SyncDirection::Upload => count(
-                        connection,
-                        "SELECT (SELECT COUNT(*) FROM tickets) + (SELECT COUNT(*) FROM documents) + (SELECT COUNT(*) FROM plans) + (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM automations) + (SELECT COUNT(*) FROM automation_agents) + (SELECT COUNT(*) FROM attachments WHERE kind = 'local_snapshot')",
-                    )?,
+                    SyncDirection::Upload => {
+                        count(
+                            connection,
+                            "SELECT (SELECT COUNT(*) FROM tickets) + (SELECT COUNT(*) FROM documents) + (SELECT COUNT(*) FROM plans) + (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM automations) + (SELECT COUNT(*) FROM automation_agents) + (SELECT COUNT(*) FROM attachments WHERE kind = 'local_snapshot')",
+                        )? + super::ticket_tags::ids(connection, SyncKind::TicketTagLayout)?.len()
+                            as u64
+                            + super::ticket_tags::ids(connection, SyncKind::TicketTagAppearance)?
+                                .len() as u64
+                    }
                     SyncDirection::Download => state.first_total,
                 };
                 Some(FirstSync {

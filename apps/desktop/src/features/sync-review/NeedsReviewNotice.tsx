@@ -42,7 +42,7 @@ export function NeedsReviewNotice({
         >
           <AlertTitle>Needs review</AlertTitle>
           <AlertDescription>
-            {fieldList(kind, conflict.fields)}{" "}
+            {fieldList(kind, conflict.fields, conflict.field_labels)}{" "}
             {conflict.fields.length > 1 ? "were" : "was"} changed on two
             desktops. This desktop’s version is shown until you choose.
           </AlertDescription>

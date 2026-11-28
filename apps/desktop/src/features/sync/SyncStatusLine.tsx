@@ -53,6 +53,8 @@ const REVIEW_KINDS = {
   project: ["project", "projects"],
   automation_agent: ["agent", "agents"],
   automation: ["Automation", "Automations"],
+  ticket_tag_layout: ["tag layout", "tag layouts"],
+  ticket_tag_appearance: ["tag appearance", "tag appearances"],
 } as const;
 
 /** "1 ticket needs review", "2 Documents need review", "3 records need review". */
