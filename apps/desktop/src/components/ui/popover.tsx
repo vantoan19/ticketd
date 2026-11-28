@@ -45,6 +45,7 @@ function PopoverContent({
     | "list"
     | "compact-list"
     | "constrained-list"
+    | "status"
     | "bar";
 }) {
   const contentRef = useClosingOverlayRef(ref);

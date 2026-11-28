@@ -241,7 +241,7 @@ it("the rail's footer buttons glide between the row and the column", () => {
     /\.sidebar-footer-actions \{[^}]*transition: height var\(--spring-smooth-t\)/,
   );
   expect(styles).toMatch(
-    /\.sidebar\[data-collapsed\] \.sidebar-footer-actions > \.sync-status-trigger \{[^}]*top: calc\(2 \* var\(--header-control-height\)\)/,
+    /\.sidebar\[data-collapsed\] \.sidebar-footer-actions > \[data-sync-status-trigger\] \{[^}]*top: calc\(2 \* var\(--header-control-height\)\)/,
   );
 });
 

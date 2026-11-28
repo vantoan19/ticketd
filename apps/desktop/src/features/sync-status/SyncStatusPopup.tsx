@@ -234,10 +234,12 @@ export function SyncStatusPopup({
 
   return (
     <Popover open={open} onOpenChange={toggle}>
-      <PopoverAnchor className="sync-status-anchor" />
+      <PopoverAnchor asChild>
+        <span className="sync-status-anchor" />
+      </PopoverAnchor>
       <PopoverTrigger asChild>
         <IconButton
-          className="sync-status-trigger"
+          data-sync-status-trigger=""
           size="icon-compact"
           label={`Sync status: ${label}`}
         >
@@ -252,8 +254,7 @@ export function SyncStatusPopup({
         sideOffset={8}
         collisionPadding={GUTTER}
         collisionBoundary={[]}
-        variant="list"
-        className="sync-status-popover"
+        variant="status"
         aria-labelledby={headingId}
         onKeyDown={handleKeys}
         onOpenAutoFocus={(event) => {
@@ -384,29 +385,32 @@ export function SyncStatusPopup({
                         )}
                       </button>
                       {action && (
-                        <Button
-                          variant="ghost"
-                          size={
-                            action.kind === "text" ? "compact" : "icon-compact"
-                          }
-                          className="sync-status-row-action"
-                          aria-label={action.label}
-                          busy={row.busy ?? false}
-                          disabled={action.disabled}
-                          onClick={() => {
-                            if (action.closeOnSelect) toggle(false);
-                            action.onClick();
-                          }}
-                        >
-                          {action.kind === "text"
-                            ? action.label
-                            : (action.icon ?? (
-                                <RefreshCw
-                                  aria-hidden="true"
-                                  data-spinning={row.busy || undefined}
-                                />
-                              ))}
-                        </Button>
+                        <span className="sync-status-row-action">
+                          <Button
+                            variant="ghost"
+                            size={
+                              action.kind === "text"
+                                ? "compact"
+                                : "icon-compact"
+                            }
+                            aria-label={action.label}
+                            busy={row.busy ?? false}
+                            disabled={action.disabled}
+                            onClick={() => {
+                              if (action.closeOnSelect) toggle(false);
+                              action.onClick();
+                            }}
+                          >
+                            {action.kind === "text"
+                              ? action.label
+                              : (action.icon ?? (
+                                  <RefreshCw
+                                    aria-hidden="true"
+                                    data-spinning={row.busy || undefined}
+                                  />
+                                ))}
+                          </Button>
+                        </span>
                       )}
                     </div>
                   );
@@ -454,15 +458,16 @@ export function SyncStatusPopup({
               <div className="sync-status-card-body">
                 <header>
                   <div className="sync-status-card-title">
-                    <IconButton
-                      label="Back to sync status"
-                      className="sync-status-card-back"
-                      size="icon-card"
-                      tabIndex={-1}
-                      onClick={leaveCard}
-                    >
-                      <ArrowLeft aria-hidden="true" />
-                    </IconButton>
+                    <span className="sync-status-card-back">
+                      <IconButton
+                        label="Back to sync status"
+                        size="icon-card"
+                        tabIndex={-1}
+                        onClick={leaveCard}
+                      >
+                        <ArrowLeft aria-hidden="true" />
+                      </IconButton>
+                    </span>
                     <span className="sync-status-icon" aria-hidden="true">
                       {active.icon}
                     </span>
@@ -493,8 +498,8 @@ export function SyncStatusPopup({
                 )}
                 {active.card.primary && (
                   <Button
-                    size="compact"
-                    className="sync-status-card-primary"
+                    size="compact-caption"
+                    className="w-full"
                     busy={active.card.primary.busy ?? false}
                     disabled={active.card.primary.disabled}
                     onClick={() => {

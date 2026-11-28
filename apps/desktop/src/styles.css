@@ -710,6 +710,11 @@
      Keep focus inside the row so clipping and selected neighbors cannot hide it. */
   outline-offset: -2px;
 }
+.ui-button.ui-button-compact-caption {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+}
 .ui-button-primary {
   color: var(--primary-foreground);
   background: var(--primary);
@@ -932,6 +937,13 @@
   max-height: var(--radix-popover-content-available-height);
   overflow-y: auto;
   box-shadow: var(--shadow-large);
+}
+.ui-popover[data-variant="status"] {
+  width: min(300px, calc(100vw - 24px));
+  min-width: 0;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
 }
 .ui-popover[data-variant="compact-form"] {
   max-width: min(
@@ -2155,10 +2167,10 @@ html[data-window-bar] {
 .sidebar-footer-actions > button:nth-child(2) {
   left: calc(2px + var(--header-control-height));
 }
-.sidebar-footer-actions > .sync-status-trigger {
+.sidebar-footer-actions > [data-sync-status-trigger] {
   left: calc(100% - var(--header-control-height));
 }
-.sidebar-settings-dot {
+#sidebar-settings > [data-slot="status-dot"] {
   position: absolute;
   top: 4px;
   right: 3px;
@@ -2199,7 +2211,7 @@ html[data-window-bar] {
 .sidebar[data-collapsed] .sidebar-footer-actions > button:nth-child(2) {
   top: var(--header-control-height);
 }
-.sidebar[data-collapsed] .sidebar-footer-actions > .sync-status-trigger {
+.sidebar[data-collapsed] .sidebar-footer-actions > [data-sync-status-trigger] {
   top: calc(2 * var(--header-control-height));
 }
 .sidebar-nav {
