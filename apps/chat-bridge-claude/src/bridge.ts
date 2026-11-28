@@ -515,13 +515,16 @@ export function createBridge(deps: BridgeDeps) {
         { settingSources: ["user"], tools: [], stderr: () => {} },
         async (query) => {
           const info = await query.accountInfo?.().catch(() => null);
-          const native =
-            await query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?.(
-              {
-                skipBehaviors: true,
-              },
-            );
-          return usageReport(info, native);
+          try {
+            const native =
+              await query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?.(
+                { skipBehaviors: true },
+              );
+            return usageReport(info, native);
+          } catch {
+            // Account info comes from the same SDK session independently of limits.
+            return { ...usageReport(info, null), state: "unavailable" };
+          }
         },
       );
     } catch {

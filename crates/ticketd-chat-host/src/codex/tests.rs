@@ -2885,3 +2885,31 @@ fn codex_does_not_stamp_usage_from_an_expired_window() {
     assert!(usage.read_at.is_none());
     assert!(usage.windows.is_empty());
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_usage_timeout_keeps_the_account_read_before_it() {
+    let (mut peer, io) = pipes();
+    peer.load(
+        &fixture!("usage")
+            .lines()
+            .take(7)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    let options = Options {
+        rpc_timeout: Duration::from_secs(600),
+        ..options()
+    };
+    let (usage, ()) = tokio::join!(super::runtime::probe_usage(io, options), async {
+        peer.play().await;
+        assert!(peer.stdin_closed().await);
+        peer.exit(0);
+    });
+
+    assert_eq!(usage.state, crate::UsageState::Unavailable);
+    assert_eq!(usage.account.as_deref(), Some("user@example.com"));
+    assert_eq!(usage.plan.as_deref(), Some("Plus"));
+    assert!(usage.identity.is_some());
+    assert!(usage.read_at.is_none());
+    assert!(usage.windows.is_empty());
+}

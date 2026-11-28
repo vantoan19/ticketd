@@ -1050,10 +1050,12 @@ fn usage_report(event: &Value) -> HarnessUsage {
                 })
             })
             .collect(),
-        Some("not_reported") => Vec::new(),
+        Some("not_reported" | "unavailable") => Vec::new(),
         _ => return HarnessUsage::empty(UsageState::Unavailable),
     };
-    let (state, read_at) = if windows.is_empty() {
+    let (state, read_at) = if event["state"] == "unavailable" {
+        (UsageState::Unavailable, None)
+    } else if windows.is_empty() {
         (UsageState::NotReported, None)
     } else {
         (

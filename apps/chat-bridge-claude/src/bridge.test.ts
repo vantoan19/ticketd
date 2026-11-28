@@ -424,9 +424,13 @@ describe("usage", () => {
     ]);
   });
 
-  it("returns a generic failure without forwarding the SDK error", async () => {
+  it("keeps the verified account when usage fails without forwarding the SDK error", async () => {
     const h = harness(undefined, (fake) =>
       Object.assign(fake, {
+        accountInfo: async () => ({
+          email: "verified@example.com",
+          subscriptionType: "team",
+        }),
         usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => {
           throw new Error("The request failed for sample@example.com");
         },
@@ -439,8 +443,8 @@ describe("usage", () => {
         event: "usage",
         id: "c1",
         state: "unavailable",
-        account: null,
-        plan: null,
+        account: "verified@example.com",
+        plan: "Team",
         windows: [],
       },
     ]);
