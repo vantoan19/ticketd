@@ -422,7 +422,7 @@
   padding-inline-end: 64px;
 }
 .ui-search-input > input::-webkit-search-cancel-button {
-  appearance: none;
+  display: none;
 }
 .ui-search-input > [data-slot="search-clear"] {
   position: absolute;
