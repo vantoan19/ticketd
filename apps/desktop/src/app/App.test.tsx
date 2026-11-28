@@ -8270,7 +8270,7 @@ test("Files folds search in its header and shares the Documents navigator keys a
     name: "Search files",
   });
   fireEvent.change(search, { target: { value: "notes" } });
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(screen.queryByRole("button", { name: "icon.png" })).toBeNull(),
   );
   fireEvent.keyDown(search, { key: "Escape" });
