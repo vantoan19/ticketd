@@ -30,7 +30,7 @@ const oneOf = (...names) => {
 };
 
 // First match wins, so the specific rules come before the folders that contain them. The
-// agreed table is in the "Fast CI: agreed design" spec and ADR 0023.
+// change plan is recorded in ADR 0023 and the visual lane in ADR 0033.
 const rules = [
   // Rust embeds these three frontend files at compile time (chat_view.rs, lib.rs).
   {
