@@ -386,6 +386,8 @@ Filter choices apply after the picker closes, retaining ticket rows while choosi
 Pointer moves into a submenu keep its choices mounted through a temporary focus
 return to the parent menu; Escape or dismissal applies the staged values.
 
+The [ticket tag group design](docs/design/ticket-tag-groups.md) specifies workspace tag appearance and grouping, automatic icon-only display for tags with built-in or uploaded icons on lists and boards, and the named choices used in pickers and filters.
+
 ### Navigation
 
 The sidebar sits on the canvas surface, top to bottom:
