@@ -215,7 +215,9 @@ try {
     await (await header()).$('button[aria-label="Ticket actions"]')
   ).click();
   await (
-    await browser.$('//*[@role="menuitem" and text()="Open graph"]')
+    await browser.$(
+      '//*[@role="menuitem" and normalize-space(.)="Open in graph"]',
+    )
   ).click();
   const graphView = await browser.$('section[aria-label="Graph"]');
   await graphView.waitForDisplayed({ timeout: 10000 });
