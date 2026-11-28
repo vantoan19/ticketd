@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { FilterChip } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Count } from "@/components/ui/count";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -62,11 +63,18 @@ import { AttachmentCleanup } from "./AttachmentCleanup";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { AttachmentPreviewPane } from "./AttachmentPreview";
 import { AttachmentListRows } from "./AttachmentListRows";
+import {
+  attachmentEntryIds,
+  type AttachmentStack,
+} from "./attachment-list-entries";
 import { AttachmentRow } from "./AttachmentRow";
 import { PurgeAttachment } from "./PurgeAttachment";
 import { RemoveRemoteAttachment } from "./RemoveRemoteAttachment";
 import { purged } from "./file-words";
-import { useAttachmentOpenTimes } from "./attachment-opens";
+import {
+  applyAttachmentOpens,
+  useAttachmentOpenTimes,
+} from "./attachment-opens";
 import { AttachmentWorkList } from "./AttachmentWorkList";
 import { useAttachmentWork } from "./use-attachment-work";
 import { ATTACHMENT_PAGE, useAttachmentSearch } from "./use-attachment-search";
@@ -232,7 +240,7 @@ function Library({
   const changed = () => setRefresh((value) => value + 1);
   const showCurrent = view === "current" && !searching;
   const holdLiveChanges = listShown && (hovered || listFocused);
-  const { files, loading, pending, error, answered, more, known } =
+  const { files, matches, loading, pending, error, answered, more, known } =
     useAttachmentSearch(
       search,
       state,
@@ -241,6 +249,7 @@ function Library({
       refresh,
       holdLiveChanges,
       !showCurrent,
+      searching,
     );
   const openedHere = useAttachmentOpenTimes();
   const current = useAttachmentWork(
@@ -249,6 +258,24 @@ function Library({
     holdLiveChanges,
     openedHere,
   );
+  const searchFolds = current.folds;
+  const searchNames = useMemo(
+    () => (matches ? applyAttachmentOpens(matches.names, openedHere) : []),
+    [matches, openedHere],
+  );
+  const searchEntries = useMemo<AttachmentStack[]>(
+    () =>
+      matches?.homes.map(({ source, files }) => ({
+        id: `stack:search:${source.kind}:${source.id}`,
+        source,
+        files: applyAttachmentOpens(files, openedHere),
+      })) ?? [],
+    [matches, openedHere],
+  );
+  const searchTotal = matches
+    ? matches.names_count + matches.work_count
+    : undefined;
+  const hasSearchFiles = Boolean(searchTotal);
   const hasCurrentFiles = Boolean(
     current.work &&
     current.work.current + current.finishedCount + current.unusedCount > 0,
@@ -257,10 +284,15 @@ function Library({
     ? current.work !== null && !hasCurrentFiles
     : !loading &&
       !error &&
+      !hasSearchFiles &&
       files.length === 0 &&
       answered.search.trim() === "" &&
       answered.state === "all";
-  const visibleFiles = showCurrent ? current.visibleFiles : files;
+  const visibleFiles = showCurrent
+    ? current.visibleFiles
+    : matches
+      ? [...searchNames, ...searchEntries.flatMap((entry) => entry.files)]
+      : files;
   const availability = useAvailability(
     visibleFiles
       .filter(({ attachment }) => attachment.kind === "local_snapshot")
@@ -278,7 +310,12 @@ function Library({
     list,
     showCurrent
       ? current.visibleIds
-      : files.map(({ attachment }) => attachment.id),
+      : matches
+        ? attachmentEntryIds(
+            [...searchNames, ...searchEntries],
+            searchFolds.isOpen,
+          )
+        : files.map(({ attachment }) => attachment.id),
     "attachments-move",
     selected?.id,
   );
@@ -382,6 +419,7 @@ function Library({
             aria-label="Search files"
             placeholder="Search files…"
             value={search}
+            count={searchTotal}
             onValueChange={(value) => {
               setSearch(value);
               setLimit(ATTACHMENT_PAGE);
@@ -492,6 +530,7 @@ function Library({
         roving={roving.item(file.id)}
         onOpen={() => selectFile(file)}
         menu={fileActions(file, false)}
+        query={matches ? query : ""}
       />
     );
   };
@@ -533,7 +572,7 @@ function Library({
     body = <FailureState failure={error} onRetry={changed} />;
   else if (loading) body = loadingFiles;
   else if (libraryEmpty) body = empty;
-  else if (!files.length)
+  else if (!files.length && !hasSearchFiles)
     body = (
       <NoFiles
         search={query}
@@ -545,9 +584,49 @@ function Library({
   else
     body = (
       <>
-        <ul className="attachment-rows" aria-label="Files" aria-busy={pending}>
-          {files.map(renderRow)}
-        </ul>
+        {matches ? (
+          <div aria-busy={pending}>
+            {matches.names_count > 0 && (
+              <section aria-label="Names">
+                <h2 className="attachment-search-heading">
+                  Names <Count>{matches.names_count}</Count>
+                </h2>
+                <AttachmentListRows
+                  entries={searchNames}
+                  folds={searchFolds}
+                  label="Name matches"
+                  item={roving.item}
+                  renderRow={renderRow}
+                  isThumbnailAvailable={isThumbnailAvailable}
+                />
+              </section>
+            )}
+            {matches.work_count > 0 && (
+              <section aria-label="In tickets and Plans">
+                <h2 className="attachment-search-heading">
+                  In tickets and Plans <Count>{matches.work_count}</Count>
+                </h2>
+                <AttachmentListRows
+                  entries={searchEntries}
+                  folds={searchFolds}
+                  label="Matching work"
+                  item={roving.item}
+                  renderRow={renderRow}
+                  isThumbnailAvailable={isThumbnailAvailable}
+                  query={query}
+                />
+              </section>
+            )}
+          </div>
+        ) : (
+          <ul
+            className="attachment-rows"
+            aria-label="Files"
+            aria-busy={pending}
+          >
+            {files.map(renderRow)}
+          </ul>
+        )}
         {more && (
           <Pager
             more={ATTACHMENT_PAGE}
@@ -704,7 +783,9 @@ function Library({
               menuItems={fileActions(selected, true)}
             />
           ) : (
-            (showCurrent ? hasCurrentFiles : files.length > 0) && (
+            (showCurrent
+              ? hasCurrentFiles
+              : hasSearchFiles || files.length > 0) && (
               <EmptyState
                 size="hint"
                 className="flex-1"
