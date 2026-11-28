@@ -153,6 +153,21 @@ test.each([
   },
 );
 
+test("the file pane keeps its accessible name while Rename is open", async () => {
+  serveFile(ticket);
+  render(
+    <AttachmentPreviewPane
+      file={file}
+      renameRequest={1}
+      onClose={() => {}}
+      onChanged={() => {}}
+    />,
+  );
+  const pane = await screen.findByRole("region", { name: file.display_name });
+  const input = within(pane).getByRole("textbox", { name: "Display name" });
+  expect(input.ownerDocument.activeElement).toBe(input);
+});
+
 test("a stale row home stops showing once the loaded preview has no home", async () => {
   let resolvePreview!: (response: unknown) => void;
   const pending = new Promise((resolve) => {

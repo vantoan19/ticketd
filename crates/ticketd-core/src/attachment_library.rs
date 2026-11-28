@@ -44,6 +44,8 @@ pub struct AttachmentSearchResult {
     pub attachment: Attachment,
     pub usage: AttachmentUsage,
     pub related: bool,
+    /// The last visit recorded on this computer.
+    pub last_opened_at: Option<String>,
     /// A kept local file whose stored copy is gone or cut short on this computer.
     #[serde(default)]
     pub missing: bool,
@@ -100,8 +102,9 @@ impl Workspace {
                 SELECT attachment_id FROM ticket_attachments WHERE ticket_id=?1
                 UNION SELECT attachment_id FROM embedded_attachments WHERE source_id IN (SELECT id FROM related_sources)
              )
-             SELECT a.id, a.id IN (SELECT attachment_id FROM related WHERE attachment_id IS NOT NULL) AS is_related
-             FROM attachments a
+             SELECT a.id, a.id IN (SELECT attachment_id FROM related WHERE attachment_id IS NOT NULL) AS is_related,
+                    o.last_opened_at
+             FROM attachments a LEFT JOIN attachment_opens o ON o.attachment_id = a.id
              WHERE (instr(lower(a.display_name), lower(?2)) > 0 OR instr(lower(a.original_filename), lower(?2)) > 0
                 OR instr(lower(a.kind), lower(?2)) > 0 OR instr(lower(a.id), lower(?2)) > 0
                 OR instr(CAST(a.size_bytes AS TEXT), ?2) > 0
@@ -128,19 +131,26 @@ impl Workspace {
                     query.offset,
                     file_type.key(),
                 ],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, bool>(1)?,
+                        row.get("last_opened_at")?,
+                    ))
+                },
             )?
             .collect::<Result<Vec<_>, _>>()?;
         drop(statement);
         let results = ids
             .into_iter()
-            .map(|(id, related)| {
+            .map(|(id, related, last_opened_at)| {
                 let attachment = attachments::read_attachment(&tx, &id)?;
                 Ok(AttachmentSearchResult {
                     missing: self.snapshot_missing(&attachment),
                     usage: attachment_retention::read_usage(&tx, &id)?,
                     attachment,
                     related,
+                    last_opened_at,
                 })
             })
             .collect::<Result<Vec<_>, Error>>()?;

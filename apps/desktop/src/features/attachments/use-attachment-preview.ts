@@ -37,9 +37,13 @@ export function usePreview(
   target: PreviewTarget,
   warm?: Map<string, PreviewInfo>,
 ) {
+  const id = "id" in target ? target.id : undefined;
+  const uri = "uri" in target ? target.uri : undefined;
   const initial = "initial" in target ? (target.initial ?? null) : null;
-  const [file, setFile] = useState<Attachment | null>(initial);
-  const [info, setInfo] = useState<PreviewInfo | null>(null);
+  const prefetched = id ? (warm?.get(id) ?? null) : null;
+  const initialFile = initial ?? prefetched?.attachment ?? null;
+  const [file, setFile] = useState<Attachment | null>(initialFile);
+  const [info, setInfo] = useState<PreviewInfo | null>(prefetched);
   const [pictureSize, setPictureSize] = useState<Size | null>(null);
   const [copy, setCopy] = useState<DriveCopyInspection | null>(null);
   const [workspace, setWorkspace] = useState("");
@@ -50,8 +54,6 @@ export function usePreview(
   const error = previewError?.failure ?? null;
   const [busy, setBusy] = useState(false);
   const generation = useRef(0);
-  const id = "id" in target ? target.id : undefined;
-  const uri = "uri" in target ? target.uri : undefined;
   // The viewer steps through files without remounting: a new target starts from
   // nothing of the last one's state. A neighbor read ahead shows at once and is
   // still read again, so the state shown is never older than this open.
@@ -69,8 +71,8 @@ export function usePreview(
   if (shown !== identity) {
     setShown(identity);
     setVisit((value) => value + 1);
-    setFile(initial);
-    setInfo((id && warm?.get(id)) || null);
+    setFile(initialFile);
+    setInfo(prefetched);
     setPictureSize(null);
     setCopy(null);
     setFailed(false);
@@ -111,14 +113,13 @@ export function usePreview(
           : undefined,
       )
       .catch((reason: unknown) => {
-        // The failure belongs to the file that started the download.
-        if (latest.current.fileId === absent)
+        if (latest.current.visit === visit && latest.current.fileId === absent)
           setError({
             source: "action",
             failure: describeFailure(reason, "download"),
           });
       });
-  }, [absent, download]);
+  }, [absent, download, visit]);
   useEffect(() => {
     const current = ++generation.current;
     let read = false;

@@ -251,7 +251,7 @@ export function PreviewHeader({
   /** A compact window: Export moves under "…". */
   compact?: boolean;
   /** The heading element: the dialog's title, or the pane's h2. */
-  title: (name: ReactNode) => ReactElement;
+  title: (name: ReactNode, visuallyHidden?: boolean) => ReactElement;
   onClose: () => void;
   /** The close button: DialogClose in the viewer, a plain button in a pane. */
   close: (button: ReactNode) => ReactNode;
@@ -363,15 +363,18 @@ export function PreviewHeader({
       }
       titleEditor={
         renaming && file ? (
-          <RenameAttachment
-            key={file.id}
-            file={file}
-            onClose={() => onRenamingChange(false)}
-            onRenamed={(next) => {
-              preview.renamed(next);
-              onChanged?.();
-            }}
-          />
+          <>
+            {title(file.display_name, true)}
+            <RenameAttachment
+              key={file.id}
+              file={file}
+              onClose={() => onRenamingChange(false)}
+              onRenamed={(next) => {
+                preview.renamed(next);
+                onChanged?.();
+              }}
+            />
+          </>
         ) : (
           <span className="attachment-preview-crumb">
             {plan && (

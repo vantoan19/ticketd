@@ -280,6 +280,38 @@ test("Quarantine is reachable from the menu even when it holds the only file", a
   expect(await screen.findByText("No files yet")).toBeTruthy();
 });
 
+test("blank Quarantine search shows its empty state and can clear a specific type", async () => {
+  const recent = file("Report.pdf", addedOn(0));
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "browse_attachments" && args && "quarantined" in args)
+      return args.quarantined ? [] : [recent];
+    return bridgeDefault(command);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await screen.findByRole("button", { name: "Report.pdf" });
+  fireEvent.click(
+    within(await filesMenu()).getByRole("menuitem", { name: /^Quarantine/ }),
+  );
+  await screen.findByText("Quarantine is empty");
+
+  fireEvent.click(screen.getByRole("button", { name: "Search files" }));
+  const search = screen.getByRole("searchbox", { name: "Search files" });
+  expect(search).toHaveProperty("value", "");
+  await screen.findByText("Quarantine is empty");
+  expect(screen.queryByRole("button", { name: "Show all types" })).toBeNull();
+
+  fireEvent.keyDown(search, { key: "Escape" });
+  await choose("Type", /^PDFs/);
+  fireEvent.click(screen.getByRole("button", { name: "Search files" }));
+  await screen.findByText("No files of this type");
+  fireEvent.click(screen.getByRole("button", { name: "Show all types" }));
+  await screen.findByText("Quarantine is empty");
+  expect(
+    screen.queryByRole("button", { name: "Remove filter PDFs" }),
+  ).toBeNull();
+});
+
 test("Quarantine's Recently opened order updates after the navigator releases its hold", async () => {
   const first = file("Previously opened.pdf", addedOn(0));
   const second = file("Open next.pdf", addedOn(1));

@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
@@ -98,3 +99,109 @@ test("Files search shows name matches and matching work with file counts", async
   expect(ticket.getAttribute("aria-expanded")).toBe("true");
   expect(screen.getByRole("button", { name: "before.log" })).toBeTruthy();
 });
+
+test.each([
+  {
+    name: "a filename search from Quarantine",
+    search: "trace.log",
+    term: "trace.log",
+    state: "quarantined",
+  },
+  {
+    name: "a pasted link from Files",
+    search: "<ticketd://attachment/workspace-test/trace>",
+    term: "trace",
+    state: "all",
+  },
+])(
+  "$name shows and clears the local unread indicator",
+  async ({ search, term, state }) => {
+    const browseRow = fileRow("trace", "Trace log", null);
+    const file = { ...browseRow.attachment, quarantined: true };
+    const flatRead = vi.fn();
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "attachment_browse_counts")
+        return {
+          all: 1,
+          pictures: 0,
+          pdfs: 0,
+          reports: 0,
+          text: 1,
+          archives: 0,
+          video: 0,
+          quarantined: 1,
+        };
+      if (command === "browse_attachments")
+        return [{ ...browseRow, attachment: file }];
+      if (command === "search_attachments") {
+        flatRead(args);
+        if (
+          args &&
+          "query" in args &&
+          (args.query as { search: string }).search === term
+        )
+          return [
+            {
+              attachment: file,
+              related: false,
+              usage: {
+                eligible: false,
+                legacy_drafts_pending: false,
+                protections: [],
+              },
+              last_opened_at: null,
+            },
+          ];
+      }
+      if (command === "attachment_preview")
+        return {
+          attachment: file,
+          status: "available",
+          media_type: null,
+          message: null,
+          can_open: true,
+          usage: { total: 0, entries: [], legacy_drafts_pending: false },
+        };
+      return bridgeDefault(command);
+    });
+    render(<AttachmentLibrary />, { wrapper: TestReads });
+    if (state === "quarantined") {
+      fireEvent.pointerDown(
+        screen.getByRole("button", {
+          name: "More library actions",
+        }),
+        { button: 0, ctrlKey: false },
+      );
+      fireEvent.click(
+        await screen.findByRole("menuitem", { name: /^Quarantine/ }),
+      );
+      await screen.findByRole("button", {
+        name: file.display_name,
+        description: /Not opened yet/,
+      });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Search files" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search files" }), {
+      target: { value: search },
+    });
+
+    const row = await screen.findByRole("button", {
+      name: file.display_name,
+      description: /Not opened yet/,
+    });
+    expect(flatRead).toHaveBeenLastCalledWith({
+      query: { search: term, state, ticket: null, offset: 0, limit: 50 },
+    });
+    const reads = flatRead.mock.calls.length;
+    fireEvent.click(row);
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith("record_attachment_open", {
+        workspace: "workspace-test",
+        id: file.id,
+      });
+      expect(within(row).queryByText("Not opened yet")).toBeNull();
+    });
+    expect(screen.getByRole("button", { name: file.display_name })).toBe(row);
+    expect(flatRead).toHaveBeenCalledTimes(reads);
+  },
+);

@@ -38,10 +38,12 @@ export function useAttachmentOpenTimes(): ReadonlyMap<string, string> {
   return openedHere;
 }
 
-export function applyAttachmentOpens(
-  rows: AttachmentBrowseRow[],
-  openedHere: ReadonlyMap<string, string>,
-) {
+export function applyAttachmentOpens<
+  Row extends Pick<
+    AttachmentBrowseRow,
+    "attachment" | "opened" | "last_opened_at"
+  >,
+>(rows: Row[], openedHere: ReadonlyMap<string, string>) {
   if (openedHere.size === 0) return rows;
   return rows.map((row) => {
     const openedAt = openedHere.get(row.attachment.id);

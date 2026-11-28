@@ -311,6 +311,52 @@ test("a download on open is tried once per file, and its failure stays with the 
   expect(syncReview.download).toHaveBeenCalledTimes(2);
 });
 
+test("an automatic download failure from an earlier visit stays off the reopened preview", async () => {
+  let rejectSettings!: (reason: Error) => void;
+  const settings = new Promise((_, reject) => {
+    rejectSettings = reject;
+  });
+  const served = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "sync_settings") return settings;
+    if (command === "attachment_preview") {
+      const shown = files.find(
+        (item) => args && "id" in args && item.id === args.id,
+      );
+      const downloaded =
+        states.find((item) => item.id === shown?.id)?.state === "downloaded";
+      return {
+        attachment: shown,
+        status: downloaded ? "available" : "missing",
+        media_type: "video/mp4",
+        message: null,
+        can_open: downloaded,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    }
+    return served(command, args);
+  });
+  vi.mocked(syncReview.download).mockImplementation(async (id) => {
+    states = states.map((item) =>
+      item.id === id ? { ...item, state: "downloaded", progress: null } : item,
+    );
+  });
+  const preview = (id: string) => (
+    <AttachmentPreview target={{ id }} onClose={() => {}} />
+  );
+  const view = render(preview("a"));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("sync_settings"));
+  view.rerender(preview("c"));
+  await screen.findByRole("dialog", { name: "report.md" });
+  view.rerender(preview("a"));
+  fireEvent.click(await screen.findByRole("button", { name: /^Download/ }));
+  await screen.findByLabelText("recording.mp4", { selector: "video" });
+
+  await act(async () => rejectSettings(new Error("offline")));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(syncReview.download).toHaveBeenCalledExactlyOnceWith("a");
+});
+
 test("availability that cannot be read again keeps what was last known", async () => {
   const ticket = { id: "t", reference: "T-KQ12", trashed: false } as Ticket;
   // Nothing is downloading, so only a change can make availability be read again.

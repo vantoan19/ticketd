@@ -856,6 +856,79 @@ function servePdf() {
   });
 }
 
+test("a home walk keeps the opening reference's actions on its own file", async () => {
+  const home = {
+    kind: "document",
+    id: "document",
+    title: "Release notes",
+    spec: false,
+    plan: null,
+  } satisfies AttachmentHome;
+  const other = { ...file, id: "other", display_name: "Other file" };
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "resolve_attachment_uri") return file;
+    if (command === "attachment_preview")
+      return {
+        ...pdfPreview,
+        pdf: false,
+        attachment: args && "id" in args && args.id === file.id ? file : other,
+        home,
+      };
+    if (command === "attachment_home_set")
+      return [file, other].map((attachment) => ({
+        attachment,
+        family: "image",
+        pdf_pages: null,
+        missing: false,
+        home,
+        used_in: 1,
+        opened: false,
+        last_opened_at: null,
+        legacy_drafts_pending: false,
+      }));
+    return null;
+  });
+  render(
+    <AttachmentPreview
+      target={{ uri: `ticketd://attachment/workspace/${file.id}` }}
+      onClose={() => {}}
+      onReplace={vi.fn()}
+      menuItems={<span>Opening reference action</span>}
+    />,
+    { wrapper: TestReads },
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: home.title }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: file.display_name }),
+  );
+  function openActions() {
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "More actions" }),
+      {
+        button: 0,
+        ctrlKey: false,
+      },
+    );
+    return screen.findByRole("menu");
+  }
+  const menu = await openActions();
+  expect(within(menu).getByRole("menuitem", { name: "Replace…" })).toBeTruthy();
+  expect(within(menu).getByText("Opening reference action")).toBeTruthy();
+
+  fireEvent.keyDown(menu, { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Next file" }));
+  expect(
+    await screen.findByRole("dialog", { name: other.display_name }),
+  ).toBeTruthy();
+  const otherMenu = await openActions();
+  expect(
+    within(otherMenu).queryByRole("menuitem", { name: "Replace…" }),
+  ).toBeNull();
+  expect(within(otherMenu).queryByText("Opening reference action")).toBeNull();
+});
+
 test("the viewer returns from a home sheet to the PDF's reading position and breadcrumb", async () => {
   let stageWidth = 800;
   const clientWidth = Object.getOwnPropertyDescriptor(
@@ -1167,6 +1240,48 @@ test("a neighbor whose preview fails to read does not stop the read-ahead of the
       id: pdfFile.id,
     }),
   );
+});
+
+test("an ID-only target shows its prefetched PDF before the live read finishes", async () => {
+  serveWalk();
+  const served = vi.mocked(invoke).getMockImplementation()!;
+  let resolveLive!: (response: unknown) => void;
+  const live = new Promise((resolve) => {
+    resolveLive = resolve;
+  });
+  let pdfReads = 0;
+  vi.mocked(invoke).mockImplementation(async (command, args) =>
+    command === "attachment_preview" &&
+    args &&
+    "id" in args &&
+    args.id === pdfFile.id &&
+    ++pdfReads === 2
+      ? live
+      : served(command, args),
+  );
+  vi.mocked(openPdf).mockResolvedValue(fakePdf(3).document);
+  const view = render(
+    <AttachmentPreview
+      target={{ id: reportFile.id }}
+      browse={{ files: [reportFile, pdfFile], onSelect: vi.fn() }}
+      onClose={() => {}}
+    />,
+  );
+  await screen.findByLabelText("Report: E2E report");
+  await waitFor(() => expect(pdfReads).toBe(1));
+  view.rerender(
+    <AttachmentPreview target={{ id: pdfFile.id }} onClose={() => {}} />,
+  );
+
+  expect(await screen.findByRole("img", { name: "Page 3" })).toBeTruthy();
+  expect(pdfReads).toBe(2);
+  await act(async () =>
+    resolveLive({
+      ...pdfPreview,
+      attachment: { ...pdfFile, display_name: "Updated refunds" },
+    }),
+  );
+  expect(screen.getByRole("dialog", { name: "Updated refunds" })).toBeTruthy();
 });
 
 test("browsing a mixed set: each file shows its own state and recovery, J and K step, the ends hold", async () => {
@@ -1618,6 +1733,9 @@ test("Esc in the Rename field cancels the rename and leaves the viewer open", as
   fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
   fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
   const name = await screen.findByRole("textbox", { name: "Display name" });
+  expect(
+    screen.getByRole("dialog", { name: pdfFile.display_name }),
+  ).toBeTruthy();
   fireEvent.keyDown(name, { key: "j" });
   fireEvent.keyDown(name, { key: "Escape" });
   // The field goes, the viewer stays, and focus has somewhere to be.

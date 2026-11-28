@@ -109,7 +109,7 @@ export function AttachmentRow({
     .join(" · ");
   const ticketHome = "home" in row && row.home?.kind === "ticket";
   const captionId = `attachment-row-${file.id}`;
-  const unread = "opened" in row && !row.opened;
+  const unread = !row.opened;
   function openFromMenu(event: Event, openPreview: () => void) {
     event.preventDefault();
     // Release the menu's focus trap before the preview mounts.

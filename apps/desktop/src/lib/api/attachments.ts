@@ -71,13 +71,16 @@ const cleanupReviewSchema = lazySchema(() =>
 );
 export type AttachmentCleanupReview = z.infer<typeof cleanupReviewSchema>;
 const attachmentSearchResultSchema = lazySchema(() =>
-  z.object({
-    attachment: attachmentSchema,
-    usage: attachmentUsageSchema,
-    related: z.boolean(),
-    /** A kept local file whose stored copy is no longer on this computer. */
-    missing: z.boolean().optional(),
-  }),
+  z
+    .object({
+      attachment: attachmentSchema,
+      usage: attachmentUsageSchema,
+      related: z.boolean(),
+      /** A kept local file whose stored copy is no longer on this computer. */
+      missing: z.boolean().optional(),
+      last_opened_at: z.string().nullable().default(null),
+    })
+    .transform((row) => ({ ...row, opened: row.last_opened_at !== null })),
 );
 export type AttachmentSearchResult = z.infer<
   typeof attachmentSearchResultSchema

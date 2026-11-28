@@ -231,6 +231,7 @@ export function AttachmentPreview({
   const [homeWalk, setHomeWalk] = useState<{
     files: Attachment[];
     selected: Attachment;
+    referenceId: string;
   } | null>(null);
   const target = homeWalk
     ? { id: homeWalk.selected.id, initial: homeWalk.selected }
@@ -242,8 +243,9 @@ export function AttachmentPreview({
           setHomeWalk({ ...homeWalk, selected: file }),
       }
     : openingBrowse;
-  // Detach and Replace belong to the place that opened the viewer.
-  const fromOpeningPlace = homeWalk === null;
+  // The home supplies the browse order. Reference actions still belong to the opener.
+  const fromOpeningReference =
+    homeWalk === null || homeWalk.selected.id === homeWalk.referenceId;
   const [warm] = useState(() => new Map<string, PreviewInfo>());
   const preview = usePreview(target, warm);
   const { file } = preview;
@@ -285,8 +287,13 @@ export function AttachmentPreview({
     setSheet(null);
   }
   function chooseFromHome(file: Attachment, files: Attachment[]) {
-    setHomeWalk({ files, selected: file });
-    if (file.id !== sheet?.anchor) setSavedPdfPosition(null);
+    if (!sheet) return;
+    setHomeWalk({
+      files,
+      selected: file,
+      referenceId: homeWalk?.referenceId ?? sheet.anchor,
+    });
+    if (file.id !== sheet.anchor) setSavedPdfPosition(null);
     setFading(true);
     setAnnouncement("");
     returningFromSheet.current = "stage";
@@ -343,7 +350,7 @@ export function AttachmentPreview({
     presence.close();
   }
   const replace =
-    onReplace && fromOpeningPlace
+    onReplace && fromOpeningReference
       ? () => {
           replacementRequest.current?.abort();
           replacementRequest.current = new AbortController();
@@ -486,12 +493,18 @@ export function AttachmentPreview({
                 onOpenHome={openHome}
                 homeCrumbRef={homeCrumb}
                 preview={preview}
-                title={(name) => <DialogTitle>{name}</DialogTitle>}
+                title={(name, visuallyHidden) => (
+                  <DialogTitle
+                    className={visuallyHidden ? "sr-only" : undefined}
+                  >
+                    {name}
+                  </DialogTitle>
+                )}
                 onClose={close}
                 close={(button) => <DialogClose asChild>{button}</DialogClose>}
                 onReplace={replace}
                 onChanged={undefined}
-                menuItems={fromOpeningPlace ? menuItems : undefined}
+                menuItems={fromOpeningReference ? menuItems : undefined}
                 renaming={renaming}
                 onRenamingChange={setRenaming}
                 details={details}
@@ -513,7 +526,7 @@ export function AttachmentPreview({
                 detailsShown={details.shown}
                 renaming={renaming}
                 onNavigate={close}
-                notice={fromOpeningPlace ? notice : undefined}
+                notice={fromOpeningReference ? notice : undefined}
                 stageRef={stage}
                 capturePdfPosition={capturePdfPosition}
                 pdfReadingPosition={
@@ -710,8 +723,13 @@ export function AttachmentPreviewPane({
         preview={preview}
         details={details}
         compact={compact}
-        title={(name) => (
-          <h2 ref={heading} tabIndex={-1} id={titleId}>
+        title={(name, visuallyHidden) => (
+          <h2
+            ref={visuallyHidden ? undefined : heading}
+            tabIndex={visuallyHidden ? undefined : -1}
+            className={visuallyHidden ? "sr-only" : undefined}
+            id={titleId}
+          >
             {name}
           </h2>
         )}

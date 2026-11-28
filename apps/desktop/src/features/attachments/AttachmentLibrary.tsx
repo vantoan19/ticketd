@@ -86,7 +86,11 @@ export type AttachmentCommands = {
   back: (() => void) | null;
 };
 
-type Selection = { anchor: string; stackId?: string | undefined } & (
+type Selection = {
+  anchor: string;
+  stackId?: string | undefined;
+  openingRow?: string | undefined;
+} & (
   | { kind: "file"; file: Attachment; renameRequest: number }
   | { kind: "sheet"; source: AttachmentStack["source"] }
 );
@@ -133,12 +137,17 @@ function Library({
   const sheet = selection?.kind === "sheet" ? selection : null;
   const selected = chosenFile?.file ?? null;
   const [walkFile, setWalkFile] = useState<Attachment | null>(null);
-  function selectFile(file: Attachment, rename = false, stackId?: string) {
+  function selectFile(
+    file: Attachment,
+    rename = false,
+    fromSheet?: Pick<Selection, "anchor" | "stackId">,
+  ) {
     setSelection((previous) => ({
       kind: "file",
       file,
       anchor: file.id,
-      stackId,
+      stackId: fromSheet?.stackId,
+      openingRow: fromSheet?.anchor,
       renameRequest:
         rename && previous?.kind === "file"
           ? previous.renameRequest + 1
@@ -161,6 +170,7 @@ function Library({
       source: home,
       anchor: file.id,
       stackId: chosenFile?.stackId,
+      openingRow: chosenFile?.openingRow ?? chosenFile?.anchor,
     });
   }
   const { openFiles } = usePreferences();
@@ -201,8 +211,8 @@ function Library({
     if (!selection) return;
     returnTo.current =
       selection.kind === "sheet"
-        ? [selection.stackId, selection.anchor]
-        : [selection.anchor, selection.stackId];
+        ? [selection.stackId, selection.anchor, selection.openingRow]
+        : [selection.anchor, selection.stackId, selection.openingRow];
     setSelection(null);
   }, [selection]);
   useLayoutEffect(() => {
@@ -258,19 +268,28 @@ function Library({
   const showQuarantine = quarantined && !searching;
   const showBrowse = showRecent || showQuarantine;
   const holdLiveChanges = listShown && (hovered || listFocused);
-  const { files, matches, loading, pending, error, answered, more, known } =
-    useAttachmentSearch(
-      search,
-      quarantined ? "quarantined" : "all",
-      null,
-      limit,
-      refresh,
-      holdLiveChanges,
-      searching && listShown,
-      true,
-      fileType,
-    );
+  const {
+    files: searchFiles,
+    matches,
+    loading,
+    pending,
+    error,
+    answered,
+    more,
+    known,
+  } = useAttachmentSearch(
+    search,
+    quarantined ? "quarantined" : "all",
+    null,
+    limit,
+    refresh,
+    holdLiveChanges,
+    searching && listShown,
+    true,
+    fileType,
+  );
   const openedHere = useAttachmentOpenTimes();
+  const files = applyAttachmentOpens(searchFiles, openedHere);
   const current = useAttachmentWork(
     showCurrent && listShown,
     holdLiveChanges,
@@ -335,6 +354,7 @@ function Library({
     : undefined;
   const hasSearchFiles = Boolean(searchTotal);
   function selectSheetTile(file: Attachment) {
+    if (!sheet) return;
     const entries: readonly AttachmentListEntry[] = showCurrent
       ? [
           ...current.groups.flatMap(({ entries }) => entries),
@@ -348,9 +368,12 @@ function Library({
         "files" in entry &&
         entry.files.some(({ attachment }) => attachment.id === file.id),
     );
-    const stackId = stack?.id ?? sheet?.stackId;
+    const stackId = stack?.id ?? sheet.stackId;
     if (stackId) current.folds.setOpen(stackId, true);
-    selectFile(file, false, sheet?.stackId ?? stackId);
+    selectFile(file, false, {
+      anchor: sheet.openingRow ?? sheet.anchor,
+      stackId: sheet.stackId ?? stackId,
+    });
   }
   const hasCurrentFiles = Boolean(
     current.work &&
@@ -614,6 +637,14 @@ function Library({
       description={emptyCopy("attachments").sentence}
     />
   );
+  const quarantineCopy = emptyCopy("attachments-quarantine");
+  const emptyQuarantine = (
+    <EmptyState
+      icon={<Archive />}
+      title={quarantineCopy.title}
+      description={quarantineCopy.sentence}
+    />
+  );
   const emptyType = (
     <EmptyState
       icon={<SearchX />}
@@ -700,19 +731,9 @@ function Library({
     if (browse.failure && !browse.loaded)
       body = <FailureState failure={browse.failure} onRetry={browse.retry} />;
     else if (!browse.loaded) body = loadingFiles;
-    else if (!browseFiles.length) {
-      const copy = emptyCopy("attachments-quarantine");
-      body =
-        fileType === "all" ? (
-          <EmptyState
-            icon={<Archive />}
-            title={copy.title}
-            description={copy.sentence}
-          />
-        ) : (
-          emptyType
-        );
-    } else
+    else if (!browseFiles.length)
+      body = fileType === "all" ? emptyQuarantine : emptyType;
+    else
       body = (
         <>
           <ul className="attachment-rows" aria-label="Quarantined files">
@@ -725,17 +746,18 @@ function Library({
     body = <FailureState failure={error} onRetry={retrySearch} />;
   else if (loading) body = loadingFiles;
   else if (libraryEmpty) body = empty;
-  else if (!files.length && !hasSearchFiles)
-    body = query ? (
-      <NoSearchResults
-        search={query}
-        fileType={fileType}
-        onClearSearch={closeSearch}
-      />
-    ) : (
-      emptyType
-    );
-  else
+  else if (!files.length && !hasSearchFiles) {
+    if (query)
+      body = (
+        <NoSearchResults
+          search={query}
+          fileType={fileType}
+          onClearSearch={closeSearch}
+        />
+      );
+    else if (quarantined && fileType === "all") body = emptyQuarantine;
+    else body = emptyType;
+  } else
     body = (
       <>
         {matches ? (

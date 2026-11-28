@@ -394,6 +394,57 @@ test("a narrow contact sheet takes the pane and Back to Files restores its stack
   expect(document.activeElement).toBe(stack);
 });
 
+test("Back to Files keeps the original Recent row after visiting tiles beyond the first page", async () => {
+  mockNarrowViewport();
+  serveFiles();
+  const original = rows[0]!;
+  const firstPage = [
+    original,
+    ...Array.from({ length: 49 }, (_, index) => {
+      const name = `Other file ${index}.png`;
+      return {
+        ...original,
+        attachment: {
+          ...original.attachment,
+          id: name,
+          display_name: name,
+          original_filename: name,
+        },
+        home: null,
+        used_in: 0,
+      };
+    }),
+  ];
+  const serve = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "browse_attachments" && args && "offset" in args)
+      return args.offset === 0 ? firstPage : rows.slice(1);
+    return serve(command, args);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  const row = await screen.findByRole("button", { name: "Before light" });
+  expect(screen.queryByRole("button", { name: "Release notes" })).toBeNull();
+  fireEvent.click(row);
+  for (const name of ["Release notes", "After light"]) {
+    const pane = screen.getByRole("region", { name: "File preview" });
+    fireEvent.click(await within(pane).findByRole("button", { name: /T-KQ12/ }));
+    const tiles = await screen.findByRole("list", {
+      name: "Contact sheet files",
+    });
+    fireEvent.click(within(tiles).getByRole("button", { name }));
+    await screen.findByRole("heading", { name });
+  }
+
+  const preview = screen.getByRole("region", { name: "File preview" });
+  fireEvent.click(
+    within(preview).getByRole("button", { name: "Back to Files" }),
+  );
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Before light" }),
+  );
+});
+
 test("a filtered Plan stack opens and walks the whole set, then restores focus after opening a file outside the filter", async () => {
   mockNarrowViewport();
   serveFiles({
