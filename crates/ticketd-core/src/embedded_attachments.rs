@@ -38,6 +38,10 @@ pub(crate) fn workspace_id(tx: &Connection) -> Result<String, Error> {
 
 /// All Markdown destinations, including image and reference-style syntax, but never code.
 pub(crate) fn destinations(markdown: &str) -> BTreeSet<String> {
+    destinations_in_order(markdown).collect()
+}
+
+pub(crate) fn destinations_in_order(markdown: &str) -> impl Iterator<Item = String> + '_ {
     Parser::new_ext(
         markdown,
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
@@ -50,7 +54,6 @@ pub(crate) fn destinations(markdown: &str) -> BTreeSet<String> {
         }
         _ => None,
     })
-    .collect()
 }
 
 /// Called inside the same transaction as every canonical body/brief write.

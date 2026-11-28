@@ -70,6 +70,7 @@ test("pending purge keeps technical diagnostics collapsed and retries without cl
     throw new Error(`Unexpected ${command}`);
   });
   render(<AttachmentLibrary />);
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await choose("Pending trace", "Delete permanently…");
   const confirm = await screen.findByRole("button", {
     name: "Delete permanently",
@@ -133,6 +134,7 @@ test("quarantine separates restore from confirmed purge and keeps failures actio
     throw new Error(`Unexpected ${command}`);
   });
   render(<AttachmentLibrary />);
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByText("Quarantined");
   await choose("Unused trace", "Delete permanently…");
   await screen.findByRole("dialog", {

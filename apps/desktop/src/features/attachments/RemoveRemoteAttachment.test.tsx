@@ -117,6 +117,7 @@ test("remote removal is explicit, keeps a Drive link and retries the same reques
     throw new Error(`Unexpected ${command}`);
   });
   render(<AttachmentLibrary />);
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await choose("Uploaded diagnostic.zip", "Remove from ticketd…");
   await screen.findByRole("dialog", {
     name: "Remove Uploaded diagnostic.zip from ticketd?",

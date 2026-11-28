@@ -56,16 +56,31 @@ function library(
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "attachment_workspace_id") return "workspace";
     if (command === "attachment_availability") return availability();
-    if (command === "search_attachments")
-      return files.map((attachment) => ({
-        attachment,
-        related: false,
-        usage: {
-          eligible: true,
-          legacy_drafts_pending: false,
-          protections: [],
-        },
-      }));
+    if (command === "current_work_attachments")
+      return {
+        groups: [
+          {
+            plan: null,
+            files: files.map((attachment) => ({
+              attachment,
+              home: {
+                kind: "ticket",
+                id: attachment.id,
+                reference: `T-${attachment.id}`,
+                title: attachment.display_name,
+                status: "Todo",
+                plan: null,
+              },
+              used_in: 1,
+              legacy_drafts_pending: false,
+            })),
+          },
+        ],
+        current: files.length,
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
     if (command === "attachment_preview") {
       const { id } = args as { id: string };
       return {

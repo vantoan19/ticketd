@@ -100,6 +100,10 @@ mod inbox;
 pub use inbox::{AttentionEntry, InboxAttention, InboxEntry, ReminderState, ReviewState};
 mod activities;
 mod attachment_cleanup;
+mod attachment_current_work;
+pub use attachment_current_work::{
+    AttachmentBrowseRow, AttachmentCurrentWork, AttachmentWorkGroup,
+};
 mod attachment_home;
 pub use attachment_home::{AttachmentHome, AttachmentHomePlan};
 mod attachment_library;
