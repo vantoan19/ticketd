@@ -306,6 +306,9 @@ pub enum ChatCreationReplay {
 pub struct Chat {
     pub id: String,
     pub title: Option<String>,
+    /// An explicit title is displayed verbatim, without the first-message title rules.
+    #[serde(default)]
+    pub title_is_custom: bool,
     pub harness: String,
     pub execution_folder: String,
     pub folder_managed: bool,
@@ -1164,7 +1167,7 @@ const TURN: &str = "SELECT id, position, native_turn_id, state, detail, started_
 /// A Chat's own columns, for `FROM chats`, in the order [`chat_from_row`] reads them.
 const CHAT_COLUMNS: &str = "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, created_at, effective_settings,
     (SELECT native_session_id FROM chat_sessions WHERE chat_id = chats.id ORDER BY position DESC LIMIT 1),
-    seen_through, muted, read_through, marked_unread, restart_notice";
+    seen_through, muted, read_through, marked_unread, restart_notice, title_is_custom";
 
 /// A Chat from [`CHAT_COLUMNS`], without its links and active turn.
 fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
@@ -1188,6 +1191,7 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
             .get::<_, Option<String>>(15)?
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default(),
+        title_is_custom: row.get(16)?,
         links: Vec::new(),
         active_turn: None,
     })
@@ -2861,14 +2865,33 @@ impl Workspace {
         })
     }
 
+    /// Sets an explicit title for a Chat, or clears its title with `None`.
     pub fn set_chat_title(&mut self, id: &str, title: Option<&str>) -> Result<Chat, Error> {
-        let title = title.map(str::trim).filter(|title| !title.is_empty());
-        self.update_chat(id, |connection| {
+        let title = title.map(str::trim);
+        if let Some(title) = title
+            && (title.is_empty()
+                || title.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
+                || title.chars().count() > 1000)
+        {
+            return Err(invalid(
+                "a Chat title must be one non-empty line of at most 1000 characters",
+            ));
+        }
+        self.chat_write(|connection| {
+            let chat = read_chat(connection, id)?;
+            if chat.trashed {
+                return Err(invalid("restore the Chat from trash before renaming it"));
+            }
+            if chat.title.as_deref() == title && chat.title_is_custom == title.is_some() {
+                return Ok(chat);
+            }
             connection.execute(
-                "UPDATE chats SET title = ?2 WHERE id = ?1",
-                params![id, title],
+                "UPDATE chats SET title = ?2, title_is_custom = ?3 WHERE id = ?1",
+                params![id, title, title.is_some()],
             )?;
-            Ok(())
+            log(connection, id, "chat", id)?;
+            trim(connection, id)?;
+            read_chat(connection, id)
         })
     }
 

@@ -383,6 +383,7 @@ mod tests {
         Chat {
             id: "c-limiter".to_owned(),
             title: None,
+            title_is_custom: false,
             harness: "claude-code".to_owned(),
             execution_folder: "/work/limiter".to_owned(),
             folder_managed: false,

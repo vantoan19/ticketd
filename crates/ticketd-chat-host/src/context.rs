@@ -35,8 +35,8 @@ pub fn agent_context(cli: &CliStatus, harness: &str, records: &[ChatLinkedRecord
          The ticketd CLI is the `ticketd` command (version {version}), first on this Chat's PATH. \
          Run it by that name, never by a path: where commands are limited, a path is denied. \
          It reads and writes the workspace the ticketd app shows.\n\
-         Run `ticketd skills get chat` before your first ticketd command; it is the operating \
-         guide for this version.\n\
+         Run `ticketd skills get chat` before your first ticketd command. The guide for this \
+         version explains how to name the Chat and work with linked records.\n\
          Read the linked records before starting. As you work, write progress back to ticketd: \
          ticket status, Activities, Documents and Implementation evidence. Name yourself with \
          `--agent {harness}` on writes that accept it.\n\n"

@@ -10,6 +10,7 @@ fn chat(seen_through: i64) -> Chat {
     Chat {
         id: "c".to_owned(),
         title: None,
+        title_is_custom: false,
         harness: "codex".to_owned(),
         execution_folder: "/work".to_owned(),
         folder_managed: false,
