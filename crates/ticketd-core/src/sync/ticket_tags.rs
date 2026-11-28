@@ -630,15 +630,15 @@ fn pending_group_values(
 ) -> Result<BTreeMap<String, String>, Error> {
     let mut values = BTreeMap::new();
     for (group, tag) in encoded_group_values(&record.fields) {
-        // The encoded pair precedes its layout if this tag still belongs to
-        // another group here and this device has never applied the new pair.
+        // The encoded pair can precede its layout. Keep a pair that is absent
+        // from the current layout and that this device has never applied.
         // Previously seen pairs and removed groups follow the current layout.
         let waiting: bool = connection
             .prepare_cached(
                 "SELECT NOT EXISTS(SELECT 1 FROM ticket_tag_sync_known_groups WHERE id = ?1)
                  OR (
                      EXISTS(SELECT 1 FROM ticket_tag_groups WHERE id = ?1)
-                     AND EXISTS(SELECT 1 FROM ticket_tag_definitions WHERE tag_name = ?2 AND group_id <> ?1)
+                     AND NOT EXISTS(SELECT 1 FROM ticket_tag_definitions WHERE tag_name = ?2 AND group_id = ?1)
                      AND NOT EXISTS(SELECT 1 FROM ticket_tag_sync_known_memberships WHERE tag_name = ?2 AND group_id = ?1)
                  )",
             )?
@@ -668,7 +668,9 @@ fn project_ticket(
             .insert(GROUP_VALUES.into(), SyncValue::Flag(true));
     }
     for (group, names) in grouped {
-        if names.len() == 1 {
+        // Keep the pending encoded choice in its own field and retain any
+        // names the current layout projects into that same group.
+        if names.len() == 1 && !pending.contains_key(&group) {
             if let Some(name) = names.into_iter().next() {
                 record
                     .fields
@@ -822,5 +824,8 @@ pub(super) fn waiting_candidates(
     }
     let pending = pending_group_values(connection, record)?;
     let Assignments { mut grouped, .. } = classify(connection, assignment_names(record, &pending))?;
-    Ok(grouped.remove(group).unwrap_or_default())
+    Ok(grouped
+        .remove(group)
+        .filter(|candidates| candidates.len() > 1)
+        .unwrap_or_default())
 }
