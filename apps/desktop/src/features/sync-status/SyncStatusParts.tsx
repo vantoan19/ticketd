@@ -65,7 +65,11 @@ export function SyncStatusUsageWindows({
         const reset =
           window.resets_at === null
             ? null
-            : resetTime(window.resets_at * 1000, now);
+            : resetTime(
+                window.resets_at * 1000,
+                now,
+                window.used_percent < 100,
+              );
         return (
           <div
             className="sync-status-usage-window"
@@ -94,12 +98,14 @@ export function SyncStatusUsageWindows({
   );
 }
 
-function resetTime(reset: number, now: number) {
+function resetTime(reset: number, now: number, relative: boolean) {
   const minutes = Math.max(1, Math.ceil((reset - now) / 60_000));
   const hours = Math.floor(minutes / 60);
-  if (hours < 1) return `resets in ${minutes} min`;
-  if (hours < 6)
-    return `resets in ${hours} h ${String(minutes % 60).padStart(2, "0")} min`;
+  if (relative && hours < 6) {
+    return hours < 1
+      ? `resets in ${minutes} min`
+      : `resets in ${hours} h ${String(minutes % 60).padStart(2, "0")} min`;
+  }
   const time = new Date(reset);
   const clock = new Intl.DateTimeFormat(undefined, {
     hour: "2-digit",

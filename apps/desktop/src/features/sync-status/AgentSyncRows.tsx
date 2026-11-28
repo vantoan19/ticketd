@@ -25,6 +25,8 @@ import type { SyncStatusRow } from "./sync-status-model";
 
 const STALE_AFTER_MS = 15 * 60_000;
 const ANTIGRAVITY = "antigravity";
+const CLAUDE = "claude-code";
+const CODEX = "codex";
 
 type SkillLine = {
   value: string;
@@ -92,8 +94,13 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
   const settings = useContext(SettingsNavigation);
   const { agentSkills, refreshIndicators } = useSettingsState();
   const codex = useAgentUsage(
-    "codex",
-    usageBinding(checks.harnesses.find((agent) => agent.id === "codex")),
+    CODEX,
+    usageBinding(checks.harnesses.find((agent) => agent.id === CODEX)),
+    visible,
+  );
+  const claude = useAgentUsage(
+    CLAUDE,
+    usageBinding(checks.harnesses.find((agent) => agent.id === CLAUDE)),
     visible,
   );
   const now = useNow();
@@ -120,7 +127,8 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
   return checks.harnesses.map((agent) => {
     const openAgent = () => settings?.(agentPageId(agent.id));
     const antigravity = agent.id === ANTIGRAVITY;
-    const meter = agent.id === "codex" ? codex : null;
+    const meter =
+      agent.id === CLAUDE ? claude : agent.id === CODEX ? codex : null;
     const reported =
       meter?.reading.phase === "done" ? meter.reading.usage : null;
     const signedOut =
@@ -168,6 +176,7 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
         : undefined;
     const needsSkill = ready && !!skillStatus?.fix;
     const reading =
+      agent.status === "ready" &&
       ready &&
       meter &&
       (meter.reading.phase === "reading" ||

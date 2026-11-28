@@ -748,12 +748,15 @@ the agents found on this computer, their readiness, and a fix for a missing sign
 Opening an agent shows its sign-in, its program, and the choices last used in New Chat.
 
 The Agents group in the sidebar Sync status popup shows agent readiness and
-the ticketd skill on this computer. Codex reads available subscription usage
-from its installed app-server before any Chat starts. The row shows the most
-consumed current window and flags 80% or more, with the reported windows and
-their reset times in the details card. Use the row action for a fresh read.
-Account and usage details stay on this computer. Antigravity shows its setup
-and skill status with usage marked “Not reported.”
+the ticketd skill on this computer. Codex and Claude Code read available
+subscription usage from their installed harness before any Chat starts. The
+row shows the most consumed current window and flags 80% or more. The details
+card shows the reported windows, including model-specific limits where the
+harness supplies them, their resets, and when usage was read. Use the row action
+to check usage again. When the harness has no windows to share, the row reads
+“Not reported.” Claude Code's `/usage` command also shows the limits available
+to that account. Account and usage details stay on this computer. Antigravity
+shows its setup and skill status with usage marked “Not reported.”
 
 - **Identity.** A Chat is a standalone Workspace conversation that can start without a
   project or ticket and link to several projects, tickets, and Documents without being

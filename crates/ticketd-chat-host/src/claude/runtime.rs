@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -18,6 +18,7 @@ use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
 use tokio::time::timeout;
 
 use crate::attachment_input::AttachmentFiles;
+use crate::install::parse_version;
 use crate::stdio::{
     ChildProcess, Io, Line, Reader, StderrTail, Writer, close_outcome, read_line, runtime_lost,
     write_bounded,
@@ -25,12 +26,12 @@ use crate::stdio::{
 use crate::{ADAPTER_CLOSE_TIMEOUT, WRITE_TIMEOUT};
 use crate::{
     AutomationPromptAdmission, Capabilities, CloseOutcome, DeliveryEvidence, DispatchOutcome,
-    EVENT_BUFFER, EventKind, EventStream, HarnessOptions, HarnessRuntime, Inspection,
+    EVENT_BUFFER, EventKind, EventStream, HarnessOptions, HarnessRuntime, HarnessUsage, Inspection,
     InteractionResponse, InterruptOutcome, InterruptRequest, LoginState, NativeRequestId,
     NoticeKind, OpenRequest, OpenedRuntime, Problem, ProblemKind, ProviderDetail, Refusal,
     RespondOutcome, RuntimeEvent, RuntimeGeneration, SessionStart, SettingChange, SettingKey,
     SettingOutcome, StartSettings, StopSubAgentOutcome, StopSubAgentRequest, Submission,
-    SubmissionId, SubmissionKind,
+    SubmissionId, SubmissionKind, UsageState, UsageWindow,
 };
 
 use super::attachment_refusal;
@@ -602,7 +603,8 @@ impl Connection {
         let id = event["id"].as_str().unwrap_or_default();
         let by_id = |command: &str, _: &Kind| command == id;
         match name {
-            "hello" | "inspection" | "options" | "interrupt_result" | "stop_task_result" => {
+            "hello" | "inspection" | "options" | "usage" | "interrupt_result"
+            | "stop_task_result" => {
                 state.settle(by_id, Reply::Event(event.clone()));
             }
             "setting_result" => {
@@ -1003,6 +1005,72 @@ pub(super) async fn probe_options(
     .await;
     connection.close().await;
     listed
+}
+
+/// Reads the account's plan limits through the isolated bridge, independently
+/// of any Chat. A failed or refused usage request never changes readiness.
+pub(super) async fn probe_usage(io: Io, claude: &Path, options: Options) -> HarnessUsage {
+    let (connection, _events) = Connection::start(io, RuntimeGeneration(0), options);
+    let read = async {
+        let inspection = connection.handshake(claude).await.ok()?;
+        let version = |name: &str| inspection[name].as_str().and_then(parse_version);
+        let installed = version("claude_version")?;
+        let built_for = version("sdk_claude_code_version")?;
+        if installed < built_for {
+            return Some(HarnessUsage::empty(UsageState::NotReported));
+        }
+        let ask = json!({"cmd": "usage", "claude_executable": claude.to_string_lossy()});
+        let CallOutcome::Event(event) = connection.call(|_| Ok((ask, Kind::Plain))).await else {
+            return None;
+        };
+        (event["event"] == "usage").then(|| usage_report(&event))
+    };
+    let report = timeout(crate::CHECK_TIMEOUT, read).await.ok().flatten();
+    connection.close().await;
+    report.unwrap_or_else(|| HarnessUsage::empty(UsageState::Unavailable))
+}
+
+fn usage_report(event: &Value) -> HarnessUsage {
+    let windows: Vec<_> = match event["state"].as_str() {
+        Some("reported") => event["windows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|window| {
+                let label = window["label"]
+                    .as_str()
+                    .filter(|label| !label.trim().is_empty())?;
+                let percent = window["used_percent"].as_f64()?;
+                (0.0..=100.0).contains(&percent).then(|| UsageWindow {
+                    label: label.to_owned(),
+                    used_percent: percent,
+                    resets_at: window["resets_at"]
+                        .as_u64()
+                        .filter(|reset| *reset <= 253402300799),
+                })
+            })
+            .collect(),
+        Some("not_reported") => Vec::new(),
+        _ => return HarnessUsage::empty(UsageState::Unavailable),
+    };
+    let (state, read_at) = if windows.is_empty() {
+        (UsageState::NotReported, None)
+    } else {
+        (
+            UsageState::Reported,
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()
+                .map(|time| time.as_secs()),
+        )
+    };
+    HarnessUsage {
+        state,
+        account: event["account"].as_str().map(str::to_owned),
+        plan: event["plan"].as_str().map(str::to_owned),
+        read_at,
+        windows,
+    }
 }
 
 struct ClaudeRuntime {
