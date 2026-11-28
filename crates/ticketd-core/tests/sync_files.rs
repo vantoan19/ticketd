@@ -479,7 +479,10 @@ fn a_file_that_cannot_be_applied_leaves_the_workspace_unchanged() {
     let mut workspace = workspace(&directory, "a.sqlite3");
     let ticket = workspace.create_ticket("Fix login").unwrap();
     let before = export_all(&workspace);
-    let good = &before[0].1;
+    let good = workspace
+        .export_sync_record(SyncKind::Ticket, &ticket.id)
+        .unwrap()
+        .to_markdown();
     // Another ticket claiming this reference, and this ticket claiming another reference.
     let clash = good
         .replace(&ticket.id, "3f2c9a1e-0000-4000-8000-000000000003")
