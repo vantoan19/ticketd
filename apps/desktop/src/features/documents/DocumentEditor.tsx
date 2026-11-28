@@ -105,6 +105,7 @@ import {
   useDraftRecovery,
 } from "@/lib/draft-recovery-context";
 import { useRecordSyncState } from "@/features/sync/record-sync";
+import "./documents.css";
 
 /**
  * A Document reads in the workspace; Capture uses the shared shell's floating
@@ -149,6 +150,9 @@ function DocumentSurface({
       {...(modalCapture && { titleIcon: modalCapture.icon })}
       variant={modalCapture ? "modal-capture" : "capture"}
       headerActions={note}
+      {...(modalCapture?.resolveReturnFocus && {
+        resolveReturnFocus: modalCapture.resolveReturnFocus,
+      })}
       footerLeading={footer}
       primaryLabel={null}
       blockedReason={null}
@@ -277,6 +281,9 @@ type ModalCapture = {
   /** Shown between the title and the editor. */
   metadata?: ReactNode;
   readOnlyTitle?: boolean;
+  /** The saved starting outline is fresh, so show the first-edit prompt. */
+  newlyCreated?: boolean;
+  resolveReturnFocus?: () => HTMLElement | null;
   /** Run a header action after saving the draft. A failed save cancels it. */
   headerActions?: (afterSave: (action: () => void) => void) => ReactNode;
 };
@@ -296,6 +303,7 @@ type DocumentEditorProps = {
   reading?: DocumentReading;
   modalCapture?: ModalCapture;
   onClose: () => void;
+  onSaved?: (document: Document) => void;
   currentTicket?: string | null;
   onOpenDocument?: (id: string) => void;
   onOpenTicket?: (reference: string) => void;
@@ -327,6 +335,7 @@ function RecoveredDocumentEditor({
   reading,
   modalCapture,
   onClose,
+  onSaved,
   currentTicket,
   onOpenDocument,
   onOpenTicket,
@@ -440,7 +449,9 @@ function RecoveredDocumentEditor({
     recovered?.draft.summary ?? initial?.summary ?? "",
   );
   const [status, setStatus] = useState(
-    initial ? "Saved on this computer" : "Start writing. We’ll save as you go.",
+    initial && !modalCapture?.newlyCreated
+      ? "Saved on this computer"
+      : "Start writing. We’ll save as you go.",
   );
   const [savedDocument, setSavedDocument] = useState(initial);
   const [trashed, setTrashed] = useState(initial?.trashed ?? false);
@@ -738,6 +749,7 @@ function RecoveredDocumentEditor({
       await persistRecovery();
       saving.current = false;
       setStatus("Saved on this computer");
+      onSaved?.(result);
       if (!initial && fallbackWorkspace.current)
         void clearCaptureTextDraft(fallbackWorkspace.current).catch(() => {});
       refreshLinks();

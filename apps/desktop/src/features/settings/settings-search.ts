@@ -160,6 +160,12 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "agents",
   },
   {
+    title: "Instructions",
+    description: "Tell agents how you work in this Workspace.",
+    keywords: "instructions guide workflow conventions",
+    section: "instructions",
+  },
+  {
     title: "Start ticketd when you sign in",
     description: "Scheduled Automations run only while ticketd is running.",
     keywords:
