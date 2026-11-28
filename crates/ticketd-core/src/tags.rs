@@ -193,14 +193,14 @@ pub(crate) fn remove(
         let selected = ticket_tag_groups::selected(scope, &ticket_id, &group_id)?;
         let previous = selected.as_ref().map(|tag| tag.name.as_str());
         let is_selected = previous == Some(name.as_str());
-        let cleared = crate::sync::ticket_tags::supersede_waiting_choice(
+        crate::sync::ticket_tags::supersede_waiting_choice(
             scope,
             &ticket_id,
             &group_id,
-            None,
+            if is_selected { None } else { previous },
             (!is_selected).then_some(name.as_str()),
         )?;
-        if is_selected || cleared {
+        if is_selected {
             replace_group_value(scope, &ticket_id, previous, None, agent)?;
         }
         return Ok(());
