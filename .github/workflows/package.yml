@@ -98,9 +98,17 @@ jobs:
           export TICKETD_SMOKE_CHECKOUT="$PWD"
           export TICKETD_SMOKE_CLI="$PWD/target/debug/ticketd"
           export TICKETD_SMOKE_DESKTOP="$PWD/target/debug/ticketd-desktop"
-          XDG_DATA_HOME="$XDG_DATA_HOME/install" run_native tests/native/install.mjs
-          XDG_DATA_HOME="$XDG_DATA_HOME/refresh" run_native tests/native/refresh.mjs
-          XDG_DATA_HOME="$XDG_DATA_HOME/workflow" run_native tests/native/workflow.mjs
+          legacy_status=0
+          XDG_DATA_HOME="$XDG_DATA_HOME/install" run_native tests/native/install.mjs &&
+            XDG_DATA_HOME="$XDG_DATA_HOME/refresh" run_native tests/native/refresh.mjs &&
+            XDG_DATA_HOME="$XDG_DATA_HOME/workflow" run_native tests/native/workflow.mjs ||
+            legacy_status=$?
+          if [[ "$legacy_status" != 0 ]]; then
+            echo "Installed-app smoke tests exited with status $legacy_status" >&2
+            for diagnostic in native-failure.html native-failure.png; do
+              if [[ -f "$diagnostic" ]]; then mv "$diagnostic" "native-legacy-failure.${diagnostic##*.}"; fi
+            done
+          fi
 
           export TICKETD_MINIO_NAME="ticketd-native-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           export TICKETD_MINIO_PORT=48736
@@ -128,16 +136,20 @@ jobs:
           aws s3api put-bucket-versioning --bucket "$TICKETD_SMOKE_S3_BUCKET" --versioning-configuration Status=Enabled
           export TICKETD_TEST_WORKSPACE="$XDG_DATA_HOME/s3/workspace.sqlite3"
           XDG_DATA_HOME="$XDG_DATA_HOME/s3" XDG_CONFIG_HOME="$XDG_DATA_HOME/s3-config" run_native tests/native/sync-s3.mjs
+          exit "$legacy_status"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
           name: native-smoke-diagnostics
-          path: native-failure.*
+          path: |
+            native-failure.*
+            native-legacy-failure.*
           if-no-files-found: ignore
           retention-days: 7
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
         with:
           name: native-s3-evidence
           path: native-s3-*.png

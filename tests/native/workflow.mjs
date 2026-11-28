@@ -318,17 +318,50 @@ try {
   await (
     await browser.$('//*[@role="menuitem" and text()="Move to Trash"]')
   ).click();
-  await (
-    await (
-      await browser.$('nav[aria-label="Workspace controls"]')
-    ).$('button[aria-label="Trash"]')
-  ).click();
-  await (await ticketRow(evidence.title)).click();
-  await (
-    await (await header()).$('button[aria-label="Ticket actions"]')
-  ).click();
+  await browser.waitUntil(() => run("show", evidence.reference).trashed, {
+    timeout: 10000,
+    timeoutMsg: "Moving the evidence ticket to Trash did not save",
+  });
+  const trash = await (
+    await browser.$('nav[aria-label="Workspace controls"]')
+  ).$('button[aria-label="Trash"]');
+  await trash.click();
+  // The outgoing list can still contain the evidence row during navigation.
+  const trashList = await browser.$(
+    '//section[@aria-labelledby="tickets-heading"][.//h1[normalize-space(.)="Trash"]]',
+  );
+  await trashList.waitForDisplayed({ timeout: 10000 });
+  const trashedRow = await (
+    await trashList.$(".ticket-rows")
+  ).$(`button*=${evidence.title}`);
+  await trashedRow.waitForDisplayed({ timeout: 10000 });
+  await trashedRow.waitForStable({ timeout: 10000 });
+  await trashedRow.waitForClickable({ timeout: 10000 });
+  await trashedRow.click();
+  const trashedTitle = await browser.$(
+    'section[aria-labelledby="detail-heading"] .detail-content:not([hidden]) textarea[aria-label="Title"]',
+  );
+  await trashedTitle.waitForDisplayed({ timeout: 10000 });
+  await browser.waitUntil(
+    async () => (await trashedTitle.getValue()) === evidence.title,
+    {
+      timeout: 10000,
+      timeoutMsg: "The evidence ticket did not open from the Trash list",
+    },
+  );
+  const restoreActions = await (
+    await header()
+  ).$('button[aria-label="Ticket actions"]');
+  await restoreActions.waitForClickable({ timeout: 10000 });
+  await restoreActions.click();
   await (await browser.$('//*[@role="menuitem" and text()="Restore"]')).click();
-  assert.equal(run("show", evidence.reference).trashed, false);
+  await browser.waitUntil(
+    () => run("show", evidence.reference).trashed === false,
+    {
+      timeout: 10000,
+      timeoutMsg: "Restoring the evidence ticket did not save",
+    },
+  );
   assert.equal(
     run("show", evidence.reference).parent.reference,
     outcome.reference,
