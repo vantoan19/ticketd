@@ -440,14 +440,19 @@ export function useTicketWorkspace(
     // Show the saved connection immediately, including when the next read fails.
     await wrote({
       fills: [
-        updateRead(sourceCatalogRead, undefined, (current) => [
-          ...current.filter(
-            ({ connector, saved }) =>
-              connector.provider !== added.connector.provider ||
-              (saved && saved.id !== id),
-          ),
-          added,
-        ]),
+        updateRead(
+          sourceCatalogRead,
+          undefined,
+          (current) => [
+            ...current.filter(
+              ({ connector, saved }) =>
+                connector.provider !== added.connector.provider ||
+                (saved && saved.id !== id),
+            ),
+            added,
+          ],
+          EMPTY_SOURCES,
+        ),
       ],
     });
   }

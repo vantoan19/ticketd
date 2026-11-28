@@ -91,6 +91,25 @@ describe("a fill", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("keeps an update seeded after the first read and its retry fail", async () => {
+    const call = vi
+      .fn<(reference: string) => Promise<string>>()
+      .mockRejectedValue(new Error("locked"));
+    const spec = title(call, "fill-update-seed");
+    const { result } = mount(spec);
+    await waitFor(() => expect(result.current.read.failure).not.toBeNull());
+    expect(result.current.read.value).toBeUndefined();
+
+    await act(async () =>
+      result.current.wrote({
+        fills: [updateRead(spec, "T-1", (value) => `${value}Written`, "")],
+      }),
+    );
+    await waitFor(() => expect(call).toHaveBeenCalledTimes(2));
+    expect(result.current.read.failure).not.toBeNull();
+    expect(result.current.read.value).toBe("Written");
+  });
+
   it("changes an update of a cached value and leaves a read of other arguments alone", async () => {
     const reread = deferred<string>();
     const call = vi

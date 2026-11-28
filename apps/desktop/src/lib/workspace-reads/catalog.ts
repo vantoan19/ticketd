@@ -132,20 +132,22 @@ export function fillRead<A, V>(spec: ReadSpec<A, V>, args: A, value: V): Fill {
 }
 
 /**
- * Changes what is cached for `spec` and `args`, if anything is: an entry that
- * does not exist is not created. `update` returns the new value (the same one
- * when nothing changes).
+ * Changes what is cached for `spec` and `args`. Use `initial` as the starting
+ * value when the entry is empty. Without an initial value, an empty entry
+ * stays empty. `update` returns the new value.
  */
 export function updateRead<A, V>(
   spec: ReadSpec<A, V>,
   args: A,
   update: (cached: V) => V,
+  initial?: V,
 ): Fill {
   return {
     key: readKey(spec, args),
     apply: (cached) => {
-      if (cached === undefined) return undefined;
-      const next = update(cached as V);
+      const current = cached === undefined ? initial : (cached as V);
+      if (current === undefined) return undefined;
+      const next = update(current);
       return Object.is(next, cached) ? undefined : next;
     },
   };
