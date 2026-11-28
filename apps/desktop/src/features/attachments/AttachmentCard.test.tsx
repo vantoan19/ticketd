@@ -459,11 +459,11 @@ test("a loaded still goes away while the file is not in this computer's storage,
   );
   const view = render(card("downloaded"));
   arrive();
-  await waitFor(() =>
-    expect(document.querySelector("img.file-card-still")).not.toBeNull(),
-  );
+  fireEvent.load(await screen.findByRole("presentation", { hidden: true }));
   view.rerender(card("not_downloaded"));
-  expect(document.querySelector("img.file-card-still")).toBeNull();
+  expect(screen.queryByRole("presentation", { hidden: true })).toBeNull();
   view.rerender(card("downloaded"));
-  expect(document.querySelector("img.file-card-still")).not.toBeNull();
+  const picture = await screen.findByRole("presentation", { hidden: true });
+  fireEvent.load(picture);
+  expect(picture.hidden).toBe(false);
 });
