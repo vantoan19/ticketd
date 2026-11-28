@@ -1701,7 +1701,7 @@ export function EarlierMessages({
       </div>
       {history.loading && (
         <div className="chat-history-loading" aria-hidden="true">
-          <LoaderCircle size={12} className="chat-spin text-muted-foreground" />
+          <LoaderCircle size={20} className="chat-spin text-muted-foreground" />
         </div>
       )}
       {history.error && (
