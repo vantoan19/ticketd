@@ -2353,13 +2353,14 @@ impl Workspace {
     /// Mark notices (by notice id) and records in review (by GUID) read or unread.
     /// Read state stays on this device.
     pub fn set_sync_read(&mut self, ids: &[String], read: bool) -> Result<(), Error> {
+        let applicable = ticket_tags::APPLICABLE_CONFLICT;
         for id in ids {
             self.connection.execute(
                 "UPDATE sync_notices SET read = ?2 WHERE id = ?1",
                 params![id, read],
             )?;
             self.connection.execute(
-                "UPDATE sync_conflicts SET read = ?2 WHERE id = ?1",
+                &format!("UPDATE sync_conflicts SET read = ?2 WHERE id = ?1 AND {applicable}"),
                 params![id, read],
             )?;
         }
