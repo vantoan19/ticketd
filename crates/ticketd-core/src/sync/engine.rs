@@ -1371,6 +1371,7 @@ impl Workspace {
         let arrived = self.download(remote, folder, listing)?;
         self.withdraw_agreed_conflicts()?;
         self.retry_waiting(&arrived)?;
+        ticket_tags::withdraw_obsolete_conflicts(&self.connection)?;
         self.drop_loops()?;
         self.upload(remote, folder, device)
     }
@@ -2112,9 +2113,10 @@ impl Workspace {
 
     /// The records that need review, most recently detected first.
     pub fn sync_conflicts(&self) -> Result<Vec<SyncConflict>, Error> {
-        let mut statement = self.connection.prepare(
-            "SELECT kind, id FROM sync_conflicts GROUP BY kind, id ORDER BY MAX(detected_at) DESC, id",
-        )?;
+        let applicable = ticket_tags::APPLICABLE_CONFLICT;
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT kind, id FROM sync_conflicts WHERE {applicable} GROUP BY kind, id ORDER BY MAX(detected_at) DESC, id",
+        ))?;
         let records = statement
             .query_map([], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -2123,7 +2125,11 @@ impl Workspace {
         let mut conflicts = Vec::new();
         for (kind, id) in records {
             if let Some(kind) = SyncKind::parse(&kind) {
-                conflicts.push(self.sync_conflict(kind, &id)?);
+                match self.sync_conflict(kind, &id) {
+                    Ok(conflict) => conflicts.push(conflict),
+                    Err(Error::NotFound(_)) => continue,
+                    Err(error) => return Err(error),
+                }
             }
         }
         Ok(conflicts)
@@ -2132,9 +2138,10 @@ impl Workspace {
     /// One record's conflicting fields with both values, for the comparison.
     pub fn sync_conflict(&self, kind: SyncKind, id: &str) -> Result<SyncConflict, Error> {
         let record = self.export_sync_record(kind, id)?;
-        let mut statement = self.connection.prepare(
-            "SELECT field, base, remote, remote_device, detected_at, read, remote_changed_at FROM sync_conflicts WHERE kind = ?1 AND id = ?2 ORDER BY field",
-        )?;
+        let applicable = ticket_tags::APPLICABLE_CONFLICT;
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT field, base, remote, remote_device, detected_at, read, remote_changed_at FROM sync_conflicts WHERE kind = ?1 AND id = ?2 AND {applicable} ORDER BY field",
+        ))?;
         let rows = statement
             .query_map(params![name(kind), id], |row| {
                 Ok((

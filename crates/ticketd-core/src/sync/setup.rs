@@ -22,6 +22,7 @@ use super::{
     attachments::{AttachmentDownloads, MANIFEST},
     engine::{HELD_FILE_IDS, dirty_kind, touch},
     remote::{RemoteError, RemoteFile, RemoteFolder, RemoteKey, RemoteKind, RemoteStorage},
+    ticket_tags::APPLICABLE_CONFLICT,
 };
 use crate::{
     Error, SyncKind, Workspace,
@@ -1158,8 +1159,10 @@ impl Workspace {
     /// How many records in review and notices are unread.
     pub fn sync_unread_count(&self) -> Result<usize, Error> {
         Ok(self.connection.query_row(
-            "SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM sync_conflicts GROUP BY kind, id HAVING MIN(read) = 0))
-                  + (SELECT COUNT(*) FROM sync_notices WHERE read = 0)",
+            &format!(
+                "SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM sync_conflicts WHERE {APPLICABLE_CONFLICT} GROUP BY kind, id HAVING MIN(read) = 0))
+                      + (SELECT COUNT(*) FROM sync_notices WHERE read = 0)"
+            ),
             [],
             |row| row.get(0),
         )?)
@@ -1205,9 +1208,9 @@ impl Workspace {
                 });
             }
         }
-        let mut statement = connection.prepare(
-            "SELECT kind, id FROM sync_conflicts GROUP BY kind, id ORDER BY MAX(detected_at) DESC, id",
-        )?;
+        let mut statement = connection.prepare(&format!(
+            "SELECT kind, id FROM sync_conflicts WHERE {APPLICABLE_CONFLICT} GROUP BY kind, id ORDER BY MAX(detected_at) DESC, id",
+        ))?;
         let conflicting = statement
             .query_map([], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))

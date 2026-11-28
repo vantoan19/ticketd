@@ -12,7 +12,7 @@ use crate::{
     tags, ticket_tag_groups,
 };
 
-use super::{RecordKind, capture::mark_dirty};
+use super::{RecordKind, capture::mark_dirty, engine::touch};
 
 pub(crate) const GROUP_VALUES: &str = "group_values";
 const GROUP_FIELD: &str = "tag_group_";
@@ -28,6 +28,43 @@ fn group_field(id: &str) -> String {
 }
 
 pub(crate) const LAYOUT_ID: &str = "93833a4b-73e3-4fb3-833c-7a3363538cab";
+
+/// Review offers only values the Workspace can apply under its current layout.
+pub(super) const APPLICABLE_CONFLICT: &str = "(
+    sync_conflicts.kind <> 'ticket' OR sync_conflicts.field NOT GLOB 'tag_group_*' OR EXISTS (
+        SELECT 1 FROM ticket_tag_groups AS tag_group
+        WHERE tag_group.id = substr(sync_conflicts.field, length('tag_group_') + 1)
+          AND (sync_conflicts.remote IS NULL OR EXISTS (
+              SELECT 1 FROM ticket_tag_definitions
+              WHERE group_id = tag_group.id AND tag_name = json_extract(sync_conflicts.remote, '$.text')
+          ))
+    )
+)";
+
+pub(super) fn withdraw_obsolete_conflicts(connection: &Connection) -> Result<(), Error> {
+    // A choice may be waiting for a layout. Remove it once the Workspace has
+    // seen that membership (or a removed group) and it no longer applies.
+    let count = connection.execute(
+        &format!(
+            "DELETE FROM sync_conflicts WHERE NOT {APPLICABLE_CONFLICT} AND (
+            EXISTS (
+                SELECT 1 FROM ticket_tag_sync_known_groups AS seen
+                WHERE seen.id = substr(sync_conflicts.field, length('tag_group_') + 1)
+                  AND NOT EXISTS (SELECT 1 FROM ticket_tag_groups WHERE id = seen.id)
+            ) OR EXISTS (
+                SELECT 1 FROM ticket_tag_sync_known_memberships AS seen
+                WHERE seen.group_id = substr(sync_conflicts.field, length('tag_group_') + 1)
+                  AND seen.tag_name = json_extract(sync_conflicts.remote, '$.text')
+            )
+        )"
+        ),
+        [],
+    )?;
+    if count != 0 {
+        touch(connection)?;
+    }
+    Ok(())
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,6 +96,20 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
          BEGIN
              INSERT INTO ticket_tag_sync_known_groups (id) VALUES (NEW.id)
              ON CONFLICT(id) DO NOTHING;
+         END;
+         CREATE TABLE ticket_tag_sync_known_memberships (
+             tag_name TEXT NOT NULL,
+             group_id TEXT NOT NULL,
+             PRIMARY KEY (tag_name, group_id)
+         );
+         INSERT INTO ticket_tag_sync_known_memberships (tag_name, group_id)
+         SELECT tag_name, group_id FROM ticket_tag_definitions WHERE group_id IS NOT NULL;
+         CREATE TRIGGER ticket_tag_sync_known_membership AFTER UPDATE OF group_id ON ticket_tag_definitions
+         WHEN NEW.group_id IS NOT NULL AND NEW.group_id IS NOT OLD.group_id
+         BEGIN
+             INSERT INTO ticket_tag_sync_known_memberships (tag_name, group_id)
+             VALUES (NEW.tag_name, NEW.group_id)
+             ON CONFLICT(tag_name, group_id) DO NOTHING;
          END;
          INSERT INTO ticket_tag_sync_format (ticket_id)
          SELECT DISTINCT assignment.ticket_id FROM ticket_tags assignment
@@ -551,7 +602,7 @@ pub(crate) fn project(connection: &Connection, record: &mut SyncRecord) -> Resul
     if record.kind != SyncKind::Ticket {
         return Ok(());
     }
-    let pending = unknown_group_values(connection, record)?;
+    let pending = pending_group_values(connection, record)?;
     project_ticket(connection, record, pending)
 }
 
@@ -565,7 +616,7 @@ pub(super) fn project_local(
     let Some(SyncValue::Set(ordinary)) = record.fields.get("tags") else {
         return Ok(());
     };
-    let mut pending = unknown_group_values(connection, base)?;
+    let mut pending = pending_group_values(connection, base)?;
     pending.retain(|_, tag| ordinary.contains(tag));
     if pending.is_empty() {
         return Ok(());
@@ -573,20 +624,26 @@ pub(super) fn project_local(
     project_ticket(connection, record, pending)
 }
 
-fn unknown_group_values(
+fn pending_group_values(
     connection: &Connection,
     record: &SyncRecord,
 ) -> Result<BTreeMap<String, String>, Error> {
     let mut values = BTreeMap::new();
     for (group, tag) in encoded_group_values(&record.fields) {
-        // A group this device has already seen may have been removed or its
-        // members moved. Apply the current layout to that older encoding.
-        let known: bool = connection
+        // The encoded pair precedes its layout if this tag still belongs to
+        // another group here and this device has never applied the new pair.
+        // Previously seen pairs and removed groups follow the current layout.
+        let waiting: bool = connection
             .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM ticket_tag_sync_known_groups WHERE id = ?1)",
+                "SELECT NOT EXISTS(SELECT 1 FROM ticket_tag_sync_known_groups WHERE id = ?1)
+                 OR (
+                     EXISTS(SELECT 1 FROM ticket_tag_groups WHERE id = ?1)
+                     AND EXISTS(SELECT 1 FROM ticket_tag_definitions WHERE tag_name = ?2 AND group_id <> ?1)
+                     AND NOT EXISTS(SELECT 1 FROM ticket_tag_sync_known_memberships WHERE tag_name = ?2 AND group_id = ?1)
+                 )",
             )?
-            .query_row([group], |row| row.get(0))?;
-        if !known {
+            .query_row([group, tag], |row| row.get(0))?;
+        if waiting {
             values.insert(group.to_owned(), tag.to_owned());
         }
     }
@@ -639,7 +696,7 @@ pub(crate) fn ticket_assignments(
     record: &SyncRecord,
     missing: &mut Vec<MissingTarget>,
 ) -> Result<BTreeSet<String>, Error> {
-    let pending = unknown_group_values(connection, record)?;
+    let pending = pending_group_values(connection, record)?;
     let Assignments {
         ordinary: mut wanted,
         grouped,
@@ -687,7 +744,7 @@ pub(crate) fn has_ambiguous_choices(
     connection: &Connection,
     record: &SyncRecord,
 ) -> Result<bool, Error> {
-    let pending = unknown_group_values(connection, record)?;
+    let pending = pending_group_values(connection, record)?;
     let Assignments { grouped, .. } = classify(connection, assignment_names(record, &pending))?;
     Ok(grouped.values().any(|names| names.len() > 1))
 }
@@ -698,7 +755,7 @@ pub(crate) fn supersede_waiting_choice(
     group_id: &str,
     choice: Option<&str>,
     expected_candidate: Option<&str>,
-) -> Result<bool, Error> {
+) -> Result<(), Error> {
     let pending: Option<String> = connection
         .query_row(
             "SELECT wanted FROM sync_files WHERE kind = 'ticket' AND id = ?1",
@@ -708,20 +765,20 @@ pub(crate) fn supersede_waiting_choice(
         .optional()?
         .flatten();
     let Some(pending) = pending else {
-        return Ok(false);
+        return Ok(());
     };
     let Ok(mut wanted) = SyncRecord::parse(&pending) else {
-        return Ok(false);
+        return Ok(());
     };
     project(connection, &mut wanted)?;
-    let pending_groups = unknown_group_values(connection, &wanted)?;
+    let pending_groups = pending_group_values(connection, &wanted)?;
     let Assignments { grouped, .. } =
         classify(connection, assignment_names(&wanted, &pending_groups))?;
     let candidates = grouped.get(group_id);
     if expected_candidate.is_some_and(|name| {
         !candidates.is_some_and(|values| values.len() > 1 && values.contains(name))
     }) {
-        return Ok(false);
+        return Ok(());
     }
     if let (Some(candidates), Some(SyncValue::Set(ordinary))) =
         (candidates, wanted.fields.get_mut("tags"))
@@ -745,7 +802,7 @@ pub(crate) fn supersede_waiting_choice(
         )?;
         mark_dirty(connection, RecordKind::Ticket, ticket_id)?;
     }
-    Ok(true)
+    Ok(())
 }
 
 pub(super) fn waiting_candidates(
@@ -763,7 +820,7 @@ pub(super) fn waiting_candidates(
             .filter(|name| waiting.membership.get(name).is_some_and(|id| id == group))
             .collect());
     }
-    let pending = unknown_group_values(connection, record)?;
+    let pending = pending_group_values(connection, record)?;
     let Assignments { mut grouped, .. } = classify(connection, assignment_names(record, &pending))?;
     Ok(grouped.remove(group).unwrap_or_default())
 }
