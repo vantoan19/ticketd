@@ -6,8 +6,8 @@ use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Attachment, AttachmentFamily, AttachmentHome, AttachmentHomePlan, AttachmentState, Error,
-    Status, Workspace,
+    Attachment, AttachmentBrowseType, AttachmentFamily, AttachmentHome, AttachmentHomePlan,
+    AttachmentState, Error, Status, Workspace,
     attachment_home::{home_ctes, home_from_row},
     attachment_library::USED_ATTACHMENTS,
     attachments::{ATTACHMENT_COLUMNS, attachment_row},
@@ -106,6 +106,13 @@ impl Workspace {
     /// Files classified by their live home, with Current work grouped by Plan.
     /// Counts and rows come from the same snapshot without inspecting stored bytes.
     pub fn current_work_attachments(&self) -> Result<AttachmentCurrentWork, Error> {
+        self.current_work_attachments_of_type(AttachmentBrowseType::All)
+    }
+
+    pub fn current_work_attachments_of_type(
+        &self,
+        file_type: AttachmentBrowseType,
+    ) -> Result<AttachmentCurrentWork, Error> {
         let classified = classified();
         let usage = usage();
         let mut statement = self.connection.prepare(&format!(
@@ -131,7 +138,7 @@ impl Workspace {
              LEFT JOIN attachment_opens o ON o.attachment_id = a.id
              {ORDER_JOINS}"
         ))?;
-        let mut rows = statement.query([])?;
+        let mut rows = statement.query([file_type.key()])?;
         let mut work = AttachmentCurrentWork {
             groups: Vec::new(),
             current: 0,
@@ -163,6 +170,16 @@ impl Workspace {
         state: AttachmentState,
         limit: u32,
     ) -> Result<AttachmentFilesSearch, Error> {
+        self.search_files_of_type(query, state, limit, AttachmentBrowseType::All)
+    }
+
+    pub fn search_files_of_type(
+        &self,
+        query: &str,
+        state: AttachmentState,
+        limit: u32,
+        file_type: AttachmentBrowseType,
+    ) -> Result<AttachmentFilesSearch, Error> {
         let query = query.trim();
         if query.is_empty() {
             return Ok(AttachmentFilesSearch::default());
@@ -180,10 +197,11 @@ impl Workspace {
         let mut statement = self.connection.prepare(&format!(
             "WITH {USED_ATTACHMENTS}, attachment_ids AS (
                 SELECT id FROM attachments
-                WHERE (?2 = 'quarantined' AND quarantined = 1 AND purge_state <> 'purged')
+                WHERE ((?2 = 'quarantined' AND quarantined = 1 AND purge_state <> 'purged')
                    OR (quarantined = 0 AND purge_state = 'retained' AND
                        (?2 = 'all' OR (?2 = 'in_use' AND id IN used) OR
-                        (?2 = 'unused' AND id NOT IN used)))
+                        (?2 = 'unused' AND id NOT IN used))))
+                   AND (?4 = 'all' OR attachment_browse_type(original_filename) = ?4)
              ), {homes}, matches AS (
                 SELECT f.id AS attachment_id, a.added_at, a.rowid AS added_order,
                        h.ticket_id, h.plan_id,
@@ -235,7 +253,7 @@ impl Workspace {
              {ORDER_JOINS}
              ORDER BY w.name_match DESC, w.entry_rank, w.position"
         ))?;
-        let mut rows = statement.query(params![query, state, limit])?;
+        let mut rows = statement.query(params![query, state, limit, file_type.key()])?;
         let mut results = AttachmentFilesSearch::default();
         let mut stacks = Vec::<(u32, AttachmentSearchSource, Vec<OrderedFile>)>::new();
         let mut positions = HashMap::new();
@@ -334,7 +352,16 @@ impl Workspace {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<AttachmentBrowseRow>, Error> {
-        self.attachment_work_page("finished", limit, offset)
+        self.finished_attachments_page_of_type(AttachmentBrowseType::All, limit, offset)
+    }
+
+    pub fn finished_attachments_page_of_type(
+        &self,
+        file_type: AttachmentBrowseType,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        self.attachment_work_page("finished", file_type, limit, offset)
     }
 
     pub fn unused_attachments_page(
@@ -342,12 +369,22 @@ impl Workspace {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<AttachmentBrowseRow>, Error> {
-        self.attachment_work_page("unused", limit, offset)
+        self.unused_attachments_page_of_type(AttachmentBrowseType::All, limit, offset)
+    }
+
+    pub fn unused_attachments_page_of_type(
+        &self,
+        file_type: AttachmentBrowseType,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        self.attachment_work_page("unused", file_type, limit, offset)
     }
 
     fn attachment_work_page(
         &self,
         bucket: &str,
+        file_type: AttachmentBrowseType,
         limit: u32,
         offset: u32,
     ) -> Result<Vec<AttachmentBrowseRow>, Error> {
@@ -357,7 +394,7 @@ impl Workspace {
             "WITH {classified}, shown AS (
                 SELECT w.*
                 FROM classified_work w JOIN attachments a ON a.id = w.attachment_id
-                WHERE bucket = ?1 ORDER BY a.added_at DESC, a.rowid DESC LIMIT ?2 OFFSET ?3
+                WHERE bucket = ?2 ORDER BY a.added_at DESC, a.rowid DESC LIMIT ?3 OFFSET ?4
              ), {usage}
              SELECT {ATTACHMENT_COLUMNS}, w.*, o.last_opened_at,
                     coalesce(u.used_in, 0) AS used_in,
@@ -368,7 +405,10 @@ impl Workspace {
              ORDER BY a.added_at DESC, a.rowid DESC"
         ))?;
         Ok(statement
-            .query_map(params![bucket, limit.min(100), offset], browse_row)?
+            .query_map(
+                params![file_type.key(), bucket, limit.min(100), offset],
+                browse_row,
+            )?
             .collect::<Result<_, _>>()?)
     }
 }
@@ -387,6 +427,7 @@ fn classified() -> String {
     format!(
         "attachment_ids AS (
              SELECT id FROM attachments WHERE quarantined = 0 AND purge_state = 'retained'
+               AND (?1 = 'all' OR attachment_browse_type(original_filename) = ?1)
          ), {homes}, open_ticket_documents AS (
              SELECT DISTINCT m.target_id
              FROM {DOCUMENT_MENTIONS} m JOIN tickets t ON t.id = m.source_id
@@ -406,7 +447,7 @@ fn classified() -> String {
     )
 }
 
-fn usage() -> String {
+pub(crate) fn usage() -> String {
     format!(
         "{}, usage_counts AS (
              SELECT attachment_id, count(*) AS used_in FROM attachment_protections GROUP BY attachment_id
@@ -415,7 +456,7 @@ fn usage() -> String {
     )
 }
 
-fn browse_row(row: &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow> {
+pub(crate) fn browse_row(row: &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow> {
     let has_home = row.get::<_, Option<String>>("ticket_id")?.is_some()
         || row.get::<_, Option<String>>("document_id")?.is_some();
     let attachment = attachment_row(row)?;

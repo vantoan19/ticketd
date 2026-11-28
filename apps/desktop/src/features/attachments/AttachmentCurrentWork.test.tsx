@@ -132,19 +132,7 @@ test("Files opens on Current work, remembers group folds, and switches to Recent
         unused_size_bytes: 0,
       };
     }
-    if (command === "search_attachments") {
-      return [
-        {
-          attachment: row("Most recent trace").attachment,
-          usage: {
-            eligible: true,
-            legacy_drafts_pending: false,
-            protections: [],
-          },
-          related: false,
-        },
-      ];
-    }
+    if (command === "browse_attachments") return [row("Most recent trace")];
     return bridgeDefault(command);
   });
   const view = render(<AttachmentLibrary />);

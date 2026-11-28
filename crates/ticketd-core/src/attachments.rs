@@ -113,14 +113,23 @@ pub enum AttachmentFamily {
     File,
 }
 
+pub(crate) fn attachment_extension(filename: &str) -> String {
+    Path::new(filename)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
 impl Attachment {
     pub(crate) fn family(&self) -> AttachmentFamily {
-        let extension = Path::new(&self.original_filename)
-            .extension()
-            .and_then(|value| value.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        match extension.as_str() {
+        AttachmentFamily::from_extension(&attachment_extension(&self.original_filename))
+    }
+}
+
+impl AttachmentFamily {
+    pub(crate) fn from_extension(extension: &str) -> Self {
+        match extension {
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "heic" => {
                 AttachmentFamily::Image
             }

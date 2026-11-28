@@ -83,7 +83,7 @@ test("a missing file is flagged in the library and its preview offers a real way
       <AttachmentLibrary />
     </SettingsNavigation.Provider>,
   );
-  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  fireEvent.click(screen.getByRole("button", { name: "Search files" }));
   const row = await screen.findByRole("button", { name: "notes.txt" });
   expect(await within(row).findByText("Missing")).toBeTruthy();
   fireEvent.click(row);

@@ -65,6 +65,8 @@ function serveFiles(hasHome = true) {
           unused: 0,
           unused_size_bytes: 0,
         };
+      case "browse_attachments":
+        return [row(after, hasHome ? home : null)];
       case "search_attachments":
         return [
           {
@@ -145,7 +147,8 @@ test("the full-width header, J and K, and the strip walk the complete home set",
   const browse = await screen.findByRole("group", { name: "Browse files" });
   await within(browse).findByText("2 of 2");
   const plan = await screen.findByRole("button", { name: "Release checklist" });
-  const ticket = screen.getByText(home.reference);
+  const preview = screen.getByRole("region", { name: after.display_name });
+  const ticket = within(preview).getByText(home.reference);
   expect(
     plan.compareDocumentPosition(ticket) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
