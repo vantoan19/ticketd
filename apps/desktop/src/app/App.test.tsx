@@ -5140,7 +5140,7 @@ test.each(["All tickets", "Plan"])(
     const row = await screen.findByRole("button", { name: /Narrow list row/ });
     expect(row.closest("li")?.getAttribute("data-variant")).toBe("ledger");
     expect(within(row).getByText("T-KQ1")).toBeTruthy();
-    expect(within(row).getByText("narrow")).toBeTruthy();
+    expect(within(row).queryByText("narrow")).toBeNull();
     expect(row.querySelector(".ticket-navigator-caption")).toBeNull();
 
     fireEvent.click(row);
@@ -11426,24 +11426,30 @@ test.each([
   "%s keeps its initial count unknown through failure and recovers to known empty",
   async (name, read) => {
     let rejectRead: ((reason: unknown) => void) | undefined;
-    let failed = false;
+    let recovered = false;
     const pending = new Promise((_, reject) => {
       rejectRead = reject;
     });
     bridge.invoke.mockImplementation((command: string, args) => {
       if (command === "workspace_info")
         return { tickets: 14, documents: 0, projects: 0, active_plans: 0 };
-      if (command === read && !failed) return pending;
+      if (command === read && !recovered) return pending;
       return bridgeDefault(command, args);
     });
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name }));
-    const header = screen.getByRole("heading", { name }).closest("header")!;
+    const heading = await screen.findByRole("heading", { name });
+    const header = heading.closest("header")!;
+    await vi.waitFor(() =>
+      expect(
+        bridge.invoke.mock.calls.some(([command]) => command === read),
+      ).toBe(true),
+    );
     expect(header.querySelector('[data-slot="count"]')).toBeNull();
-    failed = true;
     await act(async () => rejectRead?.(new Error("initial unavailable")));
     const retry = await screen.findByRole("button", { name: "Retry" });
     expect(header.querySelector('[data-slot="count"]')).toBeNull();
+    recovered = true;
     fireEvent.click(retry);
     await vi.waitFor(() =>
       expect(screen.queryByRole("button", { name: "Retry" })).toBeNull(),

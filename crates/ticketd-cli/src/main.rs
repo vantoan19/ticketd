@@ -992,8 +992,10 @@ impl FindArgs {
         let vocabulary = workspace.ticket_tag_vocabulary()?;
         let choices = self
             .tag_group
-            .chunks_exact(2)
-            .map(|pair| (pair[0].as_str(), Some(pair[1].as_str())))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|[group, tag]| (group.as_str(), Some(tag.as_str())))
             .chain(
                 self.no_tag_in_group
                     .iter()
