@@ -213,7 +213,7 @@ export function useStickyRows(
       media.removeEventListener("change", clear);
     };
   }, [arrivals]);
-  const displayed = [...tickets];
+  const displayed = held.size > 0 ? [...tickets] : tickets;
   for (const [id, placement] of held) {
     const index = displayed.findIndex((ticket) => ticket.id === id);
     const ticket =

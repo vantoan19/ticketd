@@ -91,3 +91,51 @@ test("Tags creates a group and reads its saved tags back", async () => {
   });
   expect(within(section).getByText("bug")).toBeTruthy();
 });
+
+test("a tag opens its Appearance page and Escape restores focus to the row", async () => {
+  const tag = {
+    id: "tag-1",
+    name: "bug",
+    group_id: "group-1",
+    color: "neutral",
+    description: "Worked before",
+    usage_count: 2,
+  };
+  invoke.mockImplementation((command, input) => {
+    if (command === "ticket_tag_vocabulary")
+      return Promise.resolve({
+        ...empty,
+        groups: [{ id: "group-1", name: "Type", look: "tint" }],
+        tags: [tag],
+      });
+    if (command === "update_ticket_tag_color") {
+      tag.color = input.color;
+      return Promise.resolve();
+    }
+    throw new Error(`Unexpected command ${command}`);
+  });
+  render(
+    <TestReads>
+      <TagsPage />
+    </TestReads>,
+  );
+  const row = await screen.findByRole("button", { name: "Open bug" });
+  expect(screen.getByText("2 tickets")).toBeTruthy();
+  row.focus();
+  fireEvent.click(row);
+  expect(screen.getByRole("heading", { name: "bug" })).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: "Description" })).toHaveProperty(
+    "value",
+    "Worked before",
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "Red" }));
+  expect(await screen.findByText("Red")).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith("update_ticket_tag_color", {
+    id: "tag-1",
+    color: "red",
+  });
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.getByRole("button", { name: "Open bug" })).toBe(
+    document.activeElement,
+  );
+});

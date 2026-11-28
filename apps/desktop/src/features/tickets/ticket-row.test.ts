@@ -41,8 +41,8 @@ test("the visible label keeps the blocker count short", () => {
 
 test("line two shows every tag that fits and counts the rest", () => {
   // Two 60px pills and a 32px "+N" pill in a 192px half-line.
-  expect(fittingTags([60, 60], 192)).toBe(2);
-  expect(fittingTags([60, 60, 60], 192)).toBe(2);
-  expect(fittingTags([60, 60, 60], 100)).toBe(1);
-  expect(fittingTags([60], 0)).toBe(1);
+  expect(fittingTags([60, 60], 192, () => 24)).toBe(2);
+  expect(fittingTags([60, 60, 60], 187, () => 24)).toBe(2);
+  expect(fittingTags([60, 60, 60], 100, () => 24)).toBe(1);
+  expect(fittingTags([60], 24, () => 24)).toBe(0);
 });

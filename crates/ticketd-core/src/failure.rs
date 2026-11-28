@@ -130,6 +130,7 @@ impl Error {
             | Self::ChatNotFound(_)
             | Self::PlanNotFound(_)
             | Self::TicketTagGroupNotFound
+            | Self::TicketTagNotFound
             | Self::ProjectNotFound(_)
             | Self::EvidenceNotFound(_)
             | Self::ActivityNotFound(_)
@@ -183,6 +184,7 @@ impl Error {
             | Self::EmptyTag
             | Self::InvalidTag { .. }
             | Self::InvalidTicketTagGroupName { .. }
+            | Self::InvalidTicketTagDescription { .. }
             | Self::TicketTagGroupNameTaken(_)
             | Self::TicketTagNameTaken(_)
             | Self::EmptyRequestId

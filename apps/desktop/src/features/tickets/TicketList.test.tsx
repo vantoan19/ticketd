@@ -493,3 +493,33 @@ test("a row held after the list dropped it still has room for its reference", ()
   const rows = container.querySelector<HTMLElement>(".ticket-rows");
   expect(rows?.style.getPropertyValue("--reference-chars")).toBe("8");
 });
+
+test("the tag count reveals hidden tags in appearance order and Escape keeps focus", async () => {
+  bridge.invoke.mockImplementation(async (command) => {
+    if (command !== "ticket_tag_vocabulary") return [];
+    return {
+      groups: [{ id: "g1", name: "Type" }],
+      tags: [
+        { id: "1", name: "backend", group_id: null },
+        { id: "2", name: "design", group_id: "g1", color: "purple" },
+        { id: "3", name: "urgent", group_id: null, color: "red" },
+      ],
+      read_only: false,
+    };
+  });
+  renderList([ticket({ tags: ["backend", "design", "urgent"] })]);
+
+  expect(await screen.findByRole("img", { name: "Type: design" })).toBeTruthy();
+  const more = screen.getByRole("button", { name: "Show 2 more tags" });
+  fireEvent.focus(more);
+  const disclosure = screen.getByRole("dialog", { name: "More tags" });
+  expect(
+    Array.from(disclosure.querySelectorAll("li")).map(
+      (item) => item.textContent,
+    ),
+  ).toEqual(["urgent", "backend"]);
+  more.focus();
+  fireEvent.keyDown(more, { key: "Escape" });
+  expect(screen.queryByRole("dialog", { name: "More tags" })).toBeNull();
+  expect(document.activeElement).toBe(more);
+});

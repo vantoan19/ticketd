@@ -83,7 +83,9 @@ pub use session::{WorkspaceGuard, WorkspaceSession};
 mod tags;
 mod ticket_documents;
 mod ticket_tag_groups;
-pub use ticket_tag_groups::{TicketTag, TicketTagGroup, TicketTagVocabulary};
+pub use ticket_tag_groups::{
+    TicketTag, TicketTagColor, TicketTagGroup, TicketTagLook, TicketTagVocabulary,
+};
 mod write_scope;
 pub use plans::{
     Plan, PlanContext, PlanContextDependency, PlanContextDocument, PlanContextHeader,
@@ -426,6 +428,10 @@ pub enum Error {
     TicketTagNameTaken(String),
     #[error("this tag group no longer exists; reload the workspace tags")]
     TicketTagGroupNotFound,
+    #[error("this tag no longer exists; reload the workspace tags")]
+    TicketTagNotFound,
+    #[error("a tag description must be one line, up to {max} characters")]
+    InvalidTicketTagDescription { max: usize },
     #[error("this tag is no longer in the group; reload the workspace tags")]
     TicketTagNotInGroup,
     #[error("the tag group choice on '{0}' changed; reload the ticket before editing again")]

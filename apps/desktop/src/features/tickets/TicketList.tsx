@@ -4,6 +4,7 @@ import {
   memo,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -41,6 +42,12 @@ import {
 import { HiddenContext } from "@/lib/workspace-reads/visibility-context";
 import { StatusIcon } from "./StatusIcon";
 import { RowTags } from "./RowTags";
+import { TicketTagPill } from "./TicketTagPill";
+import {
+  ticketTagLabel,
+  useTicketTagDisplay,
+  type TicketTagDisplay,
+} from "./ticket-tag-display";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
 import { progressBrief } from "./progress-brief";
@@ -192,6 +199,18 @@ export function TicketList({
   // Ticket's row that the list dropped follows its read; no other row, and the
   // list otherwise, re-renders for a Ticket's read.
   useTicket(sticky.watching);
+  const tagDisplay = useTicketTagDisplay(
+    sticky.tickets.some((ticket) => ticket.tags.length > 0),
+  );
+  const rowTags = useMemo(
+    () =>
+      new Map(
+        sticky.tickets
+          .filter((ticket) => ticket.tags.length)
+          .map((ticket) => [ticket.id, tagDisplay(ticket.tags)]),
+      ),
+    [sticky.tickets, tagDisplay],
+  );
   // Sizes the reference column to the longest reference on screen (#289),
   // counting the rows held after the list dropped them.
   let referenceChars = 0;
@@ -355,6 +374,8 @@ export function TicketList({
             const { ticket } = entry;
             const index = ordered.indexOf(ticket);
             const arriving = sticky.arrivals.has(ticket.id);
+            const tags = rowTags.get(ticket.id);
+            const primaryTag = tags?.[0]?.primary ? tags[0] : undefined;
             return (
               <Item
                 key={ticket.id}
@@ -365,6 +386,7 @@ export function TicketList({
                   // A row released from its hold travels to its new group.
                   {...rowMotion(arriving ? "travel" : "smooth")}
                   data-arrive="row"
+                  data-primary-tag={!!primaryTag || undefined}
                   data-arrival-fill={arriving || undefined}
                   onAnimationEnd={(event) => {
                     if (
@@ -426,6 +448,11 @@ export function TicketList({
                     data-rows={simple ? "simple" : "detailed"}
                     data-status={ticket.status}
                     aria-pressed={ticket.reference === selected}
+                    aria-description={
+                      navigator && primaryTag?.description
+                        ? `${ticketTagLabel(primaryTag)}. ${primaryTag.description}`
+                        : undefined
+                    }
                     tabIndex={ticket.id === tabStop ? 0 : -1}
                     onClick={(event) => {
                       if (event.detail <= 1) onOpen(ticket.reference);
@@ -510,12 +537,18 @@ export function TicketList({
                       scope={scope}
                       simple={simple}
                       navigator={navigator}
+                      primaryTag={primaryTag}
                       trashView={trashView}
                       needsReview={needsReview.has(ticket.id)}
                       chat={ticketChats.get(ticket.reference)}
                       reminder={attention?.reminders.get(ticket.reference)}
                     />
                   </button>
+                  {!navigator && !!tags?.length && (
+                    <span className="ticket-row-tags-lane">
+                      <RowTags tags={tags} ledger />
+                    </span>
+                  )}
                   {rowAction && (
                     <span className="ticket-row-action">
                       {rowAction(ticket)}
@@ -587,6 +620,7 @@ type RowFaceProps = {
   scope: RowScope;
   simple: boolean;
   navigator: boolean;
+  primaryTag: TicketTagDisplay | undefined;
   trashView: boolean;
   needsReview: boolean;
   chat: ChatSummary | undefined;
@@ -652,6 +686,7 @@ function RowDetails({
   scope,
   simple,
   navigator,
+  primaryTag,
   trashView,
   needsReview,
   chat,
@@ -661,6 +696,7 @@ function RowDetails({
   scope: RowScope;
   simple: boolean;
   navigator: boolean;
+  primaryTag: TicketTagDisplay | undefined;
   trashView: boolean;
   needsReview: boolean;
   chat: ChatSummary | undefined;
@@ -700,6 +736,7 @@ function RowDetails({
       {navigator ? (
         <span className="ticket-navigator-caption">
           <Reference>{ticket.reference}</Reference>
+          {primaryTag && <TicketTagPill tag={primaryTag} size="navigator" />}
           <span>·</span>
           {label === "Working" && chat ? (
             <HarnessMark harness={chat.harness_id} name={chat.harness_name} />
@@ -759,9 +796,6 @@ function RowDetails({
                 </span>
               </Tooltip>
             )}
-          </span>
-          <span className="ticket-row-tags-lane">
-            <RowTags tags={ticket.tags} ledger />
           </span>
           <span className="ticket-row-context" data-kind={context?.kind}>
             {contextLabel && (

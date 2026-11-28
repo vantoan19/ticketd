@@ -1,0 +1,106 @@
+import { Ellipsis } from "lucide-react";
+import { useState } from "react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { IconButton } from "@/components/ui/icon-button";
+import { useStatusLine } from "@/components/ui/use-status-line";
+import { failureText } from "@/lib/api/describe-failure";
+import {
+  ticketTagGroupsClient,
+  ticketTagLooks,
+  type TicketTag,
+  type TicketTagLook,
+} from "@/lib/api/ticket-tag-groups";
+import { TicketTagPill } from "@/features/tickets/TicketTagPill";
+import { useWrote } from "@/lib/workspace-reads";
+
+type Props = {
+  groupId: string | null;
+  label: string;
+  look: TicketTagLook;
+  example: TicketTag | undefined;
+  disabled: boolean;
+};
+
+export function TagLookMenu(props: Props) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <IconButton
+          variant="ghost"
+          size="icon-sm"
+          label={`${props.label} options`}
+          disabled={props.disabled}
+        >
+          <Ellipsis aria-hidden />
+        </IconButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <TagLookMenuItems {...props} />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+export function TagLookMenuItems({ groupId, look, example, disabled }: Props) {
+  const [saving, setSaving] = useState(false);
+  const wrote = useWrote();
+  const statusLine = useStatusLine();
+  async function setLook(value: string) {
+    const next = ticketTagLooks.find((option) => option === value);
+    if (!next || next === look || saving || disabled) return;
+    setSaving(true);
+    try {
+      await ticketTagGroupsClient.updateLook(groupId, next);
+      await wrote();
+    } catch (reason) {
+      statusLine.show({
+        message: failureText(reason, "save the tag look"),
+        tone: "error",
+        action: { label: "Retry", run: () => setLook(value) },
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger disabled={disabled || saving}>
+        Look
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent>
+        <DropdownMenuRadioGroup
+          value={look}
+          onValueChange={(value) => void setLook(value)}
+        >
+          {ticketTagLooks.map((appearance) => (
+            <DropdownMenuRadioItem key={appearance} value={appearance}>
+              <span className="capitalize">{appearance}</span>
+              <span aria-hidden className="ml-auto">
+                <TicketTagPill
+                  tag={{
+                    name: example?.name ?? "Tag",
+                    color: example?.color ?? "teal",
+                    description: null,
+                    group: null,
+                    look: appearance,
+                    primary: false,
+                  }}
+                  disclosure="none"
+                />
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}

@@ -57,7 +57,8 @@ import { client, type Project, type Ticket } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
 import { useSourcesConfigured } from "./use-publication-preview";
 import "./properties.css";
-import { Badge } from "@/components/ui/badge";
+import { TicketTagPill } from "./TicketTagPill";
+import { useTicketTagDisplay } from "./ticket-tag-display";
 import { m } from "motion/react";
 import { CrossfadeText, Presence } from "@/components/ui/motion";
 import {
@@ -84,6 +85,8 @@ const PILL_GAP = 4;
  * The row keeps the width it had until the last leaving pill is gone.
  */
 function TagPills({ tags }: { tags: string[] }) {
+  const display = useTicketTagDisplay(tags.length > 0);
+  const listed = display(tags);
   const root = useRef<HTMLSpanElement>(null);
   const before = useRef(tags);
   const [kept, setKept] = useState<number | null>(null);
@@ -101,11 +104,11 @@ function TagPills({ tags }: { tags: string[] }) {
       style={kept === null ? undefined : { minWidth: kept }}
     >
       <Presence initial={false} onExitComplete={() => setKept(null)}>
-        {tags.map((tag) => {
+        {listed.map((tag) => {
           const smooth = spring("smooth");
           return (
             <m.span
-              key={tag}
+              key={tag.name}
               initial={{
                 opacity: 0,
                 scale: 0.94,
@@ -141,7 +144,7 @@ function TagPills({ tags }: { tags: string[] }) {
                 },
               }}
             >
-              <Badge>{tag}</Badge>
+              <TicketTagPill tag={tag} size="property" />
             </m.span>
           );
         })}
