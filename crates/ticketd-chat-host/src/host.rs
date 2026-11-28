@@ -667,7 +667,11 @@ impl ChatHost {
             .adapters
             .get(harness)
             .ok_or_else(|| HostError::HarnessUnavailable(harness.to_owned()))?;
-        Ok(adapter.read_usage().await)
+        Ok(if adapter.harness().supports_usage {
+            adapter.read_usage().await
+        } else {
+            HarnessUsage::empty(crate::UsageState::NotReported)
+        })
     }
 
     /// A snapshot and the updates that follow it. Attaching never starts a harness.

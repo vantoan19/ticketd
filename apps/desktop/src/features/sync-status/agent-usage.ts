@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
+import type { HarnessStatus } from "@/features/chats/client";
 import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
 
@@ -11,6 +12,7 @@ const usageWindow = z.object({
 
 const harnessUsage = z.object({
   state: z.enum(["reported", "not_reported", "unavailable", "signed_out"]),
+  identity: z.string().optional(),
   account: z.string().nullable(),
   plan: z.string().nullable(),
   read_at: unixSeconds.nullable(),
@@ -19,9 +21,12 @@ const harnessUsage = z.object({
 
 export type HarnessUsage = z.infer<typeof harnessUsage>;
 export type UsageWindow = z.infer<typeof usageWindow>;
-export type UsageReading =
-  | { phase: "idle" | "reading" | "unavailable" }
-  | { phase: "done"; usage: HarnessUsage };
+export type UsageReading = {
+  binding: string | null;
+  phase: "idle" | "reading" | "done";
+  answer: HarnessUsage | null;
+  observation: HarnessUsage | null;
+};
 
 export const agentUsageClient = {
   async read(harnessId: string): Promise<HarnessUsage> {
@@ -31,42 +36,82 @@ export const agentUsageClient = {
   },
 };
 
-function usageReader(id: string) {
-  let snapshot: UsageReading = { phase: "idle" };
-  let epoch = 0;
-  let pending: { epoch: number; read: Promise<void> } | null = null;
+function idle(binding: string | null): UsageReading {
+  return { binding, phase: "idle", answer: null, observation: null };
+}
+
+function bindingOf(agent: HarnessStatus) {
+  return agent.supports_usage && agent.status === "ready"
+    ? JSON.stringify([agent.id, agent.version, agent.path])
+    : null;
+}
+
+function complete(
+  previous: UsageReading,
+  answer: HarnessUsage | null,
+): UsageReading {
+  const observation = previous.observation;
+  const changed =
+    observation &&
+    answer &&
+    (["identity", "account", "plan"] as const).some(
+      (field) => answer[field] != null && answer[field] !== observation[field],
+    );
+  const usable =
+    answer?.state === "reported" &&
+    answer.read_at !== null &&
+    answer.windows.some(
+      (window) =>
+        window.resets_at === null || window.resets_at * 1000 > Date.now(),
+    );
+  const cleared =
+    changed ||
+    answer?.state === "signed_out" ||
+    answer?.state === "not_reported";
+  return {
+    ...previous,
+    phase: "done",
+    answer,
+    observation: usable ? answer : cleared ? null : observation,
+  };
+}
+
+type Reader = {
+  epoch: number;
+  pending: { epoch: number; read: Promise<void> } | null;
+  state: UsageReading;
+};
+
+function usageStore() {
+  let visible = false;
+  let snapshot: ReadonlyMap<string, UsageReading> = new Map();
+  const readers = new Map<string, Reader>();
   const listeners = new Set<() => void>();
 
-  function publish(next: UsageReading) {
-    snapshot = next;
+  function publish(id: string, reader: Reader, state: UsageReading) {
+    reader.state = state;
+    snapshot = new Map(snapshot).set(id, state);
     listeners.forEach((notify) => notify());
   }
 
-  function invalidate() {
-    epoch++;
-    if (snapshot.phase !== "idle") publish({ phase: "idle" });
-  }
-
-  function refresh() {
-    if (pending?.epoch === epoch) return;
-    const expected = epoch;
-    publish({ phase: "reading" });
-    // A different account may need a new read while the old process finishes.
-    // Keep one native process in flight and skip reads superseded in the queue.
-    const read = (pending?.read ?? Promise.resolve())
+  function refresh(id: string) {
+    const reader = readers.get(id);
+    if (!reader?.state.binding || reader.pending?.epoch === reader.epoch)
+      return;
+    const expected = reader.epoch;
+    publish(id, reader, { ...reader.state, phase: "reading" });
+    // Let a superseded native process finish before starting another.
+    const read = (reader.pending?.read ?? Promise.resolve())
       .then(async () => {
-        if (expected !== epoch) return;
-        try {
-          const usage = await agentUsageClient.read(id);
-          if (expected === epoch) publish({ phase: "done", usage });
-        } catch {
-          if (expected === epoch) publish({ phase: "unavailable" });
-        }
+        if (expected !== reader.epoch) return;
+        const answer = await agentUsageClient.read(id).catch(() => null);
+        if (expected === reader.epoch)
+          publish(id, reader, complete(reader.state, answer));
       })
       .finally(() => {
-        if (pending?.read === read) pending = null;
+        if (reader.pending?.read === read) reader.pending = null;
       });
-    pending = { epoch: expected, read };
+    reader.pending = { epoch: expected, read };
   }
 
   return {
@@ -75,34 +120,55 @@ function usageReader(id: string) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
+    configure(agents: readonly HarnessStatus[], shown: boolean) {
+      const bindings = new Map(
+        agents.map((agent) => [agent.id, bindingOf(agent)]),
+      );
+      for (const id of bindings.keys()) {
+        if (!readers.has(id))
+          readers.set(id, { epoch: 0, pending: null, state: idle(null) });
+      }
+      const opened = shown && !visible;
+      visible = shown;
+      for (const [id, reader] of readers) {
+        const binding = bindings.get(id) ?? null;
+        const changed = binding !== reader.state.binding;
+        if (changed) {
+          reader.epoch++;
+          publish(id, reader, idle(binding));
+        }
+        if (binding !== null && shown && (opened || changed)) refresh(id);
+      }
+    },
+    windowFocused() {
+      for (const [id, reader] of readers) {
+        if (!reader.state.binding) continue;
+        if (reader.pending?.epoch === reader.epoch) reader.epoch++;
+        if (visible) refresh(id);
+      }
+    },
     refresh,
-    invalidate,
   };
 }
 
-/** A null binding means readiness does not currently permit this harness's usage read. */
 export function useAgentUsage(
-  id: string,
-  binding: string | null,
+  agents: readonly HarnessStatus[],
   visible: boolean,
 ) {
-  const reader = useMemo(() => usageReader(id), [id]);
-  const reading = useSyncExternalStore(reader.subscribe, reader.getSnapshot);
+  const store = useMemo(usageStore, []);
+  const readings = useSyncExternalStore(store.subscribe, store.getSnapshot);
   useEffect(() => {
-    reader.invalidate();
-    return reader.invalidate;
-  }, [binding, reader]);
+    store.configure(agents, visible);
+  }, [agents, store, visible]);
   useEffect(() => {
-    if (binding !== null && visible) reader.refresh();
-    const onFocus = () => {
-      reader.invalidate();
-      if (binding !== null && visible) reader.refresh();
-    };
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [binding, reader, visible]);
+    window.addEventListener("focus", store.windowFocused);
+    return () => window.removeEventListener("focus", store.windowFocused);
+  }, [store]);
   return {
-    reading: binding === null ? ({ phase: "idle" } as const) : reading,
-    refresh: reader.refresh,
+    reading(agent: HarnessStatus) {
+      const reading = readings.get(agent.id);
+      return reading?.binding === bindingOf(agent) ? reading : undefined;
+    },
+    refresh: store.refresh,
   };
 }

@@ -1,5 +1,4 @@
 import { useContext, useEffect, useState } from "react";
-import { SquareTerminal } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import type { HarnessStatus } from "@/features/chats/client";
@@ -24,9 +23,6 @@ import {
 import type { SyncStatusRow } from "./sync-status-model";
 
 const STALE_AFTER_MS = 15 * 60_000;
-const ANTIGRAVITY = "antigravity";
-const CLAUDE = "claude-code";
-const CODEX = "codex";
 
 type SkillLine = {
   value: string;
@@ -68,41 +64,26 @@ const skills: Record<NonNullable<AgentSkill["state"]>, SkillLine> = {
 };
 
 function setupFix(agent: HarnessStatus, signedOut: boolean) {
-  if (signedOut) return "Sign in";
+  if (signedOut) return { label: "Sign in", kind: "settings" } as const;
   switch (agent.status) {
     case "not_installed":
-      return `Install ${agent.name}`;
+      return { label: `Install ${agent.name}`, kind: "settings" } as const;
     case "incompatible":
-      return `Update ${agent.name}`;
+      return { label: `Update ${agent.name}`, kind: "settings" } as const;
     case "unknown":
-      return "Check again";
+      return { label: "Check again", kind: "recheck" } as const;
     case "unavailable":
-      return "Open Settings";
+      return { label: "Open Settings", kind: "settings" } as const;
     default:
       return undefined;
   }
-}
-
-function usageBinding(agent: HarnessStatus | undefined) {
-  return agent?.status === "ready"
-    ? JSON.stringify([agent.id, agent.version, agent.path])
-    : null;
 }
 
 export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
   const { checks, checkAgain } = useAgentChecks({ readOnShow: false });
   const settings = useContext(SettingsNavigation);
   const { agentSkills, refreshIndicators } = useSettingsState();
-  const codex = useAgentUsage(
-    CODEX,
-    usageBinding(checks.harnesses.find((agent) => agent.id === CODEX)),
-    visible,
-  );
-  const claude = useAgentUsage(
-    CLAUDE,
-    usageBinding(checks.harnesses.find((agent) => agent.id === CLAUDE)),
-    visible,
-  );
+  const usage = useAgentUsage(checks.harnesses, visible);
   const now = useNow();
   const [installing, setInstalling] = useState<string | null>(null);
   const [skillFailure, setSkillFailure] = useState<string | null>(null);
@@ -126,13 +107,14 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
 
   return checks.harnesses.map((agent) => {
     const openAgent = () => settings?.(agentPageId(agent.id));
-    const antigravity = agent.id === ANTIGRAVITY;
-    const meter =
-      agent.id === CLAUDE ? claude : agent.id === CODEX ? codex : null;
-    const reported =
-      meter?.reading.phase === "done" ? meter.reading.usage : null;
+    const reportsUsage = !!agent.supports_usage;
+    const reading = usage.reading(agent);
+    const observed = reading?.observation;
+    const account = reading?.answer?.account ?? observed?.account;
+    const plan = reading?.answer?.plan ?? observed?.plan;
     const signedOut =
-      agent.status === "not_signed_in" || reported?.state === "signed_out";
+      agent.status === "not_signed_in" ||
+      reading?.answer?.state === "signed_out";
     const ready = agent.usable && !signedOut;
     const skill = agentSkills?.find((entry) => entry.id === agent.id);
     const skillStatus: SkillLine | undefined = skill?.state
@@ -144,15 +126,15 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
             fix: "Review skill",
           }
         : undefined;
-    const readAt = reported?.read_at != null ? reported.read_at * 1000 : null;
+    const readAt = observed?.read_at != null ? observed.read_at * 1000 : null;
     const windows =
-      reported?.windows.filter(
+      observed?.windows.filter(
         (window) => window.resets_at === null || window.resets_at * 1000 > now,
       ) ?? [];
     const stale =
       readAt !== null &&
       (now - readAt >= STALE_AFTER_MS ||
-        (!!reported?.windows.length && !windows.length));
+        (!!observed?.windows.length && !windows.length));
     const current = ready && !stale ? windows : [];
     const tightest = current.reduce<UsageWindow | undefined>(
       (most, window) =>
@@ -175,12 +157,11 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
         ? readiness.description
         : undefined;
     const needsSkill = ready && !!skillStatus?.fix;
-    const reading =
+    const isReading =
+      reportsUsage &&
       agent.status === "ready" &&
-      ready &&
-      meter &&
-      (meter.reading.phase === "reading" ||
-        (meter.reading.phase === "idle" && visible));
+      visible &&
+      (!reading || reading.phase === "idle" || reading.phase === "reading");
     const status = signedOut
       ? "Signed out"
       : !ready
@@ -193,17 +174,22 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
     const usageRead =
       readAt === null ? null : ago(new Date(readAt).toISOString(), now);
     const usageDetail = usageStatus(
-      meter?.reading,
-      agent.status === "ready",
-      !!reading,
-      !!stale,
+      reading,
+      reportsUsage && agent.status === "ready",
+      isReading,
+      stale,
     );
     let caption = usageDetail;
-    if (antigravity && ready) caption = "Doesn’t report usage to ticketd";
+    if (!reportsUsage && ready) caption = "Doesn’t report usage to ticketd";
     if (usageRead) {
-      caption = stale
+      const lastRead = stale
         ? `Usage out of date · last read ${usageRead}`
         : `Usage read ${usageRead}`;
+      caption = isReading
+        ? `${lastRead} · Reading usage…`
+        : reading?.answer !== observed
+          ? `${lastRead} · Couldn’t refresh usage`
+          : lastRead;
     }
     const rowNeedsAttention =
       signedOut ||
@@ -214,7 +200,7 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
       <SyncStatusIndicator tone={rowNeedsAttention ? "attention" : undefined}>
         {status}
         {ready &&
-          meter &&
+          reportsUsage &&
           caption !== "Not read yet" &&
           ` · ${caption.charAt(0).toLowerCase()}${caption.slice(1)}`}
       </SyncStatusIndicator>
@@ -227,12 +213,10 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
     return {
       id: `agent-${agent.id}`,
       name: agent.name,
-      icon: antigravity ? (
-        <SquareTerminal aria-hidden="true" />
-      ) : (
+      icon: (
         <HarnessMark
           harness={agent.id}
-          markId={agent.mark_id}
+          markId={agent.sync_status_mark_id ?? agent.mark_id}
           name={agent.name}
           decorative
         />
@@ -252,18 +236,16 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
         urgency: "attention",
         ...(status && { tone: "attention" }),
       }),
-      ...(meter && {
-        action: {
-          label: `Refresh ${agent.name} usage`,
-          onClick: meter.refresh,
-          disabled: agent.status !== "ready" || !ready || !!reading,
-        },
-      }),
+      ...(reportsUsage &&
+        !isReading && {
+          action: {
+            label: `Refresh ${agent.name} usage`,
+            onClick: () => usage.refresh(agent.id),
+            disabled: agent.status !== "ready" || !ready,
+          },
+        }),
       card: {
-        ...(reported?.plan &&
-          ready && {
-            plan: <Badge size="sm">{reported.plan}</Badge>,
-          }),
+        ...(plan && ready && { plan: <Badge size="sm">{plan}</Badge> }),
         status: cardStatus,
         description:
           skillFailure === agent.id
@@ -273,10 +255,8 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
           <SyncStatusUsageWindows windows={current} now={now} />
         ) : undefined,
         facts: [
-          ...(reported?.account && ready
-            ? [{ label: "Account", value: reported.account }]
-            : []),
-          ...(antigravity && (ready || signedOut)
+          ...(account && ready ? [{ label: "Account", value: account }] : []),
+          ...(!reportsUsage && (ready || signedOut)
             ? [
                 {
                   label: "Signed in",
@@ -299,9 +279,10 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
         ],
         ...(readinessFix && {
           primary: {
-            label: readinessFix,
-            onClick: readinessFix === "Check again" ? checkAgain : settingsPage,
-            closeOnSelect: readinessFix !== "Check again",
+            label: readinessFix.label,
+            onClick:
+              readinessFix.kind === "recheck" ? checkAgain : settingsPage,
+            closeOnSelect: readinessFix.kind === "settings",
           },
         }),
         ...(needsSkill &&
@@ -329,13 +310,8 @@ function usageStatus(
 ) {
   if (active) return "Reading usage…";
   if (stale) return "Usage out of date";
-  if (
-    !reading ||
-    !supportsUsage ||
-    (reading.phase === "done" && reading.usage.state === "not_reported")
-  )
+  if (!supportsUsage || reading?.answer?.state === "not_reported")
     return "Not reported";
-  if (reading.phase === "unavailable" || reading.phase === "done")
-    return "Usage unavailable";
+  if (reading?.phase === "done") return "Usage unavailable";
   return "Not read yet";
 }

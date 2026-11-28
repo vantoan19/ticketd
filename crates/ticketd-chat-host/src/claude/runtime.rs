@@ -1066,6 +1066,7 @@ fn usage_report(event: &Value) -> HarnessUsage {
     };
     HarnessUsage {
         state,
+        identity: None,
         account: event["account"].as_str().map(str::to_owned),
         plan: event["plan"].as_str().map(str::to_owned),
         read_at,

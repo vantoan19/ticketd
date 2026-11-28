@@ -158,6 +158,10 @@ pub struct HarnessDescriptor {
     /// Names for which writes get this harness's mark, after trimming and folding case.
     pub editing_agent_aliases: &'static [&'static str],
     pub mark_id: &'static str,
+    /// Artwork override for the sidebar status row and its card.
+    pub sync_status_mark_id: Option<&'static str>,
+    /// The adapter can read account usage outside a Chat.
+    pub supports_usage: bool,
     pub resume: ResumePolicy,
     pub unattended: UnattendedSupport,
     pub permissions: &'static [PermissionChoice],
@@ -210,6 +214,8 @@ pub static CLAUDE_CODE: HarnessDescriptor = HarnessDescriptor {
     skills: SkillLocation::ConfigHome("skills"),
     editing_agent_aliases: &["claude", "claude-code", "claude code"],
     mark_id: "claude-code",
+    sync_status_mark_id: None,
+    supports_usage: true,
     resume: ResumePolicy::NativeOrReplay,
     unattended: UnattendedSupport::Supported(UnattendedCapabilities {
         commands: CommandControl::AllowlistOrAny,
@@ -286,6 +292,8 @@ pub static CODEX: HarnessDescriptor = HarnessDescriptor {
     skills: SkillLocation::UserHome(".agents/skills"),
     editing_agent_aliases: &["codex"],
     mark_id: "codex",
+    sync_status_mark_id: None,
+    supports_usage: true,
     resume: ResumePolicy::NativeOrReplay,
     unattended: UnattendedSupport::Supported(UnattendedCapabilities {
         commands: CommandControl::OffOrAny,
@@ -347,6 +355,8 @@ pub static ANTIGRAVITY: HarnessDescriptor = HarnessDescriptor {
     skills: SkillLocation::ConfigHome("config/skills"),
     editing_agent_aliases: &["antigravity", "agy"],
     mark_id: "antigravity",
+    sync_status_mark_id: Some("terminal"),
+    supports_usage: false,
     resume: ResumePolicy::NativeOnly,
     unattended: UnattendedSupport::Unsupported {
         reason: "Antigravity is available only for Chats you drive.",

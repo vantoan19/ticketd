@@ -104,6 +104,9 @@ pub enum LoginState {
 #[derive(serde::Serialize)]
 pub struct HarnessUsage {
     pub state: UsageState,
+    /// An opaque, process-local key to distinguish accounts with the same display name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
     pub account: Option<String>,
     pub plan: Option<String>,
     /// Unix seconds when the harness last answered the usage request.
@@ -115,6 +118,7 @@ impl HarnessUsage {
     pub fn empty(state: UsageState) -> Self {
         Self {
             state,
+            identity: None,
             account: None,
             plan: None,
             read_at: None,

@@ -1,6 +1,10 @@
 //! Projects app-server account data into the device-local usage card.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    hash::{BuildHasher, RandomState},
+    sync::OnceLock,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use serde_json::Value;
 
@@ -17,6 +21,19 @@ pub(super) fn account_usage(reply: &Value) -> HarnessUsage {
     };
     let mut usage = HarnessUsage::empty(state);
     if login_state(reply) == LoginState::SignedIn {
+        static IDENTITIES: OnceLock<RandomState> = OnceLock::new();
+        let identifiers = [
+            text(&reply["userId"]),
+            text(&account["userId"]),
+            text(&account["workspaceId"]),
+            reply
+                .pointer("/workspaceRouting/chatgptAccountId")
+                .and_then(text),
+        ];
+        if identifiers.iter().any(Option::is_some) {
+            let keys = IDENTITIES.get_or_init(RandomState::new);
+            usage.identity = Some(format!("{:016x}", keys.hash_one(identifiers)));
+        }
         usage.account = text(&account["email"])
             .or_else(|| text(&account["workspaceName"]))
             .map(str::to_owned);
@@ -77,17 +94,14 @@ pub(super) fn apply_limits(usage: &mut HarnessUsage, limits: &Value) {
         let primary: Vec<_> = bucket_windows(legacy, &Value::Null, None).collect();
         windows.splice(..0, primary);
     }
-    if limits["rateLimits"].is_object() || limits["rateLimitsByLimitId"].is_object() {
-        usage.read_at = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()
-            .map(|time| time.as_secs());
-        usage.state = if windows.is_empty() {
-            UsageState::NotReported
-        } else {
-            UsageState::Reported
-        };
-        usage.windows = windows;
+    if let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) {
+        let now = now.as_secs();
+        windows.retain(|window| window.resets_at.is_none_or(|reset| reset > now));
+        if !windows.is_empty() {
+            usage.read_at = Some(now);
+            usage.state = UsageState::Reported;
+            usage.windows = windows;
+        }
     }
 }
 

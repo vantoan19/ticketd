@@ -373,6 +373,8 @@ impl Stopping {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HarnessStatus {
     pub mark_id: &'static str,
+    pub sync_status_mark_id: Option<&'static str>,
+    pub supports_usage: bool,
     pub id: &'static str,
     pub name: &'static str,
     pub status: HarnessState,
@@ -575,6 +577,8 @@ fn harness_status(descriptor: Harness, inspection: Inspection) -> HarnessStatus 
     };
     HarnessStatus {
         mark_id: descriptor.mark_id,
+        sync_status_mark_id: descriptor.sync_status_mark_id,
+        supports_usage: descriptor.supports_usage,
         id,
         name,
         status,
@@ -1576,6 +1580,8 @@ impl Chats {
                     let reason = self.unavailable(id);
                     HarnessStatus {
                         mark_id: descriptor.mark_id,
+                        sync_status_mark_id: descriptor.sync_status_mark_id,
+                        supports_usage: descriptor.supports_usage,
                         id,
                         name,
                         status: HarnessState::Unavailable,

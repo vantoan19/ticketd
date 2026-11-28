@@ -62,12 +62,14 @@ function mockAgents(
       {
         id: "claude-code",
         name: "Claude Code",
+        supports_usage: true,
         status:
           usageAgent === "claude-code" ? claudeStatus : "not_subscription",
       },
       {
         id: "codex",
         name: "Codex",
+        supports_usage: true,
         status: usageAgent === "codex" ? "ready" : "not_subscription",
       },
       { id: "antigravity", name: "Antigravity", status: "sign_in_unknown" },
@@ -279,11 +281,74 @@ test("rechecks Claude Code after native sign-in and shows an unreported plan", a
   expect(read).not.toHaveBeenCalled();
 
   client.setHarnesses([
-    { id: "claude-code", name: "Claude Code", status: "ready" },
+    {
+      id: "claude-code",
+      name: "Claude Code",
+      supports_usage: true,
+      status: "ready",
+    },
   ]);
   fireEvent.focus(window);
   expect(await card.findByText("Team")).toBeTruthy();
   expect(card.getByText("Not reported")).toBeTruthy();
   expect(card.queryByRole("progressbar")).toBeNull();
   expect(read).toHaveBeenCalledExactlyOnceWith("claude-code");
+});
+
+test("keeps an applicable exhausted limit and its account through a pending and failed reread", async () => {
+  read.mockResolvedValueOnce(readUsage(100));
+  let fail!: (reason: Error) => void;
+  read.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = reject;
+    }),
+  );
+  const row = await openPopup();
+  expect(await screen.findByText("Limit reached")).toBeTruthy();
+  fireEvent.click(row, { detail: 1 });
+  const card = within(screen.getByRole("region", { name: "Codex details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh Codex usage" }));
+  expect(card.getByText(/reading usage/i)).toBeTruthy();
+  expect(card.getByText(/usage read just now/i)).toBeTruthy();
+  expect(card.getByText("Plus")).toBeTruthy();
+  expect(card.getByText("sam@example.com")).toBeTruthy();
+  expect(
+    card
+      .getByRole("progressbar", { name: "Weekly" })
+      .getAttribute("aria-valuenow"),
+  ).toBe("100");
+  expect(
+    screen.getByRole("heading", { name: "1 thing needs you" }),
+  ).toBeTruthy();
+
+  await act(async () => fail(new Error("timeout")));
+  expect(card.getByText(/couldn’t refresh usage/i)).toBeTruthy();
+  expect(card.getByText(/usage read just now/i)).toBeTruthy();
+  expect(
+    card
+      .getByRole("progressbar", { name: "Weekly" })
+      .getAttribute("aria-valuenow"),
+  ).toBe("100");
+  expect(
+    screen.getByRole("heading", { name: "1 thing needs you" }),
+  ).toBeTruthy();
+});
+
+test("a different known identity clears its predecessor's usage even if the reread fails", async () => {
+  read.mockResolvedValueOnce({ ...readUsage(100), identity: "workspace-a" });
+  read.mockResolvedValueOnce({
+    ...readUsage(0),
+    state: "unavailable",
+    identity: "workspace-b",
+    read_at: null,
+    windows: [],
+  });
+  const row = await openPopup();
+  expect(await screen.findByText("Limit reached")).toBeTruthy();
+  fireEvent.click(row, { detail: 1 });
+  const card = within(screen.getByRole("region", { name: "Codex details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh Codex usage" }));
+  expect(await card.findByText("Usage unavailable")).toBeTruthy();
+  expect(card.queryByRole("progressbar")).toBeNull();
+  expect(screen.queryByText("Limit reached")).toBeNull();
 });
