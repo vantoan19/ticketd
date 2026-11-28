@@ -543,6 +543,7 @@ export function SyncStatusPopup({
                 )}
               </div>
               <StatusLinks
+                variant="card"
                 links={active.card.links ?? []}
                 close={() => toggle(false)}
               />
@@ -555,15 +556,17 @@ export function SyncStatusPopup({
 }
 
 function StatusLinks({
+  variant = "default",
   links,
   close,
 }: {
+  variant?: "default" | "card";
   links: readonly SyncStatusLink[];
   close: () => void;
 }) {
   if (links.length === 0) return null;
   return (
-    <PopoverFooter>
+    <PopoverFooter variant={variant}>
       {links.map(({ label, onClick, closeOnSelect = true, ...props }) => (
         <PopoverFooterRow
           key={label}

@@ -383,6 +383,9 @@ pub struct SyncItem {
     pub reference: Option<String>,
     /// The record's title or name, or the Attachment's display name.
     pub title: String,
+    /// Managed Attachment size, when the pending item is a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -841,6 +844,7 @@ fn item(connection: &Connection, kind: RecordKind, id: &str) -> Result<Option<Sy
                 id: id.to_owned(),
                 reference: row.get(0)?,
                 title: row.get(1)?,
+                size_bytes: None,
             })
         })
         .optional()?)
@@ -1192,14 +1196,7 @@ impl Workspace {
                 ),
             )? + attachments.len() as u64;
             let room = PENDING_PAGE - pending_uploads.len();
-            for (id, title) in attachments.into_iter().take(room) {
-                pending_uploads.push(SyncItem {
-                    kind: RecordKind::Attachment,
-                    id,
-                    reference: None,
-                    title,
-                });
-            }
+            pending_uploads.extend(attachments.into_iter().take(room));
         }
         let mut statement = connection.prepare(
             "SELECT kind, id FROM sync_conflicts GROUP BY kind, id ORDER BY MAX(detected_at) DESC, id",

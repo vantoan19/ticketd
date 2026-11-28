@@ -307,7 +307,22 @@ test("ordinary upload progress stays tied to the current pass as more changes ar
     syncing: true,
     state: "upload_pending" as const,
     upload_progress: { done: 3, total: 8 },
-    pending_uploads: [change],
+    pending_uploads: [
+      change,
+      {
+        kind: "attachment" as const,
+        id: "sized-file",
+        reference: null,
+        title: "popup-states.png",
+        size_bytes: 2_202_010,
+      },
+      {
+        kind: "attachment" as const,
+        id: "legacy-file",
+        reference: null,
+        title: "legacy.png",
+      },
+    ],
     pending_total: 21,
   };
   act(() => sendStatus(upload));
@@ -317,7 +332,16 @@ test("ordinary upload progress stays tied to the current pass as more changes ar
       description: "Uploading 3 of 8",
     }),
   ).toBeTruthy();
-  expect(card.getByText("3 of 8 changes processed")).toBeTruthy();
+  expect(card.getByText("Uploading · saved on this computer")).toBeTruthy();
+  expect(card.getByText("3 of 8 changes")).toBeTruthy();
+  expect(card.getByText("Up next")).toBeTruthy();
+  expect(card.getByText("popup-states.png")).toBeTruthy();
+  expect(card.getByText("2.1 MB")).toBeTruthy();
+  expect(card.getByText("Attachment")).toBeTruthy();
+  expect(card.getByRole("button", { name: "Settings" })).toBeTruthy();
+  expect(
+    card.queryByRole("button", { name: "Open in Google Drive" }),
+  ).toBeNull();
   expect(card.getByText("37%")).toBeTruthy();
   expect(
     card.getByRole("progressbar", { name: "Processing Workspace uploads" }),

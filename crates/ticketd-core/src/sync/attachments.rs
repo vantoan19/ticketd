@@ -14,7 +14,7 @@ use std::{
 };
 
 use super::{
-    RecordKind, SyncNoticeKind,
+    RecordKind, SyncItem, SyncNoticeKind,
     engine::{notify, touch},
     remote::{RemoteError, RemoteKey, RemoteKind, RemoteStorage, digest},
 };
@@ -107,26 +107,29 @@ fn usable(id: &str, entry: &Entry) -> bool {
         && i64::try_from(entry.size).is_ok()
 }
 
-/// Managed Attachments held here that the storage does not hold yet: id and
-/// display name. One whose bytes could not be read here is reported by a
+/// Managed Attachments held here that the storage does not hold yet.
+/// One whose bytes could not be read here is reported by a
 /// notice instead, and is listed only for `retrying`.
-fn awaiting_upload(
-    connection: &Connection,
-    retrying: bool,
-) -> Result<Vec<(String, String)>, Error> {
+fn awaiting_upload(connection: &Connection, retrying: bool) -> Result<Vec<SyncItem>, Error> {
     let mut statement = connection.prepare(
-        "SELECT id, display_name FROM attachments WHERE kind = 'local_snapshot' AND quarantined = 0 AND purge_state = 'retained'
+        "SELECT id, display_name, size_bytes FROM attachments WHERE kind = 'local_snapshot' AND quarantined = 0 AND purge_state = 'retained'
          AND id NOT IN (SELECT id FROM sync_attachments WHERE NOT (?1 AND failed IS ?2 AND version IS NULL)) ORDER BY rowid",
     )?;
     Ok(statement
         .query_map(params![retrying, UNREADABLE_HERE], |row| {
-            Ok((row.get(0)?, row.get(1)?))
+            Ok(SyncItem {
+                kind: RecordKind::Attachment,
+                id: row.get(0)?,
+                title: row.get(1)?,
+                reference: None,
+                size_bytes: row.get(2)?,
+            })
         })?
         .collect::<Result<_, _>>()?)
 }
 
 /// What the status lists as Attachments still to upload.
-pub(super) fn pending_uploads(connection: &Connection) -> Result<Vec<(String, String)>, Error> {
+pub(super) fn pending_uploads(connection: &Connection) -> Result<Vec<SyncItem>, Error> {
     awaiting_upload(connection, false)
 }
 
@@ -232,7 +235,7 @@ impl Workspace {
         }
 
         let mut uploaded = BTreeSet::new();
-        for (id, _) in awaiting_upload(&self.connection, true)? {
+        for SyncItem { id, .. } in awaiting_upload(&self.connection, true)? {
             let attachment = attachments::read_attachment(&self.connection, &id)?;
             let readable = attachments::validate_attachment_bytes(&self.connection, &attachment)
                 .and_then(|path| Ok(File::open(path)?))

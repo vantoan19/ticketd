@@ -187,17 +187,22 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
     status.recovery === "service_changed" ||
     status.recovery === "cli_unavailable";
   const tryAgain = () => void run(syncApi.recover, "sync");
-  const actionText = first
+  const uploadingNow = first
     ? first.direction === "upload"
-      ? "Uploading"
-      : "Downloading"
-    : uploading && working
-      ? "Uploading"
-      : downloading && working
-        ? "Downloading"
-        : "Syncing…";
+    : uploading && working;
+  const actionText = uploadingNow
+    ? "Uploading"
+    : first || (downloading && working)
+      ? "Downloading"
+      : "Syncing…";
+  const activeUpload = uploadingNow && !needsAttention && !recovery;
   const statusText =
     needsAttention || recovery || !working ? state.label : actionText;
+  const cardStatus = activeUpload
+    ? "Uploading · saved on this computer"
+    : lastSynced
+      ? `${statusText} · ${working || statusText !== "Synced" ? "Last synced " : ""}${lastSynced}`
+      : statusText;
   const statusTone = needsAttention
     ? "attention"
     : recovery
@@ -248,7 +253,11 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
           }
       : undefined;
   const links: SyncStatusLink[] = [];
-  if (status.folder && (provider === "google_drive" || details?.console)) {
+  if (
+    !activeUpload &&
+    status.folder &&
+    (provider === "google_drive" || details?.console)
+  ) {
     const label =
       provider === "google_drive"
         ? "Open in Google Drive"
@@ -303,11 +312,11 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
     ? Math.floor((progress.done * 100) / progress.total)
     : 0;
   const pending = status.pending_uploads.length > 0;
-  const shownFailure = failure ?? linkFailure;
+  const shownFailure = failure ?? (activeUpload ? null : linkFailure);
   const description = canReview
     ? [state.description, recovery?.description].filter(Boolean).join(" ")
     : (recovery?.description ??
-      (working || waiting > 0
+      (!activeUpload && (working || waiting > 0)
         ? "Changes are saved on this computer."
         : undefined));
   return {
@@ -344,12 +353,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
           tone={statusTone}
           busy={working && !needsAttention && !recovery}
         >
-          {statusText}
-          {lastSynced && (working || statusText !== "Synced")
-            ? ` · Last synced ${lastSynced}`
-            : lastSynced
-              ? ` · ${lastSynced}`
-              : ""}
+          {cardStatus}
         </SyncStatusIndicator>
       ),
       ...(description && { description }),
@@ -360,7 +364,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
               <div className="workspace-sync-progress-label">
                 <span>
                   {progress.done} of {progress.total}{" "}
-                  {first ? "files" : "changes processed"}
+                  {first ? "files" : "changes"}
                 </span>
                 <span className="sync-status-percent" aria-hidden="true">
                   {uploadPercent}%
@@ -385,7 +389,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
               aria-label="Pending uploads"
             >
               <p>
-                {working && uploading
+                {activeUpload
                   ? "Up next"
                   : `${changes(waiting)} waiting to upload`}
               </p>
@@ -398,7 +402,12 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
                           ? `${item.reference} ${item.title}`
                           : item.title}
                       </span>
-                      <span>{KINDS[item.kind]}</span>
+                      <span>
+                        {item.kind === "attachment" &&
+                        item.size_bytes !== undefined
+                          ? formatSize(item.size_bytes)
+                          : KINDS[item.kind]}
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -420,7 +429,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
           )}
         </>
       ),
-      ...(working && (progress || pending) ? {} : { facts }),
+      ...(activeUpload || (working && (progress || pending)) ? {} : { facts }),
       ...(primary && { primary }),
       links,
     },

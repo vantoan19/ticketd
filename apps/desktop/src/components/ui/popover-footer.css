@@ -17,6 +17,10 @@
   white-space: normal;
 }
 
+.ui-popover-footer[data-variant="card"] > .ui-button-popover-row {
+  padding-inline-start: 12px;
+}
+
 .ui-button.ui-button-popover-row:where(
     :not(:disabled, [aria-disabled="true"])
   ) {

@@ -5,10 +5,15 @@ import { Slot } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import "./popover-footer.css";
 
-export function PopoverFooter({ className, ...props }: ComponentProps<"div">) {
+export function PopoverFooter({
+  className,
+  variant = "default",
+  ...props
+}: ComponentProps<"div"> & { variant?: "default" | "card" }) {
   return (
     <div
       data-slot="popover-footer"
+      data-variant={variant}
       className={cn("ui-popover-footer", className)}
       {...props}
     />

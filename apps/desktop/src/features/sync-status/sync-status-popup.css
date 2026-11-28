@@ -250,7 +250,7 @@
 .sync-status-card-facts > div {
   display: grid;
   grid-template-columns: 84px minmax(0, 1fr);
-  gap: 8px;
+  gap: 12px;
 }
 
 .sync-status-card-facts dt {

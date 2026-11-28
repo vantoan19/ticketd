@@ -26,6 +26,8 @@ const pendingItemSchema = z.object({
   reference: z.string().nullable(),
   /** The record's title, or the Attachment's file name. */
   title: z.string(),
+  /** Known size of a pending managed Attachment. */
+  size_bytes: z.number().int().nonnegative().optional(),
 });
 export type SyncPendingItem = z.infer<typeof pendingItemSchema>;
 
