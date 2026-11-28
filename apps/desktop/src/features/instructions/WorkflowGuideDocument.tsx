@@ -51,7 +51,8 @@ function WorkflowGuideMenuItem({
         onAction(
           active ? "stop using this workflow guide" : "use this workflow guide",
           async () => {
-            await instructions.chooseGuide(active ? null : id, requestId);
+            if (active) await instructions.stopGuide(id, requestId);
+            else await instructions.chooseGuide(id, requestId);
             await wrote();
           },
         );

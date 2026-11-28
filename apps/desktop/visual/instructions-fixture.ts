@@ -228,6 +228,10 @@ mockIPC(
         };
       case "unlinked_documents":
         return [unlinked];
+      case "stop_workflow_guide":
+        if (activeGuide === args.id) activeGuide = null;
+        revision++;
+        return null;
       case "choose_workflow_guide":
         activeGuide = args.id ?? null;
         revision++;

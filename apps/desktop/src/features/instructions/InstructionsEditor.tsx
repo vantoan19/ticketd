@@ -108,12 +108,13 @@ export function InstructionsEditor({
     }
   }
 
-  function choose(id: string | null) {
+  function choose(id: string, stop = false) {
     const requestId = crypto.randomUUID();
     void run(
-      id ? "use this workflow guide" : "stop using this workflow guide",
+      stop ? "stop using this workflow guide" : "use this workflow guide",
       async () => {
-        await instructions.chooseGuide(id, requestId);
+        if (stop) await instructions.stopGuide(id, requestId);
+        else await instructions.chooseGuide(id, requestId);
         if (window.document.activeElement === useButton.current)
           menuButton.current?.focus();
       },
@@ -158,7 +159,7 @@ export function InstructionsEditor({
                   disabled={!!blockedReason}
                   reason={blockedReason}
                   onSelect={() =>
-                    afterSave((saved) => choose(active ? null : saved.id))
+                    afterSave((saved) => choose(saved.id, active))
                   }
                 >
                   <ChoiceIcon aria-hidden />

@@ -60,6 +60,9 @@ pub enum WriteRequest {
     ChooseWorkflowGuide {
         id: Option<String>,
     },
+    StopWorkflowGuide {
+        id: String,
+    },
     DuplicateWorkflowGuide {
         id: String,
     },
@@ -320,6 +323,7 @@ pub enum WriteResult {
     Attachment(crate::Attachment),
     Document(Document),
     WorkflowGuideChosen(Option<String>),
+    WorkflowGuideStopped,
     WorkflowGuideTrashed {
         was_active: bool,
     },
@@ -416,6 +420,7 @@ impl Workspace {
             WriteRequest::CreateWorkflowGuide
                 | WriteRequest::CreateTopicInstructions { .. }
                 | WriteRequest::ChooseWorkflowGuide { .. }
+                | WriteRequest::StopWorkflowGuide { .. }
                 | WriteRequest::DuplicateWorkflowGuide { .. }
                 | WriteRequest::TrashWorkflowGuide { .. }
                 | WriteRequest::UndoTrashWorkflowGuide { .. }
@@ -613,6 +618,10 @@ impl Workspace {
             WriteRequest::ChooseWorkflowGuide { id } => {
                 self.choose_workflow_guide(id.as_deref())?;
                 WriteResult::WorkflowGuideChosen(id)
+            }
+            WriteRequest::StopWorkflowGuide { id } => {
+                self.stop_workflow_guide(&id)?;
+                WriteResult::WorkflowGuideStopped
             }
             WriteRequest::DuplicateWorkflowGuide { id } => {
                 WriteResult::Document(self.duplicate_workflow_guide(&id)?)

@@ -380,6 +380,16 @@ impl Workspace {
         Ok(())
     }
 
+    /// Stop only the guide the caller named. A newer selection takes precedence.
+    pub(crate) fn stop_workflow_guide(&self, id: &str) -> Result<(), Error> {
+        self.connection.execute(
+            "UPDATE workspace_instructions SET active_guide_id = NULL
+             WHERE id = ?1 AND active_guide_id = ?2",
+            params![SETTINGS_ID, id],
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn duplicate_workflow_guide(&mut self, id: &str) -> Result<Document, Error> {
         let guide = self.live_workflow_guide(id)?;
         let title = guide

@@ -158,6 +158,7 @@ fn the_json_write_command_keeps_instruction_actions_in_settings() {
         serde_json::json!({ "operation": "create_workflow_guide" }),
         serde_json::json!({ "operation": "create_topic_instructions", "topic": "tickets" }),
         serde_json::json!({ "operation": "choose_workflow_guide", "id": null }),
+        serde_json::json!({ "operation": "stop_workflow_guide", "id": "guide" }),
         serde_json::json!({ "operation": "duplicate_workflow_guide", "id": "guide" }),
         serde_json::json!({ "operation": "trash_workflow_guide", "id": "guide" }),
         serde_json::json!({ "operation": "undo_trash_workflow_guide", "id": "guide", "was_active": true }),

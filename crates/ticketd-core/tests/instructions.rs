@@ -126,6 +126,43 @@ fn one_guide_can_be_chosen_or_cleared_and_duplication_does_not_choose_it() {
 }
 
 #[test]
+fn stopping_one_guide_does_not_clear_an_intervening_choice() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let first = created(
+        workspace
+            .write(None, WriteRequest::CreateWorkflowGuide)
+            .unwrap(),
+    );
+    let second = created(
+        workspace
+            .write(None, WriteRequest::CreateWorkflowGuide)
+            .unwrap(),
+    );
+    let stop_first = || WriteRequest::StopWorkflowGuide {
+        id: first.id.clone(),
+    };
+    let choose = |id: &str| WriteRequest::ChooseWorkflowGuide {
+        id: Some(id.to_owned()),
+    };
+
+    workspace.write(None, choose(&second.id)).unwrap();
+    workspace.write(Some("stop-first"), stop_first()).unwrap();
+    assert_eq!(workspace.active_workflow_guide().unwrap(), Some(second));
+
+    workspace.write(None, choose(&first.id)).unwrap();
+    workspace.write(Some("stop-first"), stop_first()).unwrap();
+    assert_eq!(
+        workspace.active_workflow_guide().unwrap(),
+        Some(first.clone())
+    );
+    workspace
+        .write(Some("new-stop-request"), stop_first())
+        .unwrap();
+    assert!(workspace.active_workflow_guide().unwrap().is_none());
+}
+
+#[test]
 fn document_rows_name_the_chosen_guide_in_each_read() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();

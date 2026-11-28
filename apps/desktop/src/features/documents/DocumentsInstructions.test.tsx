@@ -76,6 +76,9 @@ function renderDocuments() {
           topics: [],
           trashed_guide: null,
         };
+      case "stop_workflow_guide":
+        if (activeGuideId === id) activeGuideId = null;
+        return null;
       case "choose_workflow_guide":
         if (id !== null && item?.role.kind !== "workflow_guide")
           throw new Error("Expected a guide choice");
@@ -205,8 +208,8 @@ it("chooses and stops using a guide from its normal Document reader", async () =
   fireEvent.click(
     await screen.findByRole("menuitem", { name: "Stop using this guide" }),
   );
-  expect(invoke).toHaveBeenCalledWith("choose_workflow_guide", {
-    id: null,
+  expect(invoke).toHaveBeenCalledWith("stop_workflow_guide", {
+    id: revised.id,
     requestId: expect.any(String),
   });
   await waitFor(() =>
