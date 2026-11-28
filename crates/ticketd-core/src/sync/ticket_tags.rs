@@ -621,6 +621,17 @@ pub(super) fn project_local(
     if pending.is_empty() {
         return Ok(());
     }
+    // A saved group value replaces the temporary ordinary assignment made
+    // while its previous value's membership was unavailable.
+    let superseded: BTreeSet<_> = pending
+        .extract_if(.., |group, _| {
+            record.fields.contains_key(&group_field(group))
+        })
+        .map(|(_, tag)| tag)
+        .collect();
+    if let Some(SyncValue::Set(ordinary)) = record.fields.get_mut("tags") {
+        ordinary.retain(|tag| !superseded.contains(tag));
+    }
     project_ticket(connection, record, pending)
 }
 

@@ -902,6 +902,82 @@ fn a_clear_stays_in_review_when_an_existing_groups_new_tags_arrive_late() {
 }
 
 #[test]
+fn a_saved_group_value_stays_in_review_against_a_clear_of_a_pending_value() {
+    use ticketd_core::{
+        SyncKind, SyncValue,
+        sync::{SyncChoice, SyncResolution, remote::RemoteKind},
+    };
+
+    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    let kind = devices.workspaces[0]
+        .create_ticket_tag_group("Type", &["feature".into()])
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+
+    let studio = &mut devices.workspaces[0];
+    studio.add_ticket_tag_to_group(&kind.id, "bug").unwrap();
+    let ticket = studio.create_ticket("Classified").unwrap();
+    studio.add_tag(&ticket.reference, "bug").unwrap();
+    devices.sync(0);
+    let layout = devices
+        .versions()
+        .into_keys()
+        .find(|key| key.kind == RemoteKind::TicketTagLayout)
+        .unwrap();
+    devices
+        .remote
+        .omit_from_next_listing(std::slice::from_ref(&layout));
+    devices.sync(1);
+    let laptop = &mut devices.workspaces[1];
+    assert_eq!(laptop.show_ticket(&ticket.reference).unwrap().tags, ["bug"]);
+    laptop.add_tag(&ticket.reference, "feature").unwrap();
+    devices.workspaces[0]
+        .remove_tag(&ticket.reference, "bug")
+        .unwrap();
+    devices.sync(0);
+
+    devices.workspaces[1] = devices.desks.launched_again("Laptop");
+    devices.remote.omit_from_next_listing(&[layout]);
+    devices.sync(1);
+    let saved = devices.workspaces[1]
+        .show_ticket(&ticket.reference)
+        .unwrap();
+    assert_eq!(saved.tags, ["feature"]);
+    devices.sync(1);
+
+    let laptop = &mut devices.workspaces[1];
+    let vocabulary = laptop.ticket_tag_vocabulary().unwrap();
+    let bug = vocabulary
+        .tags
+        .iter()
+        .find(|tag| tag.name == "bug")
+        .unwrap();
+    assert_eq!(bug.group_id.as_deref(), Some(kind.id.as_str()));
+    let review = laptop.sync_conflict(SyncKind::Ticket, &ticket.id).unwrap();
+    assert_eq!(review.fields.len(), 1);
+    let field = &review.fields[0];
+    assert_eq!(field.local, Some(SyncValue::Text("feature".into())));
+    assert_eq!(field.remote, None);
+    laptop
+        .resolve_sync_conflict(
+            SyncKind::Ticket,
+            &ticket.id,
+            &[SyncResolution {
+                field: field.field.clone(),
+                detected_at: field.detected_at.clone(),
+                choice: SyncChoice::Local,
+            }],
+        )
+        .unwrap();
+    assert_eq!(
+        laptop.show_ticket(&ticket.reference).unwrap().tags,
+        ["feature"]
+    );
+    assert!(laptop.sync_conflicts().unwrap().is_empty());
+}
+
+#[test]
 fn delayed_layout_preserves_an_ordinary_tag_sharing_a_pending_group_slot() {
     use ticketd_core::{
         TicketPatch, TicketTagMove, TicketTagMoveDestination, TicketTagMoveTag, WriteRequest,
