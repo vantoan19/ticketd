@@ -1648,6 +1648,8 @@ struct SourceEntry {
     connector: ticketd_core::source::SourceDescription,
     saved: Option<ticketd_core::source::SavedSource>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    connection_presentation: Option<ticketd_core::source::SourceConnectionPresentation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     next_id: Option<String>,
     /// The program behind a source a person added: what it runs and where from.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1677,7 +1679,7 @@ fn list_sources(
 ) -> Result<Vec<SourceEntry>, SourceFailure> {
     let workspace = open_workspace()?;
     let engine = sources.engine()?;
-    let saved = workspace.saved_sources()?;
+    let saved = workspace.source_connections_with_presentation()?;
     let extensions = sources.states()?;
     let mut entries = Vec::new();
     for connector in engine.descriptions() {
@@ -1694,12 +1696,13 @@ fn list_sources(
         entries.extend(
             saved
                 .iter()
-                .filter(|source| &source.provider == provider)
-                .map(|source| SourceEntry {
+                .filter(|(source, _)| &source.provider == provider)
+                .map(|(source, presentation)| SourceEntry {
                     development,
                     unavailable,
                     connector: connector.clone(),
                     saved: Some(source.clone()),
+                    connection_presentation: Some(presentation.clone()),
                     next_id: Some(next_id.clone()),
                     extension: extension.clone(),
                 }),
@@ -1710,17 +1713,19 @@ fn list_sources(
                 unavailable,
                 connector,
                 saved: None,
+                connection_presentation: None,
                 next_id: Some(next_id),
                 extension,
             });
         }
     }
-    for source in saved {
+    for (source, presentation) in saved {
         if engine.description(&source.provider).is_err() {
             entries.push(SourceEntry {
                 development: false,
                 unavailable: true,
                 connector: workspace.unavailable_source_description(&source.provider)?,
+                connection_presentation: Some(presentation),
                 saved: Some(source),
                 next_id: None,
                 extension: None,
@@ -2191,6 +2196,26 @@ fn source_health(refresher: tauri::State<'_, Refresher>) -> Result<SourceHealth,
     })
 }
 
+#[tauri::command]
+fn source_refresh_activity(
+    refresher: tauri::State<'_, Refresher>,
+) -> ticketd_core::source::SourceRefreshActivity {
+    refresher.0.activity().borrow().clone()
+}
+
+fn publish_source_refresh_activity(
+    app: tauri::AppHandle,
+    mut updates: tokio::sync::watch::Receiver<ticketd_core::source::SourceRefreshActivity>,
+) {
+    use tauri::Emitter;
+    tauri::async_runtime::spawn(async move {
+        while updates.changed().await.is_ok() {
+            let activity = updates.borrow_and_update().clone();
+            let _ = app.emit("source-refresh-activity", activity);
+        }
+    });
+}
+
 /// Starts the periodic refresh while the desktop runs. It wakes every few seconds only
 /// to ask the coordinator whether a run is due; nothing outlives the app.
 fn start_periodic_refresh(
@@ -2548,6 +2573,7 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::on_notification_click(app.handle());
             updates::start(app.handle());
             agent_skills::refresh_at_launch();
+            publish_source_refresh_activity(app.handle().clone(), coordinator.activity());
             start_periodic_refresh(coordinator, refresh_registry);
             start_reminder_timer(open_workspace);
             restore_points::start(open_workspace);
@@ -2694,6 +2720,7 @@ pub fn run() -> Result<(), tauri::Error> {
             cancel_source_refresh,
             take_ownership,
             source_health,
+            source_refresh_activity,
             preview_publication,
             publish_ticket,
             review_publication,

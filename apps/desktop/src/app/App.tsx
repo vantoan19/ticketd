@@ -569,6 +569,7 @@ function AppContent() {
     revision,
     refresh,
     sourceHealth,
+    connectionRefreshes,
     verifiedCredentials,
     sourceHealthReadFailure,
     readSourceHealth,
@@ -1006,8 +1007,12 @@ function AppContent() {
                 <SourceActivityContext.Provider
                   value={{
                     refreshing:
-                      sourceHealth.refreshing || sourceRefresh.running,
+                      sourceHealth.refreshing ||
+                      sourceRefresh.running ||
+                      Object.keys(connectionRefreshes.running).length > 0 ||
+                      connectionRefreshes.active.size > 0,
                     sources: sourceHealth.sources,
+                    connectionRefreshes,
                     entries: sourceEntries,
                     catalogObservation: sourceCatalogObservation,
                     readCatalog: () => readSourceEntries().generation,

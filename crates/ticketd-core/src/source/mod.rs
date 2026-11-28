@@ -21,6 +21,7 @@ mod freshness;
 mod github;
 mod presentation;
 mod publication;
+mod refresh_activity;
 mod refresh_control;
 mod repository_routes;
 mod schedule;
@@ -73,6 +74,7 @@ pub use publication::{
     PublicationLocalData, PublicationPreview, PublicationReview, PublishOptions, PublishOutcome,
     PublishedIssue, Resolution, ResolutionAction, ResolveOptions,
 };
+pub use refresh_activity::SourceRefreshActivity;
 pub use refresh_control::{RefreshControl, RefreshProgress};
 pub use repository_routes::{SourceRepositoryProject, SourceRepositoryRoute};
 pub use schedule::{Clock, RefreshCoordinator, RefreshPolicy, Run, Skip, SystemClock};
@@ -108,6 +110,13 @@ pub struct SavedSource {
     pub secret_fields: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub session_secret_fields: Vec<String>,
+}
+
+/// Display data from the last verified connection configuration.
+#[derive(Clone, Serialize)]
+pub struct SourceConnectionPresentation {
+    pub target_labels: std::collections::BTreeMap<String, String>,
+    pub open_url: Option<String>,
 }
 
 /// The result of saving: what was stored and the discovery preview it was
@@ -631,6 +640,44 @@ impl Workspace {
         Ok(configured_sources(&self.connection)?
             .into_iter()
             .map(|source| source.saved)
+            .collect())
+    }
+
+    /// Uses the saved check result to label discovery targets without contacting the tracker.
+    pub fn source_connections_with_presentation(
+        &self,
+    ) -> Result<Vec<(SavedSource, SourceConnectionPresentation)>, Error> {
+        Ok(configured_sources(&self.connection)?
+            .into_iter()
+            .map(|source| {
+                let open_url = match source.saved.provider.as_str() {
+                    github::PROVIDER => {
+                        let site = if source.site.is_empty() {
+                            "github.com"
+                        } else {
+                            &source.site
+                        };
+                        url::Url::parse(&format!("https://{site}/"))
+                            .ok()
+                            .filter(|url| {
+                                url.has_host()
+                                    && url.username().is_empty()
+                                    && url.password().is_none()
+                                    && url.path() == "/"
+                            })
+                            .map(String::from)
+                    }
+                    "linear" => Some("https://linear.app/".into()),
+                    _ => None,
+                };
+                (
+                    source.saved,
+                    SourceConnectionPresentation {
+                        target_labels: source.derived.publication.destination_labels,
+                        open_url,
+                    },
+                )
+            })
             .collect())
     }
 
