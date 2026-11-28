@@ -813,6 +813,95 @@ fn a_clear_and_a_competing_value_remain_in_review_when_a_new_group_is_delayed() 
 }
 
 #[test]
+fn a_clear_stays_in_review_when_an_existing_groups_new_tags_arrive_late() {
+    use ticketd_core::{
+        SyncKind, SyncValue, TicketPatch,
+        sync::{
+            SyncChoice, SyncResolution,
+            remote::{RemoteKey, RemoteKind},
+        },
+    };
+
+    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    let kind = devices.workspaces[0]
+        .create_ticket_tag_group("Type", &[])
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+
+    let studio = &mut devices.workspaces[0];
+    studio.add_ticket_tag_to_group(&kind.id, "bug").unwrap();
+    let design = studio.add_ticket_tag_to_group(&kind.id, "design").unwrap();
+    let ticket = studio.create_ticket("Classified").unwrap();
+    studio.add_tag(&ticket.reference, "bug").unwrap();
+    devices.sync(0);
+
+    let layout = devices
+        .versions()
+        .into_keys()
+        .find(|key| key.kind == RemoteKind::TicketTagLayout)
+        .unwrap();
+    let omitted = [
+        layout,
+        RemoteKey::new(RemoteKind::TicketTagAppearance, &design.id),
+    ];
+    devices.remote.omit_from_next_listing(&omitted);
+    devices.sync(1);
+    let laptop = &mut devices.workspaces[1];
+    let tags = laptop.ticket_tag_vocabulary().unwrap().tags;
+    assert!(
+        tags.iter()
+            .any(|tag| tag.name == "bug" && tag.group_id.is_none())
+    );
+    assert!(tags.iter().all(|tag| tag.name != "design"));
+    assert_eq!(laptop.show_ticket(&ticket.reference).unwrap().tags, ["bug"]);
+    laptop.remove_tag(&ticket.reference, "bug").unwrap();
+
+    let studio = &mut devices.workspaces[0];
+    studio.add_tag(&ticket.reference, "design").unwrap();
+    studio
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                title: Some("Updated in Studio".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    devices.sync(0);
+    devices.remote.omit_from_next_listing(&omitted);
+    devices.sync(1);
+    let saved = devices.workspaces[1]
+        .show_ticket(&ticket.reference)
+        .unwrap();
+    assert_eq!(saved.title, "Updated in Studio");
+    assert!(saved.tags.is_empty());
+
+    devices.sync(1);
+    let laptop = &mut devices.workspaces[1];
+    let review = laptop.sync_conflict(SyncKind::Ticket, &ticket.id).unwrap();
+    assert_eq!(review.fields.len(), 1);
+    let field = &review.fields[0];
+    assert_eq!(field.local, None);
+    assert_eq!(field.remote, Some(SyncValue::Text("design".into())));
+    laptop
+        .resolve_sync_conflict(
+            SyncKind::Ticket,
+            &ticket.id,
+            &[SyncResolution {
+                field: field.field.clone(),
+                detected_at: field.detected_at.clone(),
+                choice: SyncChoice::Remote,
+            }],
+        )
+        .unwrap();
+    assert_eq!(
+        laptop.show_ticket(&ticket.reference).unwrap().tags,
+        ["design"]
+    );
+}
+
+#[test]
 fn a_tag_moved_to_a_delayed_group_does_not_restore_the_old_groups_cleared_value() {
     retain_clear_with_delayed_layout(false);
 }

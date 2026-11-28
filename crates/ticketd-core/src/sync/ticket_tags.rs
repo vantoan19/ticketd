@@ -630,15 +630,15 @@ fn pending_group_values(
 ) -> Result<BTreeMap<String, String>, Error> {
     let mut values = BTreeMap::new();
     for (group, tag) in encoded_group_values(&record.fields) {
-        // The encoded pair precedes its layout if this tag still belongs to
-        // another group here and this device has never applied the new pair.
+        // The encoded pair can precede its layout. Keep a pair that is absent
+        // from the current layout and that this device has never applied.
         // Previously seen pairs and removed groups follow the current layout.
         let waiting: bool = connection
             .prepare_cached(
                 "SELECT NOT EXISTS(SELECT 1 FROM ticket_tag_sync_known_groups WHERE id = ?1)
                  OR (
                      EXISTS(SELECT 1 FROM ticket_tag_groups WHERE id = ?1)
-                     AND EXISTS(SELECT 1 FROM ticket_tag_definitions WHERE tag_name = ?2 AND group_id <> ?1)
+                     AND NOT EXISTS(SELECT 1 FROM ticket_tag_definitions WHERE tag_name = ?2 AND group_id = ?1)
                      AND NOT EXISTS(SELECT 1 FROM ticket_tag_sync_known_memberships WHERE tag_name = ?2 AND group_id = ?1)
                  )",
             )?
