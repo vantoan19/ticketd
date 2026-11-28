@@ -44,14 +44,7 @@ export type Shortcut = {
   label: string;
   /** One sentence where the label alone would surprise. */
   note?: string;
-  /** The key only works while Chat is on; Settings hides it otherwise. */
-  needs?: "chat";
 };
-
-/** Whether the key does nothing while Chat is off (the default). */
-export function requiresChat(item: Pick<Shortcut, "scope" | "needs">) {
-  return item.scope === "Chat" || item.needs === "chat";
-}
 
 export const SCOPE_CAPTIONS: Record<ShortcutScope, string> = {
   Everywhere:
@@ -107,7 +100,6 @@ export const SHORTCUTS = [
     keys: [[...keys]],
     scope: "Lists" as const,
     label,
-    ...(id === "inbox-open" && { needs: "chat" as const }),
   })),
   {
     id: "command-palette",
@@ -132,7 +124,6 @@ export const SHORTCUTS = [
     sequences: [[["G"], [key]]],
     scope: "Everywhere" as const,
     label,
-    ...(id === "go-chats" && { needs: "chat" as const }),
   })),
   {
     id: "new-ticket",
@@ -151,7 +142,6 @@ export const SHORTCUTS = [
     keys: [["Mod", "L"]],
     scope: "Everywhere",
     label: "Add the selected text to a Chat",
-    needs: "chat",
     note: "Select text in a Document, a description or an update first.",
   },
   {
@@ -293,6 +283,7 @@ export const SHORTCUTS = [
       ["ticket-plan", "L", "Move to Plan"],
       ["ticket-tags", "T", "Edit tags"],
       ["ticket-reminder", "H", "Remind me"],
+      ["ticket-follow", "F", "Follow ticket"],
       ["ticket-update", "R", "Write an update"],
     ] as const
   ).map(([id, key, label]) => ({
@@ -306,6 +297,47 @@ export const SHORTCUTS = [
     keys: [["Mod", "Shift", "C"]],
     scope: "Ticket",
     label: "Copy reference",
+  },
+  {
+    id: "ticket-agent-chat",
+    keys: [["O"]],
+    scope: "Ticket",
+    label: "Open the agent’s Chat",
+    note: "While the open ticket shows an agent.",
+  },
+  {
+    id: "ticket-find-description",
+    keys: [["Mod", "F"]],
+    scope: "Ticket",
+    label: "Find in the description",
+  },
+  {
+    id: "ticket-review-done",
+    keys: [["Mod", "Enter"]],
+    scope: "Ticket",
+    label: "Move a ticket in review to Done",
+    note: "On a Ready for review card, outside a text field.",
+  },
+  {
+    id: "ticket-review-send-back",
+    keys: [["B"]],
+    scope: "Ticket",
+    label: "Send work back",
+    note: "On a Ready for review card, outside a menu or text field.",
+  },
+  {
+    id: "ticket-add-blocker",
+    keys: [["B"]],
+    scope: "Ticket",
+    label: "Add a blocker",
+    note: "In the Add ticket property menu or the blockers popover.",
+  },
+  {
+    id: "ticket-review-send-back-submit",
+    keys: [["Mod", "Enter"]],
+    scope: "Ticket",
+    label: "Send back with the update",
+    note: "In the Send back field.",
   },
   {
     id: "ticket-edit",

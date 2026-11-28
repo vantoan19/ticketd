@@ -34,7 +34,7 @@ export function Disclosure({
 }: {
   label: ReactNode;
   "aria-label"?: string;
-  count?: number;
+  count?: number | string;
   variant?: "gutter";
   defaultOpen?: boolean;
   open?: boolean;
@@ -65,7 +65,7 @@ export function Disclosure({
       {/* Kept mounted while closed, as <details> is, so state inside survives;
           Expand keeps it inert and out of the accessibility tree. */}
       <Expand open={open}>
-        <div id={body} className="ui-disclosure-body">
+        <div id={body} className="ui-disclosure-body" aria-hidden={!open}>
           {children}
         </div>
       </Expand>

@@ -251,8 +251,8 @@ test("an empty Plan offers Add tickets from Overview, Board and Flow", async () 
     within(overview).queryByRole("toolbar", { name: "Plan progress" }),
   ).toBeNull();
   expect(
-    screen.queryByRole("button", { name: "Plan it with an agent" }),
-  ).toBeNull();
+    within(overview).getByRole("button", { name: "Plan it with an agent" }),
+  ).toBeTruthy();
 
   fireEvent.click(screen.getByRole("radio", { name: "Board" }));
   expect(await screen.findByText(noTickets)).toBeTruthy();
@@ -303,7 +303,6 @@ test.each([
   async ({ view, spec, prompt }) => {
     tickets = [];
     if (spec) documents = [spec];
-    setPreference("chat", true);
     setPreference("notifyChats", false);
     const chat = createHostChatClient({
       ...tauriBridge(),
@@ -369,7 +368,6 @@ test.each([
   async ({ archived, spec, prompt }) => {
     plans = [{ id: "e1", name: "Launch", archived, purpose: "" }];
     documents = [spec];
-    setPreference("chat", true);
     setPreference("notifyChats", false);
     const chat = createHostChatClient({
       ...tauriBridge(),
@@ -434,8 +432,8 @@ test("the header counts the Plan's tickets and its progress, and Remove from Pla
   });
   await openLaunch();
   expect(
-    screen.queryByRole("button", { name: "Start a chat with this plan" }),
-  ).toBeNull();
+    screen.getByRole("button", { name: "Start a chat with this plan" }),
+  ).toBeTruthy();
   expect(within(context()).getByText("1 of 2 done")).toBeTruthy();
   fireEvent.click(screen.getByRole("radio", { name: "List" }));
   // An active Plan shows no state chip (plans PL-05).

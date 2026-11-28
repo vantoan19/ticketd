@@ -159,6 +159,9 @@ export const chatSummarySchema = z.object({
   harness_name: z.string(),
   /** Absent while the folder is missing. */
   folder_name: z.string().nullish(),
+  /** The main agent’s reported model and whether its turn is running. */
+  model: z.string().nullish(),
+  turn_running: z.boolean().optional(),
   first_ticket: z.string().nullish(),
   project: projectRefSchema.nullish(),
   /** The linked tickets, in link order: the row's context item. */
@@ -232,21 +235,6 @@ export const harnessStatusSchema = z.object({
   version: z.string().nullish(),
 });
 export type HarnessStatus = z.infer<typeof harnessStatusSchema>;
-
-/**
- * Whether a harness's program is on this computer, and its version. Read
- * without opening a session or checking a sign-in, so it is safe while Chats
- * are off.
- */
-export const harnessInstallationSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  mark_id: z.string().optional(),
-  installed: z.boolean(),
-  version: z.string().nullish(),
-  path: z.string().nullish(),
-});
-export type HarnessInstallation = z.infer<typeof harnessInstallationSchema>;
 
 export const harnessInfoSchema = z.object({
   id: z.string(),
@@ -633,6 +621,8 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
     folded: z.boolean().nullish(),
     /** Exactly what would run, when the subject shortens it or says it as sentences. */
     command: z.string().nullish(),
+    /** An execution folder that differs from the Chat’s folder. */
+    folder: z.string().nullish(),
     /** A command that only calls ticketd, said after the title ("wants to"). */
     ticketd: z.array(ticketdCallSchema).nullish(),
   }),
@@ -1021,7 +1011,7 @@ export type HistorySelection =
 export type Unsubscribe = () => void;
 
 /**
- * What turning Chat off or quitting would stop: Chats working or waiting, and
+ * What quitting would stop: Chats working or waiting, and
  * Automation runs that are going. A run's own Chat counts as its run.
  */
 export interface Stopping {
@@ -1030,13 +1020,15 @@ export interface Stopping {
 }
 
 /**
- * A command the host refused. `stale` means the request, turn or runtime it
+ * A command the host couldn't complete. `stale` means the request, turn or runtime it
  * named is no longer current; the view shows the current state instead. `gone`
- * means the file it named is no longer there.
+ * means the file it named is no longer there. `contact_lost` leaves the delivery
+ * of an answer unknown.
  */
 export class ChatError extends Error {
   constructor(
-    readonly code: "stale" | "gone" | "failed" | "project_archived",
+    readonly code:
+      "stale" | "gone" | "failed" | "project_archived" | "contact_lost",
     message: string,
   ) {
     super(message);
@@ -1047,18 +1039,12 @@ export type QueueEditSave = { commandId: string; messageIds: string[] };
 export type QueueEditStatus = { saved: string[]; removed: string[] };
 
 export interface ChatClient {
-  /** The Experimental switch. Off by default. */
-  getEnabled(): Promise<boolean>;
-  /** Turning off stops working Chats first; the caller has already confirmed. */
-  setEnabled(enabled: boolean): Promise<void>;
   overview(): Promise<ChatOverview>;
   /** Fires when any Chat's summary changes; never tied to the workspace poll. */
   subscribeOverview(listener: (overview: ChatOverview) => void): Unsubscribe;
   listChats(scope: Retention): Promise<ChatSummary[]>;
-  /** Probes installation and sign-in again on every call. Only while Chats are on. */
+  /** Probes installation and sign-in again on every call. */
   harnesses(): Promise<HarnessStatus[]>;
-  /** Which programs are installed, with versions; checks no sign-in, works with Chats off. */
-  installedHarnesses(): Promise<HarnessInstallation[]>;
   /** Compiled-in harness data, without probing installations or starting Chat. */
   harnessCatalog(): Promise<HarnessInfo[]>;
   /** What a harness offers before a session; asked of the harness once per version. */
@@ -1094,16 +1080,18 @@ export interface ChatClient {
     effort?: string;
     permission?: string;
   }): Promise<CreatedChat>;
+  /** Give each open request its own signal to cancel and claim its feed. */
   openChat(
     id: string,
-    historyStart?: number,
-    loadEarlier?: boolean,
+    signal?: AbortSignal,
+    history?: { start: number; loadEarlier?: boolean },
   ): Promise<ChatSnapshot>;
-  /** Changes after `cursor`, in order. */
+  /** Changes after `cursor`, in order. Use the same signal as the open. */
   subscribe(
     id: string,
     cursor: number,
     listener: (change: ChatChange) => void,
+    signal?: AbortSignal,
   ): Unsubscribe;
   /**
    * Starts a turn, or steers the one in progress; the host queues it when steering is known not to have been accepted.
@@ -1215,24 +1203,20 @@ export interface ChatClient {
   /** The person had the transcript in view through `itemId`; kept with the Chat. */
   readThrough(id: string, itemId: string): Promise<void>;
   setMuted(id: string, muted: boolean): Promise<void>;
-  /** Settings > Agents > Notify me about Chats, as the person last chose it. */
+  /** Settings > Attention > Chat notifications, as the person last chose it. */
   setNotify(enabled: boolean): Promise<void>;
   /** The person clicked a Chat's system notification. */
   onOpenRequested(listener: (request: OpenRequest) => void): Unsubscribe;
-  /** What turning Chat off would stop now, for its confirmation. */
-  stopping(): Promise<Stopping>;
   /** Quit was asked for; it would stop `stopping`. */
   onQuitRequested(listener: (stopping: Stopping) => void): Unsubscribe;
   answerQuit(quit: boolean): Promise<void>;
 }
 
 /**
- * Stands in until the host commands are wired: Chat reads as off and cannot
- * be turned on, so no Chat screen renders.
+ * Stands in until the host commands are wired.
  */
 export const unavailableChatClient: ChatClient = new Proxy({} as ChatClient, {
   get: (_, method: string) => {
-    if (method === "getEnabled") return async () => false;
     if (
       method === "subscribeOverview" ||
       method === "onQuitRequested" ||

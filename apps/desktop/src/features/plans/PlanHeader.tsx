@@ -74,7 +74,7 @@ export function PlanHeader({
   controls?: ReactNode;
 }) {
   const { view, loadError, pending, adding, setAdding } = state;
-  const { enabled: chatsEnabled, requestChat } = useChatFeature();
+  const { requestChat } = useChatFeature();
   const act = usePlanAction(state);
   const openGraph = useContext(ContextGraphNavigation);
   const [renaming, setRenaming] = useState(false);
@@ -240,7 +240,7 @@ export function PlanHeader({
         }
         actions={
           <>
-            {chatsEnabled && view && !loadError && (
+            {view && !loadError && (
               <span className="plan-start-chat">
                 <Tooltip content="Start a chat with this plan" side="bottom">
                   <Button

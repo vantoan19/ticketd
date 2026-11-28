@@ -1,0 +1,21 @@
+.ticket-files {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+.ticket-files-grid.file-grid {
+  grid-template-columns: repeat(auto-fill, var(--ticket-file-width));
+}
+.ticket-files-grid:not([data-show-all]) {
+  /* WebKit can subtract the horizontal scrollbar from a grid's only row.
+     A flex row sizes to its cards before allocating the scrollbar. */
+  display: flex;
+  margin: -2px;
+  padding: 2px;
+  scroll-padding-inline: 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.ticket-files-grid:not([data-show-all]) > li {
+  flex: none;
+}

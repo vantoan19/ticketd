@@ -67,7 +67,6 @@ async fn probes_a_third_registered_adapter_and_exposes_its_declared_reach() {
         .find(|entry| entry["id"] == "fixture-harness")
         .expect("registered fixture descriptor");
     assert_eq!(descriptor["unattended"], serde_json::Value::Null);
-    chats.set_enabled(true).await;
     let statuses = chats.harnesses().await.unwrap();
     for id in ["claude-code", "codex", "fixture-harness"] {
         assert!(
@@ -119,7 +118,6 @@ impl Fixture {
             unavailable,
             None,
         );
-        chats.set_enabled(true).await;
         Self { dir, fake, chats }
     }
 
@@ -200,35 +198,19 @@ fn turn() -> NativeTurnId {
 }
 
 #[tokio::test(start_paused = true)]
-async fn chat_does_nothing_while_the_switch_is_off_and_turning_it_off_stops_running_chats() {
+async fn chats_are_available_as_soon_as_the_service_is_created() {
     let f = Fixture::new().await;
-    f.chats.set_enabled(false).await;
-    let refused = f.chats.create(f.input("first")).await.unwrap_err();
-    assert_eq!(refused.message, "Chat is turned off in Settings › Agents.");
     assert_eq!(f.chats.working(), 0);
-    assert_eq!(
-        close_action(f.chats.enabled(), f.chats.stopping(), false),
-        CloseAction::Exit
-    );
+    assert_eq!(close_action(f.chats.stopping(), false), CloseAction::Exit);
 
-    f.chats.set_enabled(true).await;
     f.chat().await;
     assert_eq!(f.chats.working(), 1);
     assert_eq!(f.chats.overview().unwrap().working, 1);
     assert_eq!(
-        close_action(f.chats.enabled(), f.chats.stopping(), false),
+        close_action(f.chats.stopping(), false),
         CloseAction::KeepRunning
     );
-
-    let unconfirmed = f.chats.set_enabled(false).await;
-
-    assert!(unconfirmed.is_empty());
-    assert_eq!(f.chats.working(), 0);
-    assert!(f.chats.list(ChatListFilter::Active).is_err());
-    assert_eq!(
-        f.core().list_chats(ChatListFilter::Active).unwrap().len(),
-        1
-    );
+    assert_eq!(f.chats.list(ChatListFilter::Active).unwrap().len(), 1);
 }
 
 fn offered(id: &str, is_default: bool) -> ticketd_chat_host::SettingOption {
@@ -354,7 +336,6 @@ esac
         Vec::new(),
         None,
     );
-    chats.set_enabled(true).await;
     let harnesses = chats.harnesses().await.unwrap();
     assert!(
         harnesses
@@ -426,10 +407,9 @@ fn closing_keeps_chats_running_only_when_some_are_working_and_quit_asks_before_s
     let none = Stopping::default();
     let chats = Stopping { chats: 2, runs: 0 };
     let run = Stopping { chats: 0, runs: 1 };
-    assert_eq!(close_action(false, none, false), CloseAction::Exit);
-    assert_eq!(close_action(true, none, false), CloseAction::Exit);
-    assert_eq!(close_action(true, chats, false), CloseAction::KeepRunning);
-    assert_eq!(close_action(true, run, false), CloseAction::KeepRunning);
+    assert_eq!(close_action(none, false), CloseAction::Exit);
+    assert_eq!(close_action(chats, false), CloseAction::KeepRunning);
+    assert_eq!(close_action(run, false), CloseAction::KeepRunning);
     assert_eq!(quit_action(none, false), QuitAction::Quit);
     assert_eq!(quit_action(chats, false), QuitAction::Confirm(chats));
     assert_eq!(quit_action(run, false), QuitAction::Confirm(run));
@@ -513,21 +493,12 @@ async fn what_would_be_stopped_counts_runs_that_are_going_apart_from_working_cha
     f.chat().await;
     assert_eq!(f.chats.working(), 2, "both harnesses are working");
     assert_eq!(f.chats.stopping(), Stopping { chats: 1, runs: 1 });
-
-    f.chats.set_enabled(false).await;
-    assert_eq!(f.chats.stopping(), Stopping::default());
 }
 
 #[tokio::test(start_paused = true)]
 async fn closing_keeps_ticketd_in_the_tray_while_an_automation_is_on() {
     let f = Fixture::new().await;
-    let closing = || {
-        close_action(
-            f.chats.enabled(),
-            f.chats.stopping(),
-            f.chats.automations_on(),
-        )
-    };
+    let closing = || close_action(f.chats.stopping(), f.chats.automations_on());
     assert_eq!(closing(), CloseAction::Exit);
 
     // No Chat is working: the Automation alone keeps ticketd running.
@@ -554,13 +525,6 @@ async fn closing_keeps_ticketd_in_the_tray_while_an_automation_is_on() {
 
     core.set_automation_enabled(&automation.id, false).unwrap();
     assert_eq!(closing(), CloseAction::Exit);
-}
-
-#[test]
-fn an_automation_that_is_on_does_not_keep_ticketd_running_while_chat_is_off() {
-    // With Chat off nothing runs Automations, so there is nothing to stay for.
-    let run = Stopping { chats: 0, runs: 1 };
-    assert_eq!(close_action(false, run, true), CloseAction::Exit);
 }
 
 #[test]
@@ -760,6 +724,18 @@ async fn a_view_follows_numbered_changes_in_ticketd_terms_and_answers_only_live_
     settle().await;
     let again = f.chats.answer(&id, request_id, allow()).await;
     assert_eq!(again.unwrap_err().code, "stale");
+}
+
+#[test]
+fn a_lost_answer_has_a_distinct_bridge_failure_code() {
+    let failure = ChatFailure::from(HostError::ContactLost);
+    assert_eq!(
+        serde_json::to_value(failure).unwrap(),
+        json!({
+            "code": "contact_lost",
+            "message": HostError::ContactLost.to_string(),
+        }),
+    );
 }
 
 fn command_tool(item: &str, command: &str, status: ToolStatus) -> EventKind {

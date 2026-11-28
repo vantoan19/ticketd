@@ -23,7 +23,7 @@ export function PlanEmptyState({
   variant?: "block" | "overview";
 }) {
   const titleId = useId();
-  const { enabled, requestChat } = useChatFeature();
+  const { requestChat } = useChatFeature();
   const { archived, name, spec_document_id } = view.plan;
   const copy = emptyCopy(archived ? "plan-archived" : "plan-start");
   const overview = variant === "overview";
@@ -44,18 +44,16 @@ export function PlanEmptyState({
   }
   const actions = !archived && (
     <>
-      {enabled && (
-        <Button
-          variant={overview ? "default" : "outline"}
-          size="sm"
-          onClick={planWithAgent}
-        >
-          {overview && (
-            <MessagesSquare data-icon="inline-start" aria-hidden="true" />
-          )}
-          Plan it with an agent
-        </Button>
-      )}
+      <Button
+        variant={overview ? "default" : "outline"}
+        size="sm"
+        onClick={planWithAgent}
+      >
+        {overview && (
+          <MessagesSquare data-icon="inline-start" aria-hidden="true" />
+        )}
+        Plan it with an agent
+      </Button>
       <Button variant="outline" size="sm" onClick={onAdd}>
         {overview && <Plus data-icon="inline-start" aria-hidden="true" />}
         {copy.action}

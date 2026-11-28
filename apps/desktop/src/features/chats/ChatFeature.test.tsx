@@ -13,11 +13,6 @@ import { App } from "@/app/App";
 import { ChatClientContext } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { LinkPicker } from "@/features/chats/LinkPicker";
-import { ExperimentalCard } from "@/features/chats/ExperimentalCard";
-import {
-  SettingsStateContext,
-  type SettingsState,
-} from "@/features/settings/use-settings-state";
 import {
   chatState,
   createMockChatClient,
@@ -101,123 +96,11 @@ const waitingChat = () => ({
 const settings = (client: MockChatClient) =>
   render(
     <ChatClientContext value={client}>
-      <ChatProvider>
-        <ExperimentalCard />
-      </ChatProvider>
+      <ChatProvider>{null}</ChatProvider>
     </ChatClientContext>,
   );
-const chatSwitch = () => screen.getByRole("switch", { name: /^Chats/ });
-
-test("Chat is off by default and turns on at once", async () => {
-  const client = createMockChatClient();
-  settings(client);
-  expect(chatSwitch().getAttribute("aria-checked")).toBe("false");
-  fireEvent.click(chatSwitch());
-  await waitFor(() =>
-    expect(chatSwitch().getAttribute("aria-checked")).toBe("true"),
-  );
-  expect(await client.getEnabled()).toBe(true);
-});
-
-test("the Chats row is marked Experimental, explains itself, and its footer links to About", async () => {
-  const openPage = vi.fn();
-  const state: SettingsState = {
-    query: "",
-    setQuery: () => {},
-    openPage,
-    needsSetup: {},
-    refreshIndicators: () => {},
-  };
-  render(
-    <SettingsStateContext.Provider value={state}>
-      <ChatClientContext value={createMockChatClient()}>
-        <ChatProvider>
-          <ExperimentalCard />
-        </ChatProvider>
-      </ChatClientContext>
-    </SettingsStateContext.Provider>,
-  );
-  expect(screen.getByText("Experimental")).toBeTruthy();
-  expect(
-    screen.getByText(
-      "Start your agents from ticketd and follow their work beside your tickets.",
-    ),
-  ).toBeTruthy();
-  expect(
-    screen.getByText("Not yet tested with every subscription plan."),
-  ).toBeTruthy();
-  // The old callout is gone; its line is the footer now.
-  expect(screen.queryByText(/Not yet qualified/)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Report an issue" }));
-  expect(openPage).toHaveBeenCalledWith("about");
-});
-
-test("turning Chat off while Chats work asks first, and stops them only on confirmation", async () => {
-  const client = createMockChatClient({
-    enabled: true,
-    chats: [waitingChat()],
-  });
-  settings(client);
-  await waitFor(() =>
-    expect(chatSwitch().getAttribute("aria-checked")).toBe("true"),
-  );
-  fireEvent.click(chatSwitch());
-  let dialog = await screen.findByRole("dialog", { name: "Turn off Chat?" });
-  expect(dialog.textContent).toContain(
-    "1 Chat is working. Turning Chat off stops it first.",
-  );
-  fireEvent.click(within(dialog).getByRole("button", { name: "Keep Chat on" }));
-  expect(await client.getEnabled()).toBe(true);
-  expect((await client.openChat("c1")).chat.activity).toBe("waiting");
-
-  fireEvent.click(chatSwitch());
-  dialog = await screen.findByRole("dialog", { name: "Turn off Chat?" });
-  fireEvent.click(
-    within(dialog).getByRole("button", { name: "Stop it and turn off" }),
-  );
-  await waitFor(() =>
-    expect(chatSwitch().getAttribute("aria-checked")).toBe("false"),
-  );
-  // The Chat is kept, stopped, and will not restart by itself.
-  expect((await client.openChat("c1")).chat.activity).toBe("interrupted");
-});
-
-test("turning Chat off while a run is going and no Chat works asks first, naming both", async () => {
-  const client = createMockChatClient({ enabled: true });
-  client.runsGoing = 2;
-  settings(client);
-  await waitFor(() =>
-    expect(chatSwitch().getAttribute("aria-checked")).toBe("true"),
-  );
-  fireEvent.click(chatSwitch());
-  let dialog = await screen.findByRole("dialog", { name: "Turn off Chat?" });
-  expect(dialog.textContent).toContain(
-    "2 runs are working. Turning Chat off stops them first.",
-  );
-  // #387 M28: what happens to the runs it stops, and to queued ones.
-  expect(dialog.textContent).toContain(
-    "A stopped run ends as Needs attention. Queued runs wait until Chat is on again.",
-  );
-  fireEvent.click(within(dialog).getByRole("button", { name: "Keep Chat on" }));
-  expect(await client.getEnabled()).toBe(true);
-
-  client.runsGoing = 1;
-  await client.createChat({
-    command_id: "c",
-    harness_id: "codex",
-    folder: null,
-    links: [],
-    message: "go",
-  });
-  fireEvent.click(chatSwitch());
-  dialog = await screen.findByRole("dialog", { name: "Turn off Chat?" });
-  expect(dialog.textContent).toContain(
-    "1 Chat and 1 run are working. Turning Chat off stops them first.",
-  );
-});
-
 test("Quit names the runs it would stop", async () => {
-  const client = createMockChatClient({ enabled: true });
+  const client = createMockChatClient();
   client.runsGoing = 1;
   settings(client);
   act(() => client.requestQuit());
@@ -230,7 +113,6 @@ test("Quit names the runs it would stop", async () => {
 
 test("working Chats show a spinner in each row until work stops", async () => {
   const client = createMockChatClient({
-    enabled: true,
     chats: [
       { chat: chatState({ id: "c1", title: "Limiter", activity: "working" }) },
       {
@@ -266,10 +148,7 @@ test("working Chats show a spinner in each row until work stops", async () => {
 });
 
 test("Quit asks before stopping working Chats; Cancel leaves them running", async () => {
-  const client = createMockChatClient({
-    enabled: true,
-    chats: [waitingChat()],
-  });
+  const client = createMockChatClient({ chats: [waitingChat()] });
   settings(client);
   act(() => client.requestQuit());
   let dialog = await screen.findByRole("dialog", { name: "Quit ticketd?" });
@@ -287,7 +166,7 @@ test("Quit asks before stopping working Chats; Cancel leaves them running", asyn
 });
 
 test("Quit goes straight through when no Chat is working", async () => {
-  const client = createMockChatClient({ enabled: true });
+  const client = createMockChatClient();
   settings(client);
   act(() => client.requestQuit());
   await waitFor(() => expect(client.quit).toBe(true));
@@ -301,22 +180,9 @@ const app = (client: MockChatClient) =>
     </ChatClientContext>,
   );
 
-test("with Chat off, nothing about Chat is in the workspace", async () => {
-  app(createMockChatClient({ chats: [waitingChat()] }));
-  await screen.findByRole("button", { name: /All tickets/ });
-  expect(screen.queryByRole("button", { name: /^Chats/ })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Automations" })).toBeNull();
-  // Capture moved from the header to the shared palette.
-  expect(
-    screen.queryByRole("button", { name: "Capture a thought" }),
-  ).toBeNull();
-  expect(
-    screen.queryByRole("button", { name: "More ways to create" }),
-  ).toBeNull();
-});
-
-test("with Chat on, Automations opens from the sidebar", async () => {
-  app(createMockChatClient({ enabled: true }));
+test("Chats and Automations are available with a saved experimental opt-out", async () => {
+  localStorage.setItem("ticketd.preferences", JSON.stringify({ chat: false }));
+  app(createMockChatClient());
   await screen.findByRole("button", { name: "Chats" });
   const entry = await screen.findByRole("button", { name: "Automations" });
   fireEvent.click(entry);
@@ -328,11 +194,8 @@ test("with Chat on, Automations opens from the sidebar", async () => {
   expect(await screen.findByRole("list", { name: "Agents" })).toBeTruthy();
 });
 
-test("with Chat on, the sidebar entry says how many Chats wait and opens them", async () => {
-  const client = createMockChatClient({
-    enabled: true,
-    chats: [waitingChat()],
-  });
+test("the sidebar entry says how many Chats wait and opens them", async () => {
+  const client = createMockChatClient({ chats: [waitingChat()] });
   app(client);
   const entry = await screen.findByRole("button", {
     name: "Chats, 1 waiting",
@@ -356,9 +219,8 @@ test("with Chat on, the sidebar entry says how many Chats wait and opens them", 
   ).toBeTruthy();
 });
 
-test("with Chat on, a clicked notification opens its Chat on the first visit to Chats", async () => {
+test("a clicked notification opens its Chat on the first visit to Chats", async () => {
   const client = createMockChatClient({
-    enabled: true,
     chats: [{ chat: chatState({ id: "c1", title: "Limiter" }), items: [] }],
   });
   app(client);

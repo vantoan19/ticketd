@@ -78,8 +78,8 @@ const HISTORY_ITEMS: usize = 10_000;
 const RESTORING_WORKSPACE: &str =
     "The workspace is being restored from a backup. Try again when it has finished.";
 
-/// A refused request. `stale` means the request, turn or runtime it named is no longer
-/// current; the message is shown to the person as it is.
+/// A Chat command failure. `stale` names a request, turn or runtime that is no
+/// longer current. `contact_lost` means an answer's delivery is unknown.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChatFailure {
     pub code: &'static str,
@@ -116,6 +116,10 @@ impl From<HostError> for ChatFailure {
     fn from(error: HostError) -> Self {
         match error {
             HostError::InteractionExpired | HostError::SubAgentGone => stale(error.to_string()),
+            HostError::ContactLost => Self {
+                code: "contact_lost",
+                message: error.to_string(),
+            },
             HostError::Core(error) => error.into(),
             other => failed(other.to_string()),
         }
@@ -390,20 +394,6 @@ pub struct HarnessStatus {
     pub path: Option<String>,
     /// The version number it reported ("2.1.322"), when it was found and said one.
     pub version: Option<String>,
-}
-
-/// Whether a harness's program is on this computer, found without opening a session
-/// or checking a sign-in.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HarnessInstallation {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub mark_id: &'static str,
-    pub installed: bool,
-    /// The version number it reported ("2.1.322").
-    pub version: Option<String>,
-    /// The executable that was found.
-    pub path: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -982,9 +972,6 @@ pub struct Chats {
     /// Why a harness has no adapter in this run, by harness id.
     unavailable: Vec<(&'static str, String)>,
     context: Option<ContextSource>,
-    /// The Experimental switch. The interface keeps the person's choice and tells the
-    /// backend at startup; until then Chat is off and nothing can run.
-    enabled: AtomicBool,
     /// Serializes the start of replacement with admission and the New Chat save.
     restore_state: Mutex<RestoreState>,
     restore_owner: tokio::sync::Mutex<()>,
@@ -1000,7 +987,7 @@ pub struct Chats {
     missing_folders: Mutex<HashSet<String>>,
     /// The main window has focus: an open Chat is in view only while it does.
     focused: AtomicBool,
-    /// Settings > Agents > Notify me about Chats. The interface keeps the choice.
+    /// Settings > Attention > Chat notifications. The interface keeps the choice.
     notify: AtomicBool,
     /// What each harness offered when last asked, with the version it was asked at:
     /// probing starts a harness process, so it is repeated only for a new version.
@@ -1045,7 +1032,6 @@ impl Chats {
             adapters,
             unavailable,
             context,
-            enabled: AtomicBool::new(false),
             restore_state: Mutex::default(),
             restore_owner: tokio::sync::Mutex::new(()),
             host: Mutex::new(None),
@@ -1055,7 +1041,8 @@ impl Chats {
             fresh: Mutex::new(HashMap::new()),
             missing_folders: Mutex::new(HashSet::new()),
             focused: AtomicBool::new(true),
-            notify: AtomicBool::new(true),
+            // Wait for the page to report the saved notification preference.
+            notify: AtomicBool::new(false),
             options: Mutex::new(HashMap::new()),
             versions: Mutex::new(HashMap::new()),
             built_rows: Mutex::default(),
@@ -1088,20 +1075,16 @@ impl Chats {
         Ok((self.open_workspace)()?)
     }
 
-    /// The one host of this process, started the first time Chat is used while it is on.
-    /// Must be called inside the async runtime: the host starts its tasks on it.
+    /// The one host of this process, started on first use.
     fn host(&self) -> Outcome<ChatHost> {
-        if !self.enabled() {
-            return Err(failed("Chat is turned off in Settings › Agents."));
-        }
-        self.started_or_start().map_err(|error| match error {
+        self.automation_host().map_err(|error| match error {
             HostError::Restoring => failed(RESTORING_WORKSPACE),
             error => error.into(),
         })
     }
 
     /// The one host, started if it has not been yet.
-    fn started_or_start(&self) -> Result<ChatHost, HostError> {
+    pub fn automation_host(&self) -> Result<ChatHost, HostError> {
         let restore = lock(&self.restore_state);
         if restore.replacing {
             return Err(HostError::Restoring);
@@ -1117,21 +1100,6 @@ impl Chats {
         )?;
         *host = Some(started.clone());
         Ok(started)
-    }
-
-    /// The host for Automation runs, or why nothing may run: Chat is off
-    /// (`HostError::TurnedOff`), a backup is being restored (`HostError::Restoring`), or
-    /// the host could not start. A run whose agent cannot start says which.
-    pub fn automation_host(&self) -> Result<ChatHost, HostError> {
-        if !self.enabled() {
-            return Err(HostError::TurnedOff);
-        }
-        self.started_or_start()
-    }
-
-    /// Starts the host if Chat is on, so its change signal can be watched.
-    pub fn start(&self) -> Outcome<()> {
-        self.host().map(|_| ())
     }
 
     /// Hold through a New Chat's write, so a restore cannot start across the check.
@@ -1167,26 +1135,6 @@ impl Chats {
             .unwrap_or_else(ChatLive::idle)
     }
 
-    pub fn enabled(&self) -> bool {
-        self.enabled.load(Ordering::SeqCst)
-    }
-
-    /// Turning Chat off stops every running Chat first; the interface has already asked.
-    /// Returns the Chats whose harness could not be confirmed stopped.
-    pub async fn set_enabled(&self, enabled: bool) -> Vec<UnconfirmedCleanup> {
-        self.enabled.store(enabled, Ordering::SeqCst);
-        match self.started_host() {
-            // The host refuses on every clone of it, including one a command took
-            // while Chat was still on.
-            Some(host) if !enabled => host.turn_off().await,
-            Some(host) => {
-                host.turn_on();
-                Vec::new()
-            }
-            None => Vec::new(),
-        }
-    }
-
     /// Chats with work in progress or a request waiting, which Quit or closing would affect.
     pub fn working(&self) -> usize {
         let live = self.started_host().map(|host| host.live());
@@ -1196,13 +1144,10 @@ impl Chats {
             .count()
     }
 
-    /// What turning Chat off or quitting would stop now. With Chat off nothing runs.
+    /// What quitting would stop now.
     /// Runs are read from the Workspace, so one between agents counts too; when it
     /// cannot be read, every live Chat counts as a Chat rather than nothing at all.
     pub fn stopping(&self) -> Stopping {
-        if !self.enabled() {
-            return Stopping::default();
-        }
         let mut live = self
             .started_host()
             .map(|host| host.live())
@@ -1325,9 +1270,9 @@ impl Chats {
         }))
     }
 
-    /// Moves when any Chat may have changed; `None` until the host has started.
-    pub fn changed(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
-        self.started_host().map(|host| host.changed())
+    /// Starts the host and subscribes to its change signal.
+    pub fn changed(&self) -> Outcome<watch::Receiver<u64>> {
+        Ok(self.host()?.changed())
     }
 
     /// "active", "archived" or "trashed", to open the Chat under the right list.
@@ -1598,9 +1543,6 @@ impl Chats {
     }
 
     pub fn overview(&self) -> Outcome<Overview> {
-        if !self.enabled() {
-            return Ok(Overview::default());
-        }
         Ok(self.overview_digest()?.0)
     }
 
@@ -1677,40 +1619,6 @@ impl Chats {
 
     pub fn harness_catalog(&self) -> Vec<HarnessInfo> {
         self.catalog().into_iter().map(HarnessInfo::from).collect()
-    }
-
-    /// Which harness programs are on this computer, with their versions, even when
-    /// Chat is off. Each is only asked for its version: no session starts and no
-    /// sign-in is checked (`harnesses` does that, and only while Chat is on).
-    pub async fn installed_harnesses(&self) -> Vec<HarnessInstallation> {
-        let mut probes = tokio::task::JoinSet::new();
-        for (index, entry) in REGISTRATIONS.iter().enumerate() {
-            probes.spawn(async move { (index, entry.installation().await) });
-        }
-        let mut found = Vec::new();
-        while let Some(result) = probes.join_next().await {
-            // A probe that panicked is a program we could not find.
-            let Ok((index, installation)) = result else {
-                continue;
-            };
-            let descriptor = REGISTRATIONS[index].descriptor;
-            found.push((
-                index,
-                HarnessInstallation {
-                    id: descriptor.key.as_str(),
-                    name: descriptor.name,
-                    mark_id: descriptor.mark_id,
-                    installed: installation.is_some(),
-                    version: installation
-                        .as_ref()
-                        .and_then(|found| found.version.as_deref())
-                        .map(|text| version_number(text).to_owned()),
-                    path: installation.map(|found| found.executable.display().to_string()),
-                },
-            ));
-        }
-        found.sort_unstable_by_key(|(index, _)| *index);
-        found.into_iter().map(|(_, harness)| harness).collect()
     }
 
     /// What the installed harness offers before a session: its models with their
@@ -3173,9 +3081,9 @@ pub enum CloseAction {
 }
 
 /// ticketd stays for a Chat that is working, a run that is going, and an Automation
-/// that is on, which may start a run at any time. With Chat off none of them runs.
-pub fn close_action(enabled: bool, stopping: Stopping, automations_on: bool) -> CloseAction {
-    if enabled && (stopping.any() || automations_on) {
+/// that is on, which may start a run at any time.
+pub fn close_action(stopping: Stopping, automations_on: bool) -> CloseAction {
+    if stopping.any() || automations_on {
         CloseAction::KeepRunning
     } else {
         CloseAction::Exit

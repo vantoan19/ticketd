@@ -84,7 +84,6 @@ type Update = ReturnType<typeof update>;
 async function openPlan(
   members: Member[],
   latest_updates: Record<string, Update> = {},
-  chatEnabled = false,
   facts: { status_since?: Record<string, string>; pull_request?: string } = {},
 ) {
   const count = (status: string) =>
@@ -126,7 +125,7 @@ async function openPlan(
       }
     },
   );
-  const client = createMockChatClient({ enabled: chatEnabled, chats: [] });
+  const client = createMockChatClient({ chats: [] });
   const create = vi.spyOn(client, "createChat");
   render(
     <ChatClientContext value={client}>
@@ -209,7 +208,7 @@ test("groups the work in reading order and puts the reviews and ready tickets th
     within(inProgress).getByRole("button", { name: /T-23 Check the reports/ }),
   ]);
   expect(within(inProgress).getByText("The build is ready.")).toBeTruthy();
-  expect(within(ready).getAllByRole("button")).toEqual([
+  expect(within(ready).getAllByRole("button", { name: /^T-/ })).toEqual([
     within(ready).getByRole("button", { name: /T-32 Prepare release/ }),
     within(ready).getByRole("button", { name: /T-31 Plan follow-up/ }),
   ]);
@@ -219,7 +218,9 @@ test("groups the work in reading order and puts the reviews and ready tickets th
     within(waiting).getByRole("button", { name: /T-41 Publish.*T-22.*T-32/ }),
   ).toBeTruthy();
   expect(within(waiting).getByText("after T-22 +1")).toBeTruthy();
-  expect(regions.queryByRole("button", { name: /Start in Chat/ })).toBeNull();
+  expect(
+    within(ready).getAllByRole("button", { name: /^Start in Chat:/ }),
+  ).toHaveLength(2);
 });
 
 test("folds more than three blocked tickets and separates canceled and duplicate work inside Done", async () => {
@@ -352,14 +353,10 @@ test("closing a ticket returns to its strip segment when the work row is folded"
 });
 
 test("Start in Chat opens an unsent draft about the Ready ticket", async () => {
-  const { overview, create } = await openPlan(
-    [
-      member(31, "Ship build", "Todo", "Ready"),
-      member(32, "Check copy", "In review"),
-    ],
-    {},
-    true,
-  );
+  const { overview, create } = await openPlan([
+    member(31, "Ship build", "Todo", "Ready"),
+    member(32, "Check copy", "In review"),
+  ]);
   const ready = await within(overview).findByRole("region", { name: "Ready" });
   const review = within(overview).getByRole("region", { name: "Needs you" });
   expect(
@@ -393,7 +390,6 @@ test("shows time in each current status and puts longer waiting reviews first af
       member(61, "Finish review", "Done"),
     ],
     {},
-    false,
     {
       status_since: {
         "T-21": "2026-11-28T09:00:00Z",

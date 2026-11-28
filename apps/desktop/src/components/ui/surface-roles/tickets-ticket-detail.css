@@ -1,8 +1,7 @@
 /* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order. */
 
-.ticket-detail .description-document,
-.ticket-detail .description-document :is(p, li),
-.ticket-detail .editor-body [role="textbox"] {
+.source-conversation .description-document,
+.source-conversation .description-document :is(p, li) {
   font-size: var(--text-doc);
   line-height: var(--text-doc-line);
 }
@@ -51,10 +50,33 @@
 .ticket-follow-feedback {
   white-space: nowrap;
 }
-.ticket-state-line {
-  color: var(--secondary-foreground);
-  font-size: var(--text-ui);
-  line-height: 20px;
+.ticket-rail-label {
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+.ticket-rail-heading,
+.ticket-detail-rail .linked-work .ui-section-header > h2 {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+}
+.ticket-outline ul {
+  border-inline-start: 2px solid var(--group-hairline);
+}
+.ticket-outline .ui-button {
+  color: var(--muted-foreground);
+  font-size: var(--text-preview);
+  line-height: var(--text-preview-line);
+}
+/* The square list row keeps the marker straight beside the rounded button. */
+.ticket-outline li:has(> .ui-button[aria-current]) {
+  box-shadow: -2px 0 0 var(--foreground);
+}
+.ticket-outline .ui-button[aria-current] {
+  color: var(--foreground);
+  font-weight: 500;
 }
 .list-position-text {
   text-align: end;
@@ -65,17 +87,36 @@
 .header-source-link {
   white-space: nowrap;
 }
-.source-link {
+.ticket-parent-line > button {
+  font-size: var(--text-meta);
+  text-decoration: none;
+}
+.ticket-parent-line > button:hover {
+  text-decoration: underline;
+}
+.source-description.ui-card {
+  background: transparent;
+  box-shadow: none;
+}
+.source-description > .ui-card-header {
+  background: transparent;
+  box-shadow: none;
+}
+.source-card-actions .ui-button {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+}
+.source-link:where(:not([data-slot="button"])) {
   color: var(--link-foreground);
   font-size: var(--text-ui);
-  line-height: 20px;
+  line-height: var(--text-ui-line);
   text-align: left;
   text-decoration: none;
 }
-.source-link:hover {
+.source-link:where(:not([data-slot="button"])):hover {
   text-decoration: underline;
 }
-.source-link:focus-visible {
+.source-link:where(:not([data-slot="button"])):focus-visible {
   border-radius: var(--radius-segment);
   outline: 2px solid var(--ring);
   outline-offset: 2px;
@@ -109,16 +150,6 @@
   box-shadow: var(--shadow-tooltip);
   font-size: var(--text-ui);
   line-height: 20px;
-}
-[data-slot="card-header"] .source-link {
-  font-size: var(--text-caption);
-  white-space: nowrap;
-}
-.source-description-toggle {
-  color: var(--link-foreground);
-}
-.source-card-actions .ui-button {
-  font-size: var(--text-caption);
 }
 .take-ownership-effects {
   list-style: disc;

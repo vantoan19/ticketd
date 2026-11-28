@@ -25,6 +25,7 @@ beforeAll(async () => {
 });
 afterEach(() => {
   cleanup();
+  localStorage.removeItem("ticketd:activity-view");
   bridge.invoke.mockReset();
 });
 
@@ -58,11 +59,11 @@ function Asked() {
   );
 }
 
-function show(feed: unknown[], chat = true) {
+function show(feed: unknown[]) {
   bridge.invoke.mockImplementation(async (command: string) =>
     command === "activity_feed" ? feed : [],
   );
-  const client = createMockChatClient({ enabled: chat });
+  const client = createMockChatClient();
   render(
     <ChatClientContext value={client}>
       <ChatProvider>
@@ -104,6 +105,7 @@ test("an update credited to a sub-agent keeps its author and opens the sub-agent
 
 test("a status change credited to a sub-agent shows it after the author", async () => {
   show([status(creditedTests)]);
+  fireEvent.click(screen.getByRole("radio", { name: "All" }));
   fireEvent.click(await screen.findByRole("button", { name: /^1 change:/ }));
   const credit = await screen.findByRole("button", {
     name: "Check limiter test coverage",
@@ -117,13 +119,4 @@ test("an Activity with no credit shows only its author", async () => {
   expect(
     screen.queryByRole("button", { name: "Check limiter test coverage" }),
   ).toBeNull();
-});
-
-test("with Chat off a credit is not shown", async () => {
-  show(
-    [{ type: "authored", activity: { ...note, credited_to: creditedTests } }],
-    false,
-  );
-  await screen.findByText("claude-code");
-  expect(screen.queryByText("Check limiter test coverage")).toBeNull();
 });

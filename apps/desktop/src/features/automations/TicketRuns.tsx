@@ -19,7 +19,6 @@ import { RunNavigation } from "@/features/automations/navigation";
 import { RunMark } from "@/features/automations/RunsList";
 import { runStatusText } from "@/features/automations/runs-model";
 import { chatTime } from "@/features/chats/model";
-import { useChatFeature } from "@/features/chats/use-chats";
 import type { useTicketRuns } from "@/features/automations/use-ticket-runs";
 import { RailSection } from "@/features/tickets/RailSection";
 import "@/features/automations/automations.css";
@@ -33,14 +32,12 @@ const SHOWN = 2;
 /**
  * A notice at the top of a ticket for each of its runs that needs attention,
  * newest first, each with when it started. It stays until the person runs the
- * run again, takes it over or dismisses it; opening the run leaves it. While
- * Chat is off the run cannot be opened or run again, so it offers Dismiss only.
+ * run again, takes it over or dismisses it; opening the run leaves it.
  */
 export function RunNotices({
   runs,
   error,
   reload,
-  chatOn,
 }: ReturnType<typeof useTicketRuns>) {
   const openRun = useContext(RunNavigation);
   const [failure, setFailure] = useState<{
@@ -102,28 +99,25 @@ export function RunNotices({
           <AlertTitle>
             {nameOf(run)} needs attention · {chatTime(run.created_at)}
           </AlertTitle>
-          {(run.reason || run.automation_deleted || !chatOn) && (
+          {(run.reason || run.automation_deleted) && (
             <AlertDescription>
               {[
                 run.reason,
                 run.automation_deleted && "Its Automation was deleted.",
-                !chatOn && "Turn Chat on to open this run.",
               ]
                 .filter(Boolean)
                 .join(" ")}
             </AlertDescription>
           )}
           <AlertActions>
-            {chatOn && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => openRun?.(run.id)}
-              >
-                Open run
-              </Button>
-            )}
-            {chatOn && !run.automation_deleted && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => openRun?.(run.id)}
+            >
+              Open run
+            </Button>
+            {!run.automation_deleted && (
               <Button
                 variant="outline"
                 size="sm"
@@ -190,13 +184,11 @@ export function RunNotices({
 }
 
 /**
- * The "Runs" section of a ticket's side panel. A ticket without runs has none,
- * and neither does any ticket while Chat is off, when no run can be opened.
+ * The "Runs" section of a ticket's side panel, shown when it has runs.
  */
 export function TicketRunsSection({ runs }: { runs: TicketRun[] }) {
   const openRun = useContext(RunNavigation);
-  const chatOn = useChatFeature().enabled;
-  if (runs.length === 0 || !chatOn) return null;
+  if (runs.length === 0) return null;
   return (
     <RailSection label="Runs">
       <ul className="ticket-runs">

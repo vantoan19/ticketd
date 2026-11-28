@@ -4,6 +4,7 @@ import {
   createHostChatClient,
   type HostBridge,
 } from "@/features/chats/host-client";
+import { deferred } from "@/lib/workspace-reads/test-support";
 
 const chat = {
   id: "c1",
@@ -36,7 +37,6 @@ const response = (text: string) => ({
 
 /** A backend that answers from a table and lets the test push feed messages and events. */
 function stubBridge(replies: Record<string, unknown> = {}) {
-  let stored = false;
   const channels: ((message: unknown) => void)[] = [];
   const events = new Map<string, (payload: unknown) => void>();
   const invoke = vi.fn(async (command: string) => {
@@ -57,13 +57,6 @@ function stubBridge(replies: Record<string, unknown> = {}) {
     channel: (onMessage) => channels.push(onMessage),
     pickFolder: async () => null,
     saveFile: async () => null,
-    stored: {
-      get: () => stored,
-      set: (value) => {
-        stored = value;
-        return true;
-      },
-    },
   };
   return {
     bridge,
@@ -71,7 +64,6 @@ function stubBridge(replies: Record<string, unknown> = {}) {
     events,
     /** Sends on the feed of the nth `chat_open`. */
     push: (message: unknown, feed = 0) => channels[feed]?.(message),
-    stored: () => stored,
   };
 }
 
@@ -197,6 +189,49 @@ describe("the desktop Chat client", () => {
     expect(seen).toHaveLength(1);
   });
 
+  it("closes a late canceled open without displacing other views with the same cursor", async () => {
+    const stub = stubBridge();
+    const lateReply = deferred<unknown>();
+    stub.invoke
+      .mockImplementationOnce(() => lateReply.promise)
+      .mockResolvedValueOnce(opened(8).chat_open)
+      .mockResolvedValueOnce(opened(9).chat_open);
+    const client = createHostChatClient(stub.bridge);
+    const abandoned = new AbortController();
+    const ticket = new AbortController();
+    const detail = new AbortController();
+    const late = client.openChat("c1", abandoned.signal);
+    abandoned.abort();
+    const ticketRead = await client.openChat("c1", ticket.signal);
+    const detailRead = await client.openChat("c1", detail.signal);
+    lateReply.resolve(opened(7).chat_open);
+    await late;
+
+    const ticketChanged = vi.fn();
+    const detailChanged = vi.fn();
+    client.subscribe("c1", ticketRead.cursor, ticketChanged, ticket.signal);
+    client.subscribe("c1", detailRead.cursor, detailChanged, detail.signal);
+    const ticketChange = { seq: 1, kind: "item", item: response("ticket") };
+    const detailChange = { seq: 1, kind: "item", item: response("detail") };
+    stub.push(ticketChange, 1);
+    stub.push(detailChange, 2);
+    expect(ticketChanged).toHaveBeenCalledExactlyOnceWith(ticketChange);
+    expect(detailChanged).toHaveBeenCalledExactlyOnceWith(detailChange);
+    expect(
+      stub.invoke.mock.calls.filter(([command]) => command === "chat_close"),
+    ).toEqual([["chat_close", { subscription: 7 }]]);
+
+    ticket.abort();
+    stub.push({ seq: 2, kind: "text", item_id: "m1", text: " later" }, 1);
+    stub.push({ seq: 2, kind: "text", item_id: "m1", text: " later" }, 2);
+    expect(ticketChanged).toHaveBeenCalledTimes(1);
+    expect(detailChanged).toHaveBeenCalledTimes(2);
+    expect(stub.invoke).toHaveBeenLastCalledWith("chat_close", {
+      subscription: 8,
+    });
+    detail.abort();
+  });
+
   it("rejects backend values that do not match the contract", async () => {
     const stub = stubBridge({
       chat_list: [{ id: "c1", title: "No activity field" }],
@@ -252,34 +287,6 @@ describe("the desktop Chat client", () => {
       chatId: "c1",
       subAgent: "sa-bypass",
     });
-  });
-
-  it("keeps the Experimental choice and tells the backend, which starts with Chat off", async () => {
-    const stub = stubBridge();
-    const client = createHostChatClient(stub.bridge);
-    expect(await client.getEnabled()).toBe(false);
-    expect(stub.invoke).not.toHaveBeenCalled();
-
-    await client.setEnabled(true);
-
-    expect(stub.stored()).toBe(true);
-    expect(await createHostChatClient(stub.bridge).getEnabled()).toBe(true);
-    expect(stub.invoke).toHaveBeenLastCalledWith("chat_set_enabled", {
-      enabled: true,
-    });
-  });
-
-  it("does not leave Chat switched on when the backend could not start it", async () => {
-    const stub = stubBridge({
-      chat_set_enabled: { code: "failed", message: "workspace unavailable" },
-    });
-    const client = createHostChatClient(stub.bridge);
-
-    await expect(client.setEnabled(true)).rejects.toThrow(
-      "workspace unavailable",
-    );
-
-    expect(stub.stored()).toBe(false);
   });
 
   it("passes on overview and quit events only when they are well formed", async () => {

@@ -536,7 +536,6 @@ const READY: HarnessInput[] = [
  */
 export function createMockChatClient(
   seed: {
-    enabled?: boolean;
     chats?: MockChat[];
     harnesses?: HarnessInput[];
     catalog?: HarnessInfo[];
@@ -560,7 +559,6 @@ export function createMockChatClient(
 ): MockChatClient {
   const now = seed.now ?? "2026-11-10T10:00:00Z";
   const logLimit = seed.logLimit ?? 1000;
-  let enabled = seed.enabled ?? false;
   let harnesses = (seed.harnesses ?? READY).map(harnessStatus);
   let created = 0;
   const requests = new Map<
@@ -1133,18 +1131,7 @@ export function createMockChatClient(
       for (const listener of [...quitListeners]) listener(stopping);
     },
 
-    getEnabled: async () => enabled,
-    async setEnabled(value) {
-      if (!value)
-        for (const entry of chats.values())
-          if (live(entry.chat)) halt(entry.chat.id, "stopped");
-      enabled = value;
-    },
     overview: async () => overview(),
-    stopping: async () =>
-      enabled
-        ? { chats: overview().working, runs: client.runsGoing }
-        : { chats: 0, runs: 0 },
     subscribeOverview(listener) {
       overviewListeners.add(listener);
       return () => overviewListeners.delete(listener);
@@ -1155,15 +1142,6 @@ export function createMockChatClient(
         .map(summary)
         .sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
     harnesses: async () => harnesses,
-    installedHarnesses: async () =>
-      harnesses.map(({ id, name, mark_id, status, version, path }) => ({
-        id,
-        name,
-        mark_id: mark_id ?? id,
-        installed: status !== "not_installed",
-        version: version ?? null,
-        path: path ?? null,
-      })),
     harnessCatalog: async () =>
       seed.catalog ??
       harnesses.map(({ id, name, mark_id }) => ({
@@ -1281,15 +1259,15 @@ export function createMockChatClient(
       }
       return { chat_id: id };
     },
-    async openChat(id, historyStart, loadEarlier) {
+    async openChat(id, _signal, history) {
       const entry = get(id);
       // Opening a Chat any way marks it seen.
       marked.delete(id);
       if (entry.chat.unseen) patch(id, { unseen: false });
       const start =
-        historyStart === undefined
+        history === undefined
           ? Math.max(0, entry.items.length - 200)
-          : Math.max(0, historyStart - 1 - (loadEarlier ? 200 : 0));
+          : Math.max(0, history.start - 1 - (history.loadEarlier ? 200 : 0));
       return chatSnapshotSchema.parse(
         structuredClone({
           chat: reportedChat(entry.chat),

@@ -13,6 +13,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import {
   ChatClientContext,
+  type ChatSnapshot,
   type HarnessSetting,
   type LinkedRecord,
   type Step,
@@ -26,6 +27,7 @@ import { addQuote, clearQuotes } from "@/features/chats/quotes";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { ProjectNavigation } from "@/features/documents/navigation";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import {
   chatState,
   createMockChatClient,
@@ -82,7 +84,6 @@ async function open(
   openProject: (id: string) => void = () => {},
 ) {
   const client = createMockChatClient({
-    enabled: true,
     chats,
     records: [
       {
@@ -155,6 +156,53 @@ test("older replies can be loaded from the top of a long Chat", async () => {
   expect(await conversation().findByText("An older reply")).toBeTruthy();
   expect(conversation().getAllByText("Recent message 0")).toHaveLength(1);
   noButton("Load earlier messages");
+});
+
+test("a feed that gaps during a failed history load reconnects to the same history", async () => {
+  const message = (id: string, text: string): TranscriptItem => ({
+    id,
+    at,
+    kind: "user",
+    text,
+    delivery: "delivered",
+  });
+  const client = await open(
+    one({ id: "c1", title: "Long Chat" }, [
+      reply("earliest", "An older reply"),
+      ...Array.from({ length: 200 }, (_, index) =>
+        message(`recent-${index}`, `Recent message ${index}`),
+      ),
+    ]),
+  );
+  const page = deferred<ChatSnapshot>();
+  const openChat = vi
+    .spyOn(client, "openChat")
+    .mockReturnValueOnce(page.promise);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Load earlier messages" }),
+  );
+  const loadingSignal = openChat.mock.calls[0]?.[1];
+
+  act(() => client.push("c1", message("live", "An update while loading")));
+  expect(conversation().getByText("An update while loading")).toBeTruthy();
+
+  act(() => {
+    client.dropChanges("c1", 1);
+    client.push("c1", message("missed", "An update missed by the feed"));
+    client.push("c1", message("next", "An update after the gap"));
+  });
+  expect(openChat).toHaveBeenCalledTimes(1);
+
+  await act(async () => page.reject(new Error("History load failed")));
+  expect(
+    await conversation().findByText("An update missed by the feed"),
+  ).toBeTruthy();
+  expect(conversation().getByText("Recent message 0")).toBeTruthy();
+  expect(loadingSignal?.aborted).toBe(true);
+  expect(openChat.mock.calls[1]?.[1]).not.toBe(loadingSignal);
+
+  fireEvent.click(button("Load earlier messages"));
+  expect(await conversation().findByText("An older reply")).toBeTruthy();
 });
 
 test("an idle Chat sends what was typed and shows the turn as working, not done", async () => {
@@ -3750,7 +3798,6 @@ test.each([
 
 test("a first message that was not sent opens the Chat with the text, and New Chat starts over", async () => {
   const mock = createMockChatClient({
-    enabled: true,
     chats: one({ id: "c1", title: "Left behind" }),
   });
   const asked: Parameters<typeof mock.createChat>[0][] = [];
@@ -3820,7 +3867,6 @@ test.each([false, true])(
   "a first-message save failure carries picked files and a screenshot into the created Chat (retried: %s)",
   async (retry) => {
     const mock = createMockChatClient({
-      enabled: true,
       chats: one({ id: "c1", title: "Recovered Chat" }),
     });
     const createChat = vi.fn(async () => ({
@@ -4394,7 +4440,6 @@ test("linking a Project with a folder in New Chat starts the Chat there", async 
 test("New Chat keeps its Project link and removes it from mentions when the Project is archived", async () => {
   const project = { id: "p1", name: "Storefront", path: "", paths: [] };
   const client = createMockChatClient({
-    enabled: true,
     records: [
       { kind: "project", id: project.id, title: project.name },
       { kind: "document", id: "d1", title: "Deployment notes" },
