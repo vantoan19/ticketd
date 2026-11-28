@@ -6,10 +6,8 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import {
-  ChatGuideEditor,
-  useOpenChatGuide,
-} from "@/features/chats/ChatGuideEditor";
+import { ChatGuideEditor } from "@/features/chats/ChatGuideEditor";
+import { useOpenChatGuide } from "@/features/chats/use-open-chat-guide";
 import type { Document, DocumentSummary } from "@/features/documents/api";
 import { useWorkspaceInstructions } from "@/features/instructions/api";
 import { SettingsNavigation } from "@/lib/settings-navigation";
@@ -104,7 +102,7 @@ function GuidePopover({
             <div className="chat-pop-title">
               <span className="wrap-anywhere">{guide.heading}</span>
             </div>
-            <small className="block pt-1">
+            <small className="mt-1 block">
               Workflow guide, sent with your first message. It isn't shown in
               the Chat.
             </small>

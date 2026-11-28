@@ -41,10 +41,8 @@ import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { ProjectNavigation } from "@/features/documents/navigation";
 import type { Document } from "@/features/documents/api";
-import {
-  ChatGuideEditor,
-  useOpenChatGuide,
-} from "@/features/chats/ChatGuideEditor";
+import { ChatGuideEditor } from "@/features/chats/ChatGuideEditor";
+import { useOpenChatGuide } from "@/features/chats/use-open-chat-guide";
 import { contextLabel, folderLabel } from "@/features/chats/model";
 import {
   clockTime,
