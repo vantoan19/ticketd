@@ -5720,6 +5720,7 @@ test("ticket state lanes join ranked linked Chats without changing unrelated row
       retention: "active",
       activity: "working",
       needs_you: rank === "approval",
+      created_at: "2026-11-15T00:00:00Z",
       updated_at: "2026-11-15T00:00:00Z",
       status: {
         rank,

@@ -9,7 +9,6 @@ import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import * as rowMotion from "@/components/ui/row-motion";
 import { motionTestbed } from "@/test/motion-testbed";
 import { applyTokens, instantTokens } from "@/test/motion-tokens";
-import { spring } from "@/lib/motion-tokens";
 
 // A Chat row moves as every list row does (DESIGN.md section 12): the shared
 // row motion, read as the row renders so a held key and reduced motion reach it.
@@ -26,7 +25,6 @@ window.ResizeObserver = class {
 };
 
 motionTestbed();
-const travelMs = () => spring("travel").duration * 1000;
 
 async function showList() {
   const client = createMockChatClient({
@@ -77,7 +75,9 @@ test("the rows share one order, so they are measured when it changes", async () 
   const glide = vi.mocked(rowMotion.glide);
   const orders = new Set(glide.mock.calls.map(([order]) => String(order)));
   // One list order, with each row's group: not undefined, which measures always.
-  expect([...orders].every((order) => order.startsWith("c1,c2:"))).toBe(true);
+  expect([...orders].every((order) => order === "c1:false,c2:false")).toBe(
+    true,
+  );
 });
 
 test("the header count is one child, so a changed number crossfades", async () => {
@@ -90,13 +90,25 @@ test("the header count is one child, so a changed number crossfades", async () =
   expect(count?.parentElement?.textContent).toContain("2 chats");
 });
 
-test("a Chat that now needs you travels to its group, then its fill arrives", async () => {
+test("Chats keep creation order within each group as attention and work change", async () => {
   const client = createMockChatClient({
     chats: [
-      { chat: chatState({ id: "c1", title: "Limiter" }) },
-      { chat: chatState({ id: "c2", title: "Retries" }) },
+      {
+        chat: chatState({ id: "older", title: "Older", activity: "working" }),
+        created_at: "2026-11-10T08:00:00Z",
+        updated_at: "2026-11-10T10:00:00Z",
+      },
+      {
+        chat: chatState({ id: "newer", title: "Newer", activity: "working" }),
+        created_at: "2026-11-10T09:00:00Z",
+        updated_at: "2026-11-10T09:30:00Z",
+      },
+      {
+        chat: chatState({ id: "newest", title: "Newest" }),
+        created_at: "2026-11-10T09:15:00Z",
+        updated_at: "2026-11-10T09:20:00Z",
+      },
     ],
-    records: [],
   });
   render(
     <ChatClientContext value={client}>
@@ -107,44 +119,61 @@ test("a Chat that now needs you travels to its group, then its fill arrives", as
       </ChatProvider>
     </ChatClientContext>,
   );
-  await screen.findByRole("button", { name: /^Retries/ });
-  const glide = vi.mocked(rowMotion.glide);
-  glide.mockClear();
-  // Only timers are faked: the fill waits on one, and time is the test's.
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  try {
-    expect(document.querySelector(".ui-arrival")).toBeNull();
-    await act(async () => {
-      client.push("c2", {
-        id: "req-1",
-        at: "2026-11-10T10:00:00Z",
-        kind: "request",
-        request: "approval",
-        title: "Codex wants to run",
-        subject: "npm test",
-        options: [{ id: "once", label: "Allow once" }],
-        free_text: false,
-        state: "pending",
-      });
-      client.patch("c2", { activity: "waiting" });
+
+  const placement = () =>
+    [...screen.getByRole("list", { name: "Chats" }).children].map(
+      (item) =>
+        item.querySelector(".chat-row-title")?.firstChild?.textContent ??
+        item.textContent,
+    );
+  const older = await screen.findByRole("button", { name: /^Older/ });
+  expect(placement()).toEqual([
+    "Working",
+    "Newer",
+    "Older",
+    "Not working",
+    "Newest",
+  ]);
+
+  await act(async () => {
+    client.push("older", {
+      id: "req-1",
+      at: "2026-11-10T10:00:00Z",
+      kind: "request",
+      request: "approval",
+      title: "Codex wants to run",
+      subject: "npm test",
+      options: [{ id: "once", label: "Allow once" }],
+      free_text: false,
+      state: "pending",
     });
-    expect(
-      [...document.querySelectorAll(".chat-list-group")].map(
-        (group) => group.textContent,
-      ),
-    ).toContain("Needs you");
-    // The row that moved glides on the travel spring; the one that stayed does not.
-    expect(glide.mock.calls.some(([, name]) => name === "travel")).toBe(true);
-    // The fill waits for the row to get there: it is not on the page before
-    // the travel spring ends, and is when it has.
-    act(() => void vi.advanceTimersByTime(travelMs() - 1));
-    expect(document.querySelector(".ui-arrival")).toBeNull();
-    act(() => void vi.advanceTimersByTime(1));
-    const fill = document.querySelector(".ui-arrival");
-    expect(fill).toBeTruthy();
-    expect(fill?.closest(".chat-row-item")?.textContent).toContain("Retries");
-    expect(document.querySelectorAll(".ui-arrival")).toHaveLength(1);
-  } finally {
-    vi.useRealTimers();
-  }
+    client.patch("older", { activity: "waiting" });
+    client.patch("newest", { unseen: true });
+  });
+  expect(older.textContent).toContain("Approval needed");
+  expect(placement()).toEqual([
+    "Working",
+    "Newer",
+    "Older",
+    "Not working",
+    "Newest",
+  ]);
+
+  await act(async () => client.patch("newer", { activity: "idle" }));
+  expect(placement()).toEqual([
+    "Working",
+    "Older",
+    "Not working",
+    "Newest",
+    "Newer",
+  ]);
+
+  await act(async () => client.patch("newer", { activity: "working" }));
+  expect(placement()).toEqual([
+    "Working",
+    "Newer",
+    "Older",
+    "Not working",
+    "Newest",
+  ]);
 });
