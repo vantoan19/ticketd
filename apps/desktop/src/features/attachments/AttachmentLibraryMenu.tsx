@@ -62,7 +62,7 @@ export function AttachmentLibraryMenu({
         align="end"
         alignOffset={-16}
         sideOffset={6}
-        className="w-59"
+        className="w-59 max-h-(--radix-dropdown-menu-content-available-height)!"
       >
         <DropdownMenuRadioGroup
           aria-labelledby={sortLabel}
