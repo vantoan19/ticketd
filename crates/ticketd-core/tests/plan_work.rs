@@ -1,18 +1,19 @@
-use ticketd_core::{PlanWorkGroup, Status, Ticket, TicketPatch, Workspace};
+use ticketd_core::{Error, PlanWorkGroup, Status, Ticket, TicketPatch, Workspace};
 
-fn create(workspace: &mut Workspace, title: &str, plan: Option<&str>, status: Status) -> Ticket {
-    let ticket = workspace
-        .create_ticket_in_context(title, None, plan)
-        .unwrap();
-    workspace
-        .change_ticket(
-            &ticket.reference,
-            TicketPatch {
-                status: Some(status),
-                ..Default::default()
-            },
-        )
-        .unwrap()
+fn create(
+    workspace: &mut Workspace,
+    title: &str,
+    plan: Option<&str>,
+    status: Status,
+) -> Result<Ticket, Error> {
+    let ticket = workspace.create_ticket_in_context(title, None, plan)?;
+    workspace.change_ticket(
+        &ticket.reference,
+        TicketPatch {
+            status: Some(status),
+            ..Default::default()
+        },
+    )
 }
 
 #[test]
@@ -35,11 +36,11 @@ fn index_and_overview_agree_on_wrap_up_for_external_internal_and_trashed_blocker
     };
 
     assert_work(&workspace, 0, 0, None);
-    let inside = create(&mut workspace, "Canceled", Some(&plan.id), Status::Canceled);
+    let inside = create(&mut workspace, "Canceled", Some(&plan.id), Status::Canceled).unwrap();
     assert_work(&workspace, 0, 0, Some(vec![]));
-    let waiting = create(&mut workspace, "Waiting", Some(&plan.id), Status::Todo);
+    let waiting = create(&mut workspace, "Waiting", Some(&plan.id), Status::Todo).unwrap();
     assert_work(&workspace, 1, 0, None);
-    let outside = create(&mut workspace, "Outside", None, Status::Todo);
+    let outside = create(&mut workspace, "Outside", None, Status::Todo).unwrap();
     workspace
         .add_dependency(&outside.reference, &waiting.reference, None)
         .unwrap();
@@ -87,14 +88,14 @@ fn overview_ranks_review_and_ready_work_by_distinct_open_dependents() {
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     let plan = workspace.create_plan("Launch").unwrap();
     let scope = Some(plan.id.as_str());
-    let quiet_review = create(&mut workspace, "Quiet review", scope, Status::InReview);
-    let review = create(&mut workspace, "Important review", scope, Status::InReview);
-    let quiet_ready = create(&mut workspace, "Quiet Todo", scope, Status::Todo);
-    let ready = create(&mut workspace, "Important Todo", scope, Status::Todo);
-    let first = create(&mut workspace, "First dependent", scope, Status::Todo);
-    let second = create(&mut workspace, "Second dependent", scope, Status::Todo);
-    let outside = create(&mut workspace, "Outside", None, Status::Todo);
-    let finished = create(&mut workspace, "Done", scope, Status::Done);
+    let quiet_review = create(&mut workspace, "Quiet review", scope, Status::InReview).unwrap();
+    let review = create(&mut workspace, "Important review", scope, Status::InReview).unwrap();
+    let quiet_ready = create(&mut workspace, "Quiet Todo", scope, Status::Todo).unwrap();
+    let ready = create(&mut workspace, "Important Todo", scope, Status::Todo).unwrap();
+    let first = create(&mut workspace, "First dependent", scope, Status::Todo).unwrap();
+    let second = create(&mut workspace, "Second dependent", scope, Status::Todo).unwrap();
+    let outside = create(&mut workspace, "Outside", None, Status::Todo).unwrap();
+    let finished = create(&mut workspace, "Done", scope, Status::Done).unwrap();
     for (blocker, dependent) in [
         (&review, &first),
         (&review, &second),
