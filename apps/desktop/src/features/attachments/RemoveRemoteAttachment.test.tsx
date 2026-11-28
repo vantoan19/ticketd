@@ -1,3 +1,4 @@
+import { attachmentBrowseFixture } from "@/test/bridge-defaults";
 // @vitest-environment jsdom
 import {
   cleanup,
@@ -93,8 +94,8 @@ test("remote removal is explicit, keeps a Drive link and retries the same reques
   let removed = false;
   const requests: unknown[] = [];
   vi.mocked(invoke).mockImplementation(async (command, args) => {
-    if (command === "search_attachments")
-      return removed ? [] : [{ attachment: file, related: false, usage }];
+    if (command === "browse_attachments")
+      return removed ? [] : [attachmentBrowseFixture(file, "archive")];
     if (command === "attachment_cleanup_review")
       return {
         attachment: file,

@@ -1,6 +1,10 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useGroupFolds, usePagedGroup } from "@/components/ui/use-grouped-list";
-import { attachments, type AttachmentCurrentWork } from "@/lib/api/attachments";
+import {
+  attachments,
+  type AttachmentBrowseType,
+  type AttachmentCurrentWork,
+} from "@/lib/api/attachments";
 import {
   describeFailure,
   type FailureDescription,
@@ -18,6 +22,7 @@ export function useAttachmentWork(
   refresh: number,
   holdLiveChanges: boolean,
   openedHere: ReadonlyMap<string, string>,
+  fileType: AttachmentBrowseType,
 ) {
   const incomingRevision = useWorkspaceChange();
   const [revision, setRevision] = useState(incomingRevision);
@@ -28,7 +33,7 @@ export function useAttachmentWork(
   useEffect(() => {
     if (!active) return;
     let current = true;
-    void attachments.currentWork().then(
+    void attachments.currentWork(fileType).then(
       (result) => {
         if (!current) return;
         setWork(result);
@@ -41,14 +46,22 @@ export function useAttachmentWork(
     return () => {
       current = false;
     };
-  }, [active, refresh, revision]);
+  }, [active, refresh, revision, fileType]);
 
   const folds = useGroupFolds("fileGroups");
   const finishedCount = work?.finished ?? 0;
   const unusedCount = work?.unused ?? 0;
+  const readFinished = useCallback(
+    (offset: number) => attachments.finished(offset, fileType),
+    [fileType],
+  );
+  const readUnused = useCallback(
+    (offset: number) => attachments.unused(offset, fileType),
+    [fileType],
+  );
   const finishedPage = usePagedGroup({
     open: active && finishedCount > 0 && folds.isOpen("finished", false),
-    readPage: attachments.finished,
+    readPage: readFinished,
     revision: `${revision}:${refresh}:${finishedCount}`,
     loadAction: "load Finished work",
     pageSize: ATTACHMENT_PAGE,
@@ -56,7 +69,7 @@ export function useAttachmentWork(
   });
   const unusedPage = usePagedGroup({
     open: active && unusedCount > 0 && folds.isOpen("unused", false),
-    readPage: attachments.unused,
+    readPage: readUnused,
     revision: `${revision}:${refresh}:${unusedCount}`,
     loadAction: "load Unused files",
     pageSize: ATTACHMENT_PAGE,

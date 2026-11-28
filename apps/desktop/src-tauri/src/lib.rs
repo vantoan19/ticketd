@@ -2531,6 +2531,7 @@ pub fn run() -> Result<(), tauri::Error> {
             attachment_commands::search_files,
             attachment_commands::attachment_home_set,
             attachment_commands::browse_attachments,
+            attachment_commands::attachment_browse_counts,
             attachment_commands::finished_attachments,
             attachment_commands::unused_attachments,
             attachment_commands::search_attachments,

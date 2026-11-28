@@ -418,9 +418,11 @@ pub fn record_attachment_open(workspace: String, id: String) -> Result<String, B
 }
 
 #[tauri::command(async)]
-pub fn current_work_attachments() -> Result<ticketd_core::AttachmentCurrentWork, BridgeFailure> {
+pub fn current_work_attachments(
+    file_type: Option<ticketd_core::AttachmentBrowseType>,
+) -> Result<ticketd_core::AttachmentCurrentWork, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.current_work_attachments())
+        .and_then(|w| w.current_work_attachments_of_type(file_type.unwrap_or_default()))
         .map_err(BridgeFailure::from)
 }
 
@@ -429,9 +431,10 @@ pub fn search_files(
     search: String,
     state: ticketd_core::AttachmentState,
     limit: u32,
+    file_type: Option<ticketd_core::AttachmentBrowseType>,
 ) -> Result<ticketd_core::AttachmentFilesSearch, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.search_files(&search, state, limit))
+        .and_then(|w| w.search_files_of_type(&search, state, limit, file_type.unwrap_or_default()))
         .map_err(BridgeFailure::from)
 }
 
@@ -458,12 +461,24 @@ pub fn browse_attachments(
 }
 
 #[tauri::command(async)]
+pub fn attachment_browse_counts(
+    quarantined: bool,
+) -> Result<ticketd_core::AttachmentBrowseCounts, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.attachment_browse_counts(quarantined))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
 pub fn finished_attachments(
     limit: u32,
     offset: u32,
+    file_type: Option<ticketd_core::AttachmentBrowseType>,
 ) -> Result<Vec<ticketd_core::AttachmentBrowseRow>, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.finished_attachments_page(limit, offset))
+        .and_then(|w| {
+            w.finished_attachments_page_of_type(file_type.unwrap_or_default(), limit, offset)
+        })
         .map_err(BridgeFailure::from)
 }
 
@@ -471,19 +486,23 @@ pub fn finished_attachments(
 pub fn unused_attachments(
     limit: u32,
     offset: u32,
+    file_type: Option<ticketd_core::AttachmentBrowseType>,
 ) -> Result<Vec<ticketd_core::AttachmentBrowseRow>, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.unused_attachments_page(limit, offset))
+        .and_then(|w| {
+            w.unused_attachments_page_of_type(file_type.unwrap_or_default(), limit, offset)
+        })
         .map_err(BridgeFailure::from)
 }
 
 #[tauri::command]
 pub async fn search_attachments(
     query: ticketd_core::AttachmentQuery,
+    file_type: Option<ticketd_core::AttachmentBrowseType>,
 ) -> Result<Vec<ticketd_core::AttachmentSearchResult>, BridgeFailure> {
     tauri::async_runtime::spawn_blocking(move || {
         open_workspace()
-            .and_then(|w| w.search_attachments(&query))
+            .and_then(|w| w.search_attachments_of_type(&query, file_type.unwrap_or_default()))
             .map_err(BridgeFailure::from)
     })
     .await

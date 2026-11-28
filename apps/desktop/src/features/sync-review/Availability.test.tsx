@@ -1,3 +1,4 @@
+import { attachmentBrowseFixture } from "@/test/bridge-defaults";
 import { useState } from "react";
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
@@ -66,16 +67,10 @@ beforeEach(() => {
     );
   });
   vi.mocked(invoke).mockImplementation(async (command) => {
-    if (command === "search_attachments")
-      return files.map((attachment) => ({
-        attachment,
-        related: false,
-        usage: {
-          eligible: false,
-          legacy_drafts_pending: false,
-          protections: [],
-        },
-      }));
+    if (command === "browse_attachments")
+      return files.map((attachment) =>
+        attachmentBrowseFixture(attachment, "file"),
+      );
     if (command === "ticket_attachments") return files;
     if (command === "attachment_workspace_id") return "workspace";
     if (command === "sync_settings")

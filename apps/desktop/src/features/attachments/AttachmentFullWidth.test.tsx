@@ -65,18 +65,8 @@ function serveFiles(hasHome = true) {
           unused: 0,
           unused_size_bytes: 0,
         };
-      case "search_attachments":
-        return [
-          {
-            attachment: after,
-            usage: {
-              eligible: false,
-              protections: [],
-              legacy_drafts_pending: false,
-            },
-            related: false,
-          },
-        ];
+      case "browse_attachments":
+        return [row(after, hasHome ? home : null)];
       case "finished_attachments":
         return [row(after, home)];
       case "attachment_home_set":

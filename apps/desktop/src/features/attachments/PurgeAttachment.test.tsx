@@ -1,3 +1,4 @@
+import { attachmentBrowseFixture } from "@/test/bridge-defaults";
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 import {
@@ -24,6 +25,14 @@ async function choose(row: string, item: string) {
   fireEvent.click(await screen.findByRole("menuitem", { name: item }));
   return trigger;
 }
+async function openQuarantine() {
+  fireEvent.pointerDown(
+    await screen.findByRole("button", { name: "More library actions" }),
+    { button: 0, ctrlKey: false },
+  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: /^Quarantine/ }));
+}
+
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
@@ -49,8 +58,10 @@ test("pending purge keeps technical diagnostics collapsed and retries without cl
   };
   vi.mocked(invoke).mockImplementation(async (command) => {
     const attachment = { ...file, purge_state: state };
-    if (command === "search_attachments")
-      return [{ attachment, usage, related: false }];
+    if (command === "browse_attachments")
+      return state === "purged"
+        ? []
+        : [attachmentBrowseFixture(attachment, "text")];
     if (command === "attachment_cleanup_review")
       return {
         attachment,
@@ -70,7 +81,7 @@ test("pending purge keeps technical diagnostics collapsed and retries without cl
     throw new Error(`Unexpected ${command}`);
   });
   render(<AttachmentLibrary />);
-  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await openQuarantine();
   await choose("Pending trace", "Delete permanently…");
   const confirm = await screen.findByRole("button", {
     name: "Delete permanently",
@@ -92,7 +103,7 @@ test("pending purge keeps technical diagnostics collapsed and retries without cl
   expect(alert.textContent).toContain(diagnostic);
   fireEvent.click(screen.getByRole("button", { name: "Finish deleting" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(await screen.findByText("Deleted")).toBeTruthy();
+  expect(await screen.findByText("Quarantine is empty")).toBeTruthy();
 });
 
 test("quarantine separates restore from confirmed purge and keeps failures actionable", async () => {
@@ -114,8 +125,8 @@ test("quarantine separates restore from confirmed purge and keeps failures actio
   };
   vi.mocked(invoke).mockImplementation(async (command) => {
     const attachment = { ...file, purge_state: purged ? "purged" : "retained" };
-    if (command === "search_attachments")
-      return [{ attachment, related: false, usage }];
+    if (command === "browse_attachments")
+      return purged ? [] : [attachmentBrowseFixture(attachment, "text")];
     if (command === "attachment_cleanup_review")
       return {
         attachment,
@@ -134,7 +145,7 @@ test("quarantine separates restore from confirmed purge and keeps failures actio
     throw new Error(`Unexpected ${command}`);
   });
   render(<AttachmentLibrary />);
-  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await openQuarantine();
   await screen.findByText("Quarantined");
   await choose("Unused trace", "Delete permanently…");
   await screen.findByRole("dialog", {
@@ -163,7 +174,7 @@ test("quarantine separates restore from confirmed purge and keeps failures actio
   expect(screen.getByRole("dialog")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(await screen.findByText("Deleted")).toBeTruthy();
+  expect(await screen.findByText("Quarantine is empty")).toBeTruthy();
   expect(
     await screen.findByText("Deleted Unused trace permanently"),
   ).toBeTruthy();

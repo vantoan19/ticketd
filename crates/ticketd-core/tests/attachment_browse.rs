@@ -40,3 +40,54 @@ fn recent_pages_use_the_chosen_order_and_filter_before_paging() {
     assert_eq!(first(Sort::Name, Type::Pdfs, 0), middle.id);
     assert_eq!(first(Sort::Name, Type::Pdfs, 1), zebra.id);
 }
+
+#[test]
+fn type_totals_count_active_files_and_quarantine_separately() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let html = import(&mut workspace, "Widget.HTML", b"report");
+    let json = import(&mut workspace, "Trace.json", b"text");
+    let pdf = import(&mut workspace, "closed.pdf", b"quarantine");
+    import(&mut workspace, "notes.mp3", b"audio");
+    workspace.quarantine_attachment(&pdf.id).unwrap();
+
+    let counts = workspace.attachment_browse_counts(false).unwrap();
+    assert_eq!(counts.all, 3);
+    assert_eq!(counts.reports, 1);
+    assert_eq!(counts.text, 1);
+    assert_eq!(counts.pdfs, 0);
+    assert_eq!(counts.quarantined, 1);
+    let quarantine = workspace.attachment_browse_counts(true).unwrap();
+    assert_eq!(quarantine.all, 1);
+    assert_eq!(quarantine.pdfs, 1);
+    assert_eq!(quarantine.quarantined, 1);
+
+    let ticket = workspace.create_ticket("Current work").unwrap();
+    workspace
+        .set_ticket_attachment(&ticket.reference, &html.id, true)
+        .unwrap();
+    let work = workspace
+        .current_work_attachments_of_type(Type::Reports)
+        .unwrap();
+    assert_eq!((work.current, work.finished, work.unused), (1, 0, 0));
+    let work = workspace
+        .current_work_attachments_of_type(Type::Text)
+        .unwrap();
+    assert_eq!((work.current, work.finished, work.unused), (0, 0, 1));
+    assert_eq!(
+        workspace
+            .unused_attachments_page_of_type(Type::Text, 1, 0)
+            .unwrap()[0]
+            .attachment
+            .id,
+        json.id
+    );
+    assert_eq!(
+        workspace
+            .browse_attachments(Type::Pdfs, Sort::Added, true, 1, 0)
+            .unwrap()[0]
+            .attachment
+            .id,
+        pdf.id
+    );
+}

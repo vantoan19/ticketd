@@ -29,7 +29,11 @@ import "@/features/documents/WorkspaceGraph";
 import "@/features/attachments/AttachmentLibrary";
 import "@/features/automations/AutomationsView";
 import { launch } from "@/components/layout/launch";
-import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
+import {
+  attachmentBrowseFixture,
+  bridgeDefault,
+  unknownCommands,
+} from "@/test/bridge-defaults";
 import { syncStatus, syncSettings } from "@/features/sync/sync-fixtures";
 
 class ResizeObserverStub {
@@ -8223,27 +8227,24 @@ test("Files folds search in its header and shares the Documents navigator keys a
       command: string,
       args: { id?: string; query?: { search: string } } = {},
     ) => {
+      if (command === "browse_attachments")
+        return files.map((file) => attachmentBrowseFixture(file, "file"));
       if (command === "search_attachments")
-        return files
-          .filter((file) =>
-            file.display_name.includes(args.query?.search ?? ""),
-          )
-          .map((attachment) => ({
-            attachment,
-            related: false,
-            usage: {
-              eligible: false,
-              legacy_drafts_pending: false,
-              protections: [
-                {
-                  kind: "ticket_attachment",
-                  owner: "ticket",
-                  ticket_id: "ticket",
-                  trashed: false,
-                },
-              ],
-            },
-          }));
+        return files.map((attachment) => ({
+          attachment,
+          related: false,
+          usage: {
+            eligible: false,
+            legacy_drafts_pending: false,
+            protections: [],
+          },
+        }));
+      if (command === "search_files") {
+        const names = files
+          .filter(({ display_name }) => display_name.includes("notes"))
+          .map((file) => attachmentBrowseFixture(file, "text"));
+        return { names, homes: [], names_count: names.length, work_count: 0 };
+      }
       if (command === "attachment_preview")
         return {
           attachment: files.find((file) => file.id === args.id),
@@ -8341,19 +8342,8 @@ test.each(["missing", "quarantined", "unavailable"])(
       (command: string, args: { id?: string; reference?: string } = {}) => {
         if (command === "find_tickets") return [owner];
         if (command === "show_ticket") return owner;
-        if (command === "search_attachments")
-          return [
-            {
-              attachment: file(),
-              related: false,
-              missing: state === "missing",
-              usage: {
-                eligible: false,
-                legacy_drafts_pending: false,
-                protections: [],
-              },
-            },
-          ];
+        if (command === "browse_attachments")
+          return [attachmentBrowseFixture(file(), "text")];
         if (command === "attachment_preview")
           return {
             attachment: file(),
@@ -8392,7 +8382,17 @@ test.each(["missing", "quarantined", "unavailable"])(
     );
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Files" }));
-    fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+    if (state === "quarantined") {
+      fireEvent.pointerDown(
+        screen.getByRole("button", { name: "More library actions" }),
+        { button: 0, ctrlKey: false },
+      );
+      fireEvent.click(
+        await screen.findByRole("menuitem", { name: /^Quarantine/ }),
+      );
+    } else {
+      fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+    }
     fireEvent.click(await screen.findByRole("button", { name: "notes.txt" }));
     const pane = await screen.findByRole("region", { name: "notes.txt" });
     const stage = pane.querySelector(".attachment-preview-stage");
@@ -11985,18 +11985,8 @@ test("Document History and Attachment Cleanup return keyboard focus to their mou
     )
       return [];
     if (command === "document_version") return [doc.updated_at, false];
-    if (command === "search_attachments")
-      return [
-        {
-          attachment: file,
-          related: false,
-          usage: {
-            eligible: true,
-            protections: [],
-            legacy_drafts_pending: false,
-          },
-        },
-      ];
+    if (command === "browse_attachments")
+      return [attachmentBrowseFixture(file, "text")];
     return bridgeDefault(command, args);
   });
   render(<App />);
@@ -12155,18 +12145,8 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
   };
   let fail = true;
   bridge.invoke.mockImplementation((command: string, args) => {
-    if (command === "search_attachments")
-      return [
-        {
-          attachment: file,
-          related: false,
-          usage: {
-            eligible: false,
-            protections: [],
-            legacy_drafts_pending: false,
-          },
-        },
-      ];
+    if (command === "browse_attachments")
+      return [attachmentBrowseFixture(file, "text")];
     if (command === "attachment_preview")
       return {
         attachment: file,
@@ -13018,18 +12998,8 @@ test("conditional History, Cleanup and Restore dialogs keep their owner through 
       )
         return [];
       if (command === "document_version") return [doc.updated_at, false];
-      if (command === "search_attachments")
-        return [
-          {
-            attachment: file,
-            related: false,
-            usage: {
-              eligible: true,
-              protections: [],
-              legacy_drafts_pending: false,
-            },
-          },
-        ];
+      if (command === "browse_attachments")
+        return [attachmentBrowseFixture(file, "text")];
       if (command === "restore_points")
         return {
           points: [

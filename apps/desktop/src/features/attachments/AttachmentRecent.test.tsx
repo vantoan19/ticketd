@@ -141,3 +141,83 @@ test("the Files menu requests each Recent sort", async () => {
     );
   }
 });
+
+test("the Files menu counts types and clears its one Type chip", async () => {
+  const pdf = file("Report.pdf", addedOn(0));
+  const archive = { ...file("Archive.zip", addedOn(0)), family: "archive" };
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_browse_counts")
+      return {
+        all: 2,
+        pictures: 0,
+        pdfs: 1,
+        reports: 0,
+        text: 0,
+        archives: 1,
+        video: 0,
+        quarantined: 0,
+      };
+    if (command === "browse_attachments")
+      return args && "fileType" in args && args.fileType === "pdfs"
+        ? [pdf]
+        : [pdf, archive];
+    return bridgeDefault(command);
+  });
+
+  render(<AttachmentLibrary />);
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await screen.findByRole("button", { name: "Archive.zip" });
+  await choose("Type", /^PDFs\s*1$/);
+  const clear = await screen.findByRole("button", {
+    name: "Remove filter PDFs",
+  });
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Archive.zip" })).toBeNull(),
+  );
+  expect(screen.getByRole("button", { name: "Report.pdf" })).toBeTruthy();
+  fireEvent.click(clear);
+  expect(
+    await screen.findByRole("button", { name: "Archive.zip" }),
+  ).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "Remove filter PDFs" }),
+  ).toBeNull();
+});
+
+test("Quarantine is reachable from the menu even when it holds the only file", async () => {
+  const archived = file("Quarantined.pdf", addedOn(0));
+  archived.attachment.quarantined = true;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_browse_counts")
+      return {
+        all: 0,
+        pictures: 0,
+        pdfs: 0,
+        reports: 0,
+        text: 0,
+        archives: 0,
+        video: 0,
+        quarantined: 1,
+      };
+    if (
+      command === "browse_attachments" &&
+      args &&
+      "quarantined" in args &&
+      args.quarantined
+    )
+      return [archived];
+    return bridgeDefault(command);
+  });
+
+  render(<AttachmentLibrary />);
+  await screen.findByText("No files yet");
+  const menu = await filesMenu();
+  fireEvent.click(
+    within(menu).getByRole("menuitem", { name: /^Quarantine\s*1$/ }),
+  );
+  expect(
+    await screen.findByRole("button", { name: "Quarantined.pdf" }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Back to Files" }));
+  expect(await screen.findByText("No files yet")).toBeTruthy();
+});

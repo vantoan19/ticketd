@@ -7,30 +7,22 @@ import {
   useRef,
   useState,
 } from "react";
-import { ListFilter, Paperclip, Plus, Search, SearchX } from "lucide-react";
+import { Archive, Paperclip, Plus, Search, SearchX } from "lucide-react";
 import { FilterChip } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
-import { PaneHeader, PaneHeaderButton } from "@/components/ui/list-header";
+import { PaneHeader, ReturnCrumb } from "@/components/ui/list-header";
 import { Pager } from "@/components/ui/pager";
 import { NavigatorSearch } from "@/components/ui/navigator";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import {
-  useGroupedListFocus,
-  usePagedGroup,
-} from "@/components/ui/use-grouped-list";
+import { useGroupedListFocus } from "@/components/ui/use-grouped-list";
 import {
   ariaKeyShortcuts,
   matchesShortcut,
@@ -49,7 +41,7 @@ import {
   type AttachmentSearchResult,
   type AttachmentBrowseRow,
   type AttachmentBrowseSort,
-  type AttachmentState,
+  type AttachmentBrowseType,
 } from "@/lib/api/attachments";
 import {
   describeFailure,
@@ -59,7 +51,10 @@ import { useAvailability } from "@/features/sync-review/availability";
 import { AttachmentCleanup } from "./AttachmentCleanup";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { AttachmentPreviewPane } from "./AttachmentPreview";
-import { AttachmentLibraryMenu } from "./AttachmentLibraryMenu";
+import {
+  AttachmentLibraryMenu,
+  FILE_TYPE_LABELS,
+} from "./AttachmentLibraryMenu";
 import { AttachmentListRows } from "./AttachmentListRows";
 import {
   attachmentEntryIds,
@@ -75,16 +70,13 @@ import {
 } from "./attachment-opens";
 import { attachmentRecentGroups } from "./attachment-recent-groups";
 import { AttachmentWorkList } from "./AttachmentWorkList";
+import {
+  useAttachmentBrowse,
+  useAttachmentBrowseCounts,
+} from "./use-attachment-browse";
 import { useAttachmentWork } from "./use-attachment-work";
 import { ATTACHMENT_PAGE, useAttachmentSearch } from "./use-attachment-search";
 import "./attachment-library.css";
-
-const STATE_NAMES: Record<AttachmentState, string> = {
-  all: "All files",
-  in_use: "In use",
-  unused: "Unused",
-  quarantined: "Quarantined",
-};
 
 export type AttachmentCommands = {
   search: (() => void) | null;
@@ -122,7 +114,8 @@ function Library({
   const [search, setSearch] = useState("");
   const [searching, setSearching] = useState(false);
   const [sort, setSort] = useState<AttachmentBrowseSort>("added");
-  const [state, setState] = useState<AttachmentState>("all");
+  const [fileType, setFileType] = useState<AttachmentBrowseType>("all");
+  const [quarantined, setQuarantined] = useState(false);
   const [limit, setLimit] = useState(ATTACHMENT_PAGE);
   const [picker, setPicker] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -219,6 +212,7 @@ function Library({
   };
   const openSearch = useCallback(() => {
     if (!listShown) closePreview();
+    setQuarantined(false);
     setSearching(true);
   }, [listShown, closePreview]);
   const commands = useMemo<AttachmentCommands>(
@@ -238,19 +232,20 @@ function Library({
   const [hovered, setHovered] = useState(false);
   const [listFocused, setListFocused] = useState(false);
   const changed = () => setRefresh((value) => value + 1);
-  const showCurrent = view === "current" && !searching;
-  const showRecent = view === "recent" && !searching && state === "all";
+  const showCurrent = view === "current" && !searching && !quarantined;
+  const showRecent = view === "recent" && !searching && !quarantined;
   const holdLiveChanges = listShown && (hovered || listFocused);
   const { files, matches, loading, pending, error, answered, more, known } =
     useAttachmentSearch(
       search,
-      state,
+      "all",
       null,
       limit,
       refresh,
       holdLiveChanges,
-      !showCurrent && !showRecent,
       searching,
+      true,
+      fileType,
     );
   const openedHere = useAttachmentOpenTimes();
   const current = useAttachmentWork(
@@ -258,21 +253,34 @@ function Library({
     refresh,
     holdLiveChanges,
     openedHere,
+    fileType,
   );
-  const incomingRevision = useWorkspaceChange();
-  const [browseRevision, setBrowseRevision] = useState(incomingRevision);
-  if (!holdLiveChanges && browseRevision !== incomingRevision)
-    setBrowseRevision(incomingRevision);
-  const readRecent = useCallback(
-    (offset: number) => attachments.browse("all", sort, false, offset),
-    [sort],
-  );
-  const recent = usePagedGroup({
+  const [browseRevision, setBrowseRevision] = useState(revision);
+  if (!holdLiveChanges && browseRevision !== revision)
+    setBrowseRevision(revision);
+  const [openOrder, setOpenOrder] = useState({
+    opens: openedHere,
+    revision: 0,
+  });
+  if (sort === "opened" && !holdLiveChanges && openOrder.opens !== openedHere)
+    setOpenOrder({ opens: openedHere, revision: openOrder.revision + 1 });
+  const browseKey = `${browseRevision}:${refresh}`;
+  const counts = useAttachmentBrowseCounts(quarantined, browseKey);
+  const recent = useAttachmentBrowse({
     open: showRecent,
-    readPage: readRecent,
-    revision: `${browseRevision}:${refresh}`,
-    loadAction: "load Recent files",
-    pageSize: ATTACHMENT_PAGE,
+    fileType,
+    sort,
+    quarantined: false,
+    revision: `${browseKey}:${openOrder.revision}`,
+    total: showRecent ? counts?.[fileType] : undefined,
+  });
+  const quarantine = useAttachmentBrowse({
+    open: quarantined,
+    fileType,
+    sort,
+    quarantined: true,
+    revision: browseKey,
+    total: quarantined ? counts?.[fileType] : undefined,
   });
   const recentFiles = applyAttachmentOpens(recent.rows, openedHere);
   const recentGroups =
@@ -299,23 +307,27 @@ function Library({
     current.work &&
     current.work.current + current.finishedCount + current.unusedCount > 0,
   );
-  const libraryEmpty = showCurrent
-    ? current.work !== null && !hasCurrentFiles
-    : showRecent
-      ? recent.loaded && !recent.failure && recentFiles.length === 0
-      : !loading &&
-        !error &&
-        !hasSearchFiles &&
-        files.length === 0 &&
-        answered.search.trim() === "" &&
-        answered.state === "all";
+  const libraryEmpty =
+    fileType === "all" &&
+    !quarantined &&
+    (showCurrent
+      ? current.work !== null && !hasCurrentFiles
+      : showRecent
+        ? recent.loaded && !recent.failure && recentFiles.length === 0
+        : !loading &&
+          !error &&
+          !hasSearchFiles &&
+          files.length === 0 &&
+          answered.search.trim() === "");
   const visibleFiles = showCurrent
     ? current.visibleFiles
     : showRecent
       ? recentFiles
-      : matches
-        ? [...searchNames, ...searchEntries.flatMap((entry) => entry.files)]
-        : files;
+      : quarantined
+        ? quarantine.rows
+        : matches
+          ? [...searchNames, ...searchEntries.flatMap((entry) => entry.files)]
+          : files;
   const availability = useAvailability(
     visibleFiles
       .filter(({ attachment }) => attachment.kind === "local_snapshot")
@@ -329,22 +341,21 @@ function Library({
       state !== "downloading"
     );
   };
+  const visibleIds = showCurrent
+    ? current.visibleIds
+    : showRecent && sort === "added"
+      ? recentGroups.flatMap(({ entries }) =>
+          attachmentEntryIds(entries, current.folds.isOpen),
+        )
+      : searching && matches
+        ? attachmentEntryIds(
+            [...searchNames, ...searchEntries],
+            searchFolds.isOpen,
+          )
+        : visibleFiles.map(({ attachment }) => attachment.id);
   const roving = useGroupedListFocus(
     list,
-    showCurrent
-      ? current.visibleIds
-      : showRecent
-        ? sort === "added"
-          ? recentGroups.flatMap(({ entries }) =>
-              attachmentEntryIds(entries, current.folds.isOpen),
-            )
-          : recentFiles.map(({ attachment }) => attachment.id)
-        : matches
-          ? attachmentEntryIds(
-              [...searchNames, ...searchEntries],
-              searchFolds.isOpen,
-            )
-          : files.map(({ attachment }) => attachment.id),
+    visibleIds,
     "attachments-move",
     selected?.id,
   );
@@ -434,14 +445,28 @@ function Library({
     );
   }
   const query = answered.search.trim();
-  const showAll = () => {
-    setState("all");
+  const chooseType = (next: AttachmentBrowseType) => {
+    setFileType(next);
     setLimit(ATTACHMENT_PAGE);
+    recent.resetPaging();
+    quarantine.resetPaging();
+    current.finished.resetPaging();
+    current.unused.resetPaging();
+  };
+  const leaveQuarantine = () => {
+    setQuarantined(false);
+    if (selected?.quarantined) setSelection(null);
+    requestAnimationFrame(() => searchTrigger.current?.focus());
   };
   const header = (
     <PaneHeader
-      title="Files"
-      hideTitle
+      title={quarantined ? "Quarantine" : "Files"}
+      hideTitle={!quarantined}
+      leading={
+        quarantined ? (
+          <ReturnCrumb origin="Files" onReturn={leaveQuarantine} />
+        ) : undefined
+      }
       titleEditor={
         searching ? (
           <NavigatorSearch
@@ -464,37 +489,10 @@ function Library({
               label="Search files"
               shortcut={shortcutLabel("attachments-search")}
               aria-keyshortcuts={ariaKeyShortcuts("attachments-search")}
-              onClick={() => setSearching(true)}
+              onClick={openSearch}
             >
               <Search />
             </IconButton>
-          )}
-          {(view === "recent" || searching) && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <PaneHeaderButton
-                  icon={<ListFilter aria-hidden="true" />}
-                  label="Filters"
-                />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuRadioGroup
-                  value={state}
-                  onValueChange={(next) => {
-                    setState(next as AttachmentState);
-                    setLimit(ATTACHMENT_PAGE);
-                  }}
-                >
-                  {(Object.keys(STATE_NAMES) as AttachmentState[]).map(
-                    (value) => (
-                      <DropdownMenuRadioItem key={value} value={value}>
-                        {STATE_NAMES[value]}
-                      </DropdownMenuRadioItem>
-                    ),
-                  )}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
           )}
           <IconButton
             label="Add files"
@@ -505,17 +503,24 @@ function Library({
           >
             <Plus aria-hidden="true" />
           </IconButton>
-          {(!libraryEmpty || openSettings) && (
+          {(!libraryEmpty || openSettings || Boolean(counts?.quarantined)) && (
             <AttachmentLibraryMenu
               sort={sort}
+              fileType={fileType}
+              counts={counts}
               onSort={(order) => {
                 setSort(order);
                 recent.resetPaging();
-                setView("recent");
-                showAll();
+                quarantine.resetPaging();
+                if (!quarantined) setView("recent");
                 if (searching) closeSearch();
               }}
+              onType={chooseType}
               onCleanup={libraryEmpty ? undefined : () => setCleanup(true)}
+              onQuarantine={() => {
+                if (searching) closeSearch();
+                setQuarantined(true);
+              }}
               onSettings={
                 openSettings ? () => openSettings("files") : undefined
               }
@@ -524,7 +529,7 @@ function Library({
         </>
       }
     >
-      {!searching && (
+      {!searching && !quarantined && (
         <SegmentedControl
           aria-label="Files view"
           className="auto-cols-auto"
@@ -565,6 +570,17 @@ function Library({
       description={emptyCopy("attachments").sentence}
     />
   );
+  const emptyType = (
+    <EmptyState
+      icon={<SearchX />}
+      title="No files of this type"
+      action={
+        <Button variant="outline" size="sm" onClick={() => chooseType("all")}>
+          Show all types
+        </Button>
+      }
+    />
+  );
   const loadingFiles = (
     <EmptyState size="inline" role="status" description="Loading files…" />
   );
@@ -574,6 +590,7 @@ function Library({
       body = <FailureState failure={current.failure} onRetry={changed} />;
     else if (!current.work) body = loadingFiles;
     else if (libraryEmpty) body = empty;
+    else if (!hasCurrentFiles) body = emptyType;
     else
       body = (
         <AttachmentWorkList
@@ -597,6 +614,7 @@ function Library({
       body = <FailureState failure={recent.failure} onRetry={recent.retry} />;
     else if (!recent.loaded) body = loadingFiles;
     else if (libraryEmpty) body = empty;
+    else if (!recentFiles.length) body = emptyType;
     else
       body = (
         <>
@@ -623,18 +641,50 @@ function Library({
           <Pager more={recent.more} noun="files" onMore={recent.showMore} />
         </>
       );
+  } else if (quarantined) {
+    if (quarantine.failure)
+      body = (
+        <FailureState failure={quarantine.failure} onRetry={quarantine.retry} />
+      );
+    else if (!quarantine.loaded) body = loadingFiles;
+    else if (!quarantine.rows.length) {
+      const copy = emptyCopy("attachments-quarantine");
+      body =
+        fileType === "all" ? (
+          <EmptyState
+            icon={<Archive />}
+            title={copy.title}
+            description={copy.sentence}
+          />
+        ) : (
+          emptyType
+        );
+    } else
+      body = (
+        <>
+          <ul className="attachment-rows" aria-label="Quarantined files">
+            {quarantine.rows.map(renderRow)}
+          </ul>
+          <Pager
+            more={quarantine.more}
+            noun="files"
+            onMore={quarantine.showMore}
+          />
+        </>
+      );
   } else if (error && !known)
     body = <FailureState failure={error} onRetry={changed} />;
   else if (loading) body = loadingFiles;
   else if (libraryEmpty) body = empty;
   else if (!files.length && !hasSearchFiles)
-    body = (
-      <NoFiles
+    body = query ? (
+      <NoSearchResults
         search={query}
-        state={answered.state}
+        fileType={fileType}
         onClearSearch={closeSearch}
-        onShowAll={showAll}
       />
+    ) : (
+      emptyType
     );
   else
     body = (
@@ -694,7 +744,7 @@ function Library({
     );
   const staleReadFailure = showCurrent
     ? current.work && current.failure
-    : known && error;
+    : searching && known && error;
   return (
     <div
       className="attachment-workspace"
@@ -744,6 +794,10 @@ function Library({
           event.preventDefault();
           event.stopPropagation();
           closePreview();
+        } else if (event.key === "Escape" && quarantined) {
+          event.preventDefault();
+          event.stopPropagation();
+          leaveQuarantine();
         }
       }}
     >
@@ -760,13 +814,13 @@ function Library({
         }}
       >
         {header}
-        {!showCurrent && state !== "all" && !libraryEmpty && (
+        {fileType !== "all" && (
           <div className="attachment-chip-row">
             <FilterChip
-              dimension="Show"
-              value={STATE_NAMES[state]}
-              removeLabel={`Remove filter ${STATE_NAMES[state]}`}
-              onRemove={showAll}
+              dimension="Type"
+              value={FILE_TYPE_LABELS[fileType]}
+              removeLabel={`Remove filter ${FILE_TYPE_LABELS[fileType]}`}
+              onRemove={() => chooseType("all")}
             />
           </div>
         )}
@@ -906,50 +960,26 @@ function Library({
   );
 }
 
-/** The library has files, but none answer this search or filter. */
-function NoFiles({
+function NoSearchResults({
   search,
-  state,
+  fileType,
   onClearSearch,
-  onShowAll,
 }: {
   search: string;
-  state: AttachmentState;
+  fileType: AttachmentBrowseType;
   onClearSearch: () => void;
-  onShowAll: () => void;
 }) {
-  if (search) {
-    const copy = emptyCopy("attachments-search", {
-      query: search,
-      name: STATE_NAMES[state],
-    });
-    return (
-      <EmptyState
-        icon={<SearchX />}
-        title={copy.title}
-        description={copy.sentence}
-        action={
-          <Button variant="outline" size="sm" onClick={onClearSearch}>
-            {copy.action}
-          </Button>
-        }
-      />
-    );
-  }
-  const copy = emptyCopy(
-    state === "in_use"
-      ? "attachments-in-use"
-      : state === "unused"
-        ? "attachments-unused"
-        : "attachments-quarantine",
-  );
+  const copy = emptyCopy("attachments-search", {
+    query: search,
+    name: fileType === "all" ? "All files" : FILE_TYPE_LABELS[fileType],
+  });
   return (
     <EmptyState
       icon={<SearchX />}
       title={copy.title}
       description={copy.sentence}
       action={
-        <Button variant="outline" size="sm" onClick={onShowAll}>
+        <Button variant="outline" size="sm" onClick={onClearSearch}>
           {copy.action}
         </Button>
       }

@@ -90,7 +90,52 @@ impl AttachmentBrowseSort {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachmentBrowseCounts {
+    pub all: u32,
+    pub pictures: u32,
+    pub pdfs: u32,
+    pub reports: u32,
+    pub text: u32,
+    pub archives: u32,
+    pub video: u32,
+    pub quarantined: u32,
+}
+
 impl Workspace {
+    /// Count each file type in the active view and all files recoverable in Quarantine.
+    pub fn attachment_browse_counts(
+        &self,
+        quarantined: bool,
+    ) -> Result<AttachmentBrowseCounts, Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT original_filename, quarantined FROM attachments
+             WHERE purge_state = 'retained' OR (quarantined = 1 AND purge_state = 'pending')",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut counts = AttachmentBrowseCounts::default();
+        while let Some(row) = rows.next()? {
+            let in_quarantine: bool = row.get(1)?;
+            if in_quarantine {
+                counts.quarantined += 1;
+            }
+            if in_quarantine != quarantined {
+                continue;
+            }
+            counts.all += 1;
+            match AttachmentBrowseType::from_filename(&row.get::<_, String>(0)?) {
+                Some(AttachmentBrowseType::Pictures) => counts.pictures += 1,
+                Some(AttachmentBrowseType::Pdfs) => counts.pdfs += 1,
+                Some(AttachmentBrowseType::Reports) => counts.reports += 1,
+                Some(AttachmentBrowseType::Text) => counts.text += 1,
+                Some(AttachmentBrowseType::Archives) => counts.archives += 1,
+                Some(AttachmentBrowseType::Video) => counts.video += 1,
+                Some(AttachmentBrowseType::All) | None => {}
+            }
+        }
+        Ok(counts)
+    }
+
     /// Read a sorted page of active files, or the retained and pending files in Quarantine.
     /// The page is chosen before reading homes and protection counts.
     pub fn browse_attachments(

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   attachments,
   type AttachmentFilesSearch,
+  type AttachmentBrowseType,
   type AttachmentState,
   type AttachmentSearchResult,
 } from "@/lib/api/attachments";
@@ -42,6 +43,7 @@ export function useAttachmentSearch(
   holdLiveChanges = false,
   enabled = true,
   searchWork = false,
+  fileType: AttachmentBrowseType = "all",
 ) {
   const incomingRevision = useWorkspaceChange();
   const [revision, setRevision] = useState(incomingRevision);
@@ -63,6 +65,7 @@ export function useAttachmentSearch(
     revision,
     refresh,
     searchWork,
+    fileType,
   ]);
   const [result, setResult] = useState<{
     files: AttachmentSearchResult[];
@@ -90,12 +93,14 @@ export function useAttachmentSearch(
       term !== "" &&
       term === query.trim() &&
       state !== "quarantined"
-        ? attachments.searchFiles(term, state, limit).then((matches) => ({
-            files: [],
-            matches,
-          }))
+        ? attachments
+            .searchFiles(term, state, limit, fileType)
+            .then((matches) => ({
+              files: [],
+              matches,
+            }))
         : attachments
-            .search({ search: term, state, ticket, offset: 0, limit })
+            .search({ search: term, state, ticket, offset: 0, limit }, fileType)
             .then((files) => ({ files, matches: null }));
     void request.then(
       (answer) => {
@@ -114,7 +119,7 @@ export function useAttachmentSearch(
     return () => {
       current = false;
     };
-  }, [query, state, ticket, limit, key, enabled, searchWork]);
+  }, [query, state, ticket, limit, key, enabled, searchWork, fileType]);
   const matches = searchWork ? result.matches : null;
   return {
     files: result.files,
