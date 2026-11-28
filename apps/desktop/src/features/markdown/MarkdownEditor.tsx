@@ -1070,7 +1070,8 @@ export interface MarkdownEditorProps {
   onPendingChange?: (pending: boolean) => void;
   readOnly?: boolean;
   label?: string;
-  autoFocus?: boolean;
+  /** A guard can defer initial focus until the editor mounts, if its host still owns focus. */
+  autoFocus?: boolean | (() => boolean);
   /** Shown while the rich editor is empty, e.g. "Write a thought…". */
   placeholder?: string;
   /** Bump to return focus to the editor at its last caret (e.g. after a conflict action). */
@@ -1350,6 +1351,7 @@ export function MarkdownEditor({
   useEffect(() => {
     if (!autoFocus || readOnly) return;
     const frame = window.requestAnimationFrame(() => {
+      if (typeof autoFocus === "function" && !autoFocus()) return;
       if (source)
         container.current?.querySelector<HTMLElement>(".cm-content")?.focus();
       else {
@@ -1959,7 +1961,7 @@ export function MarkdownEditor({
           <LazySourceEditor
             ref={sourceEditor}
             value={value}
-            autoFocus={autoFocus}
+            autoFocus={autoFocus === true}
             readOnly={readOnly}
             editable={!readOnly}
             aria-label={`${label} source`}

@@ -1,11 +1,13 @@
 import { useDialogPresence } from "@/components/ui/use-dialog-presence";
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useMemo,
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import {
   CloudCheck,
@@ -117,6 +119,7 @@ import "./documents.css";
 function DocumentSurface({
   capture,
   modalCapture,
+  initialFocus,
   open,
   onExitComplete,
   onClose,
@@ -129,6 +132,7 @@ function DocumentSurface({
   footer: ReactNode;
   capture: boolean;
   modalCapture: ModalCapture | undefined;
+  initialFocus: RefObject<HTMLElement | null> | undefined;
   open: boolean;
   onExitComplete: () => void;
   /** Submit: save, then close. */
@@ -151,6 +155,7 @@ function DocumentSurface({
       title={modalCapture?.title ?? "New Document"}
       {...(modalCapture && { titleIcon: modalCapture.icon })}
       variant={modalCapture ? "modal-capture" : "capture"}
+      {...(initialFocus && { initialFocus })}
       headerActions={note}
       {...(modalCapture?.resolveReturnFocus && {
         resolveReturnFocus: modalCapture.resolveReturnFocus,
@@ -360,6 +365,13 @@ function RecoveredDocumentEditor({
 }: DocumentEditorProps) {
   const reader = modalCapture ? null : initial;
   const capture = reader === null;
+  const initialEditorFocus = useRef<HTMLDivElement>(null);
+  // The dialog holds focus here until the lazy editor is ready. If a person
+  // has already moved focus to another field or a menu, leave it there.
+  const focusBodyOnLoad = useCallback(
+    () => initialEditorFocus.current === window.document.activeElement,
+    [],
+  );
   const { conflicts } = useConflicts();
   const needsReview = conflicts.some(
     (item) => item.kind === "document" && item.id === initial?.id,
@@ -1575,6 +1587,7 @@ function RecoveredDocumentEditor({
     <DocumentSurface
       capture={capture}
       modalCapture={modalCapture}
+      initialFocus={modalCapture ? initialEditorFocus : undefined}
       open={presence.dialog.open}
       onExitComplete={presence.dialog.onExitComplete}
       onClose={requestClose}
@@ -2076,6 +2089,7 @@ function RecoveredDocumentEditor({
         )}
         <div
           className="document-body"
+          {...(modalCapture && { ref: initialEditorFocus, tabIndex: -1 })}
           {...(reader &&
             !writing &&
             chatSource(heading, { kind: "document", id: reader.id }))}
@@ -2098,7 +2112,7 @@ function RecoveredDocumentEditor({
                 capture ? "Write a thought…" : "Write — type / for blocks"
               }
               readOnly={locked || restoringCapture}
-              autoFocus={capture}
+              autoFocus={modalCapture ? focusBodyOnLoad : capture}
               chrome={capture ? "compact" : "floating"}
               chromeHost={sessionHost}
               showAttachmentButton={!modalCapture}

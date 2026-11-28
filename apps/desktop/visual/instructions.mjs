@@ -147,7 +147,53 @@ async function emptyInstructions(page, capture) {
   await capture("I-Empty");
 }
 
-async function currentInstructions(page, capture) {
+async function keepsGuideMenuOpenWhileEditorLoads(
+  page,
+  group,
+  guide,
+  menu,
+  release,
+) {
+  try {
+    await button(group, "Open").click();
+    await text(guide, "Active workflow guide").waitFor();
+    const body = named(guide, "textbox", "Your thought rich text");
+    const actions = button(guide, "Workflow guide actions");
+    await actions.click();
+    await menu.waitFor();
+    const focusedAction = await menu.evaluate((node) => {
+      const active = document.activeElement;
+      return node.contains(active) && active?.textContent;
+    });
+    assert(focusedAction, "Focus belongs to the open guide menu");
+    assert.equal(await body.count(), 0, "Editor is still loading");
+    release.resolve();
+    await body.waitFor();
+    // The editor's initial focus is scheduled for the frame after it mounts.
+    await page.evaluate(
+      () =>
+        new Promise((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(done)),
+        ),
+    );
+    await menu.waitFor({ timeout: 2000 });
+    assert.equal(
+      await menu.evaluate((node) => {
+        const active = document.activeElement;
+        return node.contains(active) && active?.textContent;
+      }),
+      focusedAction,
+    );
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+    await button(guide, "Close").click();
+    await guide.waitFor({ state: "hidden" });
+  } finally {
+    release.resolve();
+  }
+}
+
+async function currentInstructions(page, capture, release) {
   const openSettings = page.getByRole("button", { name: /^Settings\b/ });
   await page.getByRole("main").waitFor();
   // The canvas's Start here board introduces the feature. In the app the
@@ -200,6 +246,7 @@ async function currentInstructions(page, capture) {
 
   const guide = named(page, "dialog", "Workflow guide");
   const topic = named(page, "dialog", "Instructions");
+  await keepsGuideMenuOpenWhileEditorLoads(page, group, guide, menu, release);
   await button(group, "Open").click();
   await text(guide, "Active workflow guide").waitFor();
   await text(guide, "Ticket types").waitFor();
@@ -439,6 +486,18 @@ try {
       });
       const page = await context.newPage();
       const errors = [];
+      const release = Promise.withResolvers();
+      if (scenario === currentInstructions) {
+        const editorChunk = /\/assets\/MarkdownEditor-[^/]+\.js$/;
+        await page.route(
+          editorChunk,
+          async (route) => {
+            await release.promise;
+            await route.continue();
+          },
+          { times: 1 },
+        );
+      }
       page.on("console", (message) => {
         if (message.type() === "error") errors.push(message.text());
       });
@@ -476,7 +535,7 @@ try {
           log(theme, board);
           assert.deepEqual(errors, [], "Browser errors");
         };
-        await scenario(page, capture);
+        await scenario(page, capture, release);
         assert.deepEqual(errors, [], "Browser errors");
         assert.deepEqual(
           await page.evaluate(() => window.unknownCommands),
@@ -499,6 +558,7 @@ try {
           { cause: error },
         );
       } finally {
+        release.resolve();
         await context.close();
       }
     }
