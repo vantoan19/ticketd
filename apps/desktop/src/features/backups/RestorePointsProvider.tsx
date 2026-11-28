@@ -50,9 +50,22 @@ export function RestorePointsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
     let active = true;
-    let revision = 0;
+    let revision = -1;
     let stop: (() => void) | undefined;
-    const changed = (next: DailyRestorePointStatus) => {
+    let timer: number | undefined;
+    let checking = false;
+    const reconcile = () => {
+      if (checking) return;
+      checking = true;
+      void workspaceClient
+        .dailyRestorePointStatus()
+        .then(changed)
+        .catch(() => {})
+        .finally(() => {
+          checking = false;
+        });
+    };
+    function changed(next: DailyRestorePointStatus) {
       if (!active || next.revision <= revision) return;
       revision = next.revision;
       setDaily(next.running);
@@ -61,9 +74,17 @@ export function RestorePointsProvider({ children }: { children: ReactNode }) {
           ? describeFailure(next.failure, "save a restore point")
           : null,
       );
-      if (!next.running) void refresh();
-    };
-    // Subscribe first so the snapshot cannot miss a new run or overwrite an event.
+      if (next.running) {
+        // Recover if the desktop recorded completion but the event was lost.
+        timer ??= window.setInterval(reconcile, 5_000);
+      } else {
+        window.clearInterval(timer);
+        timer = undefined;
+        void refresh();
+      }
+    }
+    // Subscribe first so the snapshot cannot miss a new run or overwrite an
+    // event. The initial snapshot also loads the closed sidebar's backup status.
     void workspaceClient
       .listenDailyRestorePoint(changed)
       .then((unlisten) => {
@@ -71,9 +92,12 @@ export function RestorePointsProvider({ children }: { children: ReactNode }) {
         stop = unlisten;
         return workspaceClient.dailyRestorePointStatus().then(changed);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) void refresh();
+      });
     return () => {
       active = false;
+      window.clearInterval(timer);
       stop?.();
     };
   }, [refresh]);

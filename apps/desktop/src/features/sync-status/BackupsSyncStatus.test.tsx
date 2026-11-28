@@ -14,7 +14,10 @@ import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider"
 import { BackupsSection } from "@/features/settings/pages/BackupsSection";
 import { SyncStatusProvider } from "@/features/sync/SyncStatusProvider";
 import { syncSettings, syncStatus } from "@/features/sync/sync-fixtures";
-import type { RestorePoint } from "@/lib/api/workspace";
+import type {
+  DailyRestorePointStatus,
+  RestorePoint,
+} from "@/lib/api/workspace";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { SidebarSyncStatus } from "./SidebarSyncStatus";
 
@@ -52,11 +55,13 @@ const openSettings = vi.fn();
 let points: RestorePoint[];
 let listingFails: boolean;
 let dailyChanged: (payload: unknown) => void;
+let dailySnapshot: DailyRestorePointStatus;
 
 beforeEach(() => {
   points = [point(1, 9)];
   listingFails = false;
   dailyChanged = () => {};
+  dailySnapshot = { revision: 0, running: false, failure: null };
   vi.mocked(listen).mockImplementation(async (event, handler) => {
     if (event === "restore-points-daily-status") {
       dailyChanged = (payload) => handler({ event, payload, id: 1 });
@@ -75,7 +80,7 @@ beforeEach(() => {
         if (listingFails) throw { code: "failed", message: "listing failed" };
         return { points, total_bytes: 14889779 };
       case "daily_restore_point_status":
-        return { revision: 0, running: false, failure: null };
+        return dailySnapshot;
       case "save_restore_point":
         return save();
       default:
@@ -85,6 +90,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.resetAllMocks();
   vi.unstubAllGlobals();
 });
@@ -201,6 +207,51 @@ test("a damaged restore history needs attention until a verified point is saved"
     await popup.findByRole("heading", { name: "Everything is synced" }),
   ).toBeTruthy();
   expect(card.getByText("A restore point every day")).toBeTruthy();
+});
+
+test("the closed sidebar reports damaged backups without visiting Settings", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  points = [{ ...point(0, 9), problem: "an attachment is missing" }];
+  render(
+    <SyncStatusProvider>
+      <SidebarSyncStatus />
+    </SyncStatusProvider>,
+    { wrapper: RestorePointsProvider },
+  );
+
+  expect(
+    await screen.findByRole("button", {
+      name: "Sync status: 1 thing needs you",
+    }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("a missed daily completion event does not leave manual backups disabled", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  const { popup, card, settings } = await openBackups();
+  expect(await card.findByText(/^Yesterday /)).toBeTruthy();
+  vi.useFakeTimers();
+  act(() => dailyChanged({ revision: 1, running: true, failure: null }));
+  expect(
+    settings
+      .getByRole("button", { name: "Backing up…" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+  expect(popup.queryByRole("button", { name: "Back up now" })).toBeNull();
+
+  points = [point(0, 10), ...points];
+  dailySnapshot = { revision: 2, running: false, failure: null };
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5_000);
+  });
+  expect(card.getByText(/^Today /)).toBeTruthy();
+  expect(
+    settings
+      .getByRole("button", { name: "Back up now" })
+      .getAttribute("aria-disabled"),
+  ).toBeNull();
+  expect(popup.getByRole("button", { name: "Back up now" })).toBeTruthy();
 });
 
 test("a failed Settings backup keeps the verified point in the popup and leaves the action available", async () => {
