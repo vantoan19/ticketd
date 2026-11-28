@@ -1,6 +1,14 @@
-import { BookOpenText } from "lucide-react";
+import { BookOpenText, ChevronDown, Plus } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { documents, type Document } from "@/features/documents/api";
@@ -31,6 +39,9 @@ export function WorkflowGuideSection({
   const running = useRef(false);
   const openButton = useRef<HTMLButtonElement>(null);
   const writeButton = useRef<HTMLButtonElement>(null);
+  const newGuideButton = useRef<HTMLButtonElement>(null);
+  const chooseButton = useRef<HTMLButtonElement>(null);
+  const checkedChoice = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{
     failure: FailureDescription;
@@ -39,18 +50,24 @@ export function WorkflowGuideSection({
   const [editor, setEditor] = useState<{
     document: Document;
     newlyCreated: boolean;
+    opener: HTMLButtonElement | null;
   } | null>(null);
   const { value } = read;
   const active = value?.guides.find(
     (guide) => guide.id === value.active_guide_id,
   );
   const updated = active?.updated_at ? listTime(active.updated_at) : null;
-  const empty = value?.guides.length === 0 && !value.trashed_guide;
+  const hasGuides = !!value?.guides.length;
+  const empty = value && !hasGuides && !value.trashed_guide;
+  const writeBlocked = blockedReason !== null || read.failure !== null;
 
   async function open(id?: string) {
     if (running.current) return;
     const creating = id === undefined;
-    if (creating && (blockedReason || read.failure)) return;
+    if (creating && writeBlocked) return;
+    const opener = creating
+      ? (writeButton.current ?? newGuideButton.current)
+      : openButton.current;
     running.current = true;
     setBusy(true);
     setError(null);
@@ -66,7 +83,7 @@ export function WorkflowGuideSection({
         await read.retry();
         return;
       }
-      setEditor({ document, newlyCreated: creating });
+      setEditor({ document, newlyCreated: creating, opener });
       // Re-read the chosen ID. The first live guide is selected atomically in the core.
       if (creating) await wrote();
     } catch (reason) {
@@ -83,10 +100,47 @@ export function WorkflowGuideSection({
     }
   }
 
+  async function choose(id: string | null, attemptId = crypto.randomUUID()) {
+    if (running.current || writeBlocked || id === value?.active_guide_id)
+      return;
+    running.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await instructions.chooseGuide(id, attemptId);
+      await wrote();
+    } catch (reason) {
+      setError({
+        failure: describeFailure(reason, "choose the workflow guide"),
+        retry: () => void choose(id, attemptId),
+      });
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  }
+
   return (
     <SettingsSection
       title="Workflow guide"
       caption="How work moves: your ticket types, tags and reporting. Sent with the first message of every new Chat."
+      actions={
+        hasGuides && (
+          <Button
+            ref={newGuideButton}
+            type="button"
+            variant="ghost"
+            size="sm"
+            busy={busy}
+            disabled={writeBlocked}
+            title={blockedReason ?? undefined}
+            onClick={() => void open()}
+          >
+            <Plus data-icon="inline-start" aria-hidden />
+            New guide
+          </Button>
+        )
+      }
     >
       {read.failure && (
         <FailureAlert
@@ -125,34 +179,92 @@ export function WorkflowGuideSection({
                 </>
               ) : empty ? (
                 "Write down your ticket types, tags and how agents should report their work."
+              ) : !active ? (
+                "Agents follow your requests and their usual rules."
               ) : undefined
             }
             trailing={
-              active ? (
-                <Button
-                  ref={openButton}
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  busy={busy}
-                  onClick={() => void open(active.id)}
-                >
-                  Open
-                </Button>
-              ) : empty ? (
+              empty ? (
                 <Button
                   ref={writeButton}
                   type="button"
                   variant="outline"
                   size="sm"
                   busy={busy}
-                  disabled={blockedReason !== null || read.failure !== null}
+                  disabled={writeBlocked}
                   title={blockedReason ?? undefined}
                   onClick={() => void open()}
                 >
                   Write a guide
                 </Button>
-              ) : undefined
+              ) : (
+                <>
+                  {active && (
+                    <Button
+                      ref={openButton}
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      busy={busy}
+                      onClick={() => void open(active.id)}
+                    >
+                      Open
+                    </Button>
+                  )}
+                  {hasGuides && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          ref={chooseButton}
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          busy={busy}
+                          disabled={writeBlocked}
+                          title={blockedReason ?? undefined}
+                        >
+                          {active ? "Change" : "Choose"}
+                          <ChevronDown data-icon="inline-end" aria-hidden />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent
+                        align="end"
+                        className="w-55 max-w-(--radix-dropdown-menu-content-available-width)"
+                        onEntryFocus={(event) => {
+                          if (!checkedChoice.current) return;
+                          event.preventDefault();
+                          checkedChoice.current.focus();
+                        }}
+                      >
+                        <DropdownMenuRadioGroup
+                          value={value.active_guide_id ?? ""}
+                          onValueChange={(id) => void choose(id || null)}
+                        >
+                          {value.guides.map((guide) => (
+                            <DropdownMenuRadioItem
+                              key={guide.id}
+                              value={guide.id}
+                              ref={
+                                guide.id === active?.id ? checkedChoice : null
+                              }
+                              textValue={guide.heading}
+                            >
+                              <span className="truncate">{guide.heading}</span>
+                            </DropdownMenuRadioItem>
+                          ))}
+                          <DropdownMenuSeparator />
+                          <DropdownMenuRadioItem
+                            value=""
+                            ref={!active ? checkedChoice : null}
+                          >
+                            No guide
+                          </DropdownMenuRadioItem>
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                </>
+              )
             }
           />
         </SettingsList>
@@ -163,7 +275,13 @@ export function WorkflowGuideSection({
           activeGuideId={value?.active_guide_id ?? null}
           newlyCreated={editor.newlyCreated}
           onClose={() => setEditor(null)}
-          resolveReturnFocus={() => openButton.current ?? writeButton.current}
+          resolveReturnFocus={() =>
+            editor.opener?.isConnected
+              ? editor.opener
+              : (openButton.current ??
+                chooseButton.current ??
+                writeButton.current)
+          }
         />
       )}
     </SettingsSection>

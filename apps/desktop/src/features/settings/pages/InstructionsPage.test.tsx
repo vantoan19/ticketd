@@ -8,7 +8,9 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { DocumentNavigation } from "@/features/documents/navigation";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { SettingsView } from "../SettingsView";
 
@@ -48,31 +50,68 @@ const newGuide = {
   role: { kind: "workflow_guide" },
 };
 
-function renderInstructions() {
-  let guide: typeof newGuide | undefined;
+const everydayGuide = {
+  ...newGuide,
+  id: "everyday-guide-id",
+  title: "Everyday workflow",
+  heading: "Everyday workflow",
+};
+const revisedGuide = {
+  ...newGuide,
+  id: "revised-id",
+  title: "Revised workflow",
+  heading: "Revised workflow",
+};
+
+function renderInstructions(
+  initialGuides: (typeof newGuide)[] = [],
+  initialActiveId: string | null = null,
+  openDocument = vi.fn(),
+) {
+  const guides = [...initialGuides];
+  let activeGuideId = initialActiveId;
   vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const id = args && "id" in args ? args.id : undefined;
+    const guide = guides.find((item) => item.id === id);
     switch (command) {
       case "workspace_instructions":
         return {
-          active_guide_id: guide?.id ?? null,
-          guides: guide ? [guide] : [],
+          active_guide_id: activeGuideId,
+          guides: [...guides],
           trashed_guide: null,
           topics: [],
         };
       case "create_workflow_guide":
-        guide = newGuide;
-        return guide;
+        if (guides.length === 0) activeGuideId = newGuide.id;
+        guides.push(newGuide);
+        return newGuide;
+      case "choose_workflow_guide":
+        if (id !== null && !guide) throw new Error("Expected a guide choice");
+        activeGuideId = guide?.id ?? null;
+        return null;
+      case "duplicate_workflow_guide": {
+        if (!guide) throw new Error("Expected a source guide");
+        const copy = {
+          ...guide,
+          id: "copy-id",
+          title: guide.title + " copy",
+          heading: guide.heading + " copy",
+        };
+        guides.push(copy);
+        return copy;
+      }
       case "save_document":
-        if (!args || !("title" in args) || !("body" in args))
+        if (!guide || !args || !("title" in args) || !("body" in args))
           throw new Error("Expected the guide title and body");
-        guide = {
-          ...newGuide,
+        const saved = {
+          ...guide,
           title: String(args.title),
           heading: String(args.title),
           body: String(args.body),
           updated_at: updatedAt,
         };
-        return guide;
+        guides[guides.indexOf(guide)] = saved;
+        return saved;
       case "show_document":
         return guide;
       case "document_version":
@@ -83,7 +122,9 @@ function renderInstructions() {
   });
   return render(
     <TestReads>
-      <SettingsView selected="instructions" onRestore={async () => {}} />
+      <DocumentNavigation value={openDocument}>
+        <SettingsView selected="instructions" onRestore={async () => {}} />
+      </DocumentNavigation>
     </TestReads>,
   );
 }
@@ -94,6 +135,7 @@ test("writes the first guide from the Workspace outline and reopens the saved ed
     screen.getByRole("heading", { level: 1, name: "Instructions" }),
   ).toBeTruthy();
   await screen.findByText("No workflow guide yet");
+  expect(screen.queryByRole("button", { name: "New guide" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Write a guide" }));
 
   const editor = await screen.findByRole("dialog", { name: "Workflow guide" });
@@ -127,6 +169,7 @@ test("writes the first guide from the Workspace outline and reopens the saved ed
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
   await screen.findByText("Everyday workflow");
+  expect(screen.getByRole("button", { name: "New guide" })).toBeTruthy();
   expect(screen.getByText("Updated").textContent).toMatch(/^Updated .*2020$/);
 
   const open = screen.getByRole("button", { name: "Open" });
@@ -153,4 +196,119 @@ test("writes the first guide from the Workspace outline and reopens the saved ed
   fireEvent.pointerDown(outside, { button: 0 });
   fireEvent.click(outside);
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("chooses among saved guides or stops using a guide", async () => {
+  renderInstructions([everydayGuide, revisedGuide], everydayGuide.id);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Change" }));
+  let menu = screen.getByRole("menu");
+  expect(
+    within(menu)
+      .getAllByRole("menuitemradio")
+      .map((row) => row.textContent),
+  ).toEqual(["Everyday workflow", "Revised workflow", "No guide"]);
+  expect(
+    within(menu).getByRole("menuitemradio", { checked: true }).textContent,
+  ).toBe("Everyday workflow");
+
+  await user.click(
+    within(menu).getByRole("menuitemradio", { name: "Revised workflow" }),
+  );
+  await screen.findByText("Revised workflow");
+  expect(invoke).toHaveBeenCalledWith("choose_workflow_guide", {
+    id: revisedGuide.id,
+    requestId: expect.any(String),
+  });
+
+  await user.click(screen.getByRole("button", { name: "Change" }));
+  menu = screen.getByRole("menu");
+  expect(
+    within(menu).getByRole("menuitemradio", { checked: true }).textContent,
+  ).toBe("Revised workflow");
+  await user.click(
+    within(menu).getByRole("menuitemradio", { name: "No guide" }),
+  );
+  await screen.findByText("Agents follow your requests and their usual rules.");
+  expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: "Choose" }));
+  menu = screen.getByRole("menu");
+  expect(
+    within(menu).getByRole("menuitemradio", { checked: true }).textContent,
+  ).toBe("No guide");
+});
+
+test("changes the guide in use from the editor metadata and actions menu", async () => {
+  renderInstructions([everydayGuide], everydayGuide.id);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "New guide" }));
+  const editor = await screen.findByRole("dialog", { name: "Workflow guide" });
+  await user.click(
+    within(editor).getByRole("button", { name: "Use this guide" }),
+  );
+  await within(editor).findByText("Active workflow guide");
+
+  const actions = within(editor).getByRole("button", {
+    name: "Workflow guide actions",
+  });
+  await user.click(actions);
+  await user.click(
+    screen.getByRole("menuitem", { name: "Stop using this guide" }),
+  );
+  await within(editor).findByRole("button", { name: "Use this guide" });
+  expect(invoke).toHaveBeenCalledWith("choose_workflow_guide", {
+    id: null,
+    requestId: expect.any(String),
+  });
+
+  await user.click(actions);
+  await user.click(screen.getByRole("menuitem", { name: "Use this guide" }));
+  await within(editor).findByText("Active workflow guide");
+  expect(invoke).toHaveBeenCalledWith("choose_workflow_guide", {
+    id: newGuide.id,
+    requestId: expect.any(String),
+  });
+});
+
+test("duplicates the saved draft without choosing it and opens the copy in Documents", async () => {
+  const openDocument = vi.fn();
+  renderInstructions([everydayGuide], everydayGuide.id, openDocument);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Open" }));
+  const editor = await screen.findByRole("dialog", { name: "Workflow guide" });
+  const body = within(editor).getByRole("textbox", { name: "Your thought" });
+  fireEvent.change(body, { target: { value: "Use one Type tag." } });
+
+  await user.click(
+    within(editor).getByRole("button", { name: "Workflow guide actions" }),
+  );
+  await user.click(screen.getByRole("menuitem", { name: "Duplicate" }));
+  await waitFor(() =>
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty(
+      "value",
+      "Everyday workflow copy",
+    ),
+  );
+  expect(invoke).toHaveBeenCalledWith("duplicate_workflow_guide", {
+    id: everydayGuide.id,
+    requestId: expect.any(String),
+  });
+  expect(screen.getByRole("textbox", { name: "Your thought" })).toHaveProperty(
+    "value",
+    "Use one Type tag.",
+  );
+  expect(screen.getByRole("button", { name: "Use this guide" })).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "choose_workflow_guide",
+    expect.anything(),
+  );
+
+  await user.click(
+    screen.getByRole("button", { name: "Workflow guide actions" }),
+  );
+  await user.click(screen.getByRole("menuitem", { name: "Open in Documents" }));
+  await waitFor(() => expect(openDocument).toHaveBeenCalledWith("copy-id"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText("Everyday workflow")).toBeTruthy();
 });
