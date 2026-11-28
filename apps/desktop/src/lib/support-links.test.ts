@@ -25,7 +25,7 @@ test("GitHub funding and the app point to the same Ko-fi profile", () => {
   expect(BUY_ME_A_COFFEE_URL).toBe(name ? `https://ko-fi.com/${name}` : null);
 });
 
-test("the packaged app is allowed to open both support links", () => {
+function openerUrls() {
   const capability = JSON.parse(
     read("src-tauri", "capabilities", "default.json"),
   ) as {
@@ -36,9 +36,24 @@ test("the packaged app is allowed to open both support links", () => {
       typeof permission === "object" &&
       permission.identifier === "opener:allow-open-url",
   );
-  const allowed = typeof opener === "object" ? opener.allow : undefined;
+  return typeof opener === "object" ? opener.allow : undefined;
+}
+
+test("the packaged app is allowed to open both support links", () => {
+  const allowed = openerUrls();
   expect(allowed).toContainEqual({ url: REPOSITORY_URL });
   if (BUY_ME_A_COFFEE_URL) {
     expect(allowed).toContainEqual({ url: BUY_ME_A_COFFEE_URL });
   }
+});
+
+test("the packaged app can open the official GitHub and Linear source shortcuts", () => {
+  const linear = JSON.parse(
+    read("..", "..", "crates", "ticketd-source-linear", "description.json"),
+  ) as { presentation: { connection_link: { url: string } } };
+  const allowed = openerUrls();
+  expect(allowed).toContainEqual({ url: "https://github.com/" });
+  expect(allowed).toContainEqual({
+    url: linear.presentation.connection_link.url,
+  });
 });
