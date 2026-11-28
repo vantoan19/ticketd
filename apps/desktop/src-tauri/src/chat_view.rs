@@ -670,6 +670,7 @@ pub struct Summary {
     /// The first change the agent made in ticketd in its latest turn.
     pub first_change: Option<ChatAgentChange>,
     pub preview: Option<String>,
+    pub created_at: String,
     pub updated_at: String,
     /// The ranked status every Chat surface shows (spec 21.3).
     pub status: Status,
@@ -2941,6 +2942,7 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
             .last_response
             .as_ref()
             .map(|text| text.chars().take(140).collect()),
+        created_at: chat.created_at.clone(),
         updated_at: tracker
             .updated_at
             .clone()
@@ -4637,7 +4639,7 @@ mod tests {
     }
 
     #[test]
-    fn a_working_chats_time_counts_from_its_newest_activity() {
+    fn a_chat_summary_keeps_creation_time_alongside_its_newest_activity() {
         use ticketd_core::{ChatMessage, ChatRole};
         let turn = ChatTurn {
             id: "turn".to_owned(),
@@ -4683,7 +4685,13 @@ mod tests {
         let mut older = tool("Read", "", ChatToolState::Completed, None);
         older.started_at = Some("2026-11-25T09:00:00Z".to_owned());
         tracker.note(&ChatItem::Tool(older));
-        assert_eq!(tracker.updated_at(), Some("2026-11-25T09:41:00Z"));
+        let chat = Chat {
+            created_at: "2026-11-24T21:30:00Z".to_owned(),
+            ..chat(Some("turn"))
+        };
+        let summary = super::summary(&chat, &ChatLive::idle(), &tracker, &Surroundings::default());
+        assert_eq!(summary.created_at, chat.created_at);
+        assert_eq!(summary.updated_at, "2026-11-25T09:41:00Z");
     }
 
     #[test]

@@ -103,8 +103,10 @@ const rowText = (title) =>
   );
 const rowReports = (title, text) => async () =>
   (await rowText(title))?.includes(text) ?? false;
-const header = () =>
-  browser.$('section[aria-labelledby="detail-heading"] .detail-header');
+const ticketActions = () =>
+  browser.$(
+    'section[aria-labelledby="detail-heading"] .detail-header button[aria-label="Ticket actions"]',
+  );
 try {
   const newTicket = await browser.$('button[aria-label="New ticket"]');
   await newTicket.waitForDisplayed({ timeout: 15000 });
@@ -211,9 +213,7 @@ try {
       ),
     { timeout: 10000, timeoutMsg: "Explicit desktop note did not save" },
   );
-  await (
-    await (await header()).$('button[aria-label="Ticket actions"]')
-  ).click();
+  await (await ticketActions()).click();
   await (
     await browser.$(
       '//*[@role="menuitem" and normalize-space(.)="Open in graph"]',
@@ -312,9 +312,7 @@ try {
       timeoutMsg: "External readiness change did not refresh",
     },
   );
-  await (
-    await (await header()).$('button[aria-label="Ticket actions"]')
-  ).click();
+  await (await ticketActions()).click();
   await (
     await browser.$('//*[@role="menuitem" and text()="Move to Trash"]')
   ).click();
@@ -331,14 +329,16 @@ try {
     '//section[@aria-labelledby="tickets-heading"][.//h1[normalize-space(.)="Trash"]]',
   );
   await trashList.waitForDisplayed({ timeout: 10000 });
-  const trashedRow = await (
-    await trashList.$(".ticket-rows")
-  ).$(`button*=${evidence.title}`);
+  const trashedRow = await trashList.$(
+    `.ticket-rows button[data-ticket-reference="${evidence.reference}"]`,
+  );
   await trashedRow.waitForDisplayed({ timeout: 10000 });
   await trashedRow.waitForStable({ timeout: 10000 });
   await trashedRow.waitForClickable({ timeout: 10000 });
   await trashedRow.click();
-  const trashedReference = await (await header()).$("#detail-heading");
+  const trashedReference = await browser.$(
+    'section[aria-labelledby="detail-heading"] #detail-heading',
+  );
   await trashedReference.waitForDisplayed({ timeout: 10000 });
   await browser.waitUntil(
     async () => (await trashedReference.getText()) === evidence.reference,
@@ -347,9 +347,7 @@ try {
       timeoutMsg: "The evidence ticket did not open from the Trash list",
     },
   );
-  const restoreActions = await (
-    await header()
-  ).$('button[aria-label="Ticket actions"]');
+  const restoreActions = await ticketActions();
   await restoreActions.waitForClickable({ timeout: 10000 });
   await restoreActions.click();
   await (await browser.$('//*[@role="menuitem" and text()="Restore"]')).click();
