@@ -10,6 +10,7 @@ mod fake_remote;
 pub mod merge;
 pub mod remote;
 mod setup;
+pub(crate) mod ticket_tags;
 
 pub use crate::sync_files::MAX_FILE_BYTES;
 pub use attachments::{AttachmentAvailability, AttachmentAvailabilityState, AttachmentDownloads};

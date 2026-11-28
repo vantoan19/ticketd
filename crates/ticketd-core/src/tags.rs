@@ -124,6 +124,12 @@ pub(crate) fn add(
     ensure_name(scope, &name)?;
     if let Some(group_id) = ticket_tag_groups::group_of(scope, &name)? {
         let previous = ticket_tag_groups::selected(scope, &ticket_id, &group_id)?;
+        crate::sync::ticket_tags::supersede_waiting_choice(
+            scope,
+            &ticket_id,
+            &group_id,
+            Some(&name),
+        )?;
         return replace_group_value(
             scope,
             &ticket_id,

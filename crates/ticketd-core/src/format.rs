@@ -28,7 +28,7 @@ use crate::{
 
 /// The workspace format version this application reads and writes. The next
 /// format change bumps this and adds one step to [`LADDER`]; nothing else holds the number.
-pub const FORMAT_VERSION: i64 = 109;
+pub const FORMAT_VERSION: i64 = 110;
 
 /// One change to what a Workspace stores. The second argument is the format version
 /// the run started from, `0` for a new Workspace.
@@ -191,6 +191,7 @@ const LADDER: [(i64, Step); FORMAT_VERSION as usize] = [
     (107, |tx, _| ticket_tag_groups::migrate(tx)),
     (108, |tx, _| ticket_tag_groups::migrate_appearance(tx)),
     (109, |tx, _| ticket_tag_groups::migrate_icons(tx)),
+    (110, |tx, _| sync::ticket_tags::migrate(tx)),
 ];
 
 /// Takes a Workspace at format version `from` to the current one, or creates it when

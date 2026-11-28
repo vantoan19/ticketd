@@ -1,0 +1,621 @@
+//! Workspace vocabulary travels independently of individual ticket choices.
+//! Membership and order share one snapshot; artwork is bounded per tag.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    Error, TicketTagColor, TicketTagGroup, TicketTagIcon, TicketTagLook,
+    sync_files::{self, MissingTarget, SyncKind, SyncRecord, SyncValue},
+    tags, ticket_tag_groups,
+};
+
+use super::{RecordKind, capture::mark_dirty};
+
+pub(crate) const GROUP_VALUES: &str = "group_values";
+const GROUP_FIELD: &str = "tag_group_";
+
+pub(crate) fn group_id(field: &str) -> Option<&str> {
+    field
+        .strip_prefix(GROUP_FIELD)
+        .filter(|id| sync_files::is_guid(id))
+}
+
+fn group_field(id: &str) -> String {
+    format!("{GROUP_FIELD}{id}")
+}
+
+pub(crate) const LAYOUT_ID: &str = "93833a4b-73e3-4fb3-833c-7a3363538cab";
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Layout {
+    groups: Vec<TicketTagGroup>,
+    membership: BTreeMap<String, String>,
+    other_look: TicketTagLook,
+}
+
+fn invalid(message: impl Into<String>) -> Error {
+    Error::SyncFile(message.into())
+}
+
+pub(crate) fn is_vocabulary(kind: SyncKind) -> bool {
+    matches!(
+        kind,
+        SyncKind::TicketTagLayout | SyncKind::TicketTagAppearance
+    )
+}
+
+pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "CREATE TABLE ticket_tag_sync_format (
+             ticket_id TEXT PRIMARY KEY NOT NULL REFERENCES tickets(id) ON DELETE CASCADE
+         );
+         INSERT INTO ticket_tag_sync_format (ticket_id)
+         SELECT DISTINCT assignment.ticket_id FROM ticket_tags assignment
+         JOIN ticket_tag_definitions definition ON definition.tag_name = assignment.tag_name
+         WHERE definition.group_id IS NOT NULL;
+         UPDATE sync_capture SET marks = marks + 1 WHERE EXISTS(SELECT 1 FROM ticket_tag_sync_format);
+         INSERT INTO sync_dirty (kind, id, mark)
+         SELECT 'ticket', ticket_id, (SELECT marks FROM sync_capture) FROM ticket_tag_sync_format WHERE true
+         ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;
+         CREATE TRIGGER ticket_tag_sync_format_insert AFTER INSERT ON ticket_tags
+         WHEN EXISTS(SELECT 1 FROM ticket_tag_definitions
+                     WHERE tag_name = NEW.tag_name AND group_id IS NOT NULL)
+         BEGIN
+             INSERT INTO ticket_tag_sync_format (ticket_id) VALUES (NEW.ticket_id)
+             ON CONFLICT(ticket_id) DO NOTHING;
+         END;",
+    )?;
+    let layout = format!("'ticket_tag_layout', '{LAYOUT_ID}'");
+    let appearance = "'ticket_tag_appearance', NEW.id";
+    for (table, events) in [
+        ("ticket_tag_groups", &["INSERT", "UPDATE", "DELETE"][..]),
+        ("ticket_tag_appearance", &["INSERT", "UPDATE"][..]),
+    ] {
+        for event in events {
+            capture(connection, table, event, "", &layout, "")?;
+        }
+    }
+    capture(
+        connection,
+        "ticket_tag_definitions",
+        "UPDATE OF group_id",
+        " AND NEW.group_id IS NOT OLD.group_id",
+        &layout,
+        &format!(
+            "INSERT INTO ticket_tag_sync_format (ticket_id)
+             SELECT ticket_id FROM ticket_tags WHERE tag_name = NEW.tag_name
+             ON CONFLICT(ticket_id) DO NOTHING;
+             INSERT INTO sync_dirty (kind, id, mark)
+             SELECT 'ticket', ticket_id, (SELECT marks FROM sync_capture)
+             FROM ticket_tags WHERE tag_name = NEW.tag_name
+             ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;
+             INSERT INTO sync_dirty (kind, id, mark)
+             VALUES ({appearance}, (SELECT marks FROM sync_capture))
+             ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;"
+        ),
+    )?;
+    capture(
+        connection,
+        "ticket_tag_definitions",
+        "UPDATE OF color, description, icon",
+        " AND (NEW.color IS NOT OLD.color OR NEW.description IS NOT OLD.description OR NEW.icon IS NOT OLD.icon)",
+        appearance,
+        "",
+    )?;
+    Ok(())
+}
+
+fn capture(
+    connection: &Connection,
+    table: &str,
+    event: &str,
+    condition: &str,
+    dirty_key: &str,
+    extra: &str,
+) -> Result<(), Error> {
+    let name = event
+        .split_whitespace()
+        .take(3)
+        .map(|word| word.trim_end_matches(','))
+        .collect::<Vec<_>>()
+        .join("_");
+    connection.execute_batch(&format!(
+        "CREATE TRIGGER sync_capture_{table}_{name} AFTER {event} ON {table}
+         WHEN (SELECT applying FROM sync_capture) = 0{condition} BEGIN
+             UPDATE sync_capture SET marks = marks + 1;
+             INSERT INTO sync_dirty (kind, id, mark)
+             VALUES ({dirty_key}, (SELECT marks FROM sync_capture))
+             ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;
+             {extra}
+         END;"
+    ))?;
+    Ok(())
+}
+
+pub(crate) fn ids(connection: &Connection, kind: SyncKind) -> Result<Vec<String>, Error> {
+    if kind == SyncKind::TicketTagLayout {
+        let layout: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM ticket_tag_groups)
+              OR EXISTS(SELECT 1 FROM ticket_tag_appearance)
+              OR EXISTS(SELECT 1 FROM sync_files WHERE kind = 'ticket_tag_layout' AND id = ?1)
+              OR EXISTS(SELECT 1 FROM sync_dirty WHERE kind = 'ticket_tag_layout' AND id = ?1)",
+            [LAYOUT_ID],
+            |row| row.get(0),
+        )?;
+        return Ok(layout.then_some(LAYOUT_ID.to_owned()).into_iter().collect());
+    }
+    let mut tags = connection.prepare(
+        "SELECT id FROM ticket_tag_definitions
+         WHERE group_id IS NOT NULL OR color <> 'neutral' OR description IS NOT NULL OR icon IS NOT NULL
+         UNION SELECT id FROM sync_files WHERE kind = 'ticket_tag_appearance'
+         UNION SELECT id FROM sync_dirty WHERE kind = 'ticket_tag_appearance'
+         ORDER BY id",
+    )?;
+    Ok(tags
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
+pub(crate) fn read(
+    connection: &Connection,
+    kind: SyncKind,
+    id: &str,
+) -> Result<Option<SyncRecord>, Error> {
+    let fields = match kind {
+        SyncKind::TicketTagLayout if id == LAYOUT_ID => {
+            if ids(connection, kind)?.is_empty() {
+                return Ok(None);
+            }
+            let groups = connection
+                .prepare_cached("SELECT id, name, look FROM ticket_tag_groups ORDER BY position")?
+                .query_map([], ticket_tag_groups::group_from_row)?
+                .collect::<Result<_, _>>()?;
+            let membership = connection
+                .prepare_cached("SELECT tag_name, group_id FROM ticket_tag_definitions WHERE group_id IS NOT NULL")?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            let other_look = connection
+                .query_row(
+                    "SELECT other_look FROM ticket_tag_appearance WHERE singleton = 1",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .unwrap_or(TicketTagLook::Dot);
+            BTreeMap::from([(
+                "body".into(),
+                SyncValue::Text(serde_json::to_string_pretty(&Layout {
+                    groups,
+                    membership,
+                    other_look,
+                })?),
+            )])
+        }
+        SyncKind::TicketTagAppearance => {
+            let values = connection
+                .prepare_cached("SELECT tag_name, color, description, icon FROM ticket_tag_definitions WHERE id = ?1
+                     AND (color <> 'neutral' OR description IS NOT NULL OR icon IS NOT NULL
+                          OR EXISTS(SELECT 1 FROM sync_files WHERE kind = 'ticket_tag_appearance' AND id = ?1)
+                          OR EXISTS(SELECT 1 FROM sync_dirty WHERE kind = 'ticket_tag_appearance' AND id = ?1))")?
+                .query_row([id], |row| {
+                    Ok([
+                        ("name", row.get::<_, Option<String>>(0)?),
+                        ("color", row.get(1)?),
+                        ("description", row.get(2)?),
+                        ("icon", row.get(3)?),
+                    ])
+                })
+                .optional()?;
+            let Some(values) = values else {
+                return Ok(None);
+            };
+            values
+                .into_iter()
+                .filter_map(|(field, value)| Some((field.to_owned(), SyncValue::Text(value?))))
+                .collect()
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(SyncRecord {
+        kind,
+        id: id.to_owned(),
+        fields,
+        parts: Vec::new(),
+    }))
+}
+
+fn layout(record: &SyncRecord) -> Result<Layout, Error> {
+    if record.id != LAYOUT_ID {
+        return Err(invalid("the ticket tag layout has a fixed id"));
+    }
+    let layout: Layout =
+        serde_json::from_str(sync_files::text(&record.fields, "body").unwrap_or(""))
+            .map_err(|error| invalid(format!("invalid ticket tag layout: {error}")))?;
+    let mut names = BTreeSet::new();
+    let mut ids = BTreeSet::new();
+    for group in &layout.groups {
+        if ticket_tag_groups::validate_group_name(&group.name)
+            .map_err(|error| invalid(error.to_string()))?
+            != group.name
+            || !names.insert(group.name.to_lowercase())
+            || !sync_files::is_guid(&group.id)
+            || !ids.insert(&group.id)
+        {
+            return Err(invalid(
+                "ticket tag group names and ids must be unique and valid",
+            ));
+        }
+    }
+    for (name, group) in &layout.membership {
+        if !valid_name(name) || !ids.contains(group) {
+            return Err(invalid(
+                "ticket tag membership must name stored tags and groups in the layout",
+            ));
+        }
+    }
+    Ok(layout)
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty() && name == name.trim().to_lowercase()
+}
+
+pub(crate) fn validate(record: &SyncRecord) -> Result<(), Error> {
+    if record.kind == SyncKind::TicketTagLayout {
+        layout(record)?;
+    } else {
+        let name = sync_files::text(&record.fields, "name").unwrap_or("");
+        if !valid_name(name) || ticket_tag_groups::id_for_name(name) != record.id {
+            return Err(invalid("the ticket tag's name must match its id"));
+        }
+        if let Some(icon) = sync_files::text(&record.fields, "icon") {
+            let icon: TicketTagIcon = serde_json::from_str(icon)
+                .map_err(|error| invalid(format!("invalid ticket tag icon: {error}")))?;
+            icon.validate()
+                .map_err(|error| invalid(error.to_string()))?;
+        }
+        if let Some(description) = sync_files::text(&record.fields, "description") {
+            if ticket_tag_groups::validate_description(Some(description))
+                .map_err(|error| invalid(error.to_string()))?
+                != Some(description)
+            {
+                return Err(invalid(
+                    "the ticket tag description must be a trimmed nonempty line",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn canonicalize(record: &mut SyncRecord) -> Result<(), Error> {
+    if record.kind == SyncKind::TicketTagLayout {
+        record.fields.insert(
+            "body".into(),
+            SyncValue::Text(serde_json::to_string_pretty(&layout(record)?)?),
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn apply(
+    connection: &Connection,
+    record: &SyncRecord,
+) -> Result<Vec<MissingTarget>, Error> {
+    if record.kind == SyncKind::TicketTagAppearance {
+        let field = |name| sync_files::text(&record.fields, name);
+        tags::ensure_name(connection, field("name").unwrap_or(""))?;
+        connection.execute(
+            "UPDATE ticket_tag_definitions SET color = ?2, description = ?3, icon = ?4 WHERE id = ?1
+             AND (color IS NOT ?2 OR description IS NOT ?3 OR icon IS NOT ?4)",
+            params![record.id, field("color").unwrap_or(TicketTagColor::Neutral.as_str()), field("description"), field("icon")],
+        )?;
+        return Ok(Vec::new());
+    }
+
+    let next = layout(record)?;
+    let mut assignments = connection.prepare_cached(
+        "SELECT ticket_id, assignment.tag_name, definition.group_id FROM ticket_tags assignment
+         JOIN ticket_tag_definitions definition ON definition.tag_name = assignment.tag_name
+         WHERE definition.group_id IS NOT NULL OR assignment.tag_name IN (SELECT key FROM json_each(?1))",
+    )?;
+    let membership = serde_json::to_string(&next.membership)?;
+    let mut seen = BTreeSet::new();
+    let mut overlapping = BTreeSet::new();
+    let mut changed = BTreeSet::new();
+    for assignment in assignments.query_map([membership], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?,
+        ))
+    })? {
+        let (ticket, tag, old_group) = assignment?;
+        let group = next.membership.get(&tag);
+        if let Some(group) = group
+            && !seen.insert((ticket.clone(), group))
+        {
+            overlapping.insert(ticket.clone());
+        }
+        if old_group.as_ref() != group {
+            changed.insert(ticket);
+        }
+    }
+    if !overlapping.is_empty() {
+        return Ok(overlapping
+            .into_iter()
+            .map(|id| MissingTarget {
+                field: "tag_membership".into(),
+                id,
+            })
+            .collect());
+    }
+    if read(connection, record.kind, &record.id)?.as_ref() == Some(record) {
+        return Ok(Vec::new());
+    }
+    connection.execute_batch(
+        "UPDATE ticket_tag_definitions SET group_id = NULL WHERE group_id IS NOT NULL;
+         DELETE FROM ticket_tag_groups;",
+    )?;
+    for (position, group) in (1i64..).zip(next.groups) {
+        connection.execute(
+            "INSERT INTO ticket_tag_groups (position, id, name, name_key, look) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![position, group.id, group.name, group.name.to_lowercase(), group.look.as_str()],
+        )?;
+    }
+    for (tag, group) in next.membership {
+        tags::ensure_name(connection, &tag)?;
+        connection.execute(
+            "UPDATE ticket_tag_definitions SET group_id = ?2 WHERE tag_name = ?1",
+            params![tag, group],
+        )?;
+    }
+    connection.execute(
+        "INSERT INTO ticket_tag_appearance (singleton, other_look) VALUES (1, ?1)
+         ON CONFLICT(singleton) DO UPDATE SET other_look = excluded.other_look",
+        [next.other_look.as_str()],
+    )?;
+    for ticket in changed {
+        connection.execute(
+            "INSERT INTO ticket_tag_sync_format (ticket_id) VALUES (?1) ON CONFLICT(ticket_id) DO NOTHING",
+            [&ticket],
+        )?;
+        mark_dirty(connection, RecordKind::Ticket, &ticket)?;
+    }
+    Ok(Vec::new())
+}
+
+pub(super) fn empty_layout() -> SyncRecord {
+    SyncRecord {
+        kind: SyncKind::TicketTagLayout,
+        id: LAYOUT_ID.into(),
+        fields: BTreeMap::from([(
+            "body".into(),
+            SyncValue::Text(
+                "{\n  \"groups\": [],\n  \"membership\": {},\n  \"other_look\": \"dot\"\n}".into(),
+            ),
+        )]),
+        parts: Vec::new(),
+    }
+}
+
+/// Within the engine each group is an ordinary scalar. The format marker is
+/// sticky even when the last value cleared.
+pub(crate) fn read_ticket(connection: &Connection, record: &mut SyncRecord) -> Result<(), Error> {
+    let protected: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM ticket_tag_sync_format WHERE ticket_id = ?1)",
+        [&record.id],
+        |row| row.get(0),
+    )?;
+    if protected {
+        record
+            .fields
+            .insert(GROUP_VALUES.into(), SyncValue::Flag(true));
+    }
+    project(connection, record)
+}
+
+pub(crate) fn decode_values(record: &mut SyncRecord) -> Result<(), Error> {
+    if let Some(SyncValue::Set(values)) = record.fields.remove(GROUP_VALUES) {
+        for entry in values {
+            let (group, tag) = entry
+                .split_once(' ')
+                .ok_or_else(|| invalid("a group value must contain the group id and tag name"))?;
+            if !sync_files::is_guid(group) || !valid_name(tag) {
+                return Err(invalid(
+                    "a group value must contain a lowercase group id and stored tag name",
+                ));
+            }
+            if record
+                .fields
+                .insert(group_field(group), SyncValue::Text(tag.into()))
+                .is_some()
+            {
+                return Err(invalid(
+                    "a ticket can have only one value from each tag group",
+                ));
+            }
+        }
+    }
+    record
+        .fields
+        .insert(GROUP_VALUES.into(), SyncValue::Flag(true));
+    Ok(())
+}
+
+pub(crate) fn write_values(fields: &BTreeMap<String, SyncValue>) -> BTreeSet<String> {
+    fields
+        .iter()
+        .filter_map(|(field, value)| {
+            let group = group_id(field)?;
+            let SyncValue::Text(tag) = value else {
+                return None;
+            };
+            Some(format!("{group} {tag}"))
+        })
+        .collect()
+}
+
+pub(crate) fn validate_choice(field: &str, value: &SyncValue) -> Result<(), Error> {
+    if (field == GROUP_VALUES && *value == SyncValue::Flag(true))
+        || (group_id(field).is_some() && matches!(value, SyncValue::Text(tag) if valid_name(tag)))
+    {
+        return Ok(());
+    }
+    Err(invalid("invalid ticket tag group value"))
+}
+
+fn assignment_names(record: &SyncRecord) -> BTreeSet<String> {
+    let mut names = match record.fields.get("tags") {
+        Some(SyncValue::Set(names)) => names.clone(),
+        _ => BTreeSet::new(),
+    };
+    for (field, value) in &record.fields {
+        if group_id(field).is_some()
+            && let SyncValue::Text(tag) = value
+        {
+            names.insert(tag.clone());
+        }
+    }
+    names
+}
+
+fn classify(
+    connection: &Connection,
+    names: BTreeSet<String>,
+) -> Result<(BTreeSet<String>, BTreeMap<String, BTreeSet<String>>), Error> {
+    let mut ordinary = BTreeSet::new();
+    let mut grouped = BTreeMap::<_, BTreeSet<_>>::new();
+    for tag in names {
+        match ticket_tag_groups::group_of(connection, &tag)? {
+            Some(group) => {
+                grouped.entry(group).or_default().insert(tag);
+            }
+            None => {
+                ordinary.insert(tag);
+            }
+        }
+    }
+    Ok((ordinary, grouped))
+}
+
+/// Project a saved file through today's membership before comparing changes.
+/// A move itself is never a selection edit. Ambiguous legacy values stay in
+/// the flat field until all their candidates can be accounted for.
+pub(crate) fn project(connection: &Connection, record: &mut SyncRecord) -> Result<(), Error> {
+    if record.kind != SyncKind::Ticket {
+        return Ok(());
+    }
+    let (mut ordinary, grouped) = classify(connection, assignment_names(record))?;
+    record
+        .fields
+        .retain(|field, _| field != "tags" && group_id(field).is_none());
+    if !grouped.is_empty() {
+        record
+            .fields
+            .insert(GROUP_VALUES.into(), SyncValue::Flag(true));
+    }
+    for (group, names) in grouped {
+        if names.len() == 1 {
+            if let Some(name) = names.into_iter().next() {
+                record
+                    .fields
+                    .insert(group_field(&group), SyncValue::Text(name));
+            }
+        } else {
+            ordinary.extend(names);
+        }
+    }
+    if !ordinary.is_empty() {
+        record
+            .fields
+            .insert("tags".into(), SyncValue::Set(ordinary));
+    }
+    Ok(())
+}
+
+pub(crate) fn ticket_assignments(
+    connection: &Connection,
+    record: &SyncRecord,
+    missing: &mut Vec<MissingTarget>,
+) -> Result<BTreeSet<String>, Error> {
+    let (mut wanted, grouped) = classify(connection, assignment_names(record))?;
+    if record.fields.contains_key(GROUP_VALUES) || !grouped.is_empty() {
+        connection.execute(
+            "INSERT INTO ticket_tag_sync_format (ticket_id) VALUES (?1) ON CONFLICT(ticket_id) DO NOTHING",
+            [&record.id],
+        )?;
+    }
+    for (group, names) in grouped {
+        if names.len() > 1 {
+            // A flat writer may know several values for one group. Keep the
+            // device's selection and retain the competing values for retry.
+            missing.push(MissingTarget {
+                field: group_field(&group),
+                id: record.id.clone(),
+            });
+            if let Some(existing) = ticket_tag_groups::selected(connection, &record.id, &group)? {
+                wanted.insert(existing.name);
+            }
+        } else {
+            wanted.extend(names);
+        }
+    }
+    for tag in &wanted {
+        tags::ensure_name(connection, tag)?;
+    }
+    Ok(wanted)
+}
+
+pub(crate) fn has_ambiguous_choices(
+    connection: &Connection,
+    record: &SyncRecord,
+) -> Result<bool, Error> {
+    let (_, grouped) = classify(connection, assignment_names(record))?;
+    Ok(grouped.values().any(|names| names.len() > 1))
+}
+
+pub(crate) fn supersede_waiting_choice(
+    connection: &Connection,
+    ticket_id: &str,
+    group_id: &str,
+    choice: Option<&str>,
+) -> Result<(), Error> {
+    let pending: Option<String> = connection
+        .query_row(
+            "SELECT wanted FROM sync_files WHERE kind = 'ticket' AND id = ?1",
+            [ticket_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let Some(pending) = pending else {
+        return Ok(());
+    };
+    let mut wanted: SyncRecord = serde_json::from_str(&pending)?;
+    let (_, groups) = classify(connection, assignment_names(&wanted))?;
+    let Some(candidates) = groups.get(group_id).filter(|values| values.len() > 1) else {
+        return Ok(());
+    };
+    if let Some(SyncValue::Set(ordinary)) = wanted.fields.get_mut("tags") {
+        ordinary.retain(|name| !candidates.contains(name));
+        if ordinary.is_empty() {
+            wanted.fields.remove("tags");
+        }
+    }
+    let field = group_field(group_id);
+    if let Some(choice) = choice {
+        wanted.fields.insert(field, SyncValue::Text(choice.into()));
+    } else {
+        wanted.fields.remove(&field);
+    }
+    connection.execute(
+        "UPDATE sync_files SET wanted = ?2 WHERE kind = 'ticket' AND id = ?1",
+        params![ticket_id, serde_json::to_string(&wanted)?],
+    )?;
+    mark_dirty(connection, RecordKind::Ticket, ticket_id)
+}

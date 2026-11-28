@@ -284,6 +284,10 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
     ("sync_conflicts", "device-local Workspace sync state"),
     ("sync_dirty", "device-local Workspace sync state"),
     ("sync_files", "device-local Workspace sync state"),
+    (
+        "ticket_tag_sync_format",
+        "device-local Workspace sync format markers",
+    ),
     ("sync_notices", "device-local Workspace sync state"),
     ("sync_state", "device-local Workspace sync state"),
     ("ticket_graph_fts", "a search index derived from tickets"),

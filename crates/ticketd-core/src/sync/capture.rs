@@ -10,6 +10,8 @@ use crate::{Error, Workspace};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecordKind {
+    TicketTagLayout,
+    TicketTagAppearance,
     Ticket,
     Document,
     Plan,
@@ -23,6 +25,8 @@ impl RecordKind {
     fn as_str(self) -> &'static str {
         match self {
             Self::Ticket => "ticket",
+            Self::TicketTagLayout => "ticket_tag_layout",
+            Self::TicketTagAppearance => "ticket_tag_appearance",
             Self::Document => "document",
             Self::Plan => "plan",
             Self::Project => "project",
@@ -37,6 +41,8 @@ impl FromSql for RecordKind {
     fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
         match value.as_str()? {
             "ticket" => Ok(Self::Ticket),
+            "ticket_tag_layout" => Ok(Self::TicketTagLayout),
+            "ticket_tag_appearance" => Ok(Self::TicketTagAppearance),
             "document" => Ok(Self::Document),
             "plan" => Ok(Self::Plan),
             "project" => Ok(Self::Project),

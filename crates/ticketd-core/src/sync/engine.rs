@@ -19,6 +19,7 @@ use super::{
     capture::mark_dirty,
     merge::{BlockedBy, Conflict, Fields, Merged, loop_edges, merge},
     remote::{RemoteError, RemoteFile, RemoteKey, RemoteKind, RemoteStorage},
+    ticket_tags,
 };
 use crate::{
     Error, SyncKind, SyncPart, SyncRecord, SyncValue, Workspace,
@@ -163,6 +164,13 @@ pub struct SyncConflictField {
     pub detected_at: String,
 }
 
+impl SyncConflictField {
+    /// The stable identity of a ticket tag group being reviewed.
+    pub fn ticket_tag_group_id(&self) -> Option<&str> {
+        ticket_tags::group_id(&self.field)
+    }
+}
+
 /// A record that needs review, with every field still in conflict.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncConflict {
@@ -194,7 +202,7 @@ pub struct SyncResolution {
     pub detected_at: String,
 }
 
-/// Something sync did that needs no decision.
+/// Something sync did or needs help completing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SyncNoticeKind {
@@ -222,6 +230,8 @@ pub enum SyncNoticeKind {
     ReplacedFile { path: String, reason: String },
     /// A record of this desktop is too large for a file and was not uploaded.
     OversizedRecord { path: String, reason: String },
+    /// An incoming tag change would leave more than one value in a group.
+    TagAssignmentsWaiting { reference: String, title: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,6 +253,8 @@ fn remote_kind(kind: SyncKind) -> RemoteKind {
         SyncKind::Document => RemoteKind::Document,
         SyncKind::Plan => RemoteKind::Plan,
         SyncKind::Ticket => RemoteKind::Ticket,
+        SyncKind::TicketTagLayout => RemoteKind::TicketTagLayout,
+        SyncKind::TicketTagAppearance => RemoteKind::TicketTagAppearance,
         SyncKind::AutomationAgent => RemoteKind::AutomationAgent,
         SyncKind::Automation => RemoteKind::Automation,
     }
@@ -254,6 +266,8 @@ pub(super) fn dirty_kind(kind: SyncKind) -> RecordKind {
         SyncKind::Document => RecordKind::Document,
         SyncKind::Plan => RecordKind::Plan,
         SyncKind::Ticket => RecordKind::Ticket,
+        SyncKind::TicketTagLayout => RecordKind::TicketTagLayout,
+        SyncKind::TicketTagAppearance => RecordKind::TicketTagAppearance,
         SyncKind::AutomationAgent => RecordKind::AutomationAgent,
         SyncKind::Automation => RecordKind::Automation,
     }
@@ -1031,6 +1045,16 @@ fn merge_records(
     let empty = BTreeMap::new();
     let base_fields = base.map_or(&empty, |base| &base.fields);
     let mut top = merge(base_fields, &local.fields, &remote.fields);
+    if local.kind == SyncKind::Ticket
+        && [base_fields, &local.fields, &remote.fields]
+            .into_iter()
+            .any(|fields| fields.contains_key(ticket_tags::GROUP_VALUES))
+    {
+        top.fields
+            .insert(ticket_tags::GROUP_VALUES.into(), SyncValue::Flag(true));
+        top.conflicts
+            .retain(|conflict| conflict.field != ticket_tags::GROUP_VALUES);
+    }
     if local.kind == SyncKind::AutomationAgent {
         merge_agent_command_policy(base_fields, &local.fields, &remote.fields, &mut top);
     }
@@ -1114,6 +1138,12 @@ fn merge_records(
     (merged, conflicts)
 }
 
+fn projected_copy(connection: &Connection, record: &SyncRecord) -> Result<SyncRecord, Error> {
+    let mut projected = record.clone();
+    ticket_tags::project(connection, &mut projected)?;
+    Ok(projected)
+}
+
 /// The record this device means to hold: what the Workspace holds, plus any
 /// relationship still waiting for its target.
 fn local_view(
@@ -1126,6 +1156,11 @@ fn local_view(
         return Ok(None);
     };
     Ok(Some(match (&stored.applied, &stored.wanted) {
+        (Some(applied), Some(wanted)) if kind == SyncKind::Ticket => {
+            let applied = projected_copy(connection, applied)?;
+            let wanted = projected_copy(connection, wanted)?;
+            merge_records(Some(&applied), &local, &wanted).0
+        }
         (Some(applied), Some(wanted)) => merge_records(Some(applied), &local, wanted).0,
         _ => local,
     }))
@@ -1516,11 +1551,19 @@ impl Workspace {
                         *collision = CollisionHolder::from_record(&local);
                         return Err(Error::SyncFileIdentityCollision);
                     }
-                    merge_records(stored.base.as_ref(), &local, &remote)
+                    if kind == SyncKind::Ticket {
+                        let projected = projected_copy(&workspace.connection, &remote)?;
+                        let base = stored.base.as_ref()
+                            .map(|base| projected_copy(&workspace.connection, base))
+                            .transpose()?;
+                        merge_records(base.as_ref(), &local, &projected)
+                    } else {
+                        merge_records(stored.base.as_ref(), &local, &remote)
+                    }
                 }
                 None => {
                     arrived.insert(id.to_owned());
-                    (remote.clone(), Vec::new())
+                    (projected_copy(&workspace.connection, &remote)?, Vec::new())
                 }
             };
             // Two desktops can each import the same external issue before they
@@ -1566,7 +1609,10 @@ impl Workspace {
             (stored.wanted, stored.applied) = if missing.is_empty() && noted {
                 (None, None)
             } else {
-                (Some(merged.clone()), find_record(connection, kind, id)?)
+                let applied = find_record(connection, kind, id)?.or_else(|| {
+                    (kind == SyncKind::TicketTagLayout).then(ticket_tags::empty_layout)
+                });
+                (Some(merged.clone()), applied)
             };
             // A field already in review is settled when the other side changed it
             // again without a new conflict, or when it now holds the other value.
@@ -1646,6 +1692,7 @@ impl Workspace {
             })?
             .collect::<Result<Vec<_>, _>>()?;
         drop(statement);
+        let mut tag_assignments_waiting = BTreeSet::new();
         for (kind, id) in waiting {
             let Some(kind) = SyncKind::parse(&kind) else {
                 continue;
@@ -1656,6 +1703,11 @@ impl Workspace {
                     return Ok(());
                 };
                 let missing = workspace.apply_sync_record(&wanted)?;
+                tag_assignments_waiting.extend(missing.iter().filter_map(|target| {
+                    (kind == SyncKind::TicketTagLayout
+                        || ticket_tags::group_id(&target.field).is_some())
+                    .then(|| target.id.clone())
+                }));
                 let noted = note_removals(&workspace.connection, &wanted, arrived.contains(&id))?;
                 (stored.wanted, stored.applied) = if missing.is_empty() && noted {
                     (None, None)
@@ -1665,6 +1717,34 @@ impl Workspace {
                 };
                 store(&workspace.connection, kind, &id, &stored)
             })?;
+        }
+        self.note_waiting_tag_assignments(&tag_assignments_waiting)
+    }
+
+    fn note_waiting_tag_assignments(&self, waiting: &BTreeSet<String>) -> Result<(), Error> {
+        let causes = waiting
+            .iter()
+            .map(|id| format!("tag-assignments:{id}"))
+            .collect::<Vec<_>>();
+        let cleared = self.connection.execute(
+            "DELETE FROM sync_notices WHERE cause LIKE 'tag-assignments:%'
+             AND cause NOT IN (SELECT value FROM json_each(?1))",
+            [serde_json::to_string(&causes)?],
+        )?;
+        if cleared != 0 {
+            touch(&self.connection)?;
+        }
+        for (id, cause) in waiting.iter().zip(causes) {
+            let (reference, title) = self.connection.query_row(
+                "SELECT reference, title FROM tickets WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            notify(
+                &self.connection,
+                &cause,
+                &SyncNoticeKind::TagAssignmentsWaiting { reference, title },
+            )?;
         }
         Ok(())
     }
@@ -1741,6 +1821,20 @@ impl Workspace {
         let mut uploaded = 0;
         // A record that never synced uploads even if it predates change capture.
         for kind in SyncKind::ALL {
+            if super::ticket_tags::is_vocabulary(kind) {
+                for id in self.sync_record_ids(kind)? {
+                    let exists: bool = self.connection.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM sync_files WHERE kind = ?1 AND id = ?2)
+                             OR EXISTS(SELECT 1 FROM sync_dirty WHERE kind = ?1 AND id = ?2)",
+                        params![name(kind), id],
+                        |row| row.get(0),
+                    )?;
+                    if !exists {
+                        mark_dirty(&self.connection, dirty_kind(kind), &id)?;
+                    }
+                }
+                continue;
+            }
             let mut statement = self.connection.prepare(&format!(
                 "SELECT id FROM {} WHERE id NOT IN (SELECT id FROM sync_files WHERE kind = ?1) AND id NOT IN (SELECT id FROM sync_dirty WHERE kind = ?1)",
                 kind.table()
@@ -1752,7 +1846,13 @@ impl Workspace {
                 mark_dirty(&self.connection, dirty_kind(kind), &id)?;
             }
         }
-        for dirty in self.dirty_records()? {
+        let mut dirty_records = self.dirty_records()?;
+        dirty_records.sort_by_key(|dirty| match dirty.kind {
+            RecordKind::TicketTagLayout => 0,
+            RecordKind::TicketTagAppearance => 1,
+            _ => 2,
+        });
+        for dirty in dirty_records {
             let Some(kind) = SyncKind::ALL
                 .into_iter()
                 .find(|kind| dirty_kind(*kind) == dirty.kind)
@@ -1766,7 +1866,10 @@ impl Workspace {
                 [identity_collision_cause(kind, &dirty.id)],
                 |row| row.get(0),
             )?;
-            if stored.newer || collision {
+            if stored.newer
+                || collision
+                || (kind == SyncKind::TicketTagLayout && stored.wanted.is_some())
+            {
                 continue;
             }
             let Some(local) = local_view(&self.connection, kind, &dirty.id, &stored)? else {
@@ -1776,9 +1879,26 @@ impl Workspace {
             };
             // Marks over-report; only a real difference is worth a write. A file
             // that is gone from the storage (no version) is always written.
-            if stored.version.is_some() && stored.base.as_ref() == Some(&local) {
+            let same_contents = match &stored.base {
+                Some(base)
+                    if kind == SyncKind::Ticket
+                        && base.fields.contains_key(ticket_tags::GROUP_VALUES) =>
+                {
+                    // Membership travels in the layout. A ticket's protected
+                    // file may arrive while that layout is temporarily absent.
+                    &projected_copy(&self.connection, base)? == &local
+                }
+                Some(base) => base == &local,
+                None => false,
+            };
+            if stored.version.is_some() && same_contents {
                 withdraw_oversized(&self.connection, kind, &dirty.id)?;
                 self.clear_dirty(&dirty)?;
+                continue;
+            }
+            if kind == SyncKind::Ticket
+                && ticket_tags::has_ambiguous_choices(&self.connection, &local)?
+            {
                 continue;
             }
             let text = with_device(&self.sync_file_text(&local)?, device);
@@ -1864,6 +1984,12 @@ impl Workspace {
                     uploaded += 1;
                 }
                 // Changed elsewhere since the download: the next run merges it first.
+                Err(RemoteError::PreconditionFailed { .. })
+                    if kind == SyncKind::TicketTagLayout =>
+                {
+                    // The tickets may contain assignment changes from this layout.
+                    break;
+                }
                 Err(RemoteError::PreconditionFailed { .. }) => {}
                 Err(error) => return Err(error.into()),
             }
@@ -1945,7 +2071,13 @@ impl Workspace {
             kind,
             id: id.to_owned(),
             reference: text("ref"),
-            title: text("title").or_else(|| text("name")).unwrap_or_default(),
+            title: text("title").or_else(|| text("name")).unwrap_or_else(|| {
+                if kind == SyncKind::TicketTagLayout {
+                    "Ticket tag groups".into()
+                } else {
+                    String::new()
+                }
+            }),
             detected_at,
             read,
             fields,
@@ -1958,6 +2090,17 @@ impl Workspace {
     /// is applied, and [`Error::SyncReviewChanged`] returned, when a field is
     /// no longer in review or its other value is not the one that was shown.
     pub fn resolve_sync_conflict(
+        &mut self,
+        kind: SyncKind,
+        id: &str,
+        resolutions: &[SyncResolution],
+    ) -> Result<(), Error> {
+        // CLI/desktop writes already have a write scope. Keep the direct
+        // workflow atomic too, including the pending snapshots and review rows.
+        self.in_write_scope(|workspace| workspace.apply_sync_resolution(kind, id, resolutions))
+    }
+
+    fn apply_sync_resolution(
         &mut self,
         kind: SyncKind,
         id: &str,
@@ -1980,6 +2123,9 @@ impl Workspace {
                 .filter(|field| field.detected_at == resolution.detected_at)
                 .ok_or(Error::SyncReviewChanged)?;
             match &resolution.choice {
+                SyncChoice::Local if kind == SyncKind::TicketTagLayout => {
+                    set_at(&mut record, &field.field, field.local.clone());
+                }
                 SyncChoice::Local => {}
                 SyncChoice::Remote
                     if kind == SyncKind::AutomationAgent && field.field == COMMAND_POLICY =>
@@ -1987,9 +2133,21 @@ impl Workspace {
                     apply_command_policy(&mut record.fields, field.remote.as_ref())?;
                     remote_grant = unrestricted_harness(&record.fields).map(str::to_owned);
                 }
-                SyncChoice::Remote => set_at(&mut record, &field.field, field.remote.clone()),
+                SyncChoice::Remote => {
+                    if let Some(group) = field.ticket_tag_group_id() {
+                        if crate::ticket_tag_groups::group_by_id(&self.connection, group)?.is_none()
+                            || matches!(&field.remote, Some(SyncValue::Text(tag))
+                                if crate::ticket_tag_groups::group_of(&self.connection, tag)?.as_deref() != Some(group))
+                        {
+                            return Err(Error::SyncReviewChanged);
+                        }
+                    }
+                    set_at(&mut record, &field.field, field.remote.clone());
+                }
                 SyncChoice::Edited(_)
-                    if kind == SyncKind::AutomationAgent && field.field == COMMAND_POLICY =>
+                    if (kind == SyncKind::AutomationAgent && field.field == COMMAND_POLICY)
+                        || field.ticket_tag_group_id().is_some()
+                        || ticket_tags::is_vocabulary(kind) =>
                 {
                     return Err(Error::SyncReviewChanged);
                 }

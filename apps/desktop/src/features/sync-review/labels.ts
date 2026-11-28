@@ -6,6 +6,7 @@ const BODY_LABELS: Partial<Record<RecordKind, string>> = {
   ticket: "Description",
   automation_agent: "Instructions",
   automation: "Trigger and steps",
+  ticket_tag_layout: "Groups and membership",
 };
 
 export function fieldLabel(kind: RecordKind, field: string): string {
@@ -15,8 +16,14 @@ export function fieldLabel(kind: RecordKind, field: string): string {
 }
 
 /** "Status and Description", "Title, Status and Description". */
-export function fieldList(kind: RecordKind, fields: string[]): string {
-  const names = fields.map((field) => fieldLabel(kind, field));
+export function fieldList(
+  kind: RecordKind,
+  fields: string[],
+  labels?: Record<string, string>,
+): string {
+  const names = fields.map(
+    (field) => labels?.[field] ?? fieldLabel(kind, field),
+  );
   return names.length < 2
     ? names.join("")
     : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
@@ -46,10 +53,10 @@ export function dayTime(timestamp: string, now: Date): string {
  */
 export function conflictLabel(
   kind: RecordKind,
-  { field, section }: Pick<ConflictField, "field" | "section">,
+  { field, section, label }: Pick<ConflictField, "field" | "section" | "label">,
   now: Date,
 ): string {
-  if (!section) return fieldLabel(kind, field);
+  if (!section) return label ?? fieldLabel(kind, field);
   const inner = field.slice(field.indexOf(":") + 1);
   const what = inner === "body" ? "text" : inner.replaceAll("_", " ");
   if (section.kind === "evidence")

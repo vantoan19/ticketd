@@ -1265,3 +1265,15 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 
 ## 109
 + column ticket_tag_definitions.icon
+
+## 110
++ table ticket_tag_sync_format
++ column ticket_tag_sync_format.ticket_id
++ trigger sync_capture_ticket_tag_appearance_INSERT
++ trigger sync_capture_ticket_tag_appearance_UPDATE
++ trigger sync_capture_ticket_tag_definitions_UPDATE_OF_color
++ trigger sync_capture_ticket_tag_definitions_UPDATE_OF_group_id
++ trigger sync_capture_ticket_tag_groups_DELETE
++ trigger sync_capture_ticket_tag_groups_INSERT
++ trigger sync_capture_ticket_tag_groups_UPDATE
++ trigger ticket_tag_sync_format_insert

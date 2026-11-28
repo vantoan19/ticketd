@@ -641,11 +641,16 @@ below applies to both unless it names one.
   through outages and expired authorization. The status line and its states work the
   same for both storages and name the one in use.
 - **Conflicts.** Each desktop compares both sides with its last-synced copy. Different
-  fields combine; tags and other sets combine additions and removals. If the same
-  field changed on both, the local value is kept and the record is marked Needs
-  review, with a side-by-side comparison (also reachable from the inbox). Text is
-  never merged automatically. A dependency loop formed by two desktops drops the later
+  fields combine. Each ticket tag group is its own field, and changing a group to
+  no value counts as a change. Ordinary ticket tags, Document tags and other sets
+  combine additions and removals. If the same field changed on both, the local
+  value is kept and the record is marked Needs review, with a side-by-side
+  comparison (also reachable from the inbox). Text is never merged automatically. A dependency loop formed by two desktops drops the later
   dependency everywhere, with a notice. No conflict copies are created.
+- **Ticket tag vocabulary.** Group order, membership, appearance and uploaded
+  thumbnails travel with the Workspace. If a group move and its ticket choices
+  arrive separately, sync waits to apply the move until the choices fit. The
+  Inbox names a ticket if its choices still need attention.
 - **Deletion.** Sync never deletes a record; Trash is a synced field. A missing file or
   failed authorization is never a deletion, and unreadable or newer-format files are
   skipped with a Needs attention notice.
