@@ -665,7 +665,7 @@ impl Workspace {
             .collect();
         let mut named = BTreeMap::new();
         for rule in &pending {
-            if github::account_database_id(&rule.account_key).is_some()
+            if super::ValueFormat::Handle.is_valid(&rule.login)
                 && active
                     .get(&rule.host)
                     .and_then(Option::as_ref)
@@ -708,17 +708,14 @@ impl Workspace {
                         let named = named
                             .get(&(rule.host.clone(), rule.login.to_ascii_lowercase()))
                             .and_then(Option::as_ref);
-                        if github::account_database_id(&rule.account_key).is_some()
-                            && !named.is_some_and(|named| rule.matches(named))
-                        {
+                        let Some(named) = named.filter(|named| rule.matches(named)) else {
                             notices.push(GithubMigrationNotice {
                                 repository: repository.clone(),
                                 message: format!("The previous GitHub login {} could not be verified as the account originally used. Review the Project login and filters before resuming import.", rule.login),
                             });
                             continue;
-                        }
-                        let pin =
-                            named.map_or(rule.login.as_str(), |account| account.login.as_str());
+                        };
+                        let pin = &named.login;
                         let existing = project_login(transaction, Some(&project.id), &rule.host)?;
                         if existing.is_some_and(|login| !login.eq_ignore_ascii_case(pin)) {
                             Some(format!(
@@ -969,8 +966,13 @@ pub(super) fn save_rule(connection: &Connection, rule: &GithubRepositoryRule) ->
         let partition = github::partition_name(Some(host), name);
         connection.execute(
             "DELETE FROM source_connection_removals WHERE ticket_id IN
-             (SELECT i.ticket_id FROM external_identities i LEFT JOIN github_ticket_bindings b USING(ticket_id)
-              WHERE i.provider = 'github' AND (i.partition = ?1 COLLATE NOCASE OR b.repository = ?2))",
+             (SELECT i.ticket_id FROM external_identities i
+              LEFT JOIN github_ticket_bindings b USING(ticket_id)
+              LEFT JOIN github_legacy_ticket_bindings l USING(ticket_id)
+              WHERE i.provider = 'github' AND (i.partition = ?1 COLLATE NOCASE OR b.repository = ?2
+                OR (b.repository IS NULL AND EXISTS (
+                    SELECT 1 FROM github_legacy_repository_rules rr
+                    WHERE rr.connection_id = l.connection_id AND rr.repository = ?2))))",
             params![partition, rule.repository],
         )?;
         connection.execute(

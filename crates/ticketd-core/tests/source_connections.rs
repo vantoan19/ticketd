@@ -1224,13 +1224,9 @@ fn restoring_a_legacy_backup_preserves_the_devices_own_settings() {
 
     let empty = folder.path().join("new-workspace.sqlite3");
     Workspace::restore(&empty, &backup).unwrap();
-    assert!(
-        Workspace::open(&empty)
-            .unwrap()
-            .saved_sources()
-            .unwrap()
-            .is_empty()
-    );
+    let restored = Workspace::open(&empty).unwrap();
+    assert!(restored.saved_sources().unwrap().is_empty());
+    assert!(restored.github_repositories().unwrap().is_empty());
 
     let safety = Workspace::restore(&current, &backup).unwrap();
     let mut restored = Workspace::open(&current).unwrap();

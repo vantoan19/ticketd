@@ -22,6 +22,7 @@ import {
 
 export function GithubPage({
   integration,
+  hidden = false,
   failure,
   onCheck,
   onBack,
@@ -29,6 +30,7 @@ export function GithubPage({
   projectSetup,
 }: {
   integration: GithubIntegration | null;
+  hidden?: boolean;
   failure: FailureDescription | null;
   onCheck: () => void;
   onBack: () => void;
@@ -37,6 +39,7 @@ export function GithubPage({
 }) {
   return (
     <SettingsDrillIn
+      hidden={hidden}
       parent="ticket-sources"
       label="GitHub"
       lede="Your GitHub issues arrive as tickets. Edit them in GitHub."
@@ -44,45 +47,54 @@ export function GithubPage({
       iconContent={<GithubMark />}
       onBack={onBack}
     >
-      {failure && (
-        <FailureAlert size="compact" failure={failure} onRetry={onCheck} />
-      )}
-      <section className="settings-section" aria-label="GitHub sign-in">
-        <SettingsList>
-          {integration ? (
-            integration.hosts.map((host) => (
-              <GithubSignInRow
-                key={host.host}
-                host={host}
-                onChanged={onCheck}
-                onCheck={() => {
-                  void getGithubHostReadiness(host.host).then(onCheck, onCheck);
-                }}
-              />
-            ))
-          ) : (
-            <SettingsRow
-              leading={
-                <SettingsRowTile>
-                  <UserRound />
-                </SettingsRowTile>
-              }
-              title={<StatusLabel tone="attention">Unavailable</StatusLabel>}
-              trailing={
-                <Button variant="outline" size="sm" onClick={onCheck}>
-                  Check again
-                </Button>
-              }
+      {!hidden && (
+        <>
+          {failure && (
+            <FailureAlert size="compact" failure={failure} onRetry={onCheck} />
+          )}
+          <section className="settings-section" aria-label="GitHub sign-in">
+            <SettingsList>
+              {integration ? (
+                integration.hosts.map((host) => (
+                  <GithubSignInRow
+                    key={host.host}
+                    host={host}
+                    onChanged={onCheck}
+                    onCheck={() => {
+                      void getGithubHostReadiness(host.host).then(
+                        onCheck,
+                        onCheck,
+                      );
+                    }}
+                  />
+                ))
+              ) : (
+                <SettingsRow
+                  leading={
+                    <SettingsRowTile>
+                      <UserRound />
+                    </SettingsRowTile>
+                  }
+                  title={
+                    <StatusLabel tone="attention">Unavailable</StatusLabel>
+                  }
+                  trailing={
+                    <Button variant="outline" size="sm" onClick={onCheck}>
+                      Check again
+                    </Button>
+                  }
+                />
+              )}
+            </SettingsList>
+          </section>
+          {integration && (
+            <GithubRepositories
+              integration={integration}
+              onChanged={onChanged}
+              {...(projectSetup && { projectSetup })}
             />
           )}
-        </SettingsList>
-      </section>
-      {integration && (
-        <GithubRepositories
-          integration={integration}
-          onChanged={onChanged}
-          {...(projectSetup && { projectSetup })}
-        />
+        </>
       )}
       {!!integration?.project_sites_without_rules?.length && (
         <SettingsSection title="Project logins">

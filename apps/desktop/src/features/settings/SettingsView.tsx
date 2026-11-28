@@ -206,28 +206,27 @@ export function SettingsView({
             })}
         />
       )}
-      {selected === "source-github" && (
-        <GithubPage
-          key={restores}
-          integration={github}
-          failure={githubFailure}
-          onCheck={() => readCatalog?.()}
-          onBack={() => onSelect?.("ticket-sources")}
-          {...(projectSourceSetup?.provider === "github" &&
-            onProjectSourceSaved &&
-            onProjectSourceCancel && {
-              projectSetup: {
-                repository: projectSourceSetup.repository,
-                onSaved: () => onProjectSourceSaved("github"),
-                onCancel: onProjectSourceCancel,
-              },
-            })}
-          onChanged={() => {
-            if (onSourcesChanged) void onSourcesChanged();
-            else readCatalog?.();
-          }}
-        />
-      )}
+      <GithubPage
+        key={restores}
+        hidden={selected !== "source-github"}
+        integration={github}
+        failure={githubFailure}
+        onCheck={() => readCatalog?.()}
+        onBack={() => onSelect?.("ticket-sources")}
+        {...(projectSourceSetup?.provider === "github" &&
+          onProjectSourceSaved &&
+          onProjectSourceCancel && {
+            projectSetup: {
+              repository: projectSourceSetup.repository,
+              onSaved: () => onProjectSourceSaved("github"),
+              onCancel: onProjectSourceCancel,
+            },
+          })}
+        onChanged={() => {
+          if (onSourcesChanged) void onSourcesChanged();
+          else readCatalog?.();
+        }}
+      />
       {sources
         .filter(({ connector }) => connector.provider !== "github")
         .map((entry) => (

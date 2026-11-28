@@ -1347,12 +1347,27 @@ fn publication_target(
     } else {
         ticket.project_id.clone()
     };
-    Ok(Some(super::github_integration::workflow_target(
+    let mut target = super::github_integration::workflow_target(
         connection,
         host,
         project.as_deref(),
         &repositories,
-    )?))
+    )?;
+    if repositories.is_empty()
+        && let Some(destination) = destination.map(str::trim).filter(|value| !value.is_empty())
+    {
+        let repository = requested
+            .as_deref()
+            .and_then(|repository| repository.split_once('/').map(|(_, name)| name))
+            .unwrap_or(destination);
+        // The connector needs the repository for its authenticated preflight.
+        // Eligibility still uses the saved destinations from the offline preview.
+        target
+            .saved
+            .config
+            .insert(super::REPOSITORIES.into(), serde_json::json!([repository]));
+    }
+    Ok(Some(target))
 }
 
 fn github_publication_repositories(
@@ -2042,13 +2057,12 @@ impl Workspace {
                     Some(&destination),
                 )?
                 .ok_or(Error::InvalidProjectRemote)?;
+                let publication = &current.derived.publication;
+                let lost_configured_destinations = publication.destinations.is_empty()
+                    && !started.source.derived.publication.destinations.is_empty();
                 if current.revision != started.source.revision
-                    || !current
-                        .derived
-                        .publication
-                        .destinations
-                        .iter()
-                        .any(|allowed| allowed.eq_ignore_ascii_case(&started.request.destination))
+                    || lost_configured_destinations
+                    || !destination_allowed(publication, &started.request.destination)
                 {
                     return Ok(false);
                 }
@@ -2634,7 +2648,7 @@ impl Workspace {
             &attempt,
             &found,
             options,
-            recovery.then_some(&source),
+            recovery.then_some((&source, &account)),
         )
     }
 
@@ -2823,7 +2837,7 @@ impl Workspace {
         attempt: &PublicationAttempt,
         issue: &ExternalIssue,
         options: &ResolveOptions,
-        recovery: Option<&ConfiguredSource>,
+        recovery: Option<(&ConfiguredSource, &super::ConnectionInfo)>,
     ) -> Result<PublishOutcome, Error> {
         let now = options.now.as_deref();
         let agent = options.agent.as_deref();
@@ -2906,7 +2920,7 @@ impl Workspace {
                     known.display, issue.display
                 )));
             }
-            if let Some(source) = recovery
+            if let Some((source, _)) = recovery
                 && if super::github_integration::is_integration_target(source) {
                     let current = subject(transaction, &ticket.reference)?;
                     let host = attempt
@@ -2985,6 +2999,22 @@ impl Workspace {
                 return Err(mismatch(message));
             }
             let now = clock(transaction, now)?;
+            if let Some((source, account)) = recovery
+                && super::github_integration::is_integration_target(source)
+            {
+                transaction.execute(
+                    "INSERT INTO github_publication_context (attempt_id, host, login, account_key)
+                     VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT(attempt_id) DO UPDATE SET login = excluded.login,
+                       account_key = excluded.account_key WHERE login IS NULL",
+                    params![
+                        attempt.id,
+                        source.github_site(),
+                        account.account,
+                        account.account_key()
+                    ],
+                )?;
+            }
             let settled = complete_attempt(
                 transaction,
                 &Sent {
@@ -2996,9 +3026,7 @@ impl Workspace {
                     agent,
                     adopt: adopt.as_deref(),
                     attached: Some(different),
-                    recovery_connection: recovery
-                        .filter(|source| !super::github_integration::is_integration_target(source))
-                        .map(|source| source.saved.id.as_str()),
+                    recovery_connection: recovery.map(|(source, _)| source.saved.id.as_str()),
                 },
                 issue,
                 &now,

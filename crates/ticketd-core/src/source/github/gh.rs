@@ -69,7 +69,7 @@ impl Operation {
 #[derive(Default)]
 struct Shared {
     limits: HashMap<(String, &'static str), Instant>,
-    entries: VecDeque<(CacheKey, HttpResponse)>,
+    entries: VecDeque<(CacheKey, Arc<HttpResponse>)>,
     bytes: usize,
 }
 
@@ -95,7 +95,7 @@ impl Shared {
     fn store(&mut self, key: CacheKey, response: HttpResponse) {
         self.remove(&key);
         self.bytes += response.body.len();
-        self.entries.push_back((key, response));
+        self.entries.push_back((key, Arc::new(response)));
         while self.bytes > CACHE_BYTES || self.entries.len() > CACHE_ENTRIES {
             if let Some((_, evicted)) = self.entries.pop_front() {
                 self.bytes -= evicted.body.len();
@@ -337,12 +337,23 @@ impl GhApi {
                 });
             }
             if response.status == 304 {
-                let mut cached = cached.ok_or_else(|| {
+                let cached = cached.as_ref().ok_or_else(|| {
                     SourceError::Protocol("GitHub returned 304 without a cached response".into())
                 })?;
-                // The cached body is unchanged. The server can update metadata.
-                cached.headers.append(&mut response.headers);
-                return Ok(cached);
+                // A 304 updates metadata for the response that supplied the validator.
+                let mut merged = cached.as_ref().clone();
+                merged.headers.append(&mut response.headers);
+                if let Some(key) = &cache_key
+                    && let Ok(mut state) = api.state.lock()
+                    && let Some((_, entry)) = state
+                        .entries
+                        .iter_mut()
+                        .find(|(existing, _)| existing == key)
+                    && Arc::ptr_eq(entry, cached)
+                {
+                    *entry = Arc::new(merged.clone());
+                }
+                return Ok(merged);
             }
             if let Some(key) = cache_key
                 && let Ok(mut state) = api.state.lock()
@@ -597,7 +608,9 @@ pub(in crate::source) async fn sign_in(
     let finished = tokio::time::timeout(Duration::from_secs(900), async {
         let mut sent_code = false;
         let mut opened = false;
+        let mut environment_override = None;
         while let Some(line) = lines.next_line().await.map_err(process_error)? {
+            environment_override = environment_override.or_else(|| sign_in_override(&line));
             if !sent_code
                 && let Some((_, value)) = line.split_once("First copy your one-time code:")
                 && let Some((first, last)) = value.trim().split_once('-')
@@ -622,6 +635,10 @@ pub(in crate::source) async fn sign_in(
         }
         if child.wait().await.map_err(process_error)?.success() {
             Ok(())
+        } else if let Some(variable) = environment_override {
+            Err(SourceError::Unauthenticated(format!(
+                "GitHub CLI uses {variable} for authentication. Clear that variable and restart ticketd to sign in, or replace it with a valid token."
+            )))
         } else {
             Err(SourceError::Unauthenticated(
                 "GitHub sign-in did not finish. Try again.".into(),
@@ -632,6 +649,20 @@ pub(in crate::source) async fn sign_in(
         result = finished => result.map_err(|_| SourceError::Unavailable("GitHub sign-in timed out. Try again.".into()))?,
         _ = canceled.wait_for(|value| *value) => Err(SourceError::RefreshCanceled),
     }
+}
+
+fn sign_in_override(line: &str) -> Option<&'static str> {
+    let variable = line
+        .strip_prefix("The value of the ")?
+        .strip_suffix(" environment variable is being used for authentication.")?;
+    [
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_ENTERPRISE_TOKEN",
+        "GITHUB_ENTERPRISE_TOKEN",
+    ]
+    .into_iter()
+    .find(|known| *known == variable)
 }
 
 async fn run_with_timeout(
@@ -803,12 +834,17 @@ fn unchanged_repository_reads_reuse_the_authenticated_representation() {
             });
         }
         assert!(matches!(auth, Authentication::Scoped("fixture")));
-        let first = calls.fetch_add(1, Ordering::Relaxed) == 0;
+        let call = calls.fetch_add(1, Ordering::Relaxed);
+        let first = call == 0;
         let stdout = if first {
             b"HTTP/2.0 200 OK\r\nETag: \"one\"\r\nLink: <https://api.github.com/user/repos?page=2>; rel=\"next\"\r\n\r\n[{}]".as_slice()
         } else {
             assert!(args.contains(&"If-None-Match: \"one\""));
-            b"HTTP/2.0 304 Not Modified\r\n\r\n"
+            if call == 1 {
+                b"HTTP/2.0 304 Not Modified\r\nLink: <https://api.github.com/user/repos?page=3>; rel=\"next\"\r\n\r\n".as_slice()
+            } else {
+                b"HTTP/2.0 304 Not Modified\r\n\r\n".as_slice()
+            }
         };
         Ok(Output {
             success: first,
@@ -824,7 +860,11 @@ fn unchanged_repository_reads_reuse_the_authenticated_representation() {
         .request("github.com", "user/repos", Operation::Read, None, None)
         .unwrap();
     assert_eq!(unchanged.body, first.body);
-    assert_eq!(unchanged.header("link"), first.header("link"));
+    assert_ne!(unchanged.header("link"), first.header("link"));
+    let later = gh
+        .request("github.com", "user/repos", Operation::Read, None, None)
+        .unwrap();
+    assert_eq!(later.header("link"), unchanged.header("link"));
 }
 
 #[cfg(test)]

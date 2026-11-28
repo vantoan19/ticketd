@@ -107,30 +107,19 @@ impl GithubConnector {
             })
     }
 
-    fn gh_endpoint<'a>(&self, url: &'a str) -> Result<&'a str, SourceError> {
-        let host = self.gh_host()?;
-        let canonical_api = api_url_for_host(host);
-        if url == self.graphql_url() {
-            return Ok(if self.api_url == canonical_api {
-                "graphql"
-            } else {
-                url
-            });
-        }
-        let relative = url
-            .strip_prefix(&self.api_url)
-            .and_then(|path| path.strip_prefix('/'))
-            .filter(|path| !path.contains("://"))
-            .ok_or_else(|| {
-                SourceError::Protocol("the source referred to an address outside its API".into())
-            })?;
-        // Noncanonical API roots (including Enterprise Server on a custom
-        // port) still use the explicit login host and the exact saved site.
-        Ok(if self.api_url == canonical_api {
-            relative
+    fn validate_api_endpoint(&self, url: &str) -> Result<(), SourceError> {
+        if url == self.graphql_url()
+            || url
+                .strip_prefix(&self.api_url)
+                .and_then(|path| path.strip_prefix('/'))
+                .is_some_and(|path| !path.contains("://"))
+        {
+            Ok(())
         } else {
-            url
-        })
+            Err(SourceError::Protocol(
+                "the source referred to an address outside its API".into(),
+            ))
+        }
     }
 
     fn raw_request(
@@ -149,18 +138,21 @@ impl GithubConnector {
             ]));
         }
         if let Some(gh) = &self.gh {
-            let endpoint = self.gh_endpoint(url)?;
-            return gh.request(
-                self.gh_host()?,
-                if operation == Operation::VerifyRedirect {
-                    url
-                } else {
-                    endpoint
-                },
-                operation,
-                body,
-                deadline,
-            );
+            self.validate_api_endpoint(url)?;
+            let host = self.gh_host()?;
+            // An explicit authority can differ from the host gh uses to store
+            // credentials. Bind the login before contacting that API.
+            let requires_scope =
+                host.ends_with(".ghe.com") || self.web_site.as_deref() != Some(host);
+            let scoped = if requires_scope {
+                Some(gh.for_workflow(host)?)
+            } else {
+                None
+            };
+            return scoped
+                .as_ref()
+                .unwrap_or(gh)
+                .request(host, url, operation, body, deadline);
         }
         #[cfg(test)]
         if let Some((transport, credentials)) = &self.fixture {

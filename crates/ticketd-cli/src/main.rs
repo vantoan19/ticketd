@@ -818,8 +818,9 @@ enum SourceCommand {
         #[arg(long, value_parser = ["github"])]
         provider: Option<String>,
         /// Where to create the issue, for example owner/name. Defaults to the
-        /// ticket's Project remote when listed by the source, or to the only
-        /// listed repository. A configured list limits where issues can be sent
+        /// ticket's GitHub Project remote even without an issue-import rule.
+        /// Extensions default to a matching remote or their sole destination,
+        /// and respect the extension's destination restrictions
         #[arg(long)]
         destination: Option<String>,
         /// Print the title, description, destination and eligibility; create nothing
@@ -1155,6 +1156,9 @@ enum ProjectCommand {
         /// The source connection. Defaults to the one matching the Project remote
         #[arg(long)]
         connection: Option<String>,
+        /// Select the built-in GitHub integration when more than one source matches
+        #[arg(long, value_parser = ["github"], conflicts_with = "connection")]
+        provider: Option<String>,
         /// Show the local effect and fingerprint without contacting the source
         #[arg(long)]
         preview: bool,
@@ -2018,6 +2022,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             ProjectCommand::ConnectSource {
                 project,
                 connection,
+                provider,
                 preview,
                 expect,
             } => {
@@ -2027,14 +2032,18 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                         return Err("Run project connect-source without --connection for GitHub.".into());
                     }
                     Some(connection) => workspace.source_connection(&connection)?.id,
+                    None if provider.is_some() => ticketd_core::source::GITHUB_INTEGRATION.to_owned(),
                     None => {
                         let candidates = workspace.project_source_candidates(&engine, &project)?;
                         match candidates.as_slice() {
                             [candidate] => candidate.source.clone(),
                             [] => return Err("No available source matches the Project remote. Add a connection for its site.".into()),
                             _ => {
-                                let connections: Vec<_> = candidates.iter().filter_map(|candidate| candidate.connection_id.as_deref()).collect();
-                                return Err(format!("Select --connection from: {}", connections.join(", ")).into());
+                                let choices: Vec<_> = candidates.iter().filter_map(|candidate| {
+                                    candidate.connection_id.as_ref().map(|id| format!("--connection {id}"))
+                                        .or_else(|| (candidate.provider == "github").then(|| "--provider github".into()))
+                                }).collect();
+                                return Err(format!("Select a source with one of: {}", choices.join(", ")).into());
                             }
                         }
                     }

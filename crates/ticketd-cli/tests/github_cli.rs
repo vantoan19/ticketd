@@ -38,6 +38,17 @@ fn github_preview_and_backfill_use_the_project_without_choosing_a_connection() {
     assert_eq!(backfill["provider"], "github");
     assert_eq!(backfill["connection_id"], Value::Null);
     assert_eq!(backfill["source"], "add_repository");
+    assert_eq!(
+        cli(&[
+            "project",
+            "connect-source",
+            project_id,
+            "--provider",
+            "github",
+            "--preview"
+        ]),
+        backfill
+    );
 
     let ticket = cli(&["create", "Publish this", "--project", project_id]);
     let preview = cli(&[

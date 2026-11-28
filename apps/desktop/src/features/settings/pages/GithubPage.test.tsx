@@ -47,7 +47,7 @@ const signedOut: GithubIntegration = {
 
 function open(integration: GithubIntegration) {
   vi.mocked(getGithubIntegration).mockResolvedValue(integration);
-  render(
+  const view = (selected: "source-github" | "appearance") => (
     <SourceActivityContext
       value={{
         refreshing: false,
@@ -58,9 +58,11 @@ function open(integration: GithubIntegration) {
         refreshAll: async () => {},
       }}
     >
-      <SettingsView selected="source-github" onRestore={async () => {}} />
-    </SourceActivityContext>,
+      <SettingsView selected={selected} onRestore={async () => {}} />
+    </SourceActivityContext>
   );
+  const { rerender } = render(view("source-github"));
+  return (selected: "source-github" | "appearance") => rerender(view(selected));
 }
 
 test("signing in from GitHub Settings hands off to gh and shows the one-time code while it waits", async () => {
@@ -288,4 +290,34 @@ test("a Project can select and clear its GitHub login before adding an import ru
     null,
   );
   await waitFor(() => expect(screen.queryByText("platform-bot")).toBeNull());
+});
+
+test("a Project login draft survives switching Settings pages", async () => {
+  const select = open({
+    ...connected,
+    project_sites_without_rules: [
+      {
+        project: { id: "platform", name: "Platform" },
+        host: "github.example.test",
+        login: null,
+      },
+    ],
+  });
+  await userEvent.click(
+    await screen.findByRole("button", { name: "GitHub login for Platform" }),
+  );
+  await userEvent.type(
+    screen.getByRole("textbox", { name: "GitHub CLI login" }),
+    "platform-bot",
+  );
+  select("appearance");
+  await screen.findByRole("heading", { name: "Appearance", level: 1 });
+  expect(
+    screen.queryByRole("textbox", { name: "GitHub CLI login" }),
+  ).toBeNull();
+  select("source-github");
+  const input = await screen.findByRole<HTMLInputElement>("textbox", {
+    name: "GitHub CLI login",
+  });
+  expect(input.value).toBe("platform-bot");
 });

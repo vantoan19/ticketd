@@ -62,6 +62,7 @@ export function usePublicationPreview(
   const reference = ticket?.reference;
   const basis = JSON.stringify([
     ticket?.reference,
+    ticket?.project_id,
     ticket?.title,
     ticket?.body,
     ticket?.status,

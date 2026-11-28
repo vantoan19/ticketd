@@ -170,7 +170,7 @@ fn repository_picker_filters_paginated_results_from_the_github_cli() {
         assert_eq!(&args[..4], ["api", "--hostname", "github.com", "--include"]);
         assert!(matches!(auth, gh::Authentication::Ambient));
         assert!(body.is_none());
-        let endpoint = *args.last().unwrap();
+        let endpoint = gh_endpoint(args);
         let first = "user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member";
         let next = "user/repos?affiliation=owner%2Ccollaborator%2Corganization_member&page=2&per_page=100&sort=pushed";
         let (page, link) = match endpoint {
@@ -200,6 +200,13 @@ fn repository_picker_filters_paginated_results_from_the_github_cli() {
     assert_eq!(options[0].value, "acme/widgets");
     assert_eq!(options[0].description.as_deref(), Some("Private"));
     assert!(http.urls().is_empty());
+}
+
+fn gh_endpoint<'a>(args: &[&'a str]) -> &'a str {
+    let endpoint = args.last().copied().unwrap_or_default();
+    endpoint
+        .strip_prefix("https://api.github.com/")
+        .unwrap_or(endpoint)
 }
 
 fn public_issue(id: u64, number: u64, repository: &str) -> Value {
@@ -3518,7 +3525,7 @@ fn removing_a_rule_during_auth_preflight_prevents_dispatch_without_a_project_des
         let path = path.clone();
         let remove = remove.clone();
         move |args, _, _, _| {
-            let response = match *args.last().unwrap() {
+            let response = match gh_endpoint(args) {
                 "github.com" if args[0] == "auth" => gh::Output {
                     success: true,
                     stdout: b"fixture-token".to_vec(),
@@ -3623,7 +3630,7 @@ fn publication_keeps_its_verified_login_and_recovers_a_lost_answer_without_repea
                     stderr: Vec::new(),
                 });
             }
-            let endpoint = *args.last().unwrap();
+            let endpoint = gh_endpoint(args);
             let body = match endpoint {
                 "user" => {
                     if matches!(auth, gh::Authentication::Scoped("different-credential")) {
@@ -3735,7 +3742,7 @@ fn a_project_publication_syncs_without_discovering_issues_until_a_rule_is_saved(
     let gh = gh::GhApi::new({
         let allow_discovery = allow_discovery.clone();
         move |args, _, _, _| {
-            let response = match *args.last().unwrap() {
+            let response = match gh_endpoint(args) {
                 "github.com" if args[0] == "auth" => gh::Output {
                     success: true,
                     stdout: b"fixture-token".to_vec(),
@@ -3881,7 +3888,7 @@ fn the_project_account_resolver_uses_a_pin_without_an_import_rule_and_can_clear_
                 stderr: Vec::new(),
             });
         }
-        assert_eq!(args.last(), Some(&"user"));
+        assert_eq!(args.last(), Some(&"https://api.github.com/user"));
         let account = match auth {
             gh::Authentication::Scoped("pinned-credential") => json!({ "id": 22, "login": "pat" }),
             gh::Authentication::Scoped("ambient-credential") => json!({ "id": 1, "login": "octo" }),
@@ -3931,7 +3938,7 @@ fn the_project_account_resolver_uses_a_pin_without_an_import_rule_and_can_clear_
 
 #[test]
 fn a_migrated_ticket_still_refreshes_after_its_issue_moved_outside_import_rules() {
-    use crate::source::RefreshOptions;
+    use crate::source::{GithubRepositoryRule, RefreshOptions};
 
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workspace.sqlite3");
@@ -3950,7 +3957,7 @@ fn a_migrated_ticket_still_refreshes_after_its_issue_moved_outside_import_rules(
     ).unwrap();
     drop(fixture);
     let gh = gh::GhApi::new(|args, _, auth, _| {
-        let response = match *args.last().unwrap() {
+        let response = match gh_endpoint(args) {
             "github.com" if args[0] == "auth" => gh::Output {
                 success: true,
                 stdout: b"fixture-token".to_vec(),
@@ -3965,7 +3972,8 @@ fn a_migrated_ticket_still_refreshes_after_its_issue_moved_outside_import_rules(
                 issue["title"] = json!("After transfer");
                 recorded_gh(200, &issue)
             }
-            "repos/o/destination/issues/7/comments?per_page=100"
+            "repos/o/original/issues?state=open&per_page=100"
+            | "repos/o/destination/issues/7/comments?per_page=100"
             | "repos/o/destination/issues/7/events?per_page=100" => recorded_gh(200, &json!([])),
             "graphql" => recorded_gh(200, &json!({"data": {}})),
             endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
@@ -4002,10 +4010,37 @@ fn a_migrated_ticket_still_refreshes_after_its_issue_moved_outside_import_rules(
         .remove_github_repository("github.com/o/original")
         .unwrap();
     assert_eq!(workspace.ticket_source_connection("T-OLD").unwrap(), None);
+    let paused = workspace.show_ticket("T-OLD").unwrap();
+    assert_eq!(paused.title, "After transfer");
     assert_eq!(
-        workspace.show_ticket("T-OLD").unwrap().title,
-        "After transfer"
+        paused.source.unwrap().unavailable.unwrap().code,
+        "connection_removed"
     );
+
+    workspace
+        .save_github_repository(
+            &engine,
+            GithubRepositoryRule {
+                repository: "github.com/o/original".into(),
+                assignee: None,
+                labels: Vec::new(),
+            },
+        )
+        .unwrap();
+    let resumed = workspace.show_ticket("T-OLD").unwrap();
+    assert_eq!(resumed.id, paused.id);
+    assert!(resumed.source.unwrap().unavailable.is_none());
+    let report = workspace
+        .refresh_connection(
+            &engine,
+            PROVIDER,
+            &RefreshOptions {
+                ticket: Some("T-OLD".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(report.failures.is_empty(), "{report:?}");
 }
 
 fn recorded_gh(status: u16, body: &Value) -> gh::Output {
@@ -4028,7 +4063,7 @@ fn refresh_batches_empty_conversations_and_reads_existing_events_with_their_rest
                 stderr: Vec::new(),
             });
         }
-        let body = match *args.last().unwrap() {
+        let body = match gh_endpoint(args) {
             "user" => json!({"id": 1, "login": "octo"}),
             "repos/o/r/issues?state=open&per_page=100" => {
                 json!([public_issue(107, 7, "o/r"), public_issue(108, 8, "o/r"),])
@@ -4101,12 +4136,13 @@ fn refresh_batches_empty_conversations_and_reads_existing_events_with_their_rest
 #[test]
 fn the_github_cli_confirms_each_permanent_hop_of_a_transferred_issue() {
     let gh = gh::GhApi::new(|args, _, _, _| {
-        let endpoint = *args.last().unwrap();
-        if endpoint == "repos/o/one/issues/7" {
+        assert_eq!(
+            args.last(),
+            Some(&"https://api.github.com/repos/o/one/issues/7")
+        );
+        if !args.windows(2).any(|pair| pair == ["--method", "HEAD"]) {
             return Ok(recorded_gh(200, &public_issue(785, 10, "o/two")));
         }
-        assert_eq!(endpoint, "https://api.github.com/repos/o/one/issues/7");
-        assert!(args.windows(2).any(|pair| pair == ["--method", "HEAD"]));
         Ok(gh::Output {
             success: true,
             stdout: b"< HTTP/2.0 301 Moved Permanently\n< Location: /repos/o/renamed/issues/7\n\n< HTTP/2.0 308 Permanent Redirect\n< Location: /repos/o/two/issues/10\n\n< HTTP/2.0 200 OK\n\n".to_vec(),
@@ -4149,8 +4185,10 @@ fn removing_a_repository_during_refresh_preserves_its_tickets_and_leaves_the_oth
     let path = directory.path().join("workspace.sqlite3");
     let mut workspace = crate::Workspace::open(&path).unwrap();
     let removing = Arc::new(AtomicBool::new(false));
+    let changed = Arc::new(AtomicBool::new(false));
     let gh = gh::GhApi::new({
         let removing = removing.clone();
+        let changed = changed.clone();
         let path = path.clone();
         move |args, _, _, _| {
             if args[0] == "auth" {
@@ -4160,7 +4198,14 @@ fn removing_a_repository_during_refresh_preserves_its_tickets_and_leaves_the_oth
                     stderr: Vec::new(),
                 });
             }
-            let endpoint = *args.last().unwrap();
+            let endpoint = gh_endpoint(args);
+            let surviving_issue = || {
+                let mut issue = public_issue(201, 1, "o/two");
+                if changed.load(Ordering::Acquire) {
+                    issue["title"] = json!("Updated during the second refresh");
+                }
+                issue
+            };
             let body = match endpoint {
                 "user" => json!({"id": 1, "login": "octo"}),
                 "repos/o/one/issues?state=open&per_page=100" => {
@@ -4175,12 +4220,11 @@ fn removing_a_repository_during_refresh_preserves_its_tickets_and_leaves_the_oth
                     }
                 }
                 "repos/o/two/issues?state=open&per_page=100" => {
-                    json!([public_issue(201, 1, "o/two")])
+                    json!([surviving_issue()])
                 }
                 "repos/o/one/issues/1" => public_issue(101, 1, "o/one"),
-                "repos/o/two/issues/1" => public_issue(201, 1, "o/two"),
+                "repos/o/two/issues/1" => surviving_issue(),
                 "graphql" => json!({"data": {}}),
-                "/user" => json!({"id": 1, "login": "octo"}),
                 endpoint if endpoint.ends_with("per_page=100") => json!([]),
                 _ => panic!("unexpected GitHub endpoint: {endpoint}"),
             };
@@ -4223,6 +4267,7 @@ fn removing_a_repository_during_refresh_preserves_its_tickets_and_leaves_the_oth
         })
         .unwrap();
 
+    changed.store(true, Ordering::Release);
     removing.store(true, Ordering::Release);
     let removed_during_refresh = workspace
         .refresh_connection(&engine, PROVIDER, &Default::default())
@@ -4237,7 +4282,13 @@ fn removing_a_repository_during_refresh_preserves_its_tickets_and_leaves_the_oth
     assert_eq!(repositories.len(), 1);
     assert_eq!(repositories[0].rule.repository, "github.com/o/two");
     assert_eq!(repositories[0].tracked_tickets, 1);
-    assert!(repositories[0].last_refreshed_at.is_some());
+    assert!(workspace.list_tickets().unwrap().iter().any(|ticket| {
+        ticket
+            .source
+            .as_ref()
+            .is_some_and(|source| source.id == "201")
+            && ticket.title == "Updated during the second refresh"
+    }));
     let preserved = workspace.show_ticket(&one.reference).unwrap();
     assert_eq!(preserved.id, one.id);
     let source = preserved.source.unwrap();
@@ -4261,4 +4312,146 @@ fn removing_a_repository_during_refresh_preserves_its_tickets_and_leaves_the_oth
             .unavailable
             .is_none()
     );
+}
+
+#[test]
+fn a_custom_port_uses_a_stored_token_and_the_exact_api_url() {
+    let gh = gh::GhApi::new(|args, _, auth, _| {
+        if args[0] == "auth" {
+            assert_eq!(args, ["auth", "token", "--hostname", "git.example"]);
+            assert!(matches!(auth, gh::Authentication::Ambient));
+            return Ok(gh::Output {
+                success: true,
+                stdout: b"fixture-only".to_vec(),
+                stderr: Vec::new(),
+            });
+        }
+        assert_eq!(args.last(), Some(&"https://git.example:8443/api/v3/user"));
+        assert!(matches!(auth, gh::Authentication::Scoped("fixture-only")));
+        Ok(recorded_gh(200, &json!({"id": 1, "login": "octo"})))
+    });
+    let connector = GithubConnector::using_gh("https://git.example:8443/api/v3".into(), gh);
+    let check = connector
+        .check_connection(&config(json!({"repositories": ["o/r"]})))
+        .unwrap();
+    assert_eq!(check.connection.account, "octo");
+    assert_eq!(check.connection.site, "git.example:8443");
+}
+
+#[test]
+fn an_explicit_github_destination_can_publish_without_a_rule_or_project() {
+    use crate::source::{AttemptState, PublishOptions};
+    let gh = gh::GhApi::new(|args, _, _, _| {
+        if args[0] == "auth" {
+            return Ok(gh::Output {
+                success: true,
+                stdout: b"fixture-only".to_vec(),
+                stderr: Vec::new(),
+            });
+        }
+        match gh_endpoint(args) {
+            "user" => Ok(recorded_gh(200, &json!({"id": 1, "login": "octo"}))),
+            "repos/o/r/issues" => Ok(recorded_gh(201, &public_issue(107, 7, "o/r"))),
+            endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
+        }
+    });
+    let mut engine = Engine::new();
+    engine
+        .register(Box::new(GithubConnector::using_gh(
+            DEFAULT_API_URL.into(),
+            gh,
+        )))
+        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = crate::Workspace::open(directory.path().join("test.sqlite3")).unwrap();
+    let ticket = workspace.create_ticket("Publish this ticket").unwrap();
+    let published = workspace
+        .publish_ticket(
+            &engine,
+            &ticket.reference,
+            &PublishOptions {
+                destination: Some("github.com/o/r".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(published.attempt.state, AttemptState::Succeeded);
+}
+
+#[test]
+fn recovering_without_the_original_github_login_tracks_the_issue_and_allows_replay() {
+    use crate::source::{AttemptState, Resolution, ResolveOptions};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    let mut workspace = crate::Workspace::open(&path).unwrap();
+    let ticket = workspace.create_ticket("Recover this issue").unwrap();
+    let fixture = rusqlite::Connection::open(&path).unwrap();
+    fixture.execute(
+        "INSERT INTO publication_attempts
+           (id, ticket_id, provider, destination, destination_host, title, body, status,
+            started_at, lease_expires_at, updated_at)
+         VALUES ('uncertain', ?1, 'github', 'o/r', 'github.com', 'Recover this issue', '',
+                 'unresolved', '2026-01-01T00:00:00Z', '2026-01-01T00:01:00Z', '2026-01-01T00:01:00Z')",
+        [&ticket.id],
+    ).unwrap();
+    drop(fixture);
+
+    let gh = gh::GhApi::new(|args, _, _, _| {
+        if args[0] == "auth" {
+            return Ok(gh::Output {
+                success: true,
+                stdout: b"fixture-only".to_vec(),
+                stderr: Vec::new(),
+            });
+        }
+        let response = match gh_endpoint(args) {
+            "user" => json!({"id": 1, "login": "octo"}),
+            "repos/o/r/issues/7" => {
+                let mut issue = public_issue(107, 7, "o/r");
+                issue["title"] = json!("Recover this issue");
+                issue["body"] = json!("");
+                issue["user"] = json!({"id": 1, "login": "octo"});
+                issue["created_at"] = json!("2026-01-01T00:00:30Z");
+                issue
+            }
+            "repos/o/r/issues/7/comments?per_page=100"
+            | "repos/o/r/issues/7/events?per_page=100" => json!([]),
+            "graphql" => json!({"data": {}}),
+            endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
+        };
+        Ok(recorded_gh(200, &response))
+    });
+    let mut engine = Engine::new();
+    engine
+        .register(Box::new(GithubConnector::using_gh(
+            DEFAULT_API_URL.into(),
+            gh,
+        )))
+        .unwrap();
+
+    let options = ResolveOptions {
+        resolution: Resolution::Attach {
+            issue: Some("7".into()),
+        },
+        now: None,
+        agent: None,
+        accept_different_content: false,
+    };
+    let recovered = workspace
+        .resolve_publication(&engine, &ticket.reference, &options)
+        .unwrap();
+    assert_eq!(recovered.attempt.state, AttemptState::Succeeded);
+    assert!(!recovered.replayed);
+    assert_eq!(recovered.ticket.source.unwrap().id, "107");
+    assert_eq!(
+        workspace.source_schedule().unwrap(),
+        [("github-tracked:github.com/o/r".into(), 0)]
+    );
+
+    let replay = workspace
+        .resolve_publication(&engine, &ticket.reference, &options)
+        .unwrap();
+    assert!(replay.replayed);
+    assert_eq!(replay.ticket.id, ticket.id);
 }

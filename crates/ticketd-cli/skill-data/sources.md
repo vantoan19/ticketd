@@ -99,7 +99,8 @@ ticketd project connect-source PROJECT_ID --expect FINGERPRINT
 The preview is offline. It reports whether GitHub or the selected extension
 needs to add the repository to discovery, which unlinked tickets would be linked, and
 what fingerprint to confirm. If several connections match the Project remote,
-pass `--connection CONNECTION` for both preview and confirmation. If the
+pass `--provider github` to select GitHub or `--connection CONNECTION` to
+select an extension. Use the same option for preview and confirmation. If the
 repository is already listed, confirmation works offline. If the preview
 reports `not_connected`, use `source add PROVIDER --set repositories=OWNER/NAME`
 with its `provider` and `repository`, then preview again.
@@ -117,11 +118,13 @@ Choose an extension connection's `saved.id` from `ticketd source list`. For
 GitHub, use `ticketd source publish T-KQ1 --provider github --preview`. You can
 omit the selector when exactly one source can publish.
 
-The preview defaults to the ticket's Project remote when the saved source lists
-that repository on the matching host. Without a match, it selects the sole listed
-repository if there is one. Use `--destination owner/repository` to choose
-explicitly. If the saved source lists repositories, it only publishes to those
-repositories.
+GitHub can publish to an eligible Project remote without any saved issue-import
+rules. The preview defaults to that remote. It can also use a saved GitHub
+repository, or an explicit destination when no repository rules restrict the
+selected host. For extensions, the preview defaults to a matching Project
+remote or the sole listed repository. Extensions that list destinations
+restrict publication to those destinations. Use `--destination owner/repository`
+to choose explicitly.
 
 Keep the same destination arguments and pass the returned fingerprint with
 `--expect FINGERPRINT` when publishing. Using the Project remote as the default

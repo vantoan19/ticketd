@@ -207,3 +207,93 @@ fn overlapping_legacy_rules_keep_failures_and_only_share_coverage_for_the_same_a
         Some(3)
     );
 }
+
+#[test]
+fn a_successful_repository_does_not_hide_another_repositorys_failure() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let fixture = Connection::open(&path).unwrap();
+    fixture.execute_batch(
+        "INSERT INTO github_repository_rules (repository, host, labels, revision, saved_at)
+         VALUES ('github.com/o/failed', 'github.com', '[]', '1', '2026-01-01T00:00:00Z'),
+                ('github.com/o/healthy', 'github.com', '[]', '2', '2026-01-01T00:00:00Z');
+         INSERT INTO github_repository_status
+           (repository, last_attempt_at, last_refreshed_at, error_code, error_message, failing_since, last_checked_tickets)
+         VALUES ('github.com/o/failed', '2026-01-02T00:00:00Z', NULL,
+                 'unavailable', 'Repository is offline', '2026-01-02T00:00:00Z', NULL),
+                ('github.com/o/healthy', '2026-01-03T00:00:00Z', '2026-01-03T00:00:00Z',
+                 NULL, NULL, NULL, 0);",
+    ).unwrap();
+
+    let statuses = workspace.source_statuses().unwrap();
+    assert_eq!(statuses.len(), 1);
+    let status = &statuses[0];
+    assert_eq!(
+        status.last_refreshed_at.as_deref(),
+        Some("2026-01-03T00:00:00Z")
+    );
+    assert_eq!(
+        status.error.as_ref().unwrap().message,
+        "Repository is offline"
+    );
+
+    workspace
+        .remove_github_repository("github.com/o/failed")
+        .unwrap();
+    assert!(workspace.source_statuses().unwrap()[0].error.is_none());
+}
+
+#[test]
+fn a_name_only_migration_pins_a_project_login_only_after_verification() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 105).unwrap();
+    let fixture = Connection::open(&path).unwrap();
+    fixture.execute_batch(
+        "INSERT INTO source_connections
+           (id, name, provider, site, configuration, account, account_key, contract_version, saved_at, revision)
+         VALUES ('github','GitHub','github','','{\"repositories\":[\"o/r\"]}','octo','octo',2,'2026-01-01T00:00:00Z','old');
+         INSERT INTO projects (id, name, path, remote)
+         VALUES ('project','Project','/tmp/ticketd-fixture','github.com/o/r');",
+    ).unwrap();
+    drop(fixture);
+    let mut workspace = Workspace::open(&path).unwrap();
+    let active = VerifiedGithubLogin {
+        login: "different".into(),
+        account_id: Some("id:2".into()),
+    };
+
+    let notices = workspace
+        .reconcile_github_migration(|_, login| login.is_none().then(|| active.clone()))
+        .unwrap();
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].message.contains("could not be verified"));
+    assert_eq!(
+        workspace
+            .github_project_login(Some("project"), "github.com")
+            .unwrap(),
+        None
+    );
+
+    let notices = workspace
+        .reconcile_github_migration(|_, login| {
+            Some(match login {
+                Some("octo") => VerifiedGithubLogin {
+                    login: "Octo".into(),
+                    account_id: Some("id:1".into()),
+                },
+                None => active.clone(),
+                _ => panic!("unexpected migration login"),
+            })
+        })
+        .unwrap();
+    assert!(notices.is_empty());
+    assert_eq!(
+        workspace
+            .github_project_login(Some("project"), "github.com")
+            .unwrap()
+            .as_deref(),
+        Some("Octo")
+    );
+}
