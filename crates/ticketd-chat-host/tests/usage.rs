@@ -11,8 +11,8 @@ use ticketd_chat_host::{
     ChatHost, Harness, HarnessAdapter, HarnessUsage, Inspection, OpenRequest, OpenedRuntime,
     Problem, UsageState,
 };
-use ticketd_core::WorkspaceSession;
 use ticketd_core::harnesses::{CLAUDE_CODE, CODEX};
+use ticketd_core::{Workspace, WorkspaceSession};
 use tokio::sync::{mpsc, oneshot};
 
 struct UsageAdapter {
@@ -55,6 +55,7 @@ fn assert_waiting<T>(read: Pin<&mut impl Future<Output = T>>) {
 async fn overlapping_usage_reads_share_a_probe_that_outlives_the_first_reader() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
+    drop(Workspace::open(&path).unwrap());
     let (codex_probes, mut codex_reads) = mpsc::unbounded_channel();
     let (claude_probes, mut claude_reads) = mpsc::unbounded_channel();
     let host = ChatHost::new(
