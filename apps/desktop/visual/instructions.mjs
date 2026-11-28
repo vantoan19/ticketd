@@ -289,9 +289,11 @@ async function documentsAndChat(page, capture) {
   await button(page, "Everyday workflow").click();
   const meta = page.locator(".document-meta");
   await text(meta, "Active workflow guide").waitFor();
+  await heading(page, "Ticket types").waitFor();
   await capture("I-Documents");
   await dot(meta);
 
+  if (width === 480) await button(page, "Back to Documents").click();
   await openNavigation(page);
   await page
     .getByRole("navigation", { name: "Workspace views" })
