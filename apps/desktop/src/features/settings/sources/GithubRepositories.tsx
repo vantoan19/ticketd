@@ -162,7 +162,9 @@ export function GithubRepositories({
               disabled={!!projectSetup && !addingForProject}
               onClick={() => setAdding(true)}
             >
-              Add a repository
+              <span className="text-(length:--text-meta) font-normal">
+                Add a repository
+              </span>
             </button>
           }
         />
