@@ -63,7 +63,15 @@ pub(crate) fn lock_file(path: &Path) -> Result<File, Error> {
 /// Copies `source` into `destination`, which is left a single file whatever the
 /// journal mode of `source`: the copy takes its header, WAL flag included.
 pub(crate) fn copy(source: &Connection, destination: &mut Connection) -> Result<(), Error> {
-    Backup::new(source, destination)?.run_to_completion(100, Duration::from_millis(25), None)?;
+    #[cfg(test)]
+    let progress = Some(tests::after_copy_step as fn(_));
+    #[cfg(not(test))]
+    let progress = None;
+    Backup::new(source, destination)?.run_to_completion(
+        100,
+        Duration::from_millis(25),
+        progress,
+    )?;
     crate::session::single_file(destination)
 }
 
@@ -269,10 +277,25 @@ pub(crate) fn save_snapshot_packed(
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, thread, time::Instant};
+    use std::cell::Cell;
 
     use super::*;
     use crate::{ChatObservation, NewChat};
+    use rusqlite::backup::Progress;
+
+    thread_local! {
+        static DURING_COPY: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn after_copy_step(progress: Progress) {
+        if progress.remaining > 0
+            && progress.remaining < progress.pagecount
+            && let Some(write) = DURING_COPY.take()
+        {
+            // SQLite waits for this callback to return before copying more pages.
+            write();
+        }
+    }
 
     #[test]
     fn a_chat_can_write_while_a_restore_point_copies_its_snapshot() {
@@ -283,10 +306,10 @@ mod tests {
             .connection
             .pragma_update(None, "journal_mode", "WAL")
             .unwrap();
-        // Force enough incremental copy steps to observe the staged database's journal.
+        // Ensure the backup takes more than one incremental copy step.
         backup_workspace
             .connection
-            .execute_batch("CREATE TABLE backup_fixture AS SELECT zeroblob(32 * 1024 * 1024)")
+            .execute_batch("CREATE TABLE backup_fixture AS SELECT zeroblob(1024 * 1024)")
             .unwrap();
         let mut writer = Workspace::open(&path).unwrap();
         let chat = writer
@@ -304,38 +327,24 @@ mod tests {
         let before = writer.chat_change_sequence().unwrap();
         writer.connection.busy_timeout(Duration::ZERO).unwrap();
 
-        let folder = backup_workspace.restore_points_folder().unwrap();
-        fs::create_dir_all(&folder).unwrap();
-        let backup = thread::spawn(move || backup_workspace.save_daily_restore_point());
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !fs::read_dir(&folder).unwrap().any(|entry| {
-            entry
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .ends_with("-journal")
-        }) {
-            assert!(
-                !backup.is_finished(),
-                "restore point finished before the copy was observed"
-            );
-            assert!(
-                Instant::now() < deadline,
-                "restore point did not start copying"
-            );
-            thread::sleep(Duration::from_millis(1));
-        }
-
-        let written = writer.record_chat_observations(
-            &chat.id,
-            vec![ChatObservation::Notice {
-                notice_id: "during-backup".into(),
-                text: "Still working".into(),
-                from_harness: false,
-            }],
-        );
-        let point = backup.join().unwrap().unwrap().unwrap();
-        assert_eq!(written.unwrap(), before + 1);
+        DURING_COPY.set(Some(Box::new(move || {
+            let written = writer
+                .record_chat_observations(
+                    &chat.id,
+                    vec![ChatObservation::Notice {
+                        notice_id: "during-backup".into(),
+                        text: "Still working".into(),
+                        from_harness: false,
+                    }],
+                )
+                .unwrap();
+            assert_eq!(written, before + 1);
+        })));
+        let point = backup_workspace
+            .save_daily_restore_point()
+            .unwrap()
+            .unwrap();
+        assert!(DURING_COPY.take().is_none(), "no write ran during the copy");
         assert_eq!(point.problem, None);
         let snapshot = Connection::open(&point.path).unwrap();
         let notices: i64 = snapshot
