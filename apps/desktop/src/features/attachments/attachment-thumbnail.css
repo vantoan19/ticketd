@@ -1,5 +1,5 @@
 /* AttachmentThumbnail: a recessed tile holding the image or the family glyph.
-   `icon` 36px (rail, pickers), `row` 24px (library rows), `tile` 96×72 (Chat). */
+   `icon` 36px (rail, pickers), `row` 24px (cleanup and pickers), `tile` 96×72 (Chat). */
 .file-thumb {
   display: grid;
   place-items: center;
@@ -34,6 +34,10 @@
 }
 
 .file-thumb[data-size="navigator"] {
-  width: 32px;
-  height: 32px;
+  width: 48px;
+  height: 36px;
+}
+.file-thumb[data-size="navigator"] img {
+  object-fit: cover;
+  object-position: top;
 }

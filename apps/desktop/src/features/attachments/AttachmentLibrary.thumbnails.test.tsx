@@ -11,6 +11,7 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Attachment } from "@/lib/api/attachments";
+import { bridgeDefault } from "@/test/bridge-defaults";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 
@@ -21,6 +22,23 @@ vi.mock("@tauri-apps/api/core", () => ({
     `${protocol}://localhost/${path}`,
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
+
+// Let the real adapter parse and render through the PDF.js boundary in jsdom.
+vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
+  GlobalWorkerOptions: {},
+  VerbosityLevel: { ERRORS: 0 },
+  getDocument: () => ({
+    promise: Promise.resolve({
+      numPages: 25,
+      getPage: () => ({
+        getViewport: () => ({ width: 612, height: 792 }),
+        cleanup: () => {},
+        render: () => ({ promise: Promise.resolve() }),
+      }),
+    }),
+    destroy: () => {},
+  }),
+}));
 
 afterEach(() => {
   cleanup();
@@ -63,6 +81,7 @@ function library(
             plan: null,
             files: files.map((attachment) => ({
               attachment,
+              family: "image",
               home: {
                 kind: "ticket",
                 id: attachment.id,
@@ -243,5 +262,65 @@ test("oversized and unreadable pictures keep their family glyph", async () => {
       within(row).queryByRole("presentation", { hidden: true }),
     ).toBeNull();
     expect(row.querySelector("svg")).toBeTruthy();
+  }
+});
+
+test("a PDF row shows the page count as soon as the first page is available", async () => {
+  const file = {
+    ...screenshot("release-pdf", "Release report"),
+    original_filename: "report.pdf",
+  };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_pdf") return new Uint8Array([37, 80, 68, 70]);
+    if (command === "current_work_attachments") {
+      return {
+        groups: [
+          {
+            plan: null,
+            files: [
+              {
+                attachment: file,
+                family: "pdf",
+                home: {
+                  kind: "ticket",
+                  id: "release",
+                  reference: "T-RELEASE",
+                  title: "Release",
+                  status: "Todo",
+                  plan: null,
+                },
+                used_in: 1,
+                legacy_drafts_pending: false,
+              },
+            ],
+          },
+        ],
+        current: 1,
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
+    }
+    return bridgeDefault(command);
+  });
+  const canvas = vi
+    .spyOn(HTMLCanvasElement.prototype, "toDataURL")
+    .mockReturnValue("data:image/png;base64,AAAA");
+  try {
+    render(<AttachmentLibrary />);
+    const row = await screen.findByRole("button", {
+      name: "Release report",
+      description: "PDF · 25 pages · T-RELEASE",
+    });
+    expect(
+      within(row).getByRole("presentation", { hidden: true }),
+    ).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith("attachment_pdf", {
+      workspace: "workspace",
+      id: file.id,
+    });
+  } finally {
+    canvas.mockRestore();
   }
 });

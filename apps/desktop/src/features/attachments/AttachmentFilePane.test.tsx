@@ -59,6 +59,7 @@ function serveFile(home: AttachmentHome) {
             files: [
               {
                 attachment: file,
+                family: "image",
                 home,
                 used_in: 1,
                 legacy_drafts_pending: false,

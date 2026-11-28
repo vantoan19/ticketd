@@ -9,6 +9,39 @@ fn import(workspace: &mut Workspace, name: &str, bytes: &[u8]) -> Attachment {
 }
 
 #[test]
+fn file_rows_read_their_family_and_size_without_opening_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let ticket = workspace.create_ticket("Review the release").unwrap();
+    let screenshot = import(&mut workspace, "results.PNG", b"screenshot");
+    workspace
+        .set_ticket_attachment(&ticket.reference, &screenshot.id, true)
+        .unwrap();
+    std::fs::remove_file(workspace.attachment_open_path(&screenshot.id).unwrap()).unwrap();
+    let archive = import(&mut workspace, "build.zip", b"archive");
+    let pdf = import(&mut workspace, "report.pdf", b"report");
+
+    let current = workspace.current_work_attachments().unwrap();
+    let current_row = &current.groups[0].files[0];
+    assert_eq!(current_row.attachment.size_bytes, Some(10));
+    assert_eq!(
+        serde_json::to_value(current_row).unwrap()["family"],
+        "image"
+    );
+
+    let unused = workspace.unused_attachments_page(2, 0).unwrap();
+    assert_eq!(unused[0].attachment.id, pdf.id);
+    assert_eq!(unused[0].attachment.size_bytes, Some(6));
+    assert_eq!(serde_json::to_value(&unused[0]).unwrap()["family"], "pdf");
+    assert_eq!(unused[1].attachment.id, archive.id);
+    assert_eq!(unused[1].attachment.size_bytes, Some(7));
+    assert_eq!(
+        serde_json::to_value(&unused[1]).unwrap()["family"],
+        "archive"
+    );
+}
+
+#[test]
 fn files_of_current_work_follow_plans_and_cluster_in_their_homes_order() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
