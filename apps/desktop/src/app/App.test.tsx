@@ -8025,6 +8025,7 @@ test("Documents keeps pin grouping under keyboard focus, exposes exact times and
   );
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Documents" }));
+  await screen.findByRole("button", { name: "Search Documents" });
   const list = () =>
     within(document.querySelector<HTMLElement>(".documents-list-view")!);
   fireEvent.pointerDown(await list().findByRole("button", { name: "More" }), {
