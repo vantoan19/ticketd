@@ -107,6 +107,7 @@ afterEach(async () => {
 
 test("the library's rows say what is on this desktop and offer Download", async () => {
   render(<AttachmentLibrary />);
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   expect(await screen.findByText(/Not downloaded/)).toBeTruthy();
   expect(
     screen

@@ -117,13 +117,8 @@
 .attachment-mrow-actions:has([data-state="open"]) {
   visibility: visible;
 }
-.attachment-drop-hint {
-  margin: 18px 20px 0;
-}
-.attachment-drop-hint > [data-slot="alert"] > svg {
-  flex: none;
-  width: 20px;
-  height: 20px;
+.attachment-group-action {
+  padding: 4px 16px 0;
 }
 @media (hover: none) {
   .attachment-mrow-actions {

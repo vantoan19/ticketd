@@ -1,0 +1,191 @@
+#![allow(clippy::unwrap_used)] // Setup failures fail the test.
+
+use ticketd_core::{Attachment, AttachmentHome, Status, TicketPatch, Workspace};
+
+fn import(workspace: &mut Workspace, name: &str, bytes: &[u8]) -> Attachment {
+    workspace
+        .import_attachment_bytes(name, name, bytes, |_, _| true)
+        .unwrap()
+}
+
+#[test]
+fn files_of_current_work_follow_plans_and_cluster_in_their_homes_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let older_plan = workspace.create_plan("Older plan").unwrap();
+    let newer_plan = workspace.create_plan("Newer plan").unwrap();
+
+    let oldest = import(&mut workspace, "oldest.log", b"1");
+    let older_ticket = workspace.create_ticket("Older ticket").unwrap();
+    workspace
+        .set_plan(&older_ticket.reference, Some(&older_plan.id), None)
+        .unwrap();
+    workspace
+        .set_ticket_attachment(&older_ticket.reference, &oldest.id, true)
+        .unwrap();
+
+    let done = workspace.create_ticket("Done in an Active Plan").unwrap();
+    workspace
+        .change_ticket(
+            &done.reference,
+            TicketPatch {
+                status: Some(Status::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    workspace
+        .set_plan(&done.reference, Some(&newer_plan.id), None)
+        .unwrap();
+    let older = import(&mut workspace, "older.txt", b"2");
+    workspace
+        .set_ticket_attachment(&done.reference, &older.id, true)
+        .unwrap();
+
+    let document = workspace.create_document(Some("Plan spec"), "").unwrap();
+    workspace
+        .set_plan_spec(&newer_plan.id, Some(&document.id))
+        .unwrap();
+    let first = import(&mut workspace, "baseline.png", b"3");
+    let second = import(&mut workspace, "revision.png", b"4");
+    let mut shown = [&first, &second];
+    // Reverse the order of the indexed destinations to verify Markdown reading order.
+    shown.sort_by(|left, right| right.id.cmp(&left.id));
+    let body = shown
+        .iter()
+        .enumerate()
+        .map(|(i, file)| {
+            format!(
+                "[File {i}][{i}]\n\n[{i}]: {}",
+                workspace.attachment_uri(&file.id).unwrap()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    workspace
+        .change_document(
+            &document.id,
+            ticketd_core::DocumentPatch {
+                body: Some(body),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let newer = import(&mut workspace, "newer.zip", b"5");
+    workspace
+        .set_ticket_attachment(&done.reference, &newer.id, true)
+        .unwrap();
+
+    let open = workspace.create_ticket("Open ticket").unwrap();
+    let linked_doc = workspace.create_document(Some("Linked notes"), "").unwrap();
+    workspace
+        .set_ticket_document(&open.reference, &linked_doc.id, true)
+        .unwrap();
+    let linked = import(&mut workspace, "linked.txt", b"6");
+    let linked_uri = workspace.attachment_uri(&linked.id).unwrap();
+    workspace
+        .change_document(
+            &linked_doc.id,
+            ticketd_core::DocumentPatch {
+                body: Some(format!("[File]({linked_uri})")),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let unplanned = import(&mut workspace, "unplanned.txt", b"7");
+    workspace
+        .set_ticket_attachment(&open.reference, &unplanned.id, true)
+        .unwrap();
+    // Finishing a ticket outside an Active Plan moves its file to Finished work.
+    let closed = workspace.create_ticket("Finished ticket").unwrap();
+    workspace
+        .change_ticket(
+            &closed.reference,
+            TicketPatch {
+                status: Some(Status::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let finished = import(&mut workspace, "finished.txt", b"8");
+    workspace
+        .set_ticket_attachment(&closed.reference, &finished.id, true)
+        .unwrap();
+    let unused = import(&mut workspace, "unused.txt", b"nine");
+    let draft = import(&mut workspace, "draft.txt", b"10");
+    let draft_uri = workspace.attachment_uri(&draft.id).unwrap();
+    workspace
+        .retain_draft(&ticketd_core::DraftRetention {
+            owner: "private-draft".into(),
+            kind: "draft".into(),
+            revision: 0,
+            payload: None,
+            markdown: vec![format!("[Draft file]({draft_uri})")],
+        })
+        .unwrap();
+
+    let view = workspace.current_work_attachments().unwrap();
+    assert_eq!(
+        (
+            view.current,
+            view.finished,
+            view.unused,
+            view.unused_size_bytes
+        ),
+        (7, 1, 2, 6)
+    );
+    assert_eq!(
+        view.groups
+            .iter()
+            .map(|group| group.plan.as_ref().map(|plan| plan.name.as_str()))
+            .collect::<Vec<_>>(),
+        [Some("Newer plan"), Some("Older plan"), None]
+    );
+    let groups = view
+        .groups
+        .iter()
+        .map(|group| {
+            group
+                .files
+                .iter()
+                .map(|row| row.attachment.id.as_str())
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        groups[0],
+        [&older.id, &newer.id, &shown[0].id, &shown[1].id]
+    );
+    assert_eq!(groups[1], [&oldest.id]);
+    assert_eq!(groups[2], [&unplanned.id, &linked.id]);
+    assert!(matches!(
+        view.groups[0].files[2].home,
+        Some(AttachmentHome::Document { spec: true, .. })
+    ));
+    assert_eq!(view.groups[0].files[2].attachment.size_bytes, Some(1));
+    assert_eq!(view.groups[0].files[0].used_in, 1);
+
+    assert_eq!(
+        workspace.finished_attachments_page(1, 0).unwrap()[0]
+            .attachment
+            .id,
+        finished.id
+    );
+    assert!(
+        workspace
+            .finished_attachments_page(1, 1)
+            .unwrap()
+            .is_empty()
+    );
+    let first_unused = workspace.unused_attachments_page(1, 0).unwrap();
+    assert_eq!(first_unused[0].attachment.id, draft.id);
+    assert_eq!(first_unused[0].home, None);
+    assert_eq!(first_unused[0].used_in, 1);
+    assert_eq!(
+        workspace.unused_attachments_page(1, 1).unwrap()[0]
+            .attachment
+            .id,
+        unused.id
+    );
+    assert!(workspace.unused_attachments_page(1, 2).unwrap().is_empty());
+}

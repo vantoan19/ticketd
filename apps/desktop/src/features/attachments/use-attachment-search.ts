@@ -39,6 +39,7 @@ export function useAttachmentSearch(
   limit: number = ATTACHMENT_PAGE,
   refresh = 0,
   holdLiveChanges = false,
+  enabled = true,
 ) {
   const incomingRevision = useWorkspaceChange();
   const [revision, setRevision] = useState(incomingRevision);
@@ -67,6 +68,7 @@ export function useAttachmentSearch(
     error: null,
   });
   useEffect(() => {
+    if (!enabled) return;
     let current = true;
     const answered = { search: query, state, limit };
     void attachments
@@ -94,7 +96,7 @@ export function useAttachmentSearch(
     return () => {
       current = false;
     };
-  }, [query, state, ticket, limit, key]);
+  }, [query, state, ticket, limit, key, enabled]);
   return {
     files: result.files,
     known: result.known,

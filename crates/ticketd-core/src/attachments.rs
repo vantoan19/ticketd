@@ -418,7 +418,7 @@ impl Workspace {
     /// Includes completed uploads whose insertion was abandoned; never deletes bytes.
     pub fn attachments(&self, limit: u32, offset: u32) -> Result<Vec<Attachment>, Error> {
         self.recover_uploads()?;
-        let mut stmt = self.connection.prepare("SELECT id, display_name, original_filename, size_bytes, locator, kind, quarantined, added_at, purge_state, EXISTS(SELECT 1 FROM drive_upload_operations u WHERE u.attachment_id=attachments.id) FROM attachments ORDER BY rowid DESC LIMIT ?1 OFFSET ?2")?;
+        let mut stmt = self.connection.prepare(&format!("SELECT {ATTACHMENT_COLUMNS} FROM attachments a ORDER BY a.rowid DESC LIMIT ?1 OFFSET ?2"))?;
         Ok(stmt
             .query_map(params![limit.min(1000), offset], attachment_row)?
             .collect::<Result<Vec<_>, _>>()?)
@@ -428,7 +428,7 @@ impl Workspace {
     pub fn ticket_attachments(&self, reference: &str) -> Result<Vec<Attachment>, Error> {
         self.recover_uploads()?;
         let ticket_id = relationships::id(&self.connection, reference)?;
-        let mut stmt = self.connection.prepare("SELECT a.id, a.display_name, a.original_filename, a.size_bytes, a.locator, a.kind, a.quarantined, a.added_at, a.purge_state, EXISTS(SELECT 1 FROM drive_upload_operations u WHERE u.attachment_id=a.id) FROM attachments a JOIN ticket_attachments t ON t.attachment_id=a.id WHERE t.ticket_id=?1 ORDER BY a.rowid")?;
+        let mut stmt = self.connection.prepare(&format!("SELECT {ATTACHMENT_COLUMNS} FROM attachments a JOIN ticket_attachments t ON t.attachment_id=a.id WHERE t.ticket_id=?1 ORDER BY a.rowid"))?;
         Ok(stmt
             .query_map([ticket_id], attachment_row)?
             .collect::<Result<Vec<_>, _>>()?)
@@ -707,7 +707,11 @@ pub(crate) fn replay_attachment(
     Ok(file)
 }
 
-fn attachment_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Attachment> {
+pub(crate) const ATTACHMENT_COLUMNS: &str =
+    "a.id, a.display_name, a.original_filename, a.size_bytes, a.locator, a.kind, a.quarantined,
+     a.added_at, a.purge_state, EXISTS(SELECT 1 FROM drive_upload_operations u WHERE u.attachment_id = a.id)";
+
+pub(crate) fn attachment_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Attachment> {
     Ok(Attachment {
         id: row.get(0)?,
         display_name: row.get(1)?,
