@@ -260,3 +260,79 @@ fn a_documents_one_line_summary_is_set_changed_and_cleared_and_shown_in_json() {
     assert!(cleared["summary"].is_null());
     assert!(json(path, &["document", "show", id])["summary"].is_null());
 }
+
+#[test]
+fn cli_filters_named_group_choices_and_empty_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut workspace = ticketd_core::Workspace::open(root.join("workspace.sqlite3")).unwrap();
+    workspace
+        .create_ticket_tag_group("Type", &["bug".into(), "design".into()])
+        .unwrap();
+    workspace
+        .create_ticket_tag_group("Product Area", &["desktop".into(), "cli".into()])
+        .unwrap();
+
+    for (title, tags) in [
+        ("Review bug", &["bug", "desktop", "ui", "qa"][..]),
+        ("Review design", &["design", "desktop", "ui", "qa"][..]),
+        ("Review later", &["desktop", "ui", "qa"][..]),
+        ("Review CLI", &["bug", "cli", "ui", "qa"][..]),
+        ("Review UI only", &["bug", "desktop", "ui"][..]),
+    ] {
+        let ticket = workspace.create_ticket(title).unwrap();
+        for tag in tags {
+            workspace.add_tag(&ticket.reference, tag).unwrap();
+        }
+    }
+    let list_titles = |args: &[&str]| {
+        json(root, args)
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|result| result["title"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        list_titles(&[
+            "search",
+            "review",
+            "--tag-group",
+            "type",
+            " BUG ",
+            "--tag-group",
+            "Type",
+            "design",
+            "--tag-group",
+            "Product Area",
+            "desktop",
+            "--tag",
+            "ui",
+            "--tag",
+            "qa",
+        ]),
+        ["Review design", "Review bug"]
+    );
+    assert_eq!(
+        list_titles(&[
+            "list",
+            "--no-tag-in-group",
+            "Type",
+            "--tag-group",
+            "Type",
+            "design",
+            "--tag-group",
+            "Product Area",
+            "desktop",
+        ]),
+        ["Review later", "Review design"]
+    );
+    assert_eq!(
+        list_titles(&["list", "--no-tag-in-group", "Type", "--tag", "desktop"]),
+        ["Review later"]
+    );
+    assert_eq!(
+        list_titles(&["list", "--tag", "bug", "--tag", "desktop"]),
+        ["Review UI only", "Review bug"]
+    );
+}

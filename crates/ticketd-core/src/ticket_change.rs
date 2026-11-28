@@ -29,9 +29,9 @@ use uuid::Uuid;
 
 use crate::write_scope::{self, WriteScope};
 use crate::{
-    Activity, Error, Status, Ticket, TicketPatch, Workspace, activities, device, document_links,
-    duplicates, hierarchy, history, inbox, plans, projects, read_ticket, relationships, source,
-    tags,
+    Activity, Error, Status, Ticket, TicketPatch, TicketTagGroupSelection, Workspace, activities,
+    device, document_links, duplicates, hierarchy, history, inbox, plans, projects, read_ticket,
+    relationships, source, tags,
 };
 
 /// A cohesive change applies each supplied edit in the order documented here.
@@ -46,6 +46,8 @@ pub struct TicketChange {
     pub add_tags: Vec<String>,
     #[serde(default)]
     pub remove_tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_tag_group: Option<TicketTagGroupSelection>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -443,8 +445,8 @@ pub(crate) fn undo_send_back(
 }
 
 /// Make every edit of a combined change to `reference`, in this order: the patch, updates,
-/// tags added then removed, the parent, blockers removed then added. Then read the ticket
-/// back once. A change that is part of a batch is made in bulk.
+/// tags added then removed, the tag group's value, the parent, blockers removed then added.
+/// Then read the ticket back once. A change that is part of a batch is made in bulk.
 pub(crate) fn apply(
     scope: &WriteScope<'_>,
     reference: &str,
@@ -465,6 +467,10 @@ pub(crate) fn apply(
     for tag in &change.remove_tags {
         deadline.check()?;
         tags::remove(scope, reference, tag, agent)?;
+    }
+    if let Some(selection) = &change.set_tag_group {
+        deadline.check()?;
+        selection.apply(scope, reference, agent)?;
     }
     if let Some(parent) = &change.parent {
         let parent = parent

@@ -205,15 +205,16 @@ function TicketListBody({
     navigation.plan !== plan ||
     status !== (navigation.kind === "progress" ? "In progress" : "") ||
     availability !== (navigation.kind === "ready" ? "Ready" : "") ||
-    Boolean(query || tags || family) ||
+    Boolean(query || tags || family || workspace.tagGroups.length) ||
     source !== "all";
-  const filterCount = [
-    navigation.plan !== plan ? plan : "",
-    navigation.kind !== "progress" ? status : "",
-    navigation.kind !== "ready" ? availability : "",
-    family,
-    tags,
-  ].filter(Boolean).length;
+  const filterCount =
+    [
+      navigation.plan !== plan ? plan : "",
+      navigation.kind !== "progress" ? status : "",
+      navigation.kind !== "ready" ? availability : "",
+      family,
+      tags,
+    ].filter(Boolean).length + workspace.tagGroups.length;
   // Empty unfiltered scopes share one rule; filtered empty scopes keep a way back.
   const bare =
     !loading &&
@@ -244,6 +245,7 @@ function TicketListBody({
     plan,
     status,
     tags,
+    workspace.tagGroups,
     availability,
     family,
     source,
@@ -759,6 +761,9 @@ function filterPropsOf(w: TicketWorkspace) {
     setStatus: w.setStatus,
     tags: w.tags,
     setTags: w.setTags,
+    tagGroups: w.tagGroups,
+    setTagGroups: w.setTagGroups,
+    tagVocabulary: w.tagVocabulary,
     availability: w.availability,
     setAvailability: w.setAvailability,
     family: w.family,

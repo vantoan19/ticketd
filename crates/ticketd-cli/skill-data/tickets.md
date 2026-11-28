@@ -19,6 +19,16 @@ Normal results exclude trash. Use `--limit` from 1 to 100 (default 50). Values
 outside that range fail argument validation. For the next page, advance
 `--offset` by the number returned. Stop when a page is empty.
 
+Repeat `--tag NAME` to require every named tag. Use `--tag-group GROUP TAG` to
+match a value in a group and `--no-tag-in-group GROUP` to include tickets with
+no value in that group. Choices within one group match any selected value.
+Separate groups and other filters must all match.
+
+```sh
+ticketd list --tag-group Type bug --tag-group Type design --tag ui
+ticketd search "review" --tag-group Type bug --no-tag-in-group Type
+```
+
 `show` returns full ticket content, relationships, and source ownership metadata.
 `context` returns bounded, explicitly selected scopes; see `skills get context`.
 Use `source` ownership rather than the presence of an external URL to determine

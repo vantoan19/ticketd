@@ -7,7 +7,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { TicketFilters } from "./TicketFilters";
 
 vi.mock("@/lib/api/client", () => ({
@@ -28,6 +28,9 @@ function props(
     setStatus: vi.fn(),
     tags: "",
     setTags: vi.fn(),
+    tagGroups: [],
+    setTagGroups: vi.fn(),
+    tagVocabulary: undefined,
     availability: "",
     setAvailability: vi.fn(),
     family: "",
@@ -118,4 +121,74 @@ test("a search alone offers no Clear filters", () => {
   render(<TicketFilters part="chips" {...props({ query: "capture" })} />);
   expect(screen.getByLabelText("Active filters")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+});
+
+test("a tag group applies its staged choices as one filter on dismissal", async () => {
+  function Filters() {
+    const [tagGroups, setTagGroups] = useState<
+      { group_id: string; tag_ids: string[]; include_empty: boolean }[]
+    >([]);
+    return (
+      <TicketFilters
+        {...props()}
+        tagGroups={tagGroups}
+        setTagGroups={setTagGroups}
+        tagVocabulary={{
+          groups: [{ id: "type", name: "Type" }],
+          tags: [
+            { id: "bug-id", name: "bug", group_id: "type" },
+            { id: "design-id", name: "design", group_id: "type" },
+          ],
+        }}
+      />
+    );
+  }
+  render(<Filters />);
+  async function openType(label: string) {
+    fireEvent.keyDown(screen.getByRole("button", { name: label }), {
+      key: "Enter",
+    });
+    await act(async () => {});
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: /^Type/ }), {
+      key: "ArrowRight",
+    });
+    await act(async () => {});
+  }
+  async function dismiss() {
+    for (
+      let tries = 0;
+      tries < 3 && screen.queryAllByRole("menu").length;
+      tries++
+    ) {
+      fireEvent.keyDown(document.activeElement ?? document.body, {
+        key: "Escape",
+      });
+      await act(async () => {});
+    }
+  }
+  await openType("Filters");
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "bug" }));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "design" }));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "No type" }));
+  expect(screen.queryByLabelText("Active filters")).toBeNull();
+  await dismiss();
+  expect(
+    screen.getByRole("button", { name: "Filters, 1 active" }),
+  ).toBeTruthy();
+  expect(screen.getByLabelText("Active filters").textContent).toContain(
+    "Typebug, design, or no type",
+  );
+  expect(
+    screen.getAllByRole("button", { name: "Remove Type filter" }),
+  ).toHaveLength(1);
+
+  await openType("Filters, 1 active");
+  for (const name of ["bug", "design", "No type"]) {
+    const checkbox = screen.getByRole("menuitemcheckbox", { name });
+    expect(checkbox.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(checkbox);
+  }
+  await dismiss();
+  expect(screen.getByRole("button", { name: "Filters" })).toBeTruthy();
+  expect(screen.queryByLabelText("Active filters")).toBeNull();
 });

@@ -1,7 +1,9 @@
 import { useState } from "react";
 
 /** One filter dimension, as the menu and the chip row name it. */
-export type Dimension = "Status" | "Availability" | "Plan" | "Tags" | "Parent";
+export type BuiltInDimension =
+  "Status" | "Availability" | "Plan" | "Tags" | "Parent";
+export type Dimension = BuiltInDimension | `tag-group:${string}`;
 
 export type FiltersMenuState = {
   open: boolean;

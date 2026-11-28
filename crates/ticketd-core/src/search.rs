@@ -26,6 +26,14 @@ pub enum TicketOrder {
     Workflow,
 }
 
+/// Match any chosen tag in this group, optionally including tickets with no value.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TicketTagGroupFilter {
+    pub group_id: String,
+    pub tag_ids: Vec<String>,
+    pub include_empty: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TicketFilter {
@@ -35,6 +43,9 @@ pub struct TicketFilter {
     pub plan: Option<String>,
     pub status: Option<Status>,
     pub tags: Vec<String>,
+    /// Individual tag identities remain valid across membership and appearance changes.
+    pub tag_ids: Vec<String>,
+    pub tag_groups: Vec<TicketTagGroupFilter>,
     pub availability: Option<Availability>,
     pub family: Option<String>,
     /// Only externally owned tickets of one provider, or only local ones.
@@ -52,6 +63,8 @@ impl Default for TicketFilter {
             plan: None,
             status: None,
             tags: vec![],
+            tag_ids: vec![],
+            tag_groups: vec![],
             availability: None,
             family: None,
             source: None,
@@ -358,6 +371,40 @@ impl Workspace {
             sql.push_str(" AND EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id AND tt.tag_name = ?)");
             values.push(tag.into());
         }
+        for tag_id in &filter.tag_ids {
+            sql.push_str(
+                " AND EXISTS (
+                    SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id AND tt.tag_name =
+                        (SELECT tag_name FROM ticket_tag_definitions WHERE id = ?)
+                )",
+            );
+            values.push(tag_id.clone().into());
+        }
+        for group in &filter.tag_groups {
+            // The scalar subquery returns one tag ID or NULL, so NULL is the
+            // empty choice. A removed group cannot match an empty choice.
+            let choices: Vec<_> = group
+                .tag_ids
+                .iter()
+                .map(Some)
+                .chain(group.include_empty.then_some(None))
+                .collect();
+            if choices.is_empty() {
+                continue;
+            }
+            sql.push_str(
+                " AND EXISTS (
+                    SELECT 1 FROM ticket_tag_groups g, json_each(?) choice
+                    WHERE g.id = ? AND choice.value IS (
+                        SELECT tag.id FROM ticket_tags tt
+                        JOIN ticket_tag_definitions tag ON tag.tag_name = tt.tag_name
+                        WHERE tt.ticket_id = t.id AND tag.group_id = g.id
+                    )
+                )",
+            );
+            values.push(serde_json::to_string(&choices)?.into());
+            values.push(group.group_id.clone().into());
+        }
         if let Some(availability) = filter.availability {
             sql.push_str(" AND ");
             sql.push_str(&match availability {
@@ -384,7 +431,7 @@ impl Workspace {
     }
 
     /// Find non-trashed tickets, newest first unless the filter asks for workflow order.
-    /// Tags use AND semantics.
+    /// Each individual tag and every active group must match.
     pub fn find_tickets(&self, filter: &TicketFilter) -> Result<Vec<Ticket>, Error> {
         read_scope::run(&self.connection, |connection| {
             let (conditions, mut values) = self.filter_conditions(filter)?;

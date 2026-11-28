@@ -72,7 +72,7 @@ pub use relationships::RelationshipKind;
 mod search;
 pub use search::{
     ActiveTicket, Availability, PrerequisiteCounts, SourcePill, TicketFilter, TicketOrder,
-    TicketRow,
+    TicketRow, TicketTagGroupFilter,
 };
 mod sync_files;
 pub use sync_files::{MissingTarget, SyncKind, SyncPart, SyncPartKind, SyncRecord, SyncValue};
@@ -86,7 +86,8 @@ mod ticket_tag_group_organizing;
 pub use ticket_tag_group_organizing::RemovedTicketTagGroup;
 mod ticket_tag_groups;
 pub use ticket_tag_groups::{
-    TicketTag, TicketTagColor, TicketTagGroup, TicketTagLook, TicketTagVocabulary,
+    TicketTag, TicketTagColor, TicketTagGroup, TicketTagGroupSelection, TicketTagLook,
+    TicketTagVocabulary,
 };
 mod ticket_tag_icons;
 pub use ticket_tag_icons::{TicketTagGlyph, TicketTagIcon};

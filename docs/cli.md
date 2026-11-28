@@ -228,8 +228,10 @@ to the new ticket as `$name`:
 ```
 
 Changes also accept `title`, `body`, `status`, `editing_agent`, `project_id`,
-`plan_id`, `remove_tags`, and `remove_blockers`. Set `parent`, `project_id`, or
-`plan_id` to null to clear it; omit a field to leave it unchanged. Results are
+`plan_id`, `remove_tags`, `set_tag_group`, and `remove_blockers`. Set `parent`,
+`project_id`, or `plan_id` to null to clear it. Omit a field to leave it unchanged.
+`set_tag_group` takes a `group_id` and a `tag_id` from `ticketd tag-groups`.
+Set `tag_id` to null to clear the group's current value. Results are
 JSON ticket snapshots in operation order. Failures, including a malformed operation, identify the zero-based
 operation index and roll back the entire request. A failure refers to a ticket the
 batch created by its `$name` (for example `$a can't block $b`), because those
@@ -289,6 +291,16 @@ empty query). Results exclude trash and are ordered by descending ticket referen
 Use `--limit` (1–100, default 50; other values are rejected) and `--offset` for pages, and `--project ID`
 or `--unlinked` to restrict results. The desktop search uses the same matching
 and pages through 50 results at a time.
+
+Repeat `--tag NAME` to require every named tag. Use `--tag-group GROUP TAG` to
+match a value in a group and `--no-tag-in-group GROUP` to include tickets with
+no value in that group. Choices within one group match any selected value.
+Separate groups and other filters must all match.
+
+```sh
+ticketd list --tag-group Type bug --tag-group Type design --tag ui
+ticketd search "review" --tag-group Type bug --no-tag-in-group Type
+```
 
 `ticketd backlinks T-KQ1` lists incoming references as JSON. Each entry has
 `source_reference`, `source_title`, `activity_id` (null for a description),

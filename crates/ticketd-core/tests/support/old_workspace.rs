@@ -1,5 +1,4 @@
-//! Workspaces as older code left them: built by the real migration ladder and seeded with
-//! SQL that is valid at that format version, never with current `Workspace` methods.
+//! Helpers for fixtures that exercise older Workspace formats.
 // Each test file includes this module and uses some of its helpers, so the rest look
 // unused in that file.
 #![allow(dead_code)]
@@ -7,6 +6,17 @@
 use std::path::Path;
 
 use rusqlite::{Connection, params};
+
+/// Strip tag group schema from a populated fixture representing a format before 107.
+pub fn remove_ticket_tag_group_schema(fixture: &Connection) -> rusqlite::Result<()> {
+    fixture.execute_batch(
+        "DROP TRIGGER ticket_tag_one_value;
+         DROP INDEX ticket_tags_by_name;
+         DROP TABLE ticket_tag_appearance;
+         DROP TABLE ticket_tag_definitions;
+         DROP TABLE ticket_tag_groups;",
+    )
+}
 
 /// A new Workspace file at `version` (47 or later, when Attachments exist) holding one
 /// local snapshot named `name`, with its bytes in the managed attachment storage beside

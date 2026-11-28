@@ -86,6 +86,9 @@ See [in-app updates](install.md#in-app-updates).
 - A workspace tag can use a built-in glyph or an uploaded image. The desktop
   keeps a static thumbnail with the tag, shows the icon on compact ticket
   surfaces, and keeps the tag's name in settings, pickers and filters.
+- The ticket list and status board share their filters. Select any combination
+  of values or the empty choice within a group. Tickets must match every
+  selected group and carry every selected individual tag.
 - Only the title is mandatory; project and Plan links are optional. A ticket
   describes an intended outcome, even when it has subtickets.
 - A **Ticket reference** is short and unique across the Workspace: `T-`, the
@@ -378,9 +381,11 @@ relationships connect tickets without affecting readiness or hierarchy
 
 ### Bulk editing
 
-People select tickets in the list and change status, project, or Plan, or add and
-remove tags, across the selection. Each bulk edit applies atomically to every
-selected ticket or to none.
+People select tickets in the list and change status, project, or Plan, add or
+remove tags, or set or clear one tag group across the selection. A group change
+leaves other groups and ordinary tags in place and records the change in each
+ticket's history. Each bulk edit applies atomically to every selected ticket or
+to none.
 
 ### Reminders
 

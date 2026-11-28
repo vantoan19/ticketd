@@ -100,6 +100,7 @@ function workspaceOf({ loading, layout, tickets, tags = "" }: State) {
     plan: "",
     status: "",
     tags,
+    tagGroups: [],
     availability: "",
     family: "",
     source: "all",
