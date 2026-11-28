@@ -184,6 +184,7 @@ impl Error {
             | Self::DocumentTrashed(_)
             | Self::NotWorkflowGuide(_)
             | Self::FixedInstructionsTitle
+            | Self::InstructionsRequireDesktop
             | Self::UnknownInstructionTopic(_)
             | Self::MissingRelatedTicket
             | Self::EmptyTitle

@@ -203,8 +203,11 @@ mockIPC(
         } satisfies WorkspaceInstructions;
       case "show_document":
       case "open_document":
-      case "document_row":
         return find(args.id ?? undefined);
+      case "document_row": {
+        const entry = find(args.id ?? undefined);
+        return { ...entry, active_workflow_guide: entry.id === activeGuide };
+      }
       case "document_version": {
         const entry = find(args.id ?? undefined);
         return [entry.updated_at, entry.trashed];
@@ -212,9 +215,12 @@ mockIPC(
       case "current_work_documents":
         return {
           groups: [{ plan: null, documents: [openWork] }],
-          instructions: [...guides, ...topics].filter(
-            (entry) => !entry.trashed,
-          ),
+          instructions: [...guides, ...topics]
+            .filter((entry) => !entry.trashed)
+            .map((entry) => ({
+              ...entry,
+              active_workflow_guide: entry.id === activeGuide,
+            })),
           finished: 0,
           unlinked: 1,
           trashed: [...guides, ...topics].filter((entry) => entry.trashed)
@@ -222,6 +228,10 @@ mockIPC(
         };
       case "unlinked_documents":
         return [unlinked];
+      case "stop_workflow_guide":
+        if (activeGuide === args.id) activeGuide = null;
+        revision++;
+        return null;
       case "choose_workflow_guide":
         activeGuide = args.id ?? null;
         revision++;

@@ -2213,6 +2213,23 @@ impl Apply<'_> {
                 }
             }
         }
+        if record.kind == SyncKind::Document
+            && let Some(role @ DocumentRole::Instructions(_)) =
+                text(&record.fields, "role").and_then(DocumentRole::from_key)
+        {
+            // Check the final owner, after resolving any concurrent role claim.
+            // The demoted Document keeps its text and ordinary title.
+            let title = c
+                .query_row(
+                    "SELECT title FROM documents WHERE id = ?1 AND role = ?2",
+                    params![record.id, role.as_str()],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .optional()?;
+            if let Some(title) = title {
+                role.validate_title(title.as_deref())?;
+            }
+        }
         if let Some(previous) = previous_guide
             && previous != read_guide_selection(c)?
         {

@@ -58,11 +58,13 @@ fn context(
     } else {
         append_linked_records(&mut text, records);
     }
+    text.push_str(
+        "\nBefore working on tickets, updates, Documents, files, evidence or Plans, run `ticketd instructions <topic>`. \
+         Read the topic even if it had no instructions when the Chat began. \
+         Topic instructions take precedence over the workflow guide for that work. The person's request comes first.\n",
+    );
     if !topics.is_empty() {
-        text.push_str(
-            "\nInstructions for specific work. Before that kind of work, read its instructions. \
-             They take precedence over the workflow guide for that work. The person's request comes first.\n",
-        );
+        text.push_str("Topics with instructions when this context was sent:\n");
         for topic in topics {
             let name = topic.as_str();
             let _ = writeln!(text, "- {name}: `ticketd instructions {name}`");

@@ -140,7 +140,8 @@ export function WorkflowGuideSection({
       title="Workflow guide"
       caption="How work moves: your ticket types, tags and reporting. Sent with the first message of every new Chat."
       actions={
-        hasGuides && (
+        value &&
+        !empty && (
           <Button
             ref={newGuideButton}
             type="button"
@@ -230,47 +231,45 @@ export function WorkflowGuideSection({
                       Restore
                     </Button>
                   )}
-                  {hasGuides && (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          ref={chooseButton}
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          busy={busy}
-                          disabled={writeBlocked}
-                          title={blockedReason ?? undefined}
-                        >
-                          {active ? "Change" : "Choose"}
-                          <ChevronDown data-icon="inline-end" aria-hidden />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent
-                        align="end"
-                        className="w-55 max-w-(--radix-dropdown-menu-content-available-width)"
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        ref={chooseButton}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        busy={busy}
+                        disabled={writeBlocked}
+                        title={blockedReason ?? undefined}
                       >
-                        <DropdownMenuRadioGroup
-                          value={value.active_guide_id ?? ""}
-                          onValueChange={(id) => void choose(id || null)}
-                        >
-                          {value.guides.map((guide) => (
-                            <DropdownMenuRadioItem
-                              key={guide.id}
-                              value={guide.id}
-                              textValue={guide.heading}
-                            >
-                              <span className="truncate">{guide.heading}</span>
-                            </DropdownMenuRadioItem>
-                          ))}
-                          <DropdownMenuSeparator />
-                          <DropdownMenuRadioItem value="">
-                            No guide
+                        {active ? "Change" : "Choose"}
+                        <ChevronDown data-icon="inline-end" aria-hidden />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="end"
+                      className="w-55 max-w-(--radix-dropdown-menu-content-available-width)"
+                    >
+                      <DropdownMenuRadioGroup
+                        value={value.active_guide_id ?? ""}
+                        onValueChange={(id) => void choose(id || null)}
+                      >
+                        {value.guides.map((guide) => (
+                          <DropdownMenuRadioItem
+                            key={guide.id}
+                            value={guide.id}
+                            textValue={guide.heading}
+                          >
+                            <span className="truncate">{guide.heading}</span>
                           </DropdownMenuRadioItem>
-                        </DropdownMenuRadioGroup>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  )}
+                        ))}
+                        {hasGuides && <DropdownMenuSeparator />}
+                        <DropdownMenuRadioItem value="">
+                          No guide
+                        </DropdownMenuRadioItem>
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </>
               )
             }

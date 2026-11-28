@@ -4743,6 +4743,27 @@ kbd,
   padding: 0;
   min-width: 0;
 }
+/* The modal's editable body scrolls below the title and meta line. Its
+   inset focus outline stays in sight when the prose extends past the fold. */
+.ui-dialog[data-surface="modal-capture"] .document-main {
+  overflow: visible;
+}
+.ui-dialog[data-surface="modal-capture"] .document-body {
+  min-height: 0;
+  overflow: auto;
+  margin-inline: -4px;
+  padding: 2px 4px;
+  border-radius: var(--radius);
+}
+.ui-dialog[data-surface="modal-capture"]
+  .document-body:has(.rich-document:focus-visible) {
+  outline: 2px solid var(--input-focus);
+  outline-offset: -2px;
+}
+.ui-dialog[data-surface="modal-capture"]
+  .markdown-editor:has(.rich-document:focus-visible) {
+  outline: none;
+}
 .ui-badge-linked {
   display: inline-flex;
   overflow: visible;

@@ -91,6 +91,15 @@ pub enum DocumentRole {
 }
 
 impl DocumentRole {
+    pub(crate) fn validate_title(self, title: Option<&str>) -> Result<(), Error> {
+        if let Self::Instructions(topic) = self
+            && title != Some(topic.title())
+        {
+            return Err(Error::FixedInstructionsTitle);
+        }
+        Ok(())
+    }
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::WorkflowGuide => "workflow_guide",
@@ -366,6 +375,16 @@ impl Workspace {
         self.connection.execute(
             "UPDATE workspace_instructions SET active_guide_id = ?2, trashed_guide_id = NULL
              WHERE id = ?1 AND (active_guide_id IS NOT ?2 OR trashed_guide_id IS NOT NULL)",
+            params![SETTINGS_ID, id],
+        )?;
+        Ok(())
+    }
+
+    /// Stop only the guide the caller named. A newer selection takes precedence.
+    pub(crate) fn stop_workflow_guide(&self, id: &str) -> Result<(), Error> {
+        self.connection.execute(
+            "UPDATE workspace_instructions SET active_guide_id = NULL
+             WHERE id = ?1 AND active_guide_id = ?2",
             params![SETTINGS_ID, id],
         )?;
         Ok(())

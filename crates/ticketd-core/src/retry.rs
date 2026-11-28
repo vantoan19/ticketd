@@ -60,6 +60,9 @@ pub enum WriteRequest {
     ChooseWorkflowGuide {
         id: Option<String>,
     },
+    StopWorkflowGuide {
+        id: String,
+    },
     DuplicateWorkflowGuide {
         id: String,
     },
@@ -320,6 +323,7 @@ pub enum WriteResult {
     Attachment(crate::Attachment),
     Document(Document),
     WorkflowGuideChosen(Option<String>),
+    WorkflowGuideStopped,
     WorkflowGuideTrashed {
         was_active: bool,
     },
@@ -401,6 +405,41 @@ impl Workspace {
         request_id: Option<&str>,
         request: WriteRequest,
     ) -> Result<WriteResult, Error> {
+        self.write_with_access(request_id, request, true)
+    }
+
+    /// Execute a command-line write. Instructions are authored in the desktop;
+    /// ordinary Document lifecycle actions are available through both interfaces.
+    pub fn write_from_cli(
+        &mut self,
+        request_id: Option<&str>,
+        request: WriteRequest,
+    ) -> Result<WriteResult, Error> {
+        if matches!(
+            request,
+            WriteRequest::CreateWorkflowGuide
+                | WriteRequest::CreateTopicInstructions { .. }
+                | WriteRequest::ChooseWorkflowGuide { .. }
+                | WriteRequest::StopWorkflowGuide { .. }
+                | WriteRequest::DuplicateWorkflowGuide { .. }
+                | WriteRequest::TrashWorkflowGuide { .. }
+                | WriteRequest::UndoTrashWorkflowGuide { .. }
+                | WriteRequest::ResolveSyncConflict {
+                    kind: crate::SyncKind::WorkspaceInstructions,
+                    ..
+                }
+        ) {
+            return Err(Error::InstructionsRequireDesktop);
+        }
+        self.write_with_access(request_id, request, false)
+    }
+
+    fn write_with_access(
+        &mut self,
+        request_id: Option<&str>,
+        request: WriteRequest,
+        can_edit_instructions: bool,
+    ) -> Result<WriteResult, Error> {
         // A blank ID would key unrelated writes to one stored outcome (ADR 0002).
         if request_id.is_some_and(|id| id.trim().is_empty())
             || (request_id.is_none()
@@ -467,6 +506,9 @@ impl Workspace {
                     return Err(Error::RequestConflict(id.into()));
                 }
             }
+            if !can_edit_instructions {
+                self.check_cli_document_edit(&request)?;
+            }
             let outcome = self.execute_write(request)?;
             if let Some(id) = request_id {
                 self.connection.execute(
@@ -490,6 +532,34 @@ impl Workspace {
             }
         }
     }
+    fn check_cli_document_edit(&self, request: &WriteRequest) -> Result<(), Error> {
+        let document_id = match request {
+            WriteRequest::ChangeDocument { id, .. } => Some(id.clone()),
+            WriteRequest::RestoreVersion { id } => {
+                let version = self.version(*id)?;
+                (version.kind == crate::RecordKind::Document).then_some(version.record_id)
+            }
+            WriteRequest::ResolveSyncConflict {
+                kind: crate::SyncKind::Document,
+                id,
+                resolutions,
+            } if resolutions.iter().any(|entry| {
+                matches!(entry.choice, crate::sync::SyncChoice::Edited(_))
+                    && matches!(entry.field.as_str(), "title" | "body" | "summary")
+            }) =>
+            {
+                Some(id.clone())
+            }
+            _ => None,
+        };
+        if let Some(id) = document_id
+            && self.show_document(&id)?.role.is_some()
+        {
+            return Err(Error::InstructionsRequireDesktop);
+        }
+        Ok(())
+    }
+
     fn execute_write(&mut self, request: WriteRequest) -> Result<WriteResult, Error> {
         Ok(match request {
             WriteRequest::RemoveRemoteAttachment { id } => {
@@ -548,6 +618,10 @@ impl Workspace {
             WriteRequest::ChooseWorkflowGuide { id } => {
                 self.choose_workflow_guide(id.as_deref())?;
                 WriteResult::WorkflowGuideChosen(id)
+            }
+            WriteRequest::StopWorkflowGuide { id } => {
+                self.stop_workflow_guide(&id)?;
+                WriteResult::WorkflowGuideStopped
             }
             WriteRequest::DuplicateWorkflowGuide { id } => {
                 WriteResult::Document(self.duplicate_workflow_guide(&id)?)

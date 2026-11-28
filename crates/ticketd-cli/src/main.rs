@@ -1797,13 +1797,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                         "provide --title, --clear-title, --summary, --body or --body-file".into(),
                     );
                 }
-                match request_id {
-                    None => serde_json::to_string(&workspace.change_document(&id, patch)?)?,
-                    Some(request) => bare(
-                        workspace
-                            .write(Some(&request), WriteRequest::ChangeDocument { id, patch })?,
-                    )?,
-                }
+                bare(workspace.write_from_cli(
+                    request_id.as_deref(),
+                    WriteRequest::ChangeDocument { id, patch },
+                )?)?
             }
         },
         Command::Reminder { command } => match command {
@@ -1887,18 +1884,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         Command::Write { file, request_id } => {
             let input = read_content(None, Some(file))?.ok_or("missing request")?;
             let request: WriteRequest = serde_json::from_str(&input)?;
-            if matches!(
-                &request,
-                WriteRequest::CreateWorkflowGuide
-                    | WriteRequest::CreateTopicInstructions { .. }
-                    | WriteRequest::ChooseWorkflowGuide { .. }
-                    | WriteRequest::DuplicateWorkflowGuide { .. }
-                    | WriteRequest::TrashWorkflowGuide { .. }
-                    | WriteRequest::UndoTrashWorkflowGuide { .. }
-            ) {
-                return Err("manage Workspace instructions in Settings › AI › Instructions".into());
-            }
-            serde_json::to_string(&workspace.write(request_id.as_deref(), request)?)?
+            serde_json::to_string(&workspace.write_from_cli(request_id.as_deref(), request)?)?
         }
         Command::Batch { file } => {
             let reader: Box<dyn Read> = if file == "-" {

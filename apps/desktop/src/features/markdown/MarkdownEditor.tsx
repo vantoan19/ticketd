@@ -1070,7 +1070,8 @@ export interface MarkdownEditorProps {
   onPendingChange?: (pending: boolean) => void;
   readOnly?: boolean;
   label?: string;
-  autoFocus?: boolean;
+  /** A guard can defer initial focus until the editor mounts, if its host still owns focus. */
+  autoFocus?: boolean | (() => boolean);
   /** Shown while the rich editor is empty, e.g. "Write a thought…". */
   placeholder?: string;
   /** Bump to return focus to the editor at its last caret (e.g. after a conflict action). */
@@ -1214,6 +1215,12 @@ export function MarkdownEditor({
   const source = sourceMode || forced;
   const container = useRef<HTMLElement>(null);
   const sourceEditor = useRef<ReactCodeMirrorRef>(null);
+  const mayAutoFocus = useCallback(
+    () =>
+      container.current?.matches(":focus") === true ||
+      (typeof autoFocus === "function" && autoFocus()),
+    [autoFocus],
+  );
   const [attachmentPicker, setAttachmentPicker] = useState(false);
   const [capture, setCapture] = useState<{ sources: CaptureSource[] }>();
   const focusAfterInsertion = useRef(false);
@@ -1350,6 +1357,7 @@ export function MarkdownEditor({
   useEffect(() => {
     if (!autoFocus || readOnly) return;
     const frame = window.requestAnimationFrame(() => {
+      if (typeof autoFocus === "function" && !mayAutoFocus()) return;
       if (source)
         container.current?.querySelector<HTMLElement>(".cm-content")?.focus();
       else {
@@ -1360,7 +1368,7 @@ export function MarkdownEditor({
       }
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [autoFocus, readOnly, source, editor]);
+  }, [autoFocus, mayAutoFocus, readOnly, source, editor]);
   // Slate drops its selection when focus leaves, so remember the last caret for outside changes.
   const lastSelection = useRef<PlateEditor["selection"]>(null);
   useEffect(() => {
@@ -1761,6 +1769,9 @@ export function MarkdownEditor({
     </span>
   );
   const toggleSource = () => {
+    // Keep a mounted focus target while the replacement editor loads.
+    if (typeof autoFocus === "function")
+      container.current?.focus({ preventScroll: true });
     // Each side starts from the other's latest text.
     report();
     setSourceMode((current) => !current);
@@ -1842,6 +1853,7 @@ export function MarkdownEditor({
   return (
     <section
       ref={container}
+      tabIndex={typeof autoFocus === "function" ? -1 : undefined}
       className="markdown-editor"
       data-chrome={chrome}
       aria-label={label}
@@ -1959,7 +1971,11 @@ export function MarkdownEditor({
           <LazySourceEditor
             ref={sourceEditor}
             value={value}
-            autoFocus={autoFocus}
+            autoFocus={
+              typeof autoFocus === "function"
+                ? !readOnly && mayAutoFocus
+                : autoFocus
+            }
             readOnly={readOnly}
             editable={!readOnly}
             aria-label={`${label} source`}

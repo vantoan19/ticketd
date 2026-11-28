@@ -1,30 +1,35 @@
+import type { ComponentProps } from "react";
 import { CircleCheck, CircleMinus } from "lucide-react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { StatusDot } from "@/components/ui/status-dot";
+import { DocumentEditor } from "@/features/documents/DocumentEditor";
+import type { Document } from "@/features/documents/api";
 import { useWrote } from "@/lib/workspace-reads";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import { instructions, useWorkspaceInstructions } from "./api";
+import { useInstructionTrash } from "./use-instruction-trash";
 
-export function WorkflowGuideLabel({
-  id,
-  enabled,
-  dot = false,
-}: {
-  id: string;
-  enabled: boolean;
-  dot?: boolean;
+export function WorkflowGuideReader({
+  onAction,
+  ...editor
+}: Omit<ComponentProps<typeof DocumentEditor>, "workflowGuide" | "initial"> & {
+  onAction: (goal: string, action: () => Promise<unknown>) => void;
+  initial: Document;
 }) {
-  const { value } = useWorkspaceInstructions(enabled);
-  const active = value?.active_guide_id === id;
+  const { changeGuideTrash } = useInstructionTrash();
   return (
-    <>
-      {active && dot && <StatusDot tone="positive" size={6} />}
-      {active ? "Active workflow guide" : "Workflow guide"}
-    </>
+    <DocumentEditor
+      {...editor}
+      workflowGuide={{
+        menuItem: (
+          <WorkflowGuideMenuItem id={editor.initial.id} onAction={onAction} />
+        ),
+        setTrashed: changeGuideTrash,
+      }}
+    />
   );
 }
 
-export function WorkflowGuideMenuItem({
+function WorkflowGuideMenuItem({
   id,
   onAction,
 }: {
@@ -46,7 +51,8 @@ export function WorkflowGuideMenuItem({
         onAction(
           active ? "stop using this workflow guide" : "use this workflow guide",
           async () => {
-            await instructions.chooseGuide(active ? null : id, requestId);
+            if (active) await instructions.stopGuide(id, requestId);
+            else await instructions.chooseGuide(id, requestId);
             await wrote();
           },
         );

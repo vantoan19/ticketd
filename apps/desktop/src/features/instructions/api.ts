@@ -43,6 +43,8 @@ export const instructions = {
     documentSchema.parse(await invoke("create_workflow_guide", { requestId })),
   chooseGuide: (id: string | null, requestId: string) =>
     invoke<void>("choose_workflow_guide", { id, requestId }),
+  stopGuide: (id: string, requestId: string) =>
+    invoke<void>("stop_workflow_guide", { id, requestId }),
   duplicateGuide: async (id: string, requestId: string) =>
     documentSchema.parse(
       await invoke("duplicate_workflow_guide", { id, requestId }),

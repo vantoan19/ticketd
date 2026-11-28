@@ -1,11 +1,13 @@
 import { useDialogPresence } from "@/components/ui/use-dialog-presence";
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useMemo,
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import {
   CloudCheck,
@@ -117,6 +119,7 @@ import "./documents.css";
 function DocumentSurface({
   capture,
   modalCapture,
+  initialFocus,
   open,
   onExitComplete,
   onClose,
@@ -129,6 +132,7 @@ function DocumentSurface({
   footer: ReactNode;
   capture: boolean;
   modalCapture: ModalCapture | undefined;
+  initialFocus: RefObject<HTMLElement | null> | undefined;
   open: boolean;
   onExitComplete: () => void;
   /** Submit: save, then close. */
@@ -151,6 +155,7 @@ function DocumentSurface({
       title={modalCapture?.title ?? "New Document"}
       {...(modalCapture && { titleIcon: modalCapture.icon })}
       variant={modalCapture ? "modal-capture" : "capture"}
+      {...(initialFocus && { initialFocus })}
       headerActions={note}
       {...(modalCapture?.resolveReturnFocus && {
         resolveReturnFocus: modalCapture.resolveReturnFocus,
@@ -321,8 +326,14 @@ type DocumentEditorProps = {
   /** Reader header pin toggle; omitted when the host cannot pin. */
   pinned?: boolean;
   onTogglePin?: () => void;
-  /** Guide selection comes from the Workspace’s Instructions read. */
-  workflowGuide?: { label: ReactNode; menuItem: ReactNode };
+  workflowGuide?: {
+    menuItem: ReactNode;
+    setTrashed: (
+      target: Pick<DocumentSummary, "id" | "heading">,
+      trashed: boolean,
+      requestId: string,
+    ) => Promise<Document | undefined>;
+  };
   /** Bumped by the host (sidebar "Documents") to ask the reader to save and return to the list. */
   closeRequest?: number;
   /** Label of the reader's footer button; the Documents list says where it returns to. */
@@ -360,6 +371,13 @@ function RecoveredDocumentEditor({
 }: DocumentEditorProps) {
   const reader = modalCapture ? null : initial;
   const capture = reader === null;
+  const initialEditorFocus = useRef<HTMLDivElement>(null);
+  // The dialog holds focus here until the lazy editor is ready. If a person
+  // has already moved focus to another field or a menu, leave it there.
+  const focusBodyOnLoad = useCallback(
+    () => initialEditorFocus.current === window.document.activeElement,
+    [],
+  );
   const { conflicts } = useConflicts();
   const needsReview = conflicts.some(
     (item) => item.kind === "document" && item.id === initial?.id,
@@ -652,19 +670,28 @@ function RecoveredDocumentEditor({
     if (!transition.current || !id.current) return;
     setTransitioning(true);
     try {
-      const result = await documents.setTrashed(
-        id.current,
-        transition.current.trashed,
-        transition.current.requestId,
-      );
-      applyTrashed(result.trashed);
-      lastVersion.current = `${result.updated_at}|${result.trashed}`;
+      const intent = transition.current;
+      const result =
+        role?.kind === "workflow_guide" && workflowGuide
+          ? await workflowGuide.setTrashed(
+              { id: id.current, heading },
+              intent.trashed,
+              intent.requestId,
+            )
+          : await documents.setTrashed(
+              id.current,
+              intent.trashed,
+              intent.requestId,
+            );
+      const movedToTrash = result?.trashed ?? intent.trashed;
+      applyTrashed(movedToTrash);
+      lastVersion.current = `${result?.updated_at ?? revision.current}|${movedToTrash}`;
       transition.current = null;
       failedTransition.current = null;
       setFailed(false);
-      setStatus(result.trashed ? "Moved to Trash" : "Restored");
+      setStatus(movedToTrash ? "Moved to Trash" : "Restored");
       // A draft kept while the Document was in Trash can be saved now.
-      if (!result.trashed) void save();
+      if (!movedToTrash) void save();
     } catch (error) {
       failedTransition.current = transition.current;
       transition.current = null;
@@ -1041,13 +1068,18 @@ function RecoveredDocumentEditor({
   const locked = trashed || transitioning;
   const role = row ? row.role : reader?.role;
   const roleMetadata =
-    role?.kind === "instructions"
-      ? `Read before ${topicCopy[role.topic].before}`
-      : role?.kind === "workflow_guide"
-        ? trashed
-          ? "Workflow guide"
-          : (workflowGuide?.label ?? "Workflow guide")
-        : undefined;
+    role?.kind === "instructions" ? (
+      `Read before ${topicCopy[role.topic].before}`
+    ) : role?.kind === "workflow_guide" ? (
+      !trashed && row?.active_workflow_guide ? (
+        <>
+          <StatusDot tone="positive" size={6} />
+          Active workflow guide
+        </>
+      ) : (
+        "Workflow guide"
+      )
+    ) : undefined;
   const heading =
     title.trim() ||
     savedDocument?.heading ||
@@ -1575,6 +1607,7 @@ function RecoveredDocumentEditor({
     <DocumentSurface
       capture={capture}
       modalCapture={modalCapture}
+      initialFocus={modalCapture ? initialEditorFocus : undefined}
       open={presence.dialog.open}
       onExitComplete={presence.dialog.onExitComplete}
       onClose={requestClose}
@@ -2076,6 +2109,7 @@ function RecoveredDocumentEditor({
         )}
         <div
           className="document-body"
+          {...(modalCapture && { ref: initialEditorFocus, tabIndex: -1 })}
           {...(reader &&
             !writing &&
             chatSource(heading, { kind: "document", id: reader.id }))}
@@ -2098,7 +2132,7 @@ function RecoveredDocumentEditor({
                 capture ? "Write a thought…" : "Write — type / for blocks"
               }
               readOnly={locked || restoringCapture}
-              autoFocus={capture}
+              autoFocus={modalCapture ? focusBodyOnLoad : capture}
               chrome={capture ? "compact" : "floating"}
               chromeHost={sessionHost}
               showAttachmentButton={!modalCapture}

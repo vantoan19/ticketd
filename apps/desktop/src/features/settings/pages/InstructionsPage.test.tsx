@@ -88,6 +88,9 @@ function renderInstructions(
         if (guides.length === 0) activeGuideId = newGuide.id;
         guides.push(newGuide);
         return newGuide;
+      case "stop_workflow_guide":
+        if (activeGuideId === id) activeGuideId = null;
+        return null;
       case "choose_workflow_guide":
         if (id !== null && !guide) throw new Error("Expected a guide choice");
         activeGuideId = guide?.id ?? null;
@@ -282,8 +285,8 @@ test("changes the guide in use from the editor metadata and actions menu", async
     screen.getByRole("menuitem", { name: "Stop using this guide" }),
   );
   await within(editor).findByRole("button", { name: "Use this guide" });
-  expect(invoke).toHaveBeenCalledWith("choose_workflow_guide", {
-    id: null,
+  expect(invoke).toHaveBeenCalledWith("stop_workflow_guide", {
+    id: newGuide.id,
     requestId: expect.any(String),
   });
 
@@ -390,6 +393,12 @@ test("restores a guide from its row without putting it back in use", async () =>
   await trashOpenWorkflowGuide(user);
   await screen.findByText("Everyday workflow was moved to Trash.");
   expect(screen.getByText("No guide")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "New guide" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Choose" }));
+  expect(screen.getByRole("menuitemradio", { checked: true }).textContent).toBe(
+    "No guide",
+  );
+  await user.keyboard("{Escape}");
 
   await user.click(screen.getByRole("button", { name: "Restore" }));
 

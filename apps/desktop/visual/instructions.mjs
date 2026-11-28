@@ -1,11 +1,11 @@
 /* global document, getComputedStyle, localStorage, window */
 import assert from "node:assert/strict";
 import { log } from "node:console";
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { chromium, webkit } from "playwright";
-import { createServer } from "vite";
+import { build, preview } from "vite";
 
 const desktop = path.resolve(import.meta.dirname, "..");
 const target = path.resolve(desktop, "../../target");
@@ -95,6 +95,49 @@ async function editor(page, name) {
   return dialog;
 }
 
+async function focusedEditorFrame(page, dialog, capture) {
+  const height = 560;
+  await page.setViewportSize({ width, height });
+  try {
+    const body = named(dialog, "textbox", "Your thought rich text");
+    await body.and(page.locator(":focus-visible")).waitFor();
+    const frame = await body.evaluate((node) => {
+      let viewport = node.parentElement;
+      while (
+        viewport &&
+        !(
+          viewport.scrollHeight > viewport.clientHeight &&
+          /^(auto|scroll)$/.test(getComputedStyle(viewport).overflowY)
+        )
+      )
+        viewport = viewport.parentElement;
+      if (!viewport) return null;
+      viewport.scrollTop = viewport.scrollHeight;
+      const style = getComputedStyle(viewport);
+      const bounds = viewport.getBoundingClientRect();
+      return {
+        outline: style.outlineStyle,
+        width: style.outlineWidth,
+        offset: style.outlineOffset,
+        scrolled: viewport.scrollTop > 0,
+        top: bounds.top,
+        bottom: bounds.bottom,
+      };
+    });
+    assert(frame?.scrolled, "The editor has a scrolled viewport");
+    assert.equal(frame.outline, "solid", "Focus surrounds the visible editor");
+    assert.equal(frame.width, "2px");
+    assert.equal(frame.offset, "-2px");
+    assert(
+      frame.top > 0 && frame.bottom < height,
+      "The focus frame fits in the window",
+    );
+    await capture("I-Guide-focus-scrolled");
+  } finally {
+    await page.setViewportSize({ width, height: 800 });
+  }
+}
+
 async function rows(menu, role, names) {
   const items = menu.getByRole(role);
   await named(menu, role, names[0]).waitFor();
@@ -147,7 +190,53 @@ async function emptyInstructions(page, capture) {
   await capture("I-Empty");
 }
 
-async function currentInstructions(page, capture) {
+async function keepsGuideMenuOpenWhileEditorLoads(
+  page,
+  group,
+  guide,
+  menu,
+  release,
+) {
+  try {
+    await button(group, "Open").click();
+    await text(guide, "Active workflow guide").waitFor();
+    const body = named(guide, "textbox", "Your thought rich text");
+    const actions = button(guide, "Workflow guide actions");
+    await actions.click();
+    await menu.waitFor();
+    const focusedAction = await menu.evaluate((node) => {
+      const active = document.activeElement;
+      return node.contains(active) && active?.textContent;
+    });
+    assert(focusedAction, "Focus belongs to the open guide menu");
+    assert.equal(await body.count(), 0, "Editor is still loading");
+    release.resolve();
+    await body.waitFor();
+    // The editor's initial focus is scheduled for the frame after it mounts.
+    await page.evaluate(
+      () =>
+        new Promise((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(done)),
+        ),
+    );
+    await menu.waitFor({ timeout: 2000 });
+    assert.equal(
+      await menu.evaluate((node) => {
+        const active = document.activeElement;
+        return node.contains(active) && active?.textContent;
+      }),
+      focusedAction,
+    );
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+    await button(guide, "Close").click();
+    await guide.waitFor({ state: "hidden" });
+  } finally {
+    release.resolve();
+  }
+}
+
+async function currentInstructions(page, capture, release) {
   const openSettings = page.getByRole("button", { name: /^Settings\b/ });
   await page.getByRole("main").waitFor();
   // The canvas's Start here board introduces the feature. In the app the
@@ -200,12 +289,22 @@ async function currentInstructions(page, capture) {
 
   const guide = named(page, "dialog", "Workflow guide");
   const topic = named(page, "dialog", "Instructions");
+  await keepsGuideMenuOpenWhileEditorLoads(page, group, guide, menu, release);
   await button(group, "Open").click();
   await text(guide, "Active workflow guide").waitFor();
   await text(guide, "Ticket types").waitFor();
   await capture("I-Guide-popup");
   await editor(page, "Workflow guide");
   await dot(guide);
+  await focusedEditorFrame(page, guide, capture);
+  await button(guide, "Edit Markdown source").click();
+  await named(guide, "textbox", "Your thought source")
+    .and(page.locator(":focus"))
+    .waitFor();
+  await button(guide, "Use rich editor").click();
+  await named(guide, "textbox", "Your thought rich text")
+    .and(page.locator(":focus"))
+    .waitFor();
 
   await button(guide, "Close").click();
   await guide.waitFor({ state: "hidden" });
@@ -386,15 +485,18 @@ const output = values.output
 await mkdir(output, { recursive: true });
 log("Instructions captures: " + output);
 
+const outDir = await mkdtemp(path.join(target, "instructions-assets-"));
 let server, browser;
 try {
-  // The docs capture uses the same Vite entry replacement to install an
-  // in-memory bridge before mounting App with its normal styles and providers.
-  server = await createServer({
+  // Install the in-memory bridge before mounting the normal App. Build all
+  // routes up front so lazy imports can't invalidate optimized dependencies
+  // while a browser is loading an interaction.
+  const configFile = path.join(desktop, "vite.config.ts");
+  await build({
     root: desktop,
-    configFile: path.join(desktop, "vite.config.ts"),
-    logLevel: "warn",
-    server: { host: "127.0.0.1", port: 0, strictPort: true, watch: null },
+    configFile,
+    logLevel: "error",
+    build: { outDir, reportCompressedSize: false },
     plugins: [
       {
         name: "ticketd-instructions-visual",
@@ -411,7 +513,13 @@ try {
       },
     ],
   });
-  await server.listen();
+  server = await preview({
+    root: desktop,
+    configFile,
+    logLevel: "warn",
+    build: { outDir },
+    preview: { host: "127.0.0.1", port: 0, strictPort: true },
+  });
   const origin = "http://127.0.0.1:" + server.httpServer.address().port;
   browser = await browserType.launch();
   for (const theme of ["light", "dark"]) {
@@ -430,6 +538,18 @@ try {
       });
       const page = await context.newPage();
       const errors = [];
+      const release = Promise.withResolvers();
+      if (scenario === currentInstructions) {
+        const editorChunk = /\/assets\/MarkdownEditor-[^/]+\.js$/;
+        await page.route(
+          editorChunk,
+          async (route) => {
+            await release.promise;
+            await route.continue();
+          },
+          { times: 1 },
+        );
+      }
       page.on("console", (message) => {
         if (message.type() === "error") errors.push(message.text());
       });
@@ -450,9 +570,8 @@ try {
           },
           { theme, empty: scenario === emptyInstructions },
         );
-        await page.goto(origin, { waitUntil: "load", timeout: 120_000 });
-        // Cold Vite transforms can take longer than desktop interactions.
-        await page.getByRole("main").waitFor({ timeout: 120_000 });
+        await page.goto(origin, { waitUntil: "load" });
+        await page.getByRole("main").waitFor();
         assert.equal(
           await page.locator("html").getAttribute("data-theme"),
           theme,
@@ -468,7 +587,7 @@ try {
           log(theme, board);
           assert.deepEqual(errors, [], "Browser errors");
         };
-        await scenario(page, capture);
+        await scenario(page, capture, release);
         assert.deepEqual(errors, [], "Browser errors");
         assert.deepEqual(
           await page.evaluate(() => window.unknownCommands),
@@ -491,6 +610,7 @@ try {
           { cause: error },
         );
       } finally {
+        release.resolve();
         await context.close();
       }
     }
@@ -498,4 +618,5 @@ try {
 } finally {
   await browser?.close();
   await server?.close();
+  await rm(outDir, { recursive: true, force: true });
 }

@@ -220,6 +220,14 @@ fn choose_workflow_guide(id: Option<String>, request_id: String) -> Result<(), B
 }
 
 #[tauri::command(async)]
+fn stop_workflow_guide(id: String, request_id: String) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| w.write(Some(&request_id), WriteRequest::StopWorkflowGuide { id }))
+        .map(|_| ())
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
 fn duplicate_workflow_guide(id: String, request_id: String) -> Result<Document, BridgeFailure> {
     match open_workspace().and_then(|mut w| {
         w.write(
@@ -2747,6 +2755,7 @@ pub fn run() -> Result<(), tauri::Error> {
             workspace_instructions,
             create_workflow_guide,
             choose_workflow_guide,
+            stop_workflow_guide,
             duplicate_workflow_guide,
             trash_workflow_guide,
             undo_trash_workflow_guide,

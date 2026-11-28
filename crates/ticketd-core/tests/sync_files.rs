@@ -893,6 +893,58 @@ fn a_document_role_round_trips_in_format_six_alongside_its_summary() {
 }
 
 #[test]
+fn synced_topic_instructions_cannot_replace_their_fixed_title() {
+    use ticketd_core::{Error, InstructionTopic, WriteRequest, WriteResult};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut source = workspace(&directory, "source.sqlite3");
+    let WriteResult::Document(document) = source
+        .write(
+            None,
+            WriteRequest::CreateTopicInstructions {
+                topic: InstructionTopic::Files,
+            },
+        )
+        .unwrap()
+    else {
+        unreachable!("creating topic instructions returns a Document")
+    };
+    let good = source
+        .export_sync_record(SyncKind::Document, &document.id)
+        .unwrap();
+    let mut bad = good.clone();
+    bad.fields
+        .insert("title".into(), SyncValue::Text("An incoming rename".into()));
+    bad.fields
+        .insert("body".into(), SyncValue::Text("An incoming edit".into()));
+    let mut target = workspace(&directory, "target.sqlite3");
+
+    assert!(matches!(
+        target.apply_sync_record(&bad),
+        Err(Error::FixedInstructionsTitle)
+    ));
+    assert!(
+        target
+            .topic_instructions(InstructionTopic::Files)
+            .unwrap()
+            .is_none()
+    );
+    target.apply_sync_record(&good).unwrap();
+    assert!(matches!(
+        target.apply_sync_record(&bad),
+        Err(Error::FixedInstructionsTitle)
+    ));
+    assert_eq!(
+        target.show_document(&document.id).unwrap().body,
+        document.body
+    );
+    assert_eq!(
+        target.show_document(&document.id).unwrap().title,
+        document.title
+    );
+}
+
+#[test]
 fn only_the_workspace_setting_guid_can_carry_the_guide_choice() {
     let directory = tempfile::tempdir().unwrap();
     let mut target = workspace(&directory, "target.sqlite3");

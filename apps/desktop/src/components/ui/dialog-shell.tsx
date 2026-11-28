@@ -117,9 +117,9 @@ export function DialogShell({
   showClose?: boolean;
   /**
    * Where focus starts: the first field (default), the primary, or Cancel
-   * (the default for a destructive confirm).
+   * (the default for a destructive confirm), or a field's explicit ref.
    */
-  initialFocus?: "first" | "primary" | "cancel";
+  initialFocus?: "first" | "primary" | "cancel" | RefObject<HTMLElement | null>;
   /** Tab reaches the primary button before the dismissing one; both stay where they are drawn. */
   primaryFirst?: boolean;
   children?: ReactNode;
@@ -233,8 +233,16 @@ export function DialogShell({
         {...(resolveReturnFocus && { resolveReturnFocus })}
         {...(focus !== "first" && {
           onOpenAutoFocus: (event: Event) => {
-            event.preventDefault();
-            (focus === "primary" ? primary : dismiss).current?.focus();
+            const target =
+              focus === "primary"
+                ? primary
+                : focus === "cancel"
+                  ? dismiss
+                  : focus;
+            if (target.current) {
+              event.preventDefault();
+              target.current.focus();
+            }
           },
         })}
       >
