@@ -130,8 +130,8 @@ test("working Chats show a spinner in each row until work stops", async () => {
   expect(entry.querySelector(".sidebar-working")).not.toBeNull();
   fireEvent.click(entry);
   const list = within(await screen.findByRole("list", { name: "Chats" }));
-  const limiter = list.getByRole("button", { name: /^Limiter/ });
-  const billing = list.getByRole("button", { name: /^Billing.*unread/ });
+  const limiter = await list.findByRole("button", { name: /^Limiter/ });
+  const billing = await list.findByRole("button", { name: /^Billing.*unread/ });
   for (const row of [limiter, billing]) {
     expect(within(row).getByText("Working")).toBeTruthy();
     expect(row.querySelector(".chat-spin")?.getAttribute("aria-hidden")).toBe(
