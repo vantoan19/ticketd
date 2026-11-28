@@ -71,7 +71,9 @@ const updateInstructions = topicDocument(
 type TopicDocument = ReturnType<typeof topicDocument>;
 
 function renderInstructions(...initial: TopicDocument[]) {
-  const topics = new Map(initial.map((document) => [document.id, document]));
+  const topics = new Map<string, TopicDocument>(
+    initial.map((document) => [document.id, document]),
+  );
   const openDocument = vi.fn();
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     const id = args && "id" in args ? String(args.id) : "";
@@ -265,7 +267,7 @@ test("moves topic instructions to Trash and undoes it from the status line", asy
     screen.getByRole("button", { name: "Restore instructions for tickets" }),
   ).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { name: "Undo", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await screen.findByText("Restored Instructions for tickets");
   expect(invoke).toHaveBeenCalledWith("set_document_trashed", {
     id: "tickets",

@@ -250,7 +250,7 @@ export function WorkflowGuideSection({
                       <DropdownMenuContent
                         align="end"
                         className="w-55 max-w-(--radix-dropdown-menu-content-available-width)"
-                        onEntryFocus={(event) => {
+                        onOpenAutoFocus={(event) => {
                           if (!checkedChoice.current) return;
                           event.preventDefault();
                           checkedChoice.current.focus();

@@ -1887,6 +1887,17 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         Command::Write { file, request_id } => {
             let input = read_content(None, Some(file))?.ok_or("missing request")?;
             let request: WriteRequest = serde_json::from_str(&input)?;
+            if matches!(
+                &request,
+                WriteRequest::CreateWorkflowGuide
+                    | WriteRequest::CreateTopicInstructions { .. }
+                    | WriteRequest::ChooseWorkflowGuide { .. }
+                    | WriteRequest::DuplicateWorkflowGuide { .. }
+                    | WriteRequest::TrashWorkflowGuide { .. }
+                    | WriteRequest::UndoTrashWorkflowGuide { .. }
+            ) {
+                return Err("manage Workspace instructions in Settings › AI › Instructions".into());
+            }
             serde_json::to_string(&workspace.write(request_id.as_deref(), request)?)?
         }
         Command::Batch { file } => {

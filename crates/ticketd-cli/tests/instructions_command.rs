@@ -148,3 +148,32 @@ fn an_unknown_topic_names_the_six_choices() {
     );
     assert!(!workspace.exists());
 }
+
+#[test]
+fn the_json_write_command_keeps_instruction_actions_in_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("workspace.sqlite3");
+    let file = dir.path().join("request.json");
+    for request in [
+        serde_json::json!({ "operation": "create_workflow_guide" }),
+        serde_json::json!({ "operation": "create_topic_instructions", "topic": "tickets" }),
+        serde_json::json!({ "operation": "choose_workflow_guide", "id": null }),
+        serde_json::json!({ "operation": "duplicate_workflow_guide", "id": "guide" }),
+        serde_json::json!({ "operation": "trash_workflow_guide", "id": "guide" }),
+        serde_json::json!({ "operation": "undo_trash_workflow_guide", "id": "guide", "was_active": true }),
+    ] {
+        std::fs::write(&file, request.to_string()).unwrap();
+        let output = invoke(&workspace, &["write", "--file", file.to_str().unwrap()]);
+        assert!(!output.status.success(), "{request}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("manage Workspace instructions in Settings"),
+            "{}",
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
+    assert_eq!(
+        run(&workspace, &["instructions"]),
+        "No instructions in this Workspace.\n"
+    );
+}
