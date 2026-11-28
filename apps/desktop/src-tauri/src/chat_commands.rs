@@ -548,6 +548,14 @@ pub async fn chat_harnesses(bridge: State<'_, ChatBridge>) -> Outcome<Vec<Harnes
     bridge.chats.harnesses().await
 }
 
+#[tauri::command]
+pub async fn chat_harness_usage(
+    bridge: State<'_, ChatBridge>,
+    harness_id: String,
+) -> Outcome<ticketd_chat_host::HarnessUsage> {
+    bridge.chats.read_usage(&harness_id).await
+}
+
 /// The compiled-in harnesses and their declared policies, even when Chat is off.
 #[tauri::command]
 pub fn chat_harness_catalog(bridge: State<'_, ChatBridge>) -> Vec<crate::chats::HarnessInfo> {

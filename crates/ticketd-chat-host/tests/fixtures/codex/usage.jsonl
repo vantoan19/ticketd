@@ -1,0 +1,10 @@
+{"note":"Synthetic values based on the Codex 0.172 account protocol."}
+{"client":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"ticketd","title":"ticketd","version":"0.0.0-test"}}}}
+{"server":{"id":1,"result":{}}}
+{"client":{"method":"initialized"}}
+{"client":{"id":2,"method":"account/read","params":{"refreshToken":false}}}
+{"server":{"id":2,"result":{"account":{"type":"chatgpt","email":"user@example.com","planType":"plus","userId":"private-account-id"},"requiresOpenaiAuth":true}}}
+{"client":{"id":3,"method":"account/rateLimits/read","params":null}}
+{"server":{"id":3,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":12,"windowDurationMins":300}},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":12,"windowDurationMins":300},"secondary":{"usedPercent":80,"windowDurationMins":10080,"resetsAt":1893456000}},"test_model":{"limitName":"Test Model","primary":{"usedPercent":100,"windowDurationMins":10080},"secondary":{"resetsAt":1893456000}}}}}}
+{"client":{"id":4,"method":"account/read","params":{"refreshToken":false}}}
+{"server":{"id":4,"result":{"account":{"type":"chatgpt","email":"user@example.com","planType":"plus","userId":"private-account-id"},"requiresOpenaiAuth":true}}}

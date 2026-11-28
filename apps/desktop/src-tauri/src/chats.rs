@@ -1669,6 +1669,13 @@ impl Chats {
         Ok(statuses.into_iter().map(|(_, status)| status).collect())
     }
 
+    pub async fn read_usage(&self, harness_id: &str) -> Outcome<ticketd_chat_host::HarnessUsage> {
+        self.host()?
+            .read_usage(harness_id)
+            .await
+            .map_err(|_| failed("Could not read agent usage."))
+    }
+
     fn catalog(&self) -> Vec<Harness> {
         let mut descriptors: Vec<_> = REGISTRATIONS.iter().map(|entry| entry.descriptor).collect();
         for descriptor in self.adapters.iter().map(|adapter| adapter.harness()) {
