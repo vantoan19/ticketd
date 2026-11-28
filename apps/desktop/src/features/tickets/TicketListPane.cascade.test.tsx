@@ -94,6 +94,7 @@ function workspaceOf({ loading, layout, count }: State) {
     plan: "",
     status: "",
     tags: "",
+    tagGroups: [],
     availability: "",
     family: "",
     source: "all",

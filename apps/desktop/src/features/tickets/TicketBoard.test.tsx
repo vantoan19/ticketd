@@ -2358,3 +2358,74 @@ test("dragging a card says nothing of refusal in its own column, and Add waits",
       .hasAttribute("data-dragging"),
   ).toBe(false);
 });
+
+test("a Type filter carries the same choices from the list into the board columns", async () => {
+  saved = [
+    { ...ticket(1), title: "Bug fixture", tags: ["bug"] },
+    { ...ticket(2), title: "Design fixture", tags: ["design"] },
+    { ...ticket(3, "In review"), title: "Unclassified fixture", tags: [] },
+  ];
+  const defaultInvoke = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: { filter: FindFilter }) => {
+      if (command === "ticket_tag_vocabulary")
+        return {
+          groups: [{ id: "type", name: "Type" }],
+          tags: [
+            { id: "bug-id", name: "bug", group_id: "type" },
+            { id: "design-id", name: "design", group_id: "type" },
+          ],
+          read_only: false,
+        };
+      const filter = args?.filter;
+      const type = filter?.tag_groups?.[0];
+      if (!filter || !type) return defaultInvoke(command, args);
+      expect(type).toMatchObject({ group_id: "type", tag_ids: ["bug-id"] });
+      const matches = matching(filter).filter(
+        (item) => item.id === "1" || (type.include_empty && item.id === "3"),
+      );
+      if (command === "count_tickets") return counts(matches);
+      if (command === "find_tickets_with_updates")
+        return matches.map((ticket) => ({ ticket, latest_update: null }));
+      return defaultInvoke(command, args);
+    },
+  );
+  render(<App />);
+  await settle();
+  expect(screen.getByRole("button", { name: /Design fixture/ })).toBeTruthy();
+
+  await chooseFilter("Type", "bug");
+  await settle();
+  expect(screen.getByRole("button", { name: /Bug fixture/ })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Design fixture/ })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /Unclassified fixture/ }),
+  ).toBeNull();
+
+  await chooseFilter("Type", "No type");
+  await settle();
+  expect(screen.getByLabelText("Active filters").textContent).toContain(
+    "Typebug or no type",
+  );
+  expect(
+    screen.getByRole("button", { name: /Unclassified fixture/ }),
+  ).toBeTruthy();
+  await showBoard();
+
+  expect(
+    screen.getByRole("button", { name: "Filters, 1 active" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Bug fixture/ })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: /Unclassified fixture/ }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Design fixture/ })).toBeNull();
+  expect(bridge.invoke).toHaveBeenCalledWith("count_tickets", {
+    filter: expect.objectContaining({
+      status: "In review",
+      tag_groups: [
+        { group_id: "type", tag_ids: ["bug-id"], include_empty: true },
+      ],
+    }),
+  });
+});

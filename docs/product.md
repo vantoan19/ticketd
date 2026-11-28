@@ -83,6 +83,9 @@ See [in-app updates](install.md#in-app-updates).
   tags. Choosing a different value replaces the current one. Choosing the empty
   value clears that group. The ticket offers Undo after saving either change.
   Document tags stay flat.
+- The ticket list and status board share their filters. Select any combination
+  of values or the empty choice within a group. Tickets must match every
+  selected group and carry every selected individual tag.
 - Only the title is mandatory; project and Plan links are optional. A ticket
   describes an intended outcome, even when it has subtickets.
 - A **Ticket reference** is short and unique across the Workspace: `T-`, the

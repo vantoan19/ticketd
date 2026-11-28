@@ -308,8 +308,126 @@ fn migrating_flat_tags_keeps_legacy_names_assignments_and_document_tags() {
 }
 
 #[test]
+fn grouped_filters_match_rows_status_counts_and_continuation_pages() {
+    use ticketd_core::{Status, TicketFilter, TicketOrder, TicketPatch, TicketTagGroupFilter};
+
+    let root = tempdir().unwrap();
+    let mut workspace = Workspace::open(root.path().join("workspace.sqlite3")).unwrap();
+    let kind = workspace
+        .create_ticket_tag_group("Type", &["bug".into(), "design".into(), "research".into()])
+        .unwrap();
+    let area = workspace
+        .create_ticket_tag_group("Area", &["desktop".into(), "cli".into()])
+        .unwrap();
+    let vocabulary = workspace.ticket_tag_vocabulary().unwrap();
+    let tag_id = |name| {
+        vocabulary
+            .tags
+            .iter()
+            .find(|tag| tag.name == name)
+            .unwrap()
+            .id
+            .clone()
+    };
+    let mut ticket = |title: &str, status: Status, tags: &[&str]| {
+        let ticket = workspace.create_ticket(title).unwrap();
+        workspace
+            .change_ticket(
+                &ticket.reference,
+                TicketPatch {
+                    status: Some(status),
+                    ..TicketPatch::default()
+                },
+            )
+            .unwrap();
+        for tag in tags {
+            workspace.add_tag(&ticket.reference, tag).unwrap();
+        }
+        ticket.reference
+    };
+    let bug = ticket("A bug", Status::Todo, &["bug", "desktop", "ui", "qa"]);
+    let design = ticket(
+        "A design",
+        Status::InReview,
+        &["design", "desktop", "ui", "qa"],
+    );
+    let untyped = ticket("Classify later", Status::Todo, &["desktop", "ui", "qa"]);
+    ticket(
+        "Different type",
+        Status::Todo,
+        &["research", "desktop", "ui", "qa"],
+    );
+    ticket("Different area", Status::Todo, &["bug", "cli", "ui", "qa"]);
+    ticket("No area", Status::Todo, &["design", "ui", "qa"]);
+    ticket(
+        "Missing ordinary tag",
+        Status::Todo,
+        &["design", "desktop", "ui"],
+    );
+    let trashed = ticket("Trashed", Status::Todo, &["bug", "desktop", "ui", "qa"]);
+    workspace.set_trashed(&trashed, true, None).unwrap();
+
+    let mut filter = TicketFilter {
+        tag_groups: vec![
+            TicketTagGroupFilter {
+                group_id: kind.id,
+                tag_ids: vec![tag_id("bug"), tag_id("design")],
+                include_empty: false,
+            },
+            TicketTagGroupFilter {
+                group_id: area.id,
+                tag_ids: vec![tag_id("desktop")],
+                include_empty: false,
+            },
+        ],
+        tags: vec!["ui".into(), "qa".into()],
+        order: TicketOrder::Workflow,
+        limit: 1,
+        ..TicketFilter::default()
+    };
+    assert_eq!(workspace.count_tickets(&filter).unwrap().total(), 2);
+    assert_eq!(
+        workspace.find_ticket_rows(&filter).unwrap()[0].reference,
+        design
+    );
+    filter.offset = 1;
+    assert_eq!(
+        workspace.find_ticket_rows(&filter).unwrap()[0].reference,
+        bug
+    );
+
+    filter.tag_groups[0].include_empty = true;
+    let counts = workspace.count_tickets(&filter).unwrap();
+    assert_eq!((counts.total(), counts.todo, counts.in_review), (3, 2, 1));
+    let mut column = TicketFilter {
+        status: Some(Status::Todo),
+        offset: 0,
+        ..filter
+    };
+    assert_eq!(workspace.count_tickets(&column).unwrap().total(), 2);
+    assert_eq!(
+        workspace.find_ticket_rows(&column).unwrap()[0].reference,
+        untyped
+    );
+    column.offset = 1;
+    assert_eq!(
+        workspace.find_ticket_rows(&column).unwrap()[0].reference,
+        bug
+    );
+    column.tag_groups[0].tag_ids.clear();
+    column.offset = 0;
+    assert_eq!(workspace.count_tickets(&column).unwrap().total(), 1);
+    assert_eq!(
+        workspace.find_ticket_rows(&column).unwrap()[0].reference,
+        untyped
+    );
+    column.tag_groups[0].include_empty = false;
+    assert_eq!(workspace.count_tickets(&column).unwrap().total(), 3);
+}
+
+#[test]
 fn tag_appearance_and_group_looks_persist_without_changing_ticket_assignments() {
-    use ticketd_core::{TicketTagColor, TicketTagLook};
+    use ticketd_core::{TicketFilter, TicketTagColor, TicketTagLook};
 
     let root = tempdir().unwrap();
     let path = root.path().join("workspace.sqlite3");
@@ -319,6 +437,7 @@ fn tag_appearance_and_group_looks_persist_without_changing_ticket_assignments() 
         .unwrap();
     let first = workspace.create_ticket("First bug").unwrap();
     let second = workspace.create_ticket("Second bug").unwrap();
+    workspace.create_ticket("Unclassified").unwrap();
     workspace.add_tag(&first.reference, "bug").unwrap();
     workspace.add_tag(&second.reference, "bug").unwrap();
     let initial = workspace.ticket_tag_vocabulary().unwrap();
@@ -328,6 +447,20 @@ fn tag_appearance_and_group_looks_persist_without_changing_ticket_assignments() 
     assert_eq!(bug.color, TicketTagColor::Neutral);
     assert_eq!(bug.description, None);
     assert_eq!(bug.usage_count, 2);
+    let individual = TicketFilter {
+        tag_ids: vec![bug.id.clone()],
+        ..TicketFilter::default()
+    };
+    let matching = |workspace: &Workspace| {
+        workspace
+            .find_ticket_rows(&individual)
+            .unwrap()
+            .into_iter()
+            .map(|ticket| ticket.reference)
+            .collect::<Vec<_>>()
+    };
+    let before = matching(&workspace);
+    assert_eq!(before, [second.reference, first.reference.clone()]);
 
     workspace
         .update_ticket_tag_color(&bug.id, TicketTagColor::Red)
@@ -358,6 +491,7 @@ fn tag_appearance_and_group_looks_persist_without_changing_ticket_assignments() 
         Some("A broken behavior")
     );
     assert_eq!(saved.tags[0].usage_count, 2);
+    assert_eq!(matching(&workspace), before);
     assert_eq!(
         workspace.show_ticket(&first.reference).unwrap().tags,
         ["bug"]

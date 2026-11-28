@@ -1,7 +1,7 @@
 use tempfile::tempdir;
 use ticketd_core::{
-    TicketTag, TicketTagMove, TicketTagMoveDestination, TicketTagMoveTag, Workspace, WriteRequest,
-    WriteResult,
+    TicketFilter, TicketTag, TicketTagMove, TicketTagMoveDestination, TicketTagMoveTag, Workspace,
+    WriteRequest, WriteResult,
 };
 
 #[allow(clippy::expect_used)] // A missing fixture tag should fail the test.
@@ -26,6 +26,13 @@ fn moving_a_tag_without_overlap_keeps_its_identity_and_replays_after_reopening()
     let ticket = workspace.create_ticket("Fix the picker").unwrap();
     workspace.add_tag(&ticket.reference, "bug").unwrap();
     let bug = tag(&workspace, "bug");
+    let individual = TicketFilter {
+        tag_ids: vec![bug.id.clone()],
+        ..TicketFilter::default()
+    };
+    let saved_by_name: TicketFilter = serde_json::from_str(r#"{"tags":["bug"]}"#).unwrap();
+    let before = workspace.find_ticket_rows(&individual).unwrap();
+    assert_eq!(before[0].reference, ticket.reference);
     let change = TicketTagMove {
         destination: TicketTagMoveDestination::Group {
             id: group.id.clone(),
@@ -55,6 +62,8 @@ fn moving_a_tag_without_overlap_keeps_its_identity_and_replays_after_reopening()
     let moved = tag(&workspace, "bug");
     assert_eq!(moved.id, bug.id);
     assert_eq!(moved.group_id.as_deref(), Some(group.id.as_str()));
+    assert_eq!(workspace.find_ticket_rows(&individual).unwrap(), before);
+    assert_eq!(workspace.find_ticket_rows(&saved_by_name).unwrap(), before);
     assert_eq!(
         workspace.show_ticket(&ticket.reference).unwrap().tags,
         ["bug"]

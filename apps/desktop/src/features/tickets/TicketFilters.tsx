@@ -11,6 +11,7 @@ import {
   CornerDownRight,
   Layers,
   ListFilter,
+  Shapes,
   Tag,
   X,
 } from "lucide-react";
@@ -35,13 +36,19 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { client, type StatusCounts } from "@/lib/api/client";
+import {
+  client,
+  type StatusCounts,
+  type TicketTagGroupFilter,
+} from "@/lib/api/client";
+import type { TicketTagVocabulary } from "@/lib/api/ticket-tag-groups";
 import { spring } from "@/lib/motion-tokens";
 import { ticketStatuses } from "@/lib/statuses";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { TicketPicker } from "./TicketPicker";
 import {
   useFiltersMenu,
+  type BuiltInDimension,
   type Dimension,
   type FiltersMenuState,
 } from "./filters-menu";
@@ -57,6 +64,17 @@ type Props = {
   setStatus: (value: string) => void;
   tags: string;
   setTags: (value: string) => void;
+  tagGroups: TicketTagGroupFilter[];
+  setTagGroups: (value: TicketTagGroupFilter[]) => void;
+  tagVocabulary:
+    | {
+        groups: Pick<TicketTagVocabulary["groups"][number], "id" | "name">[];
+        tags: Pick<
+          TicketTagVocabulary["tags"][number],
+          "id" | "name" | "group_id"
+        >[];
+      }
+    | undefined;
   availability: string;
   setAvailability: (value: string) => void;
   family: string;
@@ -85,6 +103,9 @@ type Props = {
   menu?: FiltersMenuState;
 };
 
+const formatGroupValues = new Intl.ListFormat("en", { type: "disjunction" });
+const groupDimension = (id: string): Dimension => `tag-group:${id}`;
+
 /** Which dimensions apply in this view, and the value each has now. */
 function dimensions(p: Props) {
   const tagList = p.tags
@@ -103,11 +124,12 @@ function dimensions(p: Props) {
     Plan: !p.navigation.plan,
     Tags: true,
     Parent: true,
-  } satisfies Record<Dimension, boolean>;
+  } satisfies Record<BuiltInDimension, boolean>;
   const planName = (id: string) =>
     p.plans.find((item) => item.id === id)?.name ?? id;
   const chips: {
     dimension: Dimension;
+    label?: string;
     value: string;
     clear: () => void;
   }[] = [];
@@ -129,7 +151,27 @@ function dimensions(p: Props) {
       value: planName(p.plan),
       clear: () => update(p.setPlan, ""),
     });
-  // One chip for every tag (list F-08): "Tags  board, ui".
+  for (const group of p.tagVocabulary?.groups ?? []) {
+    const selected = p.tagGroups.find((item) => item.group_id === group.id);
+    if (!selected) continue;
+    const labels =
+      p.tagVocabulary?.tags
+        .filter((tag) => selected.tag_ids.includes(tag.id))
+        .map((tag) => tag.name) ?? [];
+    if (selected.include_empty) labels.push(`no ${group.name.toLowerCase()}`);
+    chips.push({
+      dimension: groupDimension(group.id),
+      label: group.name,
+      value: formatGroupValues.format(labels),
+      clear: () => {
+        p.setTagGroups(
+          p.tagGroups.filter((item) => item.group_id !== group.id),
+        );
+        p.resetPaging();
+      },
+    });
+  }
+  // One chip for all ordinary tag choices (list F-08).
   if (tagList.length)
     chips.push({
       dimension: "Tags",
@@ -181,6 +223,7 @@ function FiltersMenu(
     availability: applied.availability,
     plan: applied.plan,
     tags: applied.tags,
+    tagGroups: applied.tagGroups,
     family: applied.family,
   };
   const [draft, setDraft] = useState(current);
@@ -195,6 +238,8 @@ function FiltersMenu(
       applied.setAvailability(draft.availability);
     if (draft.plan !== applied.plan) applied.setPlan(draft.plan);
     if (draft.tags !== applied.tags) applied.setTags(draft.tags);
+    if (draft.tagGroups !== applied.tagGroups)
+      applied.setTagGroups(draft.tagGroups);
     if (draft.family !== applied.family) applied.setFamily(draft.family);
     if (
       Object.keys(draft).some(
@@ -210,7 +255,10 @@ function FiltersMenu(
     if (previousOpen.current && !menu.open) commit();
     previousOpen.current = menu.open;
   }, [menu.open]);
-  function stage(key: keyof typeof draft, value: string) {
+  function stage<K extends keyof typeof draft>(
+    key: K,
+    value: (typeof draft)[K],
+  ) {
     setDraft((current) => ({ ...current, [key]: value }));
   }
   // Drafts apply only after the picker closes; rows stay in place while choosing.
@@ -222,25 +270,32 @@ function FiltersMenu(
     setAvailability: (value: string) => stage("availability", value),
     setPlan: (value: string) => stage("plan", value),
     setTags: (value: string) => stage("tags", value),
+    setTagGroups: (value: TicketTagGroupFilter[]) => stage("tagGroups", value),
     setFamily: (value: string) => stage("family", value),
     resetPaging: () => {},
   };
   const { shown, tagList, update } = dimensions(p);
-  const [vocabulary, setVocabulary] = useState<string[]>([]);
+  const [fallbackTags, setFallbackTags] = useState<string[]>([]);
   useEffect(() => {
-    if (!menu.open) return;
+    if (!menu.open || applied.tagVocabulary?.tags.length) return;
     let active = true;
     void client.searchTags("").then(
       (tags) => {
-        if (active) setVocabulary(tags);
+        if (active) setFallbackTags(tags);
       },
       () => {},
     );
     return () => {
       active = false;
     };
-  }, [menu.open]);
-  const allTags = [...new Set([...vocabulary, ...tagList])].sort((a, b) =>
+  }, [menu.open, applied.tagVocabulary?.tags.length]);
+  const ordinary = applied.tagVocabulary?.tags.length
+    ? applied.tagVocabulary.tags
+        .filter((tag) => tag.group_id === null)
+        .map((tag) => tag.name)
+    : fallbackTags;
+  // A flat filter stays independently editable after the tag joins a group.
+  const allTags = [...new Set([...ordinary, ...tagList])].sort((a, b) =>
     a.localeCompare(b),
   );
   const activePlans = p.plans.filter((item) => !item.archived);
@@ -437,6 +492,69 @@ function FiltersMenu(
             </DropdownMenuSubContent>
           </DropdownMenuSub>
         )}
+        {p.tagVocabulary?.groups.map((group) => {
+          const tags =
+            p.tagVocabulary?.tags.filter((tag) => tag.group_id === group.id) ??
+            [];
+          const selected = p.tagGroups.find(
+            ({ group_id }) => group_id === group.id,
+          );
+          const count =
+            (selected?.tag_ids.length ?? 0) +
+            Number(selected?.include_empty ?? false);
+          function check(tagId: string | null, checked: boolean) {
+            const tagIds = tags
+              .filter((tag) =>
+                tag.id === tagId ? checked : selected?.tag_ids.includes(tag.id),
+              )
+              .map((tag) => tag.id);
+            const includeEmpty =
+              tagId === null ? checked : (selected?.include_empty ?? false);
+            const remaining = p.tagGroups.filter(
+              (item) => item.group_id !== group.id,
+            );
+            if (tagIds.length || includeEmpty)
+              remaining.push({
+                group_id: group.id,
+                tag_ids: tagIds,
+                include_empty: includeEmpty,
+              });
+            p.setTagGroups(remaining);
+          }
+          return (
+            <DropdownMenuSub key={group.id} {...sub(groupDimension(group.id))}>
+              <DropdownMenuSubTrigger>
+                <Shapes aria-hidden="true" />
+                <span className="truncate">{group.name}</span>
+                {valueMeta(count ? String(count) : undefined)}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent
+                aria-label={group.name}
+                className="max-h-80"
+                onFocusOutside={keepSubmenuOnParentFocus}
+              >
+                {tags.map((tag) => (
+                  <DropdownMenuCheckboxItem
+                    key={tag.id}
+                    checked={selected?.tag_ids.includes(tag.id) ?? false}
+                    onCheckedChange={(checked) => check(tag.id, checked)}
+                  >
+                    <span className="truncate">{tag.name}</span>
+                  </DropdownMenuCheckboxItem>
+                ))}
+                {tags.length > 0 && <DropdownMenuSeparator />}
+                <DropdownMenuCheckboxItem
+                  checked={selected?.include_empty ?? false}
+                  onCheckedChange={(checked) => check(null, checked)}
+                >
+                  <span className="truncate">
+                    No {group.name.toLowerCase()}
+                  </span>
+                </DropdownMenuCheckboxItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          );
+        })}
         <DropdownMenuSub {...sub("Tags")}>
           <DropdownMenuSubTrigger>
             <Tag aria-hidden="true" />
@@ -540,7 +658,9 @@ function MenuCount({ value }: { value: number | undefined }) {
 function FilterChips(p: Props & { menu: FiltersMenuState }) {
   const { chips } = dimensions(p);
   const query = p.query.trim();
-  const current = [
+  const current: (Omit<(typeof chips)[number], "dimension"> & {
+    dimension: Dimension | "Search";
+  })[] = [
     ...(query
       ? [
           {
@@ -574,7 +694,9 @@ function FilterChips(p: Props & { menu: FiltersMenuState }) {
   }, [open, held]);
   const row = useRef<HTMLDivElement>(null);
   const [fits, setFits] = useState(all.length);
-  const key = all.map((chip) => `${chip.dimension}:${chip.value}`).join("|");
+  const key = all
+    .map((chip) => `${chip.dimension}:${chip.label ?? ""}:${chip.value}`)
+    .join("|");
   // Measure with every chip drawn, then hide from the end whatever overflows,
   // keeping room for "+N more" and Clear filters. Chips never wrap (list F-08).
   useLayoutEffect(() => {
@@ -638,12 +760,12 @@ function FilterChips(p: Props & { menu: FiltersMenuState }) {
           {all.slice(0, fits).map((chip) => (
             <span key={chip.dimension} data-filter-chip="">
               <FilterChip
-                dimension={chip.dimension}
+                dimension={chip.label ?? chip.dimension}
                 value={chip.value}
                 removeLabel={
                   chip.dimension === "Search"
                     ? `Remove Search: ${chip.value}`
-                    : `Remove ${chip.dimension} filter`
+                    : `Remove ${chip.label ?? chip.dimension} filter`
                 }
                 onRemove={() => {
                   returnToFilters();
@@ -690,14 +812,15 @@ function FilterChips(p: Props & { menu: FiltersMenuState }) {
 
 /** Whether two rows of chips say the same thing (their closures are new each render). */
 function sameChips(
-  a: { dimension: string; value: string }[],
-  b: { dimension: string; value: string }[],
+  a: { dimension: string; label?: string; value: string }[],
+  b: { dimension: string; label?: string; value: string }[],
 ) {
   return (
     a.length === b.length &&
     a.every(
       (chip, index) =>
         chip.dimension === b[index]?.dimension &&
+        chip.label === b[index]?.label &&
         chip.value === b[index]?.value,
     )
   );
