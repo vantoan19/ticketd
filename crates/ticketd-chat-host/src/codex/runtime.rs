@@ -520,7 +520,6 @@ pub(super) async fn probe_login(io: Io, options: Options) -> LoginState {
 /// again after the rate-limit request, which takes a network round trip.
 pub(super) async fn probe_usage(io: Io, options: Options) -> HarnessUsage {
     let (connection, _events) = AppServer::start(io, RuntimeGeneration(0), options);
-    let mut observed_account = None;
     let read = async {
         connection.initialize(false).await.ok()?;
         let account = || async {
@@ -536,15 +535,16 @@ pub(super) async fn probe_usage(io: Io, options: Options) -> HarnessUsage {
         if login_state(&before) != LoginState::SignedIn {
             return Some(super::usage::account_usage(&before));
         }
-        observed_account = Some(super::usage::account_usage(&before));
         let updates = connection.rpc.state().peer.account_updates;
         let limits = connection
             .request("account/rateLimits/read", Value::Null)
             .await;
         let after = account().await?;
+        if updates != connection.rpc.state().peer.account_updates {
+            return None;
+        }
         let mut usage = super::usage::account_usage(&after);
         if let CallOutcome::Reply(limits) = limits
-            && updates == connection.rpc.state().peer.account_updates
             && super::usage::same_account(&before, &after)
             && super::usage::limits_for_account(&limits, &after)
         {
@@ -554,9 +554,7 @@ pub(super) async fn probe_usage(io: Io, options: Options) -> HarnessUsage {
     };
     let usage = timeout(crate::CHECK_TIMEOUT, read).await.ok().flatten();
     connection.close().await;
-    usage
-        .or(observed_account)
-        .unwrap_or_else(|| HarnessUsage::empty(UsageState::Unavailable))
+    usage.unwrap_or_else(|| HarnessUsage::empty(UsageState::Unavailable))
 }
 
 /// Asks app-server for its models, each with its efforts, and its permission

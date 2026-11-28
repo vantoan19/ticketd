@@ -2887,15 +2887,14 @@ fn codex_does_not_stamp_usage_from_an_expired_window() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_usage_timeout_keeps_the_account_read_before_it() {
+async fn a_usage_timeout_cannot_confirm_the_account_read_before_an_update() {
     let (mut peer, io) = pipes();
-    peer.load(
-        &fixture!("usage")
-            .lines()
-            .take(7)
-            .collect::<Vec<_>>()
-            .join("\n"),
+    let mut script: Vec<_> = fixture!("usage").lines().take(9).collect();
+    script.insert(
+        7,
+        r#"{"server":{"method":"account/updated","params":{"authMode":"chatgpt","planType":"plus"}}}"#,
     );
+    peer.load(&script.join("\n"));
     let options = Options {
         rpc_timeout: Duration::from_secs(600),
         ..options()
@@ -2907,9 +2906,9 @@ async fn a_usage_timeout_keeps_the_account_read_before_it() {
     });
 
     assert_eq!(usage.state, crate::UsageState::Unavailable);
-    assert_eq!(usage.account.as_deref(), Some("user@example.com"));
-    assert_eq!(usage.plan.as_deref(), Some("Plus"));
-    assert!(usage.identity.is_some());
+    assert!(usage.account.is_none());
+    assert!(usage.plan.is_none());
+    assert!(usage.identity.is_none());
     assert!(usage.read_at.is_none());
     assert!(usage.windows.is_empty());
 }
