@@ -10,9 +10,10 @@ evidence and plans. A Document without a role is an ordinary Document.
 Each Workspace has one setting for the guide in use. Only a live workflow guide
 can be chosen. Trashing that guide clears the choice and records its ID for the
 Restore action in Settings in the same write, including when the Trash arrives
-through sync. A plain restore leaves the choice empty. The guide chosen in
-Settings syncs as a Workspace setting so concurrent choices can go to Needs
-review.
+through sync. A plain restore leaves the choice as it was. Undo restores and
+reselects the guide in the same write if it was chosen when moved to Trash.
+The guide chosen in Settings syncs as a Workspace setting so concurrent choices
+can go to Needs review.
 
 A topic keeps one Document, including while it is in Trash. If two desktops
 write instructions for the same topic offline, the lower Document GUID keeps

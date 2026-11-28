@@ -5,6 +5,7 @@ import {
   Copy,
   FileText,
   MoreHorizontal,
+  Trash2,
 } from "lucide-react";
 import {
   useContext,
@@ -42,6 +43,7 @@ import {
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import { useWrote } from "@/lib/workspace-reads";
 import { instructions } from "./api";
+import { useInstructionTrash } from "./use-instruction-trash";
 
 type Capture = NonNullable<
   ComponentProps<typeof DocumentEditor>["modalCapture"]
@@ -54,7 +56,6 @@ export function InstructionsEditor({
   newlyCreated,
   metadata,
   onClose,
-  menuActions,
   resolveReturnFocus,
 }: {
   document: Document;
@@ -63,14 +64,13 @@ export function InstructionsEditor({
   /** Topic timing below the title. */
   metadata?: ReactNode;
   onClose: () => void;
-  /** Additional menu items, after the standard actions and a separator. */
-  menuActions?: (afterSave: ModalCaptureAfterSave) => ReactNode;
   resolveReturnFocus?: Capture["resolveReturnFocus"];
 }) {
   const openDocument = useContext(DocumentNavigation);
   const openPlan = useContext(PlanNavigation);
   const openTicket = useContext(TicketNavigation);
   const wrote = useWrote();
+  const { pendingId: trashPendingId, setTrashed } = useInstructionTrash();
   const blockedReason = editingBlockedReason(useWorkspaceState());
   const running = useRef(false);
   const useButton = useRef<HTMLButtonElement>(null);
@@ -135,16 +135,6 @@ export function InstructionsEditor({
             setCloseRequest((request) => request + 1);
           })
       : undefined;
-    if (isTopic && !menuActions)
-      return showInDocuments ? (
-        <IconButton
-          type="button"
-          label="Open in Documents"
-          onClick={showInDocuments}
-        >
-          <FileText aria-hidden />
-        </IconButton>
-      ) : null;
     return (
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
@@ -152,7 +142,7 @@ export function InstructionsEditor({
             ref={menuButton}
             type="button"
             label={isTopic ? "Instructions actions" : "Workflow guide actions"}
-            busy={busy}
+            busy={busy || trashPendingId !== null}
           >
             <MoreHorizontal aria-hidden />
           </IconButton>
@@ -191,12 +181,36 @@ export function InstructionsEditor({
               </DropdownMenuItem>
             )}
           </DropdownMenuGroup>
-          {menuActions && (
-            <>
-              {(!isTopic || showInDocuments) && <DropdownMenuSeparator />}
-              <DropdownMenuGroup>{menuActions(afterSave)}</DropdownMenuGroup>
-            </>
-          )}
+          {(!isTopic || showInDocuments) && <DropdownMenuSeparator />}
+          <DropdownMenuGroup>
+            <DropdownMenuItem
+              variant="destructive"
+              disabled={!!blockedReason || trashPendingId !== null}
+              reason={blockedReason}
+              onSelect={() =>
+                afterSave((saved) => {
+                  void setTrashed(
+                    {
+                      id: saved.id,
+                      heading:
+                        saved.title ??
+                        saved.heading ??
+                        (isTopic ? "Instructions" : "Workflow guide"),
+                      role: saved.role,
+                    },
+                    true,
+                    {
+                      onSettled: () =>
+                        setCloseRequest((request) => request + 1),
+                    },
+                  );
+                })
+              }
+            >
+              <Trash2 aria-hidden />
+              Move to Trash
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
     );
@@ -245,7 +259,7 @@ export function InstructionsEditor({
                     size="inline"
                     disabled={!!blockedReason}
                     title={blockedReason ?? undefined}
-                    busy={busy}
+                    busy={busy || trashPendingId !== null}
                     onClick={() => afterSave((saved) => choose(saved.id))}
                   >
                     Use this guide
