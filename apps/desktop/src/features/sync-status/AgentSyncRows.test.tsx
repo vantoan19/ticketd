@@ -352,3 +352,29 @@ test("a different known identity clears its predecessor's usage even if the rere
   expect(card.queryByRole("progressbar")).toBeNull();
   expect(screen.queryByText("Limit reached")).toBeNull();
 });
+
+test("drops an exhausted Claude Code observation when the reported plan changes", async () => {
+  read.mockResolvedValueOnce({ ...readUsage(100), account: null, plan: "Max" });
+  read.mockResolvedValueOnce({
+    state: "not_reported",
+    plan: "Team",
+    account: null,
+    read_at: null,
+    windows: [],
+  });
+  await openPopup("installed", mockAgents("claude-code"));
+  expect(await screen.findByText("Limit reached")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Claude Code" }), {
+    detail: 1,
+  });
+  const card = within(
+    screen.getByRole("region", { name: "Claude Code details" }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Refresh Claude Code usage" }),
+  );
+  expect(await card.findByText("Team")).toBeTruthy();
+  expect(card.getByText("Not reported")).toBeTruthy();
+  expect(card.queryByRole("progressbar")).toBeNull();
+  expect(screen.queryByText("Limit reached")).toBeNull();
+});

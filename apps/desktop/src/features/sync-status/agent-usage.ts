@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { HarnessStatus } from "@/features/chats/client";
 import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
@@ -155,7 +155,7 @@ export function useAgentUsage(
   agents: readonly HarnessStatus[],
   visible: boolean,
 ) {
-  const store = useMemo(usageStore, []);
+  const [store] = useState(usageStore);
   const readings = useSyncExternalStore(store.subscribe, store.getSnapshot);
   useEffect(() => {
     store.configure(agents, visible);
