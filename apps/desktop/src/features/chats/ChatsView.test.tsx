@@ -5101,6 +5101,35 @@ test("the notice, the request and the message box are one tray; options carry no
   expect(option.getAttribute("aria-keyshortcuts")).toBe("1");
 });
 
+test.each([true, false])(
+  "New Chat shows its guide only when one is in use (%s)",
+  async (active) => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "workspace_instructions") {
+        return {
+          active_guide_id: active ? "guide-1" : null,
+          guides: [{ id: "guide-1", heading: "Everyday workflow" }],
+          trashed_guide: null,
+          topics: [],
+        };
+      }
+      return [];
+    });
+    await open([]);
+    await screen.findByRole("heading", { name: "New Chat" });
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("workspace_instructions", undefined),
+    );
+    if (active) {
+      expect(
+        await screen.findByRole("button", { name: "Guide: Everyday workflow" }),
+      ).toBeTruthy();
+    } else {
+      noButton(/^Guide:/);
+    }
+  },
+);
+
 test("with no Chat open the detail pane is New Chat, and the pencil keeps its draft", async () => {
   await open(one({ id: "c1", title: "Limiter" }));
   fireEvent.click(button("Close Chat"));

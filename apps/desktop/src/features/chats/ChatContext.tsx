@@ -40,9 +40,11 @@ import {
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { ProjectNavigation } from "@/features/documents/navigation";
-import { documents, type Document } from "@/features/documents/api";
-import { InstructionsEditor } from "@/features/instructions/InstructionsEditor";
-import { useWorkspaceInstructions } from "@/features/instructions/api";
+import type { Document } from "@/features/documents/api";
+import {
+  ChatGuideEditor,
+  useOpenChatGuide,
+} from "@/features/chats/ChatGuideEditor";
 import { contextLabel, folderLabel } from "@/features/chats/model";
 import {
   clockTime,
@@ -450,47 +452,19 @@ function ContextPopover({
   const guide = chat.workflow_guide;
   const [open, setOpen] = useState(false);
   const [editor, setEditor] = useState<Document | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [failure, setFailure] = useState("");
-  const openingGuide = useRef<AbortController | null>(null);
-
-  async function openGuide() {
-    if (!guide?.available || openingGuide.current) return;
-    const request = new AbortController();
-    openingGuide.current = request;
-    setFailure("");
-    setLoading(true);
-    try {
-      const document = await documents.show(guide.document_id);
-      if (request.signal.aborted) return;
-      if (document.trashed || document.role?.kind !== "workflow_guide") {
-        setFailure("This workflow guide is unavailable.");
-        return;
-      }
+  const { openGuide, cancel, loading, failure } = useOpenChatGuide(
+    (document) => {
       setEditor(document);
       setOpen(false);
-    } catch (reason) {
-      if (!request.signal.aborted)
-        setFailure(failureText(reason, "open the guide"));
-    } finally {
-      if (!request.signal.aborted) {
-        openingGuide.current = null;
-        setLoading(false);
-      }
-    }
-  }
+    },
+  );
 
   return (
     <>
       <Popover
         open={open}
         onOpenChange={(next) => {
-          if (!next) {
-            openingGuide.current?.abort();
-            openingGuide.current = null;
-            setLoading(false);
-            setFailure("");
-          }
+          if (!next) cancel();
           setOpen(next);
         }}
       >
@@ -539,7 +513,7 @@ function ContextPopover({
                       variant="ghost"
                       size="sm"
                       busy={loading}
-                      onClick={() => void openGuide()}
+                      onClick={() => void openGuide(guide.document_id)}
                     >
                       Open guide
                     </Button>
@@ -555,30 +529,10 @@ function ContextPopover({
         <ChatGuideEditor
           document={editor}
           onClose={() => setEditor(null)}
-          returnTo={returnTo}
+          resolveReturnFocus={() => returnTo.current}
         />
       )}
     </>
-  );
-}
-
-function ChatGuideEditor({
-  document,
-  onClose,
-  returnTo,
-}: {
-  document: Document;
-  onClose: () => void;
-  returnTo: RefObject<HTMLElement | null>;
-}) {
-  const { value } = useWorkspaceInstructions();
-  return (
-    <InstructionsEditor
-      document={document}
-      activeGuideId={value?.active_guide_id ?? null}
-      onClose={onClose}
-      resolveReturnFocus={() => returnTo.current}
-    />
   );
 }
 
