@@ -4,10 +4,11 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::io::{Read, Write};
 use ticketd_core::{
     ActivityPatch, Availability, BatchOperation, ContextOptions, DocumentPatch, EvidenceInput,
-    EvidenceKind, ProjectRemoteChange, Status, TicketFilter, TicketPatch, Workspace, WriteRequest,
-    WriteResult,
+    EvidenceKind, InstructionTopic, ProjectRemoteChange, Status, TicketFilter, TicketPatch,
+    Workspace, WriteRequest, WriteResult,
 };
 
+mod instructions;
 mod output;
 mod skills;
 mod source_refresh;
@@ -408,6 +409,11 @@ enum DocumentCommand {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Read the workflow guide in use or the current instructions for one topic
+    Instructions {
+        /// Choose tickets, updates, documents, files, evidence or plans
+        topic: Option<InstructionTopic>,
+    },
     /// Manage workspace file snapshots without the desktop running
     Attachment {
         #[command(subcommand)]
@@ -1618,6 +1624,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         return run_source_connection(&mut workspace, &id, operation, output);
     }
     let text = match command {
+        Command::Instructions { topic } => instructions::read(&workspace, topic)?,
         Command::Attachment { command } => attachment_command(&mut workspace, command)?,
         Command::Document { command } => match command {
             DocumentCommand::References { id, offset } => {
