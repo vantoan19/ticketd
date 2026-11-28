@@ -50,10 +50,12 @@ function point(
 const save = vi.fn<() => Promise<RestorePoint>>();
 const openSettings = vi.fn();
 let points: RestorePoint[];
+let listingFails: boolean;
 let dailyChanged: (payload: unknown) => void;
 
 beforeEach(() => {
   points = [point(1, 9)];
+  listingFails = false;
   dailyChanged = () => {};
   vi.mocked(listen).mockImplementation(async (event, handler) => {
     if (event === "restore-points-daily-status") {
@@ -70,6 +72,7 @@ beforeEach(() => {
       case "sync_devices":
         return [];
       case "restore_points":
+        if (listingFails) throw { code: "failed", message: "listing failed" };
         return { points, total_bytes: 14889779 };
       case "daily_restore_point_status":
         return { revision: 0, running: false, failure: null };
@@ -194,8 +197,44 @@ test("a failed Settings backup keeps the verified point in the popup and leaves 
   ).toBeTruthy();
   expect(card.getByText(/^Yesterday /)).toBeTruthy();
   expect(
+    card.getByText(/^Backup failed · Last verified Yesterday /),
+  ).toBeTruthy();
+  expect(
     popup
       .getByRole("button", { name: "Back up now" })
       .getAttribute("aria-disabled"),
   ).toBeNull();
+  const saved = point(0, 10, "manual");
+  save.mockResolvedValueOnce(saved);
+  fireEvent.click(card.getByRole("button", { name: "Retry" }));
+  await settings.findByText("Restore point saved.");
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(card.queryByRole("alert")).toBeNull();
+});
+
+test("a failed reload keeps the last verified points and retries the list from the card", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  const { popup, card, settings } = await openBackups();
+  expect(await card.findByText(/^Yesterday /)).toBeTruthy();
+
+  listingFails = true;
+  act(() => dailyChanged({ revision: 1, running: false, failure: null }));
+  expect(
+    await card.findByText(/Couldn't list the restore points/),
+  ).toBeTruthy();
+  expect(
+    popup.getByRole("heading", { name: "1 thing needs you" }),
+  ).toBeTruthy();
+  expect(
+    card.getByText(/^Unavailable · Last verified Yesterday /),
+  ).toBeTruthy();
+  expect(card.getByText(/^Yesterday /)).toBeTruthy();
+  expect(settings.getByText(/^Yesterday,/)).toBeTruthy();
+
+  listingFails = false;
+  points = [point(0, 10, "manual"), ...points];
+  fireEvent.click(card.getByRole("button", { name: "Retry" }));
+  expect(await card.findByText(/^Today /)).toBeTruthy();
+  expect(card.queryByRole("alert")).toBeNull();
+  expect(save).not.toHaveBeenCalled();
 });

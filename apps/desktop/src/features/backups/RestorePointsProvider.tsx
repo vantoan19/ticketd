@@ -33,16 +33,18 @@ export function RestorePointsProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async (showLoading = false) => {
     const read = ++reads.current;
     if (showLoading) setListing({ status: "loading" });
-    let next: RestorePointListing;
     try {
-      next = { status: "ready", list: await workspaceClient.restorePoints() };
+      const list = await workspaceClient.restorePoints();
+      if (read === reads.current) setListing({ status: "ready", list });
     } catch (reason) {
-      next = {
-        status: "failed",
-        failure: describeFailure(reason, "list the restore points"),
-      };
+      const failure = describeFailure(reason, "list the restore points");
+      if (read === reads.current)
+        setListing((previous) => ({
+          status: "failed",
+          failure,
+          list: previous.list,
+        }));
     }
-    if (read === reads.current) setListing(next);
   }, []);
 
   useEffect(() => {

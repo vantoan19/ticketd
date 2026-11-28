@@ -12,11 +12,12 @@ import { SyncStatusIndicator } from "./SyncStatusParts";
 import type { SyncStatusRow } from "./sync-status-model";
 
 export function useBackupsSyncRow(visible: boolean): SyncStatusRow {
-  const { listing, busy, saveFailure, save } = useRestorePoints(visible);
+  const { listing, busy, saveFailure, save, refresh } =
+    useRestorePoints(visible);
   const openSettings = useContext(SettingsNavigation);
   const now = new Date(useNow());
   const when = (savedAt: string) => restorePointWhen(savedAt, now, "compact");
-  const points = listing.status === "ready" ? listing.list.points : [];
+  const points = listing.list?.points ?? [];
   const newest = points.find(({ problem }) => problem === null);
   const readFailure = listing.status === "failed" ? listing.failure : null;
   const failure = saveFailure ?? readFailure;
@@ -42,15 +43,29 @@ export function useBackupsSyncRow(visible: boolean): SyncStatusRow {
     busy,
     ...(failure && !busy && { urgency: "attention", tone: "attention" }),
     action: {
-      label: busy ? "Backing up…" : "Back up now",
+      label: "Back up now",
       onClick: () => void save(),
     },
     card: {
-      status: busy ? (
-        <SyncStatusIndicator busy>Backing up…</SyncStatusIndicator>
-      ) : (
-        "A restore point every day"
-      ),
+      status:
+        busy || failure ? (
+          <SyncStatusIndicator
+            busy={busy}
+            tone={busy ? undefined : "attention"}
+          >
+            {detail}
+            {failure && !busy && newest && ` · Last verified ${latest}`}
+          </SyncStatusIndicator>
+        ) : (
+          "A restore point every day"
+        ),
+      ...(failure?.action === "retry" &&
+        !busy && {
+          primary: {
+            label: "Retry",
+            onClick: () => void (saveFailure ? save() : refresh()),
+          },
+        }),
       children: (
         <>
           {failure && <FailureAlert size="compact" failure={failure} />}

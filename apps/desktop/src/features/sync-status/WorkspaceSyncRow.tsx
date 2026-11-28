@@ -310,10 +310,12 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
       : offline
         ? { urgency: "offline", tone: "neutral" }
         : waiting > 0 || downloading
-          ? { urgency: "pending" }
-          : !lastSynced && !recovery
-            ? { urgency: "setup" }
-            : {}),
+          ? { urgency: "pending", ...(recovery && { tone: "neutral" }) }
+          : status.recovery === "rate_limited"
+            ? { urgency: "slowed", tone: "neutral" }
+            : !lastSynced && !recovery
+              ? { urgency: "setup" }
+              : {}),
     busy: working,
     action: {
       label: prerequisite

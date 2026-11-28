@@ -38,7 +38,7 @@ export type SyncStatusRow = {
   detail?: ReactNode;
   /** A dot beside the detail, when the detail is a state. */
   tone?: SyncStatusTone;
-  urgency?: "attention" | "offline" | "pending" | "setup";
+  urgency?: "attention" | "offline" | "pending" | "slowed" | "setup";
   /** Work in progress is independent of urgency. */
   busy?: boolean;
   placeholder?: boolean;

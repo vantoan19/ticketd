@@ -280,3 +280,19 @@ test("an identical status event preserves subscribers' rendered value", async ()
   act(() => sendStatus(structuredClone(status)));
   await waitFor(() => expect(renderCount).toHaveBeenCalledTimes(before));
 });
+
+test("a rate-limited Workspace uses the same neutral state in the footer and the card", async () => {
+  const status = syncStatus({ recovery: "rate_limited" });
+  const trigger = await mount(status, "Slowed down");
+  expect(trigger.querySelector("[data-tone=neutral]")).not.toBeNull();
+  const card = await details(trigger, "Google Drive");
+  expect(card.getByText(/^Slowed down/)).toBeTruthy();
+
+  act(() =>
+    sendStatus({ ...status, pending_uploads: [change], pending_total: 1 }),
+  );
+  expect(screen.getByRole("heading", { name: "Changes waiting" })).toBeTruthy();
+
+  act(() => sendStatus({ ...status, syncing: true }));
+  expect(screen.getByRole("heading", { name: "Syncing…" })).toBeTruthy();
+});

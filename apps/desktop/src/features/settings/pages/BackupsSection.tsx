@@ -143,14 +143,13 @@ export function BackupsSection({
       setFileFailure(describeFailure(reason, "open the file dialog"));
     }
   }
-  const points = listing.status === "ready" ? listing.list.points : [];
+  const points = listing.list?.points ?? [];
+  const readFailure = listing.status === "failed" ? listing.failure : null;
   const shown = showAll ? points : points.slice(0, SHOWN);
   const older = points.length - shown.length;
   const oldest = points.at(-1);
-  const size =
-    listing.status === "ready" && listing.list.total_bytes > SIZE_SHOWN_FROM
-      ? formatBytes(listing.list.total_bytes)
-      : null;
+  const totalBytes = listing.list?.total_bytes ?? 0;
+  const size = totalBytes > SIZE_SHOWN_FROM ? formatBytes(totalBytes) : null;
   const summary = [
     older > 0 && oldest
       ? `${older} older, back to ${restorePointDay(oldest.saved_at)}`
@@ -178,13 +177,17 @@ export function BackupsSection({
           </Button>
         }
       >
-        {listing.status === "failed" ? (
+        {readFailure && (
           <FailureState
             size="inline"
-            failure={listing.failure}
-            onRetry={() => void refresh(true)}
+            failure={readFailure}
+            {...(listing.list && {
+              label: "Can’t refresh. Showing the last list.",
+            })}
+            onRetry={() => void refresh()}
           />
-        ) : (
+        )}
+        {(!readFailure || listing.list) && (
           <SettingsList aria-label="Restore points" role="group">
             {listing.status === "loading" && (
               <div role="status" aria-label="Listing the restore points">
@@ -193,7 +196,7 @@ export function BackupsSection({
                 </SettingsRow>
               </div>
             )}
-            {listing.status === "ready" && points.length === 0 && (
+            {listing.list && points.length === 0 && (
               <SettingsRow
                 title="No restore points yet"
                 description="One is saved the first time ticketd opens each day."

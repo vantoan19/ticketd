@@ -53,6 +53,8 @@ function describeStatus(rows: readonly SyncStatusRow[]): {
   if (busy) return { label: "Syncing…", tone: "positive", busy };
   if (rows.some((row) => row.urgency === "pending"))
     return { label: "Changes waiting", tone: "neutral", busy };
+  if (rows.some((row) => row.urgency === "slowed"))
+    return { label: "Slowed down", tone: "neutral", busy };
   if (rows.length === 0 || rows.some((row) => row.urgency === "setup"))
     return { label: "Not syncing yet", tone: "neutral", busy };
   return { label: "Everything is synced", tone: "positive", busy };
