@@ -14281,6 +14281,7 @@ test("a small Plan reaches a matching member after 250 workspace matches without
     archived: false,
   };
   const member = bulkTicket(301, { title: "Needle member", plan_id: plan.id });
+  const flow = planFlowFixture([member], [[member.reference], [], []]);
   const matches = Array.from({ length: 301 }, (_, index) => ({
     id: index === 300 ? member.id : `outside-match-${index}`,
     kind: "ticket",
@@ -14295,6 +14296,7 @@ test("a small Plan reaches a matching member after 250 workspace matches without
     (command: string, args: Record<string, unknown>) => {
       if (command === "list_plans") return [plan];
       if (command === "find_tickets") return [member];
+      if (command === "plan_flow") return flow;
       if (command === "show_plan")
         return {
           plan,
@@ -14329,36 +14331,46 @@ test("a small Plan reaches a matching member after 250 workspace matches without
       return bridgeDefault(command, args);
     },
   );
-  render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: /^Late match Plan/ }),
-  );
-  fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
-  const card = await screen.findByRole("button", {
-    name: "T-KQ301 Needle member",
-  });
-  card.focus();
-  fireEvent.keyDown(card, { key: "G", shiftKey: true });
-  const graph = await screen.findByRole("region", { name: "Workspace graph" });
-  await within(graph).findByText("1 ticket, 0 Documents");
-  fireEvent.click(within(graph).getByRole("button", { name: "Filter" }));
-  fireEvent.change(screen.getByLabelText("Search"), {
-    target: { value: "Needle" },
-  });
-  await within(graph).findByText(
-    /Some matching items are outside this search window/,
-  );
-  expect(searches).toBeLessThanOrEqual(5);
-  fireEvent.click(within(graph).getByRole("button", { name: "Filter" }));
-  fireEvent.click(within(graph).getByRole("button", { name: "Load more" }));
-  await within(graph).findByText("1 ticket, 0 Documents");
-  expect(graph.querySelector('[data-id="301"]')).toBeTruthy();
-  fireEvent.click(within(graph).getByRole("radio", { name: "List" }));
-  expect(
-    within(graph).getByRole("button", { name: "T-KQ301 · Needle member" }),
-  ).toBeTruthy();
-  expect(searches).toBe(7);
-  expect(within(graph).queryByRole("button", { name: "Load more" })).toBeNull();
+  // Paging is the only change in this test. Keep idle polls from replaying the search.
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  try {
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Late match Plan/ }),
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
+    const card = await screen.findByRole("button", {
+      name: "T-KQ301 Needle member",
+    });
+    card.focus();
+    fireEvent.keyDown(card, { key: "G", shiftKey: true });
+    const graph = await screen.findByRole("region", {
+      name: "Workspace graph",
+    });
+    await within(graph).findByText("1 ticket, 0 Documents");
+    fireEvent.click(within(graph).getByRole("button", { name: "Filter" }));
+    fireEvent.change(screen.getByLabelText("Search"), {
+      target: { value: "Needle" },
+    });
+    await within(graph).findByText(
+      /Some matching items are outside this search window/,
+    );
+    expect(searches).toBeLessThanOrEqual(5);
+    fireEvent.click(within(graph).getByRole("button", { name: "Filter" }));
+    fireEvent.click(within(graph).getByRole("button", { name: "Load more" }));
+    await within(graph).findByText("1 ticket, 0 Documents");
+    expect(graph.querySelector('[data-id="301"]')).toBeTruthy();
+    fireEvent.click(within(graph).getByRole("radio", { name: "List" }));
+    expect(
+      within(graph).getByRole("button", { name: "T-KQ301 · Needle member" }),
+    ).toBeTruthy();
+    expect(searches).toBe(7);
+    expect(
+      within(graph).queryByRole("button", { name: "Load more" }),
+    ).toBeNull();
+  } finally {
+    token.mockRestore();
+  }
 });
 
 test.each(["Plan", "Workspace"])(
@@ -14375,6 +14387,11 @@ test.each(["Plan", "Workspace"])(
         plan_id: plan.id,
       }),
     );
+    const flow = planFlowFixture(members, [
+      members.map((ticket) => ticket.reference),
+      [],
+      [],
+    ]);
     const nodes = members.map((ticket) => ({
       id: ticket.id,
       kind: "ticket",
@@ -14390,6 +14407,7 @@ test.each(["Plan", "Workspace"])(
     bridge.invoke.mockImplementation(
       (command: string, args: Record<string, unknown>) => {
         if (command === "list_plans") return [plan];
+        if (command === "plan_flow") return flow;
         if (command === "find_tickets") {
           const f = args.filter as { offset: number; limit: number };
           return members.slice(f.offset, f.offset + f.limit);
@@ -15158,6 +15176,13 @@ test.each(["unavailable", "mixed", "none"])(
         members: [],
         documents: [],
         counts: counted({ todo: members.length }),
+        work_summary: {
+          ready: state === "none" ? 0 : members.length,
+          blocked: state === "none" ? 1 : 0,
+          wrap_up: false,
+          updated_at: null,
+          latest_activity_at: null,
+        },
       },
     });
     fireEvent.click(screen.getByRole("button", { name: "Plans" }));
@@ -15165,7 +15190,7 @@ test.each(["unavailable", "mixed", "none"])(
     expect(within(cards).getByText(`0 of ${members.length}`)).toBeTruthy();
     const stateLabel =
       state === "none" ? "1 blocked" : `${members.length} ready`;
-    expect(within(cards).getByText(stateLabel)).toBeTruthy();
+    expect(await within(cards).findByText(stateLabel)).toBeTruthy();
     expect(within(cards).queryByText("Ready to wrap up")).toBeNull();
   },
 );
