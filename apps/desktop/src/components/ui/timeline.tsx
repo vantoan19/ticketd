@@ -92,7 +92,7 @@ function EventGroup({
       data-slot="event-group"
       className="ui-event-group"
       {...glide(layoutDependency)}
-      transformTemplate={transformTemplate}
+      {...(transformTemplate && { transformTemplate })}
     >
       <div className="ui-event-group-header">
         <button
