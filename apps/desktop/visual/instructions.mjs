@@ -1,11 +1,11 @@
 /* global document, getComputedStyle, localStorage, window */
 import assert from "node:assert/strict";
 import { log } from "node:console";
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { chromium, webkit } from "playwright";
-import { createServer } from "vite";
+import { build, preview } from "vite";
 
 const desktop = path.resolve(import.meta.dirname, "..");
 const target = path.resolve(desktop, "../../target");
@@ -386,15 +386,18 @@ const output = values.output
 await mkdir(output, { recursive: true });
 log("Instructions captures: " + output);
 
+const outDir = await mkdtemp(path.join(target, "instructions-assets-"));
 let server, browser;
 try {
-  // The docs capture uses the same Vite entry replacement to install an
-  // in-memory bridge before mounting App with its normal styles and providers.
-  server = await createServer({
+  // Install the in-memory bridge before mounting the normal App. Build all
+  // routes up front so lazy imports can't invalidate optimized dependencies
+  // while a browser is loading an interaction.
+  const configFile = path.join(desktop, "vite.config.ts");
+  await build({
     root: desktop,
-    configFile: path.join(desktop, "vite.config.ts"),
-    logLevel: "warn",
-    server: { host: "127.0.0.1", port: 0, strictPort: true, watch: null },
+    configFile,
+    logLevel: "error",
+    build: { outDir, reportCompressedSize: false },
     plugins: [
       {
         name: "ticketd-instructions-visual",
@@ -411,7 +414,13 @@ try {
       },
     ],
   });
-  await server.listen();
+  server = await preview({
+    root: desktop,
+    configFile,
+    logLevel: "warn",
+    build: { outDir },
+    preview: { host: "127.0.0.1", port: 0, strictPort: true },
+  });
   const origin = "http://127.0.0.1:" + server.httpServer.address().port;
   browser = await browserType.launch();
   for (const theme of ["light", "dark"]) {
@@ -450,9 +459,8 @@ try {
           },
           { theme, empty: scenario === emptyInstructions },
         );
-        await page.goto(origin, { waitUntil: "load", timeout: 120_000 });
-        // Cold Vite transforms can take longer than desktop interactions.
-        await page.getByRole("main").waitFor({ timeout: 120_000 });
+        await page.goto(origin, { waitUntil: "load" });
+        await page.getByRole("main").waitFor();
         assert.equal(
           await page.locator("html").getAttribute("data-theme"),
           theme,
@@ -498,4 +506,5 @@ try {
 } finally {
   await browser?.close();
   await server?.close();
+  await rm(outDir, { recursive: true, force: true });
 }
