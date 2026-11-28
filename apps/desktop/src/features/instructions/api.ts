@@ -1,0 +1,39 @@
+import {
+  documentSchema,
+  documentSummarySchema,
+  instructionTopicSchema,
+} from "@/features/documents/api";
+import { invoke } from "@/lib/api/bridge-failure";
+import { read, useRead } from "@/lib/workspace-reads";
+import { z } from "zod";
+
+const workspaceInstructionsSchema = z.object({
+  active_guide_id: z.string().nullable(),
+  guides: z.array(documentSummarySchema),
+  trashed_guide: documentSummarySchema.nullable(),
+  topics: z.array(
+    z.object({
+      topic: instructionTopicSchema,
+      document: documentSummarySchema,
+      trashed: z.boolean(),
+      first_line: z.string(),
+    }),
+  ),
+});
+export type WorkspaceInstructions = z.infer<typeof workspaceInstructionsSchema>;
+
+const workspaceInstructionsRead = read({
+  key: "workspace-instructions",
+  call: async () =>
+    workspaceInstructionsSchema.parse(await invoke("workspace_instructions")),
+  failure: "load the Workspace’s instructions",
+});
+
+export function useWorkspaceInstructions() {
+  return useRead(workspaceInstructionsRead, undefined);
+}
+
+export const instructions = {
+  createGuide: async (requestId: string) =>
+    documentSchema.parse(await invoke("create_workflow_guide", { requestId })),
+};
