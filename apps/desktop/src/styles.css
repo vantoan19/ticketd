@@ -750,11 +750,11 @@
 .ui-button-link:hover {
   text-decoration: underline;
 }
-/* Pressed toggles and open triggers: the accent fill with primary text, never
-   the inverted primary fill (DESIGN.md section 6, state matrix). */
+/* Pressed toggles and open triggers use the accent fill. An outline trigger
+   can retain its surface while open (DESIGN.md section 11). */
 .ui-button-outline[aria-pressed="true"],
 .ui-button-ghost[aria-pressed="true"],
-.ui-button-outline[data-state="open"],
+.ui-button-outline[data-state="open"]:where(:not([data-open-fill="surface"])),
 .ui-button-ghost[data-state="open"] {
   color: var(--foreground);
   background: var(--accent);

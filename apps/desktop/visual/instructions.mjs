@@ -155,6 +155,7 @@ async function statusLine(page, message) {
   await button(line, "Undo").waitFor();
   const status = await box(line);
   const pane = await box(page.getByRole("main"));
+  await fontSmoothing(line);
   pixels(status.height, 40, "Status line height");
   pixels(
     status.x + status.width / 2,
@@ -168,12 +169,76 @@ async function statusLine(page, message) {
   );
 }
 
+async function fontSmoothing(locator) {
+  const smoothing = await locator.evaluate((node) => {
+    const property = "-webkit-font-smoothing";
+    return globalThis.CSS.supports(property, "antialiased")
+      ? getComputedStyle(node).getPropertyValue(property)
+      : null;
+  });
+  if (smoothing !== null)
+    assert.equal(smoothing, "antialiased", "Settings font smoothing");
+}
+
 async function settings(page, section) {
   if (width === 480) {
     await page.getByRole("button", { name: /, Settings sections/ }).click();
   }
-  await button(named(page, "navigation", "Settings sections"), section).click();
-  await heading(page, section).waitFor();
+  const nav = named(page, "navigation", "Settings sections");
+  await nav.waitFor();
+  await fontSmoothing(nav);
+  await button(nav, section).click();
+  const title = heading(page, section);
+  await title.waitFor();
+  await fontSmoothing(title);
+}
+
+async function instructionsLayout(page, guideRowHeight) {
+  if (width !== 1280) return;
+  const header = await box(page.locator(".settings-page-header"));
+  const scroller = page.locator(".settings-page");
+  const contentWidth = await scroller.evaluate((node) => node.clientWidth);
+  const guide = named(page, "region", "Workflow guide");
+  const topics = named(page, "region", "For specific work");
+  const guideBounds = await box(guide);
+  const topicBounds = await box(topics);
+  pixels(header.width, 640, "Settings content measure");
+  pixels(
+    header.x + header.width / 2,
+    (await box(scroller)).x + contentWidth / 2,
+    "Settings column centre in the scroll area",
+  );
+  const panelBar = await box(page.locator(".settings-panel-bar"));
+  pixels(header.y - panelBar.y - panelBar.height, 36, "Settings top padding");
+  pixels(guideBounds.y - header.y - header.height, 32, "Guide section gap");
+  pixels(
+    topicBounds.y - guideBounds.y - guideBounds.height,
+    32,
+    "Topics section gap",
+  );
+  for (const section of [guide, topics]) {
+    const sectionHeader = await box(
+      section.locator('[data-slot="section-header"]'),
+    );
+    const list = await box(section.locator(".settings-list"));
+    pixels(list.x, header.x, "Settings list alignment");
+    pixels(list.width, header.width, "Settings list measure");
+    pixels(
+      list.y - sectionHeader.y - sectionHeader.height,
+      12,
+      "Settings list gap",
+    );
+  }
+  pixels(
+    (await box(guide.locator(".settings-list-row"))).height,
+    guideRowHeight,
+    "Guide row height",
+  );
+  const topicRows = topics.locator(".settings-list-row");
+  assert.equal(await topicRows.count(), 6);
+  for (const row of await topicRows.all()) {
+    pixels((await box(row)).height, 64, "Topic row height");
+  }
 }
 
 async function openNavigation(page) {
@@ -188,6 +253,7 @@ async function emptyInstructions(page, capture) {
   await text(page, "No workflow guide yet").waitFor();
   await button(page, "Write a guide").waitFor();
   await capture("I-Empty");
+  await instructionsLayout(page, 78);
 }
 
 async function keepsGuideMenuOpenWhileEditorLoads(
@@ -255,16 +321,48 @@ async function currentInstructions(page, capture, release) {
   const newGuide = button(group, "New guide");
   await text(group, "Everyday workflow").waitFor();
   await capture("I-Try");
+  await instructionsLayout(page, 64);
   const sectionHeader = group.locator('[data-slot="section-header"]');
   await buttonStyle(button(sectionHeader, "New guide"), "ghost");
 
   const menu = page.getByRole("menu");
-  const change = button(group, "Change");
+  const change = page.getByRole("button", {
+    name: "Change",
+    exact: true,
+    includeHidden: true,
+  });
   const choose = button(group, "Choose");
   const noGuide = named(menu, "menuitemradio", "No guide");
+  await buttonStyle(change, "outline");
+  const restingFill = await change.evaluate(
+    (node) => getComputedStyle(node).backgroundColor,
+  );
+  await change.click();
+  await menu.waitFor();
+  await capture("I-Picker");
+  assert.equal(await change.getAttribute("aria-expanded"), "true");
+  assert.equal(
+    await change.evaluate((node) => getComputedStyle(node).backgroundColor),
+    restingFill,
+    "The open workflow guide trigger keeps its outline surface away from the pointer",
+  );
+  await fontSmoothing(menu);
+  const picker = await box(menu);
+  pixels(picker.width, 220, "Workflow guide picker width");
+  if (width === 1280) {
+    const trigger = await box(change);
+    pixels(
+      picker.x + picker.width,
+      trigger.x + trigger.width,
+      "Picker right edge",
+    );
+    pixels(picker.y - trigger.y - trigger.height, 4, "Picker trigger gap");
+  }
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+  await change.and(page.locator(":focus-visible")).waitFor();
   await change.press("Enter");
   await menu.getByRole("menuitemradio").and(page.locator(":focus")).waitFor();
-  await capture("I-Picker");
   await rows(menu, "menuitemradio", [
     "Everyday workflow",
     "Revised workflow",

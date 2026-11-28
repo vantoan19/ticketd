@@ -1,5 +1,10 @@
 /* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order. */
 
+/* The Settings menu and StatusLine can be portaled outside the workspace. */
+body:has(.workspace.settings-open) {
+  -webkit-font-smoothing: antialiased;
+}
+
 .settings-nav {
   background: var(--background);
   color: var(--foreground);
