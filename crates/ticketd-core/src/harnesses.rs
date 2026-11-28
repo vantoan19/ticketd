@@ -292,7 +292,7 @@ pub static CODEX: HarnessDescriptor = HarnessDescriptor {
     skills: SkillLocation::UserHome(".agents/skills"),
     editing_agent_aliases: &["codex"],
     mark_id: "codex",
-    sync_status_mark_id: None,
+    sync_status_mark_id: Some("openai"),
     supports_usage: true,
     resume: ResumePolicy::NativeOrReplay,
     unattended: UnattendedSupport::Supported(UnattendedCapabilities {

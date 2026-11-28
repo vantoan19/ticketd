@@ -2869,3 +2869,19 @@ impl Provider for AppServer {
         self.peer.assert_nothing_written().await;
     }
 }
+
+#[test]
+fn codex_does_not_stamp_usage_from_an_expired_window() {
+    let mut usage = crate::HarnessUsage::empty(crate::UsageState::Unavailable);
+    super::usage::apply_limits(
+        &mut usage,
+        &json!({
+            "rateLimits": {
+                "primary": {"usedPercent": 100, "windowDurationMins": 300, "resetsAt": 1}
+            }
+        }),
+    );
+    assert_eq!(usage.state, crate::UsageState::Unavailable);
+    assert!(usage.read_at.is_none());
+    assert!(usage.windows.is_empty());
+}
