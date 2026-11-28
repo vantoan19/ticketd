@@ -302,3 +302,47 @@ test("a reader in the answer keeps their place when the turn folds", () => {
     Element.prototype.getBoundingClientRect = own;
   }
 });
+
+function Paging({ earlier }: { earlier: boolean }) {
+  const { root, content, onScroll } = useTranscriptScroll("paging", {
+    historyStart: earlier ? 1 : 201,
+  });
+  return (
+    <div ref={root} data-testid="box" onScroll={onScroll}>
+      <div ref={content}>
+        {earlier && <div data-anchor="earlier" data-testid="earlier" />}
+        <div key={String(earlier)} data-anchor="reply" data-testid="reply" />
+      </div>
+    </div>
+  );
+}
+
+test("a prepended page restores a rebuilt reading anchor before resize is delivered", () => {
+  let replyTop = 16;
+  const rect = (top: number, height: number) =>
+    ({ top, bottom: top + height }) as DOMRect;
+  const own = Element.prototype.getBoundingClientRect;
+  const view = render(<Paging earlier={false} />);
+  const box = view.getByTestId("box");
+  Element.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    if (this === box) return rect(0, 200);
+    if (this.dataset.testid === "reply")
+      return rect(replyTop - box.scrollTop, 500);
+    return rect(16 - box.scrollTop, replyTop - 16);
+  };
+  try {
+    size(box, 200, 1000);
+    resized(box.firstElementChild!);
+    wheelUp(box, 165);
+
+    replyTop += 3500;
+    size(box, 200, 4500);
+    view.rerender(<Paging earlier />);
+    expect(box.scrollTop).toBe(3665);
+
+    resized(box.firstElementChild!);
+    expect(box.scrollTop).toBe(3665);
+  } finally {
+    Element.prototype.getBoundingClientRect = own;
+  }
+});

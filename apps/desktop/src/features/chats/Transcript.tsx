@@ -1698,7 +1698,11 @@ export function EarlierMessages({
       />
       <div
         role="status"
-        className={history.loading ? "flex justify-center" : "sr-only"}
+        className={
+          history.loading
+            ? "pointer-events-none absolute inset-x-0 bottom-full flex justify-center"
+            : "sr-only"
+        }
       >
         {history.loading && (
           <span className="inline-flex items-center gap-2 text-(length:--text-caption) leading-(--text-caption-line) text-muted-foreground">
@@ -1979,7 +1983,7 @@ export function Transcript({
                       <div
                         className="chat-part"
                         data-kind={part.item.kind}
-                        data-anchor=""
+                        data-anchor={part.item.id}
                         data-seen={part.item.id}
                       >
                         <Item

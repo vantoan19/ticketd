@@ -70,6 +70,15 @@ function anchored(box: HTMLElement, anchor: NonNullable<Anchor>) {
   return null;
 }
 
+function restoreAnchor(box: HTMLElement, anchor: NonNullable<Anchor>) {
+  const element = anchored(box, anchor);
+  if (!element) return;
+  const offset =
+    element.getBoundingClientRect().top - box.getBoundingClientRect().top;
+  const moved = offset - anchor.offset;
+  if (moved) box.scrollTop += moved;
+}
+
 /** Keeps where the Chat is now, for when it reopens this session. */
 const remember = (chatId: string, following: boolean, box: HTMLElement) =>
   positions.set(chatId, following ? "end" : box.scrollTop);
@@ -101,7 +110,10 @@ const INPUT_MS = 500;
  */
 export function useTranscriptScroll(
   chatId: string,
-  onRead: (itemId: string) => void = () => {},
+  {
+    onRead = () => {},
+    historyStart,
+  }: { onRead?: (itemId: string) => void; historyStart?: number | null } = {},
 ) {
   const root = useRef<HTMLDivElement>(null);
   // The fresh-session picker replaces the column while keeping the scroller.
@@ -168,6 +180,17 @@ export function useTranscriptScroll(
     setFollowing(follows.current);
   }, [chatId]);
 
+  // The earlier page is in the DOM now. Restore the anchor before a scroll
+  // event can replace it, including when WebKit delays resize delivery.
+  useLayoutEffect(() => {
+    const box = root.current;
+    if (!box || historyStart == null || follows.current || !anchor.current)
+      return;
+    restoreAnchor(box, anchor.current);
+    lastTop.current = box.scrollTop;
+    remember(chatId, follows.current, box);
+  }, [chatId, historyStart]);
+
   // The reader's own scrolling: the wheel up leaves at once, even inside the
   // bottom band; touch, keys and a held pointer mark the next scroll as theirs.
   useEffect(() => {
@@ -218,13 +241,7 @@ export function useTranscriptScroll(
         box.scrollTop = box.scrollHeight;
         lastTop.current = box.scrollTop;
       } else if (anchor.current) {
-        const element = anchored(box, anchor.current);
-        const moved = element
-          ? element.getBoundingClientRect().top -
-            box.getBoundingClientRect().top -
-            anchor.current.offset
-          : 0;
-        if (moved) box.scrollTop += moved;
+        restoreAnchor(box, anchor.current);
         lastTop.current = box.scrollTop;
       }
       // The scroller's new height is seen here, whether or not a scroll event
