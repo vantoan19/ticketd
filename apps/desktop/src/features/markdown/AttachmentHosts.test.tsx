@@ -20,6 +20,7 @@ import { OpenTicketFor } from "@/features/tickets/open-ticket/parts/activity-tes
 import { DocumentEditor } from "@/features/documents/DocumentEditor";
 import type { Ticket } from "@/lib/api/client";
 import { DraftRecoveryProvider } from "@/lib/draft-recovery";
+import { TestReads } from "@/lib/workspace-reads/testing";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -79,6 +80,8 @@ function bridge() {
     if (command === "begin_attachment_upload")
       return (args as { explicit?: unknown })?.explicit ?? { kind: "local" };
     if (command === "attachment_workspace_id") return "workspace-test";
+    if (command === "ticket_tag_vocabulary")
+      return { groups: [], tags: [], read_only: false };
     if (command === "attachment_upload_limit") return 104857600;
     if (command === "import_attachment") return file;
     if (command === "attachment_uri") return uri;
@@ -305,6 +308,7 @@ test("ticket creation inserts into its draft and submits only through Create", a
       plans={[]}
       create={create}
     />,
+    { wrapper: TestReads },
   );
   fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
     target: { value: "Investigate" },
