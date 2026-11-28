@@ -121,6 +121,7 @@ pub struct TicketTagVocabulary {
 #[serde(deny_unknown_fields)]
 pub struct TicketTagGroupSelection {
     pub group_id: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub tag_id: Option<String>,
 }
 

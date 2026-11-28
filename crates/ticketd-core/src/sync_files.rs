@@ -742,7 +742,12 @@ type Labels = BTreeMap<String, String>;
 fn write_block(out: &mut String, block: Block, id: &str, fields: &Fields, labels: &Labels) {
     let format = match block {
         Block::Record(SyncKind::Project) => FILE_FORMAT_WITH_PROJECT_ARCHIVE,
-        Block::Record(SyncKind::Ticket) if fields.contains_key(ticket_tags::GROUP_VALUES) => {
+        Block::Record(SyncKind::Ticket)
+            if fields.contains_key(ticket_tags::GROUP_VALUES)
+                || fields
+                    .keys()
+                    .any(|field| ticket_tags::group_id(field).is_some()) =>
+        {
             FILE_FORMAT_WITH_GROUP_VALUES
         }
         Block::Record(SyncKind::Ticket) if fields.contains_key("source_provider") => {

@@ -432,6 +432,14 @@ fn identity_collision_cause(kind: SyncKind, id: &str) -> String {
     format!("identity-collision:{}:{id}", name(kind))
 }
 
+fn is_colliding(connection: &Connection, kind: SyncKind, id: &str) -> Result<bool, Error> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sync_notices WHERE cause = ?1)",
+        [identity_collision_cause(kind, id)],
+        |row| row.get(0),
+    )?)
+}
+
 /// A collision notice holds its file even after someone reads the notice.
 pub(super) const HELD_FILE_IDS: &str = "SELECT id FROM sync_files WHERE newer
     OR EXISTS (SELECT 1 FROM sync_notices WHERE cause = 'identity-collision:' || sync_files.kind || ':' || sync_files.id)";
@@ -1194,12 +1202,20 @@ fn local_view(
     id: &str,
     stored: &Stored,
 ) -> Result<Option<SyncRecord>, Error> {
-    let Some(local) = find_record(connection, kind, id)? else {
+    let Some(mut local) = find_record(connection, kind, id)? else {
         return Ok(None);
     };
+    if kind == SyncKind::Ticket
+        && let Some(base) = &stored.base
+    {
+        ticket_tags::project_local(connection, &mut local, base)?;
+    }
     Ok(Some(match (&stored.applied, &stored.wanted) {
         (Some(applied), Some(wanted)) if kind == SyncKind::Ticket => {
-            let applied = projected_copy(connection, applied)?;
+            let mut applied = projected_copy(connection, applied)?;
+            if let Some(base) = &stored.base {
+                ticket_tags::project_local(connection, &mut applied, base)?;
+            }
             let wanted = projected_copy(connection, wanted)?;
             merge_records(Some(&applied), &local, &wanted).0
         }
@@ -1926,6 +1942,20 @@ impl Workspace {
             RecordKind::TicketTagAppearance => 1,
             _ => 2,
         });
+        let mut held_membership = BTreeSet::new();
+        if dirty_records
+            .iter()
+            .any(|dirty| dirty.kind == RecordKind::Ticket)
+        {
+            let kind = SyncKind::TicketTagLayout;
+            let id = ticket_tags::LAYOUT_ID;
+            let layout = stored(&self.connection, kind, id)?;
+            if layout.newer || layout.wanted.is_some() || is_colliding(&self.connection, kind, id)?
+            {
+                held_membership =
+                    ticket_tags::unpublished_membership(&self.connection, layout.base.as_ref())?;
+            }
+        }
         for dirty in dirty_records {
             let Some(kind) = SyncKind::ALL
                 .into_iter()
@@ -1935,13 +1965,8 @@ impl Workspace {
                 continue;
             };
             let mut stored = stored(&self.connection, kind, &dirty.id)?;
-            let collision: bool = self.connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sync_notices WHERE cause = ?1)",
-                [identity_collision_cause(kind, &dirty.id)],
-                |row| row.get(0),
-            )?;
             if stored.newer
-                || collision
+                || is_colliding(&self.connection, kind, &dirty.id)?
                 || (kind == SyncKind::TicketTagLayout && stored.wanted.is_some())
             {
                 continue;
@@ -1951,6 +1976,15 @@ impl Workspace {
                 self.clear_dirty(&dirty)?;
                 continue;
             };
+            if kind == SyncKind::Ticket
+                && (ticket_tags::uses_membership(&local, &held_membership)
+                    || stored
+                        .base
+                        .as_ref()
+                        .is_some_and(|base| ticket_tags::uses_membership(base, &held_membership)))
+            {
+                continue;
+            }
             // Marks over-report; only a real difference is worth a write. A file
             // that is gone from the storage (no version) is always written.
             let same_contents = match &stored.base {
