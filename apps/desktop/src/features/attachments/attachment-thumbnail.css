@@ -50,5 +50,5 @@
 .file-thumb[data-size="stack"] img,
 .file-thumb[data-size="strip"] img {
   object-fit: cover;
-  object-position: top;
+  object-position: top left;
 }
