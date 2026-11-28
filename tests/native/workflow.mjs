@@ -338,12 +338,10 @@ try {
   await trashedRow.waitForStable({ timeout: 10000 });
   await trashedRow.waitForClickable({ timeout: 10000 });
   await trashedRow.click();
-  const trashedTitle = await browser.$(
-    'section[aria-labelledby="detail-heading"] .detail-content:not([hidden]) textarea[aria-label="Title"]',
-  );
-  await trashedTitle.waitForDisplayed({ timeout: 10000 });
+  const trashedReference = await (await header()).$("#detail-heading");
+  await trashedReference.waitForDisplayed({ timeout: 10000 });
   await browser.waitUntil(
-    async () => (await trashedTitle.getValue()) === evidence.title,
+    async () => (await trashedReference.getText()) === evidence.reference,
     {
       timeout: 10000,
       timeoutMsg: "The evidence ticket did not open from the Trash list",

@@ -134,6 +134,7 @@ jobs:
           export TICKETD_SMOKE_S3_BUCKET=ticketd-native-smoke
           aws s3api create-bucket --bucket "$TICKETD_SMOKE_S3_BUCKET"
           aws s3api put-bucket-versioning --bucket "$TICKETD_SMOKE_S3_BUCKET" --versioning-configuration Status=Enabled
+          mkdir "$smoke_data/s3" "$smoke_data/s3-config"
           export TICKETD_TEST_WORKSPACE="$smoke_data/s3/workspace.sqlite3"
           XDG_DATA_HOME="$smoke_data/s3" XDG_CONFIG_HOME="$smoke_data/s3-config" run_native tests/native/sync-s3.mjs
           exit "$legacy_status"
