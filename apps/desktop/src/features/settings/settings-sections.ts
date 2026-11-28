@@ -80,7 +80,7 @@ export const SETTINGS_SECTIONS = [
     label: "Tags",
     group: "Workspace",
     icon: Tag,
-    job: "Organize ticket tags into groups with one value per ticket.",
+    job: "Choose how tags appear on tickets in this workspace.",
   },
   {
     id: "command-line",

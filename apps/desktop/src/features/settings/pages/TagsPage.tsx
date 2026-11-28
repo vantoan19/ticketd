@@ -11,10 +11,7 @@ import {
   SettingsRowTile,
 } from "@/features/settings/layout/SettingsList";
 import { sectionMeta } from "@/features/settings/settings-sections";
-import type {
-  TicketTagLook,
-  TicketTagVocabulary,
-} from "@/lib/api/ticket-tag-groups";
+import type { TicketTagVocabulary } from "@/lib/api/ticket-tag-groups";
 import {
   TicketTagGroupEditDialog,
   type TicketTagGroupEdit,
@@ -34,7 +31,6 @@ import { TagLookMenu, TagLookMenuItems } from "./TagLookMenu";
 import { TagGroupActions } from "./TagGroupActions";
 import { useTagGroupOrganizing } from "./use-tag-group-organizing";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
-import { TicketTagPill } from "@/features/tickets/TicketTagPill";
 
 export function TagsPage() {
   const [edit, setEdit] = useState<TicketTagGroupEdit | null>(null);
@@ -72,22 +68,13 @@ export function TagsPage() {
     !returned && detail && vocabulary?.tags.find(({ id }) => id === detail.id);
   const activeGroup =
     activeTag && vocabulary?.groups.find(({ id }) => id === activeTag.group_id);
-  function tagList(
-    tags: TicketTagVocabulary["tags"],
-    look: TicketTagLook,
-    group: string | null,
-  ) {
+  function tagList(tags: TicketTagVocabulary["tags"]) {
     return (
       <SettingsList>
         {tags.map((tag) => (
           <SettingsRow
             key={tag.id}
-            title={
-              <TicketTagPill
-                tag={{ ...tag, icon: null, look, group, primary: false }}
-                disclosure="none"
-              />
-            }
+            title={tag.name}
             {...(tag.description && { description: tag.description })}
             trailing={
               <>
@@ -197,7 +184,7 @@ export function TagsPage() {
                     )}
                   <Button
                     size="sm"
-                    variant="outline"
+                    variant="ghost"
                     disabled={!!actionsBlocked || organize.pending}
                     onClick={(event) => {
                       opener.current = event.currentTarget;
@@ -229,7 +216,7 @@ export function TagsPage() {
                 </>
               }
             >
-              {tagList(tags, group.look, group.name)}
+              {tagList(tags)}
             </SettingsSection>
           );
         })}
@@ -246,7 +233,7 @@ export function TagsPage() {
               />
             }
           >
-            {tagList(other, vocabulary.other_look, null)}
+            {tagList(other)}
           </SettingsSection>
         )}
         {edit && vocabulary && (
