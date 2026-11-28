@@ -1,7 +1,7 @@
 //! The HTTP seam under the GitHub connector. Tests substitute fixtures here;
 //! nothing above this file knows which transport is in use.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
@@ -10,7 +10,6 @@ pub enum Method {
     Post,
 }
 
-#[cfg(test)]
 #[derive(Clone)]
 pub struct HttpRequest {
     pub method: Method,
@@ -45,7 +44,6 @@ impl HttpResponse {
 }
 
 /// Why no HTTP response was obtained.
-#[cfg(test)]
 #[derive(Debug, Clone)]
 pub struct TransportError {
     pub message: String,
@@ -56,7 +54,6 @@ pub struct TransportError {
     pub before_send: bool,
 }
 
-#[cfg(test)]
 impl std::fmt::Display for TransportError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)
@@ -80,9 +77,197 @@ impl From<&str> for TransportError {
     }
 }
 
-/// Sends one request. An `Err` means no HTTP response was obtained (DNS, TLS,
-/// connection, timeout); any status code, including 4xx and 5xx, is an `Ok`.
-#[cfg(test)]
+/// Sends one request. A complete HTTP response, including 3xx, 4xx, and 5xx,
+/// is returned as `Ok` for the caller to classify.
 pub trait HttpTransport: Send + Sync {
-    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError>;
+    fn send(
+        &self,
+        request: &HttpRequest,
+        timeout: Duration,
+    ) -> Result<HttpResponse, TransportError>;
+}
+
+/// The real network, over blocking HTTPS.
+pub struct UreqTransport {
+    agent: ureq::Agent,
+}
+
+impl UreqTransport {
+    pub fn new() -> Self {
+        Self {
+            agent: Self::config().build().into(),
+        }
+    }
+
+    fn config() -> ureq::config::ConfigBuilder<ureq::config::AgentScope> {
+        ureq::Agent::config_builder()
+            .https_only(true)
+            .tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                    .build(),
+            )
+            .http_status_as_error(false)
+            // Only the connector can follow a redirect after validating the target.
+            .max_redirects(0)
+            .max_redirects_will_error(false)
+    }
+}
+
+/// Describe the failure without rendering a URL or the response body.
+fn describe_transport_error(error: &ureq::Error) -> &'static str {
+    use std::io::ErrorKind;
+    match error {
+        ureq::Error::HostNotFound => "the server's address could not be found",
+        ureq::Error::ConnectionFailed => "the connection could not be made",
+        ureq::Error::Timeout(_) => "the request timed out",
+        ureq::Error::Io(io) => match io.kind() {
+            ErrorKind::ConnectionRefused => "the connection was refused",
+            ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::BrokenPipe => {
+                "the connection was dropped"
+            }
+            ErrorKind::TimedOut => "the request timed out",
+            ErrorKind::NotConnected | ErrorKind::AddrNotAvailable => {
+                "there is no network connection"
+            }
+            _ => "the network request failed",
+        },
+        _ => "the network request failed",
+    }
+}
+
+impl HttpTransport for UreqTransport {
+    fn send(
+        &self,
+        request: &HttpRequest,
+        timeout: Duration,
+    ) -> Result<HttpResponse, TransportError> {
+        let result = match request.method {
+            Method::Get => {
+                let mut builder = self
+                    .agent
+                    .get(&request.url)
+                    .config()
+                    .timeout_global(Some(timeout))
+                    .build();
+                for (name, value) in &request.headers {
+                    builder = builder.header(name, value);
+                }
+                builder.call()
+            }
+            Method::Post => {
+                let mut builder = self
+                    .agent
+                    .post(&request.url)
+                    .config()
+                    .timeout_global(Some(timeout))
+                    .build();
+                for (name, value) in &request.headers {
+                    builder = builder.header(name, value);
+                }
+                builder.send(request.body.as_deref().unwrap_or_default())
+            }
+        };
+        let mut response = result.map_err(|error| TransportError {
+            before_send: matches!(
+                error,
+                ureq::Error::HostNotFound
+                    | ureq::Error::ConnectionFailed
+                    | ureq::Error::BadUri(_)
+                    | ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect)
+            ),
+            message: describe_transport_error(&error).into(),
+        })?;
+        let status = response.status().as_u16();
+        let headers = response
+            .headers()
+            .iter()
+            .filter_map(|(name, value)| {
+                value
+                    .to_str()
+                    .ok()
+                    .map(|value| (name.as_str().to_ascii_lowercase(), value.to_owned()))
+            })
+            .collect();
+        let body = response
+            .body_mut()
+            .with_config()
+            .limit(16 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|error| TransportError {
+                message: describe_transport_error(&error).into(),
+                before_send: false,
+            })?;
+        Ok(HttpResponse {
+            status,
+            headers,
+            body,
+        })
+    }
+}
+
+#[cfg(test)]
+impl<F> HttpTransport for F
+where
+    F: Fn(&HttpRequest) -> Result<HttpResponse, TransportError> + Send + Sync,
+{
+    fn send(
+        &self,
+        request: &HttpRequest,
+        _timeout: Duration,
+    ) -> Result<HttpResponse, TransportError> {
+        self(request)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::{Ipv4Addr, TcpListener},
+    };
+
+    #[test]
+    fn the_http_adapter_returns_the_first_publication_response() {
+        assert!(UreqTransport::new().agent.config().https_only());
+        let transport = UreqTransport {
+            agent: UreqTransport::config()
+                .https_only(false)
+                .proxy(None)
+                .build()
+                .into(),
+        };
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let url = format!("http://{}/issues", listener.local_addr().unwrap());
+        let response = std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert_eq!(line, "POST /issues HTTP/1.1\r\n");
+                while line != "\r\n" {
+                    line.clear();
+                    reader.read_line(&mut line).unwrap();
+                    assert!(!line.is_empty());
+                }
+                let mut body = [0; 2];
+                reader.read_exact(&mut body).unwrap();
+                assert_eq!(&body, b"{}");
+                reader.get_mut().write_all(
+                    b"HTTP/1.1 302 Found\r\nLocation: /moved\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                ).unwrap();
+            });
+            transport.send(&HttpRequest {
+                method: Method::Post,
+                url,
+                headers: Vec::new(),
+                body: Some(b"{}".to_vec()),
+            }, Duration::from_secs(3))
+        }).unwrap();
+        assert_eq!(response.status, 302);
+        assert_eq!(response.header("location"), Some("/moved"));
+    }
 }

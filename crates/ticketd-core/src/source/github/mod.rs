@@ -4,14 +4,14 @@
 //! uses the person's own GitHub credential and permissions, sends nothing
 //! ticketd-specific to GitHub, and never touches the workspace database.
 
-#[cfg(test)]
+mod api;
 mod credentials;
 mod gh;
 mod transport;
 
+use api::{Api, Operation};
 #[cfg(test)]
 use credentials::CredentialSource;
-use gh::Operation;
 #[cfg(test)]
 use transport::{HttpRequest, HttpTransport};
 use transport::{HttpResponse, Method};
@@ -54,7 +54,7 @@ const SEARCH_PAGES: usize = 5;
 pub(crate) struct GithubConnector {
     api_url: String,
     web_site: Option<String>,
-    gh: Option<gh::GhApi>,
+    api: Option<Api>,
     #[cfg(test)]
     fixture: Option<(Box<dyn HttpTransport>, Box<dyn CredentialSource>)>,
 }
@@ -62,17 +62,17 @@ pub(crate) struct GithubConnector {
 impl GithubConnector {
     /// The application uses the active GitHub CLI account for its configured host.
     pub(crate) fn ambient() -> Self {
-        Self::using_gh(
+        Self::using_api(
             configured_api_url().unwrap_or_else(|| DEFAULT_API_URL.to_owned()),
-            gh::GhApi::system(),
+            Api::system(),
         )
     }
 
-    fn using_gh(api_url: String, gh: gh::GhApi) -> Self {
+    fn using_api(api_url: String, api: Api) -> Self {
         Self {
             web_site: url::Url::parse(&api_url).ok().as_ref().and_then(web_site),
             api_url,
-            gh: Some(gh),
+            api: Some(api),
             #[cfg(test)]
             fixture: None,
         }
@@ -89,12 +89,13 @@ impl GithubConnector {
         Self {
             api_url,
             web_site,
-            gh: None,
+            api: None,
             fixture: Some((transport, credentials)),
         }
     }
 
     fn gh_host(&self) -> Result<&str, SourceError> {
+        self.api_base_url()?;
         self.web_site
             .as_deref()
             .map(site_host)
@@ -107,19 +108,33 @@ impl GithubConnector {
             })
     }
 
-    fn validate_api_endpoint(&self, url: &str) -> Result<(), SourceError> {
-        if url == self.graphql_url()
-            || url
-                .strip_prefix(&self.api_url)
-                .and_then(|path| path.strip_prefix('/'))
-                .is_some_and(|path| !path.contains("://"))
-        {
-            Ok(())
-        } else {
-            Err(SourceError::Protocol(
-                "the source referred to an address outside its API".into(),
-            ))
-        }
+    fn validate_api_endpoint(&self, endpoint: &str) -> Result<url::Url, SourceError> {
+        let base = self.api_base_url()?;
+        let path_prefix = format!("{}/", base.path().trim_end_matches('/'));
+        url::Url::parse(endpoint)
+            .ok()
+            .filter(|url| {
+                url.origin() == base.origin()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.fragment().is_none()
+                    && (url.path().starts_with(&path_prefix) || endpoint == self.graphql_url())
+            })
+            .ok_or_else(|| {
+                SourceError::Protocol("the source referred to an address outside its API".into())
+            })
+    }
+
+    fn api_base_url(&self) -> Result<url::Url, SourceError> {
+        url::Url::parse(&self.api_url)
+            .ok()
+            .filter(credential_may_travel)
+            .ok_or_else(|| {
+                SourceError::InvalidConfiguration(vec![FieldIssue::for_field(
+                    API_URL_VARIABLE,
+                    "must be an https API address without credentials, a query, or a fragment",
+                )])
+            })
     }
 
     fn raw_request(
@@ -129,30 +144,9 @@ impl GithubConnector {
         body: Option<&[u8]>,
         deadline: Option<std::time::Instant>,
     ) -> Result<HttpResponse, SourceError> {
-        if !credential_may_travel(&self.api_url) {
-            return Err(SourceError::InvalidConfiguration(vec![
-                FieldIssue::for_field(
-                    API_URL_VARIABLE,
-                    "must be an https address (plain http is allowed only for localhost)",
-                ),
-            ]));
-        }
-        if let Some(gh) = &self.gh {
-            self.validate_api_endpoint(url)?;
-            let host = self.gh_host()?;
-            // An explicit authority can differ from the host gh uses to store
-            // credentials. Bind the login before contacting that API.
-            let requires_scope =
-                host.ends_with(".ghe.com") || self.web_site.as_deref() != Some(host);
-            let scoped = if requires_scope {
-                Some(gh.for_workflow(host)?)
-            } else {
-                None
-            };
-            return scoped
-                .as_ref()
-                .unwrap_or(gh)
-                .request(host, url, operation, body, deadline);
+        let url = self.validate_api_endpoint(url)?;
+        if let Some(api) = &self.api {
+            return api.request(self.gh_host()?, url.as_str(), operation, body, deadline);
         }
         #[cfg(test)]
         if let Some((transport, credentials)) = &self.fixture {
@@ -168,7 +162,7 @@ impl GithubConnector {
                 body: body.map(<[u8]>::to_vec),
             };
             check_publication_deadline(deadline)?;
-            return transport.send(&request).map_err(|error| {
+            return transport.send(&request, std::time::Duration::from_secs(30)).map_err(|error| {
                 if operation == Operation::Write && error.before_send {
                     SourceError::NotSent(format!("could not reach GitHub, so nothing was sent: {error}"))
                 } else if operation == Operation::Write {
@@ -309,31 +303,22 @@ impl GithubConnector {
         let mut permanent_issue_redirect =
             method == Method::Get && self.issue_api_locator(&url).is_some();
         for redirects in 0..=MAX_REDIRECTS {
-            if !self.is_api_url(&url) && url != self.graphql_url() {
-                return Err(SourceError::Protocol(
-                    "the source referred to an address outside its API".into(),
-                ));
-            }
             let operation = if method == Method::Post {
                 Operation::GraphQl
             } else {
                 Operation::Read
             };
             let response = self.raw_request(operation, &url, body.as_deref(), None)?;
-            if matches!(response.status, 301 | 302 | 307 | 308) {
+            if method == Method::Get && matches!(response.status, 301 | 302 | 303 | 307 | 308) {
                 let location = response
                     .header("location")
                     .ok_or_else(|| SourceError::Protocol("a redirect had no destination".into()))?;
-                url = if location.starts_with('/') {
-                    url::Url::parse(&url)
-                        .and_then(|base| base.join(location))
-                        .map_err(|_| {
-                            SourceError::Protocol("a redirect had an invalid destination".into())
-                        })?
-                        .to_string()
-                } else {
-                    location.to_owned()
-                };
+                url = url::Url::parse(&url)
+                    .and_then(|base| base.join(location))
+                    .map_err(|_| {
+                        SourceError::Protocol("a redirect had an invalid destination".into())
+                    })?
+                    .to_string();
                 permanent_issue_redirect &=
                     matches!(response.status, 301 | 308) && self.issue_api_locator(&url).is_some();
                 continue;
@@ -378,7 +363,10 @@ impl GithubConnector {
                 "GitHub refused {subject}; check that issues are enabled and the ticket content is accepted"
             ))
             .with_detail(format_args!("HTTP {status}"))),
-            // Redirects, other 2xx and server errors prove nothing.
+            status @ 300..=399 => Err(SourceError::Protocol(
+                "GitHub redirected the publication. Check whether it created the issue before sending again.".into(),
+            ).with_detail(format_args!("HTTP {status}"))),
+            // Other 2xx and server errors also leave the outcome uncertain.
             _ => match classify(response, &subject) {
                 Ok(_) => Err(SourceError::Protocol(
                     "GitHub answered the new issue with an unexpected success status".into(),
@@ -465,13 +453,16 @@ impl GithubConnector {
         Some(target)
     }
 
-    fn is_api_url(&self, url: &str) -> bool {
-        url.strip_prefix(&self.api_url)
-            .is_some_and(|rest| rest.starts_with('/'))
-    }
-
     fn issue_api_locator(&self, url: &str) -> Option<String> {
-        let path = url.strip_prefix(&self.api_url)?.strip_prefix("/repos/")?;
+        let url = self.validate_api_endpoint(url).ok()?;
+        let base = self.api_base_url().ok()?;
+        let path = url
+            .path()
+            .strip_prefix(base.path().trim_end_matches('/'))?
+            .strip_prefix("/repos/")?;
+        if url.query().is_some() {
+            return None;
+        }
         let (repository, number) = path.rsplit_once("/issues/")?;
         let locator = format!("{repository}#{number}");
         split_locator(&locator).ok()?;
@@ -508,25 +499,28 @@ impl GithubConnector {
 
 impl Connector for GithubConnector {
     fn for_connection(&self, _id: &str, config: &ConfigValues) -> Option<Box<dyn Connector>> {
-        let gh = self.gh.as_ref()?.for_account(configured_account(config));
+        let api = self.api.as_ref()?.for_account(configured_account(config));
         let api_url = config
             .get(SITE_CONFIG)
             .and_then(Value::as_str)
             .filter(|site| self.web_site.as_deref() != Some(*site))
             .map_or_else(|| self.api_url.clone(), api_url_for_host);
-        Some(Box::new(Self::using_gh(api_url, gh)))
+        Some(Box::new(Self::using_api(api_url, api)))
     }
 
     fn with_workflow_credentials(
         &self,
         config: &ConfigValues,
     ) -> Result<Option<Box<dyn Connector>>, SourceError> {
-        let Some(gh) = &self.gh else {
+        let Some(api) = &self.api else {
             return Ok(None);
         };
-        let gh = gh.with_account_if_unset(configured_account(config));
-        let scoped = gh.for_workflow(self.gh_host()?)?;
-        Ok(Some(Box::new(Self::using_gh(self.api_url.clone(), scoped))))
+        let api = api.with_account_if_unset(configured_account(config));
+        let scoped = api.for_workflow(self.gh_host()?)?;
+        Ok(Some(Box::new(Self::using_api(
+            self.api_url.clone(),
+            scoped,
+        ))))
     }
 
     fn effective_site(&self) -> Option<String> {
@@ -669,13 +663,13 @@ impl Connector for GithubConnector {
     }
 
     fn check_connection(&self, config: &ConfigValues) -> Result<ConnectionCheck, SourceError> {
-        if let Some(gh) = &self.gh
-            && gh.needs_named_scope(configured_account(config))
+        if let Some(api) = &self.api
+            && api.needs_named_scope(configured_account(config))
         {
-            let scoped = gh
+            let scoped = api
                 .with_account_if_unset(configured_account(config))
                 .for_workflow(self.gh_host()?)?;
-            return Self::using_gh(self.api_url.clone(), scoped).check_connection(config);
+            return Self::using_api(self.api_url.clone(), scoped).check_connection(config);
         }
         let response = self.get(
             &format!("{}/user", self.api_url),
@@ -729,13 +723,13 @@ impl Connector for GithubConnector {
         query: &str,
         config: &ConfigValues,
     ) -> Result<Vec<ChoiceOption>, SourceError> {
-        if let Some(gh) = &self.gh
-            && gh.needs_named_scope(configured_account(config))
+        if let Some(api) = &self.api
+            && api.needs_named_scope(configured_account(config))
         {
-            let scoped = gh
+            let scoped = api
                 .with_account_if_unset(configured_account(config))
                 .for_workflow(self.gh_host()?)?;
-            return Self::using_gh(self.api_url.clone(), scoped).options(field, query, config);
+            return Self::using_api(self.api_url.clone(), scoped).options(field, query, config);
         }
         let needle = query.to_lowercase();
         let mut options = Vec::new();
@@ -1142,7 +1136,7 @@ impl GithubConnector {
         &self,
         references: &[&ExternalRef],
     ) -> Option<Vec<ExternalIdentity>> {
-        self.gh.as_ref()?;
+        self.api.as_ref()?;
         let mut query = String::from("query TicketdEmptyConversations {");
         for (index, reference) in references.iter().enumerate() {
             self.check_issue_host(reference).ok()?;
@@ -1224,17 +1218,6 @@ impl GithubConnector {
         // A GitHub transfer can allocate a different REST ID. Require the old
         // issue path to redirect permanently to the exact new issue path, and
         // corroborate it with the destination's API and web links.
-        let target = target.or_else(|| {
-            if self.gh.is_none() || issue.reference.identity == reference.identity {
-                return None;
-            }
-            let proposed = value.get("url").and_then(Value::as_str)?;
-            self.issue_api_locator(proposed)?;
-            let head = self
-                .raw_request(Operation::VerifyRedirect, &url, None, None)
-                .ok()?;
-            (head.header("location")? == proposed).then(|| proposed.to_owned())
-        });
         let transferred_from = target
             .filter(|target| {
                 let Ok((destination, number)) = split_locator(&issue.reference.locator) else {
@@ -1461,7 +1444,9 @@ pub(crate) fn legacy_issue_origin_matches(provider: &str, stored: &str, incoming
 pub(super) fn legacy_site(issue_urls: &[String]) -> String {
     // Prior settings did not store the API host. An explicit API gateway can
     // differ from the hostname in a tracker’s human-readable issue links.
-    if let Some(api) = configured_api_url().filter(|api| credential_may_travel(api)) {
+    if let Some(api) = configured_api_url()
+        .filter(|api| url::Url::parse(api).is_ok_and(|url| credential_may_travel(&url)))
+    {
         return site_of(&api);
     }
     let mut sites = issue_urls.iter().filter_map(|text| {
@@ -1500,7 +1485,6 @@ fn require_repository(destination: &str) -> Result<(), SourceError> {
 }
 
 /// The headers of every authenticated request, with a JSON body when `json_body`.
-#[cfg(test)]
 fn request_headers(token: &credentials::Secret, json_body: bool) -> Vec<(String, String)> {
     let mut headers = vec![
         (
@@ -1532,16 +1516,12 @@ fn host_of(url: &str) -> String {
         .to_owned()
 }
 
-/// A token is sent only over https, or to this machine.
-fn credential_may_travel(api_url: &str) -> bool {
-    if api_url.starts_with("https://") {
-        return true;
-    }
-    api_url.starts_with("http://")
-        && matches!(
-            host_of(api_url).as_str(),
-            "localhost" | "127.0.0.1" | "[::1]"
-        )
+fn credential_may_travel(url: &url::Url) -> bool {
+    url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
 }
 
 pub(super) fn split_locator(locator: &str) -> Result<(&str, &str), SourceError> {

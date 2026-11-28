@@ -65,7 +65,11 @@ impl Fixture {
 struct Shared(Arc<Fixture>);
 
 impl HttpTransport for Shared {
-    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+    fn send(
+        &self,
+        request: &HttpRequest,
+        _timeout: std::time::Duration,
+    ) -> Result<HttpResponse, TransportError> {
         self.0.requests.lock().unwrap().push(request.clone());
         let hook = {
             let mut hook = self.0.on_request.lock().unwrap();
@@ -163,50 +167,56 @@ fn issue(id: u64, number: u64, repo: &str) -> Value {
 }
 
 #[test]
-fn repository_picker_filters_paginated_results_from_the_github_cli() {
-    let http = Arc::new(Fixture::default());
-    let mut connector = connector_at(DEFAULT_API_URL, &http, None);
-    connector.gh = Some(gh::GhApi::new(|args, body, auth, _| {
-        assert_eq!(&args[..4], ["api", "--hostname", "github.com", "--include"]);
-        assert!(matches!(auth, gh::Authentication::Ambient));
-        assert!(body.is_none());
-        let endpoint = gh_endpoint(args);
+fn repository_picker_filters_paginated_results_from_github() {
+    let api = test_api(|request| {
+        assert_eq!(request.method, Method::Get);
+        assert_eq!(request_token(request), "fixture-token");
+        let endpoint = api_endpoint(request);
         let first = "user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member";
         let next = "user/repos?affiliation=owner%2Ccollaborator%2Corganization_member&page=2&per_page=100&sort=pushed";
-        let (page, link) = match endpoint {
-            endpoint if endpoint == first => (
+        match endpoint {
+            endpoint if endpoint == first => ok_with(
                 json!([{"full_name": "acme/gizmo", "private": false}]),
-                format!("Link: <https://api.github.com/{next}>; rel=\"next\"\r\n"),
+                &[(
+                    "link",
+                    &format!("<https://api.github.com/{next}>; rel=\"next\""),
+                )],
             ),
-            endpoint if endpoint == next => (
-                json!([{"full_name": "acme/widgets", "private": true}]),
-                String::new(),
-            ),
+            endpoint if endpoint == next => {
+                ok(json!([{"full_name": "acme/widgets", "private": true}]))
+            }
             _ => panic!("unexpected GitHub endpoint: {endpoint}"),
-        };
-        Ok(gh::Output {
-            success: true,
-            stdout: format!(
-                "HTTP/2.0 200 OK\r\n{link}Content-Type: application/json\r\n\r\n{page}"
-            )
-            .into_bytes(),
-            stderr: Vec::new(),
-        })
-    }));
+        }
+    });
+    let connector = GithubConnector::using_api(DEFAULT_API_URL.into(), api);
     let options = connector
         .options("repositories", "WIDGET", &ConfigValues::new())
         .unwrap();
     assert_eq!(options.len(), 1);
     assert_eq!(options[0].value, "acme/widgets");
     assert_eq!(options[0].description.as_deref(), Some("Private"));
-    assert!(http.urls().is_empty());
 }
 
-fn gh_endpoint<'a>(args: &[&'a str]) -> &'a str {
-    let endpoint = args.last().copied().unwrap_or_default();
-    endpoint
+fn test_api(
+    send: impl Fn(&HttpRequest) -> Result<HttpResponse, TransportError> + Send + Sync + 'static,
+) -> Api {
+    Api::new(|_, _, _| Ok(Secret::new("fixture-token")), send)
+}
+
+fn api_endpoint(request: &HttpRequest) -> &str {
+    request
+        .url
         .strip_prefix("https://api.github.com/")
-        .unwrap_or(endpoint)
+        .unwrap_or(&request.url)
+}
+
+fn request_token(request: &HttpRequest) -> &str {
+    request
+        .headers
+        .iter()
+        .find(|(name, _)| name == "Authorization")
+        .and_then(|(_, value)| value.strip_prefix("Bearer "))
+        .expect("GitHub request has a bearer credential")
 }
 
 fn public_issue(id: u64, number: u64, repository: &str) -> Value {
@@ -2287,15 +2297,20 @@ fn a_repository_is_read_under_its_assignee_and_labels() {
 }
 
 #[test]
-fn a_credential_is_never_sent_over_plain_http_except_to_this_machine() {
+fn a_credential_requires_a_valid_https_api_address() {
     for (url, allowed) in [
         ("https://ghe.corp.example/api/v3", true),
         ("http://ghe.corp.example/api/v3", false),
-        ("http://localhost:8080", true),
-        ("http://127.0.0.1:9", true),
-        ("http://localhost.evil.example", false),
+        ("http://localhost:8080", false),
+        ("https://ghe.corp.example:9443/api/v3", true),
+        ("https://user@ghe.corp.example/api/v3", false),
+        ("https://ghe.corp.example/api/v3?query=1", false),
     ] {
-        assert_eq!(credential_may_travel(url), allowed, "{url}");
+        assert_eq!(
+            credential_may_travel(&url::Url::parse(url).unwrap()),
+            allowed,
+            "{url}"
+        );
     }
     let fixture = Arc::new(Fixture::default());
     let connector = GithubConnector::new(
@@ -2365,20 +2380,19 @@ fn the_credential_is_sent_only_to_the_api_and_redirects_stay_there() {
         );
     }
 
-    // A redirect, or a forged paging link, to another host is refused unsent.
-    let (fixture, engine) = setup(Some(TOKEN));
-    fixture.respond(
-        &url,
-        ok_with(json!({}), &[("location", "https://evil.example/steal")]).map(|mut r| {
-            r.status = 302;
-            r
-        }),
-    );
-    assert_eq!(
-        discover_all(&engine, &values).unwrap_err().code(),
-        "protocol"
-    );
-    assert_eq!(fixture.urls(), std::slice::from_ref(&url));
+    for outside in [
+        "https://other.example/next".to_owned(),
+        format!("http://{}/next", host_of(API)),
+        format!("https://{}:8443/next", host_of(API)),
+    ] {
+        let (fixture, engine) = setup(Some(TOKEN));
+        fixture.respond(&url, status(302, json!(null), &[("location", &outside)]));
+        assert_eq!(
+            discover_all(&engine, &values).unwrap_err().code(),
+            "protocol"
+        );
+        assert_eq!(fixture.urls(), std::slice::from_ref(&url));
+    }
 
     let (fixture, engine) = setup(Some(TOKEN));
     fixture.respond(
@@ -3521,16 +3535,11 @@ fn removing_a_rule_during_auth_preflight_prevents_dispatch_without_a_project_des
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workspace.sqlite3");
     let remove = Arc::new(AtomicBool::new(false));
-    let gh = gh::GhApi::new({
+    let api = test_api({
         let path = path.clone();
         let remove = remove.clone();
-        move |args, _, _, _| {
-            let response = match gh_endpoint(args) {
-                "github.com" if args[0] == "auth" => gh::Output {
-                    success: true,
-                    stdout: b"fixture-token".to_vec(),
-                    stderr: Vec::new(),
-                },
+        move |request: &HttpRequest| {
+            let response = match api_endpoint(request) {
                 "user" => {
                     if remove.swap(false, Ordering::AcqRel) {
                         crate::Workspace::open(&path)
@@ -3538,10 +3547,10 @@ fn removing_a_rule_during_auth_preflight_prevents_dispatch_without_a_project_des
                             .remove_github_repository("github.com/o/r")
                             .unwrap();
                     }
-                    recorded_gh(200, &json!({"id": 1, "login": "octo"}))
+                    recorded_response(200, &json!({"id": 1, "login": "octo"}))
                 }
-                "repos/o/r/issues?state=open&per_page=100" => recorded_gh(200, &json!([])),
-                "repos/o/r/issues" => recorded_gh(201, &public_issue(107, 7, "o/r")),
+                "repos/o/r/issues?state=open&per_page=100" => recorded_response(200, &json!([])),
+                "repos/o/r/issues" => recorded_response(201, &public_issue(107, 7, "o/r")),
                 endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
             };
             Ok(response)
@@ -3549,9 +3558,9 @@ fn removing_a_rule_during_auth_preflight_prevents_dispatch_without_a_project_des
     });
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_gh(
+        .register(Box::new(GithubConnector::using_api(
             DEFAULT_API_URL.into(),
-            gh,
+            api,
         )))
         .unwrap();
     let mut workspace = crate::Workspace::open(path).unwrap();
@@ -3595,7 +3604,7 @@ fn removing_a_rule_during_auth_preflight_prevents_dispatch_without_a_project_des
 }
 
 #[test]
-fn publication_keeps_its_verified_login_and_recovers_a_lost_answer_without_repeating_the_write() {
+fn publication_keeps_its_verified_login_and_recovers_a_redirect_without_repeating_the_write() {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use crate::source::{
@@ -3605,83 +3614,66 @@ fn publication_keeps_its_verified_login_and_recovers_a_lost_answer_without_repea
     let active_changed = Arc::new(AtomicBool::new(false));
     let armed = Arc::new(AtomicBool::new(false));
     let writes = Arc::new(AtomicUsize::new(0));
-    let gh = gh::GhApi::new({
-        let active_changed = active_changed.clone();
-        let armed = armed.clone();
-        let writes = writes.clone();
-        move |args, input, auth, _| {
-            if args[0] == "auth" {
-                if matches!(auth, gh::Authentication::NamedLookup) {
-                    return Ok(gh::Output {
-                        success: false,
-                        stdout: Vec::new(),
-                        stderr: b"no stored GitHub CLI credentials".to_vec(),
-                    });
-                }
-                assert!(matches!(auth, gh::Authentication::Ambient));
-                let token = if active_changed.load(Ordering::Acquire) {
-                    "different-credential"
-                } else {
-                    "first-credential"
-                };
-                return Ok(gh::Output {
-                    success: true,
-                    stdout: token.as_bytes().to_vec(),
-                    stderr: Vec::new(),
-                });
+    let token_changed = active_changed.clone();
+    let api = Api::new(
+        move |host, account, _| {
+            assert_eq!(host, "github.com");
+            if account.is_some() {
+                return Err(missing_credential());
             }
-            let endpoint = gh_endpoint(args);
-            let body = match endpoint {
-                "user" => {
-                    if matches!(auth, gh::Authentication::Scoped("different-credential")) {
-                        return Ok(recorded_gh(200, &json!({"id": 2, "login": "other"})));
+            Ok(Secret::new(if token_changed.load(Ordering::Acquire) {
+                "different-credential"
+            } else {
+                "first-credential"
+            }))
+        },
+        {
+            let active_changed = active_changed.clone();
+            let armed = armed.clone();
+            let writes = writes.clone();
+            move |request: &HttpRequest| {
+                let endpoint = api_endpoint(request);
+                let body = match endpoint {
+                    "user" if request_token(request) == "different-credential" => {
+                        json!({"id": 2, "login": "other"})
                     }
-                    assert!(matches!(
-                        auth,
-                        gh::Authentication::Scoped("first-credential")
-                    ));
-                    if armed.load(Ordering::Acquire) {
-                        active_changed.store(true, Ordering::Release);
+                    "user" => {
+                        assert_eq!(request_token(request), "first-credential");
+                        if armed.load(Ordering::Acquire) {
+                            active_changed.store(true, Ordering::Release);
+                        }
+                        json!({"id": 1, "login": "octo"})
                     }
-                    json!({"id": 1, "login": "octo"})
-                }
-                "repos/o/r/issues?state=open&per_page=100" => json!([]),
-                "repos/o/r/issues" => {
-                    assert!(matches!(
-                        auth,
-                        gh::Authentication::Scoped("first-credential")
-                    ));
-                    writes.fetch_add(1, Ordering::AcqRel);
-                    let body: Value = serde_json::from_slice(input.unwrap()).unwrap();
-                    assert_eq!(body["title"], "Publish this ticket");
-                    return Ok(gh::Output {
-                        success: false,
-                        stdout: Vec::new(),
-                        stderr: b"connection reset after sending".to_vec(),
-                    });
-                }
-                "repos/o/r/issues/7" => {
-                    assert!(matches!(
-                        auth,
-                        gh::Authentication::Scoped("first-credential")
-                    ));
-                    let mut remote = public_issue(107, 7, "o/r");
-                    remote["title"] = json!("Publish this ticket");
-                    remote["body"] = json!("");
-                    remote["user"] = json!({"id": 1, "login": "octo"});
-                    remote["created_at"] = json!("2026-01-02T00:00:00Z");
-                    remote
-                }
-                _ => panic!("unexpected GitHub endpoint: {endpoint}"),
-            };
-            Ok(recorded_gh(200, &body))
-        }
-    });
+                    "repos/o/r/issues?state=open&per_page=100" => json!([]),
+                    "repos/o/r/issues" => {
+                        assert_eq!(request.method, Method::Post);
+                        assert_eq!(request_token(request), "first-credential");
+                        writes.fetch_add(1, Ordering::AcqRel);
+                        let body: Value =
+                            serde_json::from_slice(request.body.as_deref().unwrap()).unwrap();
+                        assert_eq!(body["title"], "Publish this ticket");
+                        return status(302, json!(null), &[("location", "/unconfirmed")]);
+                    }
+                    "repos/o/r/issues/7" => {
+                        assert_eq!(request_token(request), "first-credential");
+                        let mut remote = public_issue(107, 7, "o/r");
+                        remote["title"] = json!("Publish this ticket");
+                        remote["body"] = json!("");
+                        remote["user"] = json!({"id": 1, "login": "octo"});
+                        remote["created_at"] = json!("2026-01-02T00:00:00Z");
+                        remote
+                    }
+                    _ => panic!("unexpected GitHub endpoint: {endpoint}"),
+                };
+                Ok(recorded_response(200, &body))
+            }
+        },
+    );
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_gh(
+        .register(Box::new(GithubConnector::using_api(
             DEFAULT_API_URL.into(),
-            gh,
+            api,
         )))
         .unwrap();
     let directory = tempfile::tempdir().unwrap();
@@ -3739,29 +3731,24 @@ fn a_project_publication_syncs_without_discovering_issues_until_a_rule_is_saved(
     use crate::source::{GithubRepositoryRule, PublishOptions, RefreshOptions};
 
     let allow_discovery = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let gh = gh::GhApi::new({
+    let api = test_api({
         let allow_discovery = allow_discovery.clone();
-        move |args, _, _, _| {
-            let response = match gh_endpoint(args) {
-                "github.com" if args[0] == "auth" => gh::Output {
-                    success: true,
-                    stdout: b"fixture-token".to_vec(),
-                    stderr: Vec::new(),
-                },
-                "user" => recorded_gh(200, &json!({"id": 1, "login": "octo"})),
-                "repos/o/r/issues" => recorded_gh(201, &public_issue(107, 7, "o/r")),
+        move |request: &HttpRequest| {
+            let response = match api_endpoint(request) {
+                "user" => recorded_response(200, &json!({"id": 1, "login": "octo"})),
+                "repos/o/r/issues" => recorded_response(201, &public_issue(107, 7, "o/r")),
                 "repos/o/r/issues/7" => {
                     let mut issue = public_issue(107, 7, "o/r");
                     issue["title"] = json!("Changed on GitHub");
-                    recorded_gh(200, &issue)
+                    recorded_response(200, &issue)
                 }
                 "repos/o/r/issues/7/comments?per_page=100"
-                | "repos/o/r/issues/7/events?per_page=100" => recorded_gh(200, &json!([])),
+                | "repos/o/r/issues/7/events?per_page=100" => recorded_response(200, &json!([])),
                 "repos/o/r/issues?state=open&per_page=100" => {
                     assert!(allow_discovery.load(std::sync::atomic::Ordering::Acquire));
-                    recorded_gh(200, &json!([]))
+                    recorded_response(200, &json!([]))
                 }
-                "graphql" => recorded_gh(200, &json!({"data": {}})),
+                "graphql" => recorded_response(200, &json!({"data": {}})),
                 endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
             };
             Ok(response)
@@ -3769,9 +3756,9 @@ fn a_project_publication_syncs_without_discovering_issues_until_a_rule_is_saved(
     });
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_gh(
+        .register(Box::new(GithubConnector::using_api(
             DEFAULT_API_URL.into(),
-            gh,
+            api,
         )))
         .unwrap();
     let directory = tempfile::tempdir().unwrap();
@@ -3869,38 +3856,30 @@ fn a_project_publication_syncs_without_discovering_issues_until_a_rule_is_saved(
 
 #[test]
 fn the_project_account_resolver_uses_a_pin_without_an_import_rule_and_can_clear_it() {
-    let gh = gh::GhApi::new(|args, _, auth, _| {
-        if args[0] == "auth" {
-            let token = match auth {
-                gh::Authentication::Ambient => "ambient-credential",
-                gh::Authentication::NamedLookup => {
-                    assert_eq!(
-                        args,
-                        ["auth", "token", "--hostname", "github.com", "--user", "pat"]
-                    );
-                    "pinned-credential"
-                }
-                gh::Authentication::Scoped(_) => panic!("unexpected scoped lookup"),
+    let api = Api::new(
+        |host, account, _| {
+            assert_eq!(host, "github.com");
+            Ok(Secret::new(match account {
+                None => "ambient-credential",
+                Some("pat") => "pinned-credential",
+                Some(account) => panic!("unexpected account lookup {account}"),
+            }))
+        },
+        |request: &HttpRequest| {
+            assert_eq!(request.url, "https://api.github.com/user");
+            let account = match request_token(request) {
+                "pinned-credential" => json!({ "id": 22, "login": "pat" }),
+                "ambient-credential" => json!({ "id": 1, "login": "octo" }),
+                _ => panic!("account was not scoped"),
             };
-            return Ok(gh::Output {
-                success: true,
-                stdout: token.as_bytes().to_vec(),
-                stderr: Vec::new(),
-            });
-        }
-        assert_eq!(args.last(), Some(&"https://api.github.com/user"));
-        let account = match auth {
-            gh::Authentication::Scoped("pinned-credential") => json!({ "id": 22, "login": "pat" }),
-            gh::Authentication::Scoped("ambient-credential") => json!({ "id": 1, "login": "octo" }),
-            _ => panic!("account was not scoped"),
-        };
-        Ok(recorded_gh(200, &account))
-    });
+            Ok(recorded_response(200, &account))
+        },
+    );
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_gh(
+        .register(Box::new(GithubConnector::using_api(
             DEFAULT_API_URL.into(),
-            gh,
+            api,
         )))
         .unwrap();
     let directory = tempfile::tempdir().unwrap();
@@ -3956,35 +3935,32 @@ fn a_migrated_ticket_still_refreshes_after_its_issue_moved_outside_import_rules(
          INSERT INTO source_connection_tickets VALUES ('moved','github');",
     ).unwrap();
     drop(fixture);
-    let gh = gh::GhApi::new(|args, _, auth, _| {
-        let response = match gh_endpoint(args) {
-            "github.com" if args[0] == "auth" => gh::Output {
-                success: true,
-                stdout: b"fixture-token".to_vec(),
-                stderr: Vec::new(),
-            },
+    let api = test_api(|request: &HttpRequest| {
+        let response = match api_endpoint(request) {
             "user" => {
-                assert!(matches!(auth, gh::Authentication::Scoped("fixture-token")));
-                recorded_gh(200, &json!({ "id": 1, "login": "octo" }))
+                assert_eq!(request_token(request), "fixture-token");
+                recorded_response(200, &json!({ "id": 1, "login": "octo" }))
             }
             "repos/o/destination/issues/7" => {
                 let mut issue = public_issue(107, 7, "o/destination");
                 issue["title"] = json!("After transfer");
-                recorded_gh(200, &issue)
+                recorded_response(200, &issue)
             }
             "repos/o/original/issues?state=open&per_page=100"
             | "repos/o/destination/issues/7/comments?per_page=100"
-            | "repos/o/destination/issues/7/events?per_page=100" => recorded_gh(200, &json!([])),
-            "graphql" => recorded_gh(200, &json!({"data": {}})),
+            | "repos/o/destination/issues/7/events?per_page=100" => {
+                recorded_response(200, &json!([]))
+            }
+            "graphql" => recorded_response(200, &json!({"data": {}})),
             endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
         };
         Ok(response)
     });
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_gh(
+        .register(Box::new(GithubConnector::using_api(
             DEFAULT_API_URL.into(),
-            gh,
+            api,
         )))
         .unwrap();
     let mut workspace = crate::Workspace::open(path).unwrap();
@@ -4043,33 +4019,24 @@ fn a_migrated_ticket_still_refreshes_after_its_issue_moved_outside_import_rules(
     assert!(report.failures.is_empty(), "{report:?}");
 }
 
-fn recorded_gh(status: u16, body: &Value) -> gh::Output {
-    gh::Output {
-        success: (200..300).contains(&status),
-        stdout: format!(
-            "HTTP/2.0 {status} recorded\r\nDate: Thu, 01 Jan 2026 00:00:00 GMT\r\nContent-Type: application/json\r\n\r\n{body}"
-        ).into_bytes(),
-        stderr: Vec::new(),
+fn recorded_response(status: u16, body: &Value) -> HttpResponse {
+    HttpResponse {
+        status,
+        headers: [("date".into(), "Thu, 01 Jan 2026 00:00:00 GMT".into())].into(),
+        body: body.to_string().into_bytes(),
     }
 }
 
 #[test]
 fn refresh_batches_empty_conversations_and_reads_existing_events_with_their_rest_ids() {
-    let gh = gh::GhApi::new(|args, input, _, _| {
-        if args[0] == "auth" {
-            return Ok(gh::Output {
-                success: true,
-                stdout: b"fixture".to_vec(),
-                stderr: Vec::new(),
-            });
-        }
-        let body = match gh_endpoint(args) {
+    let api = test_api(|request: &HttpRequest| {
+        let body = match api_endpoint(request) {
             "user" => json!({"id": 1, "login": "octo"}),
             "repos/o/r/issues?state=open&per_page=100" => {
                 json!([public_issue(107, 7, "o/r"), public_issue(108, 8, "o/r"),])
             }
             "graphql" => {
-                let body: Value = serde_json::from_slice(input.unwrap()).unwrap();
+                let body: Value = serde_json::from_slice(request.body.as_deref().unwrap()).unwrap();
                 let query = body["query"].as_str().unwrap();
                 assert!(query.contains("i0:"));
                 assert!(query.contains("i1:"));
@@ -4092,13 +4059,13 @@ fn refresh_batches_empty_conversations_and_reads_existing_events_with_their_rest
             }]),
             endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
         };
-        Ok(recorded_gh(200, &body))
+        Ok(recorded_response(200, &body))
     });
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_gh(
+        .register(Box::new(GithubConnector::using_api(
             DEFAULT_API_URL.into(),
-            gh,
+            api,
         )))
         .unwrap();
     let directory = tempfile::tempdir().unwrap();
@@ -4134,26 +4101,24 @@ fn refresh_batches_empty_conversations_and_reads_existing_events_with_their_rest
 }
 
 #[test]
-fn the_github_cli_confirms_each_permanent_hop_of_a_transferred_issue() {
-    let gh = gh::GhApi::new(|args, _, _, _| {
-        assert_eq!(
-            args.last(),
-            Some(&"https://api.github.com/repos/o/one/issues/7")
-        );
-        if !args.windows(2).any(|pair| pair == ["--method", "HEAD"]) {
-            return Ok(recorded_gh(200, &public_issue(785, 10, "o/two")));
+fn the_https_transport_confirms_each_permanent_hop_of_a_transferred_issue() {
+    let api = test_api(|request| match api_endpoint(request) {
+        "repos/o/one/issues/7" => status(
+            301,
+            json!(null),
+            &[("location", "/repos/o/renamed/issues/7")],
+        ),
+        "repos/o/renamed/issues/7" => {
+            status(308, json!(null), &[("location", "/repos/o/two/issues/10")])
         }
-        Ok(gh::Output {
-            success: true,
-            stdout: b"< HTTP/2.0 301 Moved Permanently\n< Location: /repos/o/renamed/issues/7\n\n< HTTP/2.0 308 Permanent Redirect\n< Location: /repos/o/two/issues/10\n\n< HTTP/2.0 200 OK\n\n".to_vec(),
-            stderr: Vec::new(),
-        })
+        "repos/o/two/issues/10" => Ok(recorded_response(200, &public_issue(785, 10, "o/two"))),
+        endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
     });
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_gh(
+        .register(Box::new(GithubConnector::using_api(
             DEFAULT_API_URL.into(),
-            gh,
+            api,
         )))
         .unwrap();
     let original = ExternalRef {
@@ -4187,20 +4152,13 @@ fn removing_a_repository_during_refresh_preserves_its_tickets_and_leaves_the_oth
     let removing = Arc::new(AtomicBool::new(false));
     let changed = Arc::new(AtomicBool::new(false));
     let removed = Arc::new(AtomicBool::new(false));
-    let gh = gh::GhApi::new({
+    let api = test_api({
         let removing = removing.clone();
         let changed = changed.clone();
         let removed = removed.clone();
         let path = path.clone();
-        move |args, _, _, _| {
-            if args[0] == "auth" {
-                return Ok(gh::Output {
-                    success: true,
-                    stdout: b"fixture".to_vec(),
-                    stderr: Vec::new(),
-                });
-            }
-            let endpoint = gh_endpoint(args);
+        move |request: &HttpRequest| {
+            let endpoint = api_endpoint(request);
             assert!(
                 !removed.load(Ordering::Acquire) || !endpoint.starts_with("repos/o/one/"),
                 "refreshed the removed repository: {endpoint}"
@@ -4234,14 +4192,14 @@ fn removing_a_repository_during_refresh_preserves_its_tickets_and_leaves_the_oth
                 endpoint if endpoint.ends_with("per_page=100") => json!([]),
                 _ => panic!("unexpected GitHub endpoint: {endpoint}"),
             };
-            Ok(recorded_gh(200, &body))
+            Ok(recorded_response(200, &body))
         }
     });
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_gh(
+        .register(Box::new(GithubConnector::using_api(
             DEFAULT_API_URL.into(),
-            gh,
+            api,
         )))
         .unwrap();
     let rule = |repository: &str| GithubRepositoryRule {
@@ -4329,21 +4287,18 @@ fn removing_a_repository_during_refresh_preserves_its_tickets_and_leaves_the_oth
 
 #[test]
 fn a_custom_port_uses_a_stored_token_and_the_exact_api_url() {
-    let gh = gh::GhApi::new(|args, _, auth, _| {
-        if args[0] == "auth" {
-            assert_eq!(args, ["auth", "token", "--hostname", "git.example"]);
-            assert!(matches!(auth, gh::Authentication::Ambient));
-            return Ok(gh::Output {
-                success: true,
-                stdout: b"fixture-only".to_vec(),
-                stderr: Vec::new(),
-            });
-        }
-        assert_eq!(args.last(), Some(&"https://git.example:8443/api/v3/user"));
-        assert!(matches!(auth, gh::Authentication::Scoped("fixture-only")));
-        Ok(recorded_gh(200, &json!({"id": 1, "login": "octo"})))
-    });
-    let connector = GithubConnector::using_gh("https://git.example:8443/api/v3".into(), gh);
+    let api = Api::new(
+        |host, account, _| {
+            assert_eq!((host, account), ("git.example", None));
+            Ok(Secret::new("fixture-only"))
+        },
+        |request: &HttpRequest| {
+            assert_eq!(request.url, "https://git.example:8443/api/v3/user");
+            assert_eq!(request_token(request), "fixture-only");
+            Ok(recorded_response(200, &json!({"id": 1, "login": "octo"})))
+        },
+    );
+    let connector = GithubConnector::using_api("https://git.example:8443/api/v3".into(), api);
     let check = connector
         .check_connection(&config(json!({"repositories": ["o/r"]})))
         .unwrap();
@@ -4354,25 +4309,16 @@ fn a_custom_port_uses_a_stored_token_and_the_exact_api_url() {
 #[test]
 fn an_explicit_github_destination_can_publish_without_a_rule_or_project() {
     use crate::source::{AttemptState, PublishOptions};
-    let gh = gh::GhApi::new(|args, _, _, _| {
-        if args[0] == "auth" {
-            return Ok(gh::Output {
-                success: true,
-                stdout: b"fixture-only".to_vec(),
-                stderr: Vec::new(),
-            });
-        }
-        match gh_endpoint(args) {
-            "user" => Ok(recorded_gh(200, &json!({"id": 1, "login": "octo"}))),
-            "repos/o/r/issues" => Ok(recorded_gh(201, &public_issue(107, 7, "o/r"))),
-            endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
-        }
+    let api = test_api(|request: &HttpRequest| match api_endpoint(request) {
+        "user" => Ok(recorded_response(200, &json!({"id": 1, "login": "octo"}))),
+        "repos/o/r/issues" => Ok(recorded_response(201, &public_issue(107, 7, "o/r"))),
+        endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
     });
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_gh(
+        .register(Box::new(GithubConnector::using_api(
             DEFAULT_API_URL.into(),
-            gh,
+            api,
         )))
         .unwrap();
     let directory = tempfile::tempdir().unwrap();
@@ -4410,15 +4356,8 @@ fn recovering_without_the_original_github_login_tracks_the_issue_and_allows_repl
     ).unwrap();
     drop(fixture);
 
-    let gh = gh::GhApi::new(|args, _, _, _| {
-        if args[0] == "auth" {
-            return Ok(gh::Output {
-                success: true,
-                stdout: b"fixture-only".to_vec(),
-                stderr: Vec::new(),
-            });
-        }
-        let response = match gh_endpoint(args) {
+    let api = test_api(|request: &HttpRequest| {
+        let response = match api_endpoint(request) {
             "user" => json!({"id": 1, "login": "octo"}),
             "repos/o/r/issues/7" => {
                 let mut issue = public_issue(107, 7, "o/r");
@@ -4433,13 +4372,13 @@ fn recovering_without_the_original_github_login_tracks_the_issue_and_allows_repl
             "graphql" => json!({"data": {}}),
             endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
         };
-        Ok(recorded_gh(200, &response))
+        Ok(recorded_response(200, &response))
     });
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_gh(
+        .register(Box::new(GithubConnector::using_api(
             DEFAULT_API_URL.into(),
-            gh,
+            api,
         )))
         .unwrap();
 
@@ -4473,13 +4412,12 @@ fn recovering_without_the_original_github_login_tracks_the_issue_and_allows_repl
 fn an_explicit_github_destination_keeps_the_configured_allowlist_across_hosts() {
     use crate::source::{Eligibility, IneligibleReason, PublicationError, PublishOptions};
 
-    let gh =
-        gh::GhApi::new(|_, _, _, _| panic!("an ineligible preview or publication called GitHub"));
+    let api = test_api(|_| panic!("an ineligible preview or publication called GitHub"));
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_gh(
+        .register(Box::new(GithubConnector::using_api(
             DEFAULT_API_URL.into(),
-            gh,
+            api,
         )))
         .unwrap();
     let directory = tempfile::tempdir().unwrap();

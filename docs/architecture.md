@@ -1158,12 +1158,14 @@ The code lives in `ticketd_core::source`, from the inside out:
   configuration, walks pages with a progress guard, de-duplicates by external
   identity, bounds previews, and holds no database handle.
 - **Connectors** translate tracker data. The built-in GitHub connector uses
-  a bounded, non-interactive `gh` process for each GitHub request. It shares a
+  a bounded, non-interactive `gh` process to resolve credentials. Its HTTPS
+  client follows validated same-origin redirects for GET requests. It shares a
   bounded conditional REST cache scoped to the verified credential, batches
   issue conversation probes with GraphQL, and pauses a rate-limited host and
-  API bucket until reset. Issue publication is dispatched once.
-  [ADR 0028](adr/0028-github-goes-through-the-github-cli.md) describes the move
-  to one GitHub integration through the GitHub CLI. Linear implements the
+  API bucket until reset. Issue publication is dispatched once and returns the
+  original response to the publication workflow.
+  [ADR 0028](adr/0028-github-goes-through-the-github-cli.md) explains the transport
+  and account selection. Linear implements the
   Rust SDK's `Extension` trait and uses the same process adapter as locally
   installed or linked extensions.
 - **Workflows** (`source/tracking.rs`, `publication.rs`, `takeover.rs`,

@@ -1,4 +1,4 @@
-//! Credentials supplied to older connector fixtures.
+//! A GitHub CLI credential held only for the current workflow.
 
 /// A credential. Its `Debug` output is redacted and it has no `Display`.
 #[derive(Clone)]
@@ -21,6 +21,7 @@ impl std::fmt::Debug for Secret {
     }
 }
 
+#[cfg(test)]
 pub(crate) trait CredentialSource: Send + Sync {
     /// The token to use now, or `None` when none is available.
     fn token(&self) -> Option<Secret>;

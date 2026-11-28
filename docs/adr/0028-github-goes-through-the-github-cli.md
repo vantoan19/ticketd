@@ -1,35 +1,38 @@
-# GitHub goes through the GitHub CLI
+# GitHub sign-in uses the GitHub CLI
 
-ticketd currently calls GitHub's API with a credential from the environment or
-from `gh auth token`. It checks the account and keeps connection settings that
-repeat parts of the GitHub CLI's account and host configuration. We will use the
-person's GitHub CLI login and run GitHub integration requests through `gh`. This
-gives ticketd the same accounts and hosts the person uses in their terminal.
+Ticketd uses the person's GitHub CLI login for one built-in integration per
+device. Ticketd previously accepted its own GitHub token override. Using the
+GitHub CLI as the credential source gives both tools the same accounts and
+hosts.
 
-## Process and credentials
+## Sign-in and requests
 
-Ticketd runs `gh api` with an explicit host, disabled prompts and a request
-deadline. It keeps the scoped credentials and network calls inside `gh`. The
-environment variables supported by `gh` continue to work. Ticketd's GitHub token
-overrides retire when the migration is complete.
+Sign-in runs `gh auth login --web`. Ticketd retrieves the active credential
+using a bounded, non-interactive `gh auth token --hostname HOST` call.
+A Project can pin another GitHub CLI login on that host. Ticketd adds
+`--user LOGIN` and clears ambient token overrides for that lookup. If the
+login is unavailable, its requests stop with an explanation. The active
+login continues to honor the token environment variables supported by `gh`.
+Ticketd keeps credentials in memory for the workflow and keeps them out of
+storage, logs, and diagnostics.
 
-The integration uses the active login for a repository's host. A Project may
-pin another `gh` login on that host. For a pin, ticketd reads `gh auth token
---hostname HOST --user LOGIN` and passes the result only in the environment of
-the child making the request. Ticketd keeps no token in storage, logs or
-diagnostics. If that login is unavailable, its requests stop with an explanation.
+Ticketd sends API requests directly with a bounded HTTPS client. The client
+returns redirect responses without following them. The connector can follow
+a GET redirect after checking that the destination stays on the configured
+HTTPS origin and under its API root. This preserves repository moves without
+allowing an authenticated request to change host, port, or scheme.
 
 ## Refresh cost and outcomes
 
-A `gh` process adds startup time to each invocation. Batch GitHub reads with
-GraphQL and use conditional REST reads where supported. Reuse the cached
-representation on an authenticated `304`. Compare launch count, GitHub request
-count and elapsed time for first import and unchanged refresh on the same
-repositories as the previous transport.
+Batch GitHub reads with GraphQL and use conditional REST reads where
+supported. Reuse the cached representation on an authenticated `304`. Share
+the credential between the account check and the requests in a workflow.
 
 Retry idempotent reads only. A confirmed rate limit pauses requests for that
-host and API bucket until reset. A failed response can follow a successful
-write, so the publication workflow keeps its uncertain-result recovery rules.
+host and API bucket until reset. A publication POST stops at the first
+response. If a redirect or transport failure leaves the outcome uncertain,
+Ticketd keeps the attempt pending and uses its existing recovery workflow
+before another send.
 
 ## Integration
 
@@ -44,7 +47,3 @@ each repository. Publication recovery retains the original site, account
 identity, and tracker clock. The format step saves legacy account and rule
 candidates without invoking the GitHub CLI. A later account check reconciles
 them with the verified active login and reports cases that require review.
-
-The repository picker, issue import, refresh, publication and recovery use the
-GitHub CLI. Each workflow uses the same credential for its account check and
-subsequent requests.
