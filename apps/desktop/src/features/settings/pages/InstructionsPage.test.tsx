@@ -100,7 +100,7 @@ function renderInstructions(
         guides.push(copy);
         return copy;
       }
-      case "save_document":
+      case "save_document": {
         if (!guide || !args || !("title" in args) || !("body" in args))
           throw new Error("Expected the guide title and body");
         const saved = {
@@ -112,6 +112,7 @@ function renderInstructions(
         };
         guides[guides.indexOf(guide)] = saved;
         return saved;
+      }
       case "show_document":
         return guide;
       case "document_version":

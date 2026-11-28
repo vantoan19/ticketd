@@ -235,7 +235,7 @@ export function InstructionsEditor({
               (afterSave) => (
                 <span className="document-meta-part">
                   Workflow guide
-                  <span className="document-meta-sep" aria-hidden>
+                  <span className="text-(--disabled-foreground)" aria-hidden>
                     ·
                   </span>
                   <Button
