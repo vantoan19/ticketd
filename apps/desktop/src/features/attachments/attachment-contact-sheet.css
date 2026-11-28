@@ -1,0 +1,122 @@
+.attachment-contact-sheet {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.attachment-contact-sheet .ui-pane-header-title {
+  flex: 1 1 auto;
+}
+.attachment-contact-sheet .ui-pane-header-title > .attachment-contact-heading {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.attachment-contact-heading h2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+.attachment-contact-sheet .ui-pane-header-actions {
+  flex: none;
+}
+.attachment-contact-heading > :not(h2) {
+  flex: none;
+}
+.attachment-contact-heading > svg {
+  width: 16px;
+  height: 16px;
+}
+.attachment-contact-summary,
+.attachment-contact-caption > small {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.attachment-contact-summary {
+  align-self: center;
+  margin-inline-end: 4px;
+}
+.attachment-contact-sheet [data-collapsed] .attachment-contact-summary {
+  margin-inline-end: 0;
+}
+.attachment-contact-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  container-type: inline-size;
+  background: var(--recessed);
+}
+.attachment-contact-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 12px;
+  margin: 0;
+  padding: 16px;
+  list-style: none;
+}
+.attachment-contact-grid[data-many] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@container (max-width: 450px) {
+  .attachment-contact-grid[data-many] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.attachment-contact-tile {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-border-base);
+  background: var(--surface);
+  color: var(--foreground);
+  text-align: start;
+}
+.attachment-contact-tile:hover {
+  box-shadow: var(--shadow-card-lift);
+}
+.attachment-contact-tile:focus-visible {
+  outline: 2px solid var(--ring);
+}
+.attachment-contact-tile .file-thumb[data-size="contact"] {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  border-radius: 0;
+}
+.attachment-contact-tile .file-thumb img {
+  object-fit: cover;
+  object-position: top;
+}
+.attachment-contact-caption {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+}
+.attachment-contact-caption > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.attachment-contact-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}

@@ -38,7 +38,8 @@ export function FileIcon({
   return <Icon aria-hidden="true" {...(className && { className })} />;
 }
 
-type ThumbnailSize = "icon" | "row" | "tile" | "navigator" | "stack" | "strip";
+type ThumbnailSize =
+  "icon" | "row" | "tile" | "navigator" | "stack" | "strip" | "contact";
 
 /**
  * Decorative only: the file's authored name and actions remain outside the thumbnail.
@@ -56,7 +57,10 @@ export function AttachmentThumbnail({
   const thumbnail = useNearStill(
     file,
     available,
-    size === "navigator" || size === "stack" || size === "strip"
+    size === "navigator" ||
+      size === "stack" ||
+      size === "strip" ||
+      size === "contact"
       ? "picture-or-pdf"
       : "picture",
   );

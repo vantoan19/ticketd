@@ -46,25 +46,24 @@ import { useStatusLine } from "@/components/ui/use-status-line";
 import { emptyCopy } from "@/lib/empty-copy";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { setPreference, usePreferences } from "@/lib/preferences";
-import { useWorkspaceChange } from "@/lib/workspace-change";
 import {
   attachments,
   type Attachment,
   type AttachmentSearchResult,
   type AttachmentBrowseRow,
+  type AttachmentHome,
   type AttachmentState,
 } from "@/lib/api/attachments";
-import {
-  describeFailure,
-  type FailureDescription,
-} from "@/lib/api/describe-failure";
+import { describeFailure } from "@/lib/api/describe-failure";
 import { useAvailability } from "@/features/sync-review/availability";
 import { AttachmentCleanup } from "./AttachmentCleanup";
+import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentPicker } from "./AttachmentPicker";
-import { AttachmentPreviewPane } from "./AttachmentPreview";
+import { AttachmentPreview, AttachmentPreviewPane } from "./AttachmentPreview";
 import { AttachmentListRows } from "./AttachmentListRows";
 import {
   attachmentEntryIds,
+  type AttachmentListEntry,
   type AttachmentStack,
 } from "./attachment-list-entries";
 import { AttachmentRow } from "./AttachmentRow";
@@ -76,6 +75,7 @@ import {
   useAttachmentOpenTimes,
 } from "./attachment-opens";
 import { AttachmentWorkList } from "./AttachmentWorkList";
+import { useAttachmentHomeSet } from "./use-attachment-home-set";
 import { useAttachmentWork } from "./use-attachment-work";
 import { ATTACHMENT_PAGE, useAttachmentSearch } from "./use-attachment-search";
 import "./attachment-library.css";
@@ -129,18 +129,38 @@ function Library({
   const [cleanup, setCleanup] = useState(false);
   const [purging, setPurging] = useState<Attachment | null>(null);
   const [removing, setRemoving] = useState<Attachment | null>(null);
-  const [selection, setSelection] = useState<{
-    file: Attachment;
-    anchor: string;
-    renameRequest: number;
-  } | null>(null);
-  const selected = selection?.file ?? null;
+  const [selection, setSelection] = useState<
+    | { kind: "file"; file: Attachment; anchor: string; renameRequest: number }
+    | {
+        kind: "sheet";
+        source: AttachmentStack["source"];
+        anchor: string;
+        stack?: AttachmentStack;
+      }
+    | null
+  >(null);
+  const chosenFile = selection?.kind === "file" ? selection : null;
+  const sheet = selection?.kind === "sheet" ? selection : null;
+  const selected = chosenFile?.file ?? null;
+  const [walkFile, setWalkFile] = useState<Attachment | null>(null);
   function selectFile(file: Attachment, rename = false) {
     setSelection((previous) => ({
+      kind: "file",
       file,
       anchor: file.id,
-      renameRequest: rename ? (previous?.renameRequest ?? 0) + 1 : 0,
+      renameRequest:
+        rename && previous?.kind === "file"
+          ? previous.renameRequest + 1
+          : Number(rename),
     }));
+  }
+  function selectStack(stack: AttachmentStack) {
+    const anchor = stack.files[0]?.attachment.id;
+    if (anchor)
+      setSelection({ kind: "sheet", source: stack.source, anchor, stack });
+  }
+  function openHome(home: AttachmentHome, file: Attachment) {
+    setSelection({ kind: "sheet", source: home, anchor: file.id });
   }
   const { openFiles } = usePreferences();
   const workspace = useRef<HTMLDivElement>(null);
@@ -156,35 +176,14 @@ function Library({
     return () => observer.disconnect();
   }, []);
   const expanded = !narrow && openFiles === "expanded";
-  const listShown = !selected || (!narrow && !expanded);
-  const anchor = expanded ? (selection?.anchor ?? null) : null;
-  const revision = useWorkspaceChange();
-  const [homeSet, setHomeSet] = useState<{
-    anchor: string;
-    rows: AttachmentBrowseRow[];
-    failure: FailureDescription | null;
-  } | null>(null);
-  useEffect(() => {
-    if (!anchor) return;
-    let current = true;
-    void attachments.homeSet(anchor).then(
-      (rows) => {
-        if (current) setHomeSet({ anchor, rows, failure: null });
-      },
-      (reason: unknown) => {
-        if (current)
-          setHomeSet((previous) => ({
-            anchor,
-            rows: previous?.anchor === anchor ? previous.rows : [],
-            failure: describeFailure(reason, "load the file set"),
-          }));
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [anchor, refresh, revision]);
-  const currentSet = homeSet?.anchor === anchor ? homeSet : null;
+  const listShown = !selection || (!narrow && (!expanded || sheet !== null));
+  const anchor =
+    sheet?.source.kind === "plan"
+      ? null
+      : (sheet?.anchor ?? (expanded ? chosenFile?.anchor : null) ?? null);
+  const currentSet = useAttachmentHomeSet(anchor, refresh);
+  const sheetRows =
+    sheet?.source.kind === "plan" ? sheet.stack?.files : currentSet?.rows;
   const setMember = currentSet?.rows.find(
     ({ attachment }) => attachment.id === selected?.id,
   );
@@ -196,11 +195,14 @@ function Library({
   const returnRow = useRef<string | null>(null);
   const closePreview = useCallback(() => {
     if (!selection) return;
-    returnRow.current = selection.anchor;
+    returnRow.current =
+      selection.kind === "sheet"
+        ? (selection.stack?.id ?? selection.anchor)
+        : selection.anchor;
     setSelection(null);
   }, [selection]);
   useLayoutEffect(() => {
-    if (selected || !returnRow.current) return;
+    if (selection || !returnRow.current) return;
     const id = returnRow.current;
     returnRow.current = null;
     const rows = [
@@ -211,7 +213,7 @@ function Library({
     (
       rows.find((row) => row.dataset.id === id) ?? searchTrigger.current
     )?.focus();
-  }, [selected]);
+  }, [selection]);
   const closeSearch = () => {
     setSearch("");
     setSearching(false);
@@ -227,9 +229,9 @@ function Library({
       add: () => setPicker(true),
       open: previewCommands?.open ?? null,
       more: previewCommands?.more ?? null,
-      back: selected ? closePreview : null,
+      back: selection ? closePreview : null,
     }),
-    [previewCommands, selected, closePreview, openSearch],
+    [previewCommands, selection, closePreview, openSearch],
   );
   useEffect(() => {
     onCommandsChange?.(commands);
@@ -276,6 +278,22 @@ function Library({
     ? matches.names_count + matches.work_count
     : undefined;
   const hasSearchFiles = Boolean(searchTotal);
+  function selectSheetTile(file: Attachment) {
+    const entries: readonly AttachmentListEntry[] = showCurrent
+      ? [
+          ...current.groups.flatMap(({ entries }) => entries),
+          ...current.finishedEntries,
+        ]
+      : searchEntries;
+    const stack =
+      entries.find(
+        (entry): entry is AttachmentStack =>
+          "files" in entry &&
+          entry.files.some(({ attachment }) => attachment.id === file.id),
+      ) ?? sheet?.stack;
+    if (stack) current.folds.setOpen(stack.id, true);
+    selectFile(file);
+  }
   const hasCurrentFiles = Boolean(
     current.work &&
     current.work.current + current.finishedCount + current.unusedCount > 0,
@@ -317,7 +335,7 @@ function Library({
           )
         : files.map(({ attachment }) => attachment.id),
     "attachments-move",
-    selected?.id,
+    selected?.id ?? sheet?.stack?.id,
   );
   function restore(file: Attachment) {
     void attachments
@@ -563,6 +581,7 @@ function Library({
               item={roving.item}
               renderRow={renderRow}
               isThumbnailAvailable={isThumbnailAvailable}
+              onSelectStack={selectStack}
             />
           )}
           onCleanup={() => setCleanup(true)}
@@ -613,6 +632,7 @@ function Library({
                   item={roving.item}
                   renderRow={renderRow}
                   isThumbnailAvailable={isThumbnailAvailable}
+                  onSelectStack={selectStack}
                   query={query}
                 />
               </section>
@@ -685,7 +705,7 @@ function Library({
         } else if (matchesShortcut(event, "attachments-add")) {
           event.preventDefault();
           setPicker(true);
-        } else if (event.key === "Escape" && selected) {
+        } else if (event.key === "Escape" && selection) {
           event.preventDefault();
           event.stopPropagation();
           closePreview();
@@ -726,16 +746,32 @@ function Library({
           {body}
         </div>
       </section>
-      {(!libraryEmpty || selected) && (
+      {(!libraryEmpty || selection) && (
         <section
           className="attachment-detail-pane"
-          aria-label="File preview"
-          hidden={narrow && !selected}
+          aria-label={sheet ? "Contact sheet" : "File preview"}
+          hidden={narrow && !selection}
         >
-          {selected ? (
+          {sheet ? (
+            <AttachmentContactSheet
+              source={
+                sheet.source.kind === "plan"
+                  ? sheet.source
+                  : (sheetRows?.[0]?.home ?? sheet.source)
+              }
+              rows={sheetRows}
+              failure={currentSet?.failure}
+              onRetry={changed}
+              onBack={closePreview}
+              backLabel="Back to Files"
+              onBrowse={setWalkFile}
+              onSelect={selectSheetTile}
+              onOpenPlan={onOpenPlan}
+            />
+          ) : selected ? (
             <AttachmentPreviewPane
               file={selected}
-              renameRequest={selection?.renameRequest ?? 0}
+              renameRequest={chosenFile?.renameRequest ?? 0}
               paneWidth={
                 narrow
                   ? undefined
@@ -749,6 +785,7 @@ function Library({
                     }
               }
               initialHome={setMember?.home}
+              onOpenHome={(home) => openHome(home, selected)}
               onOpenPlan={onOpenPlan}
               notice={
                 currentSet?.failure && (
@@ -770,9 +807,10 @@ function Library({
                           )
                         : [selected],
                       onSelect: (file) =>
-                        setSelection(
-                          (previous) =>
-                            previous && { ...previous, file, renameRequest: 0 },
+                        setSelection((previous) =>
+                          previous?.kind === "file"
+                            ? { ...previous, file, renameRequest: 0 }
+                            : previous,
                         ),
                     }
                   : undefined
@@ -794,6 +832,16 @@ function Library({
             )
           )}
         </section>
+      )}
+      {walkFile && sheetRows && (
+        <AttachmentPreview
+          target={{ id: walkFile.id, initial: walkFile }}
+          browse={{
+            files: sheetRows.map(({ attachment }) => attachment),
+            onSelect: setWalkFile,
+          }}
+          onClose={() => setWalkFile(null)}
+        />
       )}
       <AttachmentPicker
         purpose="store"
