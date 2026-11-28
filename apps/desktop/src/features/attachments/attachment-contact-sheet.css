@@ -44,7 +44,7 @@
 .attachment-contact-sheet [data-collapsed] .attachment-contact-summary {
   margin-inline-end: 0;
 }
-.attachment-contact-sheet [data-collapsed] .attachment-contact-open {
+.attachment-contact-sheet [data-collapsed] .ui-button-outline {
   width: 28px;
   padding-inline: 0;
 }

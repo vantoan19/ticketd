@@ -19,13 +19,14 @@
   min-height: 0;
   height: 100%;
 }
-.attachment-preview-header.ui-pane-header {
+:is(.attachment-preview, .attachment-contact-sheet) > .ui-pane-header {
   position: relative;
   z-index: 1;
   gap: 4px;
   padding-inline: 14px 8px;
 }
-.attachment-preview-header.ui-pane-header[data-leading] {
+:is(.attachment-preview, .attachment-contact-sheet)
+  > .ui-pane-header[data-leading] {
   padding-inline-start: 8px;
 }
 /* The title takes the room the actions leave, so FittedTitle can measure it. */

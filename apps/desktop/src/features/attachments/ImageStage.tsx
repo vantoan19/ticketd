@@ -204,7 +204,6 @@ export function ImageStage({
             <Button
               variant="ghost"
               size="compact"
-              className="attachment-picture-fit"
               aria-pressed={fitted}
               onClick={() => changeZoom("fit")}
             >

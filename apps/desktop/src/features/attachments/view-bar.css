@@ -34,7 +34,7 @@
   height: 36px;
   border-radius: var(--radius-card);
 }
-.attachment-picture-bar .attachment-picture-fit {
+.attachment-picture-bar .ui-button-ghost[aria-pressed] {
   padding-inline: 8px;
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);

@@ -116,7 +116,6 @@ function ContactSheet({
   return (
     <section className="attachment-contact-sheet" aria-labelledby={titleId}>
       <PaneHeader
-        className="attachment-preview-header"
         title={source.title}
         titleLevel={2}
         leading={
@@ -161,7 +160,6 @@ function ContactSheet({
               <PaneHeaderButton
                 icon={<ExternalLink aria-hidden="true" />}
                 label={openLabel}
-                className="attachment-contact-open"
                 variant="outline"
                 size="compact"
                 onClick={() => {

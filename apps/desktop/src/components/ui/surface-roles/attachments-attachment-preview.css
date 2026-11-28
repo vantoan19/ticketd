@@ -4,7 +4,7 @@
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
-.attachment-preview-header {
+:is(.attachment-preview, .attachment-contact-sheet) > .ui-pane-header {
   background: var(--surface);
 }
 .attachment-preview-slash {
@@ -13,7 +13,7 @@
 .attachment-preview-browse::after {
   background: var(--border);
 }
-.attachment-preview-open.ui-button-outline {
+.attachment-preview-actions .ui-button-outline {
   box-shadow: var(--shadow-border-base);
 }
 .attachment-preview-crumb

@@ -320,7 +320,6 @@ export function PreviewHeader({
     <Button
       variant="outline"
       size="compact"
-      className="attachment-preview-open"
       aria-keyshortcuts={ariaKeyShortcuts("attachments-open")}
       disabled={busy || blocked !== null}
       // The visible "Open" names what it opens for assistive technology.
@@ -332,7 +331,6 @@ export function PreviewHeader({
   );
   return (
     <PaneHeader
-      className="attachment-preview-header"
       title={file?.display_name ?? "Attachment"}
       titleLevel={2}
       leading={
