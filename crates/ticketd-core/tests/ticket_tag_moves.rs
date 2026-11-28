@@ -1,0 +1,281 @@
+use tempfile::tempdir;
+use ticketd_core::{
+    TicketTag, TicketTagMove, TicketTagMoveDestination, TicketTagMoveTag, Workspace, WriteRequest,
+    WriteResult,
+};
+
+fn tag(workspace: &Workspace, name: &str) -> TicketTag {
+    workspace
+        .ticket_tag_vocabulary()
+        .unwrap()
+        .tags
+        .into_iter()
+        .find(|tag| tag.name == name)
+        .unwrap()
+}
+
+#[test]
+fn moving_a_tag_without_overlap_keeps_its_identity_and_replays_after_reopening() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let group = workspace
+        .create_ticket_tag_group("Type", &["design".into()])
+        .unwrap();
+    let ticket = workspace.create_ticket("Fix the picker").unwrap();
+    workspace.add_tag(&ticket.reference, "bug").unwrap();
+    let bug = tag(&workspace, "bug");
+    let change = TicketTagMove {
+        destination: TicketTagMoveDestination::Group {
+            id: group.id.clone(),
+        },
+        tags: vec![TicketTagMoveTag {
+            id: bug.id.clone(),
+            group_id: bug.group_id.clone(),
+        }],
+    };
+
+    let preview = workspace.preview_ticket_tag_move(&change).unwrap();
+    assert_eq!(preview.affected_tickets, 1);
+    assert!(preview.conflicts.is_empty());
+    let request = || WriteRequest::ApplyTicketTagMove {
+        change: change.clone(),
+        basis: preview.basis.clone(),
+        choices: vec![],
+    };
+    let applied = workspace.write(Some("move-bug"), request()).unwrap();
+    drop(workspace);
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    assert_eq!(
+        workspace.write(Some("move-bug"), request()).unwrap(),
+        applied
+    );
+    let moved = tag(&workspace, "bug");
+    assert_eq!(moved.id, bug.id);
+    assert_eq!(moved.group_id.as_deref(), Some(group.id.as_str()));
+    assert_eq!(
+        workspace.show_ticket(&ticket.reference).unwrap().tags,
+        ["bug"]
+    );
+    assert!(matches!(
+        workspace
+            .write(
+                Some("undo-move-bug"),
+                WriteRequest::UndoTicketTagMove {
+                    move_request_id: "move-bug".into()
+                },
+            )
+            .unwrap(),
+        WriteResult::Deleted
+    ));
+    assert_eq!(tag(&workspace, "bug"), bug);
+    assert_eq!(
+        workspace.show_ticket(&ticket.reference).unwrap().tags,
+        ["bug"]
+    );
+}
+
+fn membership(workspace: &Workspace, name: &str) -> TicketTagMoveTag {
+    let tag = tag(workspace, name);
+    TicketTagMoveTag {
+        id: tag.id,
+        group_id: tag.group_id,
+    }
+}
+
+#[test]
+fn creating_a_group_resolves_every_competing_value_and_undo_restores_original_assignments() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    workspace
+        .create_ticket_tag_group("Area", &["desktop".into()])
+        .unwrap();
+    let ticket = workspace
+        .create_ticket("Review the picker")
+        .unwrap()
+        .reference;
+    for name in ["bug", "design", "research", "desktop", "urgent"] {
+        workspace.add_tag(&ticket, name).unwrap();
+    }
+    workspace.set_trashed(&ticket, true, None).unwrap();
+    let other = workspace.create_ticket("Quick fix").unwrap().reference;
+    workspace.add_tag(&other, "bug").unwrap();
+
+    let change = TicketTagMove {
+        destination: TicketTagMoveDestination::NewGroup {
+            name: "Type".into(),
+            new_tags: vec!["enhancement".into()],
+        },
+        tags: ["bug", "design", "research"]
+            .map(|name| membership(&workspace, name))
+            .to_vec(),
+    };
+    let original = workspace.ticket_tag_vocabulary().unwrap();
+    let history_len = workspace.ticket_history(&ticket).unwrap().len();
+    let preview = workspace.preview_ticket_tag_move(&change).unwrap();
+    assert_eq!(preview.affected_tickets, 2);
+    let [conflict] = preview.conflicts.as_slice() else {
+        panic!("expected one conflict")
+    };
+    assert_eq!(conflict.reference, ticket);
+    assert_eq!(conflict.title, "Review the picker");
+    assert!(conflict.trashed);
+    assert_eq!(
+        conflict
+            .candidates
+            .iter()
+            .map(|tag| tag.name.as_str())
+            .collect::<Vec<_>>(),
+        ["bug", "design", "research"],
+    );
+    let apply = |choices| WriteRequest::ApplyTicketTagMove {
+        change: change.clone(),
+        basis: preview.basis.clone(),
+        choices,
+    };
+    assert!(matches!(
+        workspace.write(Some("create-type"), apply(vec![])),
+        Err(ticketd_core::Error::InvalidTicketTagMoveChoices)
+    ));
+    assert_eq!(workspace.ticket_tag_vocabulary().unwrap(), original);
+    assert_eq!(
+        workspace.ticket_history(&ticket).unwrap().len(),
+        history_len
+    );
+    let result = workspace
+        .write(
+            Some("create-type"),
+            apply(vec![ticketd_core::TicketTagMoveChoice {
+                reference: ticket.clone(),
+                tag_id: tag(&workspace, "research").id,
+            }]),
+        )
+        .unwrap();
+    let WriteResult::TicketTagMove(applied) = result else {
+        panic!("expected the move outcome")
+    };
+    assert_eq!(applied.changed_tickets, 1);
+    assert_eq!(applied.affected_tickets, 2);
+    assert_eq!(
+        workspace.show_ticket(&ticket).unwrap().tags,
+        ["desktop", "research", "urgent"]
+    );
+    assert_eq!(workspace.show_ticket(&other).unwrap().tags, ["bug"]);
+    let history = workspace.ticket_history(&ticket).unwrap();
+    let replacements: Vec<_> = history[history_len..]
+        .iter()
+        .map(|row| (row.from_value.as_str(), row.to_value.as_str()))
+        .collect();
+    assert_eq!(replacements, [("bug", "research"), ("design", "research")]);
+    let enhancement = tag(&workspace, "enhancement");
+    drop(workspace);
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    workspace
+        .write(
+            Some("undo-create-type"),
+            WriteRequest::UndoTicketTagMove {
+                move_request_id: "create-type".into(),
+            },
+        )
+        .unwrap();
+    let restored = workspace.ticket_tag_vocabulary().unwrap();
+    assert_eq!(restored.groups, original.groups);
+    assert_eq!(
+        restored
+            .tags
+            .into_iter()
+            .filter(|tag| tag.name != "enhancement")
+            .collect::<Vec<_>>(),
+        original.tags
+    );
+    assert_eq!(tag(&workspace, "enhancement").id, enhancement.id);
+    assert!(tag(&workspace, "enhancement").group_id.is_none());
+    assert_eq!(
+        workspace.show_ticket(&ticket).unwrap().tags,
+        ["bug", "design", "desktop", "research", "urgent"]
+    );
+}
+
+#[test]
+fn a_changed_assignment_requires_review_and_undo_names_a_newer_source_value() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let source = workspace
+        .create_ticket_tag_group("Scope", &["bug".into(), "platform".into()])
+        .unwrap();
+    let target = workspace
+        .create_ticket_tag_group("Type", &["design".into(), "research".into()])
+        .unwrap();
+    let ticket = workspace.create_ticket("Fix the picker").unwrap().reference;
+    workspace.add_tag(&ticket, "bug").unwrap();
+    workspace.add_tag(&ticket, "design").unwrap();
+    let bug = membership(&workspace, "bug");
+    let change = TicketTagMove {
+        destination: TicketTagMoveDestination::Group {
+            id: target.id.clone(),
+        },
+        tags: vec![bug.clone()],
+    };
+    let initial = workspace.preview_ticket_tag_move(&change).unwrap();
+    let mut concurrent = Workspace::open(&path).unwrap();
+    concurrent.add_tag(&ticket, "research").unwrap();
+    let apply = |basis: String| WriteRequest::ApplyTicketTagMove {
+        change: change.clone(),
+        basis,
+        choices: vec![ticketd_core::TicketTagMoveChoice {
+            reference: ticket.clone(),
+            tag_id: bug.id.clone(),
+        }],
+    };
+    assert!(matches!(
+        workspace.write(Some("reviewed-move"), apply(initial.basis)),
+        Err(ticketd_core::Error::TicketTagMoveReviewChanged)
+    ));
+    assert_eq!(
+        tag(&workspace, "bug").group_id.as_deref(),
+        Some(source.id.as_str())
+    );
+    assert_eq!(
+        workspace.show_ticket(&ticket).unwrap().tags,
+        ["bug", "research"]
+    );
+    let latest = workspace.preview_ticket_tag_move(&change).unwrap();
+    assert_eq!(latest.conflicts[0].candidates[1].name, "research");
+    workspace
+        .write(Some("reviewed-move"), apply(latest.basis))
+        .unwrap();
+    assert_eq!(workspace.show_ticket(&ticket).unwrap().tags, ["bug"]);
+
+    concurrent.add_tag(&ticket, "platform").unwrap();
+    concurrent.add_tag(&ticket, "urgent").unwrap();
+    let undo = || WriteRequest::UndoTicketTagMove {
+        move_request_id: "reviewed-move".into(),
+    };
+    let error = workspace
+        .write(Some("undo-reviewed-move"), undo())
+        .unwrap_err();
+    assert_eq!(error.kind(), ticketd_core::FailureKind::Conflict);
+    assert!(error.to_string().contains(&ticket));
+    assert_eq!(
+        tag(&workspace, "bug").group_id.as_deref(),
+        Some(target.id.as_str())
+    );
+    assert_eq!(
+        workspace.show_ticket(&ticket).unwrap().tags,
+        ["bug", "platform", "urgent"]
+    );
+    concurrent.remove_tag(&ticket, "platform").unwrap();
+    workspace.write(Some("undo-reviewed-move"), undo()).unwrap();
+    assert_eq!(
+        tag(&workspace, "bug").group_id.as_deref(),
+        Some(source.id.as_str())
+    );
+    assert_eq!(
+        workspace.show_ticket(&ticket).unwrap().tags,
+        ["bug", "research", "urgent"]
+    );
+}

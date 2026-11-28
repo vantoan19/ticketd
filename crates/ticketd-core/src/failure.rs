@@ -118,6 +118,9 @@ impl Error {
             Self::ProjectArchived(_) => FailureKind::ProjectArchived,
             Self::TicketChanged(_)
             | Self::TicketTagGroupValueChanged(_)
+            | Self::TicketTagMoveReviewChanged
+            | Self::TicketTagMoveMembershipChanged
+            | Self::TicketTagMoveUndoChanged(_)
             | Self::TicketTagNotInGroup
             | Self::DocumentChanged(_)
             | Self::RequestConflict(_)
@@ -185,6 +188,8 @@ impl Error {
             | Self::InvalidTicketTagGroupName { .. }
             | Self::TicketTagGroupNameTaken(_)
             | Self::TicketTagNameTaken(_)
+            | Self::InvalidTicketTagMoveChoices
+            | Self::InvalidTicketTagMove
             | Self::EmptyRequestId
             | Self::Trashed(_)
             | Self::DocumentTrashed(_)
