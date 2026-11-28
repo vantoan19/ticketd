@@ -95,7 +95,6 @@ export const SETTINGS_SECTIONS = [
     icon: Bot,
     job: "Run the coding agents on this computer inside ticketd, in Chats.",
   },
-  // Listed only while Chats are on.
   {
     id: "automations",
     label: "Automations",
@@ -157,8 +156,6 @@ export interface SettingsOpening {
   needs?: SettingsSectionId | null;
   /** The page the person last used, as stored: an old name, or one that no longer exists, is tolerated. */
   last?: string | null;
-  /** Chats are on, so Automations is in the sidebar. Left out, every page is listed. */
-  chatsOn?: boolean;
 }
 
 /**
@@ -171,9 +168,7 @@ export function initialSettingsPage(opening: SettingsOpening): SettingsPageId {
   if (opening.setupPending) return "setup";
   const last = opening.last ? resolveSettingsPage(opening.last) : null;
   // Set up ticketd has left the sidebar by now; Search and a thing opened in place are not pages to come back to.
-  const listed = last !== "automations" || opening.chatsOn !== false;
-  if (last && listed && navSectionOf(last) === last && last !== "setup")
-    return last;
+  if (last && navSectionOf(last) === last && last !== "setup") return last;
   return "appearance";
 }
 

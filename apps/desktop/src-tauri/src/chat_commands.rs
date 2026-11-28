@@ -24,8 +24,8 @@ use crate::chat_view::{LinkedRecord, Summary};
 use crate::chats::{
     Answer, AttachmentInput, ChatFailure, Chats, CloseAction, Created, FolderFile, HarnessStatus,
     HistorySelection, LinkRef, NewChatInput, Opened, Overview, QueueEditSave, QueueEditStatus,
-    QueuedDraft, QuitAction, Restored, Retention, Stopping, UncertainDecision, close_action,
-    quit_action, tray_tooltip,
+    QueuedDraft, QuitAction, Restored, Retention, UncertainDecision, close_action, quit_action,
+    tray_tooltip,
 };
 use crate::ticket_agents::TicketAgentView;
 use ticketd_chat_host::attention::{Alert, Notifier, Row, badge_text};
@@ -46,7 +46,6 @@ type Outcome<T> = Result<T, ChatFailure>;
 
 pub struct ChatBridge {
     chats: Arc<Chats>,
-    watching: AtomicBool,
     quit_confirmed: AtomicBool,
     /// The notification id each Chat's notifications use, so a newer one replaces the
     /// older and a click finds its Chat.
@@ -97,7 +96,6 @@ impl ChatBridge {
                 unavailable,
                 Some(context_source(app_version)),
             ),
-            watching: AtomicBool::new(false),
             quit_confirmed: AtomicBool::new(false),
             notifications: Mutex::new(HashMap::new()),
         }
@@ -212,23 +210,28 @@ pub fn on_notification_click(app: &AppHandle) {
 
 /// Tells the interface when Chat summaries change, from the host's own signal rather
 /// than the workspace poll.
-fn watch_overview(app: &AppHandle) {
-    let bridge = app.state::<ChatBridge>();
-    let Some(mut changed) = bridge.chats.changed() else {
-        return;
-    };
-    if bridge.watching.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    let (app, chats) = (app.clone(), bridge.chats.clone());
+pub fn watch_overview(app: &AppHandle) {
+    let chats = app.state::<ChatBridge>().chats();
+    let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        let mut workspace_changed = crate::wake::CHANGED.subscribe();
+        let mut changed = loop {
+            let started = {
+                let chats = chats.clone();
+                tauri::async_runtime::spawn_blocking(move || chats.changed()).await
+            };
+            if let Ok(Ok(changed)) = started {
+                break changed;
+            }
+            // The Workspace may still be opening or being replaced.
+            let _ = tokio::time::timeout(crate::wake::IDLE, workspace_changed.changed()).await;
+        };
         let (mut seen, mut shown) = (None, None);
         // The ticket labels as last announced: a label appears, changes and goes with
         // the overview event, which lists and labels fetch again on.
         let mut labels = LabelWatch::new(read_labels(&chats));
         let mut label_retry: Option<Instant> = None;
         let mut notifier = Notifier::default();
-        let mut workspace_changed = crate::wake::CHANGED.subscribe();
         let mut project_retry = chats
             .refresh_projects()
             .err()
@@ -238,6 +241,7 @@ fn watch_overview(app: &AppHandle) {
             notify(&app, &chats, &mut notifier, &rows);
             shown = Some((rows, trashed));
             set_badge(&app, overview.app_icon);
+            let _ = app.emit(OVERVIEW_EVENT, overview);
         }
         loop {
             // A quiet window that ends is a reason to read again, like a change.
@@ -444,45 +448,7 @@ fn notify(app: &AppHandle, chats: &Chats, notifier: &mut Notifier, rows: &[Summa
     alert(app, alerts);
 }
 
-#[tauri::command]
-pub fn chat_enabled(bridge: State<'_, ChatBridge>) -> bool {
-    bridge.chats.enabled()
-}
-
-/// The interface keeps the person's choice and reports it here, at startup and when it
-/// changes. Turning Chat off stops running Chats; the interface has already confirmed.
-#[tauri::command]
-pub async fn chat_set_enabled(
-    app: AppHandle,
-    bridge: State<'_, ChatBridge>,
-    enabled: bool,
-) -> Outcome<()> {
-    let unconfirmed = bridge.chats.set_enabled(enabled).await;
-    if enabled {
-        // Starting the host here lets its change signal be watched from now on.
-        bridge.chats.start()?;
-        watch_overview(&app);
-        // The Automation runner waits for a host.
-        crate::wake::CHANGED.notify();
-    }
-    let _ = app.emit(OVERVIEW_EVENT, bridge.chats.overview()?);
-    if unconfirmed.is_empty() {
-        return Ok(());
-    }
-    Err(ChatFailure {
-        code: "failed",
-        message: format!(
-            "Chat is off, but stopping {} could not be confirmed; a harness process may still be running.",
-            if unconfirmed.len() == 1 {
-                "1 Chat".to_owned()
-            } else {
-                format!("{} Chats", unconfirmed.len())
-            }
-        ),
-    })
-}
-
-/// The interface keeps "Notify me about Chats" and reports it at startup and on change.
+/// The interface reports the "Chat notifications" preference at startup and on change.
 #[tauri::command]
 pub fn chat_set_notify(bridge: State<'_, ChatBridge>, enabled: bool) {
     bridge.chats.set_notify(enabled);
@@ -522,19 +488,6 @@ pub async fn chat_overview(bridge: State<'_, ChatBridge>) -> Outcome<Overview> {
     bridge.chats.overview()
 }
 
-/// What turning Chat off would stop, for its confirmation.
-#[tauri::command]
-pub async fn chat_stopping(bridge: State<'_, ChatBridge>) -> Outcome<Stopping> {
-    let chats = bridge.chats.clone();
-    // Reads the Workspace: off the async threads.
-    tauri::async_runtime::spawn_blocking(move || chats.stopping())
-        .await
-        .map_err(|error| ChatFailure {
-            code: "failed",
-            message: error.to_string(),
-        })
-}
-
 #[tauri::command]
 pub async fn chat_list(
     bridge: State<'_, ChatBridge>,
@@ -548,19 +501,10 @@ pub async fn chat_harnesses(bridge: State<'_, ChatBridge>) -> Outcome<Vec<Harnes
     bridge.chats.harnesses().await
 }
 
-/// The compiled-in harnesses and their declared policies, even when Chat is off.
+/// The compiled-in harnesses and their declared policies, without probing installations.
 #[tauri::command]
 pub fn chat_harness_catalog(bridge: State<'_, ChatBridge>) -> Vec<crate::chats::HarnessInfo> {
     bridge.chats.harness_catalog()
-}
-
-/// Which harness programs are installed, and their versions, even when Chat is off.
-/// Checks no sign-in: that is `chat_harnesses`, which needs Chat on.
-#[tauri::command]
-pub async fn chat_installed_harnesses(
-    bridge: State<'_, ChatBridge>,
-) -> Outcome<Vec<crate::chats::HarnessInstallation>> {
-    Ok(bridge.chats.installed_harnesses().await)
 }
 
 /// What one harness offers before a session: models, efforts and permission modes.
@@ -1019,11 +963,8 @@ fn page_close_keeps_running(bridge: &ChatBridge) -> bool {
 
 fn keeps_running(bridge: &ChatBridge) -> bool {
     !bridge.quit_confirmed.load(Ordering::SeqCst)
-        && close_action(
-            bridge.chats.enabled(),
-            bridge.chats.stopping(),
-            bridge.chats.automations_on(),
-        ) == CloseAction::KeepRunning
+        && close_action(bridge.chats.stopping(), bridge.chats.automations_on())
+            == CloseAction::KeepRunning
 }
 
 /// Quit was asked for while Chats are working or runs going and the person has not
@@ -1144,7 +1085,7 @@ pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
             label,
             event: WindowEvent::Focused(focused),
             ..
-        } if label == "main" && bridge.chats.enabled() => {
+        } if label == "main" => {
             let (chats, focused) = (bridge.chats.clone(), *focused);
             tauri::async_runtime::spawn(async move {
                 chats.set_focused(focused).await;
@@ -1173,6 +1114,7 @@ pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chats::Stopping;
 
     fn labels(ticket: &str) -> LabelDigest {
         vec![(ticket.to_owned(), Vec::new())]
@@ -1264,7 +1206,6 @@ mod tests {
                 Vec::new(),
                 None,
             ),
-            watching: AtomicBool::new(false),
             quit_confirmed: AtomicBool::new(true),
             notifications: Mutex::new(HashMap::new()),
         };

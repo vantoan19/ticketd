@@ -484,56 +484,52 @@ export function WorkspaceSidebar({
                 {counts && <SidebarCount value={counts.in_progress} />}
               </SidebarMenuButton>
             </SidebarMenuItem>
-            {chat.enabled && (
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={view === "chats"}
-                  tooltip={chatsLabel}
-                  aria-label={chatsName}
-                  onClick={() => setView("chats")}
-                >
-                  <MessagesSquare size={16} />{" "}
-                  <span className="sidebar-label">Chats</span>
-                  {(waiting > 0 || working > 0 || unreadChats > 0) && (
-                    <span className="sidebar-count" aria-hidden="true">
-                      {waiting === 0 && working > 0 ? (
-                        <LoaderCircle
-                          className="sidebar-working animate-spin"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <StatusDot
-                          tone={waiting > 0 ? "attention" : "unread"}
-                          size={6}
-                        />
-                      )}
-                      {(waiting > 0 || working > 0) && (
-                        <span>{waiting > 0 ? waiting : working}</span>
-                      )}
-                    </span>
-                  )}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            )}
-            {chat.enabled && (
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={view === "automations"}
-                  tooltip={automationsLabel}
-                  aria-label={automationsLabel}
-                  onClick={() => setView("automations")}
-                >
-                  <Workflow size={16} />{" "}
-                  <span className="sidebar-label">Automations</span>
-                  {runsWaiting > 0 && (
-                    <span className="sidebar-count" aria-hidden="true">
-                      <StatusDot tone="attention" />
-                      <span>{runsWaiting}</span>
-                    </span>
-                  )}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            )}
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                isActive={view === "chats"}
+                tooltip={chatsLabel}
+                aria-label={chatsName}
+                onClick={() => setView("chats")}
+              >
+                <MessagesSquare size={16} />{" "}
+                <span className="sidebar-label">Chats</span>
+                {(waiting > 0 || working > 0 || unreadChats > 0) && (
+                  <span className="sidebar-count" aria-hidden="true">
+                    {waiting === 0 && working > 0 ? (
+                      <LoaderCircle
+                        className="sidebar-working animate-spin"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <StatusDot
+                        tone={waiting > 0 ? "attention" : "unread"}
+                        size={6}
+                      />
+                    )}
+                    {(waiting > 0 || working > 0) && (
+                      <span>{waiting > 0 ? waiting : working}</span>
+                    )}
+                  </span>
+                )}
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                isActive={view === "automations"}
+                tooltip={automationsLabel}
+                aria-label={automationsLabel}
+                onClick={() => setView("automations")}
+              >
+                <Workflow size={16} />{" "}
+                <span className="sidebar-label">Automations</span>
+                {runsWaiting > 0 && (
+                  <span className="sidebar-count" aria-hidden="true">
+                    <StatusDot tone="attention" />
+                    <span>{runsWaiting}</span>
+                  </span>
+                )}
+              </SidebarMenuButton>
+            </SidebarMenuItem>
           </SidebarMenu>
         </nav>
         <span role="status" className="sr-only">
@@ -545,7 +541,7 @@ export function WorkspaceSidebar({
             : ""}
         </span>
         <span role="status" className="sr-only">
-          {chat.enabled && runsWaiting > 0 ? automationsLabel : ""}
+          {runsWaiting > 0 ? automationsLabel : ""}
         </span>
         <div className="sidebar-scroll">
           <ArrivingGroup present={projects.length > 0 || hasTickets}>

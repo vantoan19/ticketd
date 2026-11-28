@@ -910,7 +910,7 @@ test.each(["stop all", "stop one"])(
   "%s expires what a stopped sub-agent asked and answering it changes nothing",
   async (how) => {
     const chat = subAgentPartFixtures().approval;
-    const client = createMockChatClient({ enabled: true, chats: [chat] });
+    const client = createMockChatClient({ chats: [chat] });
     const id = chat.chat.id;
     if (how === "stop all") await client.stop(id);
     else await client.stopSubAgent(id, "sa-tests");
@@ -931,7 +931,7 @@ test.each(["stop all", "stop one"])(
 
 test("stopping one sub-agent leaves another's request pending", async () => {
   const chat = subAgentPartFixtures().approval;
-  const client = createMockChatClient({ enabled: true, chats: [chat] });
+  const client = createMockChatClient({ chats: [chat] });
   await client.stopSubAgent(chat.chat.id, "sa-bypass");
   const { items } = await client.openChat(chat.chat.id);
   expect(items.find((item) => item.id === "req-tests")).toMatchObject({

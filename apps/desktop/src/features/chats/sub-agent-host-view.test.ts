@@ -89,10 +89,7 @@ describe("the host's view of a Claude sub-agent", () => {
   });
 
   it("opens in the mock client like any Chat", async () => {
-    const client = createMockChatClient({
-      enabled: true,
-      chats: [{ chat, items }],
-    });
+    const client = createMockChatClient({ chats: [{ chat, items }] });
     const opened = await client.openChat(chat.id);
     expect(opened.items).toHaveLength(items.length);
   });

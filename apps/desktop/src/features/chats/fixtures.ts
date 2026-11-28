@@ -622,7 +622,6 @@ const chats: MockChat[] = [
 
 export const fixtureChatClient = () =>
   createMockChatClient({
-    enabled: true,
     chats,
     // One harness not ready, so New Chat's picker shows that state too.
     harnesses: [

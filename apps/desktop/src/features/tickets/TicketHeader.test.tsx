@@ -102,9 +102,7 @@ function header(
           {requestChat ? (
             <ChatFeatureContext
               value={{
-                enabled: true,
                 requestChat,
-                setEnabled: async () => {},
                 overview: NO_CHAT_OVERVIEW,
                 revision: 0,
                 openRequest: null,
@@ -271,6 +269,7 @@ test("the actions menu captions the update and orders the available actions", as
     "",
     "Follow",
     "Remind me…",
+    "Chat about this ticket",
     "Open in graph",
     "History…",
     "Export Markdown with files…",

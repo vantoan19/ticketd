@@ -58,10 +58,7 @@ describe("the ticket agents contract", () => {
 
   it("serves the mock's agents per ticket, none by default", async () => {
     const { one } = ticketAgentFixtures();
-    const client = createMockChatClient({
-      enabled: true,
-      ticketAgents: { "t-1": one },
-    });
+    const client = createMockChatClient({ ticketAgents: { "t-1": one } });
     expect(await client.ticketAgents("t-1")).toEqual(one);
     expect(await client.ticketAgents("t-2")).toEqual([]);
     client.setTicketAgents("t-1", []);
