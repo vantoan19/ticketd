@@ -1251,3 +1251,17 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + trigger workspace_change_ticket_tag_groups_DELETE
 + trigger workspace_change_ticket_tag_groups_INSERT
 + trigger workspace_change_ticket_tag_groups_UPDATE
+
+## 108
++ table ticket_tag_appearance
++ column ticket_tag_appearance.other_look
++ column ticket_tag_appearance.singleton
++ column ticket_tag_definitions.color
++ column ticket_tag_definitions.description
++ column ticket_tag_groups.look
++ trigger workspace_change_ticket_tag_appearance_DELETE
++ trigger workspace_change_ticket_tag_appearance_INSERT
++ trigger workspace_change_ticket_tag_appearance_UPDATE
+
+## 109
++ column ticket_tag_definitions.icon
