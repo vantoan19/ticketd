@@ -293,6 +293,16 @@ type ModalCapture = {
   headerActions?: (afterSave: ModalCaptureAfterSave) => ReactNode;
 };
 
+function ModalCaptureActions({
+  render,
+  afterSave,
+}: {
+  render: (afterSave: ModalCaptureAfterSave) => ReactNode;
+  afterSave: ModalCaptureAfterSave;
+}) {
+  return render(afterSave);
+}
+
 type DocumentEditorProps = {
   initial: Document | null;
   reading?: DocumentReading;
@@ -1187,7 +1197,7 @@ function RecoveredDocumentEditor({
         </>
       ) : (
         <>
-          {isSaved && <Check aria-hidden="true" />}
+          {isSaved && !modalCapture && <Check aria-hidden="true" />}
           {capture && isSaved ? "Saved" : status}
         </>
       )}
@@ -1583,7 +1593,12 @@ function RecoveredDocumentEditor({
         <>
           {statusLine}
           {capture && <span ref={setSessionHost} />}
-          {modalCapture?.headerActions?.(runAfterSave)}
+          {modalCapture?.headerActions && (
+            <ModalCaptureActions
+              render={modalCapture.headerActions}
+              afterSave={runAfterSave}
+            />
+          )}
         </>
       }
       error={
@@ -2027,9 +2042,14 @@ function RecoveredDocumentEditor({
           ))}
         {modalCapture?.metadata && (
           <div className="document-meta">
-            {typeof modalCapture.metadata === "function"
-              ? modalCapture.metadata(runAfterSave)
-              : modalCapture.metadata}
+            {typeof modalCapture.metadata === "function" ? (
+              <ModalCaptureActions
+                render={modalCapture.metadata}
+                afterSave={runAfterSave}
+              />
+            ) : (
+              modalCapture.metadata
+            )}
           </div>
         )}
         <div

@@ -83,9 +83,9 @@ export function WorkflowGuideSection({
         await read.retry();
         return;
       }
-      setEditor({ document, newlyCreated: creating, opener });
       // Re-read the chosen ID. The first live guide is selected atomically in the core.
       if (creating) await wrote();
+      setEditor({ document, newlyCreated: creating, opener });
     } catch (reason) {
       setError({
         failure: describeFailure(
