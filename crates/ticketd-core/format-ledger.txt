@@ -1268,12 +1268,22 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 
 ## 110
 + table ticket_tag_group_removals
++ table ticket_tag_move_guards
 + table ticket_tag_sync_format
 + table ticket_tag_sync_known_groups
++ table ticket_tag_sync_known_memberships
 + column ticket_tag_group_removals.group_id
 + column ticket_tag_group_removals.receipt
++ column ticket_tag_move_guards.expected_value
++ column ticket_tag_move_guards.receipt_id
++ column ticket_tag_move_guards.recheck
++ column ticket_tag_move_guards.scope
++ column ticket_tag_move_guards.tag_or_group_id
++ column ticket_tag_move_guards.ticket_id
 + column ticket_tag_sync_format.ticket_id
 + column ticket_tag_sync_known_groups.id
++ column ticket_tag_sync_known_memberships.group_id
++ column ticket_tag_sync_known_memberships.tag_name
 + trigger sync_capture_ticket_tag_appearance_INSERT
 + trigger sync_capture_ticket_tag_appearance_UPDATE
 + trigger sync_capture_ticket_tag_definitions_UPDATE_OF_color
@@ -1281,5 +1291,10 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + trigger sync_capture_ticket_tag_groups_DELETE
 + trigger sync_capture_ticket_tag_groups_INSERT
 + trigger sync_capture_ticket_tag_groups_UPDATE
++ trigger ticket_tag_move_guard_delete
++ trigger ticket_tag_move_guard_insert
++ trigger ticket_tag_move_guard_membership
++ trigger ticket_tag_move_guard_sync
 + trigger ticket_tag_sync_format_insert
 + trigger ticket_tag_sync_known_group
++ trigger ticket_tag_sync_known_membership

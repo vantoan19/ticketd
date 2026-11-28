@@ -300,6 +300,10 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
         "ticket_tag_sync_known_groups",
         "device-local history of the group identities used by Workspace sync",
     ),
+    (
+        "ticket_tag_sync_known_memberships",
+        "device-local history of the tag memberships used by Workspace sync",
+    ),
     ("sync_notices", "device-local Workspace sync state"),
     ("sync_state", "device-local Workspace sync state"),
     ("ticket_graph_fts", "a search index derived from tickets"),
