@@ -15,6 +15,7 @@ import type {
   AttachmentHome,
 } from "@/lib/api/attachments";
 import { bridgeDefault } from "@/test/bridge-defaults";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 import { AttachmentPreview } from "./AttachmentPreview";
 
@@ -90,7 +91,7 @@ test("the Files pane clears the opened file's dot and leaves other rows unread",
     if (command === "record_attachment_open") return "2026-11-28T12:45:00.000Z";
     return bridgeDefault(command);
   });
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   const baseline = await screen.findByRole("button", {
     name: "Baseline trace",
   });
@@ -139,7 +140,7 @@ test("Files opens on Current work, remembers group folds, and switches to Recent
     if (command === "browse_attachments") return [row("Most recent trace")];
     return bridgeDefault(command);
   });
-  const view = render(<AttachmentLibrary />);
+  const view = render(<AttachmentLibrary />, { wrapper: TestReads });
   expect(
     await screen.findByRole("radio", { name: /Current work\s*2/ }),
   ).toHaveProperty("ariaChecked", "true");
@@ -163,7 +164,7 @@ test("Files opens on Current work, remembers group folds, and switches to Recent
   );
   view.unmount();
 
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   expect(
     (await screen.findByRole("button", { name: /Release\s*1/ })).getAttribute(
       "aria-expanded",
@@ -250,7 +251,7 @@ test("file rows show the whole file name and tell when and where they were added
     return bridgeDefault(command);
   });
   try {
-    render(<AttachmentLibrary />);
+    render(<AttachmentLibrary />, { wrapper: TestReads });
     const picture = await screen.findByRole("button", { name: pictureName });
     expect(within(picture).getByText(pictureName)).toBeTruthy();
     expect(
@@ -313,7 +314,7 @@ test("four files from one home share a row and three files keep their rows", asy
     return bridgeDefault(command);
   });
   try {
-    render(<AttachmentLibrary />);
+    render(<AttachmentLibrary />, { wrapper: TestReads });
     const stack = await screen.findByRole("button", {
       name: /Review the release.*4 files/,
       expanded: false,
@@ -356,7 +357,7 @@ test("the stack folds by chevron and arrow keys and remembers its open state", a
     return bridgeDefault(command);
   });
   const stackName = /Review the release.*4 files/;
-  const view = render(<AttachmentLibrary />);
+  const view = render(<AttachmentLibrary />, { wrapper: TestReads });
   const stack = await screen.findByRole("button", {
     name: stackName,
     expanded: false,
@@ -393,7 +394,7 @@ test("the stack folds by chevron and arrow keys and remembers its open state", a
   expect(screen.getByRole("button", { name: "Light" })).toBeTruthy();
   view.unmount();
 
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   const remembered = await screen.findByRole("button", {
     name: stackName,
     expanded: true,
@@ -442,6 +443,7 @@ test("a stack stays unread until its final file opens in the viewer", async () =
     <>
       <AttachmentLibrary />
     </>,
+    { wrapper: TestReads },
   );
   const name = /Review the release.*4 files/;
   const stack = await screen.findByRole("button", { name, expanded: false });
@@ -552,7 +554,7 @@ test("Finished work and Unused load on opening, page in, and offer Clean up", as
     if (command === "attachment_cleanup_reviews") return [];
     return bridgeDefault(command);
   });
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   const finishedFold = await screen.findByRole("button", {
     name: /Finished work\s*51/,
   });

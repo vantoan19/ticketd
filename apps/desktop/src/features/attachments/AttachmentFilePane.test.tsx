@@ -12,6 +12,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { Attachment, AttachmentHome } from "@/lib/api/attachments";
 import { setPreference } from "@/lib/preferences";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 import { AttachmentPreview } from "./AttachmentPreview";
 
@@ -126,7 +127,7 @@ test.each([
   "the file pane names its home $label before the file",
   async ({ home, label }) => {
     serveFile(home);
-    render(<AttachmentLibrary />);
+    render(<AttachmentLibrary />, { wrapper: TestReads });
     fireEvent.click(
       await screen.findByRole("button", { name: file.display_name }),
     );
@@ -147,7 +148,7 @@ test.each([
 test("I opens Details, and Files and the viewer remember the same choice", async () => {
   setPreference("attachmentDetails", false);
   serveFile(ticket);
-  const library = render(<AttachmentLibrary />);
+  const library = render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(
     await screen.findByRole("button", { name: file.display_name }),
   );
@@ -176,7 +177,7 @@ test("I opens Details, and Files and the viewer remember the same choice", async
   expect(screen.queryByRole("complementary", { name: "Details" })).toBeNull();
 
   viewer.unmount();
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(
     await screen.findByRole("button", { name: file.display_name }),
   );
@@ -185,7 +186,7 @@ test("I opens Details, and Files and the viewer remember the same choice", async
 
 test("the file pane says what to choose before anything is open", async () => {
   serveFile(ticket);
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   await screen.findByRole("button", { name: file.display_name });
   expect(
     screen.getByText("Choose a file, or a stack to see it as a contact sheet."),
@@ -195,7 +196,7 @@ test("the file pane says what to choose before anything is open", async () => {
 test("picture Details give the image dimensions with its type", async () => {
   setPreference("attachmentDetails", true);
   serveFile(ticket);
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(
     await screen.findByRole("button", { name: file.display_name }),
   );
@@ -224,7 +225,7 @@ test("Files offers the available Open and Copy link when a file is too large to 
     can_open: true,
   });
   const user = userEvent.setup();
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   await user.click(
     await screen.findByRole("button", { name: "Release report" }),
   );

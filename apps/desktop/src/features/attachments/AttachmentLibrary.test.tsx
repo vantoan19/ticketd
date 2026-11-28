@@ -11,6 +11,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 import { AttachmentCleanup } from "./AttachmentCleanup";
 import { SettingsNavigation } from "@/lib/settings-navigation";
@@ -48,7 +49,7 @@ test("discovery identifies uploaded copies without opening each preview", async 
       ];
     throw new Error(`Unexpected ${command}`);
   });
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "Uploaded trace" });
   expect(screen.getByText(/Uploaded copy/)).toBeTruthy();
@@ -129,7 +130,7 @@ test("explicit local cleanup reviews protections and restores quarantine", async
     }
     throw new Error(`Unexpected ${command}`);
   });
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "Unused trace" });
   await openMenu("More library actions");
@@ -201,8 +202,11 @@ test("searching from Quarantine keeps its scope and recovery actions", async () 
       return { ...attachmentCounts, quarantined: 1 };
     if (command === "search_attachments") {
       expect(args).toMatchObject({ query: { state: "quarantined" } });
-      const query = args?.query as { search: string };
-      if (query.search === "report.log")
+      if (
+        args &&
+        "query" in args &&
+        (args.query as { search: string }).search === "report.log"
+      )
         return [
           {
             attachment: file,
@@ -218,7 +222,7 @@ test("searching from Quarantine keeps its scope and recovery actions", async () 
     return bridgeDefault(command);
   });
 
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   await openMenu("More library actions");
   fireEvent.click(screen.getByRole("menuitem", { name: /^Quarantine/ }));
   fireEvent.click(screen.getByRole("button", { name: "Search files" }));
@@ -246,7 +250,7 @@ test("a Files row has one tab stop and opens its actions from the keyboard", asy
       : bridgeDefault(command),
   );
 
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   const fileRow = await screen.findByRole("button", {
     name: "Actionable trace",
@@ -332,7 +336,7 @@ test("external references with unknown size stay external and are not fetched fo
         ]
       : bridgeDefault(command),
   );
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "Current plan" });
   expect(screen.getByText(/Google Drive/)).toBeTruthy();
@@ -379,7 +383,7 @@ test("library searches core metadata and Type and opens the chosen stable file",
       ];
     throw new Error(`Unexpected ${command}`);
   });
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   fireEvent.click(await screen.findByRole("button", { name: "Trace" }));
   // The file opens in the detail pane beside the list.
@@ -413,7 +417,7 @@ test("adding files to the library offers storage without an insertion into nowhe
         ? "workspace"
         : 104857600,
   );
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("button", { name: "Add files" }));
   expect(screen.getByRole("dialog", { name: "Add files" })).toBeTruthy();
   expect(screen.queryByRole("radio", { name: "Existing files" })).toBeNull();
@@ -429,6 +433,7 @@ test("the library opens Files settings from the header menu", async () => {
     <SettingsNavigation.Provider value={settings}>
       <AttachmentLibrary />
     </SettingsNavigation.Provider>,
+    { wrapper: TestReads },
   );
   await screen.findByText("No files yet");
   await openMenu("More library actions");
@@ -474,7 +479,7 @@ test("usage stays compact in the row without labeling recovery as unused", async
       usage: { eligible: false, legacy_drafts_pending: true, protections: [] },
     },
   ]);
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("button", { name: "Search files" }));
   expect(await screen.findByText(/Used in 2/)).toBeTruthy();
   expect(screen.queryByText(/not a direct ticket attachment/)).toBeNull();
@@ -486,7 +491,7 @@ test("an empty library says so, with no table, paging or Clean up over nothing",
   vi.mocked(invoke).mockImplementation(async (command) =>
     bridgeDefault(command),
   );
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   expect(await screen.findByText("No files yet")).toBeTruthy();
   expect(screen.queryByText(/No files match/)).toBeNull();
   expect(screen.queryByRole("list", { name: "Files" })).toBeNull();
@@ -527,7 +532,7 @@ test("typing a search keeps the rows in place until the new answer arrives", asy
     }
     return bridgeDefault(command);
   });
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "Trace" });
   fireEvent.click(screen.getByRole("button", { name: "Search files" }));

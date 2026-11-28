@@ -51,6 +51,8 @@ export type Reads = {
    * last "Show more" failed, so the pages before it are as they were read.
    */
   showMore(queryKey: QueryKey, retrying?: boolean): void;
+  /** Reads a stale entry whose view is no longer deferring background updates. */
+  resume(queryKey: QueryKey): void;
   /** Reads a page asked for earlier, if the read is current and visible. */
   resumeMore(queryKey: QueryKey): void;
   /**
@@ -195,10 +197,23 @@ export function createReads(signal: ChangeSignal, moved: () => void): Reads {
   // Marks everything stale and re-reads what is visible (active). A re-read that
   // started after the last `supersede` is reused rather than restarted. A page
   // that was being added is read once the loaded ones are back (`readWanted`).
-  const makeStale = async () => {
+  const deferred = (query: Query) =>
+    shown(query) &&
+    !query.observers.some(
+      ({ options }) => options.meta?.visible && !options.meta.defer,
+    );
+  const makeStale = async (deferInteractions = false) => {
     epoch += 1;
+    if (deferInteractions)
+      void client.invalidateQueries({
+        predicate: deferred,
+        refetchType: "none",
+      });
     await client.invalidateQueries(
-      { refetchType: "active" },
+      {
+        refetchType: "active",
+        ...(deferInteractions && { predicate: (query) => !deferred(query) }),
+      },
       { cancelRefetch: false },
     );
   };
@@ -231,7 +246,7 @@ export function createReads(signal: ChangeSignal, moved: () => void): Reads {
     },
     changed() {
       supersede();
-      void makeStale().catch(() => {});
+      void makeStale(true).catch(() => {});
       moved();
     },
     async reread(queryKey, start) {
@@ -276,6 +291,11 @@ export function createReads(signal: ChangeSignal, moved: () => void): Reads {
       } else {
         loadNextPage(query);
       }
+    },
+    resume(queryKey) {
+      const query = lookup(queryKey);
+      if (query?.state.isInvalidated && query.isActive())
+        void query.fetch().catch(() => {});
     },
     resumeMore(queryKey) {
       const query = lookup(queryKey);

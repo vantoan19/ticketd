@@ -69,7 +69,10 @@ export function PagedGroupBody<T>({
   noun,
   children,
 }: {
-  page: ReturnType<typeof usePagedGroup<T>>;
+  page: Pick<
+    ReturnType<typeof usePagedGroup<T>>,
+    "open" | "loaded" | "rows" | "failure" | "retry" | "more" | "showMore"
+  > & { loadingMore?: boolean; retainOnFailure?: boolean };
   loadingText?: string;
   loading?: ReactNode;
   noun: string;
@@ -84,14 +87,24 @@ export function PagedGroupBody<T>({
           failure={page.failure}
           onRetry={page.retry}
         />
-      ) : page.loaded ? (
-        children(page.rows)
-      ) : (
-        (loading ?? (
-          <EmptyState size="inline" role="status" description={loadingText} />
-        ))
-      )}
-      <Pager noun={noun} more={page.more} onMore={page.showMore} />
+      ) : null}
+      {page.loaded && (!page.failure || page.retainOnFailure)
+        ? children(page.rows)
+        : !page.failure &&
+          (loading ??
+            (loadingText && (
+              <EmptyState
+                size="inline"
+                role="status"
+                description={loadingText}
+              />
+            )))}
+      <Pager
+        noun={noun}
+        more={page.more}
+        loading={page.loadingMore ?? false}
+        onMore={page.showMore}
+      />
     </>
   );
 }

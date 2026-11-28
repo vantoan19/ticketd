@@ -11,6 +11,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
@@ -82,7 +83,7 @@ test("pending purge keeps technical diagnostics collapsed and retries without cl
     }
     throw new Error(`Unexpected ${command}`);
   });
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   await openQuarantine();
   await choose("Pending trace", "Delete permanently…");
   const confirm = await screen.findByRole("button", {
@@ -148,7 +149,7 @@ test("quarantine separates restore from confirmed purge and keeps failures actio
     }
     throw new Error(`Unexpected ${command}`);
   });
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   await openQuarantine();
   await screen.findByText("Quarantined");
   await choose("Unused trace", "Delete permanently…");

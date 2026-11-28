@@ -13,6 +13,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { Attachment } from "@/lib/api/attachments";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -125,7 +126,7 @@ test("all 50 picture rows recover after the media protocol is busy", async () =>
       screenshot(`picture-${index}`, `Screenshot ${index + 1}`),
     ),
   );
-  const { container } = render(<AttachmentLibrary />);
+  const { container } = render(<AttachmentLibrary />, { wrapper: TestReads });
   const requested = new Set<string>();
   const answered = new WeakSet<HTMLImageElement>();
   let concurrent = 0;
@@ -205,6 +206,7 @@ test("pictures wait for the viewport and update when a visible file finishes dow
     <WorkspaceChangeProvider value={0}>
       <AttachmentLibrary />
     </WorkspaceChangeProvider>,
+    { wrapper: TestReads },
   );
   const row = await screen.findByRole("button", { name: "Screenshot" });
   const offscreen = screen.getByRole("button", {
@@ -253,7 +255,7 @@ test("oversized and unreadable pictures keep their family glyph", async () => {
             : "available",
     },
   );
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   const available = await screen.findByRole("button", {
     name: "Ordinary screenshot",
   });
@@ -316,7 +318,7 @@ test("a PDF row shows the page count as soon as the first page is available", as
     .spyOn(HTMLCanvasElement.prototype, "toDataURL")
     .mockReturnValue("data:image/png;base64,AAAA");
   try {
-    render(<AttachmentLibrary />);
+    render(<AttachmentLibrary />, { wrapper: TestReads });
     const row = await screen.findByRole("button", {
       name: "Release report",
       description: "PDF · 25 pages · T-RELEASE",

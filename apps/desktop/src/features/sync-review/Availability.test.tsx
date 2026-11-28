@@ -14,6 +14,7 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { syncReview, type Availability } from "@/lib/sync-review-api";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "@/features/attachments/AttachmentLibrary";
 import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
 import { TicketFiles } from "@/features/tickets/TicketFiles";
@@ -101,7 +102,7 @@ afterEach(async () => {
 });
 
 test("the library's rows say what is on this desktop and offer Download", async () => {
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   expect(await screen.findByText(/Not downloaded/)).toBeTruthy();
   expect(

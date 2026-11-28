@@ -50,7 +50,7 @@ export function AttachmentWorkList({
             foldShortcut="attachments-fold"
           />
           <PagedGroupBody
-            page={view.finished}
+            page={{ ...view.finished, retainOnFailure: true }}
             loading={
               <FilesListLoading count={2} label="Loading Finished work" />
             }
@@ -78,7 +78,7 @@ export function AttachmentWorkList({
             </div>
           )}
           <PagedGroupBody
-            page={view.unused}
+            page={{ ...view.unused, retainOnFailure: true }}
             loading={
               <FilesListLoading count={2} label="Loading Unused files" />
             }

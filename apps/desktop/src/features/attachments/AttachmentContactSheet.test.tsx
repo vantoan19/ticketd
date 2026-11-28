@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -16,6 +17,9 @@ import type {
   AttachmentBrowseRow,
   AttachmentHome,
 } from "@/lib/api/attachments";
+import { Visibility } from "@/lib/workspace-reads";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 import { AttachmentPreview } from "./AttachmentPreview";
 
@@ -127,7 +131,7 @@ test("contact sheet Copy link and Copy file names show visible confirmation", as
   serveFiles();
   const user = userEvent.setup();
   const write = vi.spyOn(navigator.clipboard, "writeText");
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(
     await screen.findByRole("button", {
       name: "Compare release evidence, 4 files",
@@ -142,7 +146,7 @@ test("contact sheet Copy link and Copy file names show visible confirmation", as
       "Copied file names",
       rows.map(({ attachment }) => attachment.display_name).join("\n"),
     ],
-  ]) {
+  ] as const) {
     await user.click(screen.getByRole("button", { name: "More actions" }));
     await user.click(await screen.findByRole("menuitem", { name: label }));
     const confirmation = await screen.findByRole("status", { name: "" });
@@ -152,6 +156,56 @@ test("contact sheet Copy link and Copy file names show visible confirmation", as
   }
 });
 
+test("a contact sheet catches up once when shown and keeps its tiles if that read fails", async () => {
+  serveFiles();
+  const serve = vi.mocked(invoke).getMockImplementation()!;
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce(rows)
+    .mockRejectedValueOnce(new Error("The Workspace is busy"))
+    .mockResolvedValue(rows.slice(0, 4));
+  vi.mocked(invoke).mockImplementation((command, args) =>
+    command === "attachment_home_set" ? read() : serve(command, args),
+  );
+  const signal = fakeChangeSignal();
+  const view = (hidden: boolean) => (
+    <TestReads signal={signal}>
+      <Visibility hidden={hidden}>
+        <AttachmentLibrary />
+      </Visibility>
+    </TestReads>
+  );
+  const { rerender } = render(view(false));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Compare release evidence, 4 files",
+    }),
+  );
+  const sheet = screen.getByRole("region", { name: "Contact sheet" });
+  await within(sheet).findByRole("button", { name: "Release notes" });
+  expect(read).toHaveBeenCalledTimes(1);
+
+  rerender(view(true));
+  await act(async () => {
+    signal.change();
+    signal.change();
+  });
+  expect(read).toHaveBeenCalledTimes(1);
+  rerender(view(false));
+  const failure = await within(sheet).findByRole("alert");
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(
+    within(sheet).getByRole("button", { name: "Release notes" }),
+  ).toBeTruthy();
+
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(within(sheet).queryByRole("alert")).toBeNull());
+  expect(
+    within(sheet).queryByRole("button", { name: "Release notes" }),
+  ).toBeNull();
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
 test("a stack shows its complete contact sheet in home order and a tile opens its file and stack", async () => {
   serveFiles();
   const openTicket = vi.fn();
@@ -159,6 +213,7 @@ test("a stack shows its complete contact sheet in home order and a tile opens it
     <TicketNavigation.Provider value={openTicket}>
       <AttachmentLibrary />
     </TicketNavigation.Provider>,
+    { wrapper: TestReads },
   );
 
   const stack = await screen.findByRole("button", {
@@ -199,7 +254,7 @@ test("a stack shows its complete contact sheet in home order and a tile opens it
 
 test("the file crumb opens a contact sheet and Go through all walks its ordered files", async () => {
   serveFiles();
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
 
   const stack = await screen.findByRole("button", {
     name: "Compare release evidence, 4 files",
@@ -246,6 +301,7 @@ test("the viewer crumb shows the complete Document home and any tile can open in
     <DocumentNavigation.Provider value={openDocument}>
       <AttachmentPreview target={{ id: "1" }} onClose={close} />
     </DocumentNavigation.Provider>,
+    { wrapper: TestReads },
   );
 
   const viewer = await screen.findByRole("dialog", { name: "After light" });
@@ -298,7 +354,7 @@ test("a narrow contact sheet takes the pane and Back to Files restores its stack
     },
   );
   serveFiles();
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
 
   const stack = await screen.findByRole("button", {
     name: "Compare release evidence, 4 files",
@@ -319,7 +375,7 @@ test("a narrow contact sheet takes the pane and Back to Files restores its stack
 test("a Plan search stack opens its matching files and can open the Plan", async () => {
   serveFiles();
   const openPlan = vi.fn();
-  render(<AttachmentLibrary onOpenPlan={openPlan} />);
+  render(<AttachmentLibrary onOpenPlan={openPlan} />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("button", { name: "Search files" }));
   fireEvent.change(screen.getByRole("searchbox", { name: "Search files" }), {
     target: { value: "release" },

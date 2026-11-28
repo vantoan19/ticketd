@@ -6,6 +6,7 @@ import {
   useFailure,
   useLatest,
   withCurrent,
+  type ReadOptions,
   type ReadState,
 } from "./read-state";
 import { useReads } from "./reads-context";
@@ -30,10 +31,11 @@ export type PagedState<V> = ReadState<V> & {
 export function usePagedRead<A, V, P>(
   spec: PagedReadSpec<A, V, P>,
   args: A | Skip,
+  { active = true, defer = false }: ReadOptions = {},
 ): PagedState<V> {
   const reads = useReads("usePagedRead");
   const visible = useVisible();
-  const enabled = args !== skip && visible;
+  const enabled = args !== skip && visible && active;
   // The key as a value that changes only when the read's identity does.
   const identity = JSON.stringify(readKey(spec, args));
   const queryKey = useMemo(() => JSON.parse(identity) as unknown[], [identity]);
@@ -44,7 +46,7 @@ export function usePagedRead<A, V, P>(
       initialPageParam: 0,
       getNextPageParam: (last, all) => spec.next(last, all) ?? undefined,
       enabled: (entry) => enabled && reads.mayRead(entry),
-      meta: { visible: enabled },
+      meta: { visible: enabled, defer },
     },
     reads.client,
   );
@@ -82,8 +84,10 @@ export function usePagedRead<A, V, P>(
   // A page asked for while hidden is read when the view is shown again, and is
   // forgotten when the last view of the read goes away.
   useEffect(() => {
-    if (enabled) reads.resumeMore(queryKey);
-  }, [reads, enabled, queryKey]);
+    if (!enabled) return;
+    if (!defer) reads.resume(queryKey);
+    reads.resumeMore(queryKey);
+  }, [reads, enabled, defer, queryKey]);
   useEffect(() => reads.watchMore(queryKey), [reads, queryKey]);
   return withCurrent(
     {

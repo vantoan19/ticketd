@@ -1,80 +1,35 @@
-import { useCallback, useEffect, useState } from "react";
-import { useGroupFolds, usePagedGroup } from "@/components/ui/use-grouped-list";
-import {
-  attachments,
-  type AttachmentBrowseType,
-  type AttachmentCurrentWork,
-} from "@/lib/api/attachments";
-import {
-  describeFailure,
-  type FailureDescription,
-} from "@/lib/api/describe-failure";
-import { useWorkspaceChange } from "@/lib/workspace-change";
+import { useGroupFolds } from "@/components/ui/use-grouped-list";
+import type { AttachmentBrowseType } from "@/lib/api/attachments";
+import { useFilesCurrentWork, useWorkGroup } from "./file-reads";
 import { applyAttachmentOpens } from "./attachment-opens";
 import {
   attachmentEntryIds,
   attachmentListEntries,
 } from "./attachment-list-entries";
-import { ATTACHMENT_PAGE } from "./use-attachment-search";
 
 export function useAttachmentWork(
   active: boolean,
-  refresh: number,
   holdLiveChanges: boolean,
   openedHere: ReadonlyMap<string, string>,
   fileType: AttachmentBrowseType,
 ) {
-  const incomingRevision = useWorkspaceChange();
-  const [revision, setRevision] = useState(incomingRevision);
-  if (!holdLiveChanges && revision !== incomingRevision)
-    setRevision(incomingRevision);
-  const [work, setWork] = useState<AttachmentCurrentWork | null>(null);
-  const [failure, setFailure] = useState<FailureDescription | null>(null);
-  useEffect(() => {
-    if (!active) return;
-    let current = true;
-    void attachments.currentWork(fileType).then(
-      (result) => {
-        if (!current) return;
-        setWork(result);
-        setFailure(null);
-      },
-      (reason: unknown) => {
-        if (current) setFailure(describeFailure(reason, "load Current work"));
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [active, refresh, revision, fileType]);
-
+  const read = useFilesCurrentWork(fileType, active, holdLiveChanges);
+  const work = read.value ?? null;
   const folds = useGroupFolds("fileGroups");
   const finishedCount = work?.finished ?? 0;
   const unusedCount = work?.unused ?? 0;
-  const readFinished = useCallback(
-    (offset: number) => attachments.finished(offset, fileType),
-    [fileType],
+  const finishedPage = useWorkGroup(
+    { fileType, group: "finished" },
+    active && finishedCount > 0 && folds.isOpen("finished", false),
+    holdLiveChanges,
+    finishedCount,
   );
-  const readUnused = useCallback(
-    (offset: number) => attachments.unused(offset, fileType),
-    [fileType],
+  const unusedPage = useWorkGroup(
+    { fileType, group: "unused" },
+    active && unusedCount > 0 && folds.isOpen("unused", false),
+    holdLiveChanges,
+    unusedCount,
   );
-  const finishedPage = usePagedGroup({
-    open: active && finishedCount > 0 && folds.isOpen("finished", false),
-    readPage: readFinished,
-    revision: `${revision}:${refresh}:${finishedCount}`,
-    loadAction: "load Finished work",
-    pageSize: ATTACHMENT_PAGE,
-    total: finishedCount,
-  });
-  const unusedPage = usePagedGroup({
-    open: active && unusedCount > 0 && folds.isOpen("unused", false),
-    readPage: readUnused,
-    revision: `${revision}:${refresh}:${unusedCount}`,
-    loadAction: "load Unused files",
-    pageSize: ATTACHMENT_PAGE,
-    total: unusedCount,
-  });
   const finished = {
     ...finishedPage,
     rows: applyAttachmentOpens(finishedPage.rows, openedHere),
@@ -114,7 +69,8 @@ export function useAttachmentWork(
   ];
   return {
     work,
-    failure,
+    failure: read.failure,
+    retry: read.retry,
     groups,
     folds,
     finished,
