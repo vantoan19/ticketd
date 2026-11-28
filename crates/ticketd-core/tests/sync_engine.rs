@@ -188,7 +188,8 @@ fn records_made_on_one_device_arrive_on_the_others_and_are_not_uploaded_again() 
     for device in [1, 2] {
         let report = devices.sync(device);
         assert_eq!((report.uploaded, report.pending), (0, 0));
-        assert_eq!(files(&devices.workspaces[device]).len(), 5);
+        // A local export also includes the empty workflow guide setting.
+        assert_eq!(files(&devices.workspaces[device]).len(), 6);
     }
     // What arrived by sync is not a local change: nothing was written back.
     assert_eq!(writes(&devices), before);
@@ -2918,6 +2919,10 @@ fn synced_trash_clears_the_choice_whichever_file_arrives_first() {
                 .id,
             guide
         );
+
+        // The originating desk must see its staged uploads before the
+        // peer makes a new change from their shared Trash version.
+        devices.sync(0);
 
         devices.workspaces[1]
             .set_document_trashed(&guide, false)
