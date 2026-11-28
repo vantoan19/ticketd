@@ -328,7 +328,14 @@
   gap: 4px;
 }
 
-.workspace-sync-progress > span:first-child,
+.workspace-sync-progress-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.workspace-sync-progress-label,
 .sync-status-card-list p,
 .sync-status-card-list li > span:last-child {
   color: var(--muted-foreground);

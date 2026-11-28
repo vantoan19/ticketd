@@ -165,7 +165,13 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
     ? ago(status.last_synced_at, now)
     : null;
   const first = !status.recovery ? status.first_sync : null;
-  const uploading = status.state === "upload_pending" && !status.recovery;
+  const uploadProgress =
+    !first && !status.recovery && status.syncing
+      ? status.upload_progress
+      : null;
+  const progress = first && first.total > 0 ? first : uploadProgress;
+  const uploading =
+    !status.recovery && (!!uploadProgress || status.state === "upload_pending");
   const downloading =
     status.state === "attachment_download_pending" && !status.recovery;
   const working =
@@ -203,8 +209,8 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
     ? statusText
     : offline
       ? "Waiting"
-      : first && first.total > 0
-        ? `${actionText} ${first.done} of ${first.total}`
+      : progress
+        ? `${actionText} ${progress.done} of ${progress.total}`
         : working && uploading && waiting
           ? `Uploading ${changes(waiting)}…`
           : working && downloading
@@ -293,7 +299,9 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
         ]
       : []),
   ];
-  const progress = first && first.total > 0;
+  const uploadPercent = progress
+    ? Math.floor((progress.done * 100) / progress.total)
+    : 0;
   const pending = status.pending_uploads.length > 0;
   const shownFailure = failure ?? linkFailure;
   const description = canReview
@@ -349,12 +357,22 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
         <>
           {progress && (
             <div className="workspace-sync-progress">
-              <span>
-                {first.done} of {first.total} files
-              </span>
+              <div className="workspace-sync-progress-label">
+                <span>
+                  {progress.done} of {progress.total}{" "}
+                  {first ? "files" : "changes processed"}
+                </span>
+                <span className="sync-status-percent" aria-hidden="true">
+                  {uploadPercent}%
+                </span>
+              </div>
               <SyncStatusProgress
-                label={`${actionText} Workspace files`}
-                percent={Math.round((first.done * 100) / first.total)}
+                label={
+                  first
+                    ? `${actionText} Workspace files`
+                    : "Processing Workspace uploads"
+                }
+                percent={uploadPercent}
               />
             </div>
           )}

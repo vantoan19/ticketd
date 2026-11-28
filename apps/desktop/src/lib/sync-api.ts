@@ -105,6 +105,14 @@ const statusSchema = z.object({
   state: z.enum(syncStates),
   /** True while the desktop scheduler is running a sync pass. */
   syncing: z.boolean().optional(),
+  /** A fixed cohort of records examined during this pass's upload phase. */
+  upload_progress: z
+    .object({
+      done: z.number().int().nonnegative(),
+      total: z.number().int().positive(),
+    })
+    .refine(({ done, total }) => done <= total)
+    .nullish(),
   /** RFC 3339 time of the last completed sync with Drive. */
   last_synced_at: z.string().nullable(),
   /**

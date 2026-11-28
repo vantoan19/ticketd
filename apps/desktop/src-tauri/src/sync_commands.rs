@@ -20,7 +20,7 @@ use ticketd_core::{
     sync::{
         AttachmentAvailability, AttachmentDownload, MAX_FILE_BYTES, S3Binding, SetupOptions,
         SyncChoice, SyncConflict, SyncConnection, SyncDevice, SyncItem, SyncNotice, SyncProvider,
-        SyncRecovery, SyncResolution, SyncSettings, SyncStatus,
+        SyncRecovery, SyncResolution, SyncSettings, SyncStatus, SyncUploadProgress,
         remote::{RemoteError, RemoteKey, RemoteKind, RemoteRevision, RemoteStorage},
     },
 };
@@ -1053,12 +1053,16 @@ pub struct DesktopSyncStatus {
     #[serde(flatten)]
     status: SyncStatus,
     syncing: bool,
+    upload_progress: Option<SyncUploadProgress>,
 }
 
 fn read_desktop_status(scheduler: &Scheduler) -> Outcome<DesktopSyncStatus> {
+    let status = open_workspace()?.sync_status()?;
+    let pass = scheduler.pass_status();
     Ok(DesktopSyncStatus {
-        status: open_workspace()?.sync_status()?,
-        syncing: scheduler.is_running(),
+        status,
+        syncing: pass.running,
+        upload_progress: pass.upload_progress,
     })
 }
 

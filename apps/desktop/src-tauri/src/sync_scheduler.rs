@@ -4,17 +4,16 @@
 //! binding, so none of it needs a clock or a network to be exercised.
 
 use std::{
-    sync::{
-        Arc, Mutex, MutexGuard, PoisonError, TryLockError,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+    sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError, mpsc},
     time::{Duration, Instant},
 };
 
 use ticketd_core::{
     Error, Workspace, WorkspaceGuard,
-    sync::{MIN_POLL_INTERVAL_SECS, SyncItem, SyncRecovery, SyncStatus, remote::RemoteStorage},
+    sync::{
+        MIN_POLL_INTERVAL_SECS, SyncItem, SyncRecovery, SyncStatus, SyncUploadProgress,
+        remote::RemoteStorage,
+    },
 };
 
 /// How long after the last local change its upload starts.
@@ -47,7 +46,11 @@ type Bound = dyn Fn(&Workspace) -> Result<Option<Binding>, Error> + Send + Sync;
 /// dropping versions past their 30 days.
 type Upkeep = dyn Fn(&mut Workspace) -> Result<(), Error> + Send + Sync;
 /// A sync workflow of the core: an ordinary run, or the recovery action.
-type Run = fn(&mut Workspace, &dyn RemoteStorage) -> Result<SyncStatus, Error>;
+type Run = fn(
+    &mut Workspace,
+    &dyn RemoteStorage,
+    &mut dyn FnMut(Option<SyncUploadProgress>),
+) -> Result<SyncStatus, Error>;
 
 #[derive(Default)]
 struct Watch {
@@ -73,15 +76,32 @@ pub struct Scheduler {
     /// Held for the length of a run, so two never overlap.
     running: Mutex<()>,
     /// The lock also guards Workspace replacement and ticks that have nothing to run.
-    active_pass: AtomicBool,
+    active_pass: Mutex<PassStatus>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct PassStatus {
+    pub running: bool,
+    pub upload_progress: Option<SyncUploadProgress>,
 }
 
 /// Wake the status publisher when the pass ends, even if it failed.
-struct ActivePass<'a>(&'a AtomicBool);
+struct ActivePass<'a>(&'a Mutex<PassStatus>);
+
+impl ActivePass<'_> {
+    fn observe_upload(&self, progress: Option<SyncUploadProgress>) {
+        let mut status = lock(self.0);
+        let phase_changed = status.upload_progress.is_some() != progress.is_some();
+        status.upload_progress = progress;
+        if phase_changed {
+            crate::wake::CHANGED.notify();
+        }
+    }
+}
 
 impl Drop for ActivePass<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Relaxed);
+        *lock(self.0) = PassStatus::default();
         crate::wake::CHANGED.notify();
     }
 }
@@ -136,12 +156,12 @@ impl Scheduler {
             upkeep_at: Mutex::default(),
             watch: Mutex::default(),
             running: Mutex::default(),
-            active_pass: AtomicBool::default(),
+            active_pass: Mutex::default(),
         }
     }
 
-    pub fn is_running(&self) -> bool {
-        self.active_pass.load(Ordering::Relaxed)
+    pub fn pass_status(&self) -> PassStatus {
+        *lock(&self.active_pass)
     }
 
     pub fn binding(&self) -> Result<Option<Binding>, Error> {
@@ -201,8 +221,13 @@ impl Scheduler {
         if !due {
             return Ok(None);
         }
-        self.run(Ok(workspace), &binding, now, Workspace::sync_now)
-            .map(Some)
+        self.run(
+            Ok(workspace),
+            &binding,
+            now,
+            Workspace::sync_now_with_upload_progress,
+        )
+        .map(Some)
     }
 
     /// How long the loop may sleep before a tick has something to do: the next
@@ -248,12 +273,12 @@ impl Scheduler {
 
     /// Sync now: waits for a run in progress, then runs. `None` when not connected.
     pub fn sync_now(&self, now: Duration) -> Result<Option<SyncStatus>, Error> {
-        self.exclusive(now, Workspace::sync_now)
+        self.exclusive(now, Workspace::sync_now_with_upload_progress)
     }
 
     /// The corrective action of the current recovery state, then a run.
     pub fn recover(&self, now: Duration) -> Result<Option<SyncStatus>, Error> {
-        self.exclusive(now, Workspace::sync_recover)
+        self.exclusive(now, Workspace::sync_recover_with_upload_progress)
     }
 
     fn exclusive(&self, now: Duration, run: Run) -> Result<Option<SyncStatus>, Error> {
@@ -275,15 +300,17 @@ impl Scheduler {
         now: Duration,
         run: Run,
     ) -> Result<SyncStatus, Error> {
-        self.active_pass.store(true, Ordering::Relaxed);
-        let _pass = ActivePass(&self.active_pass);
+        lock(&self.active_pass).running = true;
+        let pass = ActivePass(&self.active_pass);
         crate::wake::CHANGED.notify();
         // What this run takes with it needs no upload of its own afterwards.
         let mut taken = None;
         let result = tracing::info_span!("workspace_sync_pass").in_scope(|| {
             workspace.and_then(|mut workspace| {
                 taken = Some(workspace.change_mark()?);
-                run(&mut workspace, binding.remote.as_ref())
+                run(&mut workspace, binding.remote.as_ref(), &mut |progress| {
+                    pass.observe_upload(progress);
+                })
             })
         });
         let mut watch = lock(&self.watch);
@@ -326,7 +353,12 @@ impl Scheduler {
             .name("workspace-sync-exit".into())
             .spawn(move || {
                 let _running = lock(&scheduler.running);
-                let _ = scheduler.run((scheduler.open)(), &binding, now, Workspace::sync_now);
+                let _ = scheduler.run(
+                    (scheduler.open)(),
+                    &binding,
+                    now,
+                    Workspace::sync_now_with_upload_progress,
+                );
                 let _ = done.send(());
             });
         if spawned.is_ok() {
@@ -732,19 +764,19 @@ mod tests {
     #[test]
     fn a_run_in_progress_is_never_joined_by_a_second_one() {
         let desk = desk();
-        assert!(!desk.scheduler.is_running());
+        assert!(!desk.scheduler.pass_status().running);
         let (open, reached) = gate(&desk);
         let scheduler = Arc::clone(&desk.scheduler);
         let first = std::thread::spawn(move || scheduler.sync_now(Duration::ZERO));
         reached.recv().unwrap();
-        assert!(desk.scheduler.is_running());
+        assert!(desk.scheduler.pass_status().running);
 
         // Due, but the first run still holds the storage.
         assert_eq!(desk.scheduler.tick(61 * SECOND).unwrap(), None);
         drop(open);
         let status = first.join().unwrap().unwrap().unwrap();
         assert_eq!(status.pending_uploads, []);
-        assert!(!desk.scheduler.is_running());
+        assert!(!desk.scheduler.pass_status().running);
     }
 
     #[test]

@@ -165,9 +165,10 @@ test("live status changes show definite first-sync progress and settle without p
   );
   expect(screen.getByRole("heading", { name: "Syncing…" })).toBeTruthy();
   expect(card.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
-    "38",
+    "37",
   );
   expect(card.getByText("3 of 8 files")).toBeTruthy();
+  expect(card.getByText("37%")).toBeTruthy();
   expect(card.getByText("T-AB1 A Workspace change")).toBeTruthy();
   act(() => sendStatus({ ...status, syncing: false }));
   expect(
@@ -295,4 +296,34 @@ test("a rate-limited Workspace uses the same neutral state in the footer and the
 
   act(() => sendStatus({ ...status, syncing: true }));
   expect(screen.getByRole("heading", { name: "Syncing…" })).toBeTruthy();
+});
+
+test("ordinary upload progress stays tied to the current pass as more changes are queued", async () => {
+  const status = syncStatus();
+  const trigger = await mount(status, "Everything is synced");
+  const card = await details(trigger, "Google Drive");
+  const upload = {
+    ...status,
+    syncing: true,
+    state: "upload_pending" as const,
+    upload_progress: { done: 3, total: 8 },
+    pending_uploads: [change],
+    pending_total: 21,
+  };
+  act(() => sendStatus(upload));
+  expect(
+    screen.getByRole("button", {
+      name: "Google Drive",
+      description: "Uploading 3 of 8",
+    }),
+  ).toBeTruthy();
+  expect(card.getByText("3 of 8 changes processed")).toBeTruthy();
+  expect(card.getByText("37%")).toBeTruthy();
+  expect(
+    card.getByRole("progressbar", { name: "Processing Workspace uploads" }),
+  ).toBeTruthy();
+  expect(card.getByText("T-AB1 A Workspace change")).toBeTruthy();
+
+  act(() => sendStatus({ ...upload, upload_progress: null }));
+  expect(card.queryByRole("progressbar")).toBeNull();
 });
