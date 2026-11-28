@@ -58,6 +58,21 @@ try {
   await syncStatus.click();
   const popup = await browser.$('[role="dialog"][data-variant="status"]');
   await popup.waitForDisplayed();
+  await browser.waitUntil(
+    () =>
+      browser.execute(
+        (trigger, panel) => {
+          const box = panel.getBoundingClientRect();
+          const anchor = trigger.getBoundingClientRect();
+          return window.innerWidth >= 768
+            ? Math.abs(box.left - anchor.right - 8) <= 1
+            : box.left >= 0 && box.right <= window.innerWidth;
+        },
+        syncStatus,
+        popup,
+      ),
+    { timeoutMsg: "Sync status popup did not anchor to the footer control" },
+  );
   await browser.keys(["ArrowDown"]);
   const drive = await popup.$('button[aria-label="Google Drive"]');
   await browser.waitUntil(() =>
