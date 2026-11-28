@@ -233,6 +233,33 @@ fn duplicate_workflow_guide(id: String, request_id: String) -> Result<Document, 
 }
 
 #[tauri::command(async)]
+fn trash_workflow_guide(id: String, request_id: String) -> Result<bool, BridgeFailure> {
+    match open_workspace()
+        .and_then(|mut w| w.write(Some(&request_id), WriteRequest::TrashWorkflowGuide { id }))?
+    {
+        WriteResult::WorkflowGuideTrashed { was_active } => Ok(was_active),
+        _ => Err("Unexpected workflow guide Trash result".into()),
+    }
+}
+
+#[tauri::command(async)]
+fn undo_trash_workflow_guide(
+    id: String,
+    was_active: bool,
+    request_id: String,
+) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| {
+            w.write(
+                Some(&request_id),
+                WriteRequest::UndoTrashWorkflowGuide { id, was_active },
+            )
+        })
+        .map(|_| ())
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
 fn recent_documents(
     offset: u32,
     include_support: bool,
@@ -2720,6 +2747,8 @@ pub fn run() -> Result<(), tauri::Error> {
             create_workflow_guide,
             choose_workflow_guide,
             duplicate_workflow_guide,
+            trash_workflow_guide,
+            undo_trash_workflow_guide,
             recent_documents,
             keep_document,
             pinned_documents,
