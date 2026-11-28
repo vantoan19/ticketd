@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type ReactNode,
 } from "react";
 import {
@@ -17,13 +18,16 @@ import {
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { ShellSlotProvider } from "@/components/ui/list-header";
 import { useDialogPresence } from "@/components/ui/use-dialog-presence";
-import type { Attachment, PreviewInfo } from "@/lib/api/attachments";
+import type {
+  Attachment,
+  AttachmentHome,
+  PreviewInfo,
+} from "@/lib/api/attachments";
 import { setPreference, usePreferences } from "@/lib/preferences";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { PreviewDetails } from "./PreviewDetails";
-import { PreviewFacts } from "./PreviewFacts";
 import {
   PreviewHeader,
   type AttachmentPreviewCommands,
@@ -72,6 +76,38 @@ function PreviewFailure({ preview }: { preview: Preview }) {
   return (
     <div className="attachment-preview-failure">
       <FailureAlert size="compact" failure={preview.error} />
+    </div>
+  );
+}
+
+function usePreviewDetails() {
+  const { attachmentDetails: shown } = usePreferences();
+  return {
+    shown,
+    toggle: () => setPreference("attachmentDetails", !shown),
+  };
+}
+
+function PreviewBody({
+  detailsShown,
+  onNavigate,
+  notice,
+  ...stage
+}: ComponentProps<typeof PreviewStage> & {
+  detailsShown: boolean;
+  onNavigate?: () => void;
+  notice?: ReactNode;
+}) {
+  return (
+    <div className="attachment-preview-body">
+      <div className="attachment-preview-main">
+        {notice && <div className="attachment-preview-failure">{notice}</div>}
+        <PreviewFailure preview={stage.preview} />
+        <PreviewStage {...stage} />
+      </div>
+      {detailsShown && (
+        <PreviewDetails preview={stage.preview} onNavigate={onNavigate} />
+      )}
     </div>
   );
 }
@@ -145,8 +181,7 @@ export type Browse = {
 
 /**
  * The viewer: a file opened from a ticket, a Document or a Chat. The `viewer`
- * dialog size with one header (Open, Export, Copy link, "…", Close), the
- * stage and the facts; no footer. Replace… swaps the viewer for the picker
+ * dialog size has the shared header, stage and Details. Replace… swaps the viewer for the picker
  * instead of stacking a second dialog.
  */
 export function AttachmentPreview({
@@ -182,7 +217,7 @@ export function AttachmentPreview({
     null,
   );
   const compact = useCompact();
-  const { attachmentDetails: detailsShown } = usePreferences();
+  const details = usePreviewDetails();
   const stage = useRef<HTMLDivElement>(null);
   // What the reviewer was looking at when the viewer opened, to put back on close.
   // It stays the opener while files are stepped through.
@@ -265,10 +300,6 @@ export function AttachmentPreview({
   const position: Position | undefined = walking
     ? { index: at + 1, total: ids.length, step }
     : undefined;
-  const details = {
-    shown: detailsShown,
-    toggle: () => setPreference("attachmentDetails", !detailsShown),
-  };
   return (
     <Dialog
       open={presence.dialog.open}
@@ -345,11 +376,7 @@ export function AttachmentPreview({
       >
         {/* The viewer is a dialog in a portal: it takes none of the shell's header controls. */}
         <ShellSlotProvider nav={null} crumb={null}>
-          <div
-            className="attachment-preview"
-            data-layout="viewer"
-            data-details={detailsShown ? "" : undefined}
-          >
+          <div className="attachment-preview">
             <PreviewHeader
               preview={preview}
               title={(name) => <DialogTitle>{name}</DialogTitle>}
@@ -373,33 +400,25 @@ export function AttachmentPreview({
             <div aria-live="polite" className="sr-only">
               {announcement}
             </div>
-            <div className="attachment-preview-body">
-              <div className="attachment-preview-main">
-                {notice && (
-                  <div className="attachment-preview-failure">{notice}</div>
-                )}
-                <PreviewFailure preview={preview} />
-                <PreviewStage
-                  preview={preview}
-                  stageRef={stage}
-                  place={position && `${position.index} of ${position.total}`}
-                  fading={fading}
-                  onReplace={replace}
-                  onRestoreBackup={
-                    openSettings
-                      ? () => {
-                          close();
-                          openSettings("backups-export");
-                        }
-                      : undefined
-                  }
-                  onChanged={undefined}
-                />
-              </div>
-              {detailsShown && (
-                <PreviewDetails preview={preview} onNavigate={close} />
-              )}
-            </div>
+            <PreviewBody
+              preview={preview}
+              detailsShown={details.shown}
+              onNavigate={close}
+              notice={notice}
+              stageRef={stage}
+              place={position && `${position.index} of ${position.total}`}
+              fading={fading}
+              onReplace={replace}
+              onRestoreBackup={
+                openSettings
+                  ? () => {
+                      close();
+                      openSettings("backups-export");
+                    }
+                  : undefined
+              }
+              onChanged={undefined}
+            />
           </div>
         </ShellSlotProvider>
       </DialogContent>
@@ -420,6 +439,7 @@ export function AttachmentPreviewPane({
   menuItems,
   renameRequest = 0,
   onCommandsChange,
+  onOpenHome,
 }: {
   file: Attachment;
   onClose: () => void;
@@ -427,9 +447,12 @@ export function AttachmentPreviewPane({
   menuItems?: ReactNode;
   /** Bumped by the list's "Rename…" to start renaming in the header. */
   renameRequest?: number;
+  onOpenHome?: (home: AttachmentHome) => void;
   onCommandsChange?: (commands: AttachmentPreviewCommands | null) => void;
 }) {
   const preview = usePreview({ id: initial.id, initial });
+  const details = usePreviewDetails();
+  const compact = useCompact();
   const [renaming, setRenaming] = useState(renameRequest > 0);
   const [seenRename, setSeenRename] = useState(renameRequest);
   if (seenRename !== renameRequest) {
@@ -446,7 +469,6 @@ export function AttachmentPreviewPane({
     <section
       ref={paneRef}
       className="attachment-preview"
-      data-layout="pane"
       aria-labelledby={titleId}
       onKeyDown={(event) => {
         if (
@@ -456,6 +478,10 @@ export function AttachmentPreviewPane({
           )
         )
           return;
+        if (matchesShortcut(event, "attachments-details")) {
+          event.preventDefault();
+          details.toggle();
+        }
         if (matchesShortcut(event, "attachments-open")) {
           event.preventDefault();
           event.currentTarget
@@ -477,7 +503,10 @@ export function AttachmentPreviewPane({
       <PreviewHeader
         pane
         onCommandsChange={onCommandsChange}
+        onOpenHome={onOpenHome}
         preview={preview}
+        details={details}
+        compact={compact}
         title={(name) => (
           <h2 tabIndex={-1} id={titleId}>
             {name}
@@ -491,18 +520,15 @@ export function AttachmentPreviewPane({
         renaming={renaming}
         onRenamingChange={setRenaming}
       />
-      <div className="attachment-preview-body">
-        <PreviewStage
-          preview={preview}
-          onReplace={undefined}
-          onRestoreBackup={
-            openSettings ? () => openSettings("backups-export") : undefined
-          }
-          onChanged={onChanged}
-        />
-        <PreviewFacts preview={preview} onNavigate={() => {}} />
-        <PreviewFailure preview={preview} />
-      </div>
+      <PreviewBody
+        preview={preview}
+        detailsShown={details.shown}
+        onReplace={undefined}
+        onRestoreBackup={
+          openSettings ? () => openSettings("backups-export") : undefined
+        }
+        onChanged={onChanged}
+      />
     </section>
   );
 }

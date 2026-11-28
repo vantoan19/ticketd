@@ -144,7 +144,7 @@ const COPY = {
     action: "Show all files",
   },
   "attachments-select": {
-    title: "Select a file to preview it",
+    title: "Choose a file, or a stack to see it as a contact sheet.",
     sentence: "",
   },
   "workspace-graph": {

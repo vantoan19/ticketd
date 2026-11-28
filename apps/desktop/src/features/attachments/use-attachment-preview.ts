@@ -13,6 +13,7 @@ import {
 } from "@/lib/api/describe-failure";
 import { syncApi } from "@/lib/sync-api";
 import { purged } from "./file-words";
+import type { Size } from "./image-layout";
 
 export type PreviewTarget =
   { uri: string } | { id: string; initial?: Attachment };
@@ -28,6 +29,7 @@ export function usePreview(
   const initial = "initial" in target ? (target.initial ?? null) : null;
   const [file, setFile] = useState<Attachment | null>(initial);
   const [info, setInfo] = useState<PreviewInfo | null>(null);
+  const [pictureSize, setPictureSize] = useState<Size | null>(null);
   const [copy, setCopy] = useState<DriveCopyInspection | null>(null);
   const [workspace, setWorkspace] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -58,6 +60,7 @@ export function usePreview(
     setVisit((value) => value + 1);
     setFile(initial);
     setInfo((id && warm?.get(id)) || null);
+    setPictureSize(null);
     setCopy(null);
     setFailed(false);
     setError(null);
@@ -149,6 +152,7 @@ export function usePreview(
   }
   function mediaFailed() {
     setFailed(true);
+    setPictureSize(null);
     if (!file) return;
     const current = generation.current;
     // A decode error alone cannot distinguish unsupported codecs from lost bytes.
@@ -165,6 +169,7 @@ export function usePreview(
   /** Reads the file again: after a transient failure, or a change elsewhere. */
   function retry() {
     setInfo(null);
+    setPictureSize(null);
     setFailed(false);
     setError(null);
     setAttempt((value) => value + 1);
@@ -187,6 +192,8 @@ export function usePreview(
   return {
     file,
     info,
+    pictureSize,
+    setPictureSize,
     copy,
     workspace,
     attempt,

@@ -30,12 +30,14 @@ export function ImageStage({
   file,
   url,
   onError,
+  onNaturalSize,
   scrollerRef,
   keysRef,
 }: {
   file: Attachment;
   url: string;
   onError: () => void;
+  onNaturalSize?: (size: Size) => void;
   scrollerRef: RefObject<HTMLElement | null>;
   keysRef: StageKeys;
 }) {
@@ -151,7 +153,11 @@ export function ImageStage({
           onLoad={(event) => {
             const { naturalWidth: width, naturalHeight: height } =
               event.currentTarget;
-            if (width > 0 && height > 0) setNatural({ width, height });
+            if (width > 0 && height > 0) {
+              const size = { width, height };
+              setNatural(size);
+              onNaturalSize?.(size);
+            }
           }}
           onPointerDown={startPan}
           onClick={() => {

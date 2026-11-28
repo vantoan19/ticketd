@@ -329,6 +329,7 @@ export function PreviewStage({
           file={file}
           url={mediaUrl}
           onError={preview.mediaFailed}
+          onNaturalSize={preview.setPictureSize}
           scrollerRef={scroller}
           keysRef={stageKeys}
         />
@@ -404,6 +405,7 @@ export function PreviewStage({
         attempt={preview.attempt}
         onRetry={preview.retry}
         onError={preview.mediaFailed}
+        onNaturalSize={preview.setPictureSize}
         scrollerRef={scroller}
         keysRef={stageKeys}
       />
