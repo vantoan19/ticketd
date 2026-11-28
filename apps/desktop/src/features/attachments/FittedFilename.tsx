@@ -19,7 +19,7 @@ export function FittedFilename({
   const lines = useMemo(
     () =>
       measure && width > 2
-        ? fitName(name, measure, { width: width - 2, keep: 28 }).lines
+        ? fitName(name, measure, width - 2, 28).lines
         : undefined,
     [name, width, measure],
   );

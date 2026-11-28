@@ -132,7 +132,8 @@ function firstLine(name: string, measure: Measure, width: number): string {
 export function fitName(
   name: string,
   measure = measurer(),
-  { width = WIDTH, keep = KEEP }: { width?: number; keep?: number } = {},
+  width = WIDTH,
+  keep = KEEP,
 ): FittedName {
   if (!measure) {
     const tail = keptEnd(name, keep);

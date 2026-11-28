@@ -25,6 +25,8 @@ import type { ChatRequest } from "@/features/chats/ticket-chat";
 export type ChatFeature = {
   /** The Experimental switch; false until the host has answered. */
   enabled: boolean;
+  /** The saved Chat preference is still being read. */
+  checking?: boolean;
   setEnabled: (enabled: boolean) => Promise<void>;
   overview: ChatOverview;
   /** Rises whenever any Chat's summary may have changed. */
@@ -150,52 +152,68 @@ export function useChat(id: string) {
     retry: () => void;
   } | null>(null);
   useEffect(() => {
-    let current = true;
-    let unsubscribe = () => {};
+    let pending: AbortController | undefined;
+    let stopFeed: (() => void) | undefined;
     let latest: ChatSnapshot | undefined;
-    let opening = false;
-    let reconnect = false;
 
-    function open(earlier = false) {
-      opening = true;
+    function open(loadEarlier = false) {
+      const request = new AbortController();
+      const { signal } = request;
+      pending = request;
       // An empty snapshot still starts at the beginning of the Chat.
-      const request = latest
-        ? client.openChat(id, latest.history_start ?? 0, earlier)
-        : client.openChat(id);
-      request.then(
+      const history = latest
+        ? { start: latest.history_start ?? 0, loadEarlier }
+        : undefined;
+      client.openChat(id, signal, history).then(
         (opened) => {
-          if (!current) return;
+          if (signal.aborted) return;
+          pending = undefined;
           // The previous feed stays readable until the wider snapshot is ready.
-          unsubscribe();
-          opening = false;
-          reconnect = false;
+          stopFeed?.();
           latest = opened;
           setSnapshot(opened);
           setError(null);
           setHistory(null);
-          unsubscribe = client.subscribe(id, opened.cursor, (change) => {
-            if (!current || !latest) return;
-            const next = applyChange(latest, change);
-            if (next === "resync") {
-              unsubscribe();
-              if (opening) reconnect = true;
-              else open();
-              return;
-            }
-            latest = next;
-            setSnapshot(next);
-          });
+
+          let unsubscribe: (() => void) | undefined;
+          const stop = () => {
+            request.abort();
+            unsubscribe?.();
+            unsubscribe = undefined;
+          };
+          stopFeed = stop;
+          unsubscribe = client.subscribe(
+            id,
+            opened.cursor,
+            (change) => {
+              if (signal.aborted || !latest) return;
+              const next = applyChange(latest, change);
+              if (next === "resync") {
+                stopFeed = undefined;
+                stop();
+                if (!pending) open();
+                return;
+              }
+              latest = next;
+              setSnapshot(next);
+            },
+            signal,
+          );
+          // Subscribe can replay a resync before returning its cleanup.
+          if (signal.aborted) stop();
         },
         (reason: unknown) => {
-          if (!current) return;
-          opening = false;
-          if (earlier) {
+          if (signal.aborted) return;
+          pending = undefined;
+          request.abort();
+          if (loadEarlier) {
             setHistory({
               id,
               loading: false,
               error: describeFailure(reason, "load earlier messages"),
             });
-            if (reconnect) open();
+            // A resync during the failed read left no feed to keep the Chat current.
+            if (!stopFeed) open();
           } else {
             setError(describeFailure(reason, "open this Chat"));
           }
@@ -206,18 +224,18 @@ export function useChat(id: string) {
     open();
     commands.current = {
       loadEarlier() {
-        if (opening || !latest?.earlier) return;
+        if (pending || !latest?.earlier) return;
         setHistory({ id, loading: true });
         open(true);
       },
       retry() {
-        if (!opening) open();
+        if (!pending) open();
       },
     };
     return () => {
-      current = false;
       commands.current = null;
-      unsubscribe();
+      pending?.abort();
+      stopFeed?.();
     };
   }, [client, id]);
   return {

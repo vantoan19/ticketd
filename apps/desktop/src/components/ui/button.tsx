@@ -22,6 +22,8 @@ const buttonVariants = cva(
         default: "h-10 px-4",
         xs: "h-8 px-2",
         compact: "h-7 gap-1.5 px-2.5",
+        "compact-wrap":
+          "h-auto min-h-7 max-w-full gap-1.5 px-2.5 py-1 whitespace-normal wrap-anywhere text-start",
         "compact-responsive": "ui-button-compact-responsive h-7 gap-1.5 px-2.5",
         sm: "h-8 px-3",
         lg: "h-12 px-6",

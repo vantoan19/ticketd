@@ -75,6 +75,9 @@
   min-width: 0;
   overflow: hidden;
 }
+.attachment-contact-placeholder {
+  aspect-ratio: 4 / 3;
+}
 .attachment-contact-tile .file-thumb[data-size="contact"] {
   width: 100%;
   height: auto;
