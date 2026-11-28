@@ -8290,15 +8290,16 @@ test("Files folds search in its header and shares the Documents navigator keys a
   fireEvent.keyDown(second, { key: "Enter" });
   const preview = await screen.findByRole("region", { name: "notes.txt" });
   await within(preview).findByText("Launch checklist");
-  fireEvent.click(within(preview).getByRole("button", { name: "Open file" }));
+  const openFile = within(preview).getByRole("button", { name: "Open file" });
+  openFile.focus();
+  fireEvent.click(openFile);
   await vi.waitFor(() =>
     expect(bridge.invoke).toHaveBeenCalledWith("open_attachment", {
       id: "library-1",
     }),
   );
-  fireEvent.click(
-    within(preview).getByRole("button", { name: "Back to Files" }),
-  );
+  fireEvent.keyDown(openFile, { key: "Escape" });
+  expect(screen.queryByRole("region", { name: "notes.txt" })).toBeNull();
   expect(document.activeElement).toBe(second);
   fireEvent.keyDown(second, { key: "Enter" });
   const reopened = await screen.findByRole("region", { name: "notes.txt" });
@@ -12072,7 +12073,7 @@ test("Document History and Attachment Cleanup return keyboard focus to their mou
   more.focus();
   await user.keyboard("{Enter}");
   await user.click(
-    await screen.findByRole("menuitem", { name: "Clean up unused files…" }),
+    await screen.findByRole("menuitem", { name: /^Clean up unused files…/ }),
   );
   const dialog = await screen.findByRole("dialog", {
     name: "Clean up unused files",
@@ -13130,7 +13131,7 @@ test("conditional History, Cleanup and Restore dialogs keep their owner through 
     more.focus();
     await user.keyboard("{Enter}");
     const cleanupItem = await screen.findByRole("menuitem", {
-      name: "Clean up unused files…",
+      name: /^Clean up unused files…/,
     });
     const cleanupMenu = screen.getByRole("menu");
     await user.click(cleanupItem);
