@@ -1850,6 +1850,9 @@ body:has([data-slot="dialog-overlay"])
   height: 100%;
   background: var(--foreground);
 }
+.ui-progress[data-variant="rounded"] > .ui-progress-indicator {
+  border-radius: var(--radius-pill);
+}
 /* Forced colours drop backgrounds: the track gets an edge and the fill a system colour. */
 @media (forced-colors: active) {
   .ui-progress {

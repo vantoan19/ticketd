@@ -103,6 +103,7 @@
 }
 
 .sync-status-row-detail {
+  display: flex;
   max-width: 56%;
   min-width: 0;
 }
@@ -268,7 +269,7 @@
 }
 
 .sync-status-progress[data-compact] {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 8px;
 }
@@ -320,7 +321,11 @@
   white-space: normal;
 }
 
-.workspace-sync-progress,
+.workspace-sync-progress {
+  display: grid;
+  gap: 6px;
+}
+
 .sync-status-card-list,
 .sync-status-card-list ul,
 .workspace-sync-review {
@@ -358,10 +363,14 @@
   flex: 0 1 auto;
 }
 
-.sync-status-usage-windows,
+.sync-status-usage-windows {
+  display: grid;
+  gap: 10px;
+}
+
 .sync-status-usage-window {
   display: grid;
-  gap: 8px;
+  gap: 6px;
 }
 
 .sync-status-usage-window-label {

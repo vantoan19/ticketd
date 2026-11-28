@@ -10,14 +10,18 @@ function Progress({
   className,
   value,
   max = 100,
+  variant,
   ...props
-}: React.ComponentProps<typeof ProgressPrimitive.Root>) {
+}: React.ComponentProps<typeof ProgressPrimitive.Root> & {
+  variant?: "rounded";
+}) {
   const share = value == null || max <= 0 ? 0 : Math.min(value / max, 1);
 
   return (
     <ProgressPrimitive.Root
       asChild
       data-slot="progress"
+      data-variant={variant}
       value={value}
       max={max}
       className={cn("ui-progress", className)}

@@ -35,6 +35,7 @@ export function SyncStatusProgress({
   return (
     <span className="sync-status-progress" data-compact={compact || undefined}>
       <Progress
+        variant="rounded"
         value={percent}
         aria-label={label}
         aria-hidden={compact || undefined}
