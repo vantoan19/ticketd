@@ -157,22 +157,25 @@ export function AttachmentCleanup({
       </li>
     );
   }
-  const empty = !reviewing && !loadError && eligible.length === 0;
+  const hasEligible = eligible.length > 0;
+  const showPrimary = !loadError && (reviewing || hasEligible);
   return (
     <DialogShell
       {...presence.dialog}
       title="Clean up unused files"
       description="Move unused files to quarantine. You can restore them until you delete them permanently."
-      primaryLabel={empty || loadError ? null : "Move to quarantine"}
-      cancelLabel={empty || loadError ? "Close" : "Cancel"}
+      primaryLabel={showPrimary ? "Move to quarantine" : null}
+      cancelLabel={showPrimary ? "Cancel" : "Close"}
       blockedReason={
         busy
           ? "Moving files…"
           : reviewing
             ? "Reviewing files…"
-            : selected.length
-              ? null
-              : "Choose files to move."
+            : !loadError && !hasEligible && more
+              ? "More files to review."
+              : selected.length
+                ? null
+                : "Choose files to move."
       }
       footerNote={`${selected.length} selected · ${formatSize(bytes)}`}
       busy={busy}
@@ -203,14 +206,15 @@ export function AttachmentCleanup({
         </div>
       ) : (
         <>
-          {empty ? (
+          {!hasEligible && !more && (
             <EmptyState
               size="inline"
               plain
               title="No unused files."
               description="Files no ticket or Document uses show up here."
             />
-          ) : (
+          )}
+          {hasEligible && (
             <>
               <label className="attachment-cleanup-all">
                 <input
