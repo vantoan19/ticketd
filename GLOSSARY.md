@@ -178,6 +178,12 @@ An automatic event or authored update attached to exactly one ticket. Authored a
 **Document**:
 Reusable context: a thought, draft, spec, knowledge, or supporting detail. A Document has stable identity, an optional title, Markdown content, and recoverable trash state. It can be linked from multiple tickets, Plans, and Documents without duplication. A ticket's Documents are those its description mentions plus those attached explicitly (the rail's Add, or `document link-ticket`); detaching removes only an explicit reference and never edits the description.
 
+**Workflow guide**:
+A Document that describes a Workspace's ticket types, tags, how work moves, and how agents report progress. A Workspace may keep multiple guides and choose one to send with the first message of each new Chat. An Automation runs configured steps. An Automation agent's instructions tell that agent how to carry out its step.
+
+**Instructions**:
+A Document with guidance for one kind of work: tickets, updates, Documents, files, evidence, or Plans. A Workspace has one Document per topic. Agents read it before doing that work, and it takes precedence over the workflow guide for its topic. The person's task takes precedence over both. In Documents, the Instructions group holds workflow guides and topic instructions.
+
 **Current work**:
 The Documents view that opens first: a Document is current when it is attached to an Active Plan or is mentioned by or attached to a ticket in Todo, In progress or In review (a ticket in Trash does not count). It is grouped under its own Active Plan, else its open ticket's Active Plan, else "Open tickets"; within a group the Plan's spec comes first, then the most recently updated, and groups run by their newest Document. **Finished work** is what is linked but has no Active Plan or open ticket; **No Plan or ticket** is what is linked to nothing. Both are counted and read only when opened. Recent is the other view.
 

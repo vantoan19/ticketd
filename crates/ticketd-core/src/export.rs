@@ -29,7 +29,11 @@ const EXPORTED: &[(&str, &str)] = &[
     ("entities", "id, kind"),
     (
         "documents",
-        "id, title, body, created_at, updated_at, trashed, originating_activity_id, kept, summary",
+        "id, title, body, created_at, updated_at, trashed, originating_activity_id, kept, summary, role",
+    ),
+    (
+        "workspace_instructions",
+        "id, active_guide_id, trashed_guide_id",
     ),
     ("context_mentions", "source_id, target_id, passage"),
     (
