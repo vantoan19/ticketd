@@ -224,20 +224,28 @@ test("a rejected cleanup keeps its review and original request identity for expl
 });
 
 test("external references with unknown size stay external and are not fetched for thumbnails", async () => {
-  vi.mocked(invoke).mockImplementation(async (command) => command === "search_attachments" ? [
-    {
-      attachment: {
-        id: "native-doc",
-        display_name: "Current plan",
-        original_filename: "Current plan",
-        size_bytes: null,
-        kind: "external_reference",
-        locator: "drive:connection:native-doc",
-      },
-      related: false,
-      usage: { eligible: true, legacy_drafts_pending: false, protections: [] },
-    },
-  ] : bridgeDefault(command));
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "search_attachments"
+      ? [
+          {
+            attachment: {
+              id: "native-doc",
+              display_name: "Current plan",
+              original_filename: "Current plan",
+              size_bytes: null,
+              kind: "external_reference",
+              locator: "drive:connection:native-doc",
+            },
+            related: false,
+            usage: {
+              eligible: true,
+              legacy_drafts_pending: false,
+              protections: [],
+            },
+          },
+        ]
+      : bridgeDefault(command),
+  );
   render(<AttachmentLibrary />);
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "Current plan" });
@@ -319,7 +327,9 @@ test("adding files to the library offers storage without an insertion into nowhe
 });
 
 test("the library opens Files settings from the header menu", async () => {
-  vi.mocked(invoke).mockImplementation(async (command) => bridgeDefault(command));
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    bridgeDefault(command),
+  );
   const settings = vi.fn();
   render(
     <SettingsNavigation.Provider value={settings}>
@@ -379,7 +389,9 @@ test("usage stays compact in the row without labeling recovery as unused", async
 });
 
 test("an empty library says so, with no table, paging or Clean up over nothing", async () => {
-  vi.mocked(invoke).mockImplementation(async (command) => bridgeDefault(command));
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    bridgeDefault(command),
+  );
   render(<AttachmentLibrary />);
   expect(await screen.findByText("No files yet")).toBeTruthy();
   expect(screen.queryByText(/No files match/)).toBeNull();

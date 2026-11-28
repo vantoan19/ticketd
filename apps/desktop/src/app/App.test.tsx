@@ -11629,15 +11629,25 @@ test.each(["All tickets", "Plans", "Documents", "Files"] as const)(
         };
       if (command === "current_work_attachments")
         return {
-          groups: [{
-            plan: null,
-            files: [{
-              attachment: file,
-              home: { kind: "document", id: "cached-doc", title: "Cached Document", plan: null, spec: false },
-              used_in: 1,
-              legacy_drafts_pending: false,
-            }],
-          }],
+          groups: [
+            {
+              plan: null,
+              files: [
+                {
+                  attachment: file,
+                  home: {
+                    kind: "document",
+                    id: "cached-doc",
+                    title: "Cached Document",
+                    plan: null,
+                    spec: false,
+                  },
+                  used_in: 1,
+                  legacy_drafts_pending: false,
+                },
+              ],
+            },
+          ],
           current: 1,
           finished: 0,
           unused: 0,

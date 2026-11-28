@@ -190,10 +190,10 @@ test("Finished work and Unused load on opening, page in, and offer Clean up", as
     limit: 50,
     offset: 50,
   });
+  const list = screen.getByRole("region", { name: "Files" });
+  expect(within(list).queryByText(/Drop files anywhere/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Clean up…" }));
   expect(
     await screen.findByRole("dialog", { name: "Clean up unused files" }),
   ).toBeTruthy();
-  const list = screen.getByRole("region", { name: "Files" });
-  expect(within(list).queryByText(/Drop files anywhere/)).toBeNull();
 });

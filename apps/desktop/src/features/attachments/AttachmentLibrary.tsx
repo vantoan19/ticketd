@@ -34,7 +34,10 @@ import { Pager } from "@/components/ui/pager";
 import { Progress } from "@/components/ui/progress";
 import { NavigatorSearch } from "@/components/ui/navigator";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { useGroupedListFocus, type GroupedListItemProps } from "@/components/ui/use-grouped-list";
+import {
+  useGroupedListFocus,
+  type GroupedListItemProps,
+} from "@/components/ui/use-grouped-list";
 import { Item } from "@/components/ui/item";
 import {
   ariaKeyShortcuts,
@@ -64,8 +67,15 @@ import { AttachmentPreviewPane } from "./AttachmentPreview";
 import { AttachmentThumbnail } from "./AttachmentThumbnail";
 import { PurgeAttachment } from "./PurgeAttachment";
 import { RemoveRemoteAttachment } from "./RemoveRemoteAttachment";
-import { fileType, purged, stateWord, usageWord, usageCountWord } from "./file-words";
-import { AttachmentWorkList, useAttachmentWork } from "./AttachmentWorkList";
+import {
+  fileType,
+  purged,
+  stateWord,
+  usageWord,
+  usageCountWord,
+} from "./file-words";
+import { AttachmentWorkList } from "./AttachmentWorkList";
+import { useAttachmentWork } from "./use-attachment-work";
 import { formatSize } from "./format-size";
 import { ATTACHMENT_PAGE, useAttachmentSearch } from "./use-attachment-search";
 import "./attachment-library.css";
@@ -166,14 +176,27 @@ function Library({
   const showCurrent = view === "current" && !searching;
   const holdLiveChanges = hovered || listFocused;
   const { files, loading, pending, error, answered, more, known } =
-    useAttachmentSearch(search, state, null, limit, refresh, holdLiveChanges, !showCurrent);
+    useAttachmentSearch(
+      search,
+      state,
+      null,
+      limit,
+      refresh,
+      holdLiveChanges,
+      !showCurrent,
+    );
   const current = useAttachmentWork(showCurrent, refresh, holdLiveChanges);
   const hasCurrentFiles = Boolean(
-    current.work && current.work.current + current.finishedCount + current.unusedCount > 0,
+    current.work &&
+    current.work.current + current.finishedCount + current.unusedCount > 0,
   );
   const libraryEmpty = showCurrent
     ? current.work !== null && !hasCurrentFiles
-    : !loading && !error && files.length === 0 && answered.search.trim() === "" && answered.state === "all";
+    : !loading &&
+      !error &&
+      files.length === 0 &&
+      answered.search.trim() === "" &&
+      answered.state === "all";
   const visibleFiles = showCurrent ? current.visibleFiles : files;
   const availability = useAvailability(
     visibleFiles
@@ -182,7 +205,9 @@ function Library({
   );
   const roving = useGroupedListFocus(
     list,
-    showCurrent ? current.visibleIds : files.map(({ attachment }) => attachment.id),
+    showCurrent
+      ? current.visibleIds
+      : files.map(({ attachment }) => attachment.id),
     "attachments-move",
     selected?.id,
   );
@@ -420,14 +445,15 @@ function Library({
       body = <FailureState failure={current.failure} onRetry={changed} />;
     else if (!current.work) body = loadingFiles;
     else if (libraryEmpty) body = empty;
-    else body = (
-      <AttachmentWorkList
-        view={current}
-        item={roving.item}
-        renderRow={renderRow}
-        onCleanup={() => setCleanup(true)}
-      />
-    );
+    else
+      body = (
+        <AttachmentWorkList
+          view={current}
+          item={roving.item}
+          renderRow={renderRow}
+          onCleanup={() => setCleanup(true)}
+        />
+      );
   } else if (error && !known)
     body = <FailureState failure={error} onRetry={changed} />;
   else if (loading) body = loadingFiles;
@@ -534,7 +560,11 @@ function Library({
         )}
         <div className="attachment-list-scroll" ref={list}>
           {staleReadFailure && (
-            <FailureAlert failure={staleReadFailure} onRetry={changed} size="compact" />
+            <FailureAlert
+              failure={staleReadFailure}
+              onRetry={changed}
+              size="compact"
+            />
           )}
           {body}
         </div>
@@ -645,11 +675,18 @@ function FileRow({
   menu: React.ReactNode;
 }) {
   const file = row.attachment;
-  const usage = "usage" in row ? usageWord(row.usage) : usageCountWord(row.used_in, row.legacy_drafts_pending);
+  const usage =
+    "usage" in row
+      ? usageWord(row.usage)
+      : usageCountWord(row.used_in, row.legacy_drafts_pending);
   const downloading = availability?.state === "downloading";
   const notDownloaded = availability?.state === "not_downloaded";
   const missing =
-    "missing" in row && Boolean(row.missing) && availabilityKnown && !notDownloaded && !downloading;
+    "missing" in row &&
+    Boolean(row.missing) &&
+    availabilityKnown &&
+    !notDownloaded &&
+    !downloading;
   const state = stateWord(file, missing);
   const storage =
     file.kind === "external_reference"
