@@ -1,5 +1,9 @@
 import { client, type Ticket } from "@/lib/api/client";
 import { toFailure } from "@/lib/api/bridge-failure";
+import {
+  ticketTagGroupsClient,
+  type TicketTagVocabulary,
+} from "@/lib/api/ticket-tag-groups";
 import { read } from "./catalog";
 
 // The catalogue: reads that more than one part of the desktop shares, declared
@@ -22,4 +26,10 @@ export const ticketRead = read({
   },
   failure: (reference) => `load ${reference}`,
   seededBy: { ticket: (value) => ({ args: value.reference, value }) },
+});
+
+export const ticketTagVocabularyRead = read<null, TicketTagVocabulary>({
+  key: "ticket-tag-vocabulary",
+  call: ticketTagGroupsClient.read,
+  failure: "load workspace tags",
 });

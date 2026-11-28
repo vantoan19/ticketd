@@ -1205,6 +1205,52 @@ fn search_tags(query: String) -> Result<Vec<String>, BridgeFailure> {
 }
 
 #[tauri::command(async)]
+fn ticket_tag_vocabulary() -> Result<ticketd_core::TicketTagVocabulary, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.ticket_tag_vocabulary())
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn create_ticket_tag_group(
+    name: String,
+    tags: Vec<String>,
+) -> Result<ticketd_core::TicketTagGroup, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| workspace.create_ticket_tag_group(&name, &tags))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn add_ticket_tag_to_group(
+    group_id: String,
+    name: String,
+) -> Result<ticketd_core::TicketTag, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| workspace.add_ticket_tag_to_group(&group_id, &name))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn set_ticket_tag_group_value(
+    reference: String,
+    group_id: String,
+    expected_tag_id: Option<String>,
+    next_tag_id: Option<String>,
+) -> Result<Ticket, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| {
+            workspace.set_ticket_tag_group_value(
+                &reference,
+                &group_id,
+                expected_tag_id.as_deref(),
+                next_tag_id.as_deref(),
+            )
+        })
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
 fn add_tag(reference: String, tag: String) -> Result<Ticket, BridgeFailure> {
     open_workspace()
         .and_then(|mut workspace| workspace.add_tag(&reference, &tag))
@@ -2789,6 +2835,10 @@ pub fn run() -> Result<(), tauri::Error> {
             edit_activity,
             delete_activity,
             search_tags,
+            ticket_tag_vocabulary,
+            create_ticket_tag_group,
+            add_ticket_tag_to_group,
+            set_ticket_tag_group_value,
             add_tag,
             remove_tag,
             preview_duplicate_dependencies,

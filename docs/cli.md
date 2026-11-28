@@ -237,6 +237,15 @@ tickets were never saved; tickets that existed before keep their `T-` references
 100 operations, and 1,000 individual edits; execution checks a 10-second limit
 between operations.
 
+## Ticket tags
+
+`ticketd tag-groups` lists the Workspace's tag groups and their tags. Use each
+tag's `group_id` to find its group. `ticketd show T-KQ1` lists that ticket's
+selected tags by name in `tags`. Applying a grouped tag with `ticketd add-tag
+T-KQ1 design` replaces the ticket's current value from that group. To clear it,
+remove the currently selected tag by name with `ticketd remove-tag`. Ordinary
+tags and Document tags retain their independent assignments.
+
 ## Input limits
 
 New writes (`create`, `change`, `batch`, `write`, and the desktop app) enforce

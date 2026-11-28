@@ -72,6 +72,8 @@ afterEach(() => {
 beforeEach(() => {
   answers.invoke.mockImplementation(async (command) => {
     if (command === "search_tags") return answers.tags;
+    if (command === "ticket_tag_vocabulary")
+      return { groups: [], tags: [], read_only: false };
     if (command === "draft_retentions") return [];
     if (command === "draft_cutover_pending") return false;
     return null;
@@ -84,6 +86,8 @@ function recoveryBridge({ failFirstRelease = true } = {}) {
   let failNextRelease = failFirstRelease;
   answers.invoke.mockImplementation(async (command, args) => {
     if (command === "search_tags") return answers.tags;
+    if (command === "ticket_tag_vocabulary")
+      return { groups: [], tags: [], read_only: false };
     if (command === "draft_retentions") return [...records.values()];
     if (command === "draft_cutover_pending") return false;
     if (command === "retain_draft") {
@@ -608,13 +612,13 @@ test("closing an empty recovered submission preserves its request identity", asy
   ).toBeTruthy();
 });
 
-test("a new tag is created from the typed words, lower case, and toggled off again", () => {
+test("a new tag is created from the typed words, lower case, and toggled off again", async () => {
   render(<Harness create={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "Tags: none" }));
   fireEvent.change(screen.getByLabelText("Search tags…"), {
     target: { value: "Bug" },
   });
-  fireEvent.click(screen.getByRole("option", { name: "Create “Bug”" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Create “Bug”" }));
   expect(screen.getByRole("button", { name: "Tags: bug" })).toBeTruthy();
   fireEvent.click(screen.getByRole("option", { name: "bug" }));
   expect(screen.getByRole("button", { name: "Tags: none" })).toBeTruthy();

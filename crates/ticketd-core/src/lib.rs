@@ -82,6 +82,8 @@ mod session;
 pub use session::{WorkspaceGuard, WorkspaceSession};
 mod tags;
 mod ticket_documents;
+mod ticket_tag_groups;
+pub use ticket_tag_groups::{TicketTag, TicketTagGroup, TicketTagVocabulary};
 mod write_scope;
 pub use plans::{
     Plan, PlanContext, PlanContextDependency, PlanContextDocument, PlanContextHeader,
@@ -416,6 +418,18 @@ pub enum Error {
         "a tag must be at most {max} characters and contain no commas, tabs or line breaks; shorten it or split it into separate tags"
     )]
     InvalidTag { max: usize },
+    #[error("a tag group needs a name on one line, up to {max} characters")]
+    InvalidTicketTagGroupName { max: usize },
+    #[error("a tag group named '{0}' already exists; choose another name")]
+    TicketTagGroupNameTaken(String),
+    #[error("'{0}' is already a workspace tag; use a new name")]
+    TicketTagNameTaken(String),
+    #[error("this tag group no longer exists; reload the workspace tags")]
+    TicketTagGroupNotFound,
+    #[error("this tag is no longer in the group; reload the workspace tags")]
+    TicketTagNotInGroup,
+    #[error("the tag group choice on '{0}' changed; reload the ticket before editing again")]
+    TicketTagGroupValueChanged(String),
     #[error("ticket '{0}' is in trash; restore it before editing")]
     Trashed(String),
     #[error("document '{0}' is in trash; restore it with `ticketd document restore {0}` first")]

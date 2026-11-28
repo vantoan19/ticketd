@@ -92,6 +92,7 @@ import { KeyChords, Kbd } from "@/components/ui/kbd";
 import { SHORTCUTS, shortcut, type ShortcutId } from "@/lib/shortcuts";
 import { useTicketSearch } from "@/features/tickets/useTicketSearch";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
+import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
 import type { GoTo } from "./use-command-keys";
 
 const targets = [
@@ -580,7 +581,9 @@ export function CommandPalette({
                         ),
                       },
                     ]
-                  : [{ heading: undefined, options: actions.options }]
+                  : scope === "Tags"
+                    ? actions.tagGroups
+                    : [{ heading: undefined, options: actions.options }]
                 )
                   .filter(({ options }) => options.length > 0)
                   .map(({ heading, options }, groupIndex) => (
@@ -604,6 +607,13 @@ export function CommandPalette({
                             >
                               {scope === "Status" ? (
                                 <StatusIcon status={option.value} decorative />
+                              ) : option.change ? (
+                                <TagChoiceIcon
+                                  empty={
+                                    option.change.kind === "group" &&
+                                    option.change.next === null
+                                  }
+                                />
                               ) : (
                                 <span className="size-4" />
                               )}

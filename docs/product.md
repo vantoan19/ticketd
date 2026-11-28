@@ -78,6 +78,11 @@ See [in-app updates](install.md#in-app-updates).
 - There is one work-item type: **ticket**. Tags such as bug, research, or feature
   provide categories; there is no mandatory issue-type system. Tags come from a
   shared Workspace vocabulary and are independent of other relationships.
+- Settings › Workspace › Tags can give one or more ticket tags a group such as
+  Type. A ticket can have one value from each group and any number of ordinary
+  tags. Choosing a different value replaces the current one. Choosing the empty
+  value clears that group. The ticket offers Undo after saving either change.
+  Document tags stay flat.
 - Only the title is mandatory; project and Plan links are optional. A ticket
   describes an intended outcome, even when it has subtickets.
 - A **Ticket reference** is short and unique across the Workspace: `T-`, the

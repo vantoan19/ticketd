@@ -94,6 +94,8 @@ export function bridgeDefault(
     case "source_configuration_summary":
     case "list_sources": // no built-in connector unless a test supplies one
       return [];
+    case "ticket_tag_vocabulary":
+      return { groups: [], tags: [], read_only: false };
     case "count_tickets":
       return {
         total: 0,

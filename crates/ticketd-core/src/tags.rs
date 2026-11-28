@@ -1,7 +1,7 @@
 use rusqlite::{Connection, params};
 
 use crate::write_scope::WriteScope;
-use crate::{Error, Ticket, Workspace, history, ticket_change};
+use crate::{Error, Ticket, Workspace, history, ticket_change, ticket_tag_groups};
 
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(
@@ -49,6 +49,17 @@ pub(crate) fn normalize_new(name: &str) -> Result<String, Error> {
     Ok(name)
 }
 
+/// Register an unused name for ticket and Document tag operations.
+pub(crate) fn ensure_name(connection: &Connection, name: &str) -> Result<bool, Error> {
+    let inserted = connection
+        .prepare_cached("INSERT INTO tags (name) VALUES (?1) ON CONFLICT(name) DO NOTHING")?
+        .execute([name])?;
+    if inserted != 0 {
+        ticket_tag_groups::define_tag(connection, name)?;
+    }
+    Ok(inserted != 0)
+}
+
 impl Workspace {
     /// Search the workspace tag vocabulary, including tags without current members.
     pub fn search_tags(&self, query: &str, limit: u32) -> Result<Vec<String>, Error> {
@@ -62,7 +73,7 @@ impl Workspace {
             .collect::<Result<_, _>>()?)
     }
 
-    /// Add a normalized workspace tag without replacing other memberships.
+    /// Add a normalized workspace tag, replacing the previous value of its group, if any.
     pub fn add_tag(&mut self, reference: &str, name: &str) -> Result<Ticket, Error> {
         self.add_tag_as(reference, name, None)
     }
@@ -110,7 +121,17 @@ pub(crate) fn add(
 ) -> Result<(), Error> {
     let name = normalize_new(name)?;
     let ticket_id = scope.editable(reference)?;
-    scope.execute("INSERT OR IGNORE INTO tags (name) VALUES (?1)", [&name])?;
+    ensure_name(scope, &name)?;
+    if let Some(group_id) = ticket_tag_groups::group_of(scope, &name)? {
+        let previous = ticket_tag_groups::selected(scope, &ticket_id, &group_id)?;
+        return replace_group_value(
+            scope,
+            &ticket_id,
+            previous.as_ref().map(|tag| tag.name.as_str()),
+            Some(&name),
+            agent,
+        );
+    }
     let changed = scope.execute(
         "INSERT OR IGNORE INTO ticket_tags (ticket_id, tag_name) VALUES (?1, ?2)",
         params![ticket_id, name],
@@ -119,6 +140,38 @@ pub(crate) fn add(
         history::record(scope, &ticket_id, "tag", "", &name, agent)?;
     }
     Ok(())
+}
+
+pub(crate) fn replace_group_value(
+    scope: &WriteScope<'_>,
+    ticket_id: &str,
+    previous: Option<&str>,
+    next: Option<&str>,
+    agent: Option<&str>,
+) -> Result<(), Error> {
+    if previous == next {
+        return Ok(());
+    }
+    if let Some(previous) = previous {
+        scope.execute(
+            "DELETE FROM ticket_tags WHERE ticket_id = ?1 AND tag_name = ?2",
+            params![ticket_id, previous],
+        )?;
+    }
+    if let Some(next) = next {
+        scope.execute(
+            "INSERT INTO ticket_tags (ticket_id, tag_name) VALUES (?1, ?2)",
+            params![ticket_id, next],
+        )?;
+    }
+    history::record(
+        scope,
+        ticket_id,
+        "tag",
+        previous.unwrap_or_default(),
+        next.unwrap_or_default(),
+        agent,
+    )
 }
 
 pub(crate) fn remove(
