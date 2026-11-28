@@ -3,6 +3,7 @@ import { StrictMode, useState } from "react";
 import {
   act,
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -601,15 +602,16 @@ const reportPreview = {
   status: "unsupported",
   media_type: null,
   message: "Preview unavailable for this format.",
-  can_open: false,
+  can_open: true,
   html: true,
   text_excerpt: { text: "<!doctype html>", truncated: true },
   usage: { total: 0, entries: [], legacy_drafts_pending: false },
 };
-function serveReport(html: () => Promise<string> | string) {
+function serveReport(html: () => Promise<string> | string, canOpen = true) {
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "attachment_workspace_id") return "workspace";
-    if (command === "attachment_preview") return reportPreview;
+    if (command === "attachment_preview")
+      return { ...reportPreview, can_open: canOpen };
     if (command === "attachment_html") return html();
     return null;
   });
@@ -665,15 +667,22 @@ test("Tabbing into the report is left alone, and so is the window losing focus",
   );
   const frame = await screen.findByLabelText("Report: E2E report");
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  fireEvent.keyDown(frame.parentElement!, { key: "Tab" });
+  // The focus step can take longer than a real Tab on a loaded test runner.
+  const tab = createEvent.keyDown(frame.parentElement!, { key: "Tab" });
+  const arrival = createEvent.blur(window);
+  Object.defineProperty(arrival, "timeStamp", { value: tab.timeStamp + 1 });
+  fireEvent(frame.parentElement!, tab);
   frame.focus();
-  fireEvent.blur(window);
+  fireEvent(window, arrival);
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(document.activeElement).toBe(frame);
   // The app losing focus altogether is not a click either.
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  fireEvent.blur(window);
+  const losingFocus = createEvent.blur(window);
+  Object.defineProperty(losingFocus, "timeStamp", {
+    value: tab.timeStamp + 200,
+  });
+  fireEvent(window, losingFocus);
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(document.activeElement).toBe(frame);
 });
@@ -724,7 +733,7 @@ test("a .mov is named the same in the stage, the live region and the description
 });
 
 test("an HTML report that can't render offers Export and explains what is missing", async () => {
-  serveReport(() => '<div id="app"></div><script>render()</script>');
+  serveReport(() => '<div id="app"></div><script>render()</script>', false);
   render(
     <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
   );
