@@ -1,5 +1,132 @@
 use tempfile::tempdir;
-use ticketd_core::{BatchOperation, FailureKind, TicketChange, Workspace};
+use ticketd_core::{
+    BatchOperation, Error, FailureKind, TicketChange, TicketTagGroupSelection, Workspace,
+    WriteRequest,
+};
+
+#[test]
+fn bulk_classification_replaces_and_records_the_value_on_each_ticket() {
+    let root = tempdir().unwrap();
+    let path = root.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let group = workspace
+        .create_ticket_tag_group("Type", &["bug".into(), "design".into()])
+        .unwrap();
+    let design = workspace
+        .ticket_tag_vocabulary()
+        .unwrap()
+        .tags
+        .into_iter()
+        .find(|tag| tag.name == "design")
+        .unwrap();
+    workspace
+        .create_ticket_tag_group("Area", &["desktop".into()])
+        .unwrap();
+    let typed = workspace.create_ticket("Typed").unwrap().reference;
+    let untyped = workspace.create_ticket("Untyped").unwrap().reference;
+    workspace.add_tag(&typed, "bug").unwrap();
+    workspace.add_tag(&typed, "desktop").unwrap();
+    workspace.add_tag(&untyped, "urgent").unwrap();
+
+    let request = || WriteRequest::Batch {
+        operations: [&typed, &untyped]
+            .into_iter()
+            .map(|reference| {
+                serde_json::from_value(serde_json::json!({
+                    "operation": "change",
+                    "ticket": reference,
+                    "change": { "set_tag_group": { "group_id": group.id, "tag_id": design.id } },
+                }))
+                .unwrap()
+            })
+            .collect(),
+    };
+    let original = workspace.write(Some("classify"), request()).unwrap();
+    drop(workspace);
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    assert_eq!(
+        workspace.write(Some("classify"), request()).unwrap(),
+        original
+    );
+    assert_eq!(
+        workspace.show_ticket(&typed).unwrap().tags,
+        ["design", "desktop"]
+    );
+    assert_eq!(
+        workspace.show_ticket(&untyped).unwrap().tags,
+        ["design", "urgent"]
+    );
+    for (reference, previous) in [(&typed, "bug"), (&untyped, "")] {
+        let history = workspace.ticket_history(reference).unwrap();
+        let transitions: Vec<_> = history
+            .iter()
+            .filter(|entry| entry.kind == "tag" && entry.to_value == "design")
+            .map(|entry| entry.from_value.as_str())
+            .collect();
+        assert_eq!(transitions, [previous]);
+    }
+}
+
+#[test]
+fn bulk_clearing_a_group_rolls_back_if_the_selection_contains_a_trashed_ticket() {
+    let root = tempdir().unwrap();
+    let path = root.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let group = workspace
+        .create_ticket_tag_group("Type", &["bug".into(), "design".into()])
+        .unwrap();
+    let first = workspace.create_ticket("First").unwrap().reference;
+    let second = workspace.create_ticket("Second").unwrap().reference;
+    workspace.add_tag(&first, "bug").unwrap();
+    workspace.add_tag(&second, "design").unwrap();
+    workspace.add_tag(&second, "urgent").unwrap();
+    workspace.set_trashed(&second, true, None).unwrap();
+    let first_history = workspace.ticket_history(&first).unwrap();
+
+    let operations = || {
+        [&first, &second]
+            .into_iter()
+            .map(|reference| BatchOperation::Change {
+                ticket: reference.clone(),
+                change: Box::new(TicketChange {
+                    set_tag_group: Some(TicketTagGroupSelection {
+                        group_id: group.id.clone(),
+                        tag_id: None,
+                    }),
+                    ..TicketChange::default()
+                }),
+            })
+            .collect()
+    };
+    assert!(matches!(
+        workspace.apply_batch(operations()),
+        Err(Error::BatchOperation { index: 1, .. })
+    ));
+    drop(workspace);
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    assert_eq!(workspace.show_ticket(&first).unwrap().tags, ["bug"]);
+    assert_eq!(
+        workspace.show_ticket(&second).unwrap().tags,
+        ["design", "urgent"]
+    );
+    assert_eq!(workspace.ticket_history(&first).unwrap(), first_history);
+    workspace.set_trashed(&second, false, None).unwrap();
+    workspace.apply_batch(operations()).unwrap();
+    assert!(workspace.show_ticket(&first).unwrap().tags.is_empty());
+    assert_eq!(workspace.show_ticket(&second).unwrap().tags, ["urgent"]);
+    let history = workspace.ticket_history(&second).unwrap();
+    let clear = history.last().unwrap();
+    assert_eq!(
+        (
+            clear.kind.as_str(),
+            clear.from_value.as_str(),
+            clear.to_value.as_str()
+        ),
+        ("tag", "design", "")
+    );
+}
 
 #[test]
 fn a_ticket_keeps_one_value_per_group_across_workspace_reopens() {

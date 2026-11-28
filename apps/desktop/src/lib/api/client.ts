@@ -553,6 +553,7 @@ export type BulkChange = {
   plan_id?: string | null;
   add_tags?: string[];
   remove_tags?: string[];
+  set_tag_group?: { group_id: string; tag_id: string | null };
 };
 /** The first update an agent wrote: Set up ticketd's "An agent has picked up a ticket". */
 const agentUpdateSchema = lazySchema(() =>

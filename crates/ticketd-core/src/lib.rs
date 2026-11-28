@@ -86,7 +86,8 @@ mod ticket_tag_group_organizing;
 pub use ticket_tag_group_organizing::RemovedTicketTagGroup;
 mod ticket_tag_groups;
 pub use ticket_tag_groups::{
-    TicketTag, TicketTagColor, TicketTagGroup, TicketTagLook, TicketTagVocabulary,
+    TicketTag, TicketTagColor, TicketTagGroup, TicketTagGroupSelection, TicketTagLook,
+    TicketTagVocabulary,
 };
 mod ticket_tag_moves;
 pub use ticket_tag_moves::{

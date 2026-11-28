@@ -86,10 +86,10 @@ export function DraftPropertyPicker({
             variant="property"
             size="compact"
             disabled={disabled}
-            aria-label={`${label}: ${typeof selected !== "string" && selected.length === 0 ? "none" : display}`}
+            aria-label={`${label}: ${display || "none"}`}
           >
             {icon}
-            <span className="min-w-0 truncate">{display}</span>
+            <span className="min-w-0 truncate">{display || label}</span>
           </Button>
         </PopoverTrigger>
       </Tooltip>
@@ -184,7 +184,7 @@ export function DraftBlockerPicker({
           <span role="status">Searching blockers…</span>
         ) : undefined
       }
-      display={values.length ? values.join(", ") : "Blocked by"}
+      display={values.join(", ")}
       icon={<Ban aria-hidden="true" />}
       selected={values}
       disabled={disabled}

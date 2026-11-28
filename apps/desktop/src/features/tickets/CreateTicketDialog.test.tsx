@@ -624,6 +624,24 @@ test("a new tag is created from the typed words, lower case, and toggled off aga
   expect(screen.getByRole("button", { name: "Tags: none" })).toBeTruthy();
 });
 
+test("an unclassified draft announces that it has no tags", async () => {
+  const fallback = answers.invoke.getMockImplementation();
+  answers.invoke.mockImplementation(async (command, args) =>
+    command === "ticket_tag_vocabulary"
+      ? {
+          groups: [{ id: "type", name: "Type" }],
+          tags: [{ id: "bug", name: "bug", group_id: "type" }],
+          read_only: false,
+        }
+      : fallback?.(command, args),
+  );
+  render(<Harness create={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: /^Tags:/ }));
+  const empty = await screen.findByRole("option", { name: "No type" });
+  expect(empty.getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByRole("button", { name: "Tags: none" })).toBeTruthy();
+});
+
 test("existing tags are offered in the list and stay there with a check", async () => {
   answers.tags = ["alpha", "beta"];
   render(<Harness create={vi.fn()} />);
