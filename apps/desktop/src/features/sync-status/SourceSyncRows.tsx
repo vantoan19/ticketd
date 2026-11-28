@@ -187,7 +187,7 @@ export function useSourceSyncRows(): SyncStatusRow[] {
             onClick: () => {
               const attempt = { url, failure: null };
               setLaunches((previous) => new Map(previous).set(id, attempt));
-              function finish(failure: FailureDescription | null) {
+              const finish = (failure: FailureDescription | null) => {
                 setLaunches((previous) => {
                   if (previous.get(id) !== attempt) return previous;
                   const next = new Map(previous);
@@ -195,7 +195,7 @@ export function useSourceSyncRows(): SyncStatusRow[] {
                   else next.delete(id);
                   return next;
                 });
-              }
+              };
               void workspaceClient.openLink(url).then(
                 () => finish(null),
                 (reason: unknown) =>
