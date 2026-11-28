@@ -4497,7 +4497,8 @@ kbd,
 .file-thumb svg {
   color: var(--muted-foreground);
 }
-.file-thumb[data-size="navigator"] {
+.file-thumb[data-size="navigator"],
+.file-thumb[data-size="stack"] {
   border-radius: var(--radius-segment);
 }
 

@@ -61,6 +61,7 @@ import { useAvailability } from "@/features/sync-review/availability";
 import { AttachmentCleanup } from "./AttachmentCleanup";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { AttachmentPreviewPane } from "./AttachmentPreview";
+import { AttachmentListRows } from "./AttachmentListRows";
 import { AttachmentRow } from "./AttachmentRow";
 import { PurgeAttachment } from "./PurgeAttachment";
 import { RemoveRemoteAttachment } from "./RemoveRemoteAttachment";
@@ -258,6 +259,14 @@ function Library({
       .filter(({ attachment }) => attachment.kind === "local_snapshot")
       .map(({ attachment }) => attachment.id),
   );
+  const isThumbnailAvailable = (id: string) => {
+    const state = availability.of(id)?.state;
+    return (
+      availability.known &&
+      state !== "not_downloaded" &&
+      state !== "downloading"
+    );
+  };
   const roving = useGroupedListFocus(
     list,
     showCurrent
@@ -500,7 +509,16 @@ function Library({
         <AttachmentWorkList
           view={current}
           item={roving.item}
-          renderRow={renderRow}
+          renderRows={(entries, label) => (
+            <AttachmentListRows
+              entries={entries}
+              folds={current.folds}
+              label={label}
+              item={roving.item}
+              renderRow={renderRow}
+              isThumbnailAvailable={isThumbnailAvailable}
+            />
+          )}
           onCleanup={() => setCleanup(true)}
         />
       );

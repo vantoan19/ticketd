@@ -214,10 +214,144 @@ test("file rows show the whole file name and tell when and where they were added
   }
 });
 
-test("Finished work and Unused load on opening, page in, and offer Clean up", async () => {
-  const finished = Array.from({ length: 51 }, (_, i) =>
-    row(`Finished file ${i + 1}`),
+test("four files from one home share a row and three files keep their rows", async () => {
+  const now = new Date(2026, 10, 28, 18, 0);
+  const newest = new Date(2026, 10, 28, 9, 42);
+  vi.setSystemTime(now);
+  const releaseFiles = ["Before", "After", "Dark", "Light"].map((name) => {
+    const file = row(name);
+    return {
+      ...file,
+      attachment: {
+        ...file.attachment,
+        ...(name === "Dark" && { added_at: newest.toISOString() }),
+      },
+    };
+  });
+  const notes = ["Questions", "Answers", "Summary"].map((name) => ({
+    ...row(name),
+    home: {
+      kind: "document",
+      id: "review-notes",
+      title: "Review notes",
+      plan,
+      spec: false,
+    },
+  }));
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "current_work_attachments") {
+      return {
+        current: 7,
+        groups: [{ plan, files: [...releaseFiles, ...notes] }],
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
+    }
+    return bridgeDefault(command);
+  });
+  try {
+    render(<AttachmentLibrary />);
+    const stack = await screen.findByRole("button", {
+      name: /Review the release.*4 files/,
+      expanded: false,
+    });
+    expect(
+      screen.getByRole("button", {
+        name: /Review the release.*4 files/,
+        description: `4 files · ${newest.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · T-REVIEW`,
+      }),
+    ).toBe(stack);
+    expect(screen.queryByRole("button", { name: "Before" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Questions" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Answers" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Summary" })).toBeTruthy();
+    const group = screen.getByRole("button", { name: /Release\s*7/ });
+    group.focus();
+    fireEvent.keyDown(group, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(stack);
+    fireEvent.keyDown(stack, { key: "j" });
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Questions" }),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("the stack folds by chevron and arrow keys and remembers its open state", async () => {
+  const files = ["Before", "After", "Dark", "Light"].map((name) => row(name));
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "current_work_attachments") {
+      return {
+        current: files.length,
+        groups: [{ plan, files }],
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
+    }
+    return bridgeDefault(command);
+  });
+  const stackName = /Review the release.*4 files/;
+  const view = render(<AttachmentLibrary />);
+  const stack = await screen.findByRole("button", {
+    name: stackName,
+    expanded: false,
+  });
+  const preview = screen.getByRole("region", { name: "File preview" });
+  const emptyPreview = preview.textContent;
+  fireEvent.click(stack);
+  expect(preview.textContent).toBe(emptyPreview);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Expand stack for Review the release" }),
   );
+  expect(screen.getByRole("button", { name: stackName, expanded: true })).toBe(
+    stack,
+  );
+  expect(within(stack).getByText("T-REVIEW")).toBeTruthy();
+  expect(within(stack).getByRole("img", { name: "In review" })).toBeTruthy();
+  expect(document.activeElement).toBe(stack);
+  fireEvent.keyDown(stack, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Before" }),
+  );
+  fireEvent.keyDown(screen.getByRole("button", { name: "Before" }), {
+    key: "j",
+  });
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "After" }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Collapse stack for Review the release",
+    }),
+  );
+  expect(document.activeElement).toBe(stack);
+  expect(stack.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("button", { name: "Before" })).toBeNull();
+  fireEvent.keyDown(stack, { key: "ArrowRight" });
+  expect(stack.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("button", { name: "Light" })).toBeTruthy();
+  view.unmount();
+
+  render(<AttachmentLibrary />);
+  const remembered = await screen.findByRole("button", {
+    name: stackName,
+    expanded: true,
+  });
+  expect(screen.getByRole("button", { name: "Before" })).toBeTruthy();
+  remembered.focus();
+  fireEvent.keyDown(remembered, { key: "ArrowLeft" });
+  expect(remembered.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("button", { name: "Before" })).toBeNull();
+});
+
+test("Finished work and Unused load on opening, page in, and offer Clean up", async () => {
+  const finished = Array.from({ length: 51 }, (_, i) => ({
+    ...row(`Finished file ${i + 1}`),
+    home: { ...home, id: `finished-ticket-${i}`, status: "Done" },
+  }));
   const unused = Array.from({ length: 51 }, (_, i) => ({
     ...row(`Unused file ${i + 1}`),
     home: null,

@@ -1,0 +1,237 @@
+import { useId, useRef, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, FileText, Layers } from "lucide-react";
+import { Count } from "@/components/ui/count";
+import { IconButton } from "@/components/ui/icon-button";
+import { Item } from "@/components/ui/item";
+import { Reference } from "@/components/ui/reference";
+import { Tooltip } from "@/components/ui/tooltip";
+import type {
+  GroupedListItemProps,
+  useGroupFolds,
+} from "@/components/ui/use-grouped-list";
+import { StatusIcon } from "@/features/tickets/StatusIcon";
+import type { AttachmentBrowseRow } from "@/lib/api/attachments";
+import { formatDateTime, listTime } from "@/lib/format";
+import { ariaKeyShortcuts, matchesShortcut } from "@/lib/shortcuts";
+import { AttachmentThumbnail } from "./AttachmentThumbnail";
+import type {
+  AttachmentListEntry,
+  AttachmentStack,
+} from "./attachment-list-entries";
+
+export function AttachmentListRows({
+  entries,
+  label,
+  folds,
+  item,
+  renderRow,
+  isThumbnailAvailable,
+  onSelectStack,
+}: {
+  entries: readonly AttachmentListEntry[];
+  label: string;
+  folds: ReturnType<typeof useGroupFolds>;
+  item: (id: string) => GroupedListItemProps;
+  renderRow: (row: AttachmentBrowseRow) => ReactNode;
+  isThumbnailAvailable: (id: string) => boolean;
+  onSelectStack?: (stack: AttachmentStack) => void;
+}) {
+  return (
+    <ul className="attachment-rows" aria-label={label}>
+      {entries.map((entry) =>
+        "files" in entry ? (
+          <AttachmentStackRow
+            key={entry.id}
+            stack={entry}
+            open={folds.isOpen(entry.id, false)}
+            onOpenChange={(open) => folds.setOpen(entry.id, open)}
+            roving={item(entry.id)}
+            renderRow={renderRow}
+            isThumbnailAvailable={isThumbnailAvailable}
+            onSelect={onSelectStack}
+          />
+        ) : (
+          renderRow(entry)
+        ),
+      )}
+    </ul>
+  );
+}
+
+function AttachmentStackRow({
+  stack,
+  open,
+  onOpenChange,
+  roving,
+  renderRow,
+  isThumbnailAvailable,
+  onSelect,
+}: {
+  stack: AttachmentStack;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  roving: GroupedListItemProps;
+  renderRow: (row: AttachmentBrowseRow) => ReactNode;
+  isThumbnailAvailable: (id: string) => boolean;
+  onSelect: ((stack: AttachmentStack) => void) | undefined;
+}) {
+  const main = useRef<HTMLButtonElement>(null);
+  const listId = useId();
+  const captionId = useId();
+  const { source, files } = stack;
+  const count = `${files.length} ${files.length === 1 ? "file" : "files"}`;
+  const reference =
+    source.kind === "ticket"
+      ? source.reference
+      : source.kind === "document" && source.spec
+        ? "Spec"
+        : null;
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <li>
+      <Item asChild variant="navigator">
+        <div
+          className="attachment-stack-header"
+          data-expanded={open || undefined}
+        >
+          <button
+            type="button"
+            ref={main}
+            className="attachment-mrow-main"
+            {...roving}
+            aria-expanded={open}
+            aria-controls={open ? listId : undefined}
+            aria-label={`${source.title}, ${count}`}
+            aria-describedby={captionId}
+            aria-keyshortcuts={`${roving["aria-keyshortcuts"]} Enter ${ariaKeyShortcuts("attachments-fold")}`}
+            onClick={() => onSelect?.(stack)}
+            onKeyDown={(event) => {
+              if (matchesShortcut(event, "attachments-fold")) {
+                event.preventDefault();
+                event.stopPropagation();
+                const next = event.key === "ArrowRight";
+                if (next !== open) onOpenChange(next);
+              } else {
+                roving.onKeyDown(event);
+              }
+            }}
+          >
+            {open ? (
+              <>
+                <span className="attachment-stack-source" id={captionId}>
+                  {source.kind === "ticket" ? (
+                    <StatusIcon status={source.status} />
+                  ) : source.kind === "document" ? (
+                    <FileText size={16} aria-hidden="true" />
+                  ) : (
+                    <Layers size={16} aria-hidden="true" />
+                  )}
+                  {reference && <Reference>{reference}</Reference>}
+                </span>
+                <span className="attachment-mrow-name">{source.title}</span>
+                <Count>{files.length}</Count>
+              </>
+            ) : (
+              <CollapsedStack
+                stack={stack}
+                count={count}
+                reference={reference}
+                captionId={captionId}
+                isThumbnailAvailable={isThumbnailAvailable}
+              />
+            )}
+          </button>
+          <span className="attachment-stack-toggle">
+            <IconButton
+              type="button"
+              label={`${open ? "Collapse" : "Expand"} stack for ${source.title}`}
+              tooltipSide="top"
+              tabIndex={-1}
+              aria-expanded={open}
+              aria-controls={open ? listId : undefined}
+              onClick={() => {
+                main.current?.focus();
+                onOpenChange(!open);
+              }}
+            >
+              <Chevron />
+            </IconButton>
+          </span>
+        </div>
+      </Item>
+      {open && (
+        <ul
+          id={listId}
+          className="attachment-rows attachment-stack-files"
+          aria-label={source.title}
+        >
+          {files.map(renderRow)}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+function CollapsedStack({
+  stack,
+  count,
+  reference,
+  captionId,
+  isThumbnailAvailable,
+}: {
+  stack: AttachmentStack;
+  count: string;
+  reference: string | null;
+  captionId: string;
+  isThumbnailAvailable: (id: string) => boolean;
+}) {
+  const { source, files } = stack;
+  let newest: string | null = null;
+  let newestTime = -Infinity;
+  for (const { attachment } of files) {
+    const addedAt = attachment.added_at;
+    if (addedAt) {
+      const time = Date.parse(addedAt);
+      if (time > newestTime) {
+        newest = addedAt;
+        newestTime = time;
+      }
+    }
+  }
+  const stills = [
+    ...files.filter(({ family }) => family === "image"),
+    ...files.filter(({ family }) => family !== "image"),
+  ].slice(0, 3);
+  const time = newest ? listTime(newest) : null;
+  return (
+    <>
+      <span className="attachment-stack-stills" aria-hidden="true">
+        {stills.map(({ attachment }) => (
+          <AttachmentThumbnail
+            key={attachment.id}
+            file={attachment}
+            size="stack"
+            available={isThumbnailAvailable(attachment.id)}
+          />
+        ))}
+      </span>
+      <span className="attachment-mrow-text">
+        <span className="attachment-mrow-name">{source.title}</span>
+        <span className="attachment-mrow-caption" id={captionId}>
+          <span className="attachment-mrow-caption-text">
+            {count}
+            {time && newest && (
+              <>
+                {" · "}
+                <Tooltip content={formatDateTime(newest)}>
+                  <time dateTime={newest}>{time}</time>
+                </Tooltip>
+              </>
+            )}
+            {reference && ` · ${reference}`}
+          </span>
+        </span>
+      </span>
+    </>
+  );
+}
