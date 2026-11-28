@@ -820,6 +820,7 @@ const BoardCard = memo(function BoardCard({
     projects,
   });
   const hasContext = !!context || !ticket.project_id;
+  const footerContext = useRef<HTMLSpanElement>(null);
   return (
     <TakesItsInitial>
       <m.div
@@ -827,7 +828,6 @@ const BoardCard = memo(function BoardCard({
         data-ticket-reference={ticket.reference}
         data-dragging={dragging || undefined}
         data-flying={flying || undefined}
-        data-footer-context={hasContext || undefined}
         aria-busy={pending}
         data-failed={failure ? "" : undefined}
         // Cards around a move make room by gliding; layout is measured only
@@ -931,13 +931,13 @@ const BoardCard = memo(function BoardCard({
               data-tags={footerTags.length > 0 || undefined}
             >
               {context ? (
-                <span className="board-card-context">
+                <span className="board-card-context" ref={footerContext}>
                   <ContextIcon kind={context.kind} />
                   <span>{context.label}</span>
                 </span>
               ) : (
                 !ticket.project_id && (
-                  <span className="board-card-context">
+                  <span className="board-card-context" ref={footerContext}>
                     <Folder aria-hidden /> <span>No project</span>
                   </span>
                 )
@@ -947,7 +947,11 @@ const BoardCard = memo(function BoardCard({
         </Button>
         {footerTags.length > 0 && (
           <span className="board-card-tags">
-            <RowTags tags={footerTags} interactive={!copy} />
+            <RowTags
+              tags={footerTags}
+              interactive={!copy}
+              beside={footerContext}
+            />
           </span>
         )}
         <span className="board-card-status">

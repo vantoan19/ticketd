@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import {
   Popover,
   PopoverContent,
@@ -28,10 +28,12 @@ export function RowTags({
   tags,
   ledger = false,
   interactive = true,
+  beside,
 }: {
   tags: readonly TicketTagDisplay[];
   ledger?: boolean;
   interactive?: boolean;
+  beside?: RefObject<HTMLElement | null>;
 }) {
   const box = useRef<HTMLSpanElement>(null);
   const measure = useRef<HTMLSpanElement>(null);
@@ -45,6 +47,7 @@ export function RowTags({
     const samples = measure.current;
     if (!lane || !samples) return;
     const list = ledger ? lane.closest(".ticket-list") : null;
+    const context = beside?.current;
     const refit = () => {
       const compact = !!list?.matches('[data-width~="max-999"]');
       const widths = Array.from(
@@ -52,12 +55,13 @@ export function RowTags({
         (pill) => pill.getBoundingClientRect().width,
       );
       const countWidths = widths.splice(tags.length);
+      const room = lane.clientWidth - (context ? context.offsetWidth + 8 : 0);
       const shown =
         compact || lane.clientWidth === 0 || widths.some((width) => width === 0)
           ? 1
           : fittingTags(
               widths,
-              lane.clientWidth,
+              room,
               (count) => countWidths[String(count).length - 1] ?? 24,
             );
       setFit((previous) =>
@@ -71,11 +75,13 @@ export function RowTags({
     // Sample dimensions also change when the application font first loads.
     const releaseLane = observeLine(lane, refit);
     const releaseSamples = observeLine(samples, refit);
+    const releaseContext = context && observeLine(context, refit);
     return () => {
       releaseLane();
       releaseSamples();
+      releaseContext?.();
     };
-  }, [tags, ledger]);
+  }, [tags, ledger, beside]);
   if (tags.length === 0) return null;
   const visible = Math.min(fit.shown, tags.length);
   const hidden = fit.compact ? [] : tags.slice(visible);

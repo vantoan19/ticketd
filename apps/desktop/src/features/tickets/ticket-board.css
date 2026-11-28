@@ -200,9 +200,6 @@
   right: 12px;
   left: 12px;
 }
-.board-card-container[data-footer-context] > .board-card-tags {
-  left: calc(50% + 4px);
-}
 .board-card-tags .ticket-row-tags {
   justify-content: flex-end;
 }

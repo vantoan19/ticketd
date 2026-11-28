@@ -112,7 +112,7 @@
   min-width: 0;
   width: 100%;
 }
-.ticket-row-tags > .ui-badge-ticket-tag,
+.ticket-row-tags > .ui-badge-ticket-tag[data-state],
 .ticket-row-tags > button {
   pointer-events: auto;
 }
