@@ -111,8 +111,7 @@ function fromNotice(
       read,
       reference: notice.reference,
       title: notice.title,
-      summary:
-        "Tag group change waiting · Open this ticket and keep one value in the affected group",
+      summary: `Tag group change waiting · Review these tags on the ticket: ${notice.candidates.join(", ")}`,
       icon: "file",
     };
   if (notice.kind === "parent_removed")

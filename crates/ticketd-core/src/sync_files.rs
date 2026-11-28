@@ -919,11 +919,14 @@ fn typed(
                     let Raw::Text(member) = item else {
                         return Err(invalid());
                     };
-                    members.insert(if matches!(kind, Type::Tags) {
+                    let member = if matches!(kind, Type::Tags) {
                         member.trim().to_lowercase()
                     } else {
                         member
-                    });
+                    };
+                    if !members.insert(member) && name == ticket_tags::GROUP_VALUES {
+                        return Err(bad("a group value is listed more than once"));
+                    }
                 }
                 SyncValue::Set(members)
             }

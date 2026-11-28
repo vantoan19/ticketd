@@ -88,6 +88,7 @@ fn different_groups_merge_and_a_competing_clear_stays_in_review_until_chosen() {
         .create_ticket("Settings without a scrollbar")
         .unwrap();
     studio.add_tag(&ticket.reference, "bug").unwrap();
+    let document = studio.create_document(Some("Release notes"), "").unwrap();
     devices.sync(0);
     devices.sync(1);
 
@@ -105,6 +106,12 @@ fn different_groups_merge_and_a_competing_clear_stays_in_review_until_chosen() {
         .unwrap();
     devices.workspaces[1]
         .add_tag(&ticket.reference, "regression")
+        .unwrap();
+    devices.workspaces[0]
+        .set_document_tag(&document.id, "bug", true)
+        .unwrap();
+    devices.workspaces[1]
+        .set_document_tag(&document.id, "design", true)
         .unwrap();
     devices.sync(0);
     devices.sync(1);
@@ -136,6 +143,10 @@ fn different_groups_merge_and_a_competing_clear_stays_in_review_until_chosen() {
         assert_eq!(
             workspace.show_ticket(&ticket.reference).unwrap().tags,
             ["design", "editor", "important", "regression"]
+        );
+        assert_eq!(
+            workspace.document_tags(&document.id).unwrap(),
+            ["bug", "design"]
         );
         assert!(workspace.sync_conflicts().unwrap().is_empty());
     }

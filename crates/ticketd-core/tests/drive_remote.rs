@@ -168,8 +168,8 @@ fn listings_and_revisions_follow_every_page() {
     assert_eq!(listed, ["b", "c", "d", "e", "paged"]);
     assert_eq!(
         sim.count("GET", "pageToken="),
-        8,
-        "three more pages of eight folders, five more of twelve folder entries"
+        10,
+        "four more pages of ten folders, six more of fourteen folder entries"
     );
     let revisions = remote.revisions(FOLDER, &ticket).unwrap();
     assert_eq!(revisions.len(), 5);
