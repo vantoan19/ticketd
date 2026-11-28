@@ -768,6 +768,11 @@ Opening an agent shows its sign-in, its program, and the choices last used in Ne
   Before sending, the person picks the harness and, from what it reports, its model,
   effort, and permission mode. Full access, where the harness edits and runs
   commands without asking, is a choice for a person's Chat.
+- **List order.** The active Chats list shows Working and Not working. A Chat stays in
+  Working while it waits for approval or an answer, or while its background sub-agents
+  keep working. Each group lists Chats newest-created first, as do Archived Chats and
+  Trash. The row shows the latest activity time and retains its unread and attention
+  indicators.
 - **Titles.** A Chat is titled by its first line, cut at a word with "…" when it runs
   past 80 characters. A Chat started from a ticket takes the ticket's title instead of
   repeating "Work on T-12:", and the linked chip then shows the reference alone.
