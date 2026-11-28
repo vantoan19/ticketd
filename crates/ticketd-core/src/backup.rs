@@ -224,7 +224,7 @@ pub(crate) fn save_snapshot_packed(
         .map_err(|e| crate::path_error("destination folder", parent, e))?;
     let mut destination = Connection::open(staged.path())?;
     // Byte-restoring reference writes take only the SQLite writer lock. Freeze them
-    // for the snapshot/path inventory, never for hashing/copying large file bodies.
+    // while pinning the database snapshot and capturing the matching file inventory.
     let barrier = if let Some(path) = source.path().filter(|path| !path.is_empty()) {
         let barrier = Connection::open(path)?;
         crate::session::configure(&barrier)?;
@@ -233,9 +233,15 @@ pub(crate) fn save_snapshot_packed(
     } else {
         None
     };
-    copy(source, &mut destination)?;
-    let files = crate::backup_archive::retained_file_inventory(root)?;
-    drop(barrier);
+    let files = crate::read_scope::run(source, |snapshot| {
+        // BEGIN DEFERRED alone does not pin a snapshot. Read before letting writers
+        // through, then let them commit in WAL mode while copying its older pages.
+        snapshot.query_row("SELECT count(*) FROM main.sqlite_schema", [], |_| Ok(()))?;
+        let files = crate::backup_archive::retained_file_inventory(root)?;
+        drop(barrier);
+        copy(snapshot, &mut destination)?;
+        Ok(files)
+    })?;
     if check_schema {
         crate::source::forget_connections(&destination)?;
     }
@@ -259,4 +265,82 @@ pub(crate) fn save_snapshot_packed(
         }
     })?;
     crate::backup_archive::sync_directory(parent)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, thread, time::Instant};
+
+    use super::*;
+    use crate::{ChatObservation, NewChat};
+
+    #[test]
+    fn a_chat_can_write_while_a_restore_point_copies_its_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let backup_workspace = Workspace::open(&path).unwrap();
+        backup_workspace
+            .connection
+            .pragma_update(None, "journal_mode", "WAL")
+            .unwrap();
+        // Force enough incremental copy steps to observe the staged database's journal.
+        backup_workspace
+            .connection
+            .execute_batch("CREATE TABLE backup_fixture AS SELECT zeroblob(32 * 1024 * 1024)")
+            .unwrap();
+        let mut writer = Workspace::open(&path).unwrap();
+        let chat = writer
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: dir.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let before = writer.chat_change_sequence().unwrap();
+        writer.connection.busy_timeout(Duration::ZERO).unwrap();
+
+        let folder = backup_workspace.restore_points_folder().unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        let backup = thread::spawn(move || backup_workspace.save_daily_restore_point());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !fs::read_dir(&folder).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with("-journal")
+        }) {
+            assert!(
+                !backup.is_finished(),
+                "restore point finished before the copy was observed"
+            );
+            assert!(
+                Instant::now() < deadline,
+                "restore point did not start copying"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+
+        let written = writer.record_chat_observations(
+            &chat.id,
+            vec![ChatObservation::Notice {
+                notice_id: "during-backup".into(),
+                text: "Still working".into(),
+                from_harness: false,
+            }],
+        );
+        let point = backup.join().unwrap().unwrap().unwrap();
+        assert_eq!(written.unwrap(), before + 1);
+        assert_eq!(point.problem, None);
+        let snapshot = Connection::open(&point.path).unwrap();
+        let notices: i64 = snapshot
+            .query_row("SELECT count(*) FROM chat_notices", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(notices, 0, "the copy must retain the earlier snapshot");
+    }
 }
