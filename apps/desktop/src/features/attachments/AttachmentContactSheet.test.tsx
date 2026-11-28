@@ -123,6 +123,35 @@ function serveFiles(home: AttachmentHome = ticket) {
   });
 }
 
+test("contact sheet Copy link and Copy file names show visible confirmation", async () => {
+  serveFiles();
+  const user = userEvent.setup();
+  const write = vi.spyOn(navigator.clipboard, "writeText");
+  render(<AttachmentLibrary />);
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Compare release evidence, 4 files",
+    }),
+  );
+  await screen.findByRole("list", { name: "Contact sheet files" });
+
+  for (const [label, message, value] of [
+    ["Copy link", "Copied link", "ticketd://ticket/T-KQ12"],
+    [
+      "Copy file names",
+      "Copied file names",
+      rows.map(({ attachment }) => attachment.display_name).join("\n"),
+    ],
+  ]) {
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: label }));
+    const confirmation = await screen.findByRole("status", { name: "" });
+    expect(confirmation.textContent).toContain(message);
+    expect(confirmation.closest(".sr-only")).toBeNull();
+    expect(write).toHaveBeenLastCalledWith(value);
+  }
+});
+
 test("a stack shows its complete contact sheet in home order and a tile opens its file and stack", async () => {
   serveFiles();
   const openTicket = vi.fn();

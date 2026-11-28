@@ -65,11 +65,13 @@ export function GroupHeader({
 export function PagedGroupBody<T>({
   page,
   loadingText,
+  loading,
   noun,
   children,
 }: {
   page: ReturnType<typeof usePagedGroup<T>>;
-  loadingText: string;
+  loadingText?: string;
+  loading?: ReactNode;
   noun: string;
   children: (rows: T[]) => ReactNode;
 }) {
@@ -85,7 +87,9 @@ export function PagedGroupBody<T>({
       ) : page.loaded ? (
         children(page.rows)
       ) : (
-        <EmptyState size="inline" role="status" description={loadingText} />
+        (loading ?? (
+          <EmptyState size="inline" role="status" description={loadingText} />
+        ))
       )}
       <Pager noun={noun} more={page.more} onMore={page.showMore} />
     </>

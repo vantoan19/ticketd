@@ -67,6 +67,7 @@ import {
 } from "./attachment-opens";
 import { attachmentRecentGroups } from "./attachment-recent-groups";
 import { AttachmentWorkList } from "./AttachmentWorkList";
+import { FilesListLoading } from "./FilesListLoading";
 import {
   useAttachmentBrowse,
   useAttachmentBrowseCounts,
@@ -601,9 +602,7 @@ function Library({
       }
     />
   );
-  const loadingFiles = (
-    <EmptyState size="inline" role="status" description="Loading files…" />
-  );
+  const loadingFiles = <FilesListLoading />;
   let body;
   if (showCurrent) {
     if (current.failure && !current.work)

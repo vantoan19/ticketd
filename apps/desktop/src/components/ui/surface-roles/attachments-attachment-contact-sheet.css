@@ -1,0 +1,34 @@
+.attachment-contact-heading h2 {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+.attachment-contact-summary,
+.attachment-contact-caption > small {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  color: var(--muted-foreground);
+}
+.attachment-contact-scroll {
+  background: var(--recessed);
+}
+.attachment-contact-tile {
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-border-base);
+  background: var(--surface);
+  color: var(--foreground);
+  text-align: start;
+}
+.attachment-contact-tile:hover {
+  box-shadow: var(--shadow-card-lift);
+}
+.attachment-contact-tile:focus-visible {
+  outline: 2px solid var(--ring);
+}
+.attachment-contact-tile .file-thumb[data-size="contact"] {
+  border-radius: 0;
+}
+.attachment-contact-name {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
