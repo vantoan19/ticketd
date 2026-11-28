@@ -550,14 +550,12 @@ export const attachments = {
     },
     fileType: AttachmentBrowseType = "all",
   ) {
-    return z
-      .array(attachmentSearchResultSchema)
-      .parse(
-        await invoke("search_attachments", {
-          query,
-          ...(fileType !== "all" && { fileType }),
-        }),
-      );
+    return z.array(attachmentSearchResultSchema).parse(
+      await invoke("search_attachments", {
+        query,
+        ...(fileType !== "all" && { fileType }),
+      }),
+    );
   },
   async searchFiles(
     search: string,
@@ -614,26 +612,22 @@ export const attachments = {
       .parse(await invoke("attachment_home_set", { id }));
   },
   async finished(offset: number, fileType: AttachmentBrowseType) {
-    return z
-      .array(attachmentBrowseRowSchema)
-      .parse(
-        await invoke("finished_attachments", {
-          limit: 50,
-          offset,
-          ...(fileType !== "all" && { fileType }),
-        }),
-      );
+    return z.array(attachmentBrowseRowSchema).parse(
+      await invoke("finished_attachments", {
+        limit: 50,
+        offset,
+        ...(fileType !== "all" && { fileType }),
+      }),
+    );
   },
   async unused(offset: number, fileType: AttachmentBrowseType) {
-    return z
-      .array(attachmentBrowseRowSchema)
-      .parse(
-        await invoke("unused_attachments", {
-          limit: 50,
-          offset,
-          ...(fileType !== "all" && { fileType }),
-        }),
-      );
+    return z.array(attachmentBrowseRowSchema).parse(
+      await invoke("unused_attachments", {
+        limit: 50,
+        offset,
+        ...(fileType !== "all" && { fileType }),
+      }),
+    );
   },
   async rename(id: string, displayName: string, requestId: string) {
     return attachmentSchema.parse(
