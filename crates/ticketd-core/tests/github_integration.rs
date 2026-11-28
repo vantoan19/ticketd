@@ -1,7 +1,7 @@
 use rusqlite::Connection;
 use ticketd_core::{
     Workspace,
-    source::{AttemptState, GithubMigrationNotice, Ownership, VerifiedGithubLogin},
+    source::{AttemptState, GithubMigrationNotice, Ownership, SourceHealth, VerifiedGithubLogin},
 };
 
 #[test]
@@ -41,6 +41,13 @@ fn upgrades_github_connections_and_preserves_tickets_and_recovery() {
     drop(fixture);
 
     let mut workspace = Workspace::open(&path).unwrap();
+    assert!(
+        workspace
+            .github_repositories()
+            .unwrap()
+            .iter()
+            .all(|repository| repository.last_refreshed_at.is_none())
+    );
     assert_eq!(
         workspace
             .reconcile_github_migration(|_, _| None)
@@ -204,7 +211,7 @@ fn overlapping_legacy_rules_keep_failures_and_only_share_coverage_for_the_same_a
     assert_eq!(repositories[1].error.as_ref().unwrap().message, "Offline");
     assert_eq!(
         workspace.source_statuses().unwrap()[0].last_checked_tickets,
-        Some(3)
+        None
     );
 }
 
@@ -237,6 +244,8 @@ fn a_successful_repository_does_not_hide_another_repositorys_failure() {
         status.error.as_ref().unwrap().message,
         "Repository is offline"
     );
+    assert_eq!(status.health, SourceHealth::Partial);
+    assert_eq!(status.last_checked_tickets, None);
 
     workspace
         .remove_github_repository("github.com/o/failed")
@@ -296,4 +305,42 @@ fn a_name_only_migration_pins_a_project_login_only_after_verification() {
             .as_deref(),
         Some("Octo")
     );
+}
+
+#[test]
+fn a_verified_project_pin_resumes_equivalent_filters_without_an_active_login() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 105).unwrap();
+    let fixture = Connection::open(&path).unwrap();
+    fixture.execute_batch(
+        r#"INSERT INTO source_connections
+           (id, name, provider, site, configuration, account, account_key, contract_version, saved_at, revision)
+         VALUES
+            ('one','First','github','','{"repositories":["o/r"],"labels":["bug","urgent"]}','octo','id:1',2,'2026-01-01T00:00:00Z','one'),
+            ('two','Second','github','','{"repositories":["o/r"],"labels":["urgent","bug","bug"]}','octo','id:1',2,'2026-01-01T00:00:00Z','two');
+         INSERT INTO projects (id, name, path, remote)
+         VALUES ('project','Project','/tmp/ticketd-fixture','github.com/o/r');"#,
+    ).unwrap();
+    drop(fixture);
+    let mut workspace = Workspace::open(&path).unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "INSERT INTO github_project_logins VALUES ('project','github.com','octo')",
+            [],
+        )
+        .unwrap();
+    let notices = workspace
+        .reconcile_github_migration(|_, login| {
+            (login == Some("octo")).then(|| VerifiedGithubLogin {
+                login: "octo".into(),
+                account_id: Some("id:1".into()),
+            })
+        })
+        .unwrap();
+    assert!(notices.is_empty());
+    let repositories = workspace.github_repositories().unwrap();
+    assert_eq!(repositories[0].rule.labels, ["bug", "urgent"]);
+    assert_eq!(repositories[0].project_login.as_deref(), Some("octo"));
 }

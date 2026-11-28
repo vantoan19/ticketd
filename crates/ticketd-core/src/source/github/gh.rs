@@ -475,6 +475,9 @@ fn parse_redirect_trace(stdout: &[u8], endpoint: &str) -> Result<HttpResponse, S
     // every hop must be permanent and point to an issue on this API.
     for index in 0..=super::MAX_REDIRECTS {
         let mut response = responses.next().ok_or_else(error)?;
+        if request_is_limited(&response) {
+            return Ok(response);
+        }
         if index > 0 && response.status == 200 && responses.next().is_none() {
             response.headers.insert("location".into(), url.to_string());
             return Ok(response);
@@ -579,6 +582,11 @@ pub(in crate::source) async fn sign_in(
     mut code: impl FnMut(String) -> Result<(), SourceError>,
     mut browser: impl FnMut(String) -> Result<(), SourceError>,
 ) -> Result<(), SourceError> {
+    if host.contains(':') {
+        return Err(SourceError::Unauthenticated(format!(
+            "GitHub CLI browser sign-in needs a host without a port. For {host}, use credentials stored by gh for the hostname or set GH_ENTERPRISE_TOKEN and restart ticketd."
+        )));
+    }
     let expected = url::Url::parse(&format!("https://{host}/login/device"))
         .map_err(|_| SourceError::Unavailable("the GitHub sign-in host is invalid".into()))?;
     let mut child = None;
@@ -696,12 +704,16 @@ async fn run_with_timeout(
         }
         if let Authentication::Scoped(token) = auth {
             let host = args.get(2).copied().unwrap_or_default();
-            let key = if host == "github.com" || host.ends_with(".ghe.com") {
-                "GH_TOKEN"
+            if host == "github.com" {
+                command.env("GH_TOKEN", token);
             } else {
-                "GH_ENTERPRISE_TOKEN"
-            };
-            command.env(key, token);
+                command.env("GH_ENTERPRISE_TOKEN", token);
+                if host.ends_with(".ghe.com") {
+                    // Older gh releases read the Enterprise variable for these
+                    // tenants. Newer releases read the dotcom variable.
+                    command.env("GH_TOKEN", token);
+                }
+            }
         }
         let mut child = match command.spawn() {
             Ok(child) => child,
@@ -905,4 +917,40 @@ fn a_rate_limit_pauses_only_the_reported_host_and_bucket() {
     std::thread::sleep(Duration::from_secs(1));
     assert!(read("github.com", "user", Operation::Read).is_ok());
     assert_eq!(calls.load(Ordering::Relaxed), 4);
+}
+
+#[cfg(test)]
+#[test]
+fn a_redirect_verification_rate_limit_holds_the_core_bucket() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let gh = GhApi::new({
+        let calls = calls.clone();
+        move |_, _, _, _| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok(Output {
+                success: false,
+                stdout: b"< HTTP/2.0 429 Too Many Requests\n< Retry-After: 30\n\n".to_vec(),
+                stderr: Vec::new(),
+            })
+        }
+    });
+    let endpoint = "https://api.github.com/repos/o/r/issues/1";
+    let verification = gh.request(
+        "github.com",
+        endpoint,
+        Operation::VerifyRedirect,
+        None,
+        None,
+    );
+    assert!(matches!(
+        verification,
+        Err(SourceError::RateLimited {
+            retry_after_secs: Some(30)
+        })
+    ));
+    let next = gh.request("github.com", endpoint, Operation::Read, None, None);
+    assert!(matches!(next, Err(SourceError::RateLimited { .. })));
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
 }

@@ -164,7 +164,9 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
             .get("assignee")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let labels = strings(config.get("labels"));
+        let mut labels = strings(config.get("labels"));
+        labels.sort();
+        labels.dedup();
         for name in strings(config.get(super::REPOSITORIES)) {
             let repository = format!("{host}/{name}");
             let normalized = normalize_repository(&repository);
@@ -195,30 +197,12 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
         {
             continue;
         }
-        let (host, name) = repository_parts(&repository)?;
+        let (host, _) = repository_parts(&repository)?;
         let revision = format!("legacy:{id}");
         connection.execute(
             "INSERT INTO github_repository_rules
              SELECT ?1, ?2, ?3, ?4, ?5, saved_at FROM github_legacy_accounts WHERE connection_id = ?6",
             params![repository, host, rule.assignee, serde_json::to_string(&rule.labels)?, revision, id],
-        )?;
-        if candidates.len() != 1 {
-            continue;
-        }
-        let partition = github::partition_name(Some(host), name);
-        let config = rule_configuration(rule, None)?;
-        let derived = github::legacy_derived_configuration(GITHUB_INTEGRATION, host, &config)
-            .unwrap_or_default();
-        let scoped = super::freshness::scoped_partition(&partition, &derived.discovery_scope);
-        connection.execute(
-            "INSERT INTO github_repository_status
-             SELECT ?2, last_attempt_at,last_refreshed_at,error_code,error_message,failing_since,retry_after,
-                    partial_message,last_checked_tickets,
-                    CASE WHEN s.read_partitions IS NULL THEN NULL
-                         WHEN EXISTS(SELECT 1 FROM json_each(s.read_partitions) WHERE value IN (?3,?4))
-                         THEN json_array(?4) ELSE '[]' END
-             FROM github_legacy_status s WHERE connection_id = ?1",
-            params![id, repository, partition, scoped],
         )?;
     }
     for table in [
@@ -320,6 +304,8 @@ fn normalized_rule(mut rule: GithubRepositoryRule) -> Result<GithubRepositoryRul
         .map(|label| label.trim().to_owned())
         .filter(|label| !label.is_empty())
         .collect();
+    rule.labels.sort();
+    rule.labels.dedup();
     Ok(rule)
 }
 
@@ -526,19 +512,24 @@ fn carry_legacy_observations(
             .collect::<Vec<_>>(),
     )?;
     connection.execute(
-        "WITH observed AS (SELECT * FROM github_legacy_status WHERE connection_id IN (SELECT value FROM json_each(?1))),
+        "WITH observed AS (
+                SELECT s.*, (SELECT COUNT(*) FROM github_legacy_repository_rules r
+                             WHERE r.connection_id = s.connection_id) AS repository_count
+                FROM github_legacy_status s WHERE connection_id IN (SELECT value FROM json_each(?1))
+              ),
               attempt AS (SELECT * FROM observed ORDER BY last_attempt_at DESC, connection_id LIMIT 1),
               success AS (SELECT * FROM observed WHERE last_refreshed_at IS NOT NULL
                           ORDER BY last_refreshed_at DESC, connection_id LIMIT 1)
          INSERT OR REPLACE INTO github_repository_status
          SELECT ?2, a.last_attempt_at, s.last_refreshed_at, a.error_code, a.error_message,
                 a.failing_since, a.retry_after, a.partial_message,
-                COALESCE(a.last_checked_tickets, s.last_checked_tickets),
+                COALESCE(CASE WHEN a.repository_count = 1 THEN a.last_checked_tickets END,
+                         CASE WHEN s.repository_count = 1 THEN s.last_checked_tickets END),
                 CASE WHEN EXISTS(SELECT 1 FROM observed o, json_each(o.read_partitions) WHERE value IN (?3,?4))
                      THEN json_array(?4)
-                     WHEN s.connection_id IS NOT NULL AND s.read_partitions IS NULL AND ?5 = 1 THEN NULL ELSE '[]' END
+                     WHEN s.repository_count = 1 AND s.read_partitions IS NULL THEN NULL ELSE '[]' END
          FROM attempt a LEFT JOIN success s ON true",
-        params![ids, rule.repository, partition, scoped, candidates.len()],
+        params![ids, rule.repository, partition, scoped],
     )?;
     Ok(())
 }
@@ -665,15 +656,21 @@ impl Workspace {
             .collect();
         let mut named = BTreeMap::new();
         for rule in &pending {
-            if super::ValueFormat::Handle.is_valid(&rule.login)
-                && active
-                    .get(&rule.host)
-                    .and_then(Option::as_ref)
-                    .is_some_and(|active| !rule.matches(active))
+            if normalize_repository(&rule.repository).is_none() {
+                continue;
+            }
+            let (project, pin) = repository_route(&self.connection, &rule.repository)?;
+            let active = active.get(&rule.host).and_then(Option::as_ref);
+            let to_verify = pin.as_deref().or_else(|| {
+                (project.is_some() && active.is_some_and(|login| !rule.matches(login)))
+                    .then_some(rule.login.as_str())
+            });
+            if let Some(login) =
+                to_verify.filter(|login| super::ValueFormat::Handle.is_valid(login))
             {
                 named
-                    .entry((rule.host.clone(), rule.login.to_ascii_lowercase()))
-                    .or_insert_with(|| verify(&rule.host, Some(&rule.login)));
+                    .entry((rule.host.clone(), login.to_ascii_lowercase()))
+                    .or_insert_with(|| verify(&rule.host, Some(login)));
             }
         }
         write_scope::run(&self.connection, |transaction| {
@@ -691,43 +688,53 @@ impl Workspace {
                     Some("Previous GitHub connections saved different filters. Review and save the filters to resume import.".into())
                 } else if !super::ValueFormat::Handle.is_valid(&rule.login) {
                     Some("The previous GitHub login could not be identified. Review the Project login and save the filters to resume import.".into())
-                } else if group.iter().any(|other| !rule.same_account(other))
-                    && active
-                        .get(&rule.host)
-                        .and_then(Option::as_ref)
-                        .is_none_or(|login| !group.iter().all(|candidate| candidate.matches(login)))
-                {
-                    Some("Previous GitHub connections used different logins for this repository. Review the Project login and save the filters to resume import.".into())
-                } else if let Some(Some(login)) = active.get(&rule.host) {
-                    if rule.matches(login) {
-                        let (_, pin) = repository_route(transaction, repository)?;
-                        pin.filter(|pin| !pin.eq_ignore_ascii_case(&login.login)).map(|_| format!(
-                            "The previous GitHub login {} differs from the Project's selected login. Review the Project login and save the filters to resume import.", rule.login
-                        ))
-                    } else if let Some(project) = project_route(transaction, repository)? {
-                        let named = named
-                            .get(&(rule.host.clone(), rule.login.to_ascii_lowercase()))
-                            .and_then(Option::as_ref);
-                        let Some(named) = named.filter(|named| rule.matches(named)) else {
-                            notices.push(GithubMigrationNotice {
-                                repository: repository.clone(),
-                                message: format!("The previous GitHub login {} could not be verified as the account originally used. Review the Project login and filters before resuming import.", rule.login),
-                            });
-                            continue;
-                        };
-                        let pin = &named.login;
-                        let existing = project_login(transaction, Some(&project.id), &rule.host)?;
-                        if existing.is_some_and(|login| !login.eq_ignore_ascii_case(pin)) {
+                } else {
+                    let (project, pin) = repository_route(transaction, repository)?;
+                    let active = active.get(&rule.host).and_then(Option::as_ref);
+                    let named = |login: &str| {
+                        named
+                            .get(&(rule.host.clone(), login.to_ascii_lowercase()))
+                            .and_then(Option::as_ref)
+                    };
+                    let matches_all = |login: &VerifiedGithubLogin| {
+                        group.iter().all(|candidate| candidate.matches(login))
+                    };
+                    if let Some(pin) = pin {
+                        if named(&pin).is_some_and(matches_all)
+                            || active.is_some_and(|login| {
+                                login.login.eq_ignore_ascii_case(&pin) && matches_all(login)
+                            })
+                        {
+                            None
+                        } else {
                             Some(format!(
-                                "The previous GitHub login {} differs from the Project's selected login. Review the Project login and save the filters to resume import.",
+                                "The previous GitHub login {} could not be verified with the Project's selected login. Review the Project login and save the filters to resume import.",
                                 rule.login
                             ))
-                        } else {
+                        }
+                    } else if active.is_some_and(matches_all) {
+                        None
+                    } else if group.iter().any(|other| !rule.same_account(other)) {
+                        Some("Previous GitHub connections used different logins for this repository. Review the Project login and save the filters to resume import.".into())
+                    } else if active.is_none() {
+                        Some(format!(
+                            "The active GitHub login on {} could not be verified. The previous login is {}.",
+                            rule.host, rule.login
+                        ))
+                    } else if let Some(project) = project {
+                        if let Some(account) =
+                            named(&rule.login).filter(|account| matches_all(account))
+                        {
                             transaction.execute(
                                 "INSERT INTO github_project_logins VALUES (?1,?2,?3) ON CONFLICT DO NOTHING",
-                                params![project.id, rule.host, pin],
+                                params![project.id, rule.host, account.login],
                             )?;
                             None
+                        } else {
+                            Some(format!(
+                                "The previous GitHub login {} could not be verified as the account originally used. Review the Project login and filters before resuming import.",
+                                rule.login
+                            ))
                         }
                     } else {
                         Some(format!(
@@ -735,11 +742,6 @@ impl Workspace {
                             rule.login
                         ))
                     }
-                } else {
-                    Some(format!(
-                        "The active GitHub login on {} could not be verified. The previous login is {}.",
-                        rule.host, rule.login
-                    ))
                 };
                 if let Some(message) = notice {
                     notices.push(GithubMigrationNotice {
@@ -1119,9 +1121,6 @@ pub(super) fn tracked_job<'a>(
         .or_else(|| legacy.map(GithubRefreshJob::Legacy))
 }
 
-const NO_PENDING_RULE: &str = "NOT EXISTS (
-    SELECT 1 FROM github_legacy_repository_rules l WHERE l.repository = r.repository AND l.resolved = 0)";
-
 pub(super) fn selected_job(
     connection: &Connection,
     ticket_id: &str,
@@ -1129,7 +1128,8 @@ pub(super) fn selected_job(
 ) -> Result<Option<String>, Error> {
     let repository = repository_for_partition(partition);
     let has_rule: bool = connection.query_row(
-        &format!("SELECT EXISTS(SELECT 1 FROM github_repository_rules r WHERE r.repository = ?1 AND {NO_PENDING_RULE})"),
+        "SELECT EXISTS(SELECT 1 FROM github_repository_rules r WHERE r.repository = ?1 AND NOT EXISTS (
+            SELECT 1 FROM github_legacy_repository_rules l WHERE l.repository = r.repository AND l.resolved = 0))",
         [&repository], |row| row.get(0),
     )?;
     if has_rule {
@@ -1161,10 +1161,12 @@ pub(super) fn bind_ticket(
 }
 
 pub(super) fn refresh_jobs(connection: &Connection) -> Result<Vec<ConfiguredSource>, Error> {
-    let mut statement = connection.prepare(&format!(
+    let mut statement = connection.prepare(
         "SELECT r.repository, r.assignee, r.labels, r.revision, r.saved_at
-         FROM github_repository_rules r WHERE {NO_PENDING_RULE} ORDER BY r.repository",
-    ))?;
+         FROM github_repository_rules r WHERE NOT EXISTS (
+             SELECT 1 FROM github_legacy_repository_rules l WHERE l.repository = r.repository AND l.resolved = 0)
+         ORDER BY r.repository",
+    )?;
     let mut rows = statement.query([])?;
     let mut jobs = Vec::new();
     while let Some(row) = rows.next()? {
@@ -1205,7 +1207,7 @@ pub(super) fn refresh_jobs(connection: &Connection) -> Result<Vec<ConfiguredSour
             github_integration: true,
         });
     }
-    let mut statement = connection.prepare(&format!(
+    let mut statement = connection.prepare(
         "SELECT b.repository, a.connection_id, a.host, a.login, a.account_key, MIN(i.locator)
          FROM external_identities i JOIN external_ownership o USING(ticket_id)
          LEFT JOIN source_connection_removals removed USING(ticket_id)
@@ -1218,10 +1220,11 @@ pub(super) fn refresh_jobs(connection: &Connection) -> Result<Vec<ConfiguredSour
            AND NOT EXISTS (SELECT 1 FROM github_repository_rules r
                WHERE r.repository = CASE WHEN substr(i.partition, 1, 1) = '@'
                  THEN substr(i.partition, 2) ELSE 'github.com/' || i.partition END
-                 AND {NO_PENDING_RULE})
+                 AND NOT EXISTS (SELECT 1 FROM github_legacy_repository_rules pending
+                     WHERE pending.repository = r.repository AND pending.resolved = 0))
          GROUP BY b.repository, a.connection_id, a.host, a.login, a.account_key
          ORDER BY b.repository, a.connection_id",
-    ))?;
+    )?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let repository: Option<String> = row.get(0)?;
@@ -1391,27 +1394,40 @@ pub(super) fn retain_device_settings(
     restored: &Connection,
     current: &Connection,
 ) -> Result<(), Error> {
-    for (table, width, guard) in [
-        ("github_repository_rules", 6, ""),
-        ("github_repository_status", 10, ""),
-        ("github_tracked_status", 10, ""),
-        ("github_legacy_accounts", 5, ""),
-        ("github_legacy_status", 10, ""),
-        ("github_legacy_repository_rules", 5, ""),
+    for (select, copy) in [
         (
-            "github_project_logins",
-            3,
-            " WHERE EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
+            "SELECT * FROM github_repository_rules",
+            "INSERT INTO github_repository_rules VALUES (?1,?2,?3,?4,?5,?6)",
+        ),
+        (
+            "SELECT * FROM github_repository_status",
+            "INSERT INTO github_repository_status VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        ),
+        (
+            "SELECT * FROM github_tracked_status",
+            "INSERT INTO github_tracked_status VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        ),
+        (
+            "SELECT * FROM github_legacy_accounts",
+            "INSERT INTO github_legacy_accounts VALUES (?1,?2,?3,?4,?5)",
+        ),
+        (
+            "SELECT * FROM github_legacy_status",
+            "INSERT INTO github_legacy_status VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        ),
+        (
+            "SELECT * FROM github_legacy_repository_rules",
+            "INSERT INTO github_legacy_repository_rules VALUES (?1,?2,?3,?4,?5)",
+        ),
+        (
+            "SELECT * FROM github_project_logins",
+            "INSERT INTO github_project_logins SELECT ?1,?2,?3 WHERE EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
         ),
     ] {
-        let mut statement = current.prepare(&format!("SELECT * FROM {table}"))?;
+        let mut statement = current.prepare(select)?;
+        let width = statement.column_count();
         let mut rows = statement.query([])?;
-        let inserts = (1..=width)
-            .map(|index| format!("?{index}"))
-            .collect::<Vec<_>>()
-            .join(",");
-        let mut insert =
-            restored.prepare(&format!("INSERT INTO {table} SELECT {inserts}{guard}"))?;
+        let mut insert = restored.prepare(copy)?;
         while let Some(row) = rows.next()? {
             let values = (0..width)
                 .map(|index| row.get::<_, rusqlite::types::Value>(index))
@@ -1419,18 +1435,21 @@ pub(super) fn retain_device_settings(
             insert.execute(rusqlite::params_from_iter(values))?;
         }
     }
-    for (table, affinity) in [
-        ("github_ticket_bindings", "repository"),
-        ("github_legacy_ticket_bindings", "connection_id"),
-    ] {
-        let mut statement = current.prepare(&format!(
-            "SELECT b.ticket_id, b.{affinity}, i.external_id FROM {table} b JOIN external_identities i USING(ticket_id)",
-        ))?;
-        let mut rows = statement.query([])?;
-        let mut insert = restored.prepare(&format!(
-            "INSERT INTO {table} (ticket_id,{affinity})
+    for (select, copy) in [
+        (
+            "SELECT b.ticket_id, b.repository, i.external_id FROM github_ticket_bindings b JOIN external_identities i USING(ticket_id)",
+            "INSERT INTO github_ticket_bindings (ticket_id,repository)
              SELECT ticket_id, ?2 FROM external_identities WHERE ticket_id = ?1 AND provider = 'github' AND external_id = ?3",
-        ))?;
+        ),
+        (
+            "SELECT b.ticket_id, b.connection_id, i.external_id FROM github_legacy_ticket_bindings b JOIN external_identities i USING(ticket_id)",
+            "INSERT INTO github_legacy_ticket_bindings (ticket_id,connection_id)
+             SELECT ticket_id, ?2 FROM external_identities WHERE ticket_id = ?1 AND provider = 'github' AND external_id = ?3",
+        ),
+    ] {
+        let mut statement = current.prepare(select)?;
+        let mut rows = statement.query([])?;
+        let mut insert = restored.prepare(copy)?;
         while let Some(row) = rows.next()? {
             insert.execute(params![
                 row.get::<_, String>(0)?,

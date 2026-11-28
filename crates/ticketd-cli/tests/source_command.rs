@@ -8,6 +8,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     process::{Command, Output},
+    time::Duration,
 };
 
 use serde_json::{Value, json};
@@ -60,6 +61,12 @@ fn serve_site_with_login(
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
             let mut input = BufReader::new(&mut stream);
             let mut request = String::new();
             loop {
@@ -81,7 +88,9 @@ fn serve_site_with_login(
             // Closing a Windows socket with unread POST bytes can reset the
             // connection before the client receives even a successful response.
             let mut body = vec![0; length];
-            input.read_exact(&mut body).unwrap();
+            if input.read_exact(&mut body).is_err() {
+                continue;
+            }
             let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
             let request_headers = request.to_lowercase();
             let second = request_headers
@@ -232,6 +241,9 @@ impl Cli {
             .env("HOME", self.dir.path())
             .env("XDG_DATA_HOME", self.dir.path())
             .env("GH_CONFIG_DIR", self.dir.path().join("gh-config"))
+            // Several Nextest workers start gh at once, each with its own server.
+            .env("GOMAXPROCS", "2")
+            .env("NO_PROXY", "127.0.0.1")
             .env(
                 "TICKETD_TEST_WORKSPACE",
                 self.dir.path().join("workspace.sqlite3"),

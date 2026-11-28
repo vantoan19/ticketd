@@ -1304,10 +1304,10 @@ fn publication_target(
     selected: &str,
     ticket: &Subject,
     destination: Option<&str>,
-) -> Result<Option<ConfiguredSource>, Error> {
+) -> Result<(Option<ConfiguredSource>, bool), Error> {
     let saved = configured_source(connection, selected)?;
     if saved.is_some() || selected != super::GITHUB_INTEGRATION {
-        return Ok(saved);
+        return Ok((saved, true));
     }
     let requested = destination
         .map(str::trim)
@@ -1353,7 +1353,8 @@ fn publication_target(
         project.as_deref(),
         &repositories,
     )?;
-    if repositories.is_empty()
+    let host_allowed = saved.is_empty() || !repositories.is_empty();
+    if saved.is_empty()
         && let Some(destination) = destination.map(str::trim).filter(|value| !value.is_empty())
     {
         let repository = requested
@@ -1367,7 +1368,7 @@ fn publication_target(
             .config
             .insert(super::REPOSITORIES.into(), serde_json::json!([repository]));
     }
-    Ok(Some(target))
+    Ok((Some(target), host_allowed))
 }
 
 fn github_publication_repositories(
@@ -1475,7 +1476,8 @@ impl Workspace {
     ) -> Result<PublicationPreview, Error> {
         let connection_id = provider;
         let ticket = subject(&self.connection, reference)?;
-        let target = publication_target(&self.connection, connection_id, &ticket, destination)?;
+        let (target, host_allowed) =
+            publication_target(&self.connection, connection_id, &ticket, destination)?;
         let destination = github_destination(target.as_ref(), destination);
         let provider = target
             .as_ref()
@@ -1507,6 +1509,12 @@ impl Workspace {
             )
         {
             eligibility = ineligible(reason, message);
+        }
+        if matches!(eligibility, Eligibility::Eligible) && !host_allowed {
+            eligibility = ineligible(
+                IneligibleReason::DestinationNotAllowed,
+                "No publication destination is configured on the selected GitHub host.".into(),
+            );
         }
         // The same check the publish makes, so a preview never promises what the
         // publish refuses.
@@ -1625,7 +1633,7 @@ impl Workspace {
                         default.as_str()
                     }
                 };
-                let configured = publication_target(
+                let (configured, host_allowed) = publication_target(
                     transaction,
                     connection_id,
                     &ticket,
@@ -1658,6 +1666,13 @@ impl Workspace {
                     };
                 let scoped = target.bind(engine);
                 target.verify_effective_site(&scoped)?;
+                if !host_allowed {
+                    return Err(refuse(
+                        IneligibleReason::DestinationNotAllowed,
+                        "No publication destination is configured on the selected GitHub host."
+                            .into(),
+                    ));
+                }
                 let rules = &target.derived.publication;
                 let choice = chosen_destination(
                     &scoped,
@@ -2050,17 +2065,18 @@ impl Workspace {
                 let ticket = subject(transaction, &started.reference)?;
                 let host = started.source.github_site();
                 let destination = format!("{host}/{}", started.request.destination);
-                let current = publication_target(
+                let (current, host_allowed) = publication_target(
                     transaction,
                     super::GITHUB_INTEGRATION,
                     &ticket,
                     Some(&destination),
-                )?
-                .ok_or(Error::InvalidProjectRemote)?;
+                )?;
+                let current = current.ok_or(Error::InvalidProjectRemote)?;
                 let publication = &current.derived.publication;
                 let lost_configured_destinations = publication.destinations.is_empty()
                     && !started.source.derived.publication.destinations.is_empty();
-                if current.revision != started.source.revision
+                if !host_allowed
+                    || current.revision != started.source.revision
                     || lost_configured_destinations
                     || !destination_allowed(publication, &started.request.destination)
                 {

@@ -4186,9 +4186,11 @@ fn removing_a_repository_during_refresh_preserves_its_tickets_and_leaves_the_oth
     let mut workspace = crate::Workspace::open(&path).unwrap();
     let removing = Arc::new(AtomicBool::new(false));
     let changed = Arc::new(AtomicBool::new(false));
+    let removed = Arc::new(AtomicBool::new(false));
     let gh = gh::GhApi::new({
         let removing = removing.clone();
         let changed = changed.clone();
+        let removed = removed.clone();
         let path = path.clone();
         move |args, _, _, _| {
             if args[0] == "auth" {
@@ -4199,6 +4201,10 @@ fn removing_a_repository_during_refresh_preserves_its_tickets_and_leaves_the_oth
                 });
             }
             let endpoint = gh_endpoint(args);
+            assert!(
+                !removed.load(Ordering::Acquire) || !endpoint.starts_with("repos/o/one/"),
+                "refreshed the removed repository: {endpoint}"
+            );
             let surviving_issue = || {
                 let mut issue = public_issue(201, 1, "o/two");
                 if changed.load(Ordering::Acquire) {
@@ -4294,6 +4300,13 @@ fn removing_a_repository_during_refresh_preserves_its_tickets_and_leaves_the_oth
     let source = preserved.source.unwrap();
     assert_eq!(source.id, "101");
     assert_eq!(source.unavailable.unwrap().code, "connection_removed");
+
+    removed.store(true, Ordering::Release);
+    let after_removal = workspace
+        .refresh_connection(&engine, PROVIDER, &Default::default())
+        .unwrap();
+    assert!(after_removal.failures.is_empty());
+    removed.store(false, Ordering::Release);
 
     workspace
         .save_github_repository(&engine, rule("github.com/o/one"))
@@ -4454,4 +4467,62 @@ fn recovering_without_the_original_github_login_tracks_the_issue_and_allows_repl
         .unwrap();
     assert!(replay.replayed);
     assert_eq!(replay.ticket.id, ticket.id);
+}
+
+#[test]
+fn an_explicit_github_destination_keeps_the_configured_allowlist_across_hosts() {
+    use crate::source::{Eligibility, IneligibleReason, PublicationError, PublishOptions};
+
+    let gh =
+        gh::GhApi::new(|_, _, _, _| panic!("an ineligible preview or publication called GitHub"));
+    let mut engine = Engine::new();
+    engine
+        .register(Box::new(GithubConnector::using_gh(
+            DEFAULT_API_URL.into(),
+            gh,
+        )))
+        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("test.sqlite3");
+    let mut workspace = crate::Workspace::open(&path).unwrap();
+    let ticket = workspace
+        .create_ticket("Keep the destination allowlist")
+        .unwrap();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "INSERT INTO github_repository_rules (repository, host, labels, revision, saved_at)
+         VALUES ('github.com/o/allowed', 'github.com', '[]', '1', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+    let unlisted = "git.example/o/unlisted";
+    let preview = workspace
+        .preview_publication(&engine, &ticket.reference, PROVIDER, Some(unlisted))
+        .unwrap();
+    assert!(matches!(
+        preview.eligibility,
+        Eligibility::Ineligible {
+            reason: IneligibleReason::DestinationNotAllowed,
+            ..
+        }
+    ));
+    let error = workspace
+        .publish_ticket(
+            &engine,
+            &ticket.reference,
+            &PublishOptions {
+                destination: Some(unlisted.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        crate::Error::Publication(PublicationError::Ineligible {
+            reason: IneligibleReason::DestinationNotAllowed,
+            ..
+        })
+    ));
 }

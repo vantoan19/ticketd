@@ -45,18 +45,15 @@ export function usePublishTarget(ticket?: Ticket): {
 /**
  * Whether and how a local ticket can be published, read from the core. It reads
  * again whenever what decides the answer changes (the ticket's title, description,
- * status, trash or attempt, or the source being saved). While it reads again the
- * last answer for the same ticket stays, so the rail's Publish action never
- * blinks after an edit. Failure to read leaves the rail without a Publish action
- * rather than guessing.
+ * status, trash or attempt, or the source being saved). The rail uses the
+ * preview for the current input once the core has returned it.
  */
 export function usePublicationPreview(
   ticket: Ticket | undefined,
   target: { provider: string; saved: string } | null,
 ): PublicationPreview | null {
   const [result, setResult] = useState<{
-    reference: string;
-    provider: string;
+    basis: string;
     preview: PublicationPreview;
   } | null>(null);
   const reference = ticket?.reference;
@@ -78,7 +75,7 @@ export function usePublicationPreview(
     let active = true;
     sourcesClient.previewPublication(reference, provider).then(
       (found) => {
-        if (active) setResult({ reference, provider, preview: found });
+        if (active) setResult({ basis, preview: found });
       },
       () => {
         if (active) setResult(null);
@@ -88,10 +85,7 @@ export function usePublicationPreview(
       active = false;
     };
   }, [provider, reference, basis]);
-  if (!provider || !result) return null;
-  return result.reference === reference && result.provider === provider
-    ? result.preview
-    : null;
+  return result?.basis === basis ? result.preview : null;
 }
 
 /** Desktop wording of the core's eligibility reason; no eligibility decisions here. */

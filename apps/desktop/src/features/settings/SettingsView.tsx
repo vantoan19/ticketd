@@ -207,7 +207,7 @@ export function SettingsView({
         />
       )}
       <GithubPage
-        key={restores}
+        key={`github:${restores}`}
         hidden={selected !== "source-github"}
         integration={github}
         failure={githubFailure}

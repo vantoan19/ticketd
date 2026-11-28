@@ -403,11 +403,11 @@ impl Workspace {
                  ORDER BY (error_code = 'rate_limited'), last_attempt_at DESC, error_code, error_message LIMIT 1
              )
              SELECT c.provider, s.last_attempt_at, s.last_refreshed_at, s.error_code, s.error_message,
-                    s.failing_since, s.retry_after, s.partial_message, s.last_checked_tickets, c.id
+                    s.failing_since, s.retry_after, s.partial_message, s.last_checked_tickets, c.id, 0
              FROM source_connections c LEFT JOIN source_connection_status s ON s.connection_id = c.id
              UNION ALL
              SELECT p.provider, s.last_attempt_at, s.last_refreshed_at, s.error_code, s.error_message,
-                    s.failing_since, s.retry_after, s.partial_message, s.last_checked_tickets, NULL
+                    s.failing_since, s.retry_after, s.partial_message, s.last_checked_tickets, NULL, 0
              FROM (SELECT provider FROM source_status UNION SELECT provider FROM external_identities) p
              LEFT JOIN source_status s ON s.provider = p.provider
                AND NOT EXISTS (SELECT 1 FROM source_connections c WHERE c.provider = p.provider)
@@ -416,7 +416,8 @@ impl Workspace {
              SELECT 'github', MAX(last_attempt_at), MAX(last_refreshed_at),
                     (SELECT error_code FROM github_failure), (SELECT error_message FROM github_failure),
                     MIN(failing_since), MAX(retry_after), GROUP_CONCAT(partial_message, '; '),
-                    SUM(last_checked_tickets), NULL
+                    CASE WHEN COUNT(*) = 1 THEN MAX(last_checked_tickets) END, NULL,
+                    COUNT(CASE WHEN error_code IS NULL AND last_refreshed_at IS NOT NULL THEN 1 END) > 0
              FROM github_jobs HAVING COUNT(*) > 0
              ORDER BY 1, 10",
         )?;
@@ -457,15 +458,21 @@ impl Workspace {
                     code,
                     message: message.unwrap_or_default(),
                 });
-                Ok(SourceStatus {
-                    provider,
-                    connection_id,
-                    health: health_of(
+                let healthy_github_job: bool = row.get(10)?;
+                let health = if healthy_github_job && error.is_some() {
+                    SourceHealth::Partial
+                } else {
+                    health_of(
                         error.as_ref(),
                         attempted.is_some(),
                         unavailable_tickets,
                         partial_message.is_some(),
-                    ),
+                    )
+                };
+                Ok(SourceStatus {
+                    provider,
+                    connection_id,
+                    health,
                     last_attempt_at: attempted,
                     last_refreshed_at: row.get(2)?,
                     last_checked_tickets: row.get(8)?,
