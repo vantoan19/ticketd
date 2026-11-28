@@ -138,6 +138,14 @@ pub enum WriteRequest {
         reference: String,
         send_request_id: String,
     },
+    ApplyTicketTagMove {
+        change: crate::TicketTagMove,
+        basis: String,
+        choices: Vec<crate::TicketTagMoveChoice>,
+    },
+    UndoTicketTagMove {
+        move_request_id: String,
+    },
     Batch {
         operations: Vec<BatchOperation>,
     },
@@ -305,6 +313,7 @@ pub enum WriteResult {
     Ticket(Ticket),
     Tickets(Vec<Ticket>),
     SendBack(crate::SendBackOutcome),
+    TicketTagMove(crate::AppliedTicketTagMove),
     Activity(Activity),
     Evidence(Evidence),
     Project(Project),
@@ -385,7 +394,10 @@ impl Workspace {
             || (request_id.is_none()
                 && matches!(
                     request,
-                    WriteRequest::SendBack { .. } | WriteRequest::UndoSendBack { .. }
+                    WriteRequest::SendBack { .. }
+                        | WriteRequest::UndoSendBack { .. }
+                        | WriteRequest::ApplyTicketTagMove { .. }
+                        | WriteRequest::UndoTicketTagMove { .. }
                 ))
         {
             return Err(Error::EmptyRequestId);
@@ -618,6 +630,20 @@ impl Workspace {
             }
             WriteRequest::TicketChange { reference, change } => {
                 WriteResult::Ticket(self.apply_ticket_change(&reference, change)?)
+            }
+            WriteRequest::ApplyTicketTagMove {
+                change,
+                basis,
+                choices,
+            } => WriteResult::TicketTagMove(crate::ticket_tag_moves::apply(
+                &self.connection,
+                &change,
+                &basis,
+                choices,
+            )?),
+            WriteRequest::UndoTicketTagMove { move_request_id } => {
+                crate::ticket_tag_moves::undo(&self.connection, &move_request_id)?;
+                WriteResult::Deleted
             }
             WriteRequest::SendBack {
                 reference,
