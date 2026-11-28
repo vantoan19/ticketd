@@ -66,17 +66,20 @@ test("Recent puts same-day files from one home in a stack under local day headin
     file("Older release evidence.pdf", weekday, true),
     file("Manual.pdf", older),
   ];
-  vi.mocked(invoke).mockImplementation(async (command) =>
-    command === "browse_attachments" ? rows : bridgeDefault(command),
-  );
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "browse_attachments") return rows;
+    if (command === "attachment_home_set")
+      return rows.filter(({ home }) => home);
+    return bridgeDefault(command);
+  });
 
   render(<AttachmentLibrary />);
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   const today = await screen.findByRole("list", { name: "Today" });
   expect(screen.getByRole("heading", { name: "Today" })).toBeTruthy();
-  expect(
-    within(today).getByRole("button", { name: "Release evidence, 4 files" }),
-  ).toBeTruthy();
+  const stack = within(today).getByRole("button", {
+    name: "Release evidence, 4 files",
+  });
   expect(
     within(
       screen.getByRole("list", {
@@ -96,6 +99,20 @@ test("Recent puts same-day files from one home in a stack under local day headin
       }),
     }),
   ).toBeTruthy();
+  fireEvent.click(stack);
+  const tiles = await screen.findByRole("list", {
+    name: "Contact sheet files",
+  });
+  expect(
+    within(tiles).getByRole("button", { name: "Older release evidence.pdf" }),
+  ).toBeTruthy();
+  fireEvent.click(
+    within(tiles).getByRole("button", { name: "Screenshot 1.pdf" }),
+  );
+  expect(stack.getAttribute("aria-expanded")).toBe("true");
+  expect(
+    within(today).getByRole("button", { name: "Screenshot 1.pdf" }),
+  ).toHaveProperty("ariaCurrent", "true");
 });
 
 async function filesMenu() {

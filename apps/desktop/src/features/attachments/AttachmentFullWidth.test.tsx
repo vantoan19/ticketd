@@ -67,6 +67,18 @@ function serveFiles(hasHome = true) {
         };
       case "browse_attachments":
         return [row(after, hasHome ? home : null)];
+      case "search_attachments":
+        return [
+          {
+            attachment: after,
+            usage: {
+              eligible: false,
+              protections: [],
+              legacy_drafts_pending: false,
+            },
+            related: false,
+          },
+        ];
       case "finished_attachments":
         return [row(after, home)];
       case "attachment_home_set":
@@ -135,7 +147,8 @@ test("the full-width header, J and K, and the strip walk the complete home set",
   const browse = await screen.findByRole("group", { name: "Browse files" });
   await within(browse).findByText("2 of 2");
   const plan = await screen.findByRole("button", { name: "Release checklist" });
-  const ticket = screen.getByText(home.reference);
+  const preview = screen.getByRole("region", { name: after.display_name });
+  const ticket = within(preview).getByText(home.reference);
   expect(
     plan.compareDocumentPosition(ticket) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();

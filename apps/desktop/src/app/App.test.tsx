@@ -8261,7 +8261,7 @@ test("Files folds search in its header and shares the Documents navigator keys a
   );
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Files" }));
-  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "icon.png" });
   const header = screen
     .getByRole("heading", { name: "Files" })
@@ -8339,11 +8339,21 @@ test.each(["missing", "quarantined", "unavailable"])(
     });
     const owner = bulkTicket(1, { title: "Attachment owner" });
     bridge.invoke.mockImplementation(
-      (command: string, args: { id?: string; reference?: string } = {}) => {
+      (
+        command: string,
+        args: { id?: string; reference?: string; quarantined?: boolean } = {},
+      ) => {
         if (command === "find_tickets") return [owner];
         if (command === "show_ticket") return owner;
+        if (command === "attachment_browse_counts")
+          return {
+            ...(bridgeDefault(command) as object),
+            quarantined: Number(file().quarantined),
+          };
         if (command === "browse_attachments")
-          return [attachmentBrowseFixture(file(), "text")];
+          return Boolean(args.quarantined) === file().quarantined
+            ? [attachmentBrowseFixture(file(), "text")]
+            : [];
         if (command === "attachment_preview")
           return {
             attachment: file(),
@@ -8384,14 +8394,14 @@ test.each(["missing", "quarantined", "unavailable"])(
     fireEvent.click(await screen.findByRole("button", { name: "Files" }));
     if (state === "quarantined") {
       fireEvent.pointerDown(
-        screen.getByRole("button", { name: "More library actions" }),
+        await screen.findByRole("button", { name: "More library actions" }),
         { button: 0, ctrlKey: false },
       );
       fireEvent.click(
         await screen.findByRole("menuitem", { name: /^Quarantine/ }),
       );
     } else {
-      fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+      fireEvent.click(await screen.findByRole("radio", { name: "Recent" }));
     }
     fireEvent.click(await screen.findByRole("button", { name: "notes.txt" }));
     const pane = await screen.findByRole("region", { name: "notes.txt" });
@@ -8424,7 +8434,9 @@ test.each(["missing", "quarantined", "unavailable"])(
       await within(pane).findByText("Recovered preview");
     }
     expect(pane.querySelector(".attachment-preview-stage")).toBe(stage);
-    fireEvent.click(within(pane).getByRole("button", { name: "Details" }));
+    const details = within(pane).getByRole("button", { name: "Details" });
+    if (details.getAttribute("aria-pressed") !== "true")
+      fireEvent.click(details);
     fireEvent.click(
       await within(pane).findByRole("button", {
         name: "T-KQ1 · Attachment owner",
