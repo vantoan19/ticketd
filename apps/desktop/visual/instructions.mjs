@@ -95,6 +95,49 @@ async function editor(page, name) {
   return dialog;
 }
 
+async function focusedEditorFrame(page, dialog, capture) {
+  const height = 560;
+  await page.setViewportSize({ width, height });
+  try {
+    const body = named(dialog, "textbox", "Your thought rich text");
+    await body.and(page.locator(":focus-visible")).waitFor();
+    const frame = await body.evaluate((node) => {
+      let viewport = node.parentElement;
+      while (
+        viewport &&
+        !(
+          viewport.scrollHeight > viewport.clientHeight &&
+          /^(auto|scroll)$/.test(getComputedStyle(viewport).overflowY)
+        )
+      )
+        viewport = viewport.parentElement;
+      if (!viewport) return null;
+      viewport.scrollTop = viewport.scrollHeight;
+      const style = getComputedStyle(viewport);
+      const bounds = viewport.getBoundingClientRect();
+      return {
+        outline: style.outlineStyle,
+        width: style.outlineWidth,
+        offset: style.outlineOffset,
+        scrolled: viewport.scrollTop > 0,
+        top: bounds.top,
+        bottom: bounds.bottom,
+      };
+    });
+    assert(frame?.scrolled, "The editor has a scrolled viewport");
+    assert.equal(frame.outline, "solid", "Focus surrounds the visible editor");
+    assert.equal(frame.width, "2px");
+    assert.equal(frame.offset, "-2px");
+    assert(
+      frame.top > 0 && frame.bottom < height,
+      "The focus frame fits in the window",
+    );
+    await capture("I-Guide-focus-scrolled");
+  } finally {
+    await page.setViewportSize({ width, height: 800 });
+  }
+}
+
 async function rows(menu, role, names) {
   const items = menu.getByRole(role);
   await named(menu, role, names[0]).waitFor();
@@ -253,6 +296,7 @@ async function currentInstructions(page, capture, release) {
   await capture("I-Guide-popup");
   await editor(page, "Workflow guide");
   await dot(guide);
+  await focusedEditorFrame(page, guide, capture);
 
   await button(guide, "Close").click();
   await guide.waitFor({ state: "hidden" });
