@@ -264,9 +264,7 @@ export function WorkflowGuideSection({
                             </DropdownMenuRadioItem>
                           ))}
                           <DropdownMenuSeparator />
-                          <DropdownMenuRadioItem
-                            value=""
-                          >
+                          <DropdownMenuRadioItem value="">
                             No guide
                           </DropdownMenuRadioItem>
                         </DropdownMenuRadioGroup>
