@@ -44,7 +44,7 @@ pub fn add_ticket(path: &Path, id: &str, title: &str) {
         .unwrap();
 }
 
-/// Removes the format-106 tables when a test needs to reconstruct an older
+/// Removes the format-107 tables when a test needs to reconstruct an older
 /// fixture from live-generated Chat or sync state.
 #[allow(clippy::unwrap_used)]
 pub fn remove_github_integration(connection: &Connection) {

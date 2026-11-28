@@ -37,7 +37,10 @@ export function bridgeDefault(
     // Attachments settings reads it on open to gate the Google Drive tile.
     case "drive_configuration":
       return { configured: false, message: "" };
+    case "activity_update_count":
+      return 0;
     case "latest_update":
+    case "get_activity":
       return null;
     case "document_context_links":
       return [[], []];
@@ -49,6 +52,14 @@ export function bridgeDefault(
         tickets: [],
         tags: [],
       };
+    case "ticket_peek_counts":
+      return { linked: 0, files: 0 };
+    case "ticket_mention_passages":
+      return { items: [], next_offset: null };
+    case "ticket_document_mentions":
+    case "ticket_backlinks":
+    case "ticket_evidence_page":
+      return { items: [], total: 0 };
     case "automation_run_taken_over_in":
       return null;
     case "automation_agent_list":
@@ -73,7 +84,6 @@ export function bridgeDefault(
     case "ticket_attachments":
     case "list_attachments":
     case "search_attachments":
-    case "ticket_backlinks":
     case "inbox":
     case "search_tags":
     case "source_conversation":

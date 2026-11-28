@@ -8,7 +8,7 @@ use ticketd_core::{
 fn upgrades_github_connections_and_preserves_tickets_and_recovery() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workspace.sqlite3");
-    ticketd_core::create_workspace_at_format_version(&path, 105).unwrap();
+    ticketd_core::create_workspace_at_format_version(&path, 106).unwrap();
     let fixture = Connection::open(&path).unwrap();
     fixture.execute_batch(
         "INSERT INTO source_connections

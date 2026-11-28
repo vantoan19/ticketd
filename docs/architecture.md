@@ -1197,7 +1197,7 @@ no tracker clock, only a complete listing with no issues in its destination
 can clear the attempt as not created. A listing with issues can still supply
 candidates for review.
 
-Format 106 copies GitHub rules, refresh observations, ticket bindings, and
+Format 107 copies GitHub rules, refresh observations, ticket bindings, and
 original publication context from Source connections. It leaves ticket
 identity and authority in place. When legacy connections overlap, their
 observations remain separate until the account and filters match the selected

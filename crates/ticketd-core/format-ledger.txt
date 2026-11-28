@@ -1224,6 +1224,17 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + column chats.restart_notice
 
 ## 106
++ table backlink_passages
++ column backlink_passages.activity
++ column backlink_passages.mention_end
++ column backlink_passages.mention_start
++ column backlink_passages.passage
++ column backlink_passages.reference
++ column backlink_passages.source_id
++ column backlink_passages.ticket_id
++ trigger backlink_passages_activity_delete
+
+## 107
 + table github_legacy_accounts
 + table github_legacy_repository_rules
 + table github_legacy_status
