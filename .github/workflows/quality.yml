@@ -39,6 +39,7 @@ jobs:
     outputs:
       frontend: ${{ steps.plan.outputs.frontend }}
       rust: ${{ steps.plan.outputs.rust }}
+      visual: ${{ steps.plan.outputs.visual }}
       plan: ${{ steps.plan.outputs.plan }}
     steps:
       # A pull request checks out its merge commit; HEAD^1 is the base branch tip.
@@ -238,13 +239,37 @@ jobs:
           npm run build:docs
           node apps/docs/check-pages.mjs
 
+  visual:
+    name: Desktop visual checks
+    needs: plan
+    if: needs.plan.outputs.visual == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          chromium: true
+      - name: Check Instructions layout in light and dark
+        run: npm run test:visual -- --output target/instructions-visual
+      - name: Keep the browser captures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: instructions-visual
+          path: target/instructions-visual/
+          if-no-files-found: ignore
+          retention-days: 7
+
   result:
     # The one required check. It always reports. It passes only when the plan job succeeded,
     # every job the plan asked for succeeded and every other job was skipped, so a failed,
     # canceled or wrongly skipped job can never look like a pass.
     name: CI result
     if: always()
-    needs: [plan, fast, clippy, rust, ui, pages, minio]
+    needs: [plan, fast, clippy, rust, ui, pages, minio, visual]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
