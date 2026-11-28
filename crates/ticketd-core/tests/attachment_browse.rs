@@ -1,7 +1,8 @@
 #![allow(clippy::unwrap_used)] // Setup failures fail the test.
 
 use ticketd_core::{
-    Attachment, AttachmentBrowseSort as Sort, AttachmentBrowseType as Type, Workspace,
+    Attachment, AttachmentBrowseSort as Sort, AttachmentBrowseType as Type, AttachmentState,
+    Workspace,
 };
 
 fn import(workspace: &mut Workspace, name: &str, bytes: &[u8]) -> Attachment {
@@ -14,8 +15,9 @@ fn import(workspace: &mut Workspace, name: &str, bytes: &[u8]) -> Attachment {
 fn recent_pages_use_the_chosen_order_and_filter_before_paging() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let largest = import(&mut workspace, "Largest.mp4", b"the largest file");
     let zebra = import(&mut workspace, "Zebra.PDF", b"tiny");
-    let apple = import(&mut workspace, "apple.txt", b"the largest file");
+    let apple = import(&mut workspace, "apple.txt", b"medium");
     let middle = import(&mut workspace, "Middle.pdf", b"second largest");
     let isolated = import(&mut workspace, "Isolated.pdf", b"quarantine me");
     workspace.quarantine_attachment(&isolated.id).unwrap();
@@ -36,7 +38,7 @@ fn recent_pages_use_the_chosen_order_and_filter_before_paging() {
     assert_eq!(first(Sort::Added, Type::All, 0), middle.id);
     assert_eq!(first(Sort::Opened, Type::All, 0), zebra.id);
     assert_eq!(first(Sort::Name, Type::All, 0), apple.id);
-    assert_eq!(first(Sort::Largest, Type::All, 0), apple.id);
+    assert_eq!(first(Sort::Largest, Type::All, 0), largest.id);
     assert_eq!(first(Sort::Name, Type::Pdfs, 0), middle.id);
     assert_eq!(first(Sort::Name, Type::Pdfs, 1), zebra.id);
 }
@@ -70,6 +72,15 @@ fn type_totals_count_active_files_and_quarantine_separately() {
         .current_work_attachments_of_type(Type::Reports)
         .unwrap();
     assert_eq!((work.current, work.finished, work.unused), (1, 0, 0));
+    let matches = workspace
+        .search_files_of_type("Current work", AttachmentState::All, 50, Type::Reports)
+        .unwrap();
+    assert_eq!(matches.work_count, 1);
+    assert_eq!(matches.homes[0].files[0].attachment.id, html.id);
+    let matches = workspace
+        .search_files_of_type("Current work", AttachmentState::All, 50, Type::Text)
+        .unwrap();
+    assert_eq!(matches.work_count, 0);
     let work = workspace
         .current_work_attachments_of_type(Type::Text)
         .unwrap();

@@ -25,6 +25,7 @@ import type {
   AttachmentBrowseSort,
   AttachmentBrowseType,
 } from "@/lib/api/attachments";
+import { FILE_TYPE_LABELS } from "./file-words";
 
 const SORTS = [
   ["added", "Recently added"],
@@ -32,16 +33,6 @@ const SORTS = [
   ["name", "Name"],
   ["largest", "Largest first"],
 ] as const satisfies ReadonlyArray<readonly [AttachmentBrowseSort, string]>;
-
-export const FILE_TYPE_LABELS = {
-  all: "All types",
-  pictures: "Pictures",
-  pdfs: "PDFs",
-  reports: "Reports",
-  text: "Text and logs",
-  archives: "Archives",
-  video: "Video",
-} satisfies Record<AttachmentBrowseType, string>;
 
 const fileTypes = Object.keys(FILE_TYPE_LABELS) as AttachmentBrowseType[];
 

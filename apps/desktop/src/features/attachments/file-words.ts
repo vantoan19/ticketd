@@ -1,5 +1,6 @@
 import type {
   Attachment,
+  AttachmentBrowseType,
   AttachmentFamily,
   AttachmentHome,
   AttachmentUsage,
@@ -7,6 +8,16 @@ import type {
 
 /** What a file is, for its icon: one glyph per family (shell AT-24). */
 export type FileFamily = AttachmentFamily;
+
+export const FILE_TYPE_LABELS = {
+  all: "All types",
+  pictures: "Pictures",
+  pdfs: "PDFs",
+  reports: "Reports",
+  text: "Text and logs",
+  archives: "Archives",
+  video: "Video",
+} satisfies Record<AttachmentBrowseType, string>;
 
 const TYPES: Record<string, [string, FileFamily]> = {
   png: ["PNG image", "image"],

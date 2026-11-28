@@ -49,10 +49,7 @@ import { useAvailability } from "@/features/sync-review/availability";
 import { AttachmentCleanup } from "./AttachmentCleanup";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentPicker } from "./AttachmentPicker";
-import {
-  AttachmentLibraryMenu,
-  FILE_TYPE_LABELS,
-} from "./AttachmentLibraryMenu";
+import { AttachmentLibraryMenu } from "./AttachmentLibraryMenu";
 import { AttachmentPreview, AttachmentPreviewPane } from "./AttachmentPreview";
 import { AttachmentListRows } from "./AttachmentListRows";
 import {
@@ -63,7 +60,7 @@ import {
 import { AttachmentRow } from "./AttachmentRow";
 import { PurgeAttachment } from "./PurgeAttachment";
 import { RemoveRemoteAttachment } from "./RemoveRemoteAttachment";
-import { purged } from "./file-words";
+import { FILE_TYPE_LABELS, purged } from "./file-words";
 import {
   applyAttachmentOpens,
   useAttachmentOpenTimes,
