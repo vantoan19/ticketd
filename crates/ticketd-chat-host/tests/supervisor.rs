@@ -3218,12 +3218,29 @@ async fn linked_attachment_reaches_the_session_with_context(active_mode: Option<
     assert_eq!(submissions[new_turn].attachments, [file]);
 }
 
-/// L4: links changed after the session started reach the agent with the next new turn,
-/// kept as context like the first delivery; a resumed native session is told only
-/// when its context differs from what it was given.
+/// A linked queue edit starts a refresh while the first native session opens.
 #[tokio::test]
-async fn a_linked_edit_during_open_leaves_the_unrelated_first_turn_free_to_start() {
+async fn a_linked_edit_during_open_holds_link_context_but_sends_the_first_turns_guide() {
+    use ticketd_core::{DocumentPatch, WriteRequest, WriteResult};
+
     let mut f = Fixture::new(FakeAdapter::codex());
+    let mut core = f.core();
+    let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
+    else {
+        panic!("expected a workflow guide");
+    };
+    let update_guide = |core: &mut Workspace, title: &str, body: &str| {
+        core.change_document(
+            &guide.id,
+            DocumentPatch {
+                title: Some(Some(title.into())),
+                body: Some(body.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    };
+    update_guide(&mut core, "Everyday workflow", "Original guide text.");
     let path = f.path.clone();
     let context_path = path.clone();
     let (read, mut context_reads) = tokio::sync::mpsc::unbounded_channel();
@@ -3245,7 +3262,7 @@ async fn a_linked_edit_during_open_leaves_the_unrelated_first_turn_free_to_start
     .unwrap();
     f.host.stop(&f.chat.id).await.unwrap();
     let open = f.fake.hold_next_open();
-    f.send("first").await;
+    let first = f.send("first").await;
     let (count, first_read) = tokio::time::timeout(Duration::from_secs(10), context_reads.recv())
         .await
         .unwrap()
@@ -3290,20 +3307,57 @@ async fn a_linked_edit_during_open_leaves_the_unrelated_first_turn_free_to_start
         .unwrap();
     assert_eq!(count, 1);
 
-    assert_eq!(f.wait_for_submissions(1).await[0].text, "first");
+    let sent = f.wait_for_submissions(1).await;
+    assert!(!sent[0].text.contains("linked records:"));
+    assert!(sent[0].text.contains("Original guide text."));
+    assert!(sent[0].text.ends_with("\n\nfirst"));
     assert!(f.core().chat(&f.chat.id).unwrap().queue_paused);
     assert_eq!(f.queued(), ["Edited"]);
     assert!(f.message(&edited.id).attempts.is_empty());
 
+    f.emit(EventKind::TurnEnded {
+        turn: turn_1(),
+        outcome: TurnOutcome::Completed,
+        submissions: vec![sent[0].submission.clone()],
+    })
+    .await;
+    assert_eq!(f.message(&first.id).text, "first");
+    let step = f
+        .items()
+        .into_iter()
+        .find_map(|item| match item {
+            ChatItem::Tool(tool) if tool.name == CONTEXT_RECORD_NAME => Some(tool),
+            _ => None,
+        })
+        .unwrap();
+    assert!(step.input.is_empty());
+    assert_eq!(
+        step.output.as_deref(),
+        Some("Workflow guide: Everyday workflow")
+    );
+
+    update_guide(&mut core, "Renamed workflow", "Edited guide text.");
+    f.send("While links refresh").await;
+    let sent = f.wait_for_submissions(2).await;
+    assert_eq!(sent[1].kind, SubmissionKind::StartTurn);
+    assert_eq!(sent[1].text, "While links refresh");
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-2"),
+        TurnOutcome::Completed,
+    ))
+    .await;
+
     linked_read.send(()).unwrap();
-    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
     f.host
         .send_queued_now(&f.chat.id, &edited.id)
         .await
         .unwrap();
-    let submissions = f.wait_for_submissions(2).await;
-    assert_eq!(submissions[1].text, "linked records: 1\n\nEdited");
-    assert_eq!(submissions[1].attachments, [saved_file()]);
+    let sent = f.wait_for_submissions(3).await;
+    assert!(sent[2].text.starts_with("linked records: 1\n\n"));
+    assert!(sent[2].text.contains("Original guide text."));
+    assert!(!sent[2].text.contains("Edited guide text."));
+    assert!(sent[2].text.ends_with("\n\nEdited"));
+    assert_eq!(sent[2].attachments, [saved_file()]);
     assert!(f.core().chat(&f.chat.id).unwrap().queue_paused);
 }
 

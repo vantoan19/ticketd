@@ -1206,7 +1206,9 @@ fn with_device(file: &str, device: &str) -> String {
 /// A failure that condemns one file, not the run: the file is skipped with a notice.
 fn is_file_fault(error: &Error) -> bool {
     match error {
-        Error::SyncFile(_) | Error::SyncFileIdentityCollision => true,
+        Error::SyncFile(_) | Error::SyncFileIdentityCollision | Error::FixedInstructionsTitle => {
+            true
+        }
         Error::Database(rusqlite::Error::SqliteFailure(failure, _)) => {
             failure.code == rusqlite::ErrorCode::ConstraintViolation
         }

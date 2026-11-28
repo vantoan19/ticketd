@@ -213,6 +213,8 @@ struct Runtime {
     context: Option<ContextReport>,
     /// Last ticketd link context delivered in this runtime.
     link_context: Option<Arc<str>>,
+    /// The session has processed context carrying the Chat's frozen guide or its absence.
+    workflow_guide_given: bool,
     /// When the session compacted, kept for a context report that comes later.
     compacted_at: Option<i64>,
     settings: Option<HarnessSettings>,
@@ -270,7 +272,7 @@ fn is_wake(attempt: &str) -> bool {
 
 struct ContextTransfer {
     attempt_id: String,
-    text: Arc<str>,
+    link_context: Option<Arc<str>>,
     workflow_guide_title: Option<String>,
 }
 
@@ -460,9 +462,9 @@ pub(crate) struct Supervisor {
     resend: Option<PendingInput>,
     /// Selected history for a fresh session, sent with the next new turn.
     preamble: Option<String>,
-    /// The ticketd context of a new session, sent with its first new turn.
+    /// Link context installed for the next eligible new turn.
     session_context: Option<Arc<str>>,
-    /// Unconfirmed context transfers, in dispatch order.
+    /// Unconfirmed link context and workflow guide transfers, in dispatch order.
     pending_contexts: VecDeque<ContextTransfer>,
     text: Vec<TextBuffer>,
     pending_tools: Vec<(String, ChatObservation)>,
@@ -1330,33 +1332,28 @@ impl Supervisor {
         self.refresh_context(ContextRefreshScope::LinkedInput);
     }
 
-    /// The context this Chat's sessions were last given or are about to be given.
-    fn context_given(&self) -> Option<Arc<str>> {
-        if let Some(context) = self.session_context.as_ref() {
-            return Some(context.clone());
-        }
-        if let Some(transfer) = self.pending_contexts.back() {
-            return Some(transfer.text.clone());
-        }
-        if let Some(runtime) = &self.runtime
-            && (runtime.link_context.is_some() || runtime.origin != ChatSessionOrigin::NativeResume)
-        {
-            return runtime.link_context.clone();
-        }
-        let chat = self.chat_id.clone();
-        // Unreadable: treated as never given, so the context is sent rather than lost.
-        self.core(|core| core.chat_latest_tool_input(&chat, CONTEXT_RECORD_NAME))
-            .ok()
-            .flatten()
-            .map(Arc::from)
+    fn pending_link_context(&self) -> Option<&Arc<str>> {
+        self.pending_contexts
+            .iter()
+            .rev()
+            .find_map(|transfer| transfer.link_context.as_ref())
+    }
+
+    /// The link context the session was last given or is about to be given.
+    fn link_context_given(&self) -> Option<&str> {
+        self.session_context
+            .as_deref()
+            .or_else(|| self.pending_link_context().map(Arc::as_ref))
+            .or_else(|| self.runtime.as_ref()?.link_context.as_deref())
     }
 
     fn set_session_context(&mut self, context: String) {
         let retained = self
             .pending_contexts
             .iter()
-            .find(|transfer| *transfer.text == context)
-            .map(|transfer| transfer.text.clone());
+            .filter_map(|transfer| transfer.link_context.as_ref())
+            .find(|text| text.as_ref() == context)
+            .cloned();
         self.session_context = Some(retained.unwrap_or_else(|| Arc::from(context)));
     }
 
@@ -1469,7 +1466,7 @@ impl Supervisor {
     fn context_pending(&self) -> bool {
         self.refreshing.is_some()
             || self.session_context.is_some()
-            || !self.pending_contexts.is_empty()
+            || self.pending_link_context().is_some()
     }
 
     /// A new link schedules a refresh. An existing link or the held input's
@@ -3123,10 +3120,9 @@ impl Supervisor {
         let starts_turn = kind == SubmissionKind::StartTurn;
         let carries_context = starts_turn
             && self.refreshing.is_none()
-            && (self.session_context.is_some() || !self.pending_contexts.is_empty());
-        // Even if the link or CLI context was unavailable, a new session is
-        // still told its stored guide. The normal context can be sent later.
-        let needs_first_context = starts_turn && !carries_context && self.context_given().is_none();
+            && (self.session_context.is_some() || self.pending_link_context().is_some());
+        // The frozen guide can go on its own while link context is refreshing.
+        let needs_guide = starts_turn && (carries_context || !runtime.workflow_guide_given);
         let attempt = Uuid::new_v4().to_string();
         let chat = self.chat_id.clone();
         let unattended = self.unattended.clone();
@@ -3158,7 +3154,7 @@ impl Supervisor {
             } else {
                 core.record_chat_submission(&chat, message_id, &attempt, intent)?
             };
-            let guide = if carries_context || needs_first_context {
+            let guide = if needs_guide {
                 core.chat_workflow_guide(&chat)
             } else {
                 Ok(None)
@@ -3209,18 +3205,14 @@ impl Supervisor {
         } else {
             None
         };
-        let context = if starts_turn && self.refreshing.is_none() {
+        let link_context = if carries_context {
             // A written turn can time out without having received its context.
-            self.session_context.take().or_else(|| {
-                self.pending_contexts
-                    .back()
-                    .map(|transfer| transfer.text.clone())
-            })
+            self.session_context
+                .take()
+                .or_else(|| self.pending_link_context().cloned())
         } else {
             None
         };
-        let context =
-            context.or_else(|| (needs_first_context && guide.is_some()).then(|| Arc::from("")));
         let (guide_title, guide_text) = match guide {
             Some(guide) => {
                 let title = guide.title.escape_debug();
@@ -3248,7 +3240,9 @@ impl Supervisor {
         // Context, selected history and ticketd's notes go to the harness with the input;
         // the stored message stays the person's own words.
         let text = [
-            context.as_deref().filter(|context| !context.is_empty()),
+            link_context
+                .as_deref()
+                .filter(|context| !context.is_empty()),
             guide_text.as_deref(),
             preamble.as_deref(),
             note.as_ref().map(|note| note.text.as_str()),
@@ -3266,14 +3260,14 @@ impl Supervisor {
             text,
             attachments,
         };
-        if let Some(text) = context {
+        if link_context.is_some() || guide_title.is_some() {
             // An older attempt can still settle delivery without a context record.
             if self.pending_contexts.len() == MAX_PENDING_CONTEXTS {
                 self.pending_contexts.pop_front();
             }
             self.pending_contexts.push_back(ContextTransfer {
                 attempt_id: attempt.clone(),
-                text,
+                link_context,
                 workflow_guide_title: guide_title,
             });
         }
@@ -3392,9 +3386,7 @@ impl Supervisor {
                 self.refreshing = None;
                 match context {
                     // Told with the next new turn, and only when it is news to the session.
-                    Ok(Some(context))
-                        if self.context_given().as_deref() != Some(context.as_str()) =>
-                    {
+                    Ok(Some(context)) if self.link_context_given() != Some(context.as_str()) => {
                         self.set_session_context(context);
                     }
                     Ok(_) => {}
@@ -3510,6 +3502,18 @@ impl Supervisor {
             Ok(opened) => {
                 self.start_settings = StartSettings::default();
                 self.permission_restart_pending = false;
+                // A resumed session remembers confirmed context, which may
+                // have carried only the guide. An unreadable record is treated
+                // as absent, so context is sent again.
+                let previous_context = if opening.origin == ChatSessionOrigin::NativeResume {
+                    self.core(|core| {
+                        core.chat_latest_tool_input(&self.chat_id, CONTEXT_RECORD_NAME)
+                    })
+                    .ok()
+                    .flatten()
+                } else {
+                    None
+                };
                 self.runtime = Some(Runtime {
                     generation,
                     run: Uuid::new_v4().to_string(),
@@ -3522,7 +3526,10 @@ impl Supervisor {
                     shell_windows: HashSet::new(),
                     said: HashSet::new(),
                     context: None,
-                    link_context: None,
+                    workflow_guide_given: previous_context.is_some(),
+                    link_context: previous_context
+                        .filter(|text| !text.is_empty())
+                        .map(Arc::from),
                     compacted_at: None,
                     settings: None,
                     setting_changes: Vec::new(),
@@ -3532,10 +3539,9 @@ impl Supervisor {
                     self.preamble = opening.preamble;
                 }
                 match context {
-                    // A resumed native session remembers what it was given.
                     Ok(Some(context))
                         if opening.origin == ChatSessionOrigin::NativeResume
-                            && self.context_given().as_deref() == Some(context.as_str()) => {}
+                            && self.link_context_given() == Some(context.as_str()) => {}
                     Ok(Some(context)) => self.set_session_context(context),
                     Ok(None) => {}
                     Err(error) => {
@@ -3740,10 +3746,14 @@ impl Supervisor {
             .iter()
             .position(|transfer| transfer.attempt_id == attempt_id)
             && let Some(transfer) = self.pending_contexts.remove(index)
-            && index == self.pending_contexts.len()
+            && let Some(link_context) = transfer.link_context
+            && self
+                .pending_contexts
+                .range(index..)
+                .all(|later| later.link_context.is_none())
             && self.session_context.is_none()
         {
-            self.session_context = Some(transfer.text);
+            self.session_context = Some(link_context);
         }
     }
 
@@ -3831,20 +3841,26 @@ impl Supervisor {
             .iter()
             .position(|transfer| transfer.attempt_id == attempt_id)
             && let Some(runtime) = &mut self.runtime
-            && let Some(transfer) = self.pending_contexts.drain(..=index).next_back()
+            && let Some(transfer) = self.pending_contexts.remove(index)
         {
-            // The durable record also supplies the next session's baseline, so
-            // older transfers cannot replace a newer confirmed one.
-            runtime.link_context = Some(transfer.text.clone());
-            observations.push(ChatObservation::Tool {
-                tool_id: format!("{turn_id}:ticketd-context"),
-                turn_id: Some(turn_id.clone()),
-                owner: ChatOwner::Main,
-                name: CONTEXT_RECORD_NAME.to_owned(),
-                input: transfer.text.to_string(),
-                state: ChatToolState::Completed,
-                output: transfer.workflow_guide_title,
-            });
+            let link_context = transfer.link_context;
+            if let Some(context) = &link_context {
+                // Older link transfers cannot replace a newer confirmed one.
+                self.pending_contexts.drain(..index);
+                runtime.link_context = Some(context.clone());
+            }
+            if link_context.is_some() || !runtime.workflow_guide_given {
+                runtime.workflow_guide_given = true;
+                observations.push(ChatObservation::Tool {
+                    tool_id: format!("{turn_id}:ticketd-context"),
+                    turn_id: Some(turn_id.clone()),
+                    owner: ChatOwner::Main,
+                    name: CONTEXT_RECORD_NAME.to_owned(),
+                    input: link_context.as_deref().unwrap_or_default().to_owned(),
+                    state: ChatToolState::Completed,
+                    output: transfer.workflow_guide_title,
+                });
+            }
         }
         observations.push(ChatObservation::SubmissionProcessing {
             attempt_id,
@@ -5116,8 +5132,8 @@ mod tests {
         });
         supervisor.pump();
         assert_eq!(
-            supervisor.pending_contexts.back().unwrap().text.as_ref(),
-            "new links"
+            supervisor.pending_link_context().map(Arc::as_ref),
+            Some("new links")
         );
     }
 
@@ -5151,8 +5167,8 @@ mod tests {
         supervisor.resume_queue().await.unwrap();
         supervisor.pump();
         assert_eq!(
-            supervisor.pending_contexts.back().unwrap().text.as_ref(),
-            "new links"
+            supervisor.pending_link_context().map(Arc::as_ref),
+            Some("new links")
         );
     }
 
@@ -5309,7 +5325,11 @@ mod tests {
         }
         assert_eq!(supervisor.pending_contexts.len(), MAX_PENDING_CONTEXTS);
         assert!(supervisor.pending_contexts.iter().all(|transfer| {
-            transfer.attempt_id != first_attempt && Arc::ptr_eq(&transfer.text, &original_context)
+            transfer.attempt_id != first_attempt
+                && transfer
+                    .link_context
+                    .as_ref()
+                    .is_some_and(|text| Arc::ptr_eq(text, &original_context))
         }));
 
         supervisor.on_dispatched(DispatchOutcome::Written);
@@ -5351,8 +5371,8 @@ mod tests {
             None
         );
         assert_eq!(
-            supervisor.pending_contexts.back().unwrap().text.as_ref(),
-            "edited links"
+            supervisor.pending_link_context().map(Arc::as_ref),
+            Some("edited links")
         );
 
         supervisor.on_event(Some(RuntimeEvent {

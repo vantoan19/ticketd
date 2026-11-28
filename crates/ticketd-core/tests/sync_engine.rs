@@ -2987,6 +2987,63 @@ fn an_explicit_undo_selects_the_guide_when_the_restored_document_arrives_later()
 }
 
 #[test]
+fn a_topic_file_with_a_changed_title_does_not_block_other_records() {
+    use ticketd_core::{DocumentRole, InstructionTopic, WriteResult};
+
+    let mut devices = devices();
+    let topic = InstructionTopic::Files;
+    let source = &mut devices.workspaces[0];
+    let WriteResult::Document(instructions) = source
+        .write(None, WriteRequest::CreateTopicInstructions { topic })
+        .unwrap()
+    else {
+        unreachable!("creating topic instructions returns a Document")
+    };
+    let incoming = source.create_ticket("Incoming ticket").unwrap();
+    devices.sync(0);
+    let (_, valid) = devices.remote_text(RemoteKind::Document, &instructions.id);
+    let invalid = valid.replacen(topic.title(), "An invalid topic title", 1);
+    devices.hand_edit(RemoteKind::Document, &instructions.id, &invalid);
+    let outgoing = devices.workspaces[1]
+        .create_ticket("Outgoing ticket")
+        .unwrap();
+
+    let report = devices.sync(1);
+    assert_eq!((report.skipped, report.uploaded, report.pending), (1, 1, 0));
+    let destination = &devices.workspaces[1];
+    assert_eq!(
+        destination.show_ticket(&incoming.reference).unwrap().id,
+        incoming.id
+    );
+    assert!(destination.topic_instructions(topic).unwrap().is_none());
+    assert!(matches!(
+        destination.show_document(&instructions.id),
+        Err(Error::DocumentNotFound(_))
+    ));
+    let notices = destination.sync_notices().unwrap();
+    assert_eq!(notices.len(), 1);
+    assert!(matches!(
+        &notices[0].notice,
+        SyncNoticeKind::UnreadableFile { path, reason }
+            if path.ends_with("edited by hand.md") && *reason == Error::FixedInstructionsTitle.to_string()
+    ));
+    assert!(
+        devices
+            .versions()
+            .contains_key(&RemoteKey::new(RemoteKind::Ticket, &outgoing.id))
+    );
+    assert_eq!(devices.sync(1).skipped, 0);
+
+    devices.hand_edit(RemoteKind::Document, &instructions.id, &valid);
+    assert_eq!(devices.sync(1).skipped, 0);
+    let restored = devices.workspaces[1]
+        .show_document(&instructions.id)
+        .unwrap();
+    assert_eq!(restored.role, Some(DocumentRole::Instructions(topic)));
+    assert_eq!(restored.title.as_deref(), Some(topic.title()));
+}
+
+#[test]
 fn a_topic_role_collision_publishes_the_demotion_and_keeps_both_documents() {
     use ticketd_core::{DocumentPatch, DocumentRole, InstructionTopic, WriteRequest, WriteResult};
 

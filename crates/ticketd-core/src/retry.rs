@@ -540,17 +540,78 @@ impl Workspace {
                 (version.kind == crate::RecordKind::Document).then_some(version.record_id)
             }
             WriteRequest::ResolveSyncConflict {
-                kind: crate::SyncKind::Document,
+                kind,
                 id,
                 resolutions,
-            } if resolutions.iter().any(|entry| {
-                matches!(entry.choice, crate::sync::SyncChoice::Edited(_))
-                    && matches!(entry.field.as_str(), "title" | "body" | "summary")
-            }) =>
-            {
-                Some(id.clone())
-            }
-            _ => None,
+            } => (*kind == crate::SyncKind::Document
+                && resolutions.iter().any(|entry| {
+                    matches!(entry.choice, crate::sync::SyncChoice::Edited(_))
+                        && matches!(entry.field.as_str(), "title" | "body" | "summary")
+                }))
+            .then(|| id.clone()),
+            WriteRequest::RemoveRemoteAttachment { .. }
+            | WriteRequest::QuarantineAttachment { .. }
+            | WriteRequest::RestoreAttachment { .. }
+            | WriteRequest::RenameAttachment { .. }
+            | WriteRequest::ImportAttachment { .. }
+            | WriteRequest::SetTicketAttachment { .. }
+            | WriteRequest::ReplaceTicketAttachment { .. }
+            | WriteRequest::CreateTicketFromDocument { .. }
+            | WriteRequest::CreateDocument { .. }
+            | WriteRequest::CreateWorkflowGuide
+            | WriteRequest::CreateTopicInstructions { .. }
+            | WriteRequest::ChooseWorkflowGuide { .. }
+            | WriteRequest::StopWorkflowGuide { .. }
+            | WriteRequest::DuplicateWorkflowGuide { .. }
+            | WriteRequest::TrashWorkflowGuide { .. }
+            | WriteRequest::UndoTrashWorkflowGuide { .. }
+            | WriteRequest::SetDocumentPin { .. }
+            | WriteRequest::SetDocumentTag { .. }
+            | WriteRequest::KeepDocument { .. }
+            | WriteRequest::SetTicketDocument { .. }
+            | WriteRequest::TrashDocument { .. }
+            | WriteRequest::RestoreDocument { .. }
+            | WriteRequest::AddEvidence { .. }
+            | WriteRequest::EditEvidence { .. }
+            | WriteRequest::DeleteEvidence { .. }
+            | WriteRequest::SetReminder { .. }
+            | WriteRequest::SetFollowing { .. }
+            | WriteRequest::SetInboxRead { .. }
+            | WriteRequest::CreateTicket { .. }
+            | WriteRequest::CreateTicketWithContent { .. }
+            | WriteRequest::ChangeTicket { .. }
+            | WriteRequest::TicketChange { .. }
+            | WriteRequest::SendBack { .. }
+            | WriteRequest::UndoSendBack { .. }
+            | WriteRequest::Batch { .. }
+            | WriteRequest::SetTrashed { .. }
+            | WriteRequest::AddActivity { .. }
+            | WriteRequest::AddActivityWithDetails { .. }
+            | WriteRequest::EditActivity { .. }
+            | WriteRequest::DeleteActivity { .. }
+            | WriteRequest::AddTag { .. }
+            | WriteRequest::RemoveTag { .. }
+            | WriteRequest::MarkDuplicate { .. }
+            | WriteRequest::MarkDuplicateReviewed { .. }
+            | WriteRequest::EditDependenciesReviewed { .. }
+            | WriteRequest::RemoveDuplicate { .. }
+            | WriteRequest::TakeOwnership { .. }
+            | WriteRequest::AddContextualRelationship { .. }
+            | WriteRequest::RemoveContextualRelationship { .. }
+            | WriteRequest::AddDependency { .. }
+            | WriteRequest::RemoveDependency { .. }
+            | WriteRequest::SetParent { .. }
+            | WriteRequest::DetachChild { .. }
+            | WriteRequest::CreateProject { .. }
+            | WriteRequest::EditProject { .. }
+            | WriteRequest::RegisterCheckout { .. }
+            | WriteRequest::RemoveCheckout { .. }
+            | WriteRequest::CreatePlan { .. }
+            | WriteRequest::ChangePlan { .. }
+            | WriteRequest::SetPlanDocument { .. }
+            | WriteRequest::SetPlanSpec { .. }
+            | WriteRequest::SetPlanPurpose { .. }
+            | WriteRequest::SetPlan { .. } => None,
         };
         if let Some(id) = document_id
             && self.show_document(&id)?.role.is_some()
