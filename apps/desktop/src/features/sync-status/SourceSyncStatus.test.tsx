@@ -20,7 +20,7 @@ const native = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: native.invoke,
   Channel: class {
-    onmessage = (_payload: unknown) => {};
+    onmessage: (payload: unknown) => void = () => {};
   },
 }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: native.listen }));

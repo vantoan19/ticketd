@@ -157,7 +157,10 @@ test("daily backup activity reaches both screens and shows the new verified poin
       .getByRole("button", { name: "Backing up…" })
       .getAttribute("aria-disabled"),
   ).toBe("true");
-  fireEvent.click(popup.getByRole("button", { name: "Backing up…" }));
+  expect(
+    popup.getByRole("button", { name: "Backups", description: "Backing up…" }),
+  ).toBeTruthy();
+  expect(popup.queryByRole("button", { name: "Back up now" })).toBeNull();
 
   points = [point(0, 9), ...points];
   act(() => dailyChanged({ revision: 2, running: false, failure: null }));

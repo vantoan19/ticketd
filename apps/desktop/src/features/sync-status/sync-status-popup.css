@@ -176,14 +176,13 @@
   left: auto;
 }
 
-/* The hit area covers the gap so a direct move into the card reaches it even
-   under reduced motion, where leaving the row dismisses the card immediately. */
+/* Bridge the 8px card gap and the 8px inset between the popup and the row. */
 .sync-status-card:not([data-placement="over"])::before {
   position: absolute;
   top: 0;
   right: 100%;
   bottom: 0;
-  width: 8px;
+  width: 16px;
   content: "";
 }
 
@@ -356,10 +355,6 @@
 .sync-status-usage-window {
   display: grid;
   gap: 8px;
-}
-
-.sync-status-usage-window {
-  gap: 4px;
 }
 
 .sync-status-usage-window-label {

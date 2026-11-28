@@ -101,7 +101,11 @@ export function SyncStatusPopup({
   const pointerRow = useRef<string | null>(null);
   const pointerCard = useRef(false);
   const keyboardOwnsCard = useRef(false);
-  const pointerPress = useRef<string | null>(null);
+  const pointerPress = useRef<{
+    id: number;
+    type: string;
+    button: HTMLButtonElement;
+  } | null>(null);
   const returnFocus = useRef(false);
   const enterFocus = useRef(false);
   const rows = groups.flatMap(({ rows }) => rows);
@@ -110,6 +114,30 @@ export function SyncStatusPopup({
   const focused = rows.find((row) => row.id === focusId) ?? rows[0];
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  useEffect(() => {
+    if (!open) return;
+    function endPress(event: PointerEvent) {
+      const press = pointerPress.current;
+      if (!press || press.id !== event.pointerId) return;
+      const target = press.button.hasPointerCapture?.(press.id)
+        ? document.elementFromPoint(event.clientX, event.clientY)
+        : event.target;
+      if (event.type === "pointercancel" || !isInside(press.button, target))
+        pointerPress.current = null;
+    }
+    function clearPress() {
+      pointerPress.current = null;
+    }
+    window.addEventListener("pointerup", endPress, true);
+    window.addEventListener("pointercancel", endPress, true);
+    window.addEventListener("blur", clearPress);
+    return () => {
+      window.removeEventListener("pointerup", endPress, true);
+      window.removeEventListener("pointercancel", endPress, true);
+      window.removeEventListener("blur", clearPress);
+    };
+  }, [open]);
 
   function cancelTimer() {
     window.clearTimeout(timer.current);
@@ -211,9 +239,12 @@ export function SyncStatusPopup({
       }
       return;
     }
-    const row = rows.find(({ id }) =>
-      isInside(buttons.current.get(id) ?? null, event.target),
-    );
+    const rowId =
+      event.target instanceof Element
+        ? event.target.closest<HTMLElement>("[data-sync-status-row]")?.dataset
+            .syncStatusRow
+        : undefined;
+    const row = rows.find(({ id }) => id === rowId);
     if (event.key === "ArrowRight" && row?.card) {
       event.preventDefault();
       enterCard(row);
@@ -285,6 +316,7 @@ export function SyncStatusPopup({
                     <div
                       key={row.id}
                       className="sync-status-row"
+                      data-sync-status-row={row.id}
                       data-active={active?.id === row.id || undefined}
                       onPointerEnter={(event) => {
                         if (event.pointerType === "touch") return;
@@ -331,7 +363,11 @@ export function SyncStatusPopup({
                         }
                         tabIndex={focused?.id === row.id ? 0 : -1}
                         onPointerDown={(event) => {
-                          pointerPress.current = event.pointerType;
+                          pointerPress.current = {
+                            id: event.pointerId,
+                            type: event.pointerType,
+                            button: event.currentTarget,
+                          };
                         }}
                         onFocus={() => {
                           setFocusId(row.id);
@@ -342,7 +378,7 @@ export function SyncStatusPopup({
                           setActiveId(row.card ? row.id : null);
                         }}
                         onClick={(event) => {
-                          const kind = pointerPress.current;
+                          const kind = pointerPress.current?.type;
                           pointerPress.current = null;
                           if (!row.card) {
                             if (action && !action.disabled && !row.busy) {
@@ -380,7 +416,7 @@ export function SyncStatusPopup({
                           </span>
                         )}
                       </button>
-                      {action && (
+                      {action && !row.busy && (
                         <span className="sync-status-row-action">
                           <Button
                             variant="ghost"
@@ -390,7 +426,6 @@ export function SyncStatusPopup({
                                 : "icon-compact"
                             }
                             aria-label={action.label}
-                            busy={row.busy ?? false}
                             disabled={action.disabled}
                             onClick={() => {
                               if (action.closeOnSelect) toggle(false);
@@ -400,10 +435,7 @@ export function SyncStatusPopup({
                             {action.kind === "text"
                               ? action.label
                               : (action.icon ?? (
-                                  <RefreshCw
-                                    aria-hidden="true"
-                                    data-spinning={row.busy || undefined}
-                                  />
+                                  <RefreshCw aria-hidden="true" />
                                 ))}
                           </Button>
                         </span>

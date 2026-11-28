@@ -203,15 +203,17 @@ test("Settings opens on Set up ticketd while it is unfinished, and on Appearance
   expect(screen.queryByRole("button", { name: /^Set up ticketd/ })).toBeNull();
 });
 
-test("Settings opens on the page that needs the person, ahead of Set up ticketd, with its mark and its line in the sidebar", async () => {
+test("Settings opens on the page that needs the person, ahead of Set up ticketd, with its mark and the sidebar Settings notice", async () => {
   // The default bridge has no ticketd command on this computer.
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
   await act(async () => {});
-  expect(
-    screen.getByRole("button", { name: "Set up the command line" }),
-  ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Settings",
+      description: "Command needs setup",
+    }),
+  );
   expect(
     await screen.findByRole("heading", { level: 1, name: "Command line" }),
   ).toBeTruthy();

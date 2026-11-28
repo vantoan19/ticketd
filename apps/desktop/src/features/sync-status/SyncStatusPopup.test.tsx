@@ -169,3 +169,78 @@ it("opens an obscured row's card by touch without a hover delay", () => {
   const primary = screen.getByRole("button", { name: "Set up" });
   expect(document.activeElement).toBe(primary);
 });
+
+it.each(["cancel", "outside"] as const)(
+  "restores keyboard focus behavior after a %s pointer press",
+  async (end) => {
+    const user = userEvent.setup();
+    render(
+      <SyncStatusPopup
+        groups={[
+          {
+            id: "workspace",
+            label: "Workspace",
+            rows: [{ id: "drive", name: "Google Drive", icon: null, card: {} }],
+          },
+        ]}
+        links={[]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /Sync status/ }));
+    const row = screen.getByRole("button", { name: "Google Drive" });
+    fireEvent.pointerDown(row, { pointerType: "mouse", pointerId: 1 });
+    if (end === "cancel")
+      fireEvent.pointerCancel(row, { pointerType: "mouse", pointerId: 1 });
+    else
+      fireEvent.pointerUp(document.body, {
+        pointerType: "mouse",
+        pointerId: 1,
+      });
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(row);
+    expect(
+      screen.getByRole("region", { name: "Google Drive details" }),
+    ).toBeTruthy();
+  },
+);
+
+it("routes arrows from a row action and leaves Enter to the action button", async () => {
+  const user = userEvent.setup();
+  const refresh = vi.fn();
+  render(
+    <SyncStatusPopup
+      groups={[
+        {
+          id: "workspace",
+          label: "Workspace",
+          rows: [
+            {
+              id: "drive",
+              name: "Google Drive",
+              icon: null,
+              action: { label: "Sync now", onClick: refresh },
+              card: { links: [{ label: "Drive settings", onClick: vi.fn() }] },
+            },
+            { id: "backups", name: "Backups", icon: null, card: {} },
+          ],
+        },
+      ]}
+      links={[]}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: /Sync status/ }));
+  await user.keyboard("{ArrowDown}");
+  const action = screen.getByRole("button", { name: "Sync now" });
+  act(() => action.focus());
+  await user.keyboard("{Enter}{ArrowRight}");
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Drive settings" }),
+  );
+  await user.keyboard("{Escape}");
+  act(() => action.focus());
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Backups" }),
+  );
+});

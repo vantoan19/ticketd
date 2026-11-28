@@ -120,6 +120,8 @@ export function bridgeDefault(
         recovery: null,
         first_sync: null,
       };
+    case "source_refresh_activity":
+      return { generation: 0, finished: 0, connections: {} };
     case "source_health":
       return { refreshing: false, sources: [] };
     case "preview_publication":
