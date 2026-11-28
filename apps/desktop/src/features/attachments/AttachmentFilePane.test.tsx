@@ -4,8 +4,10 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { Attachment, AttachmentHome } from "@/lib/api/attachments";
@@ -49,7 +51,21 @@ const document = {
   spec: false,
 } satisfies AttachmentHome;
 
-function serveFile(home: AttachmentHome) {
+function serveFile(
+  home: AttachmentHome,
+  attachment: Attachment = file,
+  state: {
+    family: "image" | "pdf";
+    status: string;
+    media_type: string | null;
+    can_open: boolean;
+  } = {
+    family: "image",
+    status: "available",
+    media_type: "image/png",
+    can_open: true,
+  },
+) {
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "current_work_attachments")
       return {
@@ -58,8 +74,8 @@ function serveFile(home: AttachmentHome) {
             plan: null,
             files: [
               {
-                attachment: file,
-                family: "image",
+                attachment,
+                family: state.family,
                 home,
                 used_in: 1,
                 legacy_drafts_pending: false,
@@ -76,7 +92,7 @@ function serveFile(home: AttachmentHome) {
     if (command === "search_attachments")
       return [
         {
-          attachment: file,
+          attachment,
           related: true,
           usage: {
             eligible: false,
@@ -88,14 +104,13 @@ function serveFile(home: AttachmentHome) {
     if (command === "attachment_workspace_id") return "workspace";
     if (command === "attachment_preview")
       return {
-        attachment: file,
+        attachment,
         home,
-        status: "available",
-        media_type: "image/png",
+        ...state,
         message: null,
-        can_open: true,
         usage: { total: 0, entries: [], legacy_drafts_pending: false },
       };
+    if (command === "open_attachment") return;
     throw new Error(`Unexpected ${command}`);
   });
 }
@@ -188,4 +203,51 @@ test("picture Details give the image dimensions with its type", async () => {
   fireEvent.load(picture);
   const details = screen.getByRole("complementary", { name: "Details" });
   expect(within(details).getByText("PNG image · 1440 × 900 px")).toBeTruthy();
+});
+
+test("Files offers the available Open and Copy link when a file is too large to preview", async () => {
+  setPreference("attachmentDetails", false);
+  const oversized = {
+    ...file,
+    display_name: "Release report",
+    original_filename: "release.pdf",
+    size_bytes: 120 * 1024 * 1024,
+  };
+  serveFile(ticket, oversized, {
+    family: "pdf",
+    status: "too_large",
+    media_type: null,
+    can_open: true,
+  });
+  const user = userEvent.setup();
+  render(<AttachmentLibrary />);
+  await user.click(
+    await screen.findByRole("button", { name: "Release report" }),
+  );
+  const pane = screen.getByRole("region", { name: "Release report" });
+  const card = await within(pane).findByRole("region", {
+    name: "File information",
+  });
+  expect(
+    within(card).getByText(
+      "This file is too large to preview (120 MB). Open it in its app or export a copy.",
+    ),
+  ).toBeTruthy();
+  expect(within(card).getByText("release.pdf")).toBeTruthy();
+  expect(within(card).getByRole("button", { name: "Export…" })).toHaveProperty(
+    "disabled",
+    false,
+  );
+
+  await user.click(within(card).getByRole("button", { name: "Copy link" }));
+  expect(await navigator.clipboard.readText()).toBe(
+    "<ticketd://attachment/workspace/screen>",
+  );
+
+  await user.click(within(pane).getByRole("button", { name: "Open file" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("open_attachment", {
+      id: oversized.id,
+    }),
+  );
 });

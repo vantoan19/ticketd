@@ -135,7 +135,8 @@
 .attachment-preview-canvas {
   padding: 20px;
 }
-.attachment-preview-stage[data-report] .attachment-preview-canvas {
+.attachment-preview-stage[data-report]
+  .attachment-preview-canvas:not(:has(> .attachment-unsupported-card)) {
   padding: 0;
   align-items: stretch;
   justify-content: stretch;
@@ -292,6 +293,20 @@
   min-height: 32px;
   /* 16px under the sentence with the block's 4px gap, as on the boards. */
   margin-top: 12px;
+}
+.attachment-unsupported-card {
+  align-self: flex-start;
+  width: min(100%, 420px);
+  min-width: 0;
+  margin-block: clamp(16px, 8dvh, 80px) 20px;
+}
+.attachment-unsupported-card .attachment-state {
+  max-width: none;
+  margin: 0;
+  padding: 24px;
+}
+.attachment-unsupported-card .attachment-state-title {
+  overflow-wrap: anywhere;
 }
 /* The board's bar is wider than the shared 64px one: it is the state's whole action. */
 .attachment-state-progress [data-slot="progress"] {

@@ -103,7 +103,7 @@ function PreviewBody({
       <div className="attachment-preview-main">
         {notice && <div className="attachment-preview-failure">{notice}</div>}
         <PreviewFailure preview={stage.preview} />
-        <PreviewStage {...stage} />
+        <PreviewStage {...stage} onNavigate={onNavigate} />
       </div>
       {detailsShown && (
         <PreviewDetails preview={stage.preview} onNavigate={onNavigate} />
@@ -403,6 +403,7 @@ export function AttachmentPreview({
             <PreviewBody
               preview={preview}
               detailsShown={details.shown}
+              renaming={renaming}
               onNavigate={close}
               notice={notice}
               stageRef={stage}
@@ -523,6 +524,7 @@ export function AttachmentPreviewPane({
       <PreviewBody
         preview={preview}
         detailsShown={details.shown}
+        renaming={renaming}
         onReplace={undefined}
         onRestoreBackup={
           openSettings ? () => openSettings("backups-export") : undefined

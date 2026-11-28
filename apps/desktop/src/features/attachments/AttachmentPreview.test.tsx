@@ -3,6 +3,7 @@ import { StrictMode, useState } from "react";
 import {
   act,
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -200,12 +201,14 @@ test("preview exposes Added, same-identity rename and a reusable workspace link"
   });
   try {
     render(<AttachmentPreview target={{ id: file.id }} onClose={() => {}} />);
-    await screen.findByRole("heading", { name: "Screenshot" });
+    const card = await screen.findByRole("region", {
+      name: "File information",
+    });
     expect(
-      screen.getByText("Added").nextElementSibling?.querySelector("time")
+      within(card).getByText("Added").nextElementSibling?.querySelector("time")
         ?.dateTime,
     ).toBe("2026-11-04T10:00:00Z");
-    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Copy link" }));
     const more = screen.getByRole("button", { name: "More actions" });
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith(
@@ -217,7 +220,7 @@ test("preview exposes Added, same-identity rename and a reusable workspace link"
     const name = await screen.findByRole("textbox", { name: "Display name" });
     fireEvent.change(name, { target: { value: "Renamed screenshot" } });
     fireEvent.click(screen.getByRole("button", { name: "Save name" }));
-    await screen.findByRole("heading", { name: "Renamed screenshot" });
+    await within(card).findByRole("heading", { name: "Renamed screenshot" });
     expect(invoke).toHaveBeenCalledWith(
       "rename_attachment",
       expect.objectContaining({ id: file.id }),
@@ -270,7 +273,9 @@ test.each(["ticket", "document"])(
       </TicketNavigation.Provider>,
     );
     fireEvent.click(
-      await screen.findByRole("button", { name: "Saved context" }),
+      within(
+        await screen.findByRole("region", { name: "File information" }),
+      ).getByRole("button", { name: "Saved context" }),
     );
     expect(kind === "ticket" ? openTicket : openDocument).toHaveBeenCalledWith(
       kind === "ticket" ? "T-KQ7" : "document-id",
@@ -570,7 +575,7 @@ test("viewer retains its media and owner until the closing animation completes",
   try {
     const close = vi.fn();
     render(<AttachmentPreview target={{ id: file.id }} onClose={close} />);
-    await screen.findByRole("heading", { name: "Screenshot" });
+    await screen.findByRole("heading", { name: "Screenshot", level: 2 });
     const dialog = screen.getByRole("dialog");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(close).not.toHaveBeenCalled();
@@ -602,10 +607,11 @@ const reportPreview = {
   text_excerpt: { text: "<!doctype html>", truncated: true },
   usage: { total: 0, entries: [], legacy_drafts_pending: false },
 };
-function serveReport(html: () => Promise<string> | string) {
+function serveReport(html: () => Promise<string> | string, canOpen = true) {
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "attachment_workspace_id") return "workspace";
-    if (command === "attachment_preview") return reportPreview;
+    if (command === "attachment_preview")
+      return { ...reportPreview, can_open: canOpen };
     if (command === "attachment_html") return html();
     return null;
   });
@@ -661,15 +667,22 @@ test("Tabbing into the report is left alone, and so is the window losing focus",
   );
   const frame = await screen.findByLabelText("Report: E2E report");
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  fireEvent.keyDown(frame.parentElement!, { key: "Tab" });
+  // The focus step can take longer than a real Tab on a loaded test runner.
+  const tab = createEvent.keyDown(frame.parentElement!, { key: "Tab" });
+  const arrival = createEvent.blur(window);
+  Object.defineProperty(arrival, "timeStamp", { value: tab.timeStamp + 1 });
+  fireEvent(frame.parentElement!, tab);
   frame.focus();
-  fireEvent.blur(window);
+  fireEvent(window, arrival);
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(document.activeElement).toBe(frame);
   // The app losing focus altogether is not a click either.
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  fireEvent.blur(window);
+  const losingFocus = createEvent.blur(window);
+  Object.defineProperty(losingFocus, "timeStamp", {
+    value: tab.timeStamp + 200,
+  });
+  fireEvent(window, losingFocus);
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(document.activeElement).toBe(frame);
 });
@@ -719,18 +732,26 @@ test("a .mov is named the same in the stage, the live region and the description
   );
 });
 
-test("a report that needs scripts or files that are not attached can't show here", async () => {
-  serveReport(() => '<div id="app"></div><script>render()</script>');
+test("an HTML report that can't render offers Export and explains what is missing", async () => {
+  serveReport(() => '<div id="app"></div><script>render()</script>', false);
   render(
     <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
   );
-  expect(await screen.findByText("This report can’t show here")).toBeTruthy();
-  expect(screen.queryByLabelText("Report: E2E report")).toBeNull();
-  // Open stays in the header as the way to the full report.
+  const card = await screen.findByRole("region", { name: "File information" });
   expect(
-    screen.getByRole<HTMLButtonElement>("button", { name: "Open file" })
-      .disabled,
-  ).toBe(false);
+    within(card).getByText(
+      "This report needs scripts or files outside the preview. Export it to open it in another app.",
+    ),
+  ).toBeTruthy();
+  expect(within(card).getByRole("button", { name: "Export…" })).toHaveProperty(
+    "disabled",
+    false,
+  );
+  expect(screen.queryByLabelText("Report: E2E report")).toBeNull();
+  expect(screen.getByRole("button", { name: "Open file" })).toHaveProperty(
+    "disabled",
+    true,
+  );
 });
 
 test("a report that can't be read says so and retries", async () => {
