@@ -10,6 +10,9 @@ use crate::{
     write_scope,
 };
 
+mod undo_guards;
+pub(crate) use undo_guards::track_layout_write;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TicketTagMoveTag {
     pub id: String,
@@ -70,6 +73,8 @@ pub struct AppliedTicketTagMove {
     moved_tags: Vec<TicketTagMoveTag>,
     created_tags: Vec<TicketTagMoveTag>,
     assignments: Vec<SavedAssignment>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    receipt_id: String,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -326,7 +331,7 @@ pub(crate) fn apply(
         for tag in &change.tags {
             set_group(scope, &tag.id, group_id.as_deref())?;
         }
-        Ok(AppliedTicketTagMove {
+        let saved = AppliedTicketTagMove {
             destination_name: plan.destination_name,
             affected_tickets: assignments.len(),
             changed_tickets: assignments
@@ -338,7 +343,10 @@ pub(crate) fn apply(
             moved_tags: change.tags.clone(),
             created_tags,
             assignments,
-        })
+            receipt_id: uuid::Uuid::new_v4().to_string(),
+        };
+        undo_guards::register(scope, &saved)?;
+        Ok(saved)
     })
 }
 
@@ -396,12 +404,12 @@ fn set_group(connection: &Connection, id: &str, group_id: Option<&str>) -> Resul
 // Index only these small receipts, which let a new Undo detect an earlier successful one.
 const UNDO_REQUEST_FILTER: &str = r#"request GLOB '{"operation":"undo_ticket_tag_move",*'"#;
 
-pub(crate) fn index_undo_receipts(connection: &Connection) -> Result<(), Error> {
+pub(crate) fn migrate_undo_receipts(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(&format!(
         "CREATE INDEX IF NOT EXISTS ticket_tag_move_undo_receipts ON request_outcomes (request)
          WHERE {UNDO_REQUEST_FILTER};"
     ))?;
-    Ok(())
+    undo_guards::migrate(connection)
 }
 
 pub(crate) fn undo(connection: &Connection, move_request_id: &str) -> Result<(), Error> {
@@ -523,6 +531,7 @@ fn undo_move(connection: &Connection, saved: AppliedTicketTagMove) -> Result<(),
         }
     }
 
+    undo_guards::require_current(connection, &saved.receipt_id)?;
     for (id, group_id) in &moving {
         set_group(connection, id, *group_id)?;
     }

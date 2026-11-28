@@ -525,6 +525,46 @@ test("Back waits on a description save and keeps the failed draft for retry", as
   expect(screen.getByText("Keep this draft")).toBeTruthy();
 });
 
+test("Discard changes leaves a failed description edit without another save", async () => {
+  const tag = {
+    id: "tag-1",
+    name: "bug",
+    group_id: null,
+    description: "Worked before",
+  };
+  const update = vi.fn().mockRejectedValue(new Error("Could not save"));
+  invoke.mockImplementation((command, input) => {
+    if (command === "ticket_tag_vocabulary")
+      return Promise.resolve({ ...empty, tags: [tag] });
+    if (command === "update_ticket_tag_description")
+      return update(input.description);
+    throw new Error(`Unexpected command ${command}`);
+  });
+  render(
+    <TestReads>
+      <TagsPage />
+    </TestReads>,
+  );
+  const row = await screen.findByRole("button", { name: "Open bug" });
+  fireEvent.click(row);
+  const input = screen.getByRole("textbox", { name: "Description" });
+  fireEvent.change(input, { target: { value: "Failed draft" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await screen.findByRole("alert");
+
+  const discard = screen.getByRole("button", { name: "Discard changes" });
+  fireEvent.blur(input, { relatedTarget: discard });
+  fireEvent.click(discard);
+  expect(row).toBe(document.activeElement);
+  expect(screen.getByText("Worked before")).toBeTruthy();
+  expect(update).toHaveBeenCalledExactlyOnceWith("Failed draft");
+  fireEvent.click(row);
+  expect(screen.getByRole("textbox", { name: "Description" })).toHaveProperty(
+    "value",
+    "Worked before",
+  );
+});
+
 test("tag Appearance preserves uploaded artwork on cancellation or rejection, then sets or clears a glyph", async () => {
   const image = {
     kind: "image",

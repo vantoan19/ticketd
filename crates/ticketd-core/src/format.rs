@@ -194,7 +194,7 @@ const LADDER: [(i64, Step); FORMAT_VERSION as usize] = [
     (110, |tx, _| {
         sync::ticket_tags::migrate(tx)?;
         crate::ticket_tag_group_organizing::migrate_removal_receipts(tx)?;
-        crate::ticket_tag_moves::index_undo_receipts(tx)
+        crate::ticket_tag_moves::migrate_undo_receipts(tx)
     }),
 ];
 

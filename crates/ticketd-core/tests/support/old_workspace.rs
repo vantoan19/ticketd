@@ -18,6 +18,11 @@ pub fn remove_ticket_tag_group_schema(fixture: &Connection) -> rusqlite::Result<
          DROP TABLE IF EXISTS ticket_tag_sync_known_memberships;
          DROP TABLE IF EXISTS ticket_tag_group_removals;
          DROP INDEX IF EXISTS ticket_tag_move_undo_receipts;
+         DROP TRIGGER IF EXISTS ticket_tag_move_guard_membership;
+         DROP TRIGGER IF EXISTS ticket_tag_move_guard_sync;
+         DROP TRIGGER IF EXISTS ticket_tag_move_guard_insert;
+         DROP TRIGGER IF EXISTS ticket_tag_move_guard_delete;
+         DROP TABLE IF EXISTS ticket_tag_move_guards;
          DROP TRIGGER ticket_tag_one_value;
          DROP INDEX ticket_tags_by_name;
          DROP TABLE ticket_tag_appearance;

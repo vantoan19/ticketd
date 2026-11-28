@@ -65,6 +65,11 @@ export function TagAppearancePage({
   const descriptionId = useId();
   const wrote = useWrote();
   const text = draft ?? tag.description ?? "";
+  const canDiscard =
+    !descriptionSaving &&
+    !!(descriptionError || blocked) &&
+    draft !== null &&
+    draft.trim() !== (tag.description ?? "");
   const iconValue =
     tag.icon?.kind === "builtin" ? tag.icon.glyph : (tag.icon?.kind ?? "none");
   async function saveIcon(icon: TicketTagIcon | null, file?: File) {
@@ -298,7 +303,11 @@ export function TagAppearancePage({
                 setDescriptionError("");
                 setDraft(event.currentTarget.value);
               }}
-              onBlur={() => void saveDescription()}
+              onBlur={() => {
+                // A failed draft waits for Enter or Back, including when focus
+                // moves to the discard button.
+                if (!descriptionError) void saveDescription();
+              }}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                   event.preventDefault();
@@ -310,6 +319,21 @@ export function TagAppearancePage({
               <p role="alert" className="text-sm">
                 {descriptionError}
               </p>
+            )}
+            {canDiscard && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="self-start"
+                onClick={() => {
+                  if (descriptionSave.current) return;
+                  setDraft(null);
+                  onBack();
+                }}
+              >
+                Discard changes
+              </Button>
             )}
           </SettingsRow>
         </SettingsList>

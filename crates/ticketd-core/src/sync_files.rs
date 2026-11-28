@@ -2324,6 +2324,11 @@ impl Workspace {
         record.validate()?;
         record.validate_agent_command_policy()?;
         crate::write_scope::run(&self.connection, |transaction| {
+            if record.kind == SyncKind::TicketTagLayout {
+                return crate::ticket_tag_moves::track_layout_write(transaction, || {
+                    ticket_tags::apply(transaction, record)
+                });
+            }
             if ticket_tags::is_vocabulary(record.kind) {
                 return ticket_tags::apply(transaction, record);
             }
