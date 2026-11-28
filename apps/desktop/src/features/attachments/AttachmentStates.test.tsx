@@ -62,8 +62,17 @@ test("sizes read as people say them, without MiB or a trailing .0", () => {
 
 test("a missing file is flagged in the library and its preview offers a real way back", async () => {
   vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "current_work_attachments")
+      return {
+        groups: [],
+        current: 0,
+        finished: 0,
+        unused: 1,
+        unused_size_bytes: 17,
+      };
     if (command === "search_attachments")
       return [{ attachment: notes, usage, related: false, missing: true }];
+    if (command === "attachment_availability") return [];
     if (command === "attachment_workspace_id") return "workspace";
     if (command === "attachment_preview") return preview("missing");
     throw new Error(`Unexpected ${command}`);
@@ -74,6 +83,7 @@ test("a missing file is flagged in the library and its preview offers a real way
       <AttachmentLibrary />
     </SettingsNavigation.Provider>,
   );
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   const row = await screen.findByRole("button", { name: "notes.txt" });
   expect(await within(row).findByText("Missing")).toBeTruthy();
   fireEvent.click(row);

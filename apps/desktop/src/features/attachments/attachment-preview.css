@@ -135,7 +135,8 @@
 .attachment-preview-canvas {
   padding: 20px;
 }
-.attachment-preview-stage[data-report] .attachment-preview-canvas {
+.attachment-preview-stage[data-report]
+  .attachment-preview-canvas:not(:has(> .attachment-unsupported-card)) {
   padding: 0;
   align-items: stretch;
   justify-content: stretch;

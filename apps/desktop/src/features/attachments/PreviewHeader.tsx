@@ -169,16 +169,18 @@ function HomeCrumb({
   return (
     <>
       {onOpenHome ? (
-        <Tooltip content={home.title}>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="attachment-preview-home"
-            onClick={() => onOpenHome(home)}
-          >
-            {label}
-          </Button>
-        </Tooltip>
+        <span className="attachment-preview-home">
+          <Tooltip content={home.title}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="min-w-0 max-w-full gap-1.5"
+              onClick={() => onOpenHome(home)}
+            >
+              {label}
+            </Button>
+          </Tooltip>
+        </span>
       ) : (
         <Tooltip content={home.title} overflowOnly={home.kind === "document"}>
           <span className="attachment-preview-home">{label}</span>

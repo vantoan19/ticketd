@@ -394,6 +394,7 @@ export function PreviewStage({
         file={file}
         attempt={preview.attempt}
         onRetry={preview.retry}
+        renderUnusable={noPreview}
       />
     );
   } else if (

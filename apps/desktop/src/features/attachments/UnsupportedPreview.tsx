@@ -60,7 +60,7 @@ export function UnsupportedPreview({
                 busy={preview.busy}
                 onClick={() => exportFile(preview, file)}
               >
-                <Download aria-hidden="true" />
+                <Download aria-hidden="true" data-icon="inline-start" />
                 Export…
               </Button>
             )}
@@ -71,9 +71,9 @@ export function UnsupportedPreview({
                 onClick={() => void copy("link", link)}
               >
                 {copied ? (
-                  <Check aria-hidden="true" />
+                  <Check aria-hidden="true" data-icon="inline-start" />
                 ) : (
-                  <Link aria-hidden="true" />
+                  <Link aria-hidden="true" data-icon="inline-start" />
                 )}
                 {copied ? "Copied" : error ? "Copy unavailable" : "Copy link"}
               </Button>

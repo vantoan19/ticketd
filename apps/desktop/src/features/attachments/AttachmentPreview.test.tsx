@@ -601,7 +601,7 @@ const reportPreview = {
   status: "unsupported",
   media_type: null,
   message: "Preview unavailable for this format.",
-  can_open: true,
+  can_open: false,
   html: true,
   text_excerpt: { text: "<!doctype html>", truncated: true },
   usage: { total: 0, entries: [], legacy_drafts_pending: false },
@@ -723,18 +723,26 @@ test("a .mov is named the same in the stage, the live region and the description
   );
 });
 
-test("a report that needs scripts or files that are not attached can't show here", async () => {
+test("an HTML report that can't render offers Export and explains what is missing", async () => {
   serveReport(() => '<div id="app"></div><script>render()</script>');
   render(
     <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
   );
-  expect(await screen.findByText("This report can’t show here")).toBeTruthy();
-  expect(screen.queryByLabelText("Report: E2E report")).toBeNull();
-  // Open stays in the header as the way to the full report.
+  const card = await screen.findByRole("region", { name: "File information" });
   expect(
-    screen.getByRole<HTMLButtonElement>("button", { name: "Open file" })
-      .disabled,
-  ).toBe(false);
+    within(card).getByText(
+      "This report needs scripts or files outside the preview. Export it to open it in another app.",
+    ),
+  ).toBeTruthy();
+  expect(within(card).getByRole("button", { name: "Export…" })).toHaveProperty(
+    "disabled",
+    false,
+  );
+  expect(screen.queryByLabelText("Report: E2E report")).toBeNull();
+  expect(screen.getByRole("button", { name: "Open file" })).toHaveProperty(
+    "disabled",
+    true,
+  );
 });
 
 test("a report that can't be read says so and retries", async () => {
