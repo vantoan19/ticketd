@@ -18,6 +18,7 @@ import {
   syncStatus,
 } from "@/features/sync/sync-fixtures";
 import { useSyncNavigation, useSyncStatus } from "@/features/sync/sync-status";
+import { workspaceClient } from "@/lib/api/workspace";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { onSyncStatus, syncApi, type SyncStatus } from "@/lib/sync-api";
 import { SidebarSyncStatus } from "./SidebarSyncStatus";
@@ -42,6 +43,10 @@ const openPage = vi.fn();
 let sendStatus: (status: SyncStatus) => void = () => {};
 
 beforeEach(() => {
+  vi.spyOn(workspaceClient, "restorePoints").mockResolvedValue({
+    points: [],
+    total_bytes: 0,
+  });
   api.settings.mockResolvedValue(
     syncSettings({ desktop_name: "This Mac", poll_interval_secs: 90 }),
   );
@@ -69,6 +74,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.resetAllMocks();
 });
 

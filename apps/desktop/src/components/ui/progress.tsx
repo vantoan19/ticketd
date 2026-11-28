@@ -16,17 +16,21 @@ function Progress({
 
   return (
     <ProgressPrimitive.Root
+      asChild
       data-slot="progress"
       value={value}
       max={max}
       className={cn("ui-progress", className)}
       {...props}
     >
-      <ProgressPrimitive.Indicator
-        data-slot="progress-indicator"
-        className="ui-progress-indicator"
-        style={{ width: `${share * 100}%` }}
-      />
+      <span>
+        <ProgressPrimitive.Indicator asChild data-slot="progress-indicator">
+          <span
+            className="ui-progress-indicator"
+            style={{ width: `${share * 100}%` }}
+          />
+        </ProgressPrimitive.Indicator>
+      </span>
     </ProgressPrimitive.Root>
   );
 }
