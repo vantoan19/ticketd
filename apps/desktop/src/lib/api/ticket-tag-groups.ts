@@ -34,6 +34,12 @@ const vocabularySchema = z.object({
   other_look: lookSchema.default("dot"),
 });
 
+const removalSchema = z.object({
+  group: groupSchema,
+  previous_order: z.array(z.string()),
+  tags: z.array(z.object({ id: z.string(), name: z.string() })),
+});
+
 export type TicketTag = z.infer<typeof tagSchema>;
 export type TicketTagColor = z.infer<typeof colorSchema>;
 export type TicketTagLook = z.infer<typeof lookSchema>;
@@ -49,6 +55,24 @@ export const ticketTagGroupsClient = {
   },
   async updateLook(groupId: string | null, look: TicketTagLook) {
     await invoke("update_ticket_tag_look", { groupId, look });
+  },
+  async rename(group: TicketTagGroup, name: string) {
+    await invoke("rename_ticket_tag_group", {
+      groupId: group.id,
+      expectedName: group.name,
+      name,
+    });
+  },
+  async move(groupId: string, targetId: string, expectedOrder: string[]) {
+    await invoke("move_ticket_tag_group", { groupId, targetId, expectedOrder });
+  },
+  async remove(groupId: string) {
+    return removalSchema.parse(
+      await invoke("remove_ticket_tag_group", { groupId }),
+    );
+  },
+  async undoRemoval(removal: z.infer<typeof removalSchema>) {
+    await invoke("undo_ticket_tag_group_removal", { removal });
   },
   async read(): Promise<TicketTagVocabulary> {
     return vocabularySchema.parse(await invoke("ticket_tag_vocabulary"));

@@ -352,6 +352,10 @@ test("a tag opens its Appearance page and Escape restores focus to the row", asy
       tag.color = input.color;
       return Promise.resolve();
     }
+    if (command === "update_ticket_tag_description") {
+      tag.description = input.description;
+      return Promise.resolve();
+    }
     throw new Error(`Unexpected command ${command}`);
   });
   render(
@@ -374,8 +378,16 @@ test("a tag opens its Appearance page and Escape restores focus to the row", asy
     id: "tag-1",
     color: "red",
   });
+  const description = screen.getByRole("textbox", { name: "Description" });
+  fireEvent.change(description, { target: { value: "  Stopped working   " } });
+  fireEvent.keyDown(description, { key: "Enter" });
+  expect(invoke).toHaveBeenCalledWith("update_ticket_tag_description", {
+    id: "tag-1",
+    description: "Stopped working",
+  });
   fireEvent.keyDown(window, { key: "Escape" });
   expect(screen.getByRole("button", { name: "Open bug" })).toBe(
     document.activeElement,
   );
+  expect(await screen.findByText("Stopped working")).toBeTruthy();
 });

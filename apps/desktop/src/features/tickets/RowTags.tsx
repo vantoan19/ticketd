@@ -28,11 +28,13 @@ export function RowTags({
   tags,
   ledger = false,
   interactive = true,
+  keyboard = true,
   beside,
 }: {
   tags: readonly TicketTagDisplay[];
   ledger?: boolean;
   interactive?: boolean;
+  keyboard?: boolean;
   beside?: RefObject<HTMLElement | null>;
 }) {
   const box = useRef<HTMLSpanElement>(null);
@@ -92,11 +94,12 @@ export function RowTags({
           key={tag.name}
           tag={tag}
           disclosure={interactive ? "focus" : "none"}
+          keyboard={keyboard}
         />
       ))}
       {hidden.length > 0 &&
         (interactive ? (
-          <MoreTags tags={hidden} />
+          <MoreTags tags={hidden} keyboard={keyboard} />
         ) : (
           <span className="ticket-more-tags">+{hidden.length}</span>
         ))}
@@ -116,7 +119,13 @@ export function RowTags({
   );
 }
 
-function MoreTags({ tags }: { tags: readonly TicketTagDisplay[] }) {
+function MoreTags({
+  tags,
+  keyboard,
+}: {
+  tags: readonly TicketTagDisplay[];
+  keyboard: boolean;
+}) {
   const [mode, setMode] = useState<"closed" | "preview" | "pinned">("closed");
   const button = useRef<HTMLButtonElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -157,6 +166,7 @@ function MoreTags({ tags }: { tags: readonly TicketTagDisplay[] }) {
           ref={button}
           type="button"
           className="ticket-more-tags"
+          tabIndex={keyboard ? 0 : -1}
           aria-label={`Show ${tags.length} more ${tags.length === 1 ? "tag" : "tags"}`}
           onFocus={() => {
             if (!restore.current) preview();

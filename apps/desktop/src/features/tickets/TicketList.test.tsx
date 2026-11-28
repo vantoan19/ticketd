@@ -522,4 +522,6 @@ test("the tag count reveals hidden tags in appearance order and Escape keeps foc
   fireEvent.keyDown(more, { key: "Escape" });
   expect(screen.queryByRole("dialog", { name: "More tags" })).toBeNull();
   expect(document.activeElement).toBe(more);
+  fireEvent.click(more);
+  expect(screen.getByRole("dialog", { name: "More tags" })).toBeTruthy();
 });

@@ -83,7 +83,9 @@ export function TagLookMenuItems({ groupId, look, example, disabled }: Props) {
         >
           {ticketTagLooks.map((appearance) => (
             <DropdownMenuRadioItem key={appearance} value={appearance}>
-              <span className="capitalize">{appearance}</span>
+              <span>
+                {appearance.charAt(0).toUpperCase() + appearance.slice(1)}
+              </span>
               <span aria-hidden className="ml-auto">
                 <TicketTagPill
                   tag={{

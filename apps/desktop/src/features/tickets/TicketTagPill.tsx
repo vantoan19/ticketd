@@ -8,11 +8,13 @@ export function TicketTagPill({
   size = "compact",
   disclosure = "hover",
   measure = false,
+  keyboard = true,
 }: {
   tag: TicketTagDisplay;
   size?: "compact" | "property" | "navigator";
   disclosure?: "none" | "hover" | "focus";
   measure?: boolean;
+  keyboard?: boolean;
 }) {
   const named = disclosure !== "none";
   const look = tag.color === "neutral" ? "quiet" : tag.look;
@@ -25,7 +27,13 @@ export function TicketTagPill({
       role={named && tag.group ? "img" : undefined}
       aria-label={named && tag.group ? ticketTagLabel(tag) : undefined}
       aria-description={named ? (tag.description ?? undefined) : undefined}
-      tabIndex={disclosure === "focus" && tag.description ? 0 : undefined}
+      tabIndex={
+        disclosure === "focus" && tag.description
+          ? keyboard
+            ? 0
+            : -1
+          : undefined
+      }
     >
       {look !== "quiet" && look !== "solid" && (
         <TagChoiceIcon color={tag.color} size="pill" />

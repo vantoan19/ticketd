@@ -82,6 +82,8 @@ mod session;
 pub use session::{WorkspaceGuard, WorkspaceSession};
 mod tags;
 mod ticket_documents;
+mod ticket_tag_group_organizing;
+pub use ticket_tag_group_organizing::RemovedTicketTagGroup;
 mod ticket_tag_groups;
 pub use ticket_tag_groups::{
     TicketTag, TicketTagColor, TicketTagGroup, TicketTagLook, TicketTagVocabulary,
@@ -437,6 +439,12 @@ pub enum Error {
     TicketTagNotFound,
     #[error("a tag description must be one line, up to {max} characters")]
     InvalidTicketTagDescription { max: usize },
+    #[error("the name of this group changed to '{0}'; review it before renaming")]
+    TicketTagGroupRenamed(String),
+    #[error("the tag group order changed; review the current order before moving a group")]
+    TicketTagGroupOrderChanged,
+    #[error("{0}")]
+    TicketTagGroupRestoreConflict(String),
     #[error("this tag is no longer in the group; reload the workspace tags")]
     TicketTagNotInGroup,
     #[error("the tag group choice on '{0}' changed; reload the ticket before editing again")]

@@ -23,6 +23,7 @@ mod s3_commands;
 mod s3_storage;
 mod sync_commands;
 mod sync_scheduler;
+mod tag_group_organizing_commands;
 mod ticket_agents;
 mod ticket_credit;
 mod updates;
@@ -2922,6 +2923,10 @@ pub fn run() -> Result<(), tauri::Error> {
             create_ticket_tag_group,
             add_ticket_tag_to_group,
             set_ticket_tag_group_value,
+            tag_group_organizing_commands::rename_ticket_tag_group,
+            tag_group_organizing_commands::move_ticket_tag_group,
+            tag_group_organizing_commands::remove_ticket_tag_group,
+            tag_group_organizing_commands::undo_ticket_tag_group_removal,
             preview_ticket_tag_move,
             apply_ticket_tag_move,
             undo_ticket_tag_move,

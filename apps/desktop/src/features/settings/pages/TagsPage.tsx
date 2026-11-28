@@ -1,7 +1,8 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { Plus } from "lucide-react";
+import { GripVertical, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { Tooltip } from "@/components/ui/tooltip";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import {
@@ -29,7 +30,9 @@ import {
 } from "@/lib/workspace-reads";
 
 import { TagAppearancePage } from "./TagAppearancePage";
-import { TagLookMenu } from "./TagLookMenu";
+import { TagLookMenu, TagLookMenuItems } from "./TagLookMenu";
+import { TagGroupActions } from "./TagGroupActions";
+import { useTagGroupOrganizing } from "./use-tag-group-organizing";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
 import { TicketTagPill } from "@/features/tickets/TicketTagPill";
 
@@ -59,6 +62,10 @@ export function TagsPage() {
   const blocked =
     workspaceBlocked ??
     (vocabulary?.read_only ? "This workspace is read-only." : null);
+  const actionsBlocked =
+    blocked ?? (failure ? "Reload the workspace tags to make changes." : null);
+  const groups = vocabulary?.groups ?? [];
+  const organize = useTagGroupOrganizing(groups, actionsBlocked !== null);
   const other = vocabulary?.tags.filter((tag) => tag.group_id === null) ?? [];
   const empty = emptyCopy("ticket-tag-groups");
   const activeTag =
@@ -91,7 +98,7 @@ export function TagsPage() {
                   <TagMoveMenu
                     tag={tag}
                     groups={vocabulary.groups}
-                    disabled={!!blocked || !!failure}
+                    disabled={!!actionsBlocked || organize.pending}
                     onMove={(destination, name, trigger) => {
                       opener.current = trigger;
                       setEdit({ kind: "move", tag, destination, name });
@@ -125,7 +132,7 @@ export function TagsPage() {
           <Button
             size="sm"
             variant="outline"
-            disabled={!!blocked || !vocabulary || !!failure}
+            disabled={!!actionsBlocked || !vocabulary || organize.pending}
             onClick={(event) => {
               opener.current = event.currentTarget;
               setEdit({ kind: "new-group" });
@@ -159,44 +166,73 @@ export function TagsPage() {
             </SettingsList>
           </SettingsSection>
         )}
-        {vocabulary?.groups.map((group) => (
-          <SettingsSection
-            key={group.id}
-            title={group.name}
-            actions={
-              <>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={!!blocked || !!failure}
-                  onClick={(event) => {
-                    opener.current = event.currentTarget;
-                    setEdit({ kind: "add-tag", group });
-                  }}
-                >
-                  <Plus data-icon="inline-start" aria-hidden />
-                  Add tag
-                </Button>
-                <TagLookMenu
-                  groupId={group.id}
-                  label={group.name}
-                  look={group.look}
-                  example={vocabulary.tags.find(
-                    (tag) =>
-                      tag.group_id === group.id && tag.color !== "neutral",
-                  )}
-                  disabled={!!blocked || !!failure}
-                />
-              </>
-            }
-          >
-            {tagList(
-              vocabulary.tags.filter((tag) => tag.group_id === group.id),
-              group.look,
-              group.name,
-            )}
-          </SettingsSection>
-        ))}
+        {vocabulary?.groups.map((group, index) => {
+          const up = groups[index - 1];
+          const down = groups[index + 1];
+          const tags = vocabulary.tags.filter(
+            (tag) => tag.group_id === group.id,
+          );
+          return (
+            <SettingsSection
+              key={group.id}
+              title={group.name}
+              {...(organize.target === group.id && {
+                className: "rounded-md ring-1 ring-ring",
+              })}
+              {...organize.dropTarget(group)}
+              actions={
+                <>
+                  {groups.length > 1 &&
+                    !actionsBlocked &&
+                    !organize.pending && (
+                      <Tooltip content={`Drag to reorder ${group.name}`}>
+                        <span
+                          aria-hidden
+                          className="inline-flex cursor-grab text-muted-foreground active:cursor-grabbing"
+                          {...organize.dragHandle(group)}
+                        >
+                          <GripVertical size={16} />
+                        </span>
+                      </Tooltip>
+                    )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!!actionsBlocked || organize.pending}
+                    onClick={(event) => {
+                      opener.current = event.currentTarget;
+                      setEdit({ kind: "add-tag", group });
+                    }}
+                  >
+                    <Plus data-icon="inline-start" aria-hidden />
+                    Add tag
+                  </Button>
+                  <TagGroupActions
+                    group={group}
+                    blocked={actionsBlocked}
+                    busy={organize.pending}
+                    canMoveUp={!!up}
+                    canMoveDown={!!down}
+                    onMoveUp={() => up && organize.move(group.id, up.id)}
+                    onMoveDown={() => down && organize.move(group.id, down.id)}
+                    onRemove={() => void organize.remove(group)}
+                    lookItems={
+                      <TagLookMenuItems
+                        groupId={group.id}
+                        label={group.name}
+                        look={group.look}
+                        example={tags.find((tag) => tag.color !== "neutral")}
+                        disabled={!!actionsBlocked || organize.pending}
+                      />
+                    }
+                  />
+                </>
+              }
+            >
+              {tagList(tags, group.look, group.name)}
+            </SettingsSection>
+          );
+        })}
         {vocabulary && other.length > 0 && (
           <SettingsSection
             title="Other tags"
@@ -206,7 +242,7 @@ export function TagsPage() {
                 label="Other tags"
                 look={vocabulary.other_look}
                 example={other.find((tag) => tag.color !== "neutral")}
-                disabled={!!blocked || !!failure}
+                disabled={!!actionsBlocked || organize.pending}
               />
             }
           >
@@ -217,7 +253,7 @@ export function TagsPage() {
           <TicketTagGroupEditDialog
             edit={edit}
             vocabulary={vocabulary}
-            blocked={blocked}
+            blocked={actionsBlocked}
             opener={opener}
             onClose={() => setEdit(null)}
             onSaved={saved}
@@ -229,10 +265,7 @@ export function TagsPage() {
           key={activeTag.id}
           tag={activeTag}
           group={activeGroup ? activeGroup.name : "Other tags"}
-          blocked={
-            blocked ??
-            (failure ? "Reload the workspace tags before editing." : null)
-          }
+          blocked={actionsBlocked}
           onBack={() => setReturned(true)}
         />
       )}

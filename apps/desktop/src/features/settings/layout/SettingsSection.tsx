@@ -14,6 +14,7 @@ export function SettingsSection({
   focusTarget,
   className,
   children,
+  ...sectionProps
 }: {
   title: string;
   /** A muted line under the title, at most 520px wide. */
@@ -24,10 +25,14 @@ export function SettingsSection({
   focusTarget?: boolean;
   className?: string;
   children: ReactNode;
-}) {
+} & Pick<
+  React.ComponentProps<"section">,
+  "onDragOver" | "onDragLeave" | "onDrop"
+>) {
   const titleId = useId();
   return (
     <section
+      {...sectionProps}
       className={cn("settings-section", className)}
       aria-labelledby={titleId}
     >

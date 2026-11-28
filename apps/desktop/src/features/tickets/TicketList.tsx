@@ -395,6 +395,7 @@ export function TicketList({
                     )
                       sticky.onArrivalEnd(ticket.id);
                   }}
+                  onFocusCapture={() => setFocusedRow(ticket.id)}
                   onPointerEnter={() => sticky.onPointerEnter(ticket.id)}
                   onPointerLeave={sticky.onPointerLeave}
                 >
@@ -458,7 +459,6 @@ export function TicketList({
                       if (event.detail <= 1) onOpen(ticket.reference);
                     }}
                     onFocus={(event) => {
-                      setFocusedRow(ticket.id);
                       event.currentTarget.scrollIntoView?.({
                         block: "nearest",
                       });
@@ -546,7 +546,11 @@ export function TicketList({
                   </button>
                   {!navigator && !!tags?.length && (
                     <span className="ticket-row-tags-lane">
-                      <RowTags tags={tags} ledger />
+                      <RowTags
+                        tags={tags}
+                        ledger
+                        keyboard={ticket.id === tabStop}
+                      />
                     </span>
                   )}
                   {rowAction && (
