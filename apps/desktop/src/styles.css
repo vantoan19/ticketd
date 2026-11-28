@@ -4436,9 +4436,6 @@ kbd,
   color: var(--muted-foreground);
   border-radius: var(--radius-segment);
 }
-.attachment-preview[data-layout="viewer"] .attachment-preview-stage {
-  border-radius: 0;
-}
 .attachment-preview-image {
   background: repeating-conic-gradient(
       var(--accent) 0 25%,
@@ -4541,7 +4538,6 @@ kbd,
   line-height: var(--text-ui-line);
 }
 .attachment-preview-stage {
-  border-radius: var(--radius-panel);
   background: var(--recessed);
 }
 .attachment-preview-title > :is(h2, [data-slot="dialog-title"]) {

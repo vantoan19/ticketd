@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
@@ -30,7 +31,7 @@ vi.mock("./pdf-document", () => ({
   PdfUnreadable: class PdfUnreadable extends Error {},
 }));
 beforeEach(() => {
-  // These tests read the facts; the viewer keeps them behind "…" until asked.
+  // These tests read the facts with the Details panel open.
   setPreference("attachmentDetails", true);
 });
 afterEach(() => {
@@ -204,11 +205,8 @@ test("preview exposes Added, same-identity rename and a reusable workspace link"
       screen.getByText("Added").nextElementSibling?.querySelector("time")
         ?.dateTime,
     ).toBe("2026-11-04T10:00:00Z");
-    // Copy link lives under "…" in the viewer.
-    expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
     const more = screen.getByRole("button", { name: "More actions" });
-    fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Copy link" }));
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith(
         "<ticketd://attachment/workspace/file-1>",
@@ -749,7 +747,7 @@ test("a report that can't be read says so and retries", async () => {
   expect(await screen.findByLabelText("Report: E2E report")).toBeTruthy();
 });
 
-test("Details stay behind … until asked, then I toggles them and the choice is kept", async () => {
+test("I opens Details in the viewer and the choice is kept", async () => {
   setPreference("attachmentDetails", false);
   serveReport(() => reportSource);
   const view = render(
@@ -1366,7 +1364,7 @@ test("a long log shows its scope and keeps Open and Export, and Find leaves brow
   });
   fireEvent.change(field, { target: { value: "fail" } });
   await waitFor(() =>
-    expect(screen.getByRole("status", { name: "" }).textContent).toBe("1 of 3"),
+    expect(within(stage).getByRole("status").textContent).toBe("1 of 3"),
   );
   fireEvent.keyDown(field, { key: "j" });
   expect(header().textContent).toContain("1 of 2");
@@ -1404,7 +1402,7 @@ test("the viewer's header takes none of the shell's controls", async () => {
   ).toBeNull();
 });
 
-test("the … menu leads each item with an icon and shows the details key as a chip", async () => {
+test("the … menu leads each item with an icon and Details is in the header", async () => {
   setPreference("attachmentDetails", false);
   serveReport(() => reportSource);
   render(
@@ -1415,17 +1413,18 @@ test("the … menu leads each item with an icon and shows the details key as a c
     />,
   );
   await screen.findByLabelText("Report: E2E report");
+  expect(
+    screen
+      .getByRole("button", { name: "Details" })
+      .getAttribute("aria-keyshortcuts"),
+  ).toBe("I");
   fireEvent.pointerDown(screen.getByRole("button", { name: "More actions" }), {
     button: 0,
     ctrlKey: false,
   });
   const items = await screen.findAllByRole("menuitem");
-  expect(items.length).toBeGreaterThan(2);
+  expect(items.length).toBeGreaterThan(1);
   for (const item of items) expect(item.querySelector("svg")).not.toBeNull();
-  expect(
-    screen.getByRole("menuitem", { name: /Show details/ }).querySelector("kbd")
-      ?.textContent,
-  ).toBe("I");
 });
 
 test("the scripts line carries an info glyph, and a damaged PDF sits in the centred block", async () => {

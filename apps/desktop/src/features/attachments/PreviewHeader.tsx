@@ -32,12 +32,15 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
-import { Kbd } from "@/components/ui/kbd";
 import { PaneHeader } from "@/components/ui/list-header";
+import { Reference } from "@/components/ui/reference";
 import { Tooltip } from "@/components/ui/tooltip";
-import { useCopy } from "@/components/ui/use-copy";
-import { useStatusLine } from "@/components/ui/use-status-line";
-import { attachments, type Attachment } from "@/lib/api/attachments";
+import { StatusIcon } from "@/features/tickets/StatusIcon";
+import {
+  attachments,
+  type Attachment,
+  type AttachmentHome,
+} from "@/lib/api/attachments";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { FileIcon } from "./AttachmentThumbnail";
 import { ExportMarkdownButton } from "./ExportMarkdown";
@@ -163,9 +166,52 @@ function BrowseControls({ position }: { position: Position }) {
   );
 }
 
+function HomeCrumb({
+  home,
+  onOpenHome,
+}: {
+  home: AttachmentHome;
+  onOpenHome: ((home: AttachmentHome) => void) | undefined;
+}) {
+  const name = home.kind === "ticket" ? home.reference : home.title;
+  const label = (
+    <>
+      {home.kind === "ticket" && <StatusIcon status={home.status} />}
+      {home.kind === "ticket" ? (
+        <Reference>{name}</Reference>
+      ) : (
+        <span className="truncate">{name}</span>
+      )}
+    </>
+  );
+  return (
+    <>
+      {onOpenHome ? (
+        <Tooltip content={home.title}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="attachment-preview-home"
+            onClick={() => onOpenHome(home)}
+          >
+            {label}
+          </Button>
+        </Tooltip>
+      ) : (
+        <Tooltip content={home.title} overflowOnly={home.kind === "document"}>
+          <span className="attachment-preview-home">{label}</span>
+        </Tooltip>
+      )}
+      <span aria-hidden="true" className="text-muted-foreground">
+        /
+      </span>
+    </>
+  );
+}
+
 /**
  * The header row: the file's glyph and name, then Open (the one primary),
- * Export, Copy link, "…" and Close. Rename edits the name in place.
+ * Export, Copy link, Details, "…" and Close. Rename edits the name in place.
  */
 export function PreviewHeader({
   preview,
@@ -182,12 +228,13 @@ export function PreviewHeader({
   compact = false,
   position,
   onCommandsChange,
+  onOpenHome,
 }: {
   preview: Preview;
   /** Set when the viewer steps through several files. */
   position?: Position | undefined;
-  /** The viewer's Details panel: shown or not, and the switch. */
-  details?: { shown: boolean; toggle: () => void };
+  /** Whether the Details panel is open, and the switch. */
+  details: { shown: boolean; toggle: () => void };
   /** A compact window: Export moves under "…". */
   compact?: boolean;
   /** The heading element: the dialog's title, or the pane's h2. */
@@ -199,6 +246,7 @@ export function PreviewHeader({
   onChanged: (() => void) | undefined;
   menuItems: ReactNode;
   pane?: boolean;
+  onOpenHome?: ((home: AttachmentHome) => void) | undefined;
   onCommandsChange?:
     ((commands: AttachmentPreviewCommands | null) => void) | undefined;
   renaming: boolean;
@@ -211,19 +259,6 @@ export function PreviewHeader({
   ).family;
   const blocked = openBlocked(preview);
   const exportBlocked = storedBlocked(preview);
-  const statusLine = useStatusLine();
-  const { copy } = useCopy();
-  const copyLink = async () => {
-    const done = await copy("link", preview.link);
-    statusLine.show(
-      done
-        ? { message: "Copied link" }
-        : {
-            tone: "error",
-            message: "Couldn’t copy the link.",
-          },
-    );
-  };
   const canRestore = Boolean(file?.quarantined) && !preview.gone;
   const notDownloaded = preview.stored?.state === "not_downloaded";
   const [moreOpen, setMoreOpen] = useState(false);
@@ -275,7 +310,6 @@ export function PreviewHeader({
     <PaneHeader
       title={file?.display_name ?? "Attachment"}
       titleLevel={2}
-      icon={<FileIcon family={family} />}
       leading={
         pane ? (
           <IconButton
@@ -299,10 +333,18 @@ export function PreviewHeader({
             }}
           />
         ) : (
-          <FittedTitle
-            name={file?.display_name ?? "Attachment"}
-            heading={title}
-          />
+          <span className="attachment-preview-crumb">
+            {info?.home && (
+              <HomeCrumb home={info.home} onOpenHome={onOpenHome} />
+            )}
+            <span aria-hidden="true" className="ui-pane-header-icon">
+              <FileIcon family={family} />
+            </span>
+            <FittedTitle
+              name={file?.display_name ?? "Attachment"}
+              heading={title}
+            />
+          </span>
         )
       }
       actions={
@@ -339,13 +381,22 @@ export function PreviewHeader({
               !external &&
               !compact &&
               exportButton(file, busy, exportBlocked, preview)}
-            {pane && preview.link && !preview.gone && !file?.quarantined && (
+            {preview.link && !preview.gone && !file?.quarantined && (
               <CopyButton
                 text={preview.link}
                 label="Copy link"
                 icon={<Link />}
               />
             )}
+            <IconButton
+              label="Details"
+              shortcut={shortcutLabel("attachments-details")}
+              aria-keyshortcuts={ariaKeyShortcuts("attachments-details")}
+              aria-pressed={details.shown}
+              onClick={details.toggle}
+            >
+              <PanelRight />
+            </IconButton>
             {file && (
               <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
                 <DropdownMenuTrigger asChild>
@@ -360,15 +411,6 @@ export function PreviewHeader({
                   </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  {details && (
-                    <DropdownMenuItem onSelect={details.toggle}>
-                      <PanelRight aria-hidden="true" />
-                      {details.shown ? "Hide details" : "Show details"}
-                      <Kbd aria-hidden="true" className="ml-auto">
-                        {shortcutLabel("attachments-details")}
-                      </Kbd>
-                    </DropdownMenuItem>
-                  )}
                   {compact && file && !external && (
                     <DropdownMenuItem
                       disabled={exportBlocked !== null}
@@ -382,15 +424,6 @@ export function PreviewHeader({
                       Export file
                     </DropdownMenuItem>
                   )}
-                  {!pane &&
-                    preview.link &&
-                    !preview.gone &&
-                    !file.quarantined && (
-                      <DropdownMenuItem onSelect={() => void copyLink()}>
-                        <Link aria-hidden="true" />
-                        Copy link
-                      </DropdownMenuItem>
-                    )}
                   <DropdownMenuItem onSelect={() => onRenamingChange(true)}>
                     <Pencil aria-hidden="true" />
                     Rename…

@@ -19,24 +19,15 @@ const usageKinds: Record<string, string> = {
   undo: "Kept for Undo",
 };
 
-/** "On this computer", "Google Drive · Uploaded copy", "Not downloaded". */
-function storedWord(preview: Preview) {
-  if (preview.external)
-    return preview.uploadedCopy
-      ? "Google Drive · Uploaded copy"
-      : "Google Drive · External reference";
-  return storageWord(preview.stored);
-}
-
-/** The facts under (or beside) the stage: storage, type, size, age, uses. */
+/** The file's metadata and the places that use it. */
 export function PreviewFacts({
   preview,
   onNavigate,
 }: {
   preview: Preview;
-  onNavigate: () => void;
+  onNavigate?: (() => void) | undefined;
 }) {
-  const { file, info, external, uploadedCopy, attempt } = preview;
+  const { file, info, external, uploadedCopy, attempt, pictureSize } = preview;
   const openDocument = useContext(DocumentNavigation);
   const openTicket = useContext(TicketNavigation);
   if (!file) return null;
@@ -44,26 +35,6 @@ export function PreviewFacts({
   return (
     <div className="attachment-preview-facts">
       <dl className="attachment-facts">
-        {external ? (
-          <DriveReferenceDetails
-            id={file.id}
-            revision={attempt}
-            uploadedCopy={uploadedCopy}
-          />
-        ) : (
-          <>
-            <dt>Stored</dt>
-            <dd>{storedWord(preview)}</dd>
-            <dt>Type</dt>
-            <dd>{type.word}</dd>
-            <dt>Size</dt>
-            <dd>
-              {file.size_bytes != null
-                ? formatSize(file.size_bytes)
-                : "Not recorded"}
-            </dd>
-          </>
-        )}
         <dt>Added</dt>
         <dd>
           {file.added_at ? (
@@ -72,12 +43,32 @@ export function PreviewFacts({
             <span className="attachment-facts-muted">Not recorded</span>
           )}
         </dd>
-        {file.original_filename !== file.display_name && (
+        {external ? (
+          <DriveReferenceDetails
+            id={file.id}
+            revision={attempt}
+            uploadedCopy={uploadedCopy}
+          />
+        ) : (
           <>
-            <dt>Original name</dt>
-            <dd className="attachment-facts-name">{file.original_filename}</dd>
+            <dt>Size</dt>
+            <dd>
+              {file.size_bytes != null
+                ? formatSize(file.size_bytes)
+                : "Not recorded"}
+            </dd>
+            <dt>Type</dt>
+            <dd>
+              {type.word}
+              {pictureSize &&
+                ` · ${pictureSize.width} × ${pictureSize.height} px`}
+            </dd>
+            <dt>Stored</dt>
+            <dd>{storageWord(preview.stored)}</dd>
           </>
         )}
+        <dt>Original name</dt>
+        <dd className="attachment-facts-name">{file.original_filename}</dd>
         {info?.html && (
           <>
             <dt>Preview</dt>
@@ -104,7 +95,7 @@ export function PreviewFacts({
                     (entry.target?.kind === "document" && openDocument) ? (
                       <RecordLink
                         onClick={() => {
-                          onNavigate();
+                          onNavigate?.();
                           if (entry.target?.kind === "ticket")
                             openTicket?.(entry.target.id);
                           else if (entry.target?.kind === "document")

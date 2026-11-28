@@ -8424,6 +8424,7 @@ test.each(["missing", "quarantined", "unavailable"])(
       await within(pane).findByText("Recovered preview");
     }
     expect(pane.querySelector(".attachment-preview-stage")).toBe(stage);
+    fireEvent.click(within(pane).getByRole("button", { name: "Details" }));
     fireEvent.click(
       await within(pane).findByRole("button", {
         name: "T-KQ1 · Attachment owner",

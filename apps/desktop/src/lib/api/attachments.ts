@@ -137,6 +137,7 @@ const previewSchema = lazySchema(() =>
       .nullable(),
     message: z.string().nullable(),
     can_open: z.boolean(),
+    home: attachmentHomeSchema.nullish(),
     /** The start of a plain-text file, shown in place of a media preview. */
     text_excerpt: z
       .object({ text: z.string(), truncated: z.boolean() })
