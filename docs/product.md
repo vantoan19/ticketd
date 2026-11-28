@@ -340,6 +340,10 @@ change`; an empty value clears it) or by a person in the reader's Edit mode. The
   instructions in place. Agents read the latest instructions before work on
   that topic. A topic's instructions take precedence over the guide for that
   work, and the person's task takes precedence over both.
+- Document roles and the Workspace's guide choice sync through Google Drive and
+  S3. Concurrent guide choices appear in Needs review. If two desktops write
+  instructions for the same topic, one Document keeps the role and both keep
+  their content.
 
 ### Activities and activity details
 

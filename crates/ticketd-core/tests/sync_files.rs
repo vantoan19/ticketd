@@ -183,7 +183,7 @@ fn every_record_kind_round_trips_into_an_empty_workspace() {
     assert_eq!(
         SyncKind::ALL.map(|kind| source.sync_record_ids(kind).unwrap().len()),
         // Agents and Automations round-trip in `automation_sync.rs`.
-        [1, 3, 1, 4, 0, 0]
+        [1, 3, 1, 1, 4, 0, 0]
     );
 
     // Reversed: every relationship arrives before its target.
@@ -438,7 +438,7 @@ fn a_malformed_file_is_rejected_with_the_reason_and_changes_nothing() {
             good.replace("trashed: false", "parent: \"T-KQ1\""),
             "'parent'",
         ),
-        (good.replace("format: 1", "format: 6"), "newer ticketd"),
+        (good.replace("format: 1", "format: 7"), "newer ticketd"),
         (good.replace("format: 1", "format: one"), "'format'"),
         (
             good.replace("trashed: false", "source_provider: \"github\""),
@@ -479,7 +479,10 @@ fn a_file_that_cannot_be_applied_leaves_the_workspace_unchanged() {
     let mut workspace = workspace(&directory, "a.sqlite3");
     let ticket = workspace.create_ticket("Fix login").unwrap();
     let before = export_all(&workspace);
-    let good = &before[0].1;
+    let good = workspace
+        .export_sync_record(SyncKind::Ticket, &ticket.id)
+        .unwrap()
+        .to_markdown();
     // Another ticket claiming this reference, and this ticket claiming another reference.
     let clash = good
         .replace(&ticket.id, "3f2c9a1e-0000-4000-8000-000000000003")
@@ -796,4 +799,121 @@ fn a_summary_travels_in_the_header_beside_the_title_and_files_without_one_still_
     // A format 1 file may not carry a field it did not have.
     let old = text.replace("format: 5", "format: 1");
     assert!(SyncRecord::parse(&old).is_err());
+}
+
+#[test]
+fn a_document_role_round_trips_in_format_six_alongside_its_summary() {
+    use ticketd_core::{DocumentPatch, DocumentRole, InstructionTopic, WriteRequest, WriteResult};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut source = workspace(&directory, "source.sqlite3");
+    let WriteResult::Document(document) = source
+        .write(
+            None,
+            WriteRequest::CreateTopicInstructions {
+                topic: InstructionTopic::Files,
+            },
+        )
+        .unwrap()
+    else {
+        unreachable!("creating topic instructions returns a Document")
+    };
+    source
+        .change_document(
+            &document.id,
+            DocumentPatch {
+                summary: Some(Some("Save the before and after captures.".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let record = source
+        .export_sync_record(SyncKind::Document, &document.id)
+        .unwrap();
+    let text = record.to_markdown();
+    assert!(text.contains("format: 6\n"), "{text}");
+    assert!(
+        text.contains(
+            "role: \"files\"
+"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "summary: \"Save the before and after captures.\"
+"
+        ),
+        "{text}"
+    );
+    assert!(SyncRecord::parse(&text.replace("format: 6", "format: 5")).is_err());
+    assert!(SyncRecord::parse(&text.replace("role: \"files\"", "role: \"projects\"")).is_err());
+    assert_eq!(SyncRecord::parse(&text).unwrap(), record);
+
+    let mut target = workspace(&directory, "target.sqlite3");
+    target
+        .apply_sync_record(&SyncRecord::parse(&text).unwrap())
+        .unwrap();
+    let instructions = target
+        .topic_instructions(InstructionTopic::Files)
+        .unwrap()
+        .unwrap();
+    assert_eq!(instructions.id, document.id);
+    assert_eq!(
+        instructions.role,
+        Some(DocumentRole::Instructions(InstructionTopic::Files))
+    );
+    assert_eq!(
+        instructions.summary.as_deref(),
+        Some("Save the before and after captures.")
+    );
+    assert_eq!(instructions.body, document.body);
+
+    target
+        .apply_sync_record(
+            &SyncRecord::parse(&text.replace(
+                "role: \"files\"
+",
+                "",
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+    assert!(
+        target
+            .topic_instructions(InstructionTopic::Files)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        target.show_document(&document.id).unwrap().body,
+        document.body
+    );
+}
+
+#[test]
+fn only_the_workspace_setting_guid_can_carry_the_guide_choice() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut target = workspace(&directory, "target.sqlite3");
+    let fixed_id = "9d943266-7ac1-491a-ac3f-8244d48f7e14";
+    let setting = target
+        .export_sync_record(SyncKind::WorkspaceInstructions, fixed_id)
+        .unwrap();
+    let file = setting.to_markdown();
+    assert_eq!(
+        file,
+        format!("---\nkind: workspace_instructions\nformat: 6\nid: \"{fixed_id}\"\n---\n")
+    );
+    let mut wrong_id = setting;
+    wrong_id.id = "0c0ffee0-0000-4000-8000-000000000001".to_owned();
+    assert!(SyncRecord::parse(&wrong_id.to_markdown()).is_err());
+    assert!(target.apply_sync_record(&wrong_id).is_err());
+    assert!(SyncRecord::parse(&file.replace("format: 6", "format: 5")).is_err());
+    assert_eq!(
+        target
+            .sync_record_ids(SyncKind::WorkspaceInstructions)
+            .unwrap(),
+        [fixed_id]
+    );
 }

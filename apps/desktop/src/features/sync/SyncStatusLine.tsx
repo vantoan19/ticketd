@@ -49,6 +49,7 @@ type Line = {
 const REVIEW_KINDS = {
   ticket: ["ticket", "tickets"],
   document: ["Document", "Documents"],
+  workspace_instructions: ["workflow guide", "workflow guides"],
   plan: ["Plan", "Plans"],
   project: ["project", "projects"],
   automation_agent: ["agent", "agents"],

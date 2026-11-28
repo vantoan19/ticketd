@@ -1,17 +1,18 @@
 # Sync file format
 
-Workspace sync writes every ticket, Document, Plan, project, Automation and Automation agent as one Markdown file. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
+Workspace sync writes every ticket, Document, Plan, project, Automation and Automation agent as one Markdown file. The Workspace's workflow guide choice has a file of its own. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
 
 ## Files
 
-| Record           | Folder               | File name                                             |
-| ---------------- | -------------------- | ----------------------------------------------------- |
-| Ticket           | `tickets/`           | The Ticket reference and title: `T-KQ43 Fix login.md` |
-| Document         | `documents/`         | The title, or `Untitled.md`                           |
-| Plan             | `plans/`             | The name                                              |
-| Project          | `projects/`          | The name                                              |
-| Automation       | `automations/`       | The name, or `Untitled.md`                            |
-| Automation agent | `automation_agents/` | The name, or `Untitled.md`                            |
+| Record                | Folder                    | File name                                             |
+| --------------------- | ------------------------- | ----------------------------------------------------- |
+| Ticket                | `tickets/`                | The Ticket reference and title: `T-KQ43 Fix login.md` |
+| Document              | `documents/`              | The title, or `Untitled.md`                           |
+| Workflow guide choice | `workspace_instructions/` | `Workflow guide.md`                                   |
+| Plan                  | `plans/`                  | The name                                              |
+| Project               | `projects/`               | The name                                              |
+| Automation            | `automations/`            | The name, or `Untitled.md`                            |
+| Automation agent      | `automation_agents/`      | The name, or `Untitled.md`                            |
 
 The file name is a readable label. Characters a file system or a Drive listing would not show as typed (`/ \ : * ? " < > |` and control characters) are dropped, each run of them and of spaces becomes one space, and a name longer than 80 characters is cut at a word and ends with `…`. It changes when the title does, may repeat, and is never used to find a record. A record's identity is its GUID, which never changes: it is the `id` field of the header, and ticketd also sets it as a property on the Drive file, which is how a file is found. A file that has no such property, such as one created by hand in the folder, is not a record.
 
@@ -53,7 +54,7 @@ Reproduced with an expired session cookie.
 
 The same record always produces the same bytes, so a file changes only when its record does.
 
-- `kind` comes first, then `format`, then `id`. A Project uses format 4. A ticket with an external source uses format 3. A Document with a `summary` uses format 5, so a ticketd that does not know the field leaves its file alone. Other records use format 1.
+- `kind` comes first, then `format`, then `id`. A Project uses format 4. A ticket with an external source uses format 3. A Document with a role uses format 6, with its summary if present. A Document with only a summary uses format 5. The workflow guide choice uses format 6. Other records use format 1.
 - Fields appear in the order of the tables below. A field with no value is left out, except that a true-or-false field is always written.
 - Every text value is a double-quoted YAML string on one line. A whole number is written bare. Lists are written one item per line, sorted.
 - Times are RFC 3339 instants.
@@ -105,6 +106,7 @@ Every relationship is written in exactly one file, as the GUID of the other reco
 | Tags                        | The tagged ticket or Document: `tags`              |
 | Supporting Document         | The Activity: `document`                           |
 | Originating Activity        | The Document: `origin_activity`                    |
+| Workflow guide in use       | The Workspace instructions file, in `guide`        |
 
 A file may arrive before a record it names. The relationship is then left out and reported; applying the same file again after the other record arrives completes it. Mentions and links inside Markdown text resolve once their target is present.
 `blocked_since` orders dependencies the same way on every device. When changes from different devices together make a dependency loop, every device removes the dependency in the loop that began last; equal times fall back to the GUIDs. A dependency added by hand without a time counts as the earliest. A loop of parents is broken the same way, by the GUIDs alone.
@@ -183,18 +185,29 @@ Starts with the line `<!-- ticketd:evidence -->`, then a header only.
 
 ### Document
 
-| Field             | Value                                                         |
-| ----------------- | ------------------------------------------------------------- |
-| `title`           | The explicit title, when the Document has one.                |
-| `summary`         | The author's one-line summary (format 5); left out when none. |
-| `created_at`      | Required.                                                     |
-| `tags`            | Lowercase tag names.                                          |
-| `origin_activity` | GUID of the Activity whose details created the Document.      |
-| `trashed`         | Whether the Document is in Trash.                             |
-| `kept`            | Whether Activity details were kept as a standalone Document.  |
-| `pinned`          | Whether the Document is pinned.                               |
+| Field             | Value                                                                                                                                    |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `title`           | The explicit title, when the Document has one.                                                                                           |
+| `summary`         | The author's one-line summary (format 5); left out when none.                                                                            |
+| `created_at`      | Required.                                                                                                                                |
+| `tags`            | Lowercase tag names.                                                                                                                     |
+| `origin_activity` | GUID of the Activity whose details created the Document.                                                                                 |
+| `trashed`         | Whether the Document is in Trash.                                                                                                        |
+| `kept`            | Whether Activity details were kept as a standalone Document.                                                                             |
+| `pinned`          | Whether the Document is pinned.                                                                                                          |
+| `role`            | One of `workflow_guide`, `tickets`, `updates`, `documents`, `files`, `evidence` or `plans` (format 6). Omitted for an ordinary Document. |
 
-The text after the header is the Document body.
+The text after the header is the Document body. If two Documents claim the same topic, the lower GUID keeps it, including in Trash. The other becomes an ordinary Document and keeps its GUID and content.
+
+### Workspace instructions
+
+The workflow guide choice has `kind: workspace_instructions` and uses the fixed GUID `9d943266-7ac1-491a-ac3f-8244d48f7e14`. The file has no text after the header.
+
+| Field   | Value                                                                                                                                                  |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `guide` | The GUID of the workflow guide in use, or `"trashed <GUID>"` for a guide awaiting Restore. When omitted, there is no guide in use or awaiting Restore. |
+
+The field merges as one value and goes to Needs review when desktops make different choices. The file is first written when the choice changes. A choice waits for its live workflow guide to arrive. Trashing the guide in use clears the choice on each desktop, whichever file arrives first. The Restore action becomes available when the Document's Trash arrives. A plain Restore leaves no guide chosen.
 
 ### Plan
 

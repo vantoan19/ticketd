@@ -165,6 +165,7 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
         "INSERT INTO workspace_instructions (id) VALUES (?1)",
         [SETTINGS_ID],
     )?;
+    crate::sync::migrate_capture(connection)?;
     crate::change_token::track(connection, "workspace_instructions")
 }
 
