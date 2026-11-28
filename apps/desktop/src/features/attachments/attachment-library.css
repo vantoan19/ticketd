@@ -95,6 +95,10 @@
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+.attachment-fitted-name-line {
+  display: block;
+  white-space: nowrap;
+}
 .attachment-mrow-caption {
   display: flex;
   align-items: center;

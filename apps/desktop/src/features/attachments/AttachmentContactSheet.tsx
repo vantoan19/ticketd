@@ -34,6 +34,7 @@ import { StatusIcon } from "@/features/tickets/StatusIcon";
 import type { Attachment, AttachmentBrowseRow } from "@/lib/api/attachments";
 import type { FailureDescription } from "@/lib/api/describe-failure";
 import { AttachmentThumbnailFrame } from "./AttachmentThumbnail";
+import { FittedFilename } from "./FittedFilename";
 import { useNearStill } from "./attachment-still";
 import type { AttachmentStack } from "./attachment-list-entries";
 import { fileCaption } from "./file-words";
@@ -268,9 +269,10 @@ function ContactSheetTile({
     >
       <AttachmentThumbnailFrame family={family} size="contact" {...thumbnail} />
       <span className="attachment-contact-caption">
-        <Tooltip content={file.display_name} overflowOnly>
-          <span className="attachment-contact-name">{file.display_name}</span>
-        </Tooltip>
+        <FittedFilename
+          className="attachment-contact-name"
+          name={file.display_name}
+        />
         <small id={captionId}>{fileCaption(file, pages)}</small>
       </span>
     </button>
