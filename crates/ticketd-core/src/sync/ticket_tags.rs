@@ -603,7 +603,9 @@ pub(crate) fn supersede_waiting_choice(
     let Some(pending) = pending else {
         return Ok(());
     };
-    let mut wanted: SyncRecord = serde_json::from_str(&pending)?;
+    let Ok(mut wanted) = SyncRecord::parse(&pending) else {
+        return Ok(());
+    };
     let Assignments { grouped, .. } = classify(connection, assignment_names(&wanted))?;
     let Some(candidates) = grouped.get(group_id).filter(|values| values.len() > 1) else {
         return Ok(());
@@ -622,7 +624,7 @@ pub(crate) fn supersede_waiting_choice(
     }
     connection.execute(
         "UPDATE sync_files SET wanted = ?2 WHERE kind = 'ticket' AND id = ?1",
-        params![ticket_id, serde_json::to_string(&wanted)?],
+        params![ticket_id, wanted.to_markdown()],
     )?;
     mark_dirty(connection, RecordKind::Ticket, ticket_id)
 }
