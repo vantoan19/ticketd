@@ -570,7 +570,7 @@ function RecoveredCreateTicketDialog({
             />
             <DraftPropertyPicker
               label="Tags"
-              display={draft.tags.length ? draft.tags.join(", ") : "Tags"}
+              display={draft.tags.join(", ")}
               icon={<Tags />}
               selected={tagChoices
                 .filter((option) => option.selected)

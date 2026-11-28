@@ -3004,6 +3004,73 @@ test("Select all reaches every matching ticket, beyond the listed page (list B-0
   expect(screen.getByText("51 selected")).toBeTruthy();
 });
 
+test.each(["checked tickets", "all matching tickets"])(
+  "classifies %s from the bulk Tags menu in one request",
+  async (mode) => {
+    const checked = mode === "checked tickets";
+    const changes: { references: string[]; change: unknown }[] = [];
+    const handlers = {
+      ticket_tag_vocabulary: {
+        groups: [{ id: "type", name: "Type" }],
+        tags: [
+          { id: "bug", name: "bug", group_id: "type" },
+          { id: "design", name: "design", group_id: "type" },
+        ],
+        read_only: false,
+      },
+      bulk_change: (args: (typeof changes)[number]) => {
+        changes.push(args);
+        return [];
+      },
+    };
+    if (checked) {
+      await renderBulk({
+        ...handlers,
+        find_tickets: [bulkTicket(1, { tags: ["bug"] }), bulkTicket(2)],
+      });
+      for (const reference of ["T-KQ1", "T-KQ2"]) {
+        fireEvent.click(
+          screen.getByRole("checkbox", { name: `Select ${reference}` }),
+        );
+      }
+    } else {
+      await selectAllMatching(matchingTickets(), handlers);
+    }
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    openMenu("Tags of selected tickets");
+    const group = screen.getByRole("menuitem", { name: "Type" });
+    fireEvent.keyDown(group, { key: "ArrowRight" });
+    const choice = screen.getByRole("menuitem", {
+      name: checked ? "design" : "No type",
+    });
+    choice.focus();
+    fireEvent.keyDown(choice, { key: "Enter" });
+    await act(async () => {});
+    expect(changes).toEqual([
+      expect.objectContaining({
+        references: checked
+          ? ["T-KQ1", "T-KQ2"]
+          : matchingTickets().map((ticket) => ticket.reference),
+        change: {
+          set_tag_group: {
+            group_id: "type",
+            tag_id: checked ? "design" : null,
+          },
+        },
+      }),
+    ]);
+    expect(
+      screen.getByText(
+        checked
+          ? "Set Type to design on 2 tickets"
+          : "Cleared Type on 51 tickets",
+      ),
+    ).toBeTruthy();
+  },
+);
+
 test("after Select all matching, the Status and Plan menus count every selected ticket, listed or not", async () => {
   // T-KQ51, beyond the listed page, is the one Done ticket; it and T-KQ1 are in Launch.
   const all = matchingTickets((index) => ({

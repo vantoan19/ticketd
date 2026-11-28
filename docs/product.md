@@ -375,9 +375,11 @@ relationships connect tickets without affecting readiness or hierarchy
 
 ### Bulk editing
 
-People select tickets in the list and change status, project, or Plan, or add and
-remove tags, across the selection. Each bulk edit applies atomically to every
-selected ticket or to none.
+People select tickets in the list and change status, project, or Plan, add or
+remove tags, or set or clear one tag group across the selection. A group change
+leaves other groups and ordinary tags in place and records the change in each
+ticket's history. Each bulk edit applies atomically to every selected ticket or
+to none.
 
 ### Reminders
 
