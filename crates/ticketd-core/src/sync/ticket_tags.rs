@@ -591,7 +591,8 @@ pub(crate) fn supersede_waiting_choice(
     ticket_id: &str,
     group_id: &str,
     choice: Option<&str>,
-) -> Result<(), Error> {
+    expected_candidate: Option<&str>,
+) -> Result<bool, Error> {
     let pending: Option<String> = connection
         .query_row(
             "SELECT wanted FROM sync_files WHERE kind = 'ticket' AND id = ?1",
@@ -601,15 +602,18 @@ pub(crate) fn supersede_waiting_choice(
         .optional()?
         .flatten();
     let Some(pending) = pending else {
-        return Ok(());
+        return Ok(false);
     };
     let Ok(mut wanted) = SyncRecord::parse(&pending) else {
-        return Ok(());
+        return Ok(false);
     };
     let Assignments { grouped, .. } = classify(connection, assignment_names(&wanted))?;
     let Some(candidates) = grouped.get(group_id).filter(|values| values.len() > 1) else {
-        return Ok(());
+        return Ok(false);
     };
+    if expected_candidate.is_some_and(|name| !candidates.contains(name)) {
+        return Ok(false);
+    }
     if let Some(SyncValue::Set(ordinary)) = wanted.fields.get_mut("tags") {
         ordinary.retain(|name| !candidates.contains(name));
         if ordinary.is_empty() {
@@ -626,7 +630,8 @@ pub(crate) fn supersede_waiting_choice(
         "UPDATE sync_files SET wanted = ?2 WHERE kind = 'ticket' AND id = ?1",
         params![ticket_id, wanted.to_markdown()],
     )?;
-    mark_dirty(connection, RecordKind::Ticket, ticket_id)
+    mark_dirty(connection, RecordKind::Ticket, ticket_id)?;
+    Ok(true)
 }
 
 pub(super) fn waiting_candidates(

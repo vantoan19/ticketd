@@ -22,7 +22,7 @@ use super::{
     ticket_tags,
 };
 use crate::{
-    Error, SyncKind, SyncPart, SyncRecord, SyncValue, Workspace,
+    Error, SyncKind, SyncPart, SyncRecord, SyncValue, TicketTagColor, Workspace,
     sync_files::{
         MAX_FILE_BYTES, find_record, from_newer_version, resolve_ticket_references, write_source,
     },
@@ -1076,7 +1076,16 @@ fn merge_records(
     remote: &SyncRecord,
 ) -> (SyncRecord, Vec<Conflict>) {
     let empty = BTreeMap::new();
-    let base_fields = base.map_or(&empty, |base| &base.fields);
+    let defaults = if local.kind == SyncKind::TicketTagAppearance && base.is_none() {
+        // Before the first appearance file, the tag's color is already Neutral.
+        BTreeMap::from([(
+            "color".into(),
+            SyncValue::Text(TicketTagColor::Neutral.as_str().into()),
+        )])
+    } else {
+        BTreeMap::new()
+    };
+    let base_fields = base.map_or(&defaults, |base| &base.fields);
     let mut top = merge(base_fields, &local.fields, &remote.fields);
     if local.kind == SyncKind::Ticket
         && [base_fields, &local.fields, &remote.fields]
@@ -1579,6 +1588,22 @@ impl Workspace {
             {
                 stored.base = None;
             }
+            let projected = if kind == SyncKind::Ticket {
+                let incoming = projected_copy(&workspace.connection, &remote)?;
+                let base = stored
+                    .base
+                    .as_ref()
+                    .map(|base| projected_copy(&workspace.connection, base))
+                    .transpose()?;
+                Some((incoming, base))
+            } else {
+                None
+            };
+            let (incoming, base) = projected
+                .as_ref()
+                .map_or((&remote, stored.base.as_ref()), |(incoming, base)| {
+                    (incoming, base.as_ref())
+                });
             let (merged, conflicts) = match local_view(&workspace.connection, kind, id, &stored)? {
                 Some(local) => {
                     if legacy_github_id
@@ -1588,21 +1613,11 @@ impl Workspace {
                         *collision = CollisionHolder::from_record(&local);
                         return Err(Error::SyncFileIdentityCollision);
                     }
-                    if kind == SyncKind::Ticket {
-                        let projected = projected_copy(&workspace.connection, &remote)?;
-                        let base = stored
-                            .base
-                            .as_ref()
-                            .map(|base| projected_copy(&workspace.connection, base))
-                            .transpose()?;
-                        merge_records(base.as_ref(), &local, &projected)
-                    } else {
-                        merge_records(stored.base.as_ref(), &local, &remote)
-                    }
+                    merge_records(base, &local, incoming)
                 }
                 None => {
                     arrived.insert(id.to_owned());
-                    (projected_copy(&workspace.connection, &remote)?, Vec::new())
+                    (incoming.clone(), Vec::new())
                 }
             };
             // Two desktops can each import the same external issue before they
@@ -1670,8 +1685,8 @@ impl Workspace {
                     && conflicts
                         .iter()
                         .any(|conflict| conflict.field == COMMAND_POLICY);
-                let moved = stored.base.as_ref().is_some_and(|base| {
-                    conflict_value(base, &field) != conflict_value(&remote, &field)
+                let moved = base.is_some_and(|base| {
+                    conflict_value(base, &field) != conflict_value(incoming, &field)
                 });
                 if replaced_by_policy
                     || moved

@@ -173,3 +173,22 @@ fn undo_preserves_newer_order_when_predecessor_and_successor_have_crossed() {
         [effort, area]
     );
 }
+
+#[test]
+fn undo_rejects_a_removal_receipt_with_an_invalid_group_id() {
+    let root = tempdir().unwrap();
+    let mut workspace = Workspace::open(root.path().join("workspace.sqlite3")).unwrap();
+    let group = workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let removal = workspace.remove_ticket_tag_group(&group.id).unwrap();
+    let mut invalid = serde_json::to_value(&removal).unwrap();
+    invalid["group"]["id"] = "invalid-group".into();
+    invalid["previous_order"] = serde_json::json!(["invalid-group"]);
+    let invalid = serde_json::from_value(invalid).unwrap();
+
+    assert!(workspace.undo_ticket_tag_group_removal(&invalid).is_err());
+    assert!(workspace.ticket_tag_vocabulary().unwrap().groups.is_empty());
+    workspace.undo_ticket_tag_group_removal(&removal).unwrap();
+    assert_eq!(workspace.ticket_tag_vocabulary().unwrap().groups, [group]);
+}

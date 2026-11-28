@@ -140,6 +140,7 @@ impl TicketTagGroupSelection {
             &ticket_id,
             &self.group_id,
             next.as_deref(),
+            None,
         )?;
         tags::replace_group_value(
             scope,
@@ -381,6 +382,7 @@ impl Workspace {
                 &ticket_id,
                 group_id,
                 next.as_deref(),
+                None,
             )?;
             tags::replace_group_value(
                 scope,

@@ -129,6 +129,7 @@ pub(crate) fn add(
             &ticket_id,
             &group_id,
             Some(&name),
+            None,
         )?;
         return replace_group_value(
             scope,
@@ -188,6 +189,22 @@ pub(crate) fn remove(
 ) -> Result<(), Error> {
     let name = normalize(name)?;
     let ticket_id = scope.editable(reference)?;
+    if let Some(group_id) = ticket_tag_groups::group_of(scope, &name)? {
+        let selected = ticket_tag_groups::selected(scope, &ticket_id, &group_id)?;
+        let previous = selected.as_ref().map(|tag| tag.name.as_str());
+        let is_selected = previous == Some(name.as_str());
+        let cleared = crate::sync::ticket_tags::supersede_waiting_choice(
+            scope,
+            &ticket_id,
+            &group_id,
+            None,
+            (!is_selected).then_some(name.as_str()),
+        )?;
+        if is_selected || cleared {
+            replace_group_value(scope, &ticket_id, previous, None, agent)?;
+        }
+        return Ok(());
+    }
     let changed = scope.execute(
         "DELETE FROM ticket_tags WHERE ticket_id = ?1 AND tag_name = ?2",
         params![ticket_id, name],

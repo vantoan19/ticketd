@@ -298,7 +298,9 @@ Deleting an Automation or an agent sets `trashed`; the file stays, as sync delet
 
 ## What stays on the device
 
-These are never written to a sync file: Project checkout folders and remotes, Attention inbox entries and their read state, recently opened Documents, credentials, source connection settings, the conversation and refresh state fetched from an external source, publication attempts, automatic history entries, the time a ticket or Document last changed, tags no record uses, whether an Automation is on, how far it has read the Workspace event log, Workspace events, and Automation runs.
+These are never written to a sync file: Project checkout folders and remotes, Attention inbox entries and their read state, recently opened Documents, credentials, source connection settings, the conversation and refresh state fetched from an external source, publication attempts, automatic history entries, the time a ticket or Document last changed, whether an Automation is on, how far it has read the Workspace event log, Workspace events, and Automation runs.
+
+Ordinary tags with no assignments and no appearance record stay on the device. Group membership and customized appearances travel even when no ticket uses the tag.
 
 A Project that arrives from another device has no checkout folder or Project remote until set on this device. An Automation that arrives from another device is off until it is switched on on this device, whatever it is on the device it came from. One that is on here and arrives changed so that a step is unfinished, or deleted, is switched off here.
 
@@ -312,7 +314,7 @@ Beside the record folders, a Workspace folder holds:
 
 - `Uploads/` (Google Drive only): the files a person attaches while Files keeps new files in Google Drive and Workspace sync is on Google Drive. They are the person's own files, not Workspace files. The folder carries its own mark, `ticketdUploads` set to the Workspace folder's identity, and never the Workspace folder's mark (`ticketdSync`), so no listing of the Workspace folder reaches it: sync does not read what is inside it as records or Attachments, never writes, renames, replaces or removes anything in it, and keeps no state about it. A Drive file in it that happens to carry a record's marks (`ticketdKind` and `ticketdId`) is not read either. Whichever desktop needs it first creates it, once; a desktop finds it again by its mark, never by its name, and the oldest one is used if two exist. Replacing a Workspace, disconnecting and connecting again leave it as it is. S3 has no such folder: Files cannot keep new files there.
 
-The folder layout in Google Drive, then, is the Workspace folder (named for the Workspace, marked `ticketdSync` with the role `workspace`) holding `tickets/`, `documents/`, `plans/`, `projects/`, `automations/`, `automation_agents/` and `attachments/`, the two JSON files and, once Files uses it, `Uploads/`. Adding `Uploads/` changes no format number: no ticketd before it looks in a folder it does not know.
+In Google Drive, the Workspace folder carries the Workspace name and the `ticketdSync` mark with the role `workspace`. It holds the record folders listed above, `attachments/`, the two JSON files and, once Files uses it, `Uploads/`. Older versions skip folders they do not recognize, including the ticket tag vocabulary folders.
 
 Every desktop writes the two JSON files. A desktop whose write meets a newer file reads it and adds its own entries again, and each sync run puts back an entry of its own that is missing. Editing these files by hand is not supported: an entry that does not validate is ignored.
 
