@@ -74,7 +74,6 @@ describe("the sub-agent view-model contract", () => {
     ];
     for (const { chat, items } of all) {
       const client = createMockChatClient({
-        enabled: true,
         chats: [{ chat, items: items ?? [] }],
       });
       const snapshot = await client.openChat(chat.id);
@@ -128,7 +127,7 @@ describe("the sub-agent view-model contract", () => {
       turn_running: false,
     });
     expect(finished.chat.activity).toBe("idle");
-    const client = createMockChatClient({ enabled: true, chats: [replied] });
+    const client = createMockChatClient({ chats: [replied] });
     expect((await client.overview()).working).toBe(1);
   });
 });

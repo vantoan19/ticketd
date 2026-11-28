@@ -24,15 +24,15 @@ export function topChat(chats: ChatSummary[]): ChatSummary | null {
 
 /**
  * "Chat about this ticket": opens New Chat with the ticket linked, the
- * Project's folder chosen and an unsent prompt. Null while Chat is off or the
+ * Project's folder chosen and an unsent prompt. Null when there is no ticket or the
  * ticket is in Trash.
  */
 export function useChatAboutTicket(
   ticket: ChatTicket | undefined,
   folder: string | null,
 ) {
-  const { enabled, requestChat } = useChatFeature();
-  if (!enabled || !ticket || ticket.trashed) return null;
+  const { requestChat } = useChatFeature();
+  if (!ticket || ticket.trashed) return null;
   const record: TicketRecord = {
     kind: "ticket",
     id: ticket.id,

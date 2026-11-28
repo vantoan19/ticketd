@@ -312,8 +312,6 @@ test("approvals lead with the first linked ticket and keep Chat read and open ac
     <ChatClientContext value={client}>
       <ChatFeatureContext
         value={{
-          enabled: true,
-          setEnabled: async () => {},
           overview: NO_CHAT_OVERVIEW,
           revision: 0,
           openRequest: null,

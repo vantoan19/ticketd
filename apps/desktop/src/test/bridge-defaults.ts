@@ -39,8 +39,15 @@ export function bridgeDefault(
         tickets: [],
         tags: [],
       };
+    case "chat_overview":
+      return { needs_you: 0, unread: 0, app_icon: 0, working: 0 };
+    case "chat_set_notify":
     case "automation_run_taken_over_in":
       return null;
+    case "chat_list":
+    case "chat_harnesses":
+    case "chat_linked_to":
+    case "chat_ticket_agents":
     case "automation_agent_list":
     case "automation_list":
     case "automation_run_list":

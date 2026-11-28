@@ -59,7 +59,7 @@ Rust code logs with `tracing`. The library crates (core, chat host, Automation r
 
 ## Native Chat runtime and storage
 
-Native Chat extends the runtime above. It is experimental and off by default.
+Native Chat extends the runtime above.
 The Rust desktop host supervises a provider process for each active
 Chat, using Codex app-server directly or a packaged TypeScript Claude Agent SDK
 bridge pointed at the user's installed official Claude Code executable. The
@@ -197,11 +197,10 @@ choose **Start fresh** explicitly. Antigravity recovery uses native Sessions
 without transcript replay.
 If exit is unconfirmed, the old generation can only be used for cleanup. Its
 requests expire, new messages stay queued, and the next explicit recovery
-checks for exit before opening a replacement. Turning Chat off or restoring a
-Workspace in the same desktop process preserves that exit check for the same
-Chat. On restore, the next supervisor takes its settings and queue from the
-current Workspace. Tools the previous generation started may still be running
-after its own exit is confirmed.
+checks for exit before opening a replacement. Restoring a Workspace in the same
+desktop process preserves that exit check for the same Chat. The next supervisor
+takes its settings and queue from the current Workspace. Tools the previous
+generation started may still be running after its own exit is confirmed.
 The descriptor excludes unattended use.
 
 ### Persistence and delivery observations
@@ -282,7 +281,7 @@ stopped by the person, notes how many (a Chat notice carrying `sub_agents_stoppe
 the harness process, which is not lost contact (a frame the process still sends while it ends
 opens nothing). The sub-agents the harness did not report ended are recorded as stopped only
 once the process is confirmed gone; when its exit cannot be confirmed they are recorded as lost
-contact (the same goes for ticketd turning Chat off) and Stop answers that it did not stop them.
+contact and Stop answers that it did not stop them.
 It leaves the queue unpaused, so the next message and any later wake still go
 out; Stop during a turn interrupts it and stops every sub-agent with it.
 
@@ -533,7 +532,7 @@ from a run opens asking as before.
 `crates/ticketd-automation-runner` owns the loop and depends only on the core and
 the Chat host, so it is tested without the desktop. The desktop calls one pass at
 start, off the main thread (its Automation commands wait for it), then every five
-seconds while Chat is on and an Automation is on or a run is Queued or Running;
+seconds while an Automation is on or a run is Queued or Running;
 otherwise when the Workspace changes, and at least every 30 seconds. A pass is one
 use of the Workspace. A pass asks the core to queue a run
 for each Workspace event after a switched-on Automation's cursor that matches its
@@ -542,7 +541,7 @@ many are running as the device's runs-at-once setting allows (2 unless changed,
 at most 10; read on every pass, so a change counts from the next run; Settings no
 longer shows it). A run that
 ends also starts the next queued one, but nothing starts while the Chat host is not
-serving (Chat off, Quit, a restore): queued runs wait for it. The core
+serving (during Quit or a restore). Queued runs wait for it. The core
 holds the rules: an event with actor `automation` matches
 nothing, a ticket has one active run per Automation (a partial unique index), and a
 run keeps the Automation definition it was created with. Each of the six event types
@@ -595,10 +594,8 @@ agent working, so a step that started meanwhile is stopped too, and the runner t
 asks the Chat host to close those agents (`ChatHost::end_run_agents`), which
 records the turn as stopped by ticketd (`StopReason::RunEnded`). The desktop
 commands make one call into the runner each. The desktop creates the runner when it
-starts, before any command is served and whether or not Chat is on: creating it ends
-the runs a process that is gone left Running. A Stop of a run that has already ended
-(it finished as the person pressed the button, or a restart ended it) returns the run
-as it ended, not an error. With Chat off the runner only changes the record. An Automation deleted on another desktop and brought here by Workspace
+starts. Creating it ends the runs a previous process left Running. If a run has
+already ended when a person presses Stop, the command returns the finished run. An Automation deleted on another desktop and brought here by Workspace
 sync is treated the same at the runner's next pass: its Queued runs never start
 and its Running runs end as after a local Delete. Run again on a finished run queues a new run for the same Workspace
 event, from the first step of the Automation as it is now; the finished run stays
@@ -760,11 +757,10 @@ classification in the host's readers, beside the shared shell classifier
 
 List rows and counts follow the `chat-overview` event, which comes from the host and
 not from the workspace poll. Each wake rebuilds only the rows of Chats written
-since the last one or whose live state moved. The Experimental switch is a per-computer
-preference kept by the interface; the backend starts with Chat off and is told
-the choice at startup.
+since the last one or whose live state moved. The desktop starts observing Chat
+changes at launch.
 
-Closing the window while Chat is on and either a Chat is working or an
+Closing the window while a Chat is working, a run is going, or an
 Automation is switched on for this device hides the window and shows a tray
 icon; the process, the host, the Automation runner and the page stay, so showing
 the window again attaches to the same work. An Automation that is on counts even
@@ -774,8 +770,8 @@ running window instead of starting a second host
 (`tauri-plugin-single-instance`). Quit from the tray or the system asks in the
 window first, then stops app-owned execution with bounded cleanup before the
 process exits; a run whose agent was stopped that way ends as Needs attention
-when ticketd next starts. With Chat off, or with no Chat working and no
-Automation on, closing the window exits as before.
+when ticketd next starts. Closing the window exits when there is no active Chat
+or run and no Automation is switched on.
 
 Switching an Automation off stops matching and leaves its active runs to finish.
 "Stop it and turn off" also ends its Queued and Running runs as Needs attention in

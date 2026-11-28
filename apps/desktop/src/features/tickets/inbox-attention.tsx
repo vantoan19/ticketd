@@ -87,7 +87,8 @@ export function InboxAttentionProvider({
               [reference, await inboxClient.reminder(reference)] as const,
           ),
         ),
-        chat.enabled ? chats.listChats("active") : Promise.resolve([]),
+        // Ticket updates and reminders are still available if Chat cannot be read.
+        chats.listChats("active").catch(() => []),
         Promise.all(
           reviewRefs.map(
             async (reference) =>
@@ -159,7 +160,7 @@ export function InboxAttentionProvider({
     return () => {
       active = false;
     };
-  }, [change, revision, attempt, chat.enabled, chat.revision, chats]);
+  }, [change, revision, attempt, chat.revision, chats]);
   const needsCount =
     state.approvals.length +
     state.entries.filter((entry) => needsYou(entry, state, new Date(now)))

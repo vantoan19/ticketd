@@ -94,9 +94,7 @@ function header(
           {requestChat ? (
             <ChatFeatureContext
               value={{
-                enabled: true,
                 requestChat,
-                setEnabled: async () => {},
                 overview: NO_CHAT_OVERVIEW,
                 revision: 0,
                 openRequest: null,

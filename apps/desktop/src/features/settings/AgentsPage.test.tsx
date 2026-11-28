@@ -102,13 +102,11 @@ const BOARD = [
   },
 ] as const;
 
-function spied(enabled: boolean, harnesses: unknown[] = [...BOARD]) {
+function spied(harnesses: unknown[] = [...BOARD]) {
   const client = createMockChatClient({
-    enabled,
     harnesses: harnesses as never,
   });
   client.harnesses = vi.fn(client.harnesses);
-  client.installedHarnesses = vi.fn(client.installedHarnesses);
   client.harnessOptions = vi.fn(client.harnessOptions);
   return client;
 }
@@ -156,6 +154,7 @@ function Settings({
   );
 }
 
+const settled = () => act(async () => {});
 const row = (name: string) =>
   within(screen.getByRole("list", { name: "Agents" }))
     .getByText(name)
@@ -165,50 +164,14 @@ const navItem = (name: string) =>
     "button",
     { name: new RegExp(`^${name}`) },
   );
-const chatsSwitch = () => screen.getByRole("switch", { name: /^Chats/ });
-const settled = () => act(async () => {});
-
-test("Chats off: the agents are listed with their versions, and no sign-in is ever checked", async () => {
-  const client = spied(false);
-  render(<Settings client={client} />);
-  await screen.findByRole("list", { name: "Agents" });
-  await settled();
-
-  expect(chatsSwitch().getAttribute("aria-checked")).toBe("false");
-  expect(row("Claude Code").textContent).toContain("Version 2.1.37");
-  expect(row("Codex").textContent).toContain("Version 0.98.0");
-  expect(row("Antigravity").textContent).toContain("Not installed");
-  // No words, no fixes, no chevrons, no Check again.
-  for (const name of ["Claude Code", "Codex", "Antigravity"]) {
-    expect(within(row(name)).queryByRole("button")).toBeNull();
-    expect(row(name).textContent).not.toMatch(/Ready|Not signed in/);
-  }
-  expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
-  expect(screen.queryByText(/never sees your passwords or keys/)).toBeNull();
-
-  // Neither the first read, nor the window regaining focus, nor the page
-  // being opened and left again asks an agent about its sign-in.
-  fireEvent(window, new Event("focus"));
-  await settled();
-  fireEvent.click(navItem("Appearance"));
-  fireEvent.click(navItem("Agents"));
-  await screen.findByRole("list", { name: "Agents" });
-  await settled();
-  expect(client.installedHarnesses).toHaveBeenCalled();
-  expect(client.harnesses).not.toHaveBeenCalled();
-  expect(client.harnessOptions).not.toHaveBeenCalled();
-});
-
-test("Chats off still says where to teach the agents ticketd, and is a page of three sections' worth", async () => {
-  render(<Settings client={spied(false)} />);
+test("Agents links to Agent skills", async () => {
+  render(<Settings client={spied()} />);
   await screen.findByRole("list", { name: "Agents" });
   expect(
     screen.getByRole("heading", { level: 2, name: "On this computer" }),
   ).toBeTruthy();
-  expect(screen.getByText("Experimental")).toBeTruthy();
-  expect(
-    screen.getByText("Not yet tested with every subscription plan."),
-  ).toBeTruthy();
+  expect(screen.queryByRole("switch", { name: /^Chats/ })).toBeNull();
+  expect(screen.queryByText("Experimental")).toBeNull();
   fireEvent.click(
     within(
       screen.getByText(/To let them use ticketd in their own terminal/),
@@ -221,13 +184,10 @@ test("Chats off still says where to teach the agents ticketd, and is a page of t
   ).toBeTruthy();
 });
 
-test("turning Chats on checks each agent's sign-in and shows the word, the fix and a way in", async () => {
-  const client = spied(false);
+test("Agents checks sign-in and shows each agent’s readiness", async () => {
+  const client = spied();
   render(<Settings client={client} />);
   await screen.findByRole("list", { name: "Agents" });
-  expect(client.harnesses).not.toHaveBeenCalled();
-
-  fireEvent.click(chatsSwitch());
   await waitFor(() => expect(client.harnesses).toHaveBeenCalledTimes(1));
   await waitFor(() =>
     expect(row("Claude Code").textContent).toContain("Ready"),
@@ -263,7 +223,7 @@ test("turning Chats on checks each agent's sign-in and shows the word, the fix a
 test("an agent with no known minimum version says only what to install", async () => {
   render(
     <Settings
-      client={spied(true, [
+      client={spied([
         { id: "claude-code", name: "Claude Code", status: "not_installed" },
       ])}
     />,
@@ -275,7 +235,7 @@ test("an agent with no known minimum version says only what to install", async (
 });
 
 test("a missing sign-in has one fix: copying its command", async () => {
-  render(<Settings client={spied(true)} />);
+  render(<Settings client={spied()} />);
   await screen.findByRole("list", { name: "Agents" });
   await waitFor(() =>
     expect(row("Codex").textContent).toContain("Not signed in"),
@@ -294,7 +254,7 @@ test("a missing sign-in has one fix: copying its command", async () => {
 });
 
 test("checks run again when the window regains focus, and Check again runs them too", async () => {
-  const client = spied(true);
+  const client = spied();
   render(<Settings client={client} />);
   await screen.findByRole("list", { name: "Agents" });
   await waitFor(() => expect(client.harnesses).toHaveBeenCalledTimes(1));
@@ -318,7 +278,7 @@ test("checks run again when the window regains focus, and Check again runs them 
 });
 
 test("an agent that could not be checked says so and offers Check again on its row", async () => {
-  const client = spied(true, [
+  const client = spied([
     { id: "claude-code", name: "Claude Code", status: "unknown" },
   ]);
   render(<Settings client={client} />);
@@ -333,7 +293,7 @@ test("an agent that could not be checked says so and offers Check again on its r
 });
 
 test("the nav's dot follows the same check: no usable agent needs setup", async () => {
-  const client = spied(true, [
+  const client = spied([
     { id: "claude-code", name: "Claude Code", status: "not_installed" },
     { id: "codex", name: "Codex", status: "not_installed" },
   ]);
@@ -354,7 +314,7 @@ test("a row opens its agent in place: breadcrumb, back control, sign-in, program
     effort: "high",
     permission: "default",
   });
-  const client = spied(true);
+  const client = spied();
   client.options.set("claude-code", opusOptions());
   render(<Settings client={client} />);
   await screen.findByRole("list", { name: "Agents" });
@@ -410,24 +370,21 @@ test("a row opens its agent in place: breadcrumb, back control, sign-in, program
   ).toBeTruthy();
 });
 
-test.each([true, false])(
-  "Agent skills opens its own page and keeps it selected, with Chats %s",
-  async (chats) => {
-    render(<Settings client={spied(chats)} />);
-    await screen.findByRole("list", { name: "Agents" });
-    fireEvent.click(navItem("Agent skills"));
-    await screen.findByRole("heading", { level: 1, name: "Agent skills" });
-    await settled();
-    expect(
-      screen.getByRole("heading", { level: 1, name: "Agent skills" }),
-    ).toBeTruthy();
-    expect(navItem("Agent skills").getAttribute("aria-current")).toBe("page");
-    expect(navItem("Agents").getAttribute("aria-current")).toBeNull();
-  },
-);
+test("Agent skills opens its own page and keeps it selected", async () => {
+  render(<Settings client={spied()} />);
+  await screen.findByRole("list", { name: "Agents" });
+  fireEvent.click(navItem("Agent skills"));
+  await screen.findByRole("heading", { level: 1, name: "Agent skills" });
+  await settled();
+  expect(
+    screen.getByRole("heading", { level: 1, name: "Agent skills" }),
+  ).toBeTruthy();
+  expect(navItem("Agent skills").getAttribute("aria-current")).toBe("page");
+  expect(navItem("Agents").getAttribute("aria-current")).toBeNull();
+});
 
 test("Escape and the breadcrumb return from an opened agent", async () => {
-  render(<Settings client={spied(true)} initial="agent:codex" />);
+  render(<Settings client={spied()} initial="agent:codex" />);
   await screen.findByRole("heading", { level: 1, name: "Codex" });
   fireEvent.keyDown(document.body, { key: "Escape" });
   expect(
@@ -448,7 +405,7 @@ test("Escape and the breadcrumb return from an opened agent", async () => {
 });
 
 test("an agent that is not signed in shows the same fix in its opened view", async () => {
-  render(<Settings client={spied(true)} initial="agent:codex" />);
+  render(<Settings client={spied()} initial="agent:codex" />);
   await screen.findByRole("heading", { level: 1, name: "Codex" });
   const signIn = () =>
     screen
@@ -469,7 +426,7 @@ test("an agent that is not signed in shows the same fix in its opened view", asy
 });
 
 test("an agent that is not installed offers where to get it, in its opened view", async () => {
-  render(<Settings client={spied(true)} initial="agent:antigravity" />);
+  render(<Settings client={spied()} initial="agent:antigravity" />);
   await screen.findByRole("heading", { level: 1, name: "Antigravity" });
   expect(screen.queryByRole("heading", { name: "Sign-in" })).toBeNull();
   const get = await screen.findByRole("button", { name: /Get Antigravity/ });
@@ -483,7 +440,7 @@ test("an agent that is not installed offers where to get it, in its opened view"
 });
 
 test("Open New Chat leaves Settings for New Chat, starting with this agent", async () => {
-  const client = spied(true);
+  const client = spied();
   client.options.set("claude-code", opusOptions());
   render(<Settings client={client} initial="agent:claude-code" />);
   fireEvent.click(await screen.findByRole("button", { name: "Open New Chat" }));
@@ -495,7 +452,7 @@ test("Open New Chat leaves Settings for New Chat, starting with this agent", asy
 });
 
 test("the Agents page has no notifications row; they live on Attention", async () => {
-  render(<Settings client={spied(true)} />);
+  render(<Settings client={spied()} />);
   await screen.findByRole("list", { name: "Agents" });
   expect(screen.queryByText(/Notify me about Chats/)).toBeNull();
   expect(screen.queryByText("Harnesses")).toBeNull();

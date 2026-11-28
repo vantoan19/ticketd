@@ -40,10 +40,9 @@ export function TicketAgentSession({
   ticket: Ticket | undefined;
   children: (loading: boolean) => ReactNode;
 }) {
-  const { enabled } = useChatFeature();
   const { show } = useStatusLine();
   const { list } = useLinkedChats(
-    ticket && enabled ? { kind: "ticket", id: ticket.id } : null,
+    ticket ? { kind: "ticket", id: ticket.id } : null,
   );
   const reference = ticket?.reference;
   // The latest update is shared with the Ticket page's "Latest update" line,
@@ -76,8 +75,8 @@ export function TicketAgentSession({
     (opening.answered ||
       failure !== null ||
       (latest.value !== undefined && latest.current));
-  const agents = useTicketAgents(ticket && enabled ? ticket.id : null);
-  const ready = Boolean(ticket && answered && (!enabled || (list && agents)));
+  const agents = useTicketAgents(ticket ? ticket.id : null);
+  const ready = Boolean(ticket && answered && list && agents);
   const chats = list?.chats ?? [];
   const projected =
     attention?.chats.filter((chat) =>

@@ -1676,7 +1676,7 @@ export const sentence = (text: string) =>
   /[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`;
 
 /**
- * What turning Chat off or quitting stops, as the subject of a sentence:
+ * What quitting stops, as the subject of a sentence:
  * "1 Chat and 2 runs are", "1 run is". `one` is whether "it" or "them" follows.
  */
 export function stoppingText(chats: number, runs: number) {

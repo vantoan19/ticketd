@@ -40,7 +40,6 @@ function Asked() {
 
 function open(agents = ticketAgentFixtures().one) {
   const client = createMockChatClient({
-    enabled: true,
     ticketAgents: { [ticket.id]: agents },
   });
   render(

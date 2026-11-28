@@ -1909,7 +1909,6 @@ test("a completed Workspace restore clears Chat drafts even when recovery cannot
   const { addQuote } = await import("@/features/chats/quotes");
   const chatId = "restored-common";
   const client = createMockChatClient({
-    enabled: true,
     chats: [
       { chat: chatState({ id: chatId, title: "Common Chat" }), items: [] },
     ],
@@ -3513,15 +3512,6 @@ test.each([
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-test("G then C cannot create a ticket while Chat is off", async () => {
-  bridge.invoke.mockImplementation(bridgeDefault);
-  render(<App />);
-  await screen.findByRole("button", { name: "Attachments" });
-  fireEvent.keyDown(document.body, { key: "g" });
-  fireEvent.keyDown(document.body, { key: "c" });
-  expect(screen.queryByRole("dialog")).toBeNull();
-});
-
 test.each(["fv1", "T-FV11", "Unloaded title"])(
   "palette searches globally for %s and opens the selected Ticket",
   async (query) => {
@@ -3651,12 +3641,12 @@ test("typing and overlays keep G keys; Mod K leaves a rich editor's link shortcu
   expect(screen.getByRole("dialog", { name: "Go anywhere" })).toBeTruthy();
 });
 
-test("G then C opens Chats when the feature is enabled", async () => {
+test("G then C opens Chats", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient } = await import("@/features/chats/mock-client");
   render(
-    <ChatClientContext.Provider value={createMockChatClient({ enabled: true })}>
+    <ChatClientContext.Provider value={createMockChatClient()}>
       <App />
     </ChatClientContext.Provider>,
   );
@@ -3666,6 +3656,7 @@ test("G then C opens Chats when the feature is enabled", async () => {
   await vi.waitFor(() =>
     expect(chatsEntry.getAttribute("aria-current")).toBe("page"),
   );
+  await screen.findByRole("list", { name: "Chats" });
   expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
   expect(
@@ -4582,7 +4573,6 @@ test("palette offers the focused Ticket's linked Chat and opens that Chat", asyn
     await import("@/features/chats/mock-client");
   const tickets = paletteTickets();
   const client = createMockChatClient({
-    enabled: true,
     records: tickets.map((ticket) => ({
       kind: "ticket",
       id: ticket.id,
@@ -5607,7 +5597,7 @@ test("Plan page keeps its view switch in the header and summarizes all members",
 test("ticket state lanes join ranked linked Chats without changing unrelated rows", async () => {
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient } = await import("@/features/chats/mock-client");
-  const client = createMockChatClient({ enabled: true });
+  const client = createMockChatClient();
   let notify = () => {};
   vi.spyOn(client, "subscribeOverview").mockImplementation((listener) => {
     notify = () =>
@@ -6904,7 +6894,6 @@ test.each([
         await import("@/features/chats/mock-client");
       const tickets = paletteTickets();
       const client = createMockChatClient({
-        enabled: true,
         chats: [
           {
             chat: chatState({
@@ -7091,7 +7080,6 @@ test.each([false, true])(
       await import("@/features/chats/mock-client");
     const tickets = paletteTickets();
     const client = createMockChatClient({
-      enabled: true,
       chats: [{ chat: chatState({ id: "late", title: "Late Chat" }) }],
     });
     bridge.invoke.mockImplementation((command: string, args: unknown) =>
@@ -7226,7 +7214,6 @@ test("ticket agent idle update preserves unseen Chat and opens its Activity", as
     await import("@/features/chats/mock-client");
   const tickets = paletteTickets();
   const client = createMockChatClient({
-    enabled: true,
     chats: [
       {
         chat: chatState({
@@ -8050,7 +8037,6 @@ test("Chats distinguishes an unknown list from empty and keeps known rows after 
   const { createMockChatClient, chatState } =
     await import("@/features/chats/mock-client");
   const client = createMockChatClient({
-    enabled: true,
     chats: [{ chat: chatState({ id: "known", title: "Known Chat" }) }],
   });
   const read = client.listChats.bind(client);
@@ -8113,7 +8099,7 @@ test.each([
     const { ChatClientContext } = await import("@/features/chats/client");
     const { createMockChatClient } =
       await import("@/features/chats/mock-client");
-    const client = createMockChatClient({ enabled: true });
+    const client = createMockChatClient();
     const create = vi
       .spyOn(client, "createChat")
       .mockRejectedValueOnce(new Error("Synthetic refusal"));
@@ -8157,7 +8143,7 @@ test.each([
 test("New Chat exposes its complete current pick before the first message", async () => {
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient } = await import("@/features/chats/mock-client");
-  const client = createMockChatClient({ enabled: true });
+  const client = createMockChatClient();
   bridge.invoke.mockImplementation(bridgeDefault);
   render(
     <ChatClientContext value={client}>
@@ -8918,7 +8904,6 @@ test.each([
       read: true,
     };
     const chats = createMockChatClient({
-      enabled: true,
       chats: [
         {
           chat: chatState({
@@ -9524,7 +9509,6 @@ test("Inbox unlinked approvals keep Chat review available and mark all read send
   const { createMockChatClient, chatState } =
     await import("@/features/chats/mock-client");
   const chats = createMockChatClient({
-    enabled: true,
     chats: [
       {
         chat: chatState({
@@ -10823,7 +10807,6 @@ test("Chat Retry repeats a failed steer and removes only the refused queued item
   const { createMockChatClient, chatState } =
     await import("@/features/chats/mock-client");
   const client = createMockChatClient({
-    enabled: true,
     chats: [
       {
         chat: chatState({
@@ -13600,7 +13583,7 @@ async function renderReviewApp(handlers: Record<string, unknown>) {
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient } = await import("@/features/chats/mock-client");
   render(
-    <ChatClientContext value={createMockChatClient({ enabled: true })}>
+    <ChatClientContext value={createMockChatClient()}>
       <App />
     </ChatClientContext>,
   );

@@ -82,7 +82,6 @@ async function open(
   openProject: (id: string) => void = () => {},
 ) {
   const client = createMockChatClient({
-    enabled: true,
     chats,
     records: [
       {
@@ -3697,7 +3696,6 @@ test.each([
 
 test("a first message that was not sent opens the Chat with the text, and New Chat starts over", async () => {
   const mock = createMockChatClient({
-    enabled: true,
     chats: one({ id: "c1", title: "Left behind" }),
   });
   const asked: Parameters<typeof mock.createChat>[0][] = [];
@@ -3767,7 +3765,6 @@ test.each([false, true])(
   "a first-message save failure carries picked files and a screenshot into the created Chat (retried: %s)",
   async (retry) => {
     const mock = createMockChatClient({
-      enabled: true,
       chats: one({ id: "c1", title: "Recovered Chat" }),
     });
     const createChat = vi.fn(async () => ({
@@ -4341,7 +4338,6 @@ test("linking a Project with a folder in New Chat starts the Chat there", async 
 test("New Chat keeps its Project link and removes it from mentions when the Project is archived", async () => {
   const project = { id: "p1", name: "Storefront", path: "", paths: [] };
   const client = createMockChatClient({
-    enabled: true,
     records: [
       { kind: "project", id: project.id, title: project.name },
       { kind: "document", id: "d1", title: "Deployment notes" },

@@ -1263,7 +1263,7 @@ function RecoveredActivity({
 /**
  * "bot {sub-agent title}" after an author: the sub-agent a change is credited
  * to, which opens its view in its Chat. Only where the host knows the Chat (it
- * is on this computer) and Chat is on.
+ * is on this computer).
  */
 function SubAgentCredit({
   credit,
@@ -1275,8 +1275,8 @@ function SubAgentCredit({
   /** In a recorded change's meta, where the separator is spaced text rather than a flex gap. */
   after?: boolean;
 }) {
-  const { enabled, requestChat } = useChatFeature();
-  if (!credit || !enabled) return null;
+  const { requestChat } = useChatFeature();
+  if (!credit) return null;
   return (
     <>
       <span aria-hidden="true">{after ? " · " : "·"}</span>

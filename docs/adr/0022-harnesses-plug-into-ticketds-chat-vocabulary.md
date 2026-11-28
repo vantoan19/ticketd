@@ -8,8 +8,8 @@ vocabulary people see in Chats.
 ## Decision
 
 - **Descriptor.** A data-only catalog in the core gives both the CLI and the
-  Chat host access to harness metadata when the harness is unavailable or
-  Chat is off. Each descriptor declares the permissions its
+  Chat host access to harness metadata even when a harness is unavailable.
+  Each descriptor declares the permissions its
   harness can offer and what it can enforce for an unattended Automation agent,
   such as a command list, read access or a turn cap. A descriptor can also
   declare unattended use unavailable. The host reports which permission choices
