@@ -410,6 +410,33 @@ pub fn list_attachments(limit: u32, offset: u32) -> Result<Vec<Attachment>, Brid
         .map_err(BridgeFailure::from)
 }
 
+#[tauri::command(async)]
+pub fn current_work_attachments() -> Result<ticketd_core::AttachmentCurrentWork, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.current_work_attachments())
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+pub fn finished_attachments(
+    limit: u32,
+    offset: u32,
+) -> Result<Vec<ticketd_core::AttachmentBrowseRow>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.finished_attachments_page(limit, offset))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+pub fn unused_attachments(
+    limit: u32,
+    offset: u32,
+) -> Result<Vec<ticketd_core::AttachmentBrowseRow>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.unused_attachments_page(limit, offset))
+        .map_err(BridgeFailure::from)
+}
+
 #[tauri::command]
 pub async fn search_attachments(
     query: ticketd_core::AttachmentQuery,

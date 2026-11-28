@@ -102,9 +102,12 @@ export function fileType(
  * hold it.
  */
 export function usageWord(usage: AttachmentUsage) {
-  const count = usage.protections.length;
+  return usageCountWord(usage.protections.length, usage.legacy_drafts_pending);
+}
+
+export function usageCountWord(count: number, recoveryPending: boolean) {
   if (count) return `Used in ${count}`;
-  return usage.legacy_drafts_pending ? "Kept for recovery" : "Unused";
+  return recoveryPending ? "Kept for recovery" : "Unused";
 }
 
 /** A file whose bytes ticketd no longer keeps, or is about to delete. */

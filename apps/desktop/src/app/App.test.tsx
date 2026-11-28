@@ -8236,6 +8236,7 @@ test("Attachments folds search in its header and shares the Documents navigator 
   );
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Attachments" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "icon.png" });
   const header = screen
     .getByRole("heading", { name: "Attachments" })
@@ -8285,10 +8286,8 @@ test("Attachments folds search in its header and shares the Documents navigator 
   );
   expect(document.activeElement).toBe(second);
   expect(
-    screen.getByText(
-      "Drop files anywhere on a ticket or Document to attach them. They are kept on this computer.",
-    ),
-  ).toBeTruthy();
+    screen.queryByText(/Drop files anywhere on a ticket or Document/),
+  ).toBeNull();
 });
 
 test.each(["missing", "quarantined", "unavailable"])(
@@ -8361,6 +8360,7 @@ test.each(["missing", "quarantined", "unavailable"])(
     );
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Attachments" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
     fireEvent.click(await screen.findByRole("button", { name: "notes.txt" }));
     const pane = await screen.findByRole("region", { name: "notes.txt" });
     const stage = pane.querySelector(".attachment-preview-stage");
@@ -11250,7 +11250,7 @@ test("an unknown Plan archive failure keeps raw diagnostics behind Details on th
 test.each([
   ["All tickets", "find_tickets"],
   ["Documents", "recent_documents"],
-  ["Attachments", "search_attachments"],
+  ["Attachments", "current_work_attachments"],
 ] as const)(
   "%s keeps its initial count unknown through failure and recovers to known empty",
   async (name, read) => {
@@ -11571,7 +11571,7 @@ test.each(["All tickets", "Plans", "Documents", "Attachments"] as const)(
       "All tickets": "find_tickets",
       Plans: "list_plans",
       Documents: "current_work_documents",
-      Attachments: "search_attachments",
+      Attachments: "current_work_attachments",
     }[name];
     bridge.invoke.mockImplementation((command: string, args) => {
       if (command === read && fail) throw new Error("Cached read unavailable");
@@ -11595,18 +11595,22 @@ test.each(["All tickets", "Plans", "Documents", "Attachments"] as const)(
           unlinked: 0,
           trashed: 0,
         };
-      if (command === "search_attachments")
-        return [
-          {
-            attachment: file,
-            related: false,
-            usage: {
-              eligible: false,
+      if (command === "current_work_attachments")
+        return {
+          groups: [{
+            plan: null,
+            files: [{
+              attachment: file,
+              home: { kind: "document", id: "cached-doc", title: "Cached Document", plan: null, spec: false },
+              used_in: 1,
               legacy_drafts_pending: false,
-              protections: [],
-            },
-          },
-        ];
+            }],
+          }],
+          current: 1,
+          finished: 0,
+          unused: 0,
+          unused_size_bytes: 0,
+        };
       return bridgeDefault(command, args);
     });
     vi.useFakeTimers();
@@ -11962,6 +11966,7 @@ test("Document History and Attachment Cleanup return keyboard focus to their mou
   await user.keyboard("{Escape}");
   await vi.waitFor(() => expect(document.activeElement).toBe(actions));
   await user.click(screen.getByRole("button", { name: "Attachments" }));
+  await user.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: file.display_name });
   const more = screen.getByRole("button", { name: "More library actions" });
   more.focus();
@@ -12138,6 +12143,7 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
   });
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Attachments" }));
+  await user.click(screen.getByRole("radio", { name: "Recent" }));
   await user.click(
     await screen.findByRole("button", { name: file.display_name }),
   );
@@ -13038,6 +13044,7 @@ test("conditional History, Cleanup and Restore dialogs keep their owner through 
     await vi.waitFor(() => expect(history.isConnected).toBe(false));
     await vi.waitFor(() => expect(document.activeElement).toBe(actions));
     await user.click(screen.getByRole("button", { name: "Attachments" }));
+    await user.click(screen.getByRole("radio", { name: "Recent" }));
     await screen.findByRole("button", { name: file.display_name });
     const more = screen.getByRole("button", { name: "More library actions" });
     more.focus();

@@ -2,6 +2,7 @@ import { Channel, convertFileSrc } from "@tauri-apps/api/core";
 import { invoke } from "@/lib/api/bridge-failure";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { lazySchema } from "@/lib/api/lazy-schema";
+import { ticketStatuses } from "@/lib/statuses";
 import { z } from "zod";
 
 export const attachmentSchema = lazySchema(() =>
@@ -19,6 +20,29 @@ export const attachmentSchema = lazySchema(() =>
   }),
 );
 export type Attachment = z.infer<typeof attachmentSchema>;
+export const attachmentHomePlanSchema = lazySchema(() =>
+  z.object({ id: z.string(), name: z.string(), archived: z.boolean() }),
+);
+export const attachmentHomeSchema = lazySchema(() =>
+  z.discriminatedUnion("kind", [
+    z.object({
+      kind: z.literal("ticket"),
+      id: z.string(),
+      reference: z.string(),
+      title: z.string(),
+      status: z.enum(ticketStatuses),
+      plan: attachmentHomePlanSchema.nullable(),
+    }),
+    z.object({
+      kind: z.literal("document"),
+      id: z.string(),
+      title: z.string(),
+      plan: attachmentHomePlanSchema.nullable(),
+      spec: z.boolean(),
+    }),
+  ]),
+);
+export type AttachmentHome = z.infer<typeof attachmentHomeSchema>;
 export const attachmentUsageSchema = lazySchema(() =>
   z.object({
     eligible: z.boolean(),
@@ -58,6 +82,29 @@ const attachmentSearchResultSchema = lazySchema(() =>
 export type AttachmentSearchResult = z.infer<
   typeof attachmentSearchResultSchema
 >;
+const attachmentBrowseRowSchema = lazySchema(() =>
+  z.object({
+    attachment: attachmentSchema,
+    home: attachmentHomeSchema.nullable(),
+    used_in: z.number().int().nonnegative(),
+    legacy_drafts_pending: z.boolean(),
+  }),
+);
+export type AttachmentBrowseRow = z.infer<typeof attachmentBrowseRowSchema>;
+const attachmentCurrentWorkSchema = lazySchema(() =>
+  z.object({
+    groups: z.array(z.object({
+      plan: attachmentHomePlanSchema.nullable(),
+      files: z.array(attachmentBrowseRowSchema),
+    })),
+    current: z.number().int().nonnegative(),
+    finished: z.number().int().nonnegative(),
+    unused: z.number().int().nonnegative(),
+    unused_size_bytes: z.number().int().nonnegative(),
+  }),
+);
+export type AttachmentCurrentWork = z.infer<typeof attachmentCurrentWorkSchema>;
+
 const previewSchema = lazySchema(() =>
   z.object({
     attachment: attachmentSchema,
@@ -444,6 +491,21 @@ export const attachments = {
     return z
       .array(attachmentSearchResultSchema)
       .parse(await invoke("search_attachments", { query }));
+  },
+  async currentWork() {
+    return attachmentCurrentWorkSchema.parse(
+      await invoke("current_work_attachments"),
+    );
+  },
+  async finished(offset: number) {
+    return z.array(attachmentBrowseRowSchema).parse(
+      await invoke("finished_attachments", { limit: 50, offset }),
+    );
+  },
+  async unused(offset: number) {
+    return z.array(attachmentBrowseRowSchema).parse(
+      await invoke("unused_attachments", { limit: 50, offset }),
+    );
   },
   async rename(id: string, displayName: string, requestId: string) {
     return attachmentSchema.parse(

@@ -169,6 +169,7 @@ export const SHORTCUTS = [
         [["↑"], ["↓"], ["J"], ["K"], ["Home"], ["End"]],
         "Move between Attachments",
       ],
+      ["attachments-fold", [["←"], ["→"]], "Fold or unfold a file group"],
       ["attachments-add", [["Mod", "Shift", "U"]], "Add files"],
       ["attachments-open", [["O"]], "Open file"],
       ["attachments-more", [["."]], "More file actions"],

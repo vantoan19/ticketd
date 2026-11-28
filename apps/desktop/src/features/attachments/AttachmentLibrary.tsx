@@ -6,7 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
 } from "react";
 import {
   Ellipsis,
@@ -15,11 +14,9 @@ import {
   Plus,
   Search,
   SearchX,
-  UploadCloud,
 } from "lucide-react";
 import { Badge, FilterChip } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Count } from "@/components/ui/count";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -36,9 +33,9 @@ import { PaneHeader, PaneHeaderButton } from "@/components/ui/list-header";
 import { Pager } from "@/components/ui/pager";
 import { Progress } from "@/components/ui/progress";
 import { NavigatorSearch } from "@/components/ui/navigator";
-import { focusNavigatorRow } from "@/lib/navigator";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { useGroupedListFocus, type GroupedListItemProps } from "@/components/ui/use-grouped-list";
 import { Item } from "@/components/ui/item";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   ariaKeyShortcuts,
   matchesShortcut,
@@ -55,6 +52,7 @@ import {
   attachments,
   type Attachment,
   type AttachmentSearchResult,
+  type AttachmentBrowseRow,
   type AttachmentState,
 } from "@/lib/api/attachments";
 import { describeFailure } from "@/lib/api/describe-failure";
@@ -66,7 +64,8 @@ import { AttachmentPreviewPane } from "./AttachmentPreview";
 import { AttachmentThumbnail } from "./AttachmentThumbnail";
 import { PurgeAttachment } from "./PurgeAttachment";
 import { RemoveRemoteAttachment } from "./RemoveRemoteAttachment";
-import { fileType, purged, stateWord, usageWord } from "./file-words";
+import { fileType, purged, stateWord, usageWord, usageCountWord } from "./file-words";
+import { AttachmentWorkList, useAttachmentWork } from "./AttachmentWorkList";
 import { formatSize } from "./format-size";
 import { ATTACHMENT_PAGE, useAttachmentSearch } from "./use-attachment-search";
 import "./attachment-library.css";
@@ -78,13 +77,6 @@ const STATE_NAMES: Record<AttachmentState, string> = {
   quarantined: "Quarantined",
 };
 
-/**
- * The Attachments library: files work like tickets, a list and a preview
- * (S17). The list pane has a 48px header (title, count, Search, Filters, "…",
- * Add files) and two-line rows (name; "PNG image · 2.1 KB · Used in 1 · 4h")
- * with a state word where needed and one "…" revealed on hover. The chosen
- * file opens in the detail pane beside it. Outcomes go to the status line.
- */
 export type AttachmentCommands = {
   search: (() => void) | null;
   add: (() => void) | null;
@@ -113,6 +105,7 @@ function Library({
 }) {
   const statusLine = useStatusLine();
   const openSettings = useContext(SettingsNavigation);
+  const [view, setView] = useState<"current" | "recent">("current");
   const [search, setSearch] = useState("");
   const [searching, setSearching] = useState(false);
   const [state, setState] = useState<AttachmentState>("all");
@@ -125,9 +118,8 @@ function Library({
   const [selected, setSelected] = useState<Attachment | null>(null);
   const [renameRequest, setRenameRequest] = useState(0);
   const addTrigger = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLUListElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const searchTrigger = useRef<HTMLButtonElement>(null);
-  const [focused, setFocused] = useState<string | null>(null);
   const [previewCommands, setPreviewCommands] =
     useState<AttachmentPreviewCommands | null>(null);
   const returnRow = useRef<string | null>(null);
@@ -171,26 +163,28 @@ function Library({
   const [hovered, setHovered] = useState(false);
   const [listFocused, setListFocused] = useState(false);
   const changed = () => setRefresh((value) => value + 1);
+  const showCurrent = view === "current" && !searching;
+  const holdLiveChanges = hovered || listFocused;
   const { files, loading, pending, error, answered, more, known } =
-    useAttachmentSearch(
-      search,
-      state,
-      null,
-      limit,
-      refresh,
-      hovered || listFocused,
-    );
-  // Nothing at all in the workspace: no search, filters, Clean up or preview.
-  const libraryEmpty =
-    !loading &&
-    !error &&
-    files.length === 0 &&
-    answered.search.trim() === "" &&
-    answered.state === "all";
+    useAttachmentSearch(search, state, null, limit, refresh, holdLiveChanges, !showCurrent);
+  const current = useAttachmentWork(showCurrent, refresh, holdLiveChanges);
+  const hasCurrentFiles = Boolean(
+    current.work && current.work.current + current.finishedCount + current.unusedCount > 0,
+  );
+  const libraryEmpty = showCurrent
+    ? current.work !== null && !hasCurrentFiles
+    : !loading && !error && files.length === 0 && answered.search.trim() === "" && answered.state === "all";
+  const visibleFiles = showCurrent ? current.visibleFiles : files;
   const availability = useAvailability(
-    files
+    visibleFiles
       .filter(({ attachment }) => attachment.kind === "local_snapshot")
       .map(({ attachment }) => attachment.id),
+  );
+  const roving = useGroupedListFocus(
+    list,
+    showCurrent ? current.visibleIds : files.map(({ attachment }) => attachment.id),
+    "attachments-move",
+    selected?.id,
   );
   function restore(file: Attachment) {
     void attachments
@@ -282,18 +276,6 @@ function Library({
       </>
     );
   }
-  function onListKey(event: KeyboardEvent<HTMLUListElement>) {
-    if (!matchesShortcut(event, "attachments-move")) return;
-    const rows = Array.from(
-      list.current?.querySelectorAll<HTMLButtonElement>(
-        "[data-slot='attachment-row']",
-      ) ?? [],
-    );
-    if (!rows.includes(document.activeElement as HTMLButtonElement)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    focusNavigatorRow(rows, document.activeElement, event.key);
-  }
   const query = answered.search.trim();
   const showAll = () => {
     setState("all");
@@ -301,12 +283,8 @@ function Library({
   };
   const header = (
     <PaneHeader
-      title="Attachments"
-      {...(!libraryEmpty &&
-        !query &&
-        state === "all" &&
-        !more &&
-        known && { count: <Count>{files.length}</Count> })}
+      title="Files"
+      hideTitle
       titleEditor={
         searching ? (
           <NavigatorSearch
@@ -322,7 +300,7 @@ function Library({
       }
       actions={
         <>
-          {!libraryEmpty && !searching && (
+          {!searching && (
             <IconButton
               ref={searchTrigger}
               label="Search files"
@@ -333,7 +311,7 @@ function Library({
               <Search />
             </IconButton>
           )}
-          {!libraryEmpty && (
+          {(view === "recent" || searching) && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <PaneHeaderButton
@@ -360,6 +338,15 @@ function Library({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
+          <IconButton
+            label="Add files"
+            shortcut={shortcutLabel("attachments-add")}
+            ref={addTrigger}
+            aria-keyshortcuts={ariaKeyShortcuts("attachments-add")}
+            onClick={() => setPicker(true)}
+          >
+            <Plus aria-hidden="true" />
+          </IconButton>
           {(!libraryEmpty || openSettings) && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -375,80 +362,90 @@ function Library({
                 )}
                 {openSettings && (
                   <DropdownMenuItem onSelect={() => openSettings("files")}>
-                    Storage settings
+                    Files settings
                   </DropdownMenuItem>
                 )}
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          <IconButton
-            label="Add files"
-            shortcut={shortcutLabel("attachments-add")}
-            ref={addTrigger}
-            className="ml-1"
-            aria-keyshortcuts={ariaKeyShortcuts("attachments-add")}
-            onClick={() => setPicker(true)}
-          >
-            <Plus aria-hidden="true" />
-          </IconButton>
         </>
       }
-    />
+    >
+      {!searching && (
+        <SegmentedControl
+          aria-label="Files view"
+          className="auto-cols-auto"
+          value={view}
+          onValueChange={setView}
+          options={[
+            {
+              value: "current",
+              label: "Current work",
+              ...(current.work ? { count: current.work.current } : {}),
+            },
+            { value: "recent", label: "Recent" },
+          ]}
+        />
+      )}
+    </PaneHeader>
   );
-  let body;
-  if (error && !known)
-    body = <FailureState failure={error} onRetry={changed} />;
-  else if (loading)
-    body = (
-      <EmptyState size="inline" role="status" description="Loading files…" />
-    );
-  else if (libraryEmpty)
-    body = (
-      <EmptyState
-        icon={<Paperclip />}
-        title={emptyCopy("attachments").title}
-        description={emptyCopy("attachments").sentence}
+  const renderRow = (row: AttachmentSearchResult | AttachmentBrowseRow) => {
+    const file = row.attachment;
+    return (
+      <FileRow
+        key={file.id}
+        row={row}
+        availability={availability.of(file.id)}
+        availabilityKnown={availability.known}
+        open={selected?.id === file.id}
+        roving={roving.item(file.id)}
+        onOpen={() => setSelected(file)}
+        menu={fileActions(file, false)}
       />
     );
+  };
+  const empty = (
+    <EmptyState
+      icon={<Paperclip />}
+      title={emptyCopy("attachments").title}
+      description={emptyCopy("attachments").sentence}
+    />
+  );
+  const loadingFiles = (
+    <EmptyState size="inline" role="status" description="Loading files…" />
+  );
+  let body;
+  if (showCurrent) {
+    if (current.failure && !current.work)
+      body = <FailureState failure={current.failure} onRetry={changed} />;
+    else if (!current.work) body = loadingFiles;
+    else if (libraryEmpty) body = empty;
+    else body = (
+      <AttachmentWorkList
+        view={current}
+        item={roving.item}
+        renderRow={renderRow}
+        onCleanup={() => setCleanup(true)}
+      />
+    );
+  } else if (error && !known)
+    body = <FailureState failure={error} onRetry={changed} />;
+  else if (loading) body = loadingFiles;
+  else if (libraryEmpty) body = empty;
   else if (!files.length)
     body = (
       <NoFiles
         search={query}
         state={answered.state}
-        onClearSearch={() => {
-          setSearch("");
-          setSearching(false);
-        }}
+        onClearSearch={closeSearch}
         onShowAll={showAll}
       />
     );
-  else {
-    const focusable =
-      files.find(
-        ({ attachment }) => attachment.id === (focused ?? selected?.id),
-      )?.attachment.id ?? files[0]?.attachment.id;
+  else
     body = (
       <>
-        <ul
-          ref={list}
-          className="attachment-rows"
-          aria-label="Files"
-          aria-busy={pending}
-          onKeyDown={onListKey}
-        >
-          {files.map((row) => (
-            <FileRow
-              key={row.attachment.id}
-              row={row}
-              availability={availability.of(row.attachment.id)}
-              availabilityKnown={availability.known}
-              open={selected?.id === row.attachment.id}
-              tabbable={focusable === row.attachment.id}
-              onFocus={() => setFocused(row.attachment.id)}
-              onOpen={() => setSelected(row.attachment)}
-              menu={fileActions(row.attachment, false)}
-            />
-          ))}
+        <ul className="attachment-rows" aria-label="Files" aria-busy={pending}>
+          {files.map(renderRow)}
         </ul>
         {more && (
           <Pager
@@ -460,7 +457,9 @@ function Library({
         )}
       </>
     );
-  }
+  const staleReadFailure = showCurrent
+    ? current.work && current.failure
+    : known && error;
   return (
     <div
       className="attachment-workspace"
@@ -513,7 +512,7 @@ function Library({
     >
       <section
         className="attachment-list-pane"
-        aria-label="Attachments"
+        aria-label="Files"
         onPointerEnter={() => setHovered(true)}
         onPointerLeave={() => setHovered(false)}
         onFocusCapture={() => setListFocused(true)}
@@ -523,7 +522,7 @@ function Library({
         }}
       >
         {header}
-        {state !== "all" && !libraryEmpty && (
+        {!showCurrent && state !== "all" && !libraryEmpty && (
           <div className="attachment-chip-row">
             <FilterChip
               dimension="Show"
@@ -533,22 +532,11 @@ function Library({
             />
           </div>
         )}
-        <div className="attachment-list-scroll">
-          {error && known && (
-            <FailureAlert failure={error} onRetry={changed} size="compact" />
+        <div className="attachment-list-scroll" ref={list}>
+          {staleReadFailure && (
+            <FailureAlert failure={staleReadFailure} onRetry={changed} size="compact" />
           )}
           {body}
-          {!loading && !error && !libraryEmpty && (
-            <div className="attachment-drop-hint">
-              <Alert role="note" presentation="hint">
-                <UploadCloud aria-hidden="true" />
-                <AlertDescription>
-                  Drop files anywhere on a ticket or Document to attach them.
-                  They are kept on this computer.
-                </AlertDescription>
-              </Alert>
-            </div>
-          )}
         </div>
       </section>
       {!libraryEmpty && (
@@ -564,7 +552,7 @@ function Library({
               menuItems={fileActions(selected, true)}
             />
           ) : (
-            files.length > 0 && (
+            (showCurrent ? hasCurrentFiles : files.length > 0) && (
               <EmptyState
                 size="hint"
                 className="flex-1"
@@ -643,26 +631,25 @@ function FileRow({
   availability,
   availabilityKnown,
   open,
-  tabbable,
+  roving,
   onOpen,
-  onFocus,
   menu,
 }: {
-  row: AttachmentSearchResult;
+  row: AttachmentSearchResult | AttachmentBrowseRow;
   availability: Availability | undefined;
   /** Until the desktop's copies are known, a file in the sync storage is not called missing. */
   availabilityKnown: boolean;
   open: boolean;
-  tabbable: boolean;
+  roving: GroupedListItemProps;
   onOpen: () => void;
-  onFocus: () => void;
   menu: React.ReactNode;
 }) {
-  const { attachment: file, usage } = row;
+  const file = row.attachment;
+  const usage = "usage" in row ? usageWord(row.usage) : usageCountWord(row.used_in, row.legacy_drafts_pending);
   const downloading = availability?.state === "downloading";
   const notDownloaded = availability?.state === "not_downloaded";
   const missing =
-    Boolean(row.missing) && availabilityKnown && !notDownloaded && !downloading;
+    "missing" in row && Boolean(row.missing) && availabilityKnown && !notDownloaded && !downloading;
   const state = stateWord(file, missing);
   const storage =
     file.kind === "external_reference"
@@ -676,7 +663,7 @@ function FileRow({
   const caption = [
     fileType(file.original_filename).word,
     file.size_bytes !== null && formatSize(file.size_bytes),
-    usageWord(usage),
+    usage,
     storage,
   ]
     .filter(Boolean)
@@ -693,15 +680,14 @@ function FileRow({
           aria-label={file.display_name}
           aria-describedby={captionId}
           aria-current={open || undefined}
-          tabIndex={tabbable ? 0 : -1}
+          {...roving}
           onClick={onOpen}
-          onFocus={onFocus}
-          aria-keyshortcuts={ariaKeyShortcuts("attachments-move") + " Enter"}
+          aria-keyshortcuts={roving["aria-keyshortcuts"] + " Enter"}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();
               onOpen();
-            }
+            } else roving.onKeyDown(event);
           }}
         >
           <AttachmentThumbnail file={file} size="navigator" />
