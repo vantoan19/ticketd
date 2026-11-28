@@ -3664,6 +3664,8 @@ test("the context popover opens the other Chats here and the Project's tickets",
 });
 
 test("the context popover holds the harness, folder, branch and the other Chats sharing the folder", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const user = userEvent.setup();
   const client = await open(
     one({
       id: "c1",
@@ -3702,8 +3704,19 @@ test("the context popover holds the harness, folder, branch and the other Chats 
   expect(popover.textContent).toContain("Web App");
   // The harness's own settings sentence is #367's, not this popover's (#307).
   expect(popover.textContent).not.toContain("Uses your Codex settings.");
-  fireEvent.click(within(popover).getByRole("button", { name: /^Open in / }));
+  await user.tab();
+  expect(document.activeElement).toBe(
+    within(popover).getByRole("button", { name: "Copy path" }),
+  );
+  await user.tab();
+  expect(document.activeElement).toBe(
+    within(popover).getByRole("button", { name: "Open in Finder" }),
+  );
+  await user.keyboard("{Enter}");
   await waitFor(() => expect(client.openedFiles).toEqual(["~/code/web-app"]));
+  expect(document.activeElement).toBe(
+    within(popover).getByRole("button", { name: "Open in Finder" }),
+  );
 });
 
 test("after reopening the window the view says it is catching up while work continues", async () => {

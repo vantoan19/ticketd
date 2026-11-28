@@ -10,7 +10,6 @@
   justify-content: space-between;
   padding: 4px 12px 4px 16px;
   border-radius: 0;
-  color: var(--popover-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   font-weight: 400;
@@ -18,10 +17,29 @@
   white-space: normal;
 }
 
+.ui-button.ui-button-popover-row:where(
+    :not(:disabled, [aria-disabled="true"])
+  ) {
+  color: var(--popover-foreground);
+}
+
 .ui-button.ui-button-popover-row:focus-visible {
   outline-offset: -2px;
 }
 
+.ui-popover-footer-label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
 .ui-button-popover-row > svg:last-child {
   color: var(--muted-foreground);
+}
+
+.ui-button-popover-row[aria-expanded="true"] > svg:last-child {
+  transform: rotate(90deg);
 }

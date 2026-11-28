@@ -20,9 +20,14 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   Popover,
+  PopoverBody,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import {
+  PopoverFooter,
+  PopoverFooterRow,
+} from "@/components/ui/popover-footer";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useCopy } from "@/components/ui/use-copy";
@@ -316,11 +321,10 @@ function PlacesGroup({ chat }: { chat: ChatState }) {
   const count = folder.shared_with.length;
   if (folder.missing && count === 0 && !folder.project) return null;
   return (
-    <div className="chat-pop-rows">
+    <PopoverFooter>
       {!folder.missing && (
-        <Button
-          variant="ghost"
-          size="sm"
+        <PopoverFooterRow
+          external
           onClick={() =>
             void client.openFolder(chat.id).then(
               () => setFailure(""),
@@ -330,34 +334,27 @@ function PlacesGroup({ chat }: { chat: ChatState }) {
           }
         >
           Open in {fileManagerName()}
-        </Button>
+        </PopoverFooterRow>
       )}
-      {failure && <small role="alert">{failure}</small>}
+      {failure && (
+        <small className="chat-pop-reveal-failure" role="alert">
+          {failure}
+        </small>
+      )}
       {count > 0 && (
         <>
-          <Button
-            variant="ghost"
-            size="sm"
+          <PopoverFooterRow
             aria-expanded={others}
             aria-controls={othersId}
             onClick={() => setOthers((open) => !open)}
           >
-            <span className="chat-pop-truncate">
-              {count} other {count === 1 ? "Chat" : "Chats"} here
-            </span>
-            {others ? (
-              <ChevronDown aria-hidden />
-            ) : (
-              <ChevronRight aria-hidden />
-            )}
-          </Button>
+            {count} other {count === 1 ? "Chat" : "Chats"} here
+          </PopoverFooterRow>
           {others && (
-            <div id={othersId} className="chat-pop-sublist">
+            <div id={othersId}>
               {folder.shared_with.map((other) => (
-                <Button
+                <PopoverFooterRow
                   key={other.id}
-                  variant="ghost"
-                  size="sm"
                   onClick={() =>
                     requestChat({
                       kind: "open",
@@ -366,8 +363,8 @@ function PlacesGroup({ chat }: { chat: ChatState }) {
                     })
                   }
                 >
-                  <span className="chat-pop-truncate">{other.title}</span>
-                </Button>
+                  <span className="chat-pop-truncate ms-3">{other.title}</span>
+                </PopoverFooterRow>
               ))}
             </div>
           )}
@@ -375,25 +372,24 @@ function PlacesGroup({ chat }: { chat: ChatState }) {
       )}
       {folder.project &&
         (openProject ? (
-          <Button
-            variant="ghost"
-            size="sm"
+          <PopoverFooterRow
             aria-label={`Open tickets of ${folder.project.title}`}
             onClick={() => folder.project && openProject(folder.project.id)}
           >
             <ProjectIcon project={folder.project} />
-            <span className="chat-pop-truncate">{folder.project.title}</span>
+            <span className="chat-pop-truncate flex-1">
+              {folder.project.title}
+            </span>
             <span className="chat-pop-aside">Project</span>
-            <ChevronRight aria-hidden />
-          </Button>
+          </PopoverFooterRow>
         ) : (
-          <p className="chat-pop-line chat-pop-row">
+          <p className="chat-pop-line chat-pop-project">
             <ProjectIcon project={folder.project} />
             <span className="chat-pop-truncate">{folder.project.title}</span>
             <span className="chat-pop-aside">Project</span>
           </p>
         ))}
-    </div>
+    </PopoverFooter>
   );
 }
 
@@ -412,18 +408,22 @@ function ContextPanel({
   contextRef?: RefObject<HTMLElement | null>;
 }) {
   return (
-    <div className="chat-pop">
-      <FolderGroup chat={chat} />
-      <HarnessGroup chat={chat} />
-      {chat.context && (
-        <ContextGroup
-          context={chat.context}
-          asOf={asOf}
-          groupRef={contextRef}
-        />
-      )}
+    <>
+      <PopoverBody>
+        <div className="chat-pop">
+          <FolderGroup chat={chat} />
+          <HarnessGroup chat={chat} />
+          {chat.context && (
+            <ContextGroup
+              context={chat.context}
+              asOf={asOf}
+              groupRef={contextRef}
+            />
+          )}
+        </div>
+      </PopoverBody>
       <PlacesGroup chat={chat} />
-    </div>
+    </>
   );
 }
 
@@ -460,6 +460,7 @@ export function ChatContext({
       <PopoverContent
         align="end"
         aria-label="Chat context"
+        variant="form-footer"
         className="w-70"
         // Focus the popover, not its first button: a ring on Copy read as a
         // selected state (LIVE2-6). Tab still reaches every control.
@@ -522,6 +523,7 @@ export function ContextCount({
       <PopoverContent
         align="end"
         aria-label="Chat context"
+        variant="form-footer"
         className="w-70"
         onOpenAutoFocus={(event) => {
           event.preventDefault();

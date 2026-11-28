@@ -184,11 +184,7 @@
   fill: none;
   stroke-width: 2;
 }
-.ticket-blockers-popover {
-  max-height: calc(var(--radix-popover-content-available-height) - 32px);
-  overflow: auto;
-}
-.ticket-blockers-popover .rail-row {
+.ticket-blockers-list .rail-row {
   margin: 0;
   width: 100%;
   max-width: 100%;
@@ -196,7 +192,6 @@
   text-align: start;
   overflow-wrap: anywhere;
 }
-.ticket-blockers-footer,
 .ticket-closing-line,
 .ticket-source-state,
 .source-card-summary {
@@ -205,7 +200,6 @@
   gap: 6px;
   min-width: 0;
 }
-.ticket-blockers-footer,
 .ticket-closing-line,
 .source-card-summary {
   flex-wrap: wrap;
@@ -300,12 +294,6 @@
   gap: 0 8px;
   max-width: 100%;
   margin-inline-start: auto;
-}
-.rail-source-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-left: -12px;
 }
 .rail-source > .ui-button {
   margin-left: -12px;
