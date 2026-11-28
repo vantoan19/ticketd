@@ -93,10 +93,12 @@ const attachmentBrowseRowSchema = lazySchema(() =>
 export type AttachmentBrowseRow = z.infer<typeof attachmentBrowseRowSchema>;
 const attachmentCurrentWorkSchema = lazySchema(() =>
   z.object({
-    groups: z.array(z.object({
-      plan: attachmentHomePlanSchema.nullable(),
-      files: z.array(attachmentBrowseRowSchema),
-    })),
+    groups: z.array(
+      z.object({
+        plan: attachmentHomePlanSchema.nullable(),
+        files: z.array(attachmentBrowseRowSchema),
+      }),
+    ),
     current: z.number().int().nonnegative(),
     finished: z.number().int().nonnegative(),
     unused: z.number().int().nonnegative(),
@@ -498,14 +500,14 @@ export const attachments = {
     );
   },
   async finished(offset: number) {
-    return z.array(attachmentBrowseRowSchema).parse(
-      await invoke("finished_attachments", { limit: 50, offset }),
-    );
+    return z
+      .array(attachmentBrowseRowSchema)
+      .parse(await invoke("finished_attachments", { limit: 50, offset }));
   },
   async unused(offset: number) {
-    return z.array(attachmentBrowseRowSchema).parse(
-      await invoke("unused_attachments", { limit: 50, offset }),
-    );
+    return z
+      .array(attachmentBrowseRowSchema)
+      .parse(await invoke("unused_attachments", { limit: 50, offset }));
   },
   async rename(id: string, displayName: string, requestId: string) {
     return attachmentSchema.parse(

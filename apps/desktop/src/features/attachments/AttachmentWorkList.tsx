@@ -40,8 +40,7 @@ export function useAttachmentWork(
         setFailure(null);
       },
       (reason: unknown) => {
-        if (current)
-          setFailure(describeFailure(reason, "load Current work"));
+        if (current) setFailure(describeFailure(reason, "load Current work"));
       },
     );
     return () => {

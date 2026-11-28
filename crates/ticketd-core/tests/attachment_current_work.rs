@@ -55,7 +55,10 @@ fn files_of_current_work_follow_plans_and_cluster_in_their_homes_order() {
         .iter()
         .enumerate()
         .map(|(i, file)| {
-            format!("[File {i}][{i}]\n\n[{i}]: {}", workspace.attachment_uri(&file.id).unwrap())
+            format!(
+                "[File {i}][{i}]\n\n[{i}]: {}",
+                workspace.attachment_uri(&file.id).unwrap()
+            )
         })
         .collect::<Vec<_>>()
         .join("\n\n");
@@ -122,27 +125,67 @@ fn files_of_current_work_follow_plans_and_cluster_in_their_homes_order() {
         .unwrap();
 
     let view = workspace.current_work_attachments().unwrap();
-    assert_eq!((view.current, view.finished, view.unused, view.unused_size_bytes), (7, 1, 2, 6));
     assert_eq!(
-        view.groups.iter().map(|group| group.plan.as_ref().map(|plan| plan.name.as_str())).collect::<Vec<_>>(),
+        (
+            view.current,
+            view.finished,
+            view.unused,
+            view.unused_size_bytes
+        ),
+        (7, 1, 2, 6)
+    );
+    assert_eq!(
+        view.groups
+            .iter()
+            .map(|group| group.plan.as_ref().map(|plan| plan.name.as_str()))
+            .collect::<Vec<_>>(),
         [Some("Newer plan"), Some("Older plan"), None]
     );
-    let groups = view.groups.iter().map(|group| {
-        group.files.iter().map(|row| row.attachment.id.as_str()).collect::<Vec<_>>()
-    }).collect::<Vec<_>>();
-    assert_eq!(groups[0], [&older.id, &newer.id, &shown[0].id, &shown[1].id]);
+    let groups = view
+        .groups
+        .iter()
+        .map(|group| {
+            group
+                .files
+                .iter()
+                .map(|row| row.attachment.id.as_str())
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        groups[0],
+        [&older.id, &newer.id, &shown[0].id, &shown[1].id]
+    );
     assert_eq!(groups[1], [&oldest.id]);
     assert_eq!(groups[2], [&unplanned.id, &linked.id]);
-    assert!(matches!(view.groups[0].files[2].home, Some(AttachmentHome::Document { spec: true, .. })));
+    assert!(matches!(
+        view.groups[0].files[2].home,
+        Some(AttachmentHome::Document { spec: true, .. })
+    ));
     assert_eq!(view.groups[0].files[2].attachment.size_bytes, Some(1));
     assert_eq!(view.groups[0].files[0].used_in, 1);
 
-    assert_eq!(workspace.finished_attachments_page(1, 0).unwrap()[0].attachment.id, finished.id);
-    assert!(workspace.finished_attachments_page(1, 1).unwrap().is_empty());
+    assert_eq!(
+        workspace.finished_attachments_page(1, 0).unwrap()[0]
+            .attachment
+            .id,
+        finished.id
+    );
+    assert!(
+        workspace
+            .finished_attachments_page(1, 1)
+            .unwrap()
+            .is_empty()
+    );
     let first_unused = workspace.unused_attachments_page(1, 0).unwrap();
     assert_eq!(first_unused[0].attachment.id, draft.id);
     assert_eq!(first_unused[0].home, None);
     assert_eq!(first_unused[0].used_in, 1);
-    assert_eq!(workspace.unused_attachments_page(1, 1).unwrap()[0].attachment.id, unused.id);
+    assert_eq!(
+        workspace.unused_attachments_page(1, 1).unwrap()[0]
+            .attachment
+            .id,
+        unused.id
+    );
     assert!(workspace.unused_attachments_page(1, 2).unwrap().is_empty());
 }

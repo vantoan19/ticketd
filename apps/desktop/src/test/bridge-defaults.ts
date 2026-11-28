@@ -80,7 +80,13 @@ export function bridgeDefault(
     case "list_sources": // no built-in connector unless a test supplies one
       return [];
     case "current_work_attachments":
-      return { groups: [], current: 0, finished: 0, unused: 0, unused_size_bytes: 0 };
+      return {
+        groups: [],
+        current: 0,
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
     case "count_tickets":
       return {
         total: 0,
