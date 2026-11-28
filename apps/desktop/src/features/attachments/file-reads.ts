@@ -3,6 +3,7 @@ import {
   type AttachmentBrowseRow,
   type AttachmentBrowseSort,
   type AttachmentBrowseType,
+  type AttachmentContactSheetSource,
 } from "@/lib/api/attachments";
 import {
   byOffset,
@@ -33,10 +34,12 @@ const homeSet = read({
   failure: "load the file set",
 });
 
-const planSet = read({
-  key: "file-plan-set",
-  call: (id: string) => attachments.planSet(id),
-  failure: "load the Plan's files",
+const contactSheet = read({
+  key: "file-contact-sheet",
+  call: (source: AttachmentContactSheetSource) =>
+    attachments.contactSheet(source),
+  failure: ({ kind }) =>
+    kind === "plan" ? "load the Plan's files" : "load the file set",
 });
 
 type Browse = {
@@ -94,8 +97,13 @@ export function useAttachmentHomeSet(anchor: string | null) {
   return useRead(homeSet, anchor ?? skip);
 }
 
-export function useAttachmentPlanSet(id: string | null) {
-  return useRead(planSet, id ?? skip);
+export function useAttachmentContactSheet(
+  source: AttachmentContactSheetSource | null,
+) {
+  return useRead(
+    contactSheet,
+    source ? { kind: source.kind, id: source.id } : skip,
+  );
 }
 
 export function useBrowseFiles(
@@ -104,11 +112,8 @@ export function useBrowseFiles(
   defer: boolean,
   total?: number,
 ) {
-  return filePage(
-    usePagedRead(browse, args, { active: open, defer }),
-    open,
-    total,
-  );
+  const page = usePagedRead(browse, args, { active: open, defer });
+  return { ...filePage(page, open, total), refresh: page.refresh };
 }
 
 export function useWorkGroup(

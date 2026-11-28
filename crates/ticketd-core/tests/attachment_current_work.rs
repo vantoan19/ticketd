@@ -1,6 +1,8 @@
 #![allow(clippy::unwrap_used)] // Setup failures fail the test.
 
-use ticketd_core::{Attachment, AttachmentHome, Status, TicketPatch, Workspace};
+use ticketd_core::{
+    Attachment, AttachmentContactSheetSource, AttachmentHome, Status, TicketPatch, Workspace,
+};
 
 #[path = "support/old_workspace.rs"]
 mod old_workspace;
@@ -336,5 +338,62 @@ fn the_home_set_is_complete_in_home_order_beyond_a_finished_page() {
             .attachment_home_set(&unused.id)
             .unwrap()
             .is_empty()
+    );
+}
+
+#[test]
+fn contact_sheet_keeps_its_selected_home_when_the_opening_file_moves() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let ticket = workspace.create_ticket("Review screenshots").unwrap();
+    let opener = import(&mut workspace, "opening.png", b"opening");
+    let second = import(&mut workspace, "second.png", b"second");
+    let body = format!(
+        "[Opening]({})\n\n[Second]({})",
+        workspace.attachment_uri(&opener.id).unwrap(),
+        workspace.attachment_uri(&second.id).unwrap(),
+    );
+    let document = workspace
+        .create_document(Some("Release notes"), &body)
+        .unwrap();
+    let ticket_sheet = AttachmentContactSheetSource::Ticket(ticket.id);
+    let document_sheet = AttachmentContactSheetSource::Document(document.id);
+
+    workspace
+        .set_ticket_attachment(&ticket.reference, &opener.id, true)
+        .unwrap();
+    assert_eq!(
+        workspace.attachment_contact_sheet(&ticket_sheet).unwrap()[0]
+            .attachment
+            .id,
+        opener.id,
+    );
+    assert_eq!(
+        workspace.attachment_contact_sheet(&document_sheet).unwrap()[0]
+            .attachment
+            .id,
+        second.id,
+    );
+
+    workspace
+        .set_ticket_attachment(&ticket.reference, &opener.id, false)
+        .unwrap();
+    assert!(
+        workspace
+            .attachment_contact_sheet(&ticket_sheet)
+            .unwrap()
+            .is_empty()
+    );
+    let document_rows = workspace.attachment_contact_sheet(&document_sheet).unwrap();
+    assert_eq!(
+        document_rows
+            .iter()
+            .map(|row| row.attachment.id.as_str())
+            .collect::<Vec<_>>(),
+        [opener.id.as_str(), second.id.as_str()],
+    );
+    assert_eq!(
+        workspace.attachment_home_set(&opener.id).unwrap(),
+        document_rows
     );
 }

@@ -51,6 +51,8 @@ export type Reads = {
    * last "Show more" failed, so the pages before it are as they were read.
    */
   showMore(queryKey: QueryKey, retrying?: boolean): void;
+  /** Re-reads the loaded pages of one entry, keeping a pending next page. */
+  refreshPages(queryKey: QueryKey): void;
   /** Reads a stale entry whose view is no longer deferring background updates. */
   resume(queryKey: QueryKey): void;
   /** Reads a page asked for earlier, if the read is current and visible. */
@@ -168,12 +170,15 @@ export function createReads(signal: ChangeSignal, moved: () => void): Reads {
 
   // A page being added is dropped and remembered as wanted, because the pages
   // it was to follow are about to be re-read.
+  const rememberLoadingMore = (query: Query) => {
+    if (!isLoadingMore(query)) return;
+    wanted.add(query.queryHash);
+    void query.cancel({ revert: true, silent: true });
+  };
   const takeShowingMore = () => {
     for (const hash of watchers.keys()) {
       const query = cache.get(hash);
-      if (!query || !isLoadingMore(query)) continue;
-      wanted.add(hash);
-      void query.cancel({ revert: true, silent: true });
+      if (query) rememberLoadingMore(query);
     }
   };
 
@@ -291,6 +296,12 @@ export function createReads(signal: ChangeSignal, moved: () => void): Reads {
       } else {
         loadNextPage(query);
       }
+    },
+    refreshPages(queryKey) {
+      const query = lookup(queryKey);
+      if (!query) return;
+      rememberLoadingMore(query);
+      void query.fetch(undefined, { cancelRefetch: true }).catch(() => {});
     },
     resume(queryKey) {
       const query = lookup(queryKey);

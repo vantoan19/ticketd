@@ -17,6 +17,8 @@ export type PagedState<V> = ReadState<V> & {
   more: boolean;
   /** Reads one more page; ignored while one is loading. */
   showMore(): void;
+  /** Re-reads the loaded pages, before any pending request for the next page. */
+  refresh(): void;
   loadingMore: boolean;
   /** Whether `failure` is a failed `showMore()`, not a failed read or re-read. */
   failedMore: boolean;
@@ -73,6 +75,9 @@ export function usePagedRead<A, V, P>(
   const showMore = useLatest(() => {
     if (enabled) reads.showMore(queryKey);
   });
+  const refresh = useLatest(() => {
+    if (enabled) reads.refreshPages(queryKey);
+  });
   // Retry repeats what failed: the page after a failed "Show more", the loaded
   // pages after a failed re-read. It resolves once that read has answered.
   const retry = useLatest(async () => {
@@ -98,6 +103,7 @@ export function usePagedRead<A, V, P>(
       status: statusOf(value !== undefined, failure !== null, enabled),
       more: query.hasNextPage,
       showMore,
+      refresh,
       loadingMore,
     },
     // A failed re-read leaves the pages as old as the change that asked for it;

@@ -10,6 +10,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { AttachmentPreview } from "./AttachmentPreview";
@@ -864,6 +865,7 @@ test("a home walk keeps the opening reference's actions on its own file", async 
     spec: false,
     plan: null,
   } satisfies AttachmentHome;
+  const renamedHome = { ...home, title: "Release checklist" };
   const other = { ...file, id: "other", display_name: "Other file" };
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "attachment_workspace_id") return "workspace";
@@ -875,13 +877,13 @@ test("a home walk keeps the opening reference's actions on its own file", async 
         attachment: args && "id" in args && args.id === file.id ? file : other,
         home,
       };
-    if (command === "attachment_home_set")
+    if (command === "attachment_contact_sheet")
       return [file, other].map((attachment) => ({
         attachment,
         family: "image",
         pdf_pages: null,
         missing: false,
-        home,
+        home: renamedHome,
         used_in: 1,
         opened: false,
         last_opened_at: null,
@@ -900,6 +902,13 @@ test("a home walk keeps the opening reference's actions on its own file", async 
   );
 
   fireEvent.click(await screen.findByRole("button", { name: home.title }));
+  expect(
+    screen.getByRole("dialog", { name: "Release notes contact sheet" }),
+  ).toBeTruthy();
+  await screen.findByRole("heading", { name: renamedHome.title });
+  expect(
+    screen.getByRole("dialog", { name: "Release checklist contact sheet" }),
+  ).toBeTruthy();
   fireEvent.click(
     await screen.findByRole("button", { name: file.display_name }),
   );
@@ -978,7 +987,7 @@ test("the viewer returns from a home sheet to the PDF's reading position and bre
         home,
       };
     if (command === "attachment_pdf") return new Uint8Array([37, 80, 68, 70]);
-    if (command === "attachment_home_set")
+    if (command === "attachment_contact_sheet")
       return [pdfFile, otherPdf].map((attachment) => ({
         attachment,
         family: "pdf",
@@ -1009,6 +1018,13 @@ test("the viewer returns from a home sheet to the PDF's reading position and bre
     return sheet;
   }
   const field = await page();
+  const recordedOpens = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "record_attachment_open");
+  expect(recordedOpens()).toEqual([
+    ["record_attachment_open", { workspace: "workspace", id: pdfFile.id }],
+  ]);
   fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
   fireEvent.change(field, { target: { value: "5" } });
   fireEvent.keyDown(field, { key: "Enter" });
@@ -1024,6 +1040,7 @@ test("the viewer returns from a home sheet to the PDF's reading position and bre
   expect(await page()).toHaveProperty("value", "5");
   expect(screen.getByText("110%")).toBeTruthy();
   expect(stage("Refunds API, PDF").scrollTop).toBe(top);
+  expect(recordedOpens()).toHaveLength(1);
 
   await openSheet();
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
@@ -1066,6 +1083,17 @@ test("the viewer returns from a home sheet to the PDF's reading position and bre
   const otherStage = stage("Other report, PDF, 2 of 2");
   expect(otherStage.scrollTop).toBe(0);
   expect(document.activeElement).toBe(otherStage);
+  expect(recordedOpens()).toEqual([
+    ["record_attachment_open", { workspace: "workspace", id: pdfFile.id }],
+    ["record_attachment_open", { workspace: "workspace", id: otherPdf.id }],
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Previous file" }));
+  await page();
+  expect(recordedOpens()).toHaveLength(3);
+  expect(recordedOpens().at(-1)).toEqual([
+    "record_attachment_open",
+    { workspace: "workspace", id: pdfFile.id },
+  ]);
 });
 
 test("a PDF opens as pages with its view bar, and the original stays exportable", async () => {
@@ -1217,6 +1245,27 @@ function Walk({ start, onClose }: { start: number; onClose?: () => void }) {
   );
 }
 const header = () => screen.getByRole("group", { name: "Browse files" });
+
+test("the Copy link confirmation clears when the viewer steps to another file", async () => {
+  const user = userEvent.setup();
+  const write = vi.spyOn(navigator.clipboard, "writeText");
+  serveWalk();
+  render(<Walk start={0} />);
+  fireEvent.click(screen.getByRole("button", { name: "Open file" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Copy link" }));
+  await screen.findByRole("button", { name: "Copied" });
+  expect(write).toHaveBeenLastCalledWith(
+    `<ticketd://attachment/workspace/${shot.id}>`,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Next file" }));
+  await screen.findByRole("dialog", { name: reportFile.display_name });
+  expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Copy link" }));
+  expect(write).toHaveBeenLastCalledWith(
+    `<ticketd://attachment/workspace/${reportFile.id}>`,
+  );
+});
 
 test("a neighbor whose preview fails to read does not stop the read-ahead of the next one", async () => {
   serveWalk();

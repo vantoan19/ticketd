@@ -465,20 +465,34 @@ fn cli_searches_usage_and_renames_without_changing_inline_labels_or_reuploading(
     );
     assert_eq!(renamed["original_filename"], "original.txt");
     assert_eq!(renamed["id"], id);
-    let results = run(
-        dir.path(),
-        &[
-            "attachment",
-            "search",
-            "readable",
-            "--state",
-            "unused",
-            "--limit",
-            "1",
-        ],
-    );
+    let search = [
+        "attachment",
+        "search",
+        "readable",
+        "--state",
+        "unused",
+        "--limit",
+        "1",
+    ];
+    let results = run(dir.path(), &search);
     assert_eq!(results[0]["attachment"], renamed);
     assert_eq!(results[0]["usage"]["protections"], serde_json::json!([]));
+    assert_eq!(
+        results[0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["attachment", "usage", "related", "missing"]
+    );
+    {
+        let workspace =
+            ticketd_core::Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let workspace_id = workspace.attachment_workspace_id().unwrap();
+        workspace.record_attachment_open(&workspace_id, id).unwrap();
+    }
+    assert_eq!(run(dir.path(), &search), results);
     assert_eq!(
         run(
             dir.path(),

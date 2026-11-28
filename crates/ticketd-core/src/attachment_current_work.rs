@@ -52,6 +52,15 @@ pub struct AttachmentFilesSearch {
     pub work_count: u32,
 }
 
+/// The selected home or Plan, independent of any file that opened its contact sheet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum AttachmentContactSheetSource {
+    Ticket(String),
+    Document(String),
+    Plan(String),
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttachmentSearchStack {
     pub source: AttachmentSearchSource,
@@ -355,29 +364,25 @@ impl Workspace {
     /// An unused file has no set. This is a metadata read and works independently
     /// of the list's view, filters, and paging.
     pub fn attachment_home_set(&self, id: &str) -> Result<Vec<AttachmentBrowseRow>, Error> {
-        let (mut files, positions) = self.ordered_attachment_set(AttachmentSet::Home(id))?;
-        sort_home(&mut files, &positions);
-        Ok(files.into_iter().map(|file| file.row).collect())
+        self.ordered_attachment_set(AttachmentSet::LiveHome(id))
     }
 
-    /// The complete set of files whose live homes belong to the Plan. Homes are
-    /// ordered by their newest file and each home keeps its own file order.
-    /// Includes finished work in archived Plans and ignores navigator filters.
-    pub fn attachment_plan_set(&self, id: &str) -> Result<Vec<AttachmentBrowseRow>, Error> {
-        let (files, positions) = self.ordered_attachment_set(AttachmentSet::Plan(id))?;
-        Ok(group_work(files, &positions)
-            .into_iter()
-            .flat_map(|group| group.files)
-            .collect())
+    /// The complete set of files in the selected home or Plan, ignoring navigator filters.
+    /// Plan sheets include finished work in archived Plans and order homes by their newest file.
+    pub fn attachment_contact_sheet(
+        &self,
+        source: &AttachmentContactSheetSource,
+    ) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        self.ordered_attachment_set(AttachmentSet::ContactSheet(source))
     }
 
     fn ordered_attachment_set(
         &self,
         set: AttachmentSet<'_>,
-    ) -> Result<(Vec<OrderedFile>, SourcePositions), Error> {
+    ) -> Result<Vec<AttachmentBrowseRow>, Error> {
         self.recover_uploads()?;
         let (id, filter) = match set {
-            AttachmentSet::Home(id) => (
+            AttachmentSet::LiveHome(id) => (
                 id,
                 "WHERE EXISTS (
                      SELECT 1 FROM attachment_homes h
@@ -385,7 +390,13 @@ impl Workspace {
                        AND w.ticket_id IS h.ticket_id AND w.document_id IS h.document_id
                  )",
             ),
-            AttachmentSet::Plan(id) => (id, "WHERE w.plan_id = ?1"),
+            AttachmentSet::ContactSheet(source) => match source {
+                AttachmentContactSheetSource::Ticket(id) => (id.as_str(), "WHERE w.ticket_id = ?1"),
+                AttachmentContactSheetSource::Document(id) => {
+                    (id.as_str(), "WHERE w.document_id = ?1")
+                }
+                AttachmentContactSheetSource::Plan(id) => (id.as_str(), "WHERE w.plan_id = ?1"),
+            },
         };
         let homes = home_ctes();
         let usage = usage();
@@ -413,7 +424,18 @@ impl Workspace {
         while let Some(row) = rows.next()? {
             files.push(OrderedFile::read(self, row, &mut positions)?);
         }
-        Ok((files, positions))
+        if matches!(
+            set,
+            AttachmentSet::ContactSheet(AttachmentContactSheetSource::Plan(_))
+        ) {
+            Ok(group_work(files, &positions)
+                .into_iter()
+                .flat_map(|group| group.files)
+                .collect())
+        } else {
+            sort_home(&mut files, &positions);
+            Ok(files.into_iter().map(|file| file.row).collect())
+        }
     }
 
     pub fn finished_attachments_page(
@@ -485,8 +507,8 @@ impl Workspace {
 }
 
 enum AttachmentSet<'a> {
-    Home(&'a str),
-    Plan(&'a str),
+    LiveHome(&'a str),
+    ContactSheet(&'a AttachmentContactSheetSource),
 }
 
 // Include a Markdown source once even when it contains dozens of files.

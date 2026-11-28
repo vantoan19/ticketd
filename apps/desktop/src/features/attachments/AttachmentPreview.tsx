@@ -40,7 +40,7 @@ import {
 } from "./PreviewHeader";
 import { PreviewStage } from "./PreviewStage";
 import { fileType } from "./file-words";
-import { useAttachmentHomeSet } from "./file-reads";
+import { useAttachmentContactSheet } from "./file-reads";
 import {
   usePreview,
   useReadAhead,
@@ -98,21 +98,14 @@ function PreviewBody({
   detailsShown,
   onNavigate,
   notice,
-  visible = true,
   strip,
   ...stage
 }: ComponentProps<typeof PreviewStage> & {
   detailsShown: boolean;
   onNavigate?: () => void;
   notice?: ReactNode;
-  visible?: boolean;
   strip?: ReactNode;
 }) {
-  const { workspace, info, gone } = stage.preview;
-  useRecordAttachmentOpen(
-    workspace,
-    visible && !gone ? info?.attachment.id : undefined,
-  );
   return (
     <div className="attachment-preview-body">
       <div className="attachment-preview-main">
@@ -357,7 +350,17 @@ export function AttachmentPreview({
           setPicking(true);
         }
       : undefined;
-  if (picking && onReplace && file)
+  const replacing = picking && onReplace !== undefined && file !== null;
+  useRecordAttachmentOpen(
+    preview.workspace,
+    file?.id ?? shownId,
+    presence.dialog.open &&
+      sheet === null &&
+      !replacing &&
+      preview.info !== null &&
+      !preview.gone,
+  );
+  if (replacing)
     return (
       <AttachmentPicker
         open
@@ -468,22 +471,13 @@ export function AttachmentPreview({
         {/* The viewer is a dialog in a portal: it takes none of the shell's header controls. */}
         <ShellSlotProvider nav={null} crumb={null}>
           {sheet ? (
-            <>
-              <DialogTitle className="sr-only">
-                {sheet.home.title} contact sheet
-              </DialogTitle>
-              <DialogDescription className="sr-only">
-                Files in home order
-              </DialogDescription>
-              <ViewerContactSheet
-                home={sheet.home}
-                anchor={sheet.anchor}
-                visible={presence.dialog.open}
-                onBack={returnToFile}
-                onClose={close}
-                onSelect={chooseFromHome}
-              />
-            </>
+            <ViewerContactSheet
+              home={sheet.home}
+              visible={presence.dialog.open}
+              onBack={returnToFile}
+              onClose={close}
+              onSelect={chooseFromHome}
+            />
           ) : (
             <div
               className="attachment-preview"
@@ -522,7 +516,6 @@ export function AttachmentPreview({
               </div>
               <PreviewBody
                 preview={preview}
-                visible={presence.dialog.open}
                 detailsShown={details.shown}
                 renaming={renaming}
                 onNavigate={close}
@@ -556,28 +549,25 @@ export function AttachmentPreview({
   );
 }
 
-/**
- * The library's detail pane: the same header, stage and facts as the viewer,
- * in a pane beside the list. `menuItems` adds the library's own actions
- * (Delete permanently…, Remove from ticketd…) after a separator in "…";
- * `onChanged` refreshes the list after a rename or restore.
- */
 function ViewerContactSheet({
   home,
-  anchor,
   visible,
   onBack,
   onClose,
   onSelect,
 }: {
   home: AttachmentHome;
-  anchor: string;
   visible: boolean;
   onBack: () => void;
   onClose: () => void;
   onSelect: (file: Attachment, files: Attachment[]) => void;
 }) {
-  const read = useAttachmentHomeSet(visible ? anchor : null);
+  const read = useAttachmentContactSheet(visible ? home : null);
+  const loadedHome = read.value?.[0]?.home;
+  const source =
+    loadedHome?.id === home.id && loadedHome.kind === home.kind
+      ? loadedHome
+      : home;
   function select(file: Attachment) {
     if (read.value)
       onSelect(
@@ -587,20 +577,34 @@ function ViewerContactSheet({
   }
 
   return (
-    <AttachmentContactSheet
-      source={read.value?.[0]?.home ?? home}
-      rows={read.value}
-      failure={read.failure}
-      onRetry={read.retry}
-      backLabel="Back to file"
-      onBack={onBack}
-      onClose={onClose}
-      onBrowse={select}
-      onSelect={select}
-    />
+    <>
+      <DialogTitle className="sr-only">
+        {source.title} contact sheet
+      </DialogTitle>
+      <DialogDescription className="sr-only">
+        Files in home order
+      </DialogDescription>
+      <AttachmentContactSheet
+        source={source}
+        rows={read.value}
+        failure={read.failure}
+        onRetry={read.retry}
+        backLabel="Back to file"
+        onBack={onBack}
+        onClose={onClose}
+        onBrowse={select}
+        onSelect={select}
+      />
+    </>
   );
 }
 
+/**
+ * The library's detail pane: the same header, stage and facts as the viewer,
+ * in a pane beside the list. `menuItems` adds the library's own actions
+ * (Delete permanently…, Remove from ticketd…) after a separator in "…";
+ * `onChanged` refreshes the list after a rename or restore.
+ */
 export function AttachmentPreviewPane({
   file: initial,
   onClose,
@@ -630,6 +634,11 @@ export function AttachmentPreviewPane({
   onCommandsChange?: (commands: AttachmentPreviewCommands | null) => void;
 }) {
   const preview = usePreview({ id: initial.id, initial });
+  useRecordAttachmentOpen(
+    preview.workspace,
+    initial.id,
+    preview.info !== null && !preview.gone,
+  );
   const details = usePreviewDetails();
   const compact = useCompact();
   const [renaming, setRenaming] = useState(renameRequest > 0);

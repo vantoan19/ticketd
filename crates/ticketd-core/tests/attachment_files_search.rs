@@ -1,6 +1,9 @@
 #![allow(clippy::unwrap_used)] // Setup failures fail the test.
 
-use ticketd_core::{Attachment, AttachmentBrowseType, AttachmentState, DocumentPatch, Workspace};
+use ticketd_core::{
+    Attachment, AttachmentBrowseType, AttachmentContactSheetSource, AttachmentState, DocumentPatch,
+    Workspace,
+};
 
 fn import(workspace: &mut Workspace, name: &str) -> Attachment {
     workspace
@@ -128,7 +131,9 @@ fn a_plan_set_includes_all_of_its_homes_in_order_even_when_search_omits_files() 
     assert_eq!(filtered.homes[0].files[0].attachment.id, after.id);
     assert_eq!(filtered.homes[0].files.len(), 1);
 
-    let set = workspace.attachment_plan_set(&plan.id).unwrap();
+    let set = workspace
+        .attachment_contact_sheet(&AttachmentContactSheetSource::Plan(plan.id))
+        .unwrap();
     assert_eq!(
         set.into_iter()
             .map(|row| row.attachment.id)

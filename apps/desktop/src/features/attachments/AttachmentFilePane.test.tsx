@@ -88,7 +88,11 @@ function serveFile(
         unused: 0,
         unused_size_bytes: 0,
       };
-    if (command === "attachment_home_set") return [row];
+    if (
+      command === "attachment_home_set" ||
+      command === "attachment_contact_sheet"
+    )
+      return [row];
     if (command === "attachment_availability") return [];
     if (command === "search_attachments")
       return [
@@ -166,6 +170,31 @@ test("the file pane keeps its accessible name while Rename is open", async () =>
   const pane = await screen.findByRole("region", { name: file.display_name });
   const input = within(pane).getByRole("textbox", { name: "Display name" });
   expect(input.ownerDocument.activeElement).toBe(input);
+});
+
+test("the file pane records one open while retrying the same file", async () => {
+  serveFile(ticket, file, {
+    family: "image",
+    status: "unavailable",
+    media_type: null,
+    can_open: false,
+  });
+  render(
+    <AttachmentPreviewPane
+      file={file}
+      onClose={() => {}}
+      onChanged={() => {}}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  await screen.findByRole("button", { name: "Retry" });
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "record_attachment_open"),
+  ).toEqual([
+    ["record_attachment_open", { workspace: "workspace", id: file.id }],
+  ]);
 });
 
 test("a stale row home stops showing once the loaded preview has no home", async () => {

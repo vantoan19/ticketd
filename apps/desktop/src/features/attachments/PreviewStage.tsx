@@ -234,10 +234,7 @@ export function PreviewStage({
     const downloading = preview.stored?.state === "downloading";
     const size = file.size_bytes;
     const percent = preview.stored?.progress ?? null;
-    const download = () =>
-      void preview.action("download", () =>
-        preview.availability.download(file.id),
-      );
+    const download = () => preview.downloadManually();
     const failure = preview.stored?.failure ?? null;
     const where = provider === "s3" ? storage.place : storage.full;
     if (preview.signedOut && !downloading)

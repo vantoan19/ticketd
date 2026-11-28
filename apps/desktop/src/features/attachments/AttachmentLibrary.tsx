@@ -69,8 +69,8 @@ import { attachmentRecentGroups } from "./attachment-recent-groups";
 import { AttachmentWorkList } from "./AttachmentWorkList";
 import { FilesListLoading } from "./FilesListLoading";
 import {
+  useAttachmentContactSheet,
   useAttachmentHomeSet,
-  useAttachmentPlanSet,
   useBrowseFiles,
   useFileTypeCounts,
 } from "./file-reads";
@@ -188,15 +188,12 @@ function Library({
   }, []);
   const expanded = !narrow && openFiles === "expanded";
   const listShown = !selection || (!narrow && (!expanded || sheet !== null));
-  const sheetPlan = sheet?.source.kind === "plan" ? sheet.source : null;
   const currentSet = useAttachmentHomeSet(
-    sheetPlan
-      ? null
-      : (sheet?.anchor ?? (expanded ? chosenFile?.anchor : null) ?? null),
+    expanded ? (chosenFile?.anchor ?? null) : null,
   );
-  const planSet = useAttachmentPlanSet(sheetPlan?.id ?? null);
-  const sheetSet = sheetPlan ? planSet : currentSet;
+  const sheetSet = useAttachmentContactSheet(sheet?.source ?? null);
   const sheetRows = sheetSet.value;
+  const sheetHome = sheetRows?.[0]?.home;
   const setMember = currentSet.value?.find(
     ({ attachment }) => attachment.id === selected?.id,
   );
@@ -204,9 +201,16 @@ function Library({
   const listPane = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const searchTrigger = useRef<HTMLButtonElement>(null);
+  const searchInput = useCallback(
+    () =>
+      listPane.current?.querySelector<HTMLInputElement>("input[type='search']"),
+    [],
+  );
   const [previewCommands, setPreviewCommands] =
     useState<AttachmentPreviewCommands | null>(null);
-  const returnTo = useRef<readonly (string | undefined)[] | null>(null);
+  const returnTo = useRef<readonly (string | undefined)[] | "search" | null>(
+    null,
+  );
   const closePreview = useCallback(() => {
     if (!selection) return;
     returnTo.current =
@@ -217,30 +221,37 @@ function Library({
   }, [selection]);
   useLayoutEffect(() => {
     if (selection || !returnTo.current) return;
-    const ids = returnTo.current;
+    const target = returnTo.current;
     returnTo.current = null;
+    const search = searchInput();
+    if (target === "search") {
+      search?.focus();
+      return;
+    }
     const rows = [
       ...(list.current?.querySelectorAll<HTMLButtonElement>(
         "[data-slot='attachment-row']",
       ) ?? []),
     ];
-    const row = ids
+    const row = target
       .map((id) => id && rows.find((row) => row.dataset.id === id))
       .find(Boolean);
-    const search = listPane.current?.querySelector<HTMLInputElement>(
-      "input[type='search']",
-    );
     (row || search || searchTrigger.current)?.focus();
-  }, [selection]);
+  }, [selection, searchInput]);
   const closeSearch = () => {
     setSearch("");
     setSearching(false);
     requestAnimationFrame(() => searchTrigger.current?.focus());
   };
   const openSearch = useCallback(() => {
-    if (!listShown) closePreview();
+    if (!listShown) {
+      returnTo.current = "search";
+      setSelection(null);
+    } else if (searching) {
+      searchInput()?.focus();
+    }
     setSearching(true);
-  }, [listShown, closePreview]);
+  }, [listShown, searching, searchInput]);
   const commands = useMemo<AttachmentCommands>(
     () => ({
       search: openSearch,
@@ -308,7 +319,7 @@ function Library({
   // after the user leaves the list so an open file cannot jump under the pointer.
   const openOrder = useRef(new Map<string, ReadonlyMap<string, string>>());
   const browseScope = `${quarantined}:${fileType}`;
-  const retryBrowse = browse.retry;
+  const refreshBrowse = browse.refresh;
   useEffect(() => {
     if (
       !listShown ||
@@ -321,7 +332,7 @@ function Library({
     )
       return;
     openOrder.current.set(browseScope, openedHere);
-    void retryBrowse();
+    refreshBrowse();
   }, [
     listShown,
     holdLiveChanges,
@@ -330,7 +341,7 @@ function Library({
     browse.loaded,
     browseScope,
     openedHere,
-    retryBrowse,
+    refreshBrowse,
   ]);
   const browseFiles = applyAttachmentOpens(browse.rows, openedHere);
   const recentGroups =
@@ -932,7 +943,12 @@ function Library({
         >
           {sheet ? (
             <AttachmentContactSheet
-              source={sheetPlan ?? sheetRows?.[0]?.home ?? sheet.source}
+              source={
+                sheetHome?.kind === sheet.source.kind &&
+                sheetHome.id === sheet.source.id
+                  ? sheetHome
+                  : sheet.source
+              }
               rows={sheetRows}
               failure={sheetSet.failure}
               onRetry={sheetSet.retry}

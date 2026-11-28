@@ -20,6 +20,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const home = {
@@ -99,6 +100,77 @@ test("Files search shows name matches and matching work with file counts", async
   expect(ticket.getAttribute("aria-expanded")).toBe("true");
   expect(screen.getByRole("button", { name: "before.log" })).toBeTruthy();
 });
+
+test.each([
+  { mode: "narrow", width: 360 },
+  { mode: "wide", width: 1100 },
+])(
+  "the Search shortcut from a $mode preview focuses the existing query",
+  async ({ mode, width }) => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly onResize: ResizeObserverCallback) {}
+        observe(target: Element) {
+          this.onResize(
+            [
+              {
+                target,
+                contentRect: new DOMRect(0, 0, width, 640),
+                contentBoxSize: [],
+                borderBoxSize: [],
+                devicePixelContentBoxSize: [],
+              },
+            ],
+            this,
+          );
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const match = fileRow("trace", "Live trace.log", null);
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "search_files")
+        return { names: [match], homes: [], names_count: 1, work_count: 0 };
+      if (command === "attachment_preview")
+        return {
+          attachment: match.attachment,
+          status: "unsupported",
+          home: null,
+          media_type: null,
+          message: null,
+          can_open: false,
+          usage: { total: 0, entries: [], legacy_drafts_pending: false },
+        };
+      return bridgeDefault(command);
+    });
+    render(<AttachmentLibrary />, { wrapper: TestReads });
+    fireEvent.click(screen.getByRole("button", { name: "Search files" }));
+    const search = screen.getByRole("searchbox", { name: "Search files" });
+    fireEvent.change(search, { target: { value: "trace" } });
+    const row = await screen.findByRole("button", { name: "Live trace.log" });
+    fireEvent.click(row);
+    expect(screen.queryByRole("searchbox")).toBe(
+      mode === "narrow" ? null : search,
+    );
+    const pane = screen.getByRole("region", { name: "File preview" });
+    const stage = within(pane).getByRole("group", { name: /Live trace\.log/ });
+    stage.focus();
+    expect(document.activeElement).toBe(stage);
+    fireEvent.keyDown(stage, { key: "/" });
+
+    expect(search).toHaveProperty("value", "trace");
+    expect(document.activeElement).toBe(search);
+    if (mode === "narrow") {
+      fireEvent.click(row);
+      fireEvent.click(screen.getByRole("button", { name: "Back to Files" }));
+      expect(document.activeElement).toBe(row);
+    } else {
+      expect(stage.isConnected).toBe(true);
+    }
+  },
+);
 
 test.each([
   {

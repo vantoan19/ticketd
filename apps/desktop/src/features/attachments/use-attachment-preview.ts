@@ -98,6 +98,7 @@ export function usePreview(
       error?.code === "not_signed_in" ||
       error?.code === "unauthenticated");
   const { download } = availability;
+  const manualDownloads = useRef(new Map<string, number>());
   // Where Attachments download when opened, opening one is what fetches it:
   // once per file, so a download that failed waits for the Download button, even
   // after the viewer stepped away and came back.
@@ -105,15 +106,21 @@ export function usePreview(
   useEffect(() => {
     if (!absent || fetched.current.has(absent)) return;
     fetched.current.add(absent);
+    const revision = manualDownloads.current.get(absent);
+    const superseded = () => manualDownloads.current.get(absent) !== revision;
     void syncApi
       .settings()
       .then((settings) =>
-        settings.attachment_download === "on_open"
+        settings.attachment_download === "on_open" && !superseded()
           ? download(absent)
           : undefined,
       )
       .catch((reason: unknown) => {
-        if (latest.current.visit === visit && latest.current.fileId === absent)
+        if (
+          latest.current.visit === visit &&
+          latest.current.fileId === absent &&
+          !superseded()
+        )
           setError({
             source: "action",
             failure: describeFailure(reason, "download"),
@@ -168,6 +175,12 @@ export function usePreview(
     } finally {
       if (latest.current.visit === target) setBusy(false);
     }
+  }
+  function downloadManually(verb = "download") {
+    if (!file) return;
+    const revisions = manualDownloads.current;
+    revisions.set(file.id, (revisions.get(file.id) ?? 0) + 1);
+    void action(verb, () => download(file.id));
   }
   function mediaFailed() {
     setFailed(true);
@@ -227,6 +240,7 @@ export function usePreview(
     error,
     busy,
     action,
+    downloadManually,
     availability,
     stored,
     awaited,

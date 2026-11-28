@@ -468,6 +468,7 @@ export function PreviewHeader({
               exportButton(file, busy, exportBlocked, preview)}
             {link && (
               <CopyButton
+                key={link}
                 text={link}
                 label="Copy link"
                 icon={<Link />}
@@ -524,9 +525,7 @@ export function PreviewHeader({
                   {pane && notDownloaded && (
                     <DropdownMenuItem
                       onSelect={() =>
-                        void preview.action("download the file", () =>
-                          preview.availability.download(file.id),
-                        )
+                        preview.downloadManually("download the file")
                       }
                     >
                       <CloudDownload aria-hidden="true" />

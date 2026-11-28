@@ -466,11 +466,11 @@ pub fn attachment_home_set(
 }
 
 #[tauri::command(async)]
-pub fn attachment_plan_set(
-    id: String,
+pub fn attachment_contact_sheet(
+    source: ticketd_core::AttachmentContactSheetSource,
 ) -> Result<Vec<ticketd_core::AttachmentBrowseRow>, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.attachment_plan_set(&id))
+        .and_then(|w| w.attachment_contact_sheet(&source))
         .map_err(BridgeFailure::from)
 }
 

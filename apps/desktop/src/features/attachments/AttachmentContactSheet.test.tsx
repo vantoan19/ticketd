@@ -105,7 +105,7 @@ function serveFiles(home: AttachmentHome = ticket) {
             args && "search" in args && args.search === "release" ? 4 : 0,
         };
       case "attachment_home_set":
-      case "attachment_plan_set":
+      case "attachment_contact_sheet":
         return homeRows;
       case "attachment_browse_counts":
         return {
@@ -183,7 +183,7 @@ test("a contact sheet catches up once when shown and keeps its tiles if that rea
     .mockRejectedValueOnce(new Error("The Workspace is busy"))
     .mockResolvedValue(rows.slice(0, 4));
   vi.mocked(invoke).mockImplementation((command, args) =>
-    command === "attachment_home_set" ? read() : serve(command, args),
+    command === "attachment_contact_sheet" ? read() : serve(command, args),
   );
   const signal = fakeChangeSignal();
   const view = (hidden: boolean) => (
@@ -254,7 +254,9 @@ test("a stack shows its complete contact sheet in home order and a tile opens it
     "Release notes",
   ]);
   expect(screen.getByText("5 files · 5 KB")).toBeTruthy();
-  expect(invoke).toHaveBeenCalledWith("attachment_home_set", { id: "3" });
+  expect(invoke).toHaveBeenCalledWith("attachment_contact_sheet", {
+    source: { kind: "ticket", id: ticket.id },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Open ticket" }));
   expect(openTicket).toHaveBeenCalledWith("T-KQ12");
 
@@ -268,6 +270,62 @@ test("a stack shows its complete contact sheet in home order and a tile opens it
       .getByRole("button", { name: "Before dark" })
       .getAttribute("aria-current"),
   ).toBe("true");
+});
+
+test("the contact sheet keeps the selected ticket when its opening file moves", async () => {
+  serveFiles();
+  const serve = vi.mocked(invoke).getMockImplementation()!;
+  const moved = rows.find(({ attachment }) => attachment.id === "3")!;
+  const otherHome = {
+    ...ticket,
+    id: "another-ticket",
+    title: "Another ticket",
+    reference: "T-OTHER",
+  };
+  let remaining = rows.filter((row) => row !== moved);
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_contact_sheet") {
+      expect(args).toEqual({ source: { kind: "ticket", id: ticket.id } });
+      return remaining;
+    }
+    if (command === "attachment_home_set")
+      return [{ ...moved, home: otherHome }];
+    return serve(command, args);
+  });
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <AttachmentLibrary />
+    </TestReads>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Compare release evidence, 4 files",
+    }),
+  );
+  const sheet = within(screen.getByRole("region", { name: "Contact sheet" }));
+  const tiles = await sheet.findByRole("list", { name: "Contact sheet files" });
+  expect(
+    sheet.getByRole("heading", { name: /Compare release evidence/ }),
+  ).toBeTruthy();
+  expect(
+    within(tiles).queryByRole("button", {
+      name: moved.attachment.display_name,
+    }),
+  ).toBeNull();
+
+  fireEvent.click(sheet.getByRole("button", { name: "Go through all" }));
+  const viewer = await screen.findByRole("dialog", { name: "Before light" });
+  expect(within(viewer).getByText("1 of 4")).toBeTruthy();
+  fireEvent.click(within(viewer).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  remaining = [];
+  act(() => signal.change());
+  expect(await sheet.findByText("No files in this home")).toBeTruthy();
+  expect(
+    sheet.getByRole("heading", { name: /Compare release evidence/ }),
+  ).toBeTruthy();
 });
 
 test("the file crumb opens a contact sheet and Go through all walks its ordered files", async () => {
@@ -330,7 +388,9 @@ test("the viewer crumb shows the complete Document home and any tile can open in
     name: "Contact sheet files",
   });
   expect(within(tiles).getAllByRole("button")).toHaveLength(5);
-  expect(invoke).toHaveBeenCalledWith("attachment_home_set", { id: "1" });
+  expect(invoke).toHaveBeenCalledWith("attachment_contact_sheet", {
+    source: { kind: "document", id: document.id },
+  });
   fireEvent.click(within(tiles).getByRole("button", { name: "Before dark" }));
   expect(
     await within(viewer).findByRole("heading", { name: "Before dark" }),
@@ -479,7 +539,9 @@ test("a filtered Plan stack opens and walks the whole set, then restores focus a
     "search_files",
     expect.objectContaining({ fileType: "pictures" }),
   );
-  expect(invoke).toHaveBeenCalledWith("attachment_plan_set", { id: "plan-1" });
+  expect(invoke).toHaveBeenCalledWith("attachment_contact_sheet", {
+    source: { kind: "plan", id: "plan-1" },
+  });
   fireEvent.click(within(sheet).getByRole("button", { name: "Open Plan" }));
   expect(openPlan).toHaveBeenCalledWith("plan-1");
 

@@ -43,6 +43,10 @@ export const attachmentHomeSchema = lazySchema(() =>
   ]),
 );
 export type AttachmentHome = z.infer<typeof attachmentHomeSchema>;
+export type AttachmentContactSheetSource = {
+  kind: AttachmentHome["kind"] | "plan";
+  id: string;
+};
 export const attachmentUsageSchema = lazySchema(() =>
   z.object({
     eligible: z.boolean(),
@@ -619,10 +623,10 @@ export const attachments = {
       .array(attachmentBrowseRowSchema)
       .parse(await invoke("attachment_home_set", { id }));
   },
-  async planSet(id: string) {
+  async contactSheet(source: AttachmentContactSheetSource) {
     return z
       .array(attachmentBrowseRowSchema)
-      .parse(await invoke("attachment_plan_set", { id }));
+      .parse(await invoke("attachment_contact_sheet", { source }));
   },
   async finished(offset: number, fileType: AttachmentBrowseType) {
     return z.array(attachmentBrowseRowSchema).parse(
