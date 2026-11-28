@@ -692,6 +692,9 @@ button.chat-steps:hover .chat-step-command {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
+.chat-pop small.chat-pop-guide-note {
+  color: var(--foreground);
+}
 .chat-pop [data-recheck] {
   font-size: var(--text-caption);
 }

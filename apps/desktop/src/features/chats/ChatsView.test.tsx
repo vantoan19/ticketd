@@ -3622,6 +3622,32 @@ test("a check that never answers reads as Couldn't check after a while", async (
   }
 });
 
+test("the header's Chat context names the guide it got and orders its action after the folder", async () => {
+  await open(one({
+    id: "c1",
+    title: "Limiter",
+    workflow_guide: {
+      document_id: "guide-1",
+      title: "Everyday workflow",
+      changed: false,
+      available: true,
+    },
+    folder: { shared_with: [{ id: "c9", title: "Alert on-call", retention: "active" }] },
+  }));
+  fireEvent.click(button(/^Folder web-app/));
+  const panel = within(await screen.findByRole("dialog", { name: "Chat context" }));
+  const guide = panel.getByRole("region", { name: "Workflow guide" });
+  expect(within(guide).getByText("Everyday workflow")).toBeTruthy();
+  expect(within(guide).getByText("Workflow guide, sent with the first message.")).toBeTruthy();
+  expect(within(guide).queryByText(/^The guide changed since/)).toBeNull();
+  expect(panel.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual([
+    "Folder", "Harness", "Workflow guide",
+  ]);
+  expect(panel.getAllByRole("button").slice(-3).map((row) => row.textContent)).toEqual([
+    expect.stringMatching(/^Open in /), "Open guide", "1 other Chat here",
+  ]);
+});
+
 test("the context popover opens the other Chats here and the Project's tickets", async () => {
   const openProject = vi.fn();
   const client = await open(

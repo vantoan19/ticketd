@@ -888,6 +888,16 @@ export const chatStateSchema = z.object({
   queue_paused: z.boolean(),
   /** The live session's context window; absent until the harness reports it. */
   context: contextSchema.nullish(),
+  /** The guide sent with this Chat's first message and its current availability. */
+  workflow_guide: z
+    .object({
+      document_id: z.string(),
+      title: z.string(),
+      changed: z.boolean(),
+      available: z.boolean(),
+    })
+    .nullable()
+    .default(null),
   /** The live session's settings, for the composer's pickers (#368). */
   settings: z
     .object({

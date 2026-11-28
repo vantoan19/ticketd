@@ -5,6 +5,7 @@ import {
   useId,
   useRef,
   useState,
+  type ReactNode,
   type RefObject,
 } from "react";
 import {
@@ -39,6 +40,9 @@ import {
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { ProjectNavigation } from "@/features/documents/navigation";
+import { documents, type Document } from "@/features/documents/api";
+import { InstructionsEditor } from "@/features/instructions/InstructionsEditor";
+import { useWorkspaceInstructions } from "@/features/instructions/api";
 import { contextLabel, folderLabel } from "@/features/chats/model";
 import {
   clockTime,
@@ -305,7 +309,36 @@ function ContextGroup({
   );
 }
 
-function PlacesGroup({ chat }: { chat: ChatState }) {
+function WorkflowGuideGroup({ guide }: { guide: ChatState["workflow_guide"] }) {
+  return (
+    <section aria-label="Workflow guide" className="chat-pop-guide">
+      {guide ? (
+        <>
+          <div className="chat-pop-title">
+            <span className="chat-pop-truncate">{guide.title}</span>
+          </div>
+          <small>Workflow guide, sent with the first message.</small>
+          {guide.changed && (
+            <small className="chat-pop-guide-note">
+              The guide changed since. This Chat keeps the version it got; new
+              Chats get the current one.
+            </small>
+          )}
+        </>
+      ) : (
+        <small>No workflow guide was active when this Chat started.</small>
+      )}
+    </section>
+  );
+}
+
+function PlacesGroup({
+  chat,
+  guideAction,
+}: {
+  chat: ChatState;
+  guideAction: ReactNode;
+}) {
   const client = useChatClient();
   const { requestChat } = useChatFeature();
   const openProject = useContext(ProjectNavigation);
@@ -314,7 +347,8 @@ function PlacesGroup({ chat }: { chat: ChatState }) {
   const othersId = useId();
   const { folder } = chat;
   const count = folder.shared_with.length;
-  if (folder.missing && count === 0 && !folder.project) return null;
+  if (folder.missing && count === 0 && !folder.project && !guideAction)
+    return null;
   return (
     <div className="chat-pop-rows">
       {!folder.missing && (
@@ -333,6 +367,7 @@ function PlacesGroup({ chat }: { chat: ChatState }) {
         </Button>
       )}
       {failure && <small role="alert">{failure}</small>}
+      {guideAction}
       {count > 0 && (
         <>
           <Button
@@ -397,33 +432,153 @@ function PlacesGroup({ chat }: { chat: ChatState }) {
   );
 }
 
-/**
- * Everything about where a Chat runs, in one popover: the folder (path,
- * branch), the harness and whether it is ready, how full the context window
- * is, then where to go from here.
- */
-function ContextPanel({
+/** Both context entry points share the same panel and guide editor. */
+function ContextPopover({
   chat,
   asOf,
-  contextRef,
+  children,
+  returnTo,
+  focusContext = false,
 }: {
   chat: ChatState;
   asOf?: string | undefined;
-  contextRef?: RefObject<HTMLElement | null>;
+  children: ReactNode;
+  returnTo: RefObject<HTMLElement | null>;
+  focusContext?: boolean;
 }) {
+  const group = useRef<HTMLElement | null>(null);
+  const guide = chat.workflow_guide;
+  const [open, setOpen] = useState(false);
+  const [editor, setEditor] = useState<Document | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [failure, setFailure] = useState("");
+  const openingGuide = useRef<AbortController | null>(null);
+
+  async function openGuide() {
+    if (!guide?.available || openingGuide.current) return;
+    const request = new AbortController();
+    openingGuide.current = request;
+    setFailure("");
+    setLoading(true);
+    try {
+      const document = await documents.show(guide.document_id);
+      if (request.signal.aborted) return;
+      if (document.trashed || document.role?.kind !== "workflow_guide") {
+        setFailure("This workflow guide is unavailable.");
+        return;
+      }
+      setEditor(document);
+      setOpen(false);
+    } catch (reason) {
+      if (!request.signal.aborted)
+        setFailure(failureText(reason, "open the guide"));
+    } finally {
+      if (!request.signal.aborted) {
+        openingGuide.current = null;
+        setLoading(false);
+      }
+    }
+  }
+
   return (
-    <div className="chat-pop">
-      <FolderGroup chat={chat} />
-      <HarnessGroup chat={chat} />
-      {chat.context && (
-        <ContextGroup
-          context={chat.context}
-          asOf={asOf}
-          groupRef={contextRef}
+    <>
+      <Popover
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) {
+            openingGuide.current?.abort();
+            openingGuide.current = null;
+            setLoading(false);
+            setFailure("");
+          }
+          setOpen(next);
+        }}
+      >
+        {children}
+        <PopoverContent
+          align="end"
+          aria-label="Chat context"
+          className="w-70"
+          tabIndex={-1}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            if (focusContext) {
+              group.current?.scrollIntoView?.({ block: "nearest" });
+              group.current?.focus({ preventScroll: true });
+            } else {
+              // Focus the panel, so Copy does not look selected on open.
+              (event.currentTarget as HTMLElement | null)?.focus();
+            }
+          }}
+          onCloseAutoFocus={(event) => {
+            if (editor) {
+              event.preventDefault();
+            } else if (focusContext && returnTo.current?.isConnected) {
+              event.preventDefault();
+              returnTo.current.focus();
+            }
+          }}
+        >
+          <div className="chat-pop">
+            <FolderGroup chat={chat} />
+            <HarnessGroup chat={chat} />
+            <WorkflowGuideGroup guide={guide} />
+            {chat.context && (
+              <ContextGroup
+                context={chat.context}
+                asOf={asOf}
+                groupRef={group}
+              />
+            )}
+            <PlacesGroup
+              chat={chat}
+              guideAction={
+                guide?.available && (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      busy={loading}
+                      onClick={() => void openGuide()}
+                    >
+                      Open guide
+                    </Button>
+                    {failure && <small role="alert">{failure}</small>}
+                  </>
+                )
+              }
+            />
+          </div>
+        </PopoverContent>
+      </Popover>
+      {editor && (
+        <ChatGuideEditor
+          document={editor}
+          onClose={() => setEditor(null)}
+          returnTo={returnTo}
         />
       )}
-      <PlacesGroup chat={chat} />
-    </div>
+    </>
+  );
+}
+
+function ChatGuideEditor({
+  document,
+  onClose,
+  returnTo,
+}: {
+  document: Document;
+  onClose: () => void;
+  returnTo: RefObject<HTMLElement | null>;
+}) {
+  const { value } = useWorkspaceInstructions();
+  return (
+    <InstructionsEditor
+      document={document}
+      activeGuideId={value?.active_guide_id ?? null}
+      onClose={onClose}
+      resolveReturnFocus={() => returnTo.current}
+    />
   );
 }
 
@@ -440,11 +595,13 @@ export function ChatContext({
   asOf?: string | undefined;
 }) {
   const { folder } = chat;
+  const trigger = useRef<HTMLButtonElement | null>(null);
   return (
-    <Popover>
+    <ContextPopover chat={chat} asOf={asOf} returnTo={trigger}>
       <Tooltip content={folder.path}>
         <PopoverTrigger asChild>
           <Button
+            ref={trigger}
             variant="ghost"
             size="sm"
             data-context=""
@@ -457,21 +614,7 @@ export function ChatContext({
           </Button>
         </PopoverTrigger>
       </Tooltip>
-      <PopoverContent
-        align="end"
-        aria-label="Chat context"
-        className="w-70"
-        // Focus the popover, not its first button: a ring on Copy read as a
-        // selected state (LIVE2-6). Tab still reaches every control.
-        tabIndex={-1}
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          (event.currentTarget as HTMLElement | null)?.focus();
-        }}
-      >
-        <ContextPanel chat={chat} asOf={asOf} />
-      </PopoverContent>
-    </Popover>
+    </ContextPopover>
   );
 }
 
@@ -492,9 +635,8 @@ export function ContextCount({
   returnTo: RefObject<HTMLElement | null>;
 }) {
   const words = contextWords(context);
-  const group = useRef<HTMLElement | null>(null);
   return (
-    <Popover>
+    <ContextPopover chat={chat} asOf={asOf} returnTo={returnTo} focusContext>
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
@@ -519,24 +661,6 @@ export function ContextCount({
       <span className="sr-only" role="status">
         {words.full ? `Context window ${words.percent}% full` : ""}
       </span>
-      <PopoverContent
-        align="end"
-        aria-label="Chat context"
-        className="w-70"
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          group.current?.scrollIntoView?.({ block: "nearest" });
-          group.current?.focus({ preventScroll: true });
-        }}
-        onCloseAutoFocus={(event) => {
-          const box = returnTo.current;
-          if (!box?.isConnected) return;
-          event.preventDefault();
-          box.focus();
-        }}
-      >
-        <ContextPanel chat={chat} asOf={asOf} contextRef={group} />
-      </PopoverContent>
-    </Popover>
+    </ContextPopover>
   );
 }
