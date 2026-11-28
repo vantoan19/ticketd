@@ -85,11 +85,16 @@ function anchored(box: HTMLElement, anchor: NonNullable<Anchor>) {
 
 function restoreAnchor(box: HTMLElement, anchor: NonNullable<Anchor>) {
   const element = anchored(box, anchor);
-  if (!element) return;
+  if (!element) return true;
   const offset =
     element.getBoundingClientRect().top - box.getBoundingClientRect().top;
   const moved = offset - anchor.offset;
-  if (moved) box.scrollTop += moved;
+  const target = box.scrollTop + moved;
+  // WebKit can lay out a rebuilt row before the scroller accounts for a
+  // content-visibility turn's height. Wait for its resize before reading again.
+  if (target >= 1 && box.scrollHeight <= box.clientHeight) return false;
+  if (moved) box.scrollTop = target;
+  return true;
 }
 
 /** Keeps where the Chat is now, for when it reopens this session. */
@@ -135,6 +140,7 @@ export function useTranscriptScroll(
   const [following, setFollowing] = useState(true);
   const follows = useRef(true);
   const anchor = useRef<Anchor>(null);
+  const awaitingHistoryLayout = useRef(false);
   // The offset after the last scroll, ours or the reader's.
   const lastTop = useRef(0);
   // The scroller's height at the last scroll or resize: a taller one (the Jump
@@ -172,6 +178,7 @@ export function useTranscriptScroll(
     const box = root.current;
     if (!box || opened.current === chatId) return;
     opened.current = chatId;
+    awaitingHistoryLayout.current = false;
     const saved = positions.get(chatId);
     const line = marker.current;
     if (line) {
@@ -199,9 +206,9 @@ export function useTranscriptScroll(
     const box = root.current;
     if (!box || historyStart == null || follows.current || !anchor.current)
       return;
-    restoreAnchor(box, anchor.current);
+    awaitingHistoryLayout.current = !restoreAnchor(box, anchor.current);
     lastTop.current = box.scrollTop;
-    remember(chatId, follows.current, box);
+    if (!awaitingHistoryLayout.current) remember(chatId, follows.current, box);
   }, [chatId, historyStart]);
 
   // The reader's own scrolling: the wheel up leaves at once, even inside the
@@ -211,6 +218,7 @@ export function useTranscriptScroll(
     if (!box) return;
     const mark = () => {
       input.current = performance.now();
+      awaitingHistoryLayout.current = false;
     };
     const wheel = (event: WheelEvent) => {
       mark();
@@ -222,6 +230,7 @@ export function useTranscriptScroll(
     };
     const press = () => {
       pressed.current = true;
+      awaitingHistoryLayout.current = false;
     };
     const release = () => {
       if (!pressed.current) return;
@@ -254,7 +263,8 @@ export function useTranscriptScroll(
         box.scrollTop = box.scrollHeight;
         lastTop.current = box.scrollTop;
       } else if (anchor.current) {
-        restoreAnchor(box, anchor.current);
+        const restored = restoreAnchor(box, anchor.current);
+        if (restored) awaitingHistoryLayout.current = false;
         lastTop.current = box.scrollTop;
       }
       // The scroller's new height is seen here, whether or not a scroll event
@@ -264,8 +274,10 @@ export function useTranscriptScroll(
         lastHeight.current = box.clientHeight;
         lastTop.current = box.scrollTop;
       }
-      remember(chatId, follows.current, box);
-      read(box);
+      if (!awaitingHistoryLayout.current) {
+        remember(chatId, follows.current, box);
+        read(box);
+      }
     });
     observer.observe(column);
     observer.observe(box);
@@ -274,7 +286,7 @@ export function useTranscriptScroll(
 
   const onScroll = () => {
     const box = root.current;
-    if (!box) return;
+    if (!box || awaitingHistoryLayout.current) return;
     const top = box.scrollTop;
     const grew = box.clientHeight > lastHeight.current;
     lastHeight.current = box.clientHeight;
@@ -294,6 +306,7 @@ export function useTranscriptScroll(
 
   const follow = () => {
     const box = root.current;
+    awaitingHistoryLayout.current = false;
     setFollows(true);
     if (box) {
       box.scrollTop = box.scrollHeight;

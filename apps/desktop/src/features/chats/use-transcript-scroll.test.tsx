@@ -361,3 +361,37 @@ test.each([false, true])(
     }
   },
 );
+
+test("history keeps its reading anchor while the rebuilt turn has no scroll range", () => {
+  const rect = (top: number, height: number) =>
+    new DOMRect(0, top, 600, height);
+  const view = render(<Paging earlier={false} group />);
+  const box = view.getByTestId("box");
+  const column = box.firstElementChild!;
+  let replyTop = 16;
+  const own = Element.prototype.getBoundingClientRect;
+  Element.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    if (this === box) return rect(0, 200);
+    if (this.dataset.testid === "reply")
+      return rect(replyTop - box.scrollTop, 500);
+    return rect(16 - box.scrollTop, replyTop - 16);
+  };
+  try {
+    size(box, 200, 1000);
+    resized(column);
+    wheelUp(box, 165);
+
+    // WebKit lays out the rebuilt anchor before it accounts for the turn's
+    // height in the scroller. Its clamp event must leave the anchor intact.
+    replyTop += 3500;
+    size(box, 200, 200);
+    view.rerender(<Paging earlier group />);
+    fireEvent.scroll(box);
+    size(box, 200, 4500);
+    resized(column);
+
+    expect(box.scrollTop).toBe(3665);
+  } finally {
+    Element.prototype.getBoundingClientRect = own;
+  }
+});
