@@ -13,6 +13,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { AttachmentBrowseRow } from "@/lib/api/attachments";
 import { bridgeDefault } from "@/test/bridge-defaults";
+import { Visibility } from "@/lib/workspace-reads";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { AttachmentLibrary } from "./AttachmentLibrary";
@@ -382,6 +383,90 @@ test("Quarantine's Recently opened order updates after the navigator releases it
   );
   expect(readOpened).toHaveBeenCalledTimes(2);
 });
+
+test.each([
+  { resume: "when Files returns", hoverOnReturn: false },
+  { resume: "after the navigator releases its hold", hoverOnReturn: true },
+])(
+  "Recently opened refreshes $resume after a visit completes while hidden",
+  async ({ hoverOnReturn }) => {
+    const first = file("Previously opened.pdf", addedOn(0));
+    first.opened = true;
+    first.last_opened_at = addedOn(1).toISOString();
+    const second = file("Open next.pdf", addedOn(1));
+    const openedAt = new Date().toISOString();
+    let completeVisit!: (time: string) => void;
+    const visit = new Promise<string>((resolve) => {
+      completeVisit = resolve;
+    });
+    let visited = false;
+    const readOpened = vi.fn(() =>
+      visited
+        ? [{ ...second, opened: true, last_opened_at: openedAt }, first]
+        : [first, second],
+    );
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "attachment_browse_counts") return browseCounts(2);
+      if (command === "browse_attachments")
+        return args && "sort" in args && args.sort === "opened"
+          ? readOpened()
+          : [first, second];
+      if (command === "attachment_preview")
+        return {
+          attachment: second.attachment,
+          status: "unsupported",
+          home: null,
+          media_type: null,
+          message: null,
+          can_open: false,
+          usage: { total: 0, entries: [], legacy_drafts_pending: false },
+        };
+      if (command === "record_attachment_open") return visit;
+      return bridgeDefault(command);
+    });
+    const files = (hidden: boolean) => (
+      <Visibility hidden={hidden}>
+        <AttachmentLibrary />
+      </Visibility>
+    );
+    const { rerender } = render(files(false), { wrapper: TestReads });
+    fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+    await screen.findByRole("button", { name: "Previously opened.pdf" });
+    await choose("Sort by", "Recently opened");
+    const navigator = screen.getByRole("region", { name: "Files" });
+    const list = await within(navigator).findByRole("list", { name: "Files" });
+    const row = within(list).getByRole("button", { name: "Open next.pdf" });
+    expect(within(row).getByText("Not opened yet")).toBeTruthy();
+    fireEvent.click(row);
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("record_attachment_open", {
+        workspace: "workspace-test",
+        id: second.attachment.id,
+      }),
+    );
+
+    rerender(files(true));
+    await act(async () => {
+      visited = true;
+      completeVisit(openedAt);
+    });
+    expect(within(row).queryByText("Not opened yet")).toBeNull();
+    expect(readOpened).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      rerender(files(false));
+      if (hoverOnReturn) fireEvent.pointerEnter(navigator);
+    });
+    if (hoverOnReturn) {
+      expect(readOpened).toHaveBeenCalledTimes(1);
+      fireEvent.pointerLeave(navigator);
+    }
+    await waitFor(() => expect(readOpened).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(within(list).getAllByRole("button")[0]).toBe(row),
+    );
+  },
+);
 
 test("a visit refreshes Recently opened after Show more fails", async () => {
   const first = file("Previously opened.pdf", addedOn(0));

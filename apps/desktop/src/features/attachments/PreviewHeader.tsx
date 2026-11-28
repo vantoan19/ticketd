@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -65,6 +66,36 @@ export type AttachmentPreviewCommands = {
   more: (() => void) | null;
 };
 
+/** Keeps the reason reachable when a disabled button cannot take focus or pointer events. */
+function BlockedControl({
+  label,
+  reason,
+  children,
+}: {
+  label: string;
+  reason: string;
+  children: ReactElement;
+}) {
+  const reasonId = useId();
+  return (
+    <Tooltip content={reason}>
+      <span
+        role="group"
+        aria-label={label}
+        aria-disabled="true"
+        aria-describedby={reasonId}
+        tabIndex={0}
+        className="inline-flex"
+      >
+        {children}
+        <span id={reasonId} hidden>
+          {reason}
+        </span>
+      </span>
+    </Tooltip>
+  );
+}
+
 /** Export, the tray icon (the one Drive references use too); while the bytes are not here it keeps its place and says why. */
 function exportButton(
   file: Attachment,
@@ -72,9 +103,10 @@ function exportButton(
   blocked: string | null,
   preview: Preview,
 ) {
+  const label = "Export file";
   const button = (
     <IconButton
-      label="Export file"
+      label={label}
       size="icon-compact"
       disabled={busy || blocked !== null}
       onClick={() => exportFile(preview, file)}
@@ -83,12 +115,9 @@ function exportButton(
     </IconButton>
   );
   return blocked ? (
-    <Tooltip content={blocked}>
-      {/* A disabled button takes no pointer events; its wrapper keeps the reason. */}
-      <span tabIndex={0} className="inline-flex">
-        {button}
-      </span>
-    </Tooltip>
+    <BlockedControl label={label} reason={blocked}>
+      {button}
+    </BlockedControl>
   ) : (
     button
   );
@@ -139,12 +168,12 @@ function BrowseControls({
       </IconButton>
     );
     return edge ? (
-      <Tooltip content={previous ? "First file" : "Last file"}>
-        {/* A disabled button takes no pointer events; its wrapper keeps the reason. */}
-        <span tabIndex={0} className="inline-flex">
-          {control}
-        </span>
-      </Tooltip>
+      <BlockedControl
+        label={label}
+        reason={previous ? "First file" : "Last file"}
+      >
+        {control}
+      </BlockedControl>
     ) : (
       control
     );
@@ -322,6 +351,7 @@ export function PreviewHeader({
     onCommandsChange?.(callbacks);
     return () => onCommandsChange?.(null);
   }, [callbacks, onCommandsChange]);
+  const openLabel = external ? "Open in Drive" : "Open file";
   const openButton = file && (
     <Button
       variant="outline"
@@ -329,7 +359,7 @@ export function PreviewHeader({
       aria-keyshortcuts={ariaKeyShortcuts("attachments-open")}
       disabled={busy || blocked !== null}
       // The visible "Open" names what it opens for assistive technology.
-      aria-label={external ? "Open in Drive" : "Open file"}
+      aria-label={openLabel}
       onClick={open}
     >
       {external ? "Open in Drive" : "Open"}
@@ -437,15 +467,12 @@ export function PreviewHeader({
             )}
             {openButton &&
               (blocked ? (
-                <Tooltip content={blocked}>
-                  {/* A disabled button takes no pointer events; its wrapper keeps the reason. */}
-                  <span tabIndex={0} className="inline-flex">
-                    {openButton}
-                  </span>
-                </Tooltip>
+                <BlockedControl label={openLabel} reason={blocked}>
+                  {openButton}
+                </BlockedControl>
               ) : (
                 <Tooltip
-                  content={external ? "Open in Drive" : "Open file"}
+                  content={openLabel}
                   shortcut={shortcutLabel("attachments-open")}
                 >
                   {openButton}

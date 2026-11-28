@@ -34,7 +34,7 @@ import { useStatusLine } from "@/components/ui/use-status-line";
 import { emptyCopy } from "@/lib/empty-copy";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { setPreference, usePreferences } from "@/lib/preferences";
-import { useWrote } from "@/lib/workspace-reads";
+import { useVisible, useWrote } from "@/lib/workspace-reads";
 import {
   attachments,
   type Attachment,
@@ -318,10 +318,12 @@ function Library({
   // Visits are device-local. Refresh only the active sort that uses them,
   // after the user leaves the list so an open file cannot jump under the pointer.
   const openOrder = useRef(new Map<string, ReadonlyMap<string, string>>());
+  const filesVisible = useVisible();
   const browseScope = `${quarantined}:${fileType}`;
   const refreshBrowse = browse.refresh;
   useEffect(() => {
     if (
+      !filesVisible ||
       !listShown ||
       holdLiveChanges ||
       !showBrowse ||
@@ -334,6 +336,7 @@ function Library({
     openOrder.current.set(browseScope, openedHere);
     refreshBrowse();
   }, [
+    filesVisible,
     listShown,
     holdLiveChanges,
     showBrowse,

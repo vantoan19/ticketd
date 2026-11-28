@@ -1246,6 +1246,28 @@ function Walk({ start, onClose }: { start: number; onClose?: () => void }) {
 }
 const header = () => screen.getByRole("group", { name: "Browse files" });
 
+test("Tab reads the reason for unavailable preview controls without opening a tooltip", async () => {
+  const user = userEvent.setup();
+  serveWalk();
+  render(<Walk start={3} />);
+  fireEvent.click(screen.getByRole("button", { name: "Open file" }));
+  await screen.findByText("Couldn’t read this file");
+  const viewer = within(screen.getByRole("dialog"));
+  viewer.getByRole("button", { name: "Previous file" }).focus();
+
+  for (const [name, description] of [
+    ["Next file", "Last file"],
+    ["Open file", "ticketd can’t read the stored copy."],
+    ["Export file", "ticketd can’t read the stored copy."],
+  ] as const) {
+    await user.tab();
+    expect(document.activeElement).toBe(
+      viewer.getByRole("group", { name, description }),
+    );
+  }
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
 test("the Copy link confirmation clears when the viewer steps to another file", async () => {
   const user = userEvent.setup();
   const write = vi.spyOn(navigator.clipboard, "writeText");
@@ -1380,8 +1402,9 @@ test("browsing a mixed set: each file shows its own state and recovery, J and K 
   // The last file: Next is disabled and says so, and J does nothing.
   expect(header().textContent).toContain("4 of 4");
   expect(
-    header().querySelector<HTMLButtonElement>("[aria-label='Next file']")
-      ?.disabled,
+    within(header()).getByRole<HTMLButtonElement>("button", {
+      name: "Next file",
+    }).disabled,
   ).toBe(true);
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "j" });
   expect(header().textContent).toContain("4 of 4");
@@ -1398,6 +1421,12 @@ test("browsing a mixed set: each file shows its own state and recovery, J and K 
   );
   expect(screen.queryByText("Couldn’t read this file")).toBeNull();
   expect(header().textContent).toContain("1 of 4");
+  expect(
+    within(header()).getByRole("group", {
+      name: "Previous file",
+      description: "First file",
+    }),
+  ).toBeTruthy();
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "k" });
   expect(header().textContent).toContain("1 of 4");
   // Each step was announced politely.
@@ -1651,6 +1680,7 @@ function serveLog() {
 }
 
 test("a long log shows its scope and keeps Open and Export, and Find leaves browsing and Esc alone", async () => {
+  const user = userEvent.setup();
   setPreference("attachmentDetails", false);
   serveLog();
   const files = [runLog, shot];
@@ -1682,6 +1712,17 @@ test("a long log shows its scope and keeps Open and Export, and Find leaves brow
     name: "e2e-run.log, Log, 1 of 2",
   });
   await waitFor(() => expect(document.activeElement).toBe(stage));
+
+  // The scrolling text stage has one stop between the header and its controls.
+  screen.getByRole("button", { name: "Close" }).focus();
+  await user.tab();
+  expect(document.activeElement).toBe(stage);
+  await user.tab();
+  expect(document.activeElement).toBe(
+    within(stage).getByRole("button", { name: "Find" }),
+  );
+  await user.tab({ shift: true });
+  expect(document.activeElement).toBe(stage);
 
   // ⌘F-style find: J and K are letters in the field, not file steps.
   fireEvent.keyDown(stage, { key: "/" });

@@ -12,6 +12,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
+import { IDBFactory } from "fake-indexeddb";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 import { AttachmentCleanup } from "./AttachmentCleanup";
@@ -28,6 +30,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.resetAllMocks();
 });
 
@@ -455,6 +458,61 @@ test("adding files to the library offers storage without an insertion into nowhe
   expect(screen.getByRole("dialog", { name: "Add files" })).toBeTruthy();
   expect(screen.queryByRole("radio", { name: "Existing files" })).toBeNull();
   expect(screen.getByRole("button", { name: "Choose files" })).toBeTruthy();
+});
+
+test("Recent shows each file once its upload commits, even after the Add files picker closes", async () => {
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  const file = (name: string) => ({
+    id: name,
+    display_name: name,
+    original_filename: name,
+    kind: "local_snapshot",
+    locator: `${name}/bytes/${name}`,
+    size_bytes: 7,
+  });
+  const stored: ReturnType<typeof file>[] = [];
+  let finishLast: (() => void) | undefined;
+  const lastUpload = new Promise<void>((resolve) => {
+    finishLast = resolve;
+  });
+  const browse = vi.fn(() =>
+    stored.map((attachment) => attachmentBrowseFixture(attachment, "text")),
+  );
+  vi.mocked(open).mockResolvedValue(["/tmp/first.txt", "/tmp/last.txt"]);
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "browse_attachments") return browse();
+    if (command === "begin_attachment_upload") return { kind: "local" };
+    if (command === "import_attachment") {
+      const last = args && "source" in args && args.source === "/tmp/last.txt";
+      if (last) await lastUpload;
+      const attachment = file(last ? "last.txt" : "first.txt");
+      stored.push(attachment);
+      return attachment;
+    }
+    return bridgeDefault(command);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await screen.findByText("No files yet");
+  const initialReads = browse.mock.calls.length;
+  fireEvent.click(screen.getByRole("button", { name: "Add files" }));
+  const picker = within(screen.getByRole("dialog", { name: "Add files" }));
+  fireEvent.click(picker.getByRole("button", { name: "Choose files" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "import_attachment",
+      expect.objectContaining({ source: "/tmp/last.txt" }),
+    ),
+  );
+
+  fireEvent.click(picker.getByRole("button", { name: "Close" }));
+  await screen.findByRole("button", { name: "first.txt" });
+  expect(browse).toHaveBeenCalledTimes(initialReads + 1);
+  expect(screen.queryByRole("button", { name: "last.txt" })).toBeNull();
+
+  await act(async () => finishLast?.());
+  await screen.findByRole("button", { name: "last.txt" });
+  expect(browse).toHaveBeenCalledTimes(initialReads + 2);
 });
 
 test("the library opens Files settings from the header menu", async () => {

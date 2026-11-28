@@ -107,6 +107,7 @@ function serveFile(
         },
       ];
     if (command === "attachment_workspace_id") return "workspace";
+    if (command === "record_attachment_open") return "2026-11-28T09:00:00.000Z";
     if (command === "attachment_preview")
       return {
         attachment,
@@ -186,15 +187,31 @@ test("the file pane records one open while retrying the same file", async () => 
       onChanged={() => {}}
     />,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  const open = { workspace: "workspace", id: file.id };
+  const bridge = vi.mocked(invoke);
+  await waitFor(() => {
+    expect(bridge).toHaveBeenCalledWith("record_attachment_open", open);
+  });
+  const visit = bridge.mock.calls.findIndex(
+    ([command]) => command === "record_attachment_open",
+  );
+  await expect(bridge.mock.results[visit]?.value).resolves.toBe(
+    "2026-11-28T09:00:00.000Z",
+  );
+
+  fireEvent.click(retry);
+  await waitFor(() => {
+    expect(
+      bridge.mock.calls.filter(([command]) => command === "attachment_preview"),
+    ).toHaveLength(2);
+  });
   await screen.findByRole("button", { name: "Retry" });
   expect(
-    vi
-      .mocked(invoke)
-      .mock.calls.filter(([command]) => command === "record_attachment_open"),
-  ).toEqual([
-    ["record_attachment_open", { workspace: "workspace", id: file.id }],
-  ]);
+    bridge.mock.calls.filter(
+      ([command]) => command === "record_attachment_open",
+    ),
+  ).toEqual([["record_attachment_open", open]]);
 });
 
 test("a stale row home stops showing once the loaded preview has no home", async () => {
@@ -271,7 +288,13 @@ test("I opens Details, and Files and the viewer remember the same choice", async
   fireEvent.click(
     await screen.findByRole("button", { name: file.display_name }),
   );
-  expect(screen.queryByRole("complementary", { name: "Details" })).toBeNull();
+  const reopened = await screen.findByRole("region", {
+    name: file.display_name,
+  });
+  await within(reopened).findByRole("img", { name: file.display_name });
+  expect(
+    within(reopened).queryByRole("complementary", { name: "Details" }),
+  ).toBeNull();
 });
 
 test("the file pane says what to choose before anything is open", async () => {

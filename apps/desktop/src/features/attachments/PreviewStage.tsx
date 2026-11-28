@@ -486,7 +486,7 @@ export function PreviewStage({
       // The format showing in the stage (a PDF's or picture's zoom keys) hears the keys first.
       onKeyDown={(event) => stageKeys.current?.(event)}
       {...(stageRef && {
-        tabIndex: -1,
+        tabIndex: textShown ? 0 : -1,
         role: "group",
         "aria-label": [file?.display_name ?? "File", type.word, place]
           .filter(Boolean)

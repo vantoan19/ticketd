@@ -707,7 +707,7 @@ export function AttachmentPreviewPane({
           event.preventDefault();
           event.currentTarget
             .querySelector<HTMLButtonElement>(
-              "[aria-label='Open file'], [aria-label='Open in Drive']",
+              "button:is([aria-label='Open file'], [aria-label='Open in Drive'])",
             )
             ?.click();
         }
