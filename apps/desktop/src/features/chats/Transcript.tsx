@@ -1696,21 +1696,16 @@ export function EarlierMessages({
         className="pointer-events-none absolute top-0 size-px"
         aria-hidden
       />
-      <div
-        role="status"
-        className={
-          history.loading
-            ? "pointer-events-none absolute inset-x-0 bottom-full flex justify-center"
-            : "sr-only"
-        }
-      >
-        {history.loading && (
-          <span className="inline-flex items-center gap-2 text-(length:--text-caption) leading-(--text-caption-line) text-muted-foreground">
-            <LoaderCircle aria-hidden className="chat-spin size-3" />
-            Loading earlier messages…
-          </span>
-        )}
+      <div role="status" className="sr-only">
+        {history.loading ? "Loading earlier messages…" : ""}
       </div>
+      {history.loading && (
+        <div className="chat-history-loading" aria-hidden="true">
+          <StatusDot tone="neutral" size={4} />
+          <StatusDot tone="neutral" size={4} />
+          <StatusDot tone="neutral" size={4} />
+        </div>
+      )}
       {history.error && (
         <FailureAlert
           size="compact"
