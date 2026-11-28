@@ -1222,3 +1222,16 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + column chat_turns.origin_by
 + column chat_turns.origin_sub_agent
 + column chats.restart_notice
+
+## 106
++ table workspace_instructions
++ column documents.role
++ column workspace_instructions.active_guide_id
++ column workspace_instructions.id
++ column workspace_instructions.trashed_guide_id
++ trigger documents_clear_unavailable_guide
++ trigger workspace_change_workspace_instructions_DELETE
++ trigger workspace_change_workspace_instructions_INSERT
++ trigger workspace_change_workspace_instructions_UPDATE
++ trigger workspace_instructions_choose_live_guide
++ unique index documents_one_per_topic
