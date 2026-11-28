@@ -1,8 +1,7 @@
 /* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order. */
 
-.ticket-detail .description-document,
-.ticket-detail .description-document :is(p, li),
-.ticket-detail .editor-body [role="textbox"] {
+.source-conversation .description-document,
+.source-conversation .description-document :is(p, li) {
   font-size: var(--text-doc);
   line-height: var(--text-doc-line);
 }

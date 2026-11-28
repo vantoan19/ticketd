@@ -44,15 +44,16 @@
   --text-editor-line: var(--text-doc-line);
   margin-top: 16px;
 }
-/* Editing in place: the frame sits where the reading card sits, 12px
-   outside the text, and reads at the same size, so no line moves (DS-01). */
+/* The rich editor's 12px padding puts its frame outside the reading column. */
 .editor-body .markdown-editor[data-chrome="floating"] {
   margin: -4px -12px -12px;
+}
+.editor-body .markdown-editor[data-chrome="floating"]:has(.rich-document) {
+  margin-top: -12px;
 }
 .ticket-detail[data-expanded]
   .editor-body
   .markdown-editor[data-chrome="floating"] {
-  margin-top: -4px;
   margin-bottom: 0;
 }
 /* The followed passage flashes once, as any arrival does (detA TT-04). */
@@ -80,18 +81,6 @@
   margin: -4px 0 8px;
 }
 
-/* The reading card sits 12px outside the text on every side (frame A/B); the
-   margins cancel the padding so the text does not move. Beside the list the
-   text sits 24px under the preceding strip or source state row at either width. */
-.description-reading .description-document {
-  margin: -4px -12px -12px;
-  padding: 12px;
-  min-height: 48px;
-}
-.ticket-detail[data-expanded] .description-reading .description-document {
-  margin-top: -4px;
-  margin-bottom: 0;
-}
 .ticket-detail[data-expanded] .subtickets {
   margin-top: 44px;
 }
@@ -102,7 +91,7 @@
   gap: 8px;
   width: calc(100% + 24px);
   height: 40px;
-  margin: -4px -12px 0;
+  margin: -8px -12px 0;
   padding: 0 12px;
 }
 
@@ -111,17 +100,84 @@
   max-width: 100%;
 }
 
+/* Reading has one margin between blocks. Clear the rich editor's trailing
+   margin so the same gaps hold when it opens in place. */
+:is(.editor-body, .ticket-description)
+  :is(.markdown-document, .rich-document, .ticket-description-fold-content)
+  > * {
+  margin-block: 0;
+}
+:is(.editor-body, .ticket-description)
+  :is(.markdown-document, .rich-document, .ticket-description-fold-content)
+  > *
+  + * {
+  margin-block-start: 12px;
+}
+:is(.editor-body, .ticket-description)
+  :is(.markdown-document, .rich-document, .ticket-description-fold-content)
+  > :is(h1, h2)
+  + * {
+  margin-block-start: 6px;
+}
+:is(.editor-body, .ticket-description)
+  :is(.markdown-document, .rich-document, .ticket-description-fold-content)
+  > *
+  + :is(h1, h2) {
+  margin-block-start: 32px;
+}
+:is(.editor-body, .ticket-description)
+  :is(.markdown-document, .rich-document, .ticket-description-fold-content)
+  > *
+  + :is(h3, h4, h5, h6, p[data-bold-only]),
+.editor-body
+  .rich-document
+  > *
+  + p:has(strong):not(:has([data-slate-string]:not(strong *))) {
+  margin-block-start: 24px;
+}
+
+:is(.editor-body, .ticket-description)
+  :is(.markdown-document, .rich-document)
+  li
+  + li,
+:is(.editor-body, .ticket-description)
+  :is(.markdown-document, .rich-document)
+  li
+  > :is(ul, ol) {
+  margin-block-start: var(--reading-space-item);
+}
+.ticket-description li.task-list-item,
+.editor-body .rich-document li:has(> input[type="checkbox"]) {
+  min-height: 30px;
+  padding-block: 3px;
+}
+.editor-body .rich-document li:has(> input[type="checkbox"]) {
+  margin-inline-start: -20px;
+}
+/* A loose Markdown item can have whitespace before its first paragraph. */
+.ticket-description li.task-list-item > .markdown-check,
+.ticket-description li.task-list-item > p > .markdown-check,
+.editor-body .rich-document li > input[type="checkbox"] {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: 6px;
+  margin: 0;
+}
+
 .ticket-description-fold > .ui-button {
+  display: flex;
   width: 100%;
   min-height: 28px;
   height: auto;
+  padding-block: 4px;
+  padding-inline-start: 0;
   justify-content: flex-start;
   white-space: normal;
   text-align: start;
 }
 
-.ticket-description-fold-content > * {
-  margin-block-start: 12px;
+.ticket-description-fold-content {
+  padding-block-start: 12px;
 }
 
 .ticket-description-find {

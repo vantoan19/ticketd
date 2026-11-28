@@ -3960,62 +3960,6 @@ kbd,
   outline-offset: 0;
 }
 
-.ticket-detail .editor-body :is(.markdown-document, .rich-document) {
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
-}
-.ticket-detail
-  .editor-body
-  :is(.markdown-document, .rich-document)
-  :is(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
-  letter-spacing: normal;
-  font-weight: 600;
-}
-.ticket-detail
-  .editor-body
-  :is(.markdown-document, .rich-document)
-  :is(h1, h2) {
-  font-size: var(--text-reading-subsection);
-  line-height: var(--text-reading-subsection-line);
-  letter-spacing: var(--text-reading-subsection-tracking);
-}
-.ticket-detail
-  .editor-body
-  :is(.markdown-document, .rich-document, .ticket-description-fold-content)
-  > :is(h1, h2)
-  + * {
-  margin-top: 6px;
-}
-.ticket-detail
-  .editor-body
-  :is(.markdown-document, .rich-document, .ticket-description-fold-content)
-  > *
-  + :is(h1, h2) {
-  margin-top: 32px;
-}
-.ticket-detail
-  .editor-body
-  :is(.markdown-document, .rich-document, .ticket-description-fold-content)
-  > *
-  + :is(h3, h4, h5, h6, p[data-bold-only]) {
-  margin-top: 24px;
-}
-.ticket-detail .editor-body :is(.markdown-document, .rich-document) li + li {
-  margin-top: 6px;
-}
-.ticket-description li.task-list-item {
-  min-height: 30px;
-  padding-block: 3px;
-}
-.description-add {
-  height: 48px;
-  padding: 12px;
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
-}
-
 .ui-popover[data-variant="compact-list"] {
   width: 260px;
   padding: 4px;
@@ -4035,10 +3979,6 @@ kbd,
   inset-block-start: 3px;
   inset-block-start: calc((1lh - 18px) / 2);
   margin: 0;
-}
-.ticket-description li.task-list-item > .markdown-check,
-.ticket-description li.task-list-item > p:first-child > .markdown-check {
-  inset-block-start: 6px;
 }
 .markdown-document li[data-task-editable] {
   cursor: pointer;
