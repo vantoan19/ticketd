@@ -401,6 +401,7 @@ it("suggests only the current ticket and lets it be removed before capture", asy
   expect(vi.mocked(documents.save).mock.calls[0]?.[2]).toBe("Thought");
 });
 it("inserts a link to a Document chosen by title into the draft", async () => {
+  vi.mocked(documents.version).mockResolvedValue(["now", false]);
   vi.mocked(documents.recent).mockResolvedValue([
     { id: "d9", heading: "Release plan" } as never,
   ]);

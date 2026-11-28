@@ -71,7 +71,6 @@ import {
 } from "./api";
 import { DocumentEditor, type DocumentReading } from "./DocumentEditor";
 import { useWorkspaceChange } from "@/lib/workspace-change";
-import "./documents.css";
 
 /**
  * Every page from the first up to `offset`, in order: "Show 50 more" appends
