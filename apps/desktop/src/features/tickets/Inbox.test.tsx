@@ -294,6 +294,7 @@ test("an old due reminder stays ahead of newer Updates beyond the first page", a
 });
 
 function approvalSummary() {
+  const now = new Date().toISOString();
   return chatSummarySchema.parse({
     id: "chat-approval",
     title: "Run checks",
@@ -306,7 +307,8 @@ function approvalSummary() {
     retention: "active",
     activity: "waiting",
     needs_you: true,
-    updated_at: new Date().toISOString(),
+    created_at: now,
+    updated_at: now,
     status: { rank: "approval", unseen: true, word: "Approval needed" },
     muted: false,
   });
