@@ -6,6 +6,9 @@
 .attachment-mrow-main {
   text-align: start;
 }
+.attachment-list-scroll .ui-item-navigator[data-open] {
+  background: var(--accent);
+}
 .attachment-list-pane > [data-slot="pane-header"] .ui-segmented {
   box-shadow: var(--shadow-border-base);
 }
@@ -39,6 +42,8 @@
   .attachment-stack-source
   [data-slot="reference"] {
   color: var(--foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
 }
 .attachment-stack-stills .file-thumb {
   box-shadow:
