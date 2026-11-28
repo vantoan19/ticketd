@@ -428,7 +428,9 @@ test("Back to Files keeps the original Recent row after visiting tiles beyond th
   fireEvent.click(row);
   for (const name of ["Release notes", "After light"]) {
     const pane = screen.getByRole("region", { name: "File preview" });
-    fireEvent.click(await within(pane).findByRole("button", { name: /T-KQ12/ }));
+    fireEvent.click(
+      await within(pane).findByRole("button", { name: /T-KQ12/ }),
+    );
     const tiles = await screen.findByRole("list", {
       name: "Contact sheet files",
     });
