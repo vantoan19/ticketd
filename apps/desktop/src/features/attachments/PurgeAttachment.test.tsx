@@ -1,4 +1,4 @@
-import { attachmentBrowseFixture } from "@/test/bridge-defaults";
+import { attachmentBrowseFixture, bridgeDefault } from "@/test/bridge-defaults";
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 import {
@@ -58,6 +58,8 @@ test("pending purge keeps technical diagnostics collapsed and retries without cl
   };
   vi.mocked(invoke).mockImplementation(async (command) => {
     const attachment = { ...file, purge_state: state };
+    if (command === "attachment_browse_counts")
+      return { ...(bridgeDefault(command) as object), quarantined: 1 };
     if (command === "browse_attachments")
       return state === "purged"
         ? []
@@ -125,6 +127,8 @@ test("quarantine separates restore from confirmed purge and keeps failures actio
   };
   vi.mocked(invoke).mockImplementation(async (command) => {
     const attachment = { ...file, purge_state: purged ? "purged" : "retained" };
+    if (command === "attachment_browse_counts")
+      return { ...(bridgeDefault(command) as object), quarantined: 1 };
     if (command === "browse_attachments")
       return purged ? [] : [attachmentBrowseFixture(attachment, "text")];
     if (command === "attachment_cleanup_review")
