@@ -559,6 +559,7 @@ pub struct ChatState {
     pub links: Vec<LinkedRecord>,
     pub queue: Vec<Queued>,
     pub queue_paused: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub workflow_guide: Option<ticketd_core::ChatWorkflowGuideStatus>,
     /// How full the live session's context window is, when the harness reported it.
     pub context: Option<ContextView>,

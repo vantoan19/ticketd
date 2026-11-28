@@ -1,5 +1,5 @@
-//! Workspaces as older code left them: built by the real migration ladder and seeded with
-//! SQL that is valid at that format version, never with current `Workspace` methods.
+//! Fixtures for older Workspace formats. Prefer the real migration ladder and seed with
+//! SQL that is valid at the chosen format version.
 // Each test file includes this module and uses some of its helpers, so the rest look
 // unused in that file.
 #![allow(dead_code)]
@@ -42,4 +42,17 @@ pub fn add_ticket(path: &Path, id: &str, title: &str) {
             params![id, title],
         )
         .unwrap();
+}
+
+/// Remove the Instructions schema from a current test fixture being shaped
+/// into a backup or sync Workspace from before format 107.
+pub fn remove_workspace_instructions(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute_batch(
+        "DROP TRIGGER documents_clear_unavailable_guide;
+         DROP INDEX documents_role;
+         DROP INDEX documents_one_per_topic;
+         DROP TABLE workspace_instructions;
+         ALTER TABLE documents DROP COLUMN role;
+         ALTER TABLE chats DROP COLUMN workflow_guide;",
+    )
 }

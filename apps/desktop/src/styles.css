@@ -4702,8 +4702,8 @@ kbd,
   height: 26px;
 }
 .create-description .markdown-editor,
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-  .markdown-editor {
+.ui-dialog[data-surface="capture"] .markdown-editor,
+.ui-dialog[data-surface="modal-capture"] .markdown-editor {
   --text-editor: var(--text-doc);
   --text-editor-line: var(--text-doc-line);
   box-shadow: none;
