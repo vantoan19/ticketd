@@ -115,7 +115,9 @@ try {
     )
   ).click();
   await (
-    await browser.$('//*[@role="menuitem" and text()="Open graph"]')
+    await browser.$(
+      '//*[@role="menuitem" and normalize-space(.)="Open in graph"]',
+    )
   ).click();
   const graphView = await browser.$('section[aria-label="Graph"]');
   await browser.waitUntil(
