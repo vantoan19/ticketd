@@ -200,7 +200,8 @@ mockIPC(
                     topic: entry.role.topic,
                     document: entry,
                     trashed: entry.trashed,
-                    first_line: entry.body.split("\n")[0] ?? "",
+                    first_line:
+                      entry.body.replace(/^- /, "").split("\n")[0] ?? "",
                   },
                 ]
               : [],
@@ -289,6 +290,19 @@ mockIPC(
       case "plugin:webview|set_webview_background_color":
       case "report_webview_error":
         return null;
+      case "check_cli":
+        return {
+          found: true,
+          on_path: true,
+          path: "/bin/ticketd",
+          version: "0.2.0",
+          version_matches: true,
+          workspace_path: "/workspace",
+          workspace_matches: true,
+          app_version: "0.2.0",
+          app_workspace_path: "/workspace",
+          suggested_directory: null,
+        };
       case "updates_state":
         return {
           revision: 0,

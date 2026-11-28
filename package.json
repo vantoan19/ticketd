@@ -27,7 +27,7 @@
     "check": "./scripts/check",
     "docs": "npm run dev --workspace @ticketd/docs --",
     "build:docs": "npm run build --workspace @ticketd/docs",
-    "test:visual": "npm run test:visual --workspace @ticketd/desktop --"
+    "test:visual": "node apps/desktop/visual/instructions.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10",

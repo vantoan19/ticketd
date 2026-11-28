@@ -117,13 +117,9 @@ async function statusLine(page, message) {
   );
 }
 
-async function settings(page, section, current) {
-  if (current && width === 480) {
-    await page
-      .getByRole("button", {
-        name: new RegExp("^" + current + ", Settings sections"),
-      })
-      .click();
+async function settings(page, section) {
+  if (width === 480) {
+    await page.getByRole("button", { name: /, Settings sections/ }).click();
   }
   await button(named(page, "navigation", "Settings sections"), section).click();
   await heading(page, section).waitFor();
@@ -137,7 +133,7 @@ async function openNavigation(page) {
 async function emptyInstructions(page, capture) {
   await openNavigation(page);
   await page.getByRole("button", { name: /^Settings\b/ }).click();
-  await settings(page, "Instructions", "Appearance");
+  await settings(page, "Instructions");
   await text(page, "No workflow guide yet").waitFor();
   await button(page, "Write a guide").waitFor();
   await capture("I-Empty");
@@ -151,9 +147,10 @@ async function currentInstructions(page, capture) {
   await capture("Main");
   await openNavigation(page);
   await openSettings.click();
-  await settings(page, "Agents", "Appearance");
+  await settings(page, "Agents");
+  await text(page, "Claude Code").waitFor();
   await capture("I-Agents");
-  await settings(page, "Instructions", "Agents");
+  await settings(page, "Instructions");
 
   const group = named(page, "region", "Workflow guide");
   const newGuide = button(group, "New guide");
@@ -191,6 +188,7 @@ async function currentInstructions(page, capture) {
   const topic = named(page, "dialog", "Instructions");
   await button(group, "Open").click();
   await text(guide, "Active workflow guide").waitFor();
+  await text(guide, "Ticket types").waitFor();
   await capture("I-Guide-popup");
   await editor(page, "Workflow guide");
   await dot(guide);
@@ -236,6 +234,10 @@ async function currentInstructions(page, capture) {
 
   await button(page, "Add instructions for files").click();
   await heading(topic, "Instructions for files").waitFor();
+  await text(
+    topic,
+    "Attach before and after screenshots for UI changes.",
+  ).waitFor();
   await capture("I-Topic-new");
   await editor(page, "Instructions");
   await text(
@@ -246,6 +248,10 @@ async function currentInstructions(page, capture) {
   await topic.waitFor({ state: "hidden" });
 
   await button(page, "Open instructions for updates").click();
+  await text(
+    topic,
+    "Post one when you start, find the cause, change direction, get stuck or hand off.",
+  ).waitFor();
   await button(topic, "Instructions actions").click();
   await trash.click();
   await button(page, "Restore instructions for updates").waitFor();
@@ -258,9 +264,8 @@ async function currentInstructions(page, capture) {
 }
 
 async function documentsAndChat(page, capture) {
-  const workspace = named(page, "navigation", "Workspace views");
   await openNavigation(page);
-  await button(workspace, "Documents").click();
+  await button(page, "Documents").click();
   const openTickets = page.getByRole("button", { name: /^Open tickets\s*1$/ });
   const instructions = page.getByRole("button", { name: /^Instructions\s*4$/ });
   const unlinked = page.getByRole("button", {
@@ -303,6 +308,7 @@ async function documentsAndChat(page, capture) {
   );
   await openGuide.click();
   await text(popup, "Active workflow guide").waitFor();
+  await text(popup, "Ticket types").waitFor();
   await capture("I-Chat-guide");
   await editor(page, "Workflow guide");
   await dot(popup);
@@ -343,7 +349,7 @@ try {
     root: desktop,
     configFile: path.join(desktop, "vite.config.ts"),
     logLevel: "warn",
-    server: { host: "127.0.0.1", port: 0, strictPort: true },
+    server: { host: "127.0.0.1", port: 0, strictPort: true, watch: null },
     plugins: [
       {
         name: "ticketd-instructions-visual",
