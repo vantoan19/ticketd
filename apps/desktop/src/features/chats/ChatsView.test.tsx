@@ -5125,13 +5125,22 @@ const workflowGuide = {
   role: { kind: "workflow_guide" },
 };
 
-function mockWorkflowGuide(active: () => boolean = () => true) {
+const anotherWorkflowGuide = {
+  id: "guide-2",
+  title: "Revised workflow",
+};
+
+function mockWorkflowGuide(
+  active: () => string | null = () => workflowGuide.id,
+) {
   vi.mocked(invoke).mockImplementation(async (command) => {
     switch (command) {
       case "workspace_instructions":
         return {
-          active_guide_id: active() ? workflowGuide.id : null,
-          guides: [{ id: workflowGuide.id, heading: workflowGuide.title }],
+          active_guide_id: active(),
+          guides: [workflowGuide, anotherWorkflowGuide].map(
+            ({ id, title }) => ({ id, heading: title }),
+          ),
           trashed_guide: null,
           topics: [],
         };
@@ -5147,17 +5156,53 @@ function mockWorkflowGuide(active: () => boolean = () => true) {
 
 test("New Chat shows its guide only while one is in use", async () => {
   const signal = fakeChangeSignal();
-  let active = true;
+  let active: string | null = workflowGuide.id;
   mockWorkflowGuide(() => active);
   await open([], undefined, { signal });
   expect(
     await screen.findByRole("button", { name: "Guide: Everyday workflow" }),
   ).toBeTruthy();
 
-  active = false;
+  active = null;
   act(() => signal.change());
   await waitFor(() => noButton(/^Guide:/));
 });
+
+test.each([
+  { next: null, destination: "the composer" },
+  { next: anotherWorkflowGuide.id, destination: "the replacement guide chip" },
+])(
+  "New Chat returns focus to $destination when an open guide stops applying",
+  async ({ next }) => {
+    const signal = fakeChangeSignal();
+    let active: string | null = workflowGuide.id;
+    mockWorkflowGuide(() => active);
+    await open([], undefined, { signal });
+    const user = userEvent.setup();
+    const trigger = await screen.findByRole("button", {
+      name: "Guide: Everyday workflow",
+    });
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    const popover = await screen.findByRole("dialog", {
+      name: "Workflow guide",
+    });
+    await user.tab();
+    expect(document.activeElement).toBe(
+      within(popover).getByRole("button", { name: "Open guide" }),
+    );
+
+    active = next;
+    act(() => signal.change());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const target = next
+      ? await screen.findByRole("button", { name: "Guide: Revised workflow" })
+      : composer("Describe a task or ask a question");
+    await waitFor(() => expect(document.activeElement).toBe(target), {
+      timeout: 2000,
+    });
+  },
+);
 
 test("New Chat opens the active guide over the draft and restores focus when it closes", async () => {
   mockWorkflowGuide();

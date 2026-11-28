@@ -6,6 +6,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import { ChatGuideEditor } from "@/features/chats/ChatGuideEditor";
 import { useOpenChatGuide } from "@/features/chats/use-open-chat-guide";
 import type { Document, DocumentSummary } from "@/features/documents/api";
@@ -31,6 +32,7 @@ export function NewChatGuide({
           guide={guide}
           trigger={trigger}
           onEdit={setEditor}
+          resolveReturnFocus={() => trigger.current ?? input.current}
         />
       )}
       {editor && (
@@ -48,14 +50,17 @@ function GuidePopover({
   guide,
   trigger,
   onEdit,
+  resolveReturnFocus,
 }: {
   guide: DocumentSummary;
   trigger: RefObject<HTMLButtonElement | null>;
   onEdit: (document: Document) => void;
+  resolveReturnFocus: () => HTMLElement | null;
 }) {
   const openSettings = useContext(SettingsNavigation);
   const [open, setOpen] = useState(false);
   const leavingForEditor = useRef(false);
+  const opener = useRef<HTMLButtonElement | null>(null);
   const { openGuide, cancel, loading, failure } = useOpenChatGuide(
     (document) => {
       leavingForEditor.current = true;
@@ -68,7 +73,8 @@ function GuidePopover({
     <Popover
       open={open}
       onOpenChange={(next) => {
-        if (!next) cancel();
+        if (next) opener.current = trigger.current;
+        else cancel();
         leavingForEditor.current = false;
         setOpen(next);
       }}
@@ -94,7 +100,15 @@ function GuidePopover({
           (event.currentTarget as HTMLElement | null)?.focus();
         }}
         onCloseAutoFocus={(event) => {
-          if (leavingForEditor.current) event.preventDefault();
+          if (leavingForEditor.current) {
+            event.preventDefault();
+          } else if (
+            !opener.current?.isConnected &&
+            !preserveNewerFocus(event)
+          ) {
+            event.preventDefault();
+            resolveReturnFocus()?.focus({ preventScroll: true });
+          }
         }}
       >
         <div className="chat-pop">
