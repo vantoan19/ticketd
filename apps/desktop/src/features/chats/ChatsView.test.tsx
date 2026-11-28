@@ -1,5 +1,6 @@
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
+import { invoke } from "@tauri-apps/api/core";
 import {
   act,
   cleanup,
@@ -28,6 +29,7 @@ import { ChatsView } from "@/features/chats/ChatsView";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { ProjectNavigation } from "@/features/documents/navigation";
 import { deferred } from "@/lib/workspace-reads/test-support";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import {
   chatState,
   createMockChatClient,
@@ -45,6 +47,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.mocked(invoke).mockReset();
   resetNotificationPermission();
   localStorage.clear();
 });
@@ -99,15 +102,17 @@ async function open(
     ],
   });
   render(
-    <ProjectNavigation.Provider value={openProject}>
-      <ChatClientContext value={client}>
-        <ChatProvider>
-          <StatusLineRegion>
-            <ChatsView />
-          </StatusLineRegion>
-        </ChatProvider>
-      </ChatClientContext>
-    </ProjectNavigation.Provider>,
+    <TestReads>
+      <ProjectNavigation.Provider value={openProject}>
+        <ChatClientContext value={client}>
+          <ChatProvider>
+            <StatusLineRegion>
+              <ChatsView />
+            </StatusLineRegion>
+          </ChatProvider>
+        </ChatClientContext>
+      </ProjectNavigation.Provider>
+    </TestReads>,
   );
   const first = chats[0];
   if (first) {
@@ -3621,6 +3626,157 @@ test("a check that never answers reads as Couldn't check after a while", async (
     vi.useRealTimers();
   }
 });
+
+test("the header's Chat context names the guide it got and orders its action after the folder", async () => {
+  await open(
+    one({
+      id: "c1",
+      title: "Limiter",
+      workflow_guide: {
+        document_id: "guide-1",
+        title: "Everyday workflow",
+        changed: false,
+        available: true,
+      },
+      folder: {
+        shared_with: [
+          { id: "c9", title: "Alert on-call", retention: "active" },
+        ],
+      },
+    }),
+  );
+  fireEvent.click(button(/^Folder web-app/));
+  const panel = within(
+    await screen.findByRole("dialog", { name: "Chat context" }),
+  );
+  const guide = panel.getByRole("region", { name: "Workflow guide" });
+  expect(within(guide).getByText("Everyday workflow")).toBeTruthy();
+  expect(
+    within(guide).getByText("Workflow guide, sent with the first message."),
+  ).toBeTruthy();
+  expect(within(guide).queryByText(/^The guide changed since/)).toBeNull();
+  expect(
+    panel
+      .getAllByRole("region")
+      .map((region) => region.getAttribute("aria-label")),
+  ).toEqual(["Folder", "Harness", "Workflow guide"]);
+  expect(
+    panel
+      .getAllByRole("button")
+      .slice(-3)
+      .map((row) => row.textContent),
+  ).toEqual([
+    expect.stringMatching(/^Open in /),
+    "Open guide",
+    "1 other Chat here",
+  ]);
+});
+
+test("the context count explains a changed guide and opens its current Document", async () => {
+  const current = {
+    id: "guide-1",
+    title: "Updated everyday workflow",
+    body: "## Current rules",
+    created_at: at,
+    updated_at: at,
+    trashed: false,
+    role: { kind: "workflow_guide" },
+  };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "show_document":
+        return current;
+      case "document_version":
+        return [at, false];
+      case "workspace_instructions":
+        return {
+          active_guide_id: null,
+          guides: [],
+          trashed_guide: null,
+          topics: [],
+        };
+      default:
+        return [];
+    }
+  });
+  await open(
+    one({
+      id: "c1",
+      title: "Limiter",
+      activity: "working",
+      context: {
+        used: 124_000,
+        window: 200_000,
+        categories: [],
+        at: Date.now(),
+      },
+      workflow_guide: {
+        document_id: current.id,
+        title: "Everyday workflow",
+        changed: true,
+        available: true,
+      },
+    }),
+  );
+  fireEvent.click(button(/^Context window:/));
+  const panel = await screen.findByRole("dialog", { name: "Chat context" });
+  const guide = within(panel).getByRole("region", { name: "Workflow guide" });
+  expect(within(guide).getByText("Everyday workflow")).toBeTruthy();
+  expect(
+    within(guide).getByText(
+      "The guide changed since. This Chat keeps the version it got; new Chats get the current one.",
+    ),
+  ).toBeTruthy();
+  fireEvent.click(within(panel).getByRole("button", { name: "Open guide" }));
+  const editor = await screen.findByRole("dialog", { name: "Workflow guide" });
+  expect(invoke).toHaveBeenCalledWith("show_document", { id: "guide-1" });
+  expect(within(editor).getByRole("textbox", { name: "Title" })).toHaveProperty(
+    "value",
+    current.title,
+  );
+  expect(within(editor).getByText("Kept in Documents")).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: "Chat context" })).toBeNull();
+  fireEvent.keyDown(editor, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("textbox", { name: /Codex$/ }),
+    ),
+  );
+});
+
+test.each([
+  {
+    case: "no guide",
+    guide: null,
+    text: "No workflow guide was active when this Chat started.",
+  },
+  {
+    case: "an unavailable guide",
+    guide: {
+      document_id: "guide-1",
+      title: "Everyday workflow",
+      changed: false,
+      available: false,
+    },
+    text: "Everyday workflow",
+  },
+])(
+  "the Chat context reports $case without an Open guide action",
+  async ({ guide, text }) => {
+    await open(one({ id: "c1", title: "Limiter", workflow_guide: guide }));
+    fireEvent.click(button(/^Folder web-app/));
+    const panel = within(
+      await screen.findByRole("dialog", { name: "Chat context" }),
+    );
+    expect(
+      within(panel.getByRole("region", { name: "Workflow guide" })).getByText(
+        text,
+      ),
+    ).toBeTruthy();
+    expect(panel.queryByRole("button", { name: "Open guide" })).toBeNull();
+  },
+);
 
 test("the context popover opens the other Chats here and the Project's tickets", async () => {
   const openProject = vi.fn();
