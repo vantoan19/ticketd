@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { DocumentNavigation } from "@/features/documents/navigation";
 import type { Ticket } from "@/lib/api/client";
 import { Backlinks, type MentionTarget } from "./Backlinks";
 import { useOpenTicket } from "./open-ticket";
@@ -11,8 +12,10 @@ vi.mock("@tauri-apps/api/core", () => bridge);
 const ticket = { id: "ticket", reference: "T-KQ1", trashed: false } as Ticket;
 function BacklinksPanel({
   select,
+  rail = false,
 }: {
   select: (target: MentionTarget) => void;
+  rail?: boolean;
 }) {
   const mentions = useOpenTicket("backlinks");
   const documentLinks = useOpenTicket("documentBacklinks");
@@ -21,6 +24,7 @@ function BacklinksPanel({
       select={select}
       mentions={mentions}
       documentLinks={documentLinks}
+      rail={rail}
     />
   );
 }
@@ -81,7 +85,7 @@ test("mentions start closed, reveal three tickets and keep them when showing mor
   const select = vi.fn();
   render(backlinks(select));
   const group = await screen.findByRole("button", {
-    name: /Mentioned in 4 tickets/,
+    name: "Mentioned in 4 tickets",
     expanded: false,
   });
   expect(screen.queryByRole("button", { name: /Source 4/ })).toBeNull();
@@ -115,6 +119,55 @@ test("mentions start closed, reveal three tickets and keep them when showing mor
   );
 });
 
+test.each([false, true])(
+  "mixed mentions name each source count and open both kinds of links (rail: %s)",
+  async (rail) => {
+    const document = {
+      source_id: "document-1",
+      source_label: "Retry policy",
+      source_trashed: false,
+    };
+    bridge.invoke.mockImplementation(async (command: string) => {
+      if (command === "ticket_backlinks")
+        return { items: [mention(1)], total: 1 };
+      if (command === "ticket_document_mentions")
+        return {
+          items: [
+            { ...document, passage: "First mention of T-KQ1" },
+            { ...document, passage: "Later mention of T-KQ1" },
+          ],
+          total: 2,
+        };
+      throw new Error(`Unexpected ${command}`);
+    });
+    const select = vi.fn();
+    const openDocument = vi.fn();
+    render(
+      <DocumentNavigation.Provider value={openDocument}>
+        <TestOpenTicket ticket={ticket}>
+          <BacklinksPanel select={select} rail={rail} />
+        </TestOpenTicket>
+      </DocumentNavigation.Provider>,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: rail
+          ? "1 ticket · 2 Document mentions"
+          : "Mentioned in 1 ticket · 2 Document mentions",
+        expanded: false,
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Source 1/ }));
+    expect(select).toHaveBeenCalledWith(
+      expect.objectContaining({ reference: "T-REF1" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /Later mention of T-KQ1/ }),
+    );
+    expect(openDocument).toHaveBeenCalledWith("document-1");
+  },
+);
+
 test("a failed later Document mention page keeps the first page and retries that read", async () => {
   const link = (index: number) => ({
     source_id: `document-${index}`,
@@ -138,7 +191,11 @@ test("a failed later Document mention page keeps the first page and retries that
     },
   );
   render(backlinks());
-  fireEvent.click(await screen.findByRole("button", { name: /Mentioned in/ }));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Mentioned in 4 Document mentions",
+    }),
+  );
   expect(await screen.findByText("Document 1")).toBeTruthy();
   fireEvent.click(
     screen.getByRole("button", { name: "Show 1 more Document mentions" }),

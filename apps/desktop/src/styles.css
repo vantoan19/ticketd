@@ -4551,10 +4551,6 @@ kbd,
   width: 16px;
   height: 16px;
 }
-.evidence-item {
-  border-bottom: 1px solid var(--group-hairline);
-  border-radius: 0;
-}
 .ui-comment-row-meta time {
   display: inline-block;
 }

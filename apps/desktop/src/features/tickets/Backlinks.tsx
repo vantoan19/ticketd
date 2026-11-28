@@ -43,33 +43,29 @@ export function Backlinks({
   const [open, setOpen] = useLinkedGroup(record.id, "mentioned_in", false);
   const { value, failure, retry, loadingMore, showMore } = mentions;
   const count = value?.total;
-  const documentCount = documentLinks.value?.total;
+  const documentMentionCount = documentLinks.value?.total;
   const links = value?.items ?? [];
   const documents = documentLinks.value?.items ?? [];
-  const total =
-    count !== undefined && documentCount !== undefined
-      ? count + documentCount
-      : undefined;
-  if (!failure && !documentLinks.failure && !count && !documentCount)
-    return null;
+  const summary = [
+    count && plural(count, "ticket"),
+    documentMentionCount && plural(documentMentionCount, "Document mention"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  if (!failure && !documentLinks.failure && !summary) return null;
   return (
     <div className="linked-work-disclosure">
       <Disclosure
         label={
-          rail && total !== undefined ? (
-            plural(total, "mention")
+          rail && summary ? (
+            summary
           ) : (
             <>
               Mentioned in{" "}
-              {!rail && count !== undefined && (
-                <span className="linked-work-note">
-                  {plural(count, "ticket")}
-                </span>
-              )}
+              {summary && <span className="linked-work-note">{summary}</span>}
             </>
           )
         }
-        {...(!rail && total !== undefined && { count: total })}
         open={open}
         onOpenChange={setOpen}
       >
@@ -133,7 +129,7 @@ export function Backlinks({
         )}
         {documentLinks.more &&
           !documentLinks.failedMore &&
-          documentCount !== undefined && (
+          documentMentionCount !== undefined && (
             <Button
               type="button"
               variant="ghost"
@@ -141,8 +137,8 @@ export function Backlinks({
               busy={documentLinks.loadingMore}
               onClick={documentLinks.showMore}
             >
-              Show {Math.min(3, documentCount - documents.length)} more Document
-              mentions
+              Show {Math.min(3, documentMentionCount - documents.length)} more
+              Document mentions
             </Button>
           )}
       </Disclosure>

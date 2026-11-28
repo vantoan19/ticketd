@@ -81,20 +81,21 @@
   white-space: nowrap;
 }
 
-:where(:is(.ticket-detail, .chat-pane)[data-width~="max-460"]) .evidence-item {
+:where(.ticket-detail[data-width~="max-480"], .chat-pane[data-width~="max-460"])
+  .evidence-item {
   grid-template-columns: 20px minmax(0, 1fr) auto auto;
   padding-bottom: 4px;
 }
-:where(:is(.ticket-detail, .chat-pane)[data-width~="max-460"])
+:where(.ticket-detail[data-width~="max-480"], .chat-pane[data-width~="max-460"])
   .evidence-item-value {
   grid-column: 2 / -1;
   grid-row: 2;
 }
-:where(:is(.ticket-detail, .chat-pane)[data-width~="max-460"])
+:where(.ticket-detail[data-width~="max-480"], .chat-pane[data-width~="max-460"])
   .evidence-item-meta {
   grid-column: 3;
 }
-:where(:is(.ticket-detail, .chat-pane)[data-width~="max-460"])
+:where(.ticket-detail[data-width~="max-480"], .chat-pane[data-width~="max-460"])
   .evidence-item-actions {
   grid-column: 4;
 }
