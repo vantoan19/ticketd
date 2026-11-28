@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { Reply as ReplyIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Textarea } from "@/components/ui/textarea";
@@ -164,16 +165,17 @@ export function TicketReply({
 
   if (!replying)
     return (
-      <div className="ticket-decision-row">
+      <div className="ticket-decision-row ticket-report-actions">
         <Button
           ref={trigger}
           type="button"
           variant="outline"
-          size="compact"
+          size="sm"
           onClick={open}
           disabled={disabled}
           aria-keyshortcuts={ariaKeyShortcuts("ticket-update")}
         >
+          <ReplyIcon aria-hidden="true" data-icon="inline-start" />
           Reply <Kbd aria-hidden="true">{shortcutLabel("ticket-update")}</Kbd>
         </Button>
       </div>
