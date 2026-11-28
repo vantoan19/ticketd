@@ -1,6 +1,7 @@
-import { Plus } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -65,6 +66,7 @@ export function TopicInstructionsSection({
 }: {
   instructions: ReadState<WorkspaceInstructions>;
 }) {
+  const { value } = read;
   const wrote = useWrote();
   const blockedReason = editingBlockedReason(useWorkspaceState());
   const { pendingId: trashPendingId, setTrashed } = useInstructionTrash();
@@ -148,10 +150,10 @@ export function TopicInstructionsSection({
           ))}
         </SettingsList>
       )}
-      {read.value && (
+      {value && (
         <SettingsList role="list" aria-label="Instructions by topic">
           {instructionTopicSchema.options.map((topic) => {
-            const entry = read.value?.topics.find((row) => row.topic === topic);
+            const entry = value.topics.find((row) => row.topic === topic);
             const copy = topicCopy[topic];
             const buttonRef = (button: HTMLButtonElement | null) => {
               if (button) rowButtons.current.set(topic, button);
@@ -209,9 +211,35 @@ export function TopicInstructionsSection({
       {editor && (
         <InstructionsEditor
           document={editor.document}
-          activeGuideId={null}
           newlyCreated={editor.newlyCreated}
           metadata={`Agents read these right before ${topicCopy[editor.topic].before}.`}
+          menuActions={(afterSave) => (
+            <DropdownMenuItem
+              variant="destructive"
+              disabled={blockedReason !== null || trashPendingId !== null}
+              reason={blockedReason}
+              onSelect={() =>
+                afterSave((saved) => {
+                  void setTrashed(
+                    {
+                      id: saved.id,
+                      heading: saved.title ?? saved.heading ?? "Instructions",
+                    },
+                    true,
+                    {
+                      onSettled: () =>
+                        setEditor((current) =>
+                          current === editor ? null : current,
+                        ),
+                    },
+                  );
+                })
+              }
+            >
+              <Trash2 aria-hidden="true" />
+              Move to Trash
+            </DropdownMenuItem>
+          )}
           onClose={() => setEditor(null)}
           resolveReturnFocus={() =>
             rowButtons.current.get(editor.topic) ?? null

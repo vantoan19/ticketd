@@ -6,7 +6,8 @@ import { useWrote } from "@/lib/workspace-reads";
 
 type Target = Pick<DocumentSummary, "id" | "heading">;
 type MoveOptions = {
-  onMoved?: () => void;
+  /** Closes the saved editor so the pane's outcome and Retry are reachable. */
+  onSettled?: () => void;
   /** A chosen guide restores and selects itself in one core write. */
   undo?: (id: string, requestId: string) => Promise<unknown>;
 };
@@ -32,7 +33,6 @@ export function useInstructionTrash() {
       await documents.setTrashed(target.id, trashed, requestId);
       await wrote();
       if (trashed) {
-        options.onMoved?.();
         const undoRequestId = crypto.randomUUID();
         statusLine.show({
           message: `Moved ${target.heading} to Trash`,
@@ -65,6 +65,7 @@ export function useInstructionTrash() {
     } finally {
       setPendingId(null);
       running.current = false;
+      options.onSettled?.();
     }
   }
 
