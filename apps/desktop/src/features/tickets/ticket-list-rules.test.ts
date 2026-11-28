@@ -72,13 +72,14 @@ it("the reference column fits the longest reference with a gap before the title,
   expect(reference?.body).toMatch(
     /min-width:\s*calc\(var\(--reference-chars, 0\) \* 1ch \+ 6px\)/,
   );
-  // The full-width row and the three widths lib/width-queries measures.
+  // Metadata lanes resize through custom properties. Below 620px the
+  // condensed template removes those lanes but keeps the reference column.
   const row =
     /^\.ticket-list(:where\(\[data-width~="max-\d+"\]\))? \.ticket-row$/;
   const templates = list
     .filter((rule) => row.test(rule.selector))
     .map((rule) => /grid-template-columns:\s*([^;]+)/.exec(rule.body)?.[1]);
-  expect(templates).toHaveLength(4);
+  expect(templates).toHaveLength(2);
   for (const template of templates)
     expect(template).toMatch(/^26px minmax\(62px, max-content\) /);
 });
