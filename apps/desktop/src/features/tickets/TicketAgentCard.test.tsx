@@ -70,6 +70,7 @@ function summary(
           ? "interrupted"
           : "waiting",
     needs_you: rank === "approval" || rank === "question",
+    created_at: now,
     updated_at: now,
     status: { rank, word: rank, unseen: false },
     muted: false,
