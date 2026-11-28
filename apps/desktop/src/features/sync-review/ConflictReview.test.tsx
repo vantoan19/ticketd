@@ -393,3 +393,42 @@ test("a review that a newer change settles while open says so and stays open", a
   expect(screen.queryByRole("button", { name: "Later" })).toBeNull();
   expect(onClose).not.toHaveBeenCalled();
 });
+
+test("workflow guide review names both choices and saves the one chosen", async () => {
+  const guide: Conflict = {
+    ...conflict,
+    kind: "workspace_instructions",
+    id: "workspace-instructions",
+    reference: null,
+    title: "Workflow guide",
+    fields: [
+      {
+        ...conflict.fields[0]!,
+        field: "guide",
+        local: "Delivery",
+        remote: "Everyday (in Trash)",
+      },
+    ],
+  };
+  const guideSummary = { ...guide, fields: ["guide"] };
+  vi.mocked(syncReview.conflict).mockResolvedValue(guide);
+  vi.mocked(syncReview.conflicts).mockResolvedValue([guideSummary]);
+  render(<ConflictReview conflict={guideSummary} onClose={onClose} />);
+
+  const other = await screen.findByRole("radio", {
+    name: "Guide in use from Studio desktop: Everyday (in Trash)",
+  });
+  expect(
+    screen.getByRole("radio", {
+      name: "Guide in use from this desktop: Delivery",
+    }),
+  ).toBeTruthy();
+  fireEvent.click(other);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(onClose).toHaveBeenCalled());
+  expect(syncReview.resolve).toHaveBeenCalledWith(
+    { kind: "workspace_instructions", id: "workspace-instructions" },
+    [{ field: "guide", detected_at: shown, choice: "remote" }],
+    expect.any(String),
+  );
+});

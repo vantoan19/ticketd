@@ -188,7 +188,10 @@ const LADDER: [(i64, Step); FORMAT_VERSION as usize] = [
         chats::migrate_credit(tx)
     }),
     (106, |tx, _| backlinks::migrate(tx)),
-    (107, |tx, _| instructions::migrate(tx)),
+    (107, |tx, _| {
+        instructions::migrate(tx)?;
+        chats::workflow_guide::migrate(tx)
+    }),
 ];
 
 /// Takes a Workspace at format version `from` to the current one, or creates it when
