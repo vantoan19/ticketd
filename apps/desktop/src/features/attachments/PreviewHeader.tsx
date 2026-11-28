@@ -47,34 +47,18 @@ import { ExportMarkdownButton } from "./ExportMarkdown";
 import { FittedTitle } from "./FittedTitle";
 import { RenameAttachment } from "./RenameAttachment";
 import { fileType } from "./file-words";
+import {
+  copyableLink,
+  exportFile,
+  openBlocked,
+  storedBlocked,
+} from "./preview-actions";
 import type { Preview } from "./use-attachment-preview";
 
 export type AttachmentPreviewCommands = {
   open: (() => void) | null;
   more: (() => void) | null;
 };
-
-/** Why neither Open nor Export can work right now, or null when the bytes are here. */
-function storedBlocked(preview: Preview): string | null {
-  if (preview.gone) return "Its stored copy was deleted.";
-  if (preview.missing) return "It’s missing from this computer.";
-  if (preview.stored?.state === "downloading") return "Downloading…";
-  if (preview.signedOut) return "Sign in to download it.";
-  if (preview.awaited) return "Download it first.";
-  if (!preview.external && preview.info?.status === "unavailable")
-    return "ticketd can’t read the stored copy.";
-  return null;
-}
-
-/** Why Open can't work right now, or null when it can. */
-function openBlocked(preview: Preview): string | null {
-  return (
-    storedBlocked(preview) ??
-    (preview.info?.can_open === false
-      ? "No app on this computer opens it."
-      : null)
-  );
-}
 
 /** Export, the tray icon (the one Drive references use too); while the bytes are not here it keeps its place and says why. */
 function exportButton(
@@ -87,9 +71,7 @@ function exportButton(
     <IconButton
       label="Export file"
       disabled={busy || blocked !== null}
-      onClick={() =>
-        void preview.action("export the file", () => attachments.export(file))
-      }
+      onClick={() => exportFile(preview, file)}
     >
       <Download />
     </IconButton>
@@ -258,6 +240,7 @@ export function PreviewHeader({
     info?.media_type,
   ).family;
   const blocked = openBlocked(preview);
+  const link = copyableLink(preview);
   const exportBlocked = storedBlocked(preview);
   const canRestore = Boolean(file?.quarantined) && !preview.gone;
   const notDownloaded = preview.stored?.state === "not_downloaded";
@@ -381,12 +364,8 @@ export function PreviewHeader({
               !external &&
               !compact &&
               exportButton(file, busy, exportBlocked, preview)}
-            {preview.link && !preview.gone && !file?.quarantined && (
-              <CopyButton
-                text={preview.link}
-                label="Copy link"
-                icon={<Link />}
-              />
+            {link && (
+              <CopyButton text={link} label="Copy link" icon={<Link />} />
             )}
             <IconButton
               label="Details"
@@ -413,12 +392,8 @@ export function PreviewHeader({
                 <DropdownMenuContent align="end">
                   {compact && file && !external && (
                     <DropdownMenuItem
-                      disabled={exportBlocked !== null}
-                      onSelect={() =>
-                        void preview.action("export the file", () =>
-                          attachments.export(file),
-                        )
-                      }
+                      disabled={busy || exportBlocked !== null}
+                      onSelect={() => exportFile(preview, file)}
                     >
                       <Download aria-hidden="true" />
                       Export file

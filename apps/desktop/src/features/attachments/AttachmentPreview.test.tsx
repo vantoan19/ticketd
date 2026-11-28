@@ -200,12 +200,14 @@ test("preview exposes Added, same-identity rename and a reusable workspace link"
   });
   try {
     render(<AttachmentPreview target={{ id: file.id }} onClose={() => {}} />);
-    await screen.findByRole("heading", { name: "Screenshot" });
+    const card = await screen.findByRole("region", {
+      name: "File information",
+    });
     expect(
-      screen.getByText("Added").nextElementSibling?.querySelector("time")
+      within(card).getByText("Added").nextElementSibling?.querySelector("time")
         ?.dateTime,
     ).toBe("2026-11-04T10:00:00Z");
-    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Copy link" }));
     const more = screen.getByRole("button", { name: "More actions" });
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith(
@@ -217,7 +219,7 @@ test("preview exposes Added, same-identity rename and a reusable workspace link"
     const name = await screen.findByRole("textbox", { name: "Display name" });
     fireEvent.change(name, { target: { value: "Renamed screenshot" } });
     fireEvent.click(screen.getByRole("button", { name: "Save name" }));
-    await screen.findByRole("heading", { name: "Renamed screenshot" });
+    await within(card).findByRole("heading", { name: "Renamed screenshot" });
     expect(invoke).toHaveBeenCalledWith(
       "rename_attachment",
       expect.objectContaining({ id: file.id }),
@@ -270,7 +272,9 @@ test.each(["ticket", "document"])(
       </TicketNavigation.Provider>,
     );
     fireEvent.click(
-      await screen.findByRole("button", { name: "Saved context" }),
+      within(
+        await screen.findByRole("region", { name: "File information" }),
+      ).getByRole("button", { name: "Saved context" }),
     );
     expect(kind === "ticket" ? openTicket : openDocument).toHaveBeenCalledWith(
       kind === "ticket" ? "T-KQ7" : "document-id",
@@ -570,7 +574,7 @@ test("viewer retains its media and owner until the closing animation completes",
   try {
     const close = vi.fn();
     render(<AttachmentPreview target={{ id: file.id }} onClose={close} />);
-    await screen.findByRole("heading", { name: "Screenshot" });
+    await screen.findByRole("heading", { name: "Screenshot", level: 2 });
     const dialog = screen.getByRole("dialog");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(close).not.toHaveBeenCalled();
