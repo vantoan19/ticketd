@@ -27,10 +27,12 @@ import { setPreference, usePreferences } from "@/lib/preferences";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { AttachmentPicker } from "./AttachmentPicker";
+import { FileSetStrip } from "./FileSetStrip";
 import { PreviewDetails } from "./PreviewDetails";
 import {
   PreviewHeader,
   type AttachmentPreviewCommands,
+  type PaneWidth,
   type Position,
 } from "./PreviewHeader";
 import { PreviewStage } from "./PreviewStage";
@@ -92,11 +94,13 @@ function PreviewBody({
   detailsShown,
   onNavigate,
   notice,
+  strip,
   ...stage
 }: ComponentProps<typeof PreviewStage> & {
   detailsShown: boolean;
   onNavigate?: () => void;
   notice?: ReactNode;
+  strip?: ReactNode;
 }) {
   return (
     <div className="attachment-preview-body">
@@ -104,6 +108,7 @@ function PreviewBody({
         {notice && <div className="attachment-preview-failure">{notice}</div>}
         <PreviewFailure preview={stage.preview} />
         <PreviewStage {...stage} />
+        {strip}
       </div>
       {detailsShown && (
         <PreviewDetails preview={stage.preview} onNavigate={onNavigate} />
@@ -440,6 +445,11 @@ export function AttachmentPreviewPane({
   renameRequest = 0,
   onCommandsChange,
   onOpenHome,
+  onOpenPlan,
+  initialHome,
+  paneWidth,
+  browse,
+  notice,
 }: {
   file: Attachment;
   onClose: () => void;
@@ -448,6 +458,11 @@ export function AttachmentPreviewPane({
   /** Bumped by the list's "Rename…" to start renaming in the header. */
   renameRequest?: number;
   onOpenHome?: (home: AttachmentHome) => void;
+  onOpenPlan?: ((id: string) => void) | undefined;
+  initialHome?: AttachmentHome | null | undefined;
+  paneWidth?: PaneWidth | undefined;
+  browse?: Browse | undefined;
+  notice?: ReactNode;
   onCommandsChange?: (commands: AttachmentPreviewCommands | null) => void;
 }) {
   const preview = usePreview({ id: initial.id, initial });
@@ -461,28 +476,57 @@ export function AttachmentPreviewPane({
   }
   const openSettings = useContext(SettingsNavigation);
   const titleId = `attachment-preview-${initial.id}`;
-  const paneRef = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const at = browse?.files.findIndex((file) => file.id === initial.id) ?? -1;
+  const position: Position | undefined =
+    browse && at >= 0
+      ? {
+          index: at + 1,
+          total: browse.files.length,
+          step: (delta) => {
+            const next = browse.files[at + delta];
+            if (next) browse.onSelect(next);
+          },
+        }
+      : undefined;
   useLayoutEffect(() => {
-    paneRef.current?.querySelector<HTMLElement>("h2")?.focus();
+    heading.current?.focus({ preventScroll: true });
   }, []);
+  useLayoutEffect(() => {
+    if (stage.current) stage.current.scrollTop = 0;
+  }, [initial.id]);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (
+      active === document.body ||
+      (active instanceof HTMLButtonElement && active.disabled)
+    )
+      heading.current?.focus({ preventScroll: true });
+  }, [initial.id, paneWidth?.expanded]);
   return (
     <section
-      ref={paneRef}
       className="attachment-preview"
       aria-labelledby={titleId}
       onKeyDown={(event) => {
         if (
           event.target instanceof HTMLElement &&
           event.target.closest(
-            "input, textarea, [contenteditable], [role='menu']",
+            "input, textarea, select, [contenteditable], [role='menu']",
           )
         )
           return;
-        if (matchesShortcut(event, "attachments-details")) {
+        if (event.defaultPrevented) return;
+        if (position && matchesShortcut(event, "attachments-next")) {
+          event.preventDefault();
+          position.step(1);
+        } else if (position && matchesShortcut(event, "attachments-previous")) {
+          event.preventDefault();
+          position.step(-1);
+        } else if (matchesShortcut(event, "attachments-details")) {
           event.preventDefault();
           details.toggle();
-        }
-        if (matchesShortcut(event, "attachments-open")) {
+        } else if (matchesShortcut(event, "attachments-open")) {
           event.preventDefault();
           event.currentTarget
             .querySelector<HTMLButtonElement>(
@@ -504,11 +548,15 @@ export function AttachmentPreviewPane({
         pane
         onCommandsChange={onCommandsChange}
         onOpenHome={onOpenHome}
+        onOpenPlan={onOpenPlan}
+        initialHome={initialHome}
+        paneWidth={paneWidth}
+        position={position}
         preview={preview}
         details={details}
         compact={compact}
         title={(name) => (
-          <h2 tabIndex={-1} id={titleId}>
+          <h2 ref={heading} tabIndex={-1} id={titleId}>
             {name}
           </h2>
         )}
@@ -520,9 +568,16 @@ export function AttachmentPreviewPane({
         renaming={renaming}
         onRenamingChange={setRenaming}
       />
+      <div aria-live="polite" className="sr-only">
+        {position &&
+          `${preview.file?.display_name ?? initial.display_name}, ${position.index} of ${position.total}`}
+      </div>
       <PreviewBody
         preview={preview}
         detailsShown={details.shown}
+        stageRef={stage}
+        notice={notice}
+        strip={browse && <FileSetStrip {...browse} currentId={initial.id} />}
         onReplace={undefined}
         onRestoreBackup={
           openSettings ? () => openSettings("backups-export") : undefined

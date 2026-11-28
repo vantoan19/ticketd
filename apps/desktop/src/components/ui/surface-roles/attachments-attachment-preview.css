@@ -63,6 +63,13 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+.attachment-set-strip {
+  background: var(--surface);
+  box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+.attachment-set-file[aria-current="true"] {
+  box-shadow: 0 0 0 2px var(--ring);
+}
 .attachment-preview-details {
   background: var(--surface);
   box-shadow: inset 1px 0 0 var(--group-hairline);

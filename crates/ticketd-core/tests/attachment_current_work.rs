@@ -189,3 +189,57 @@ fn files_of_current_work_follow_plans_and_cluster_in_their_homes_order() {
     );
     assert!(workspace.unused_attachments_page(1, 2).unwrap().is_empty());
 }
+
+#[test]
+fn the_home_set_is_complete_in_home_order_beyond_a_finished_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let ticket = workspace.create_ticket("Finished ticket").unwrap();
+    let other_ticket = workspace.create_ticket("Other ticket").unwrap();
+    let first = import(&mut workspace, "first.png", b"first");
+    let before = import(&mut workspace, "before.png", b"before");
+    let after = import(&mut workspace, "after.png", b"after");
+    let elsewhere = import(&mut workspace, "elsewhere.png", b"elsewhere");
+    let unused = import(&mut workspace, "unused.png", b"unused");
+
+    workspace
+        .set_ticket_attachment(&ticket.reference, &first.id, true)
+        .unwrap();
+    workspace
+        .set_ticket_attachment(&other_ticket.reference, &elsewhere.id, true)
+        .unwrap();
+    let body = [&after, &elsewhere, &before]
+        .iter()
+        .map(|file| format!("[File]({})", workspace.attachment_uri(&file.id).unwrap()))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                body: Some(body),
+                status: Some(Status::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let page = workspace.finished_attachments_page(1, 0).unwrap();
+    assert_eq!(page[0].attachment.id, after.id);
+    let members = workspace
+        .attachment_home_set(&page[0].attachment.id)
+        .unwrap();
+    assert_eq!(
+        members
+            .iter()
+            .map(|row| row.attachment.id.as_str())
+            .collect::<Vec<_>>(),
+        [first.id, after.id, before.id]
+    );
+    assert!(
+        workspace
+            .attachment_home_set(&unused.id)
+            .unwrap()
+            .is_empty()
+    );
+}

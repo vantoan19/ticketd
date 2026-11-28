@@ -51,14 +51,14 @@ export function AttachmentThumbnail({
   available = true,
 }: {
   file: Attachment;
-  size?: "icon" | "row" | "tile" | "navigator";
+  size?: "icon" | "row" | "tile" | "navigator" | "strip";
   available?: boolean;
 }) {
   const [ref, near] = useNearViewport<HTMLSpanElement>();
   const still = useStill(
     file,
     near && available,
-    size === "navigator" ? "picture-or-pdf" : "picture",
+    size === "navigator" || size === "strip" ? "picture-or-pdf" : "picture",
   );
   const [failedPdf, setFailedPdf] = useState<string | null>(null);
   const picture = still?.kind === "image" ? still : null;

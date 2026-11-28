@@ -65,6 +65,7 @@ export function bridgeDefault(
     case "search_attachments":
     case "finished_attachments":
     case "unused_attachments":
+    case "attachment_home_set":
     case "ticket_backlinks":
     case "inbox":
     case "search_tags":
