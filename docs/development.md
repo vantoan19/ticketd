@@ -135,9 +135,11 @@ npm run test:visual -- --width 480
 
 Use `npm exec -- playwright install webkit` and
 `npm run test:visual -- --browser webkit` for a WebKit pass. The runner prints
-the captures' location under `target/`. The **Desktop visual checks** CI job
-uploads both themes as the `instructions-visual` artifact, including the
-available captures when a check fails.
+the location of a fresh run directory under `target/` or the directory passed
+with `--output`. Each run directory names its browser and viewport width.
+The **Desktop visual checks** CI job uploads both themes as the
+`instructions-visual` artifact, including the available captures when a check
+fails.
 
 When an intended design change alters the layout, update the relevant section
 of [DESIGN.md](../DESIGN.md) and the measurement or interaction in

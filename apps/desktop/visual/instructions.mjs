@@ -153,6 +153,12 @@ async function rows(menu, role, names) {
 async function statusLine(page, message) {
   const line = page.getByRole("status").filter({ hasText: message });
   await button(line, "Undo").waitFor();
+  // Run the entrance animation while keeping the Undo timer far from expiry.
+  await page.clock.runFor(500);
+  assert.equal(
+    await line.evaluate((node) => getComputedStyle(node).opacity),
+    "1",
+  );
   const status = await box(line);
   const pane = await box(page.getByRole("main"));
   await fontSmoothing(line);
@@ -167,6 +173,19 @@ async function statusLine(page, message) {
     8,
     "Status line bottom inset",
   );
+}
+
+async function captureTrash(page, capture, trash, board, restore, message) {
+  // Pause before the write so Undo stays visible even on a busy runner.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 30_000);
+  try {
+    await trash.click();
+    await restore.waitFor();
+    await statusLine(page, message);
+    await capture(board);
+  } finally {
+    await page.clock.resume();
+  }
 }
 
 async function fontSmoothing(locator) {
@@ -254,6 +273,16 @@ async function emptyInstructions(page, capture) {
   await button(page, "Write a guide").waitFor();
   await capture("I-Empty");
   await instructionsLayout(page, 78);
+
+  const group = named(page, "region", "Workflow guide");
+  const guide = named(page, "dialog", "Workflow guide");
+  await button(group, "Write a guide").click();
+  await text(guide, "Active workflow guide").waitFor();
+  await button(guide, "Workflow guide actions").click();
+  await named(page, "menuitem", "Move to Trash").click();
+  await button(group, "Restore").waitFor();
+  await button(group, "New guide").click();
+  await text(guide, "Active workflow guide").waitFor();
 }
 
 async function keepsGuideMenuOpenWhileEditorLoads(
@@ -446,14 +475,14 @@ async function currentInstructions(page, capture, release) {
   await button(group, "Open").click();
   await text(guide, "Ticket types").waitFor();
   await guideActions.click();
-  await trash.click();
-  await page
-    .getByRole("status")
-    .filter({ hasText: "Moved Everyday workflow to Trash" })
-    .waitFor();
-  await text(group, "Everyday workflow was moved to Trash.").waitFor();
-  await capture("I-Guide-trashed");
-  await statusLine(page, "Moved Everyday workflow to Trash");
+  await captureTrash(
+    page,
+    capture,
+    trash,
+    "I-Guide-trashed",
+    text(group, "Everyday workflow was moved to Trash."),
+    "Moved Everyday workflow to Trash",
+  );
   await button(group, "Restore").click();
   await choose.click();
   await named(menu, "menuitemradio", "Everyday workflow").click();
@@ -464,19 +493,21 @@ async function currentInstructions(page, capture, release) {
     "Post one when you start, find the cause, change direction, get stuck or hand off.",
   ).waitFor();
   await button(topic, "Instructions actions").click();
-  await trash.click();
-  await button(page, "Restore instructions for updates").waitFor();
+  const restoreTopic = button(page, "Restore instructions for updates");
+  await captureTrash(
+    page,
+    capture,
+    trash,
+    "I-Topic-trashed",
+    restoreTopic,
+    "Moved Instructions for updates to Trash",
+  );
+  await restoreTopic.click();
+  await button(page, "Open instructions for updates").waitFor();
   await page
     .getByRole("status")
-    .filter({ hasText: "Moved Instructions for updates to Trash" })
-    .waitFor();
-  await capture("I-Topic-trashed");
-  await statusLine(page, "Moved Instructions for updates to Trash");
-  await button(page, "Restore instructions for updates").click();
-  const restored = page
-    .getByRole("status")
-    .filter({ hasText: "Restored Instructions for updates" });
-  await button(restored, "Dismiss").click();
+    .filter({ hasText: "Restored Instructions for updates" })
+    .waitFor({ state: "hidden" });
 
   await newGuide.click();
   await text(guide, "Tags").waitFor();
@@ -503,6 +534,23 @@ async function currentInstructions(page, capture, release) {
   ).waitFor();
   await button(topic, "Close").click();
   await topic.waitFor({ state: "hidden" });
+
+  await button(group, "Open").click();
+  await text(guide, "Active workflow guide").waitFor();
+  await guideActions.click();
+  await trash.click();
+  await button(group, "Restore").waitFor();
+  await choose.click();
+  await named(menu, "menuitemradio", "Revised workflow").click();
+  await text(group, "Revised workflow").waitFor();
+  await button(group, "Open").click();
+  await text(guide, "Active workflow guide").waitFor();
+  await guideActions.click();
+  await named(menu, "menuitem", "Stop using this guide").click();
+  await button(guide, "Use this guide").waitFor();
+  await button(guide, "Close").click();
+  await text(group, "No guide").waitFor();
+  assert.equal(await button(group, "Restore").count(), 0);
 }
 
 async function documentsAndChat(page, capture) {
@@ -579,10 +627,11 @@ async function documentsAndChat(page, capture) {
 }
 
 await mkdir(target, { recursive: true });
-const output = values.output
-  ? path.resolve(values.output)
-  : await mkdtemp(path.join(target, "instructions-visual-"));
-await mkdir(output, { recursive: true });
+const outputRoot = values.output ? path.resolve(values.output) : target;
+await mkdir(outputRoot, { recursive: true });
+const output = await mkdtemp(
+  path.join(outputRoot, `instructions-visual-${values.browser}-${width}-`),
+);
 log("Instructions captures: " + output);
 
 const outDir = await mkdtemp(path.join(target, "instructions-assets-"));
@@ -655,7 +704,10 @@ try {
       });
       page.on("pageerror", (error) => errors.push(error.message));
       try {
-        await page.clock.setFixedTime(new Date("2026-11-28T16:00:00Z"));
+        const time = new Date("2026-11-28T16:00:00Z");
+        if (scenario === currentInstructions)
+          await page.clock.install({ time });
+        else await page.clock.setFixedTime(time);
         await context.addInitScript(
           ({ theme, empty }) => {
             localStorage.setItem(

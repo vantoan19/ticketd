@@ -164,6 +164,11 @@ let activeGuide: string | null = empty ? null : everyday.id;
 let trashedGuide: SeedDocument | null = null;
 let revision = 0;
 
+function chooseGuide(id: string | null) {
+  activeGuide = id;
+  trashedGuide = null;
+}
+
 function find(id: string | undefined) {
   const found = [...guides, ...topics, openWork, unlinked].find(
     (entry) => entry.id === id,
@@ -233,14 +238,20 @@ mockIPC(
         revision++;
         return null;
       case "choose_workflow_guide":
-        activeGuide = args.id ?? null;
+        chooseGuide(args.id ?? null);
         revision++;
         return null;
-      case "create_workflow_guide":
-        if (guides.length === 0) activeGuide = guideStarter.id;
-        guides.push(guideStarter);
+      case "create_workflow_guide": {
+        const guide = {
+          ...guideStarter,
+          id: `${guideStarter.id}-${guides.length}`,
+        };
+        if (!guides.some((existing) => !existing.trashed))
+          chooseGuide(guide.id);
+        guides.push(guide);
         revision++;
-        return guideStarter;
+        return guide;
+      }
       case "create_topic_instructions":
         if (args.topic !== "files")
           throw Error("Unknown fixture topic " + args.topic);
