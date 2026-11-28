@@ -1,0 +1,443 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp } from "node:fs/promises";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { chromium, webkit } from "playwright";
+import { createServer } from "vite";
+
+const desktop = path.resolve(import.meta.dirname, "..");
+const target = path.resolve(desktop, "../../target");
+const { values } = parseArgs({
+  options: {
+    browser: { type: "string", default: "chromium" },
+    width: { type: "string", default: "1280" },
+    output: { type: "string" },
+  },
+});
+const width = Number(values.width);
+const browserType = { chromium, webkit }[values.browser];
+assert(browserType, "Choose chromium or webkit");
+assert([1280, 480].includes(width), "Choose a 1280px or 480px viewport");
+
+const named = (scope, role, name) =>
+  scope.getByRole(role, { name, exact: true });
+const button = (scope, name) => named(scope, "button", name);
+const heading = (scope, name) => named(scope, "heading", name);
+const text = (scope, name) => scope.getByText(name, { exact: true });
+
+async function box(locator) {
+  await locator.waitFor({ state: "visible" });
+  const rect = await locator.boundingBox();
+  assert(rect, "Expected a rendered box for " + locator);
+  return rect;
+}
+
+function pixels(actual, expected, description) {
+  assert(
+    Math.abs(actual - expected) <= 0.5,
+    description + ": expected " + expected + "px, got " + actual + "px",
+  );
+}
+
+async function buttonStyle(locator, variant) {
+  assert.equal(await locator.getAttribute("data-variant"), variant);
+  assert.equal(await locator.getAttribute("data-size"), "sm");
+  pixels((await box(locator)).height, 32, variant + " small button height");
+}
+
+async function dot(scope) {
+  const size = await box(
+    scope.locator('[data-slot="status-dot"][data-tone="positive"]'),
+  );
+  pixels(size.width, 6, "Positive status dot width");
+  pixels(size.height, 6, "Positive status dot height");
+}
+
+async function editor(page, name) {
+  const dialog = named(page, "dialog", name);
+  await text(dialog, "Kept in Documents").waitFor();
+  const size = await box(dialog);
+  if (width === 1280) pixels(size.width, 760, "Instructions editor width");
+  else
+    assert(
+      size.x >= 0 && size.x + size.width <= width,
+      "Editor fits the narrow viewport",
+    );
+  const scrim = await page
+    .locator('[data-slot="dialog-overlay"]')
+    .evaluate((node) => {
+      const token = document.createElement("span");
+      token.style.backgroundColor = "var(--scrim-soft)";
+      node.append(token);
+      const style = getComputedStyle(node);
+      const appearance = {
+        blur: style.backdropFilter,
+        background: style.backgroundColor,
+        softScrim: getComputedStyle(token).backgroundColor,
+      };
+      token.remove();
+      return appearance;
+    });
+  assert.equal(scrim.blur, "blur(8px)", "Instructions editor backdrop blur");
+  assert.equal(
+    scrim.background,
+    scrim.softScrim,
+    "Instructions editor soft scrim",
+  );
+  return dialog;
+}
+
+async function rows(menu, role, names) {
+  const items = menu.getByRole(role);
+  await named(menu, role, names[0]).waitFor();
+  assert.deepEqual(await items.allTextContents(), names);
+  for (const name of names)
+    pixels(
+      (await box(named(menu, role, name))).height,
+      32,
+      name + " menu row height",
+    );
+}
+
+async function statusLine(page, message) {
+  const line = page.getByRole("status").filter({ hasText: message });
+  await button(line, "Undo").waitFor();
+  const status = await box(line);
+  const pane = await box(page.getByRole("main"));
+  pixels(status.height, 40, "Status line height");
+  pixels(
+    status.x + status.width / 2,
+    pane.x + pane.width / 2,
+    "Status line centre",
+  );
+  pixels(
+    pane.y + pane.height - status.y - status.height,
+    8,
+    "Status line bottom inset",
+  );
+}
+
+async function settings(page, section, current) {
+  if (current && width === 480) {
+    await page
+      .getByRole("button", {
+        name: new RegExp("^" + current + ", Settings sections"),
+      })
+      .click();
+  }
+  await button(named(page, "navigation", "Settings sections"), section).click();
+  await heading(page, section).waitFor();
+}
+
+async function openNavigation(page) {
+  if (width === 480)
+    await page.getByRole("button", { name: /^Open navigation/ }).click();
+}
+
+async function emptyInstructions(page, capture) {
+  await openNavigation(page);
+  await page.getByRole("button", { name: /^Settings\b/ }).click();
+  await settings(page, "Instructions", "Appearance");
+  await text(page, "No workflow guide yet").waitFor();
+  await button(page, "Write a guide").waitFor();
+  await capture("I-Empty");
+}
+
+async function currentInstructions(page, capture) {
+  const openSettings = page.getByRole("button", { name: /^Settings\b/ });
+  await page.getByRole("main").waitFor();
+  // The canvas's Start here board introduces the feature. In the app the
+  // corresponding starting point is the Workspace with Settings available.
+  await capture("Main");
+  await openNavigation(page);
+  await openSettings.click();
+  await settings(page, "Agents", "Appearance");
+  await capture("I-Agents");
+  await settings(page, "Instructions", "Agents");
+
+  const group = named(page, "region", "Workflow guide");
+  const newGuide = button(group, "New guide");
+  await text(group, "Everyday workflow").waitFor();
+  await capture("I-Try");
+  const sectionHeader = group.locator('[data-slot="section-header"]');
+  await buttonStyle(button(sectionHeader, "New guide"), "ghost");
+
+  const menu = page.getByRole("menu");
+  const change = button(group, "Change");
+  const choose = button(group, "Choose");
+  const noGuide = named(menu, "menuitemradio", "No guide");
+  await change.click();
+  await menu.waitFor();
+  await capture("I-Picker");
+  await rows(menu, "menuitemradio", [
+    "Everyday workflow",
+    "Revised workflow",
+    "No guide",
+  ]);
+  assert.equal(
+    await named(menu, "menuitemradio", "Everyday workflow").getAttribute(
+      "aria-checked",
+    ),
+    "true",
+  );
+  await noGuide.click();
+  await text(group, "No guide").waitFor();
+  await choose.waitFor();
+  await capture("I-Off");
+  await choose.click();
+  await named(menu, "menuitemradio", "Everyday workflow").click();
+
+  const guide = named(page, "dialog", "Workflow guide");
+  const topic = named(page, "dialog", "Instructions");
+  await button(group, "Open").click();
+  await text(guide, "Active workflow guide").waitFor();
+  await capture("I-Guide-popup");
+  await editor(page, "Workflow guide");
+  await dot(guide);
+
+  await button(guide, "Workflow guide actions").click();
+  const trash = named(menu, "menuitem", "Move to Trash");
+  await trash.waitFor();
+  await capture("I-Guide-menu");
+  await rows(menu, "menuitem", [
+    "Stop using this guide",
+    "Duplicate",
+    "Open in Documents",
+    "Move to Trash",
+  ]);
+  const separator = await box(menu.getByRole("separator"));
+  assert(
+    separator.y > (await box(named(menu, "menuitem", "Open in Documents"))).y,
+  );
+  assert(separator.y < (await box(trash)).y);
+  assert.equal(await trash.getAttribute("data-variant"), "destructive");
+  await trash.click();
+  await page
+    .getByRole("status")
+    .filter({ hasText: "Moved Everyday workflow to Trash" })
+    .waitFor();
+  await text(group, "Everyday workflow was moved to Trash.").waitFor();
+  await capture("I-Guide-trashed");
+  await statusLine(page, "Moved Everyday workflow to Trash");
+  await button(group, "Restore").click();
+  await choose.click();
+  await named(menu, "menuitemradio", "Everyday workflow").click();
+
+  await newGuide.click();
+  await text(guide, "Tags").waitFor();
+  await capture("I-New-guide");
+  await editor(page, "Workflow guide");
+  assert.equal(
+    await named(guide, "textbox", "Title").inputValue(),
+    "Untitled guide",
+  );
+  await button(guide, "Close").click();
+  await guide.waitFor({ state: "hidden" });
+
+  await button(page, "Add instructions for files").click();
+  await heading(topic, "Instructions for files").waitFor();
+  await capture("I-Topic-new");
+  await editor(page, "Instructions");
+  await text(
+    topic,
+    "Agents read these right before attaching files.",
+  ).waitFor();
+  await button(topic, "Close").click();
+  await topic.waitFor({ state: "hidden" });
+
+  await button(page, "Open instructions for updates").click();
+  await button(topic, "Instructions actions").click();
+  await trash.click();
+  await button(page, "Restore instructions for updates").waitFor();
+  await page
+    .getByRole("status")
+    .filter({ hasText: "Moved Instructions for updates to Trash" })
+    .waitFor();
+  await capture("I-Topic-trashed");
+  await statusLine(page, "Moved Instructions for updates to Trash");
+}
+
+async function documentsAndChat(page, capture) {
+  const workspace = named(page, "navigation", "Workspace views");
+  await openNavigation(page);
+  await button(workspace, "Documents").click();
+  const openTickets = page.getByRole("button", { name: /^Open tickets\s*1$/ });
+  const instructions = page.getByRole("button", { name: /^Instructions\s*4$/ });
+  const unlinked = page.getByRole("button", {
+    name: /^No Plan or ticket\s*1$/,
+  });
+  await instructions.waitFor();
+  assert((await box(openTickets)).y < (await box(instructions)).y);
+  assert((await box(instructions)).y < (await box(unlinked)).y);
+  await button(page, "Everyday workflow").click();
+  const meta = page.locator(".document-meta");
+  await text(meta, "Active workflow guide").waitFor();
+  await capture("I-Documents");
+  await dot(meta);
+
+  await openNavigation(page);
+  await page
+    .getByRole("navigation", { name: "Workspace views" })
+    .getByRole("button", { name: /^Chats\b/ })
+    .click();
+  if (width === 480) await button(page, "New Chat").click();
+  const guideChip = button(page, "Guide: Everyday workflow");
+  await guideChip.click();
+  const popup = named(page, "dialog", "Workflow guide");
+  const openGuide = button(popup, "Open guide");
+  const openInstructions = button(popup, "Open Instructions");
+  await openGuide.waitFor();
+  await capture("I-New-chat");
+  if (width === 1280)
+    pixels((await box(popup)).width, 280, "New Chat guide popover width");
+  await text(
+    popup,
+    "Workflow guide, sent with your first message. It isn't shown in the Chat.",
+  ).waitFor();
+  await buttonStyle(openGuide, "outline");
+  await buttonStyle(openInstructions, "ghost");
+  pixels(
+    (await box(openGuide)).y,
+    (await box(openInstructions)).y,
+    "New Chat guide buttons share a row",
+  );
+  await openGuide.click();
+  await text(popup, "Active workflow guide").waitFor();
+  await capture("I-Chat-guide");
+  await editor(page, "Workflow guide");
+  await dot(popup);
+  await button(popup, "Close").click();
+  await popup.waitFor({ state: "hidden" });
+
+  if (width === 480) await button(page, "Back to Chats").click();
+  await page
+    .getByRole("button", { name: /^The session expires while/ })
+    .click();
+  await page.getByRole("button", { name: /^Folder Scratch folder/ }).click();
+  const context = named(page, "dialog", "Chat context");
+  const contextGuide = named(context, "region", "Workflow guide");
+  await text(contextGuide, "Everyday workflow").waitFor();
+  await text(
+    contextGuide,
+    "The guide changed since. This Chat keeps the version it got; new Chats get the current one.",
+  ).waitFor();
+  await capture("I-Chat-context");
+  const actions = await context.getByRole("button").allTextContents();
+  const folder = actions.findIndex((label) => label.startsWith("Open in "));
+  assert(folder >= 0);
+  assert.equal(actions[folder + 1], "Open guide");
+}
+
+await mkdir(target, { recursive: true });
+const output = values.output
+  ? path.resolve(values.output)
+  : await mkdtemp(path.join(target, "instructions-visual-"));
+await mkdir(output, { recursive: true });
+console.log("Instructions captures: " + output);
+
+let server, browser;
+try {
+  // The docs capture uses the same Vite entry replacement to install an
+  // in-memory bridge before mounting App with its normal styles and providers.
+  server = await createServer({
+    root: desktop,
+    configFile: path.join(desktop, "vite.config.ts"),
+    logLevel: "warn",
+    server: { host: "127.0.0.1", port: 0, strictPort: true },
+    plugins: [
+      {
+        name: "ticketd-instructions-visual",
+        transformIndexHtml: {
+          order: "pre",
+          handler: (html) =>
+            html
+              .replace("</head>", '<link rel="icon" href="data:,"></head>')
+              .replace(
+                'src="/src/main.tsx"',
+                'src="/visual/instructions-entry.tsx"',
+              ),
+        },
+      },
+    ],
+  });
+  await server.listen();
+  const origin = "http://127.0.0.1:" + server.httpServer.address().port;
+  browser = await browserType.launch();
+  for (const theme of ["light", "dark"]) {
+    for (const scenario of [
+      emptyInstructions,
+      currentInstructions,
+      documentsAndChat,
+    ]) {
+      const context = await browser.newContext({
+        viewport: { width, height: 800 },
+        colorScheme: theme,
+        reducedMotion: "reduce",
+        timezoneId: "UTC",
+        locale: "en-US",
+        serviceWorkers: "block",
+      });
+      const page = await context.newPage();
+      const errors = [];
+      page.on("console", (message) => {
+        if (message.type() === "error") errors.push(message.text());
+      });
+      page.on("pageerror", (error) => errors.push(error.message));
+      try {
+        await page.clock.setFixedTime(new Date("2026-11-28T16:00:00Z"));
+        await context.addInitScript(
+          ({ theme, empty }) => {
+            localStorage.setItem(
+              "ticketd.preferences",
+              JSON.stringify({
+                theme,
+                setupHidden: true,
+                firstRunComplete: true,
+              }),
+            );
+            window.instructionsFixture = { empty };
+          },
+          { theme, empty: scenario === emptyInstructions },
+        );
+        await page.goto(origin, { waitUntil: "commit" });
+        const capture = async (board) => {
+          await page.mouse.move(0, 0);
+          await page.evaluate(() => document.fonts.ready);
+          await page.screenshot({
+            path: path.join(output, theme, board + ".png"),
+            animations: "disabled",
+          });
+          console.log(theme, board);
+          assert.deepEqual(errors, [], "Browser errors");
+        };
+        await scenario(page, capture);
+        assert.deepEqual(errors, [], "Browser errors");
+        assert.deepEqual(
+          await page.evaluate(() => window.unknownCommands),
+          [],
+          "Unseeded bridge commands",
+        );
+      } catch (error) {
+        await page
+          .screenshot({
+            path: path.join(output, theme, scenario.name + "-failure.png"),
+            timeout: 3000,
+          })
+          .catch(() => {});
+        throw new Error(
+          theme +
+            " " +
+            scenario.name +
+            " failed" +
+            (errors.length ? ": " + errors.join("\n") : ""),
+          { cause: error },
+        );
+      } finally {
+        await context.close();
+      }
+    }
+  }
+} finally {
+  await browser?.close();
+  await server?.close();
+}

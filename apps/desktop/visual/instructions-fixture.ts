@@ -1,0 +1,309 @@
+import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import type {
+  Document,
+  DocumentRole,
+  DocumentSummary,
+  InstructionTopic,
+} from "@/features/documents/api";
+import type { WorkspaceInstructions } from "@/features/instructions/api";
+import { chatState, createMockChatClient } from "@/features/chats/mock-client";
+import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
+
+declare global {
+  interface Window {
+    instructionsFixture: { empty: boolean };
+    unknownCommands: string[];
+  }
+}
+
+const today = "2026-11-28T15:00:00Z";
+const yesterday = "2026-11-27T15:00:00Z";
+const guideRole = { kind: "workflow_guide" } as const;
+
+type SeedDocument = Document & DocumentSummary;
+
+function document(
+  id: string,
+  title: string,
+  body: string,
+  role?: DocumentRole,
+  updatedAt = today,
+): SeedDocument {
+  return {
+    id,
+    title,
+    heading: title,
+    body,
+    created_at: updatedAt,
+    updated_at: updatedAt,
+    trashed: false,
+    opened: true,
+    ...(role && { role }),
+  };
+}
+
+const everyday = document(
+  "everyday",
+  "Everyday workflow",
+  [
+    "## Ticket types",
+    "- **Bug:** something that worked and now doesn't. The title says what is wrong, not the fix.\n- **Feature:** new behaviour someone asked for. Link the Document that describes it.\n- **Chore:** upkeep with no visible change, such as dependency bumps.",
+    "## Tags",
+    "- One area tag on every ticket: `area:auth`, `area:billing`, or `area:web`.\n- `needs-design` when the UI isn't decided yet. Don't start those.",
+    "## Workflows by type",
+    "### Bug",
+    "1. Reproduce it first and write the steps in an Activity.\n2. Add a failing test, then fix.\n3. Move to **In review** with the test name as evidence.",
+    "### Feature",
+    "1. Read the linked Document before you start.",
+  ].join("\n\n"),
+  guideRole,
+);
+const revised = document(
+  "revised",
+  "Revised workflow",
+  "## Reporting\n\nPost an update.",
+  guideRole,
+  yesterday,
+);
+const guideStarter = document(
+  "guide-starter",
+  "Untitled guide",
+  [
+    "## Ticket types",
+    "- **Bug**: something that worked and now doesn't.\n- **Feature**: new behaviour someone asked for.",
+    "## Tags",
+    "- Tags in this Workspace: `area:auth`, `area:billing`, `area:web`, `needs-design`.",
+    "## Workflows by type",
+    "### Bug",
+    "1. Reproduce it, then fix it with a test.",
+    "### Feature",
+    "1. Read the linked Document before you start.",
+    "## Reporting to ticketd",
+    "- Set **In progress** when you start and **In review** when you hand off.",
+  ].join("\n\n"),
+  guideRole,
+);
+function topic(topic: InstructionTopic, body: string, updatedAt = today) {
+  return document(
+    topic,
+    "Instructions for " + topic,
+    body,
+    { kind: "instructions", topic },
+    updatedAt,
+  );
+}
+const tickets = topic(
+  "tickets",
+  "- Titles say what is wrong or what to build, not how.",
+  "2026-11-28T14:10:00Z",
+);
+const updates = topic(
+  "updates",
+  "- Post one when you start, find the cause, change direction, get stuck or hand off.",
+  yesterday,
+);
+const files = topic(
+  "files",
+  "- Attach before and after screenshots for UI changes.\n- Name files after what they show.\n- Never attach secrets or customer data.",
+);
+const openWork = {
+  ...document("csv", "CSV export: what to include", "Include all columns."),
+  tickets: [
+    { reference: "T-LM42", title: "Export", status: "In progress", open: true },
+  ],
+};
+const unlinked = document(
+  "release",
+  "Release checklist",
+  "Check the release notes.",
+  undefined,
+  yesterday,
+);
+
+const chatTitle = "The session expires while I'm typing a long comment";
+export const chatClient = createMockChatClient({
+  now: today,
+  chats: [
+    {
+      chat: chatState({
+        id: "sample",
+        title: chatTitle,
+        harness: { id: "claude-code", name: "Claude Code" },
+        folder: { path: "/workspace/scratch/sample", name: "Scratch folder" },
+        context: {
+          used: 124_000,
+          window: 200_000,
+          categories: [],
+          at: Date.parse(today),
+        },
+        workflow_guide: {
+          document_id: everyday.id,
+          title: everyday.heading,
+          changed: true,
+          available: true,
+        },
+      }),
+      items: [
+        {
+          id: "sample-input",
+          at: today,
+          kind: "user",
+          text: chatTitle + ". Fix it.",
+          delivery: "delivered",
+        },
+        {
+          id: "sample-reply",
+          at: today,
+          kind: "response",
+          text: "Reproduced it first: the session ended after 30 minutes even while you typed. Added a failing test, then kept the session alive while you type. The test passes.",
+          state: "complete",
+        },
+      ],
+    },
+  ],
+});
+
+const empty = window.instructionsFixture.empty;
+const guides = empty ? [] : [everyday, revised];
+const topics = empty ? [] : [tickets, updates];
+let activeGuide: string | null = empty ? null : everyday.id;
+let trashedGuide: SeedDocument | null = null;
+let revision = 0;
+
+function find(id: string | undefined) {
+  const found = [...guides, ...topics, openWork, unlinked].find(
+    (entry) => entry.id === id,
+  );
+  if (!found) throw Error("Unknown fixture Document " + id);
+  return found;
+}
+
+mockWindows("main");
+mockIPC(
+  (command, payload) => {
+    const args = (payload ?? {}) as {
+      id?: string | null;
+      topic?: string;
+      projection?: string;
+      trashed?: boolean;
+    };
+    switch (command) {
+      case "workspace_instructions":
+        return {
+          active_guide_id: activeGuide,
+          guides: guides.filter((guide) => !guide.trashed),
+          trashed_guide: trashedGuide,
+          topics: topics.flatMap((entry) =>
+            entry.role?.kind === "instructions"
+              ? [
+                  {
+                    topic: entry.role.topic,
+                    document: entry,
+                    trashed: entry.trashed,
+                    first_line: entry.body.split("\n")[0] ?? "",
+                  },
+                ]
+              : [],
+          ),
+        } satisfies WorkspaceInstructions;
+      case "show_document":
+      case "open_document":
+      case "document_row":
+        return find(args.id ?? undefined);
+      case "document_version": {
+        const entry = find(args.id ?? undefined);
+        return [entry.updated_at, entry.trashed];
+      }
+      case "current_work_documents":
+        return {
+          groups: [{ plan: null, documents: [openWork] }],
+          instructions: [...guides, ...topics].filter(
+            (entry) => !entry.trashed,
+          ),
+          finished: 0,
+          unlinked: 1,
+          trashed: [...guides, ...topics].filter((entry) => entry.trashed)
+            .length,
+        };
+      case "unlinked_documents":
+        return [unlinked];
+      case "choose_workflow_guide":
+        activeGuide = args.id ?? null;
+        revision++;
+        return null;
+      case "create_workflow_guide":
+        if (guides.length === 0) activeGuide = guideStarter.id;
+        guides.push(guideStarter);
+        revision++;
+        return guideStarter;
+      case "create_topic_instructions":
+        if (args.topic !== "files")
+          throw Error("Unknown fixture topic " + args.topic);
+        topics.push(files);
+        revision++;
+        return files;
+      case "trash_workflow_guide": {
+        const guide = find(args.id ?? undefined);
+        guide.trashed = true;
+        revision++;
+        if (activeGuide !== guide.id) return false;
+        activeGuide = null;
+        trashedGuide = guide;
+        return true;
+      }
+      case "set_document_trashed": {
+        const entry = find(args.id ?? undefined);
+        entry.trashed = args.trashed === true;
+        if (!entry.trashed && entry.id === trashedGuide?.id)
+          trashedGuide = null;
+        revision++;
+        return entry;
+      }
+      case "workspace_change_token":
+        return revision;
+      case "draft_cutover_pending":
+        return false;
+      case "draft_retentions":
+      case "document_tags":
+        return [];
+      case "find_tickets_with_updates":
+        return args.projection ? { items: [], omitted: false } : [];
+      case "plugin:window|inner_size":
+        return {
+          width: window.innerWidth * window.devicePixelRatio,
+          height: window.innerHeight * window.devicePixelRatio,
+        };
+      case "plugin:window|scale_factor":
+        return window.devicePixelRatio;
+      case "plugin:window|is_decorated":
+        return true;
+      case "plugin:window|is_maximized":
+      case "plugin:window|is_fullscreen":
+        return false;
+      case "plugin:notification|register_listener":
+      case "plugin:notification|registerListener":
+        return 1;
+      case "plugin:window|set_title":
+      case "plugin:window|set_background_color":
+      case "plugin:window|set_theme":
+      case "plugin:webview|set_webview_background_color":
+      case "report_webview_error":
+        return null;
+      case "updates_state":
+        return {
+          revision: 0,
+          automatic: false,
+          dismissed: false,
+          install_on_quit: false,
+          status: "unavailable",
+        };
+      default:
+        return bridgeDefault(command, {
+          ...(args.id && { id: args.id }),
+        });
+    }
+  },
+  { shouldMockEvents: true },
+);
+
+window.unknownCommands = unknownCommands;

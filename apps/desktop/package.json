@@ -16,7 +16,8 @@
     "tauri": "node scripts/tauri.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:visual": "node visual/instructions.mjs"
   },
   "dependencies": {
     "@codemirror/lang-markdown": "^6.5.2",
@@ -68,6 +69,7 @@
     "@vitejs/plugin-react": "^6.0.2",
     "fake-indexeddb": "^6.2.7",
     "jsdom": "^29.1.1",
+    "playwright": "^1.65.1",
     "tailwindcss": "^4",
     "typescript": "~6.0.3",
     "vite": "^8.0.16",
