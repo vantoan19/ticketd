@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { BackupsSection } from "@/features/settings/pages/BackupsSection";
 import {
@@ -68,7 +69,9 @@ afterEach(() => {
 });
 
 function renderPage(onRestore: () => Promise<void> = async () => {}) {
-  return render(<BackupsSection onRestore={onRestore} />);
+  return render(<BackupsSection onRestore={onRestore} />, {
+    wrapper: RestorePointsProvider,
+  });
 }
 const backUpButton = () =>
   screen.getByRole("button", { name: /^Back up now|^Backing up…/ });

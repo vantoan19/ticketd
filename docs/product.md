@@ -715,16 +715,19 @@ Setup, IAM permissions and the lifecycle rule are in
 ### Backup, restore, and export
 
 **Restore points.** The first time the desktop opens each day it saves a restore point
-of the Workspace in the background, checks it as a restore would, and keeps the last 7
-(Back up now in Settings adds one at once, with no file to choose; it counts among the
-7). They are kept on this computer, in a folder beside the Workspace file, and are never
+of the Workspace in the background, checks it as a restore would, and keeps the last 7.
+Back up now in Settings or on the sidebar Sync status popup's Backups row adds one at
+once, with no file to choose, and counts among the 7. The Backups row shows the latest
+verified restore point, and its card shows the recent points and opens Backups & export.
+The popup and Settings both show when a daily or manual backup is running. Restore
+points are kept on this computer, in a folder beside the Workspace file, and are never
 synced, never part of the Workspace and never inside a sync folder. The Workspace's
 retained local files are kept once for all the points that hold them, so seven points
 cost about one copy of the files, and deleting an old point never removes a file a newer
 one needs. The copies saved before a restore or before an update that changes the
 Workspace format are listed with them under a label and are kept besides the 7. A point
 that fails its check is listed as one that can't be restored. Writing a point never
-holds up the window, and Back up now does not wait for it. Restoring one goes through
+holds up the window. Restoring one goes through
 the same review as restoring a file, which stays available as Restore from a file….
 
 `ticketd backup PATH` saves a consistent backup including every retained local file.

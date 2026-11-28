@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { BackupsSection } from "@/features/settings/pages/BackupsSection";
 import {
@@ -101,6 +102,7 @@ function renderPage(status: SyncStatusValue["status"], onRestore = vi.fn()) {
         onOpenSync={onOpenSync}
       />
     </SyncStatusContext.Provider>,
+    { wrapper: RestorePointsProvider },
   );
   return { onRestore, onOpenSync };
 }

@@ -43,7 +43,7 @@ use ticketd_core::{
 /// A failure the interface acts on by kind. The message is only for reading, so
 /// the interface never has to parse it to decide what to do; it keeps the
 /// underlying cause for the interface's "Details".
-#[derive(Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct BridgeFailure {
     /// The core's [`ticketd_core::FailureKind`] code (such as `workspace_read_only`,
     /// `not_found` or `cycle`), a source or publication code, `batch_operation`
@@ -2551,7 +2551,7 @@ pub fn run() -> Result<(), tauri::Error> {
             agent_skills::refresh_at_launch();
             start_periodic_refresh(coordinator, refresh_registry);
             start_reminder_timer(open_workspace);
-            restore_points::start(open_workspace);
+            restore_points::start(app.handle().clone(), open_workspace);
             sync_commands::publish_status(app.handle().clone(), std::sync::Arc::clone(&sync));
             sync.start(started, sync_commands::at_launch);
             if cfg!(target_os = "macos") {
@@ -2682,6 +2682,7 @@ pub fn run() -> Result<(), tauri::Error> {
             open_document,
             save_document,
             restore_points::restore_points,
+            restore_points::daily_restore_point_status,
             restore_points::save_restore_point,
             list_sources,
             source_extension_prepare,
