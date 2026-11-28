@@ -15,8 +15,6 @@ const preferencesSchema = z.object({
   sidebarCollapsed: z.boolean().catch(false),
   ticketRows: z.enum(["detailed", "simple"]).catch("simple"),
   followCreated: z.boolean().catch(true),
-  /** The Experimental Chat switch. The desktop backend is told at startup. */
-  chat: z.boolean().catch(false),
   /** Settings > Attention > Chat notifications. On by default; it takes effect once notifications are allowed. */
   notifyChats: z.boolean().catch(true),
   /** The viewer's Details panel (I, or "…" > Show details), kept between files. */
@@ -53,7 +51,6 @@ const DEFAULTS: Preferences = {
   sidebarCollapsed: false,
   ticketRows: "simple",
   followCreated: true,
-  chat: false,
   notifyChats: true,
   attachmentDetails: false,
   attachmentWrap: true,

@@ -13,12 +13,11 @@ import {
 import {
   SETTINGS_ENTRIES,
   supportEntries,
-  searchSettingsFor,
+  searchSettings,
   sourceEntries,
   splitMatch,
   type SettingsEntry,
 } from "@/features/settings/settings-search";
-import { useChatFeature } from "@/features/chats/use-chats";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { useSettingsState } from "@/features/settings/use-settings-state";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
@@ -55,7 +54,6 @@ function Highlighted({ text, query }: { text: string; query: string }) {
 export function SearchPage() {
   const { query, openSetting } = useSettingsState();
   const { entries: sources } = useSources();
-  const chat = useChatFeature();
   const resultId = useId();
 
   const { pages, entries } = useMemo(() => {
@@ -90,14 +88,13 @@ export function SearchPage() {
   const [held, setHeld] = useState(typed);
   if (typed && typed !== held) setHeld(typed);
   const needle = typed || held;
-  // Rows that Chat shows, and the Automations page, are listed only while it is on.
   const results = useMemo(
     () =>
-      searchSettingsFor(needle, entries, chat.enabled).flatMap((entry) => {
+      searchSettings(needle, entries).flatMap((entry) => {
         const page = pages.get(entry.section);
         return page ? [{ entry, page }] : [];
       }),
-    [needle, entries, chat.enabled, pages],
+    [needle, entries, pages],
   );
 
   // The first result is selected; a new query starts over.

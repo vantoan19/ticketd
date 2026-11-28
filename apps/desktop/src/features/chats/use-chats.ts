@@ -23,14 +23,11 @@ import {
 import type { ChatRequest } from "@/features/chats/ticket-chat";
 
 export type ChatFeature = {
-  /** The Experimental switch; false until the host has answered. */
-  enabled: boolean;
-  /** The saved Chat preference is still being read. */
-  checking?: boolean;
-  setEnabled: (enabled: boolean) => Promise<void>;
   overview: ChatOverview;
   /** Rises whenever any Chat's summary may have changed. */
   revision: number;
+  /** Changes when the Workspace is replaced, invalidating saved Chat reads. */
+  workspaceGeneration?: number;
   /** The last clicked Chat notification; `n` rises with each click. */
   openRequest: { request: OpenRequest; n: number } | null;
   /** The last Chat asked for from a ticket; `n` rises with each request. */
@@ -48,8 +45,6 @@ export const NO_CHAT_OVERVIEW: ChatOverview = {
 };
 
 export const ChatFeatureContext = createContext<ChatFeature>({
-  enabled: false,
-  setEnabled: async () => {},
   overview: NO_CHAT_OVERVIEW,
   revision: 0,
   openRequest: null,
@@ -98,7 +93,7 @@ export function useChatList(scope: Retention) {
  */
 export function useLinkedChats(link: LinkRef | null) {
   const client = useChatClient();
-  const { enabled, revision } = useChatFeature();
+  const { revision } = useChatFeature();
   const [attempt, setAttempt] = useState(0);
   const key = link ? `${link.kind}:${link.id}` : "";
   const [state, setState] = useState<{
@@ -109,7 +104,6 @@ export function useLinkedChats(link: LinkRef | null) {
   // The link's Chats, read when the link changes (`key`).
   const linkedChats = useEffectEvent(() => link && client.linkedTo(link));
   useEffect(() => {
-    if (!enabled) return;
     const asked = linkedChats();
     if (!asked) return;
     let current = true;
@@ -126,7 +120,7 @@ export function useLinkedChats(link: LinkRef | null) {
     return () => {
       current = false;
     };
-  }, [client, enabled, key, revision, attempt]);
+  }, [client, key, revision, attempt]);
   return {
     list: state?.key === key ? state : null,
     retry: () => setAttempt((count) => count + 1),

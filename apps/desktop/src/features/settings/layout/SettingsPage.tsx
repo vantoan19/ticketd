@@ -55,7 +55,7 @@ export function SettingsPage({
   drillIn?: { parent: string; onBack: () => void };
   /** The end of the panel bar: a source's save state. */
   endSlot?: ReactNode;
-  /** Sits beside the title, such as Chat's Experimental badge. */
+  /** Sits beside the title, such as the Development badge. */
   titleAccessory?: ReactNode;
   /** Sticks to the bottom of the panel, under the page: a source's save bar. */
   footer?: ReactNode;

@@ -7,10 +7,8 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { ChatFeatureContext } from "@/features/chats/use-chats";
 import {
   SHORTCUTS,
-  requiresChat,
   shortcut,
   shortcutLabel,
   type Shortcut,
@@ -26,32 +24,18 @@ const groupNames = () =>
   screen
     .getAllByRole("heading", { level: 2 })
     .map((heading) => heading.textContent);
-const ALL = ["Everywhere", "Lists", "Ticket", "Plans", "Dialogs and menus"];
-const WITH_CHAT = [...ALL.slice(0, 4), "Chat", ...ALL.slice(4)];
-
-function renderWithChat() {
-  return render(
-    <ChatFeatureContext
-      value={{
-        enabled: true,
-        setEnabled: async () => {},
-        overview: { needs_you: 0, unread: 0, app_icon: 0, working: 0 },
-        revision: 0,
-        openRequest: null,
-        chatRequest: null,
-        requestChat: () => {},
-      }}
-    >
-      <KeyboardShortcutsPage />
-    </ChatFeatureContext>,
-  );
-}
-
 test("every real shortcut is listed under its scope", () => {
   render(<KeyboardShortcutsPage />);
-  expect(groupNames()).toEqual(ALL);
+  expect(groupNames()).toEqual([
+    "Everywhere",
+    "Lists",
+    "Ticket",
+    "Plans",
+    "Chat",
+    "Dialogs and menus",
+  ]);
   for (const shortcut of SHORTCUTS.filter(
-    (item) => !requiresChat(item) && item.scope !== "Not listed",
+    (item) => item.scope !== "Not listed",
   )) {
     const scope = screen.getByRole("region", { name: shortcut.scope });
     expect(within(scope).getByText(shortcut.label)).toBeTruthy();
@@ -90,6 +74,9 @@ test("the Lists shortcuts name the Files view", () => {
   const lists = screen.getByRole("region", { name: "Lists" });
   expect(within(lists).getByText("Move between files")).toBeTruthy();
   expect(within(lists).getByText("Back to Files")).toBeTruthy();
+  expect(
+    within(lists).getByText(/In ticket lists and boards, the Inbox, Files/),
+  ).toBeTruthy();
 });
 
 test("the First run group is gone, and so are its two guide keys", () => {
@@ -159,7 +146,14 @@ test("no match says so and Clear search brings everything back", () => {
   expect(screen.queryAllByRole("heading", { level: 2 })).toHaveLength(0);
   fireEvent.click(screen.getAllByRole("button", { name: "Clear search" })[0]!);
   expect((filter() as HTMLInputElement).value).toBe("");
-  expect(groupNames()).toEqual(ALL);
+  expect(groupNames()).toEqual([
+    "Everywhere",
+    "Lists",
+    "Ticket",
+    "Plans",
+    "Chat",
+    "Dialogs and menus",
+  ]);
 });
 
 test("navigation sequences are spoken as ordered keys from the registry", () => {
@@ -172,7 +166,7 @@ test("navigation sequences are spoken as ordered keys from the registry", () => 
 });
 
 test("every listed row has a key, and no Inbox key is listed twice", () => {
-  renderWithChat();
+  render(<KeyboardShortcutsPage />);
   expect(
     (SHORTCUTS as readonly Shortcut[]).filter(
       (item) => item.keys.length + (item.sequences?.length ?? 0) === 0,
@@ -194,29 +188,6 @@ test("every listed row has a key, and no Inbox key is listed twice", () => {
   expect(screen.queryByText("Go to Automations")).toBeNull();
   expect(screen.queryByText("Expand the New ticket draft")).toBeNull();
   expect(shortcutLabel("new-ticket")).not.toBe("");
-});
-
-test("Chat-only keys are hidden while Chat is off and shown when it is on", () => {
-  const { unmount } = render(<KeyboardShortcutsPage />);
-  expect(groupNames()).toEqual(ALL);
-  for (const label of [
-    "Go to Chats",
-    "Open the approval in Chat",
-    "Add the selected text to a Chat",
-    "Send, steer or queue, as the button says",
-  ])
-    expect(screen.queryByText(label)).toBeNull();
-  expect(screen.getByText("Go to Documents")).toBeTruthy();
-  expect(
-    screen.getByText(/In ticket lists and boards, the Inbox, Files/),
-  ).toBeTruthy();
-  unmount();
-
-  renderWithChat();
-  expect(groupNames()).toEqual(WITH_CHAT);
-  expect(screen.getByText("Go to Chats")).toBeTruthy();
-  expect(screen.getByText("Open the approval in Chat")).toBeTruthy();
-  expect(screen.getByText("Add the selected text to a Chat")).toBeTruthy();
 });
 
 test("the Escape key has one name, Esc, in every key and note", () => {

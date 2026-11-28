@@ -33,7 +33,7 @@ const ticket: LinkedRecord = {
 test.each([false, true])(
   "Chat about this ticket offers its prompt without changing a file-only draft (file attached: %s)",
   async (fileOnly) => {
-    const client = createMockChatClient({ enabled: true, records: [ticket] });
+    const client = createMockChatClient({ records: [ticket] });
     const create = vi.spyOn(client, "createChat");
     render(
       <ChatClientContext value={client}>
@@ -102,7 +102,6 @@ test.each([false, true])(
 
 test("a Codex Chat can find skills after its Project folder is missing", async () => {
   const client = createMockChatClient({
-    enabled: true,
     harnesses: [{ id: "codex", name: "Codex", status: "ready" }],
   });
   vi.spyOn(client, "folderFiles").mockRejectedValueOnce(

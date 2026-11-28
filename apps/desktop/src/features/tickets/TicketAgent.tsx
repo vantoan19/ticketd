@@ -15,7 +15,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Badge } from "@/components/ui/badge";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { rankSchema, type ChatSummary } from "@/features/chats/client";
-import { useChatFeature, useLinkedChats } from "@/features/chats/use-chats";
+import { useLinkedChats } from "@/features/chats/use-chats";
 import { useTicketAgents } from "@/features/chats/use-ticket-agents";
 import type { Ticket } from "@/lib/api/client";
 import { ariaKeyShortcuts } from "@/lib/shortcuts";
@@ -65,7 +65,6 @@ export function TicketAgentSession({
   children: (loading: boolean) => ReactNode;
 }) {
   const ticket = record.value === undefined ? preview : record.value;
-  const { enabled, checking } = useChatFeature();
   const { show } = useStatusLine();
   const selection = useMemo(() => ({ reference: selected }), [selected]);
   const currentSelection = useRef<typeof selection | null>(null);
@@ -87,7 +86,7 @@ export function TicketAgentSession({
     });
   }
   const { list } = useLinkedChats(
-    ticket && enabled ? { kind: "ticket", id: ticket.id } : null,
+    ticket ? { kind: "ticket", id: ticket.id } : null,
   );
   const reference = ticket?.reference;
   const latest = useLatestUpdateOf(reference ?? null);
@@ -102,13 +101,12 @@ export function TicketAgentSession({
   }, [failure, retry, show]);
 
   const attention = useInboxAttention();
-  const agents = useTicketAgents(ticket && enabled ? ticket.id : null);
-  const linked = enabled ? (list?.chats ?? []) : [];
-  const projected = enabled
-    ? (attention?.chats.filter((chat) =>
-        chat.tickets.some((link) => link.reference === reference),
-      ) ?? [])
-    : [];
+  const agents = useTicketAgents(ticket ? ticket.id : null);
+  const linked = list?.chats ?? [];
+  const projected =
+    attention?.chats.filter((chat) =>
+      chat.tickets.some((link) => link.reference === reference),
+    ) ?? [];
   const chats = mergeChatSummaries(projected, linked);
   const now = useAgentActivityTime(chats);
   const state = agentState(chats, agents ?? [], now);
@@ -125,8 +123,8 @@ export function TicketAgentSession({
       ticket &&
       (placed || currentTicket || record.failure) &&
       (placed || failure || (latest.current && latest.value !== undefined)) &&
-      !checking &&
-      (!enabled || (list && agents)),
+      list &&
+      agents,
     );
   if (!sameOpening) {
     setOpening({ reference, withCard: null });

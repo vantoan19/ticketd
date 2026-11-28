@@ -14,8 +14,6 @@ export interface SettingsEntry {
   keywords?: string;
   /** The page that holds the setting. */
   section: SettingsPageId;
-  /** The row is on its page only while Chat is on. */
-  needsChat?: true;
 }
 
 /**
@@ -68,7 +66,6 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
       "Approvals, questions, failures and finished turns. Mute one Chat from its menu.",
     keywords: "chat notification notifications alert sound badge dock mute",
     section: "attention",
-    needsChat: true,
   },
   {
     title: "Location",
@@ -142,14 +139,6 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
       "The skill calls the ticketd command from Command line. To run these agents inside ticketd, see Agents.",
     keywords: "claude codex detected replace check again",
     section: "agent-skills",
-  },
-  {
-    title: "Chats",
-    description:
-      "Start your agents from ticketd and follow their work beside your tickets.",
-    keywords:
-      "show chat claude codex ai experimental beta preview not yet tested subscription plan sidebar conversations automations",
-    section: "agents",
   },
   {
     title: "On this computer",
@@ -242,7 +231,6 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     description: "In a Chat's message box and its requests.",
     keywords: "keyboard shortcuts keys hotkeys chat send queue stop model",
     section: "keyboard-shortcuts",
-    needsChat: true,
   },
   {
     title: "Dialogs and menus",
@@ -446,39 +434,6 @@ export function searchSettings<T extends SettingsEntry>(
     (a, b) => a.rank - b.rank || a.page - b.page || a.index - b.index,
   );
   return ranked.map(({ entry }) => entry);
-}
-
-/** Whether the row, or the whole Automations page, exists only while Chat is on. */
-const chatOnly = (entry: SettingsEntry) =>
-  entry.section === "automations" || entry.needsChat === true;
-
-/** Stands in for Chat-only rows while Chat is off: the Agents page is where it is turned on. */
-const CHAT_PAGE_ENTRY: SettingsEntry = {
-  title: "Agents",
-  description:
-    "Turn on Chats to see how each agent signs in, and to use Automations.",
-  section: "agents",
-};
-
-/**
- * `searchSettings` for the person's current Chat setting. While Chat is on every
- * entry is searched. While it is off the Chat-only rows stay hidden, but a query
- * that matches only them finds the Agents page entry instead, so the way to them
- * is not a dead end.
- */
-export function searchSettingsFor<T extends SettingsEntry>(
-  query: string,
-  entries: readonly T[],
-  chatEnabled: boolean,
-): (T | SettingsEntry)[] {
-  if (chatEnabled) return searchSettings(query, entries);
-  const hits: (T | SettingsEntry)[] = searchSettings(
-    query,
-    entries.filter((entry) => !chatOnly(entry)),
-  );
-  if (hits.some((hit) => hit.section === "agents")) return hits;
-  const hidden = searchSettings(query, entries.filter(chatOnly));
-  return hidden.length > 0 ? [...hits, CHAT_PAGE_ENTRY] : hits;
 }
 
 /**

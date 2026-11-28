@@ -13,7 +13,7 @@ test("a click on a Notify me notification opens its ticket or its run, and other
   const openTicket = vi.fn();
   const openRun = vi.fn();
   function Page() {
-    useAutomationNotifications(true, openTicket, openRun);
+    useAutomationNotifications(openTicket, openRun);
     return null;
   }
   const page = render(<Page />);

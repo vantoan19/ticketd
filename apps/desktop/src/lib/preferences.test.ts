@@ -29,7 +29,6 @@ test("choices persist and unknown stored values fall back to defaults", () => {
     ticketRows: "simple",
     sidebarCollapsed: false,
     followCreated: true,
-    chat: false,
     notifyChats: true,
     attachmentDetails: false,
     attachmentWrap: true,

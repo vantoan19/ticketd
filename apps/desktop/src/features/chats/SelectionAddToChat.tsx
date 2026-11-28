@@ -107,7 +107,7 @@ const blocked = (chat: ChatSummary) =>
  */
 export function SelectionAddToChat() {
   const client = useChatClient();
-  const { enabled, requestChat } = useChatFeature();
+  const { requestChat } = useChatFeature();
   const [selected, setSelected] = useState<Selected | null>(null);
   const [open, setOpen] = useState(false);
   const [chats, setChats] = useState<{ chat: ChatSummary; linked: boolean }[]>(
@@ -124,7 +124,6 @@ export function SelectionAddToChat() {
   }, [hint]);
 
   useEffect(() => {
-    if (!enabled) return;
     let timer = 0;
     const settle = () => {
       window.clearTimeout(timer);
@@ -161,7 +160,7 @@ export function SelectionAddToChat() {
       document.removeEventListener("selectionchange", settle);
       document.removeEventListener("keydown", shortcut);
     };
-  }, [enabled]);
+  }, []);
 
   const record = selected?.record ?? null;
   const recordKey = record ? `${record.kind}:${record.id}` : "";
@@ -188,10 +187,10 @@ export function SelectionAddToChat() {
     };
   }, [client, open, recordKey]);
 
-  if (!enabled || !selected)
+  if (!selected)
     return (
       <>
-        {enabled && hint && (
+        {hint && (
           <p className="add-to-chat-hint">Select text to add it to a Chat</p>
         )}
         <div className="sr-only" aria-live="polite">
