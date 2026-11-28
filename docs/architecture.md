@@ -59,7 +59,8 @@ Rust code logs with `tracing`. The library crates (core, chat host, Automation r
 
 ## Native Chat runtime and storage
 
-Native Chat extends the runtime above.
+Native Chat extends the runtime above and is available at launch
+([ADR 0030](adr/0030-chats-are-available-at-launch.md)).
 The Rust desktop host supervises a provider process for each active
 Chat, using Codex app-server directly or a packaged TypeScript Claude Agent SDK
 bridge pointed at the user's installed official Claude Code executable. The

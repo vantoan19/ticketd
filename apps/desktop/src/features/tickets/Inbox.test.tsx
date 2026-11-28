@@ -286,9 +286,8 @@ test("an old due reminder stays ahead of newer Updates beyond the first page", a
   );
 });
 
-test("approvals lead with the first linked ticket and keep Chat read and open actions", async () => {
-  const client = createMockChatClient();
-  const approval = chatSummarySchema.parse({
+function approvalSummary() {
+  return chatSummarySchema.parse({
     id: "chat-approval",
     title: "Run checks",
     harness_id: "codex",
@@ -304,7 +303,11 @@ test("approvals lead with the first linked ticket and keep Chat read and open ac
     status: { rank: "approval", unseen: true, word: "Approval needed" },
     muted: false,
   });
-  vi.spyOn(client, "listChats").mockResolvedValue([approval]);
+}
+
+test("approvals lead with the first linked ticket and keep Chat read and open actions", async () => {
+  const client = createMockChatClient();
+  vi.spyOn(client, "listChats").mockResolvedValue([approvalSummary()]);
   const markRead = vi.spyOn(client, "markRead").mockResolvedValue();
   const requestChat = vi.fn();
   const select = vi.fn();
@@ -344,6 +347,66 @@ test("approvals lead with the first linked ticket and keep Chat read and open ac
       ),
   ).toBe(true);
   expect(screen.getByRole("heading", { name: /Needs you/ })).toBeTruthy();
+});
+
+test("a failed Chat refresh keeps approvals visible while new reminders arrive", async () => {
+  const client = createMockChatClient();
+  const listChats = vi
+    .spyOn(client, "listChats")
+    .mockResolvedValue([approvalSummary()]);
+  const view = (revision: number, workspaceGeneration = 0) => (
+    <ChatClientContext value={client}>
+      <ChatFeatureContext
+        value={{
+          overview: NO_CHAT_OVERVIEW,
+          revision,
+          workspaceGeneration,
+          openRequest: null,
+          chatRequest: null,
+          requestChat: vi.fn(),
+        }}
+      >
+        <Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />
+      </ChatFeatureContext>
+    </ChatClientContext>
+  );
+  const { rerender } = render(view(0));
+  await screen.findByRole("button", { name: /T-KQ2.*Run checks/ });
+
+  listChats.mockRejectedValue(new Error("Chat read failed"));
+  store.push(
+    entry({
+      id: 3,
+      title: "New reminder",
+      kind: "reminder",
+      to_value: hours(1),
+    }),
+  );
+  rerender(view(1));
+  expect(await screen.findByText("New reminder")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: /T-KQ2.*Run checks/ }),
+  ).toBeTruthy();
+  expect(await screen.findByText("Couldn't load Chat approvals.")).toBeTruthy();
+
+  listChats.mockResolvedValue([]);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: /T-KQ2.*Run checks/ }),
+    ).toBeNull(),
+  );
+  expect(screen.queryByText("Couldn't load Chat approvals.")).toBeNull();
+
+  listChats.mockResolvedValue([approvalSummary()]);
+  rerender(view(2));
+  await screen.findByRole("button", { name: /T-KQ2.*Run checks/ });
+  listChats.mockRejectedValue(new Error("Chat read failed"));
+  rerender(view(3, 1));
+  expect(await screen.findByText("Couldn't load Chat approvals.")).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: /T-KQ2.*Run checks/ }),
+  ).toBeNull();
 });
 
 test("the open entry's position counts every entry, not only the loaded rows", async () => {

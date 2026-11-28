@@ -32,6 +32,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const client = useChatClient();
   const [overview, setOverview] = useState<ChatOverview>(NO_CHAT_OVERVIEW);
   const [revision, setRevision] = useState(0);
+  const [workspaceGeneration, setWorkspaceGeneration] = useState(0);
   const [openRequest, setOpenRequest] = useState<{
     request: OpenRequest;
     n: number;
@@ -82,17 +83,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     () => ({
       overview,
       revision,
+      workspaceGeneration,
       openRequest,
       chatRequest,
       replaceWorkspace: () => {
         discardChatDrafts(client);
+        setWorkspaceGeneration((generation) => generation + 1);
         setOpenRequest(null);
         setChatRequest(null);
       },
       requestChat: (request: ChatRequest) =>
         setChatRequest((last) => ({ request, n: (last?.n ?? 0) + 1 })),
     }),
-    [client, overview, revision, openRequest, chatRequest],
+    [client, overview, revision, workspaceGeneration, openRequest, chatRequest],
   );
   const answerQuit = (quit: boolean) => {
     setQuitting(null);

@@ -1,7 +1,7 @@
 # Antigravity uses ACP for person-driven Chats
 
 An Antigravity Chat runs the person's installed Antigravity CLI through its
-ACP server.
+ACP server. It is available behind the experimental Chat switch.
 
 ## Decision
 

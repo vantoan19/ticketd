@@ -10,7 +10,11 @@ import { InboxAttentionContext, type Attention } from "./use-inbox-attention";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { inboxClient, type Entry } from "@/lib/api/inbox";
 import { client } from "@/lib/api/client";
-import { useChatClient } from "@/features/chats/client";
+import {
+  unavailableChatClient,
+  useChatClient,
+  type ChatSummary,
+} from "@/features/chats/client";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useNow } from "@/lib/use-now";
@@ -26,7 +30,7 @@ export function InboxAttentionProvider({
   revision?: number;
 }) {
   const change = useWorkspaceChange();
-  const chat = useChatFeature();
+  const { revision: chatRevision, workspaceGeneration } = useChatFeature();
   const chats = useChatClient();
   const now = useNow();
   const [attempt, setAttempt] = useState(0);
@@ -40,12 +44,19 @@ export function InboxAttentionProvider({
     loading: true,
     error: null,
   });
+  const lastChats = useRef<{
+    client: typeof chats;
+    workspaceGeneration: number | undefined;
+    summaries: ChatSummary[];
+  } | null>(null);
   const loadLatest = useRef<
     (() => Promise<Omit<Attention, "needsCount" | "reload">>) | null
   >(null);
   useEffect(() => {
     let active = true;
+    let latest = 0;
     async function load() {
+      const request = ++latest;
       const entries: Entry[] = [];
       for (let offset = 0; ; offset += 100) {
         const page = await inboxClient.list({
@@ -74,7 +85,7 @@ export function InboxAttentionProvider({
           entries.filter((e) => e.kind === "reminder").map((e) => e.reference),
         ),
       ];
-      const [statuses, reminders, summaries, histories] = await Promise.all([
+      const [statuses, reminders, chatRead, histories] = await Promise.all([
         Promise.all(
           reviewRefs.map(
             async (reference) =>
@@ -87,8 +98,17 @@ export function InboxAttentionProvider({
               [reference, await inboxClient.reminder(reference)] as const,
           ),
         ),
-        // Ticket updates and reminders are still available if Chat cannot be read.
-        chats.listChats("active").catch(() => []),
+        // An Inbox mounted on its own has no Chat client.
+        (chats === unavailableChatClient
+          ? Promise.resolve<ChatSummary[]>([])
+          : chats.listChats("active")
+        ).then(
+          (summaries) => ({ summaries, error: null }),
+          (reason: unknown) => ({
+            summaries: null,
+            error: describeFailure(reason, "load Chat approvals"),
+          }),
+        ),
         Promise.all(
           reviewRefs.map(
             async (reference) =>
@@ -128,6 +148,13 @@ export function InboxAttentionProvider({
       });
       if (workspaceId && current.length !== saved.length)
         writeReviewRestorations(workspaceId, current);
+      const previous = lastChats.current;
+      const summaries =
+        chatRead.summaries ??
+        (previous?.client === chats &&
+        previous.workspaceGeneration === workspaceGeneration
+          ? previous.summaries
+          : []);
       const next = {
         entries,
         restoredReviews: new Map(
@@ -143,14 +170,20 @@ export function InboxAttentionProvider({
         approvals: approvalChats(summaries),
         chats: summaries,
         loading: false,
-        error: null,
+        error: chatRead.error,
       };
-      if (active) setState(next);
+      if (active && request === latest) {
+        if (chatRead.summaries)
+          lastChats.current = { client: chats, workspaceGeneration, summaries };
+        setState(next);
+      }
       return next;
     }
     loadLatest.current = load;
-    void load().catch((reason: unknown) => {
-      if (active)
+    const requested = load();
+    const request = latest;
+    void requested.catch((reason: unknown) => {
+      if (active && request === latest)
         setState((previous) => ({
           ...previous,
           loading: false,
@@ -160,7 +193,7 @@ export function InboxAttentionProvider({
     return () => {
       active = false;
     };
-  }, [change, revision, attempt, chat.revision, chats]);
+  }, [change, revision, attempt, chatRevision, workspaceGeneration, chats]);
   const needsCount =
     state.approvals.length +
     state.entries.filter((entry) => needsYou(entry, state, new Date(now)))

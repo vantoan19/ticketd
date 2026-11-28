@@ -26,6 +26,8 @@ export type ChatFeature = {
   overview: ChatOverview;
   /** Rises whenever any Chat's summary may have changed. */
   revision: number;
+  /** Changes when the Workspace is replaced, invalidating saved Chat reads. */
+  workspaceGeneration?: number;
   /** The last clicked Chat notification; `n` rises with each click. */
   openRequest: { request: OpenRequest; n: number } | null;
   /** The last Chat asked for from a ticket; `n` rises with each request. */
