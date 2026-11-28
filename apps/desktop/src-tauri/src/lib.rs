@@ -179,6 +179,22 @@ fn workspace_session() -> Result<std::sync::Arc<ticketd_core::WorkspaceSession>,
 }
 
 #[tauri::command(async)]
+fn create_topic_instructions(
+    topic: ticketd_core::InstructionTopic,
+    request_id: String,
+) -> Result<Document, BridgeFailure> {
+    match open_workspace().and_then(|mut w| {
+        w.write(
+            Some(&request_id),
+            WriteRequest::CreateTopicInstructions { topic },
+        )
+    })? {
+        WriteResult::Document(document) => Ok(document),
+        _ => Err("Unexpected topic instructions result".into()),
+    }
+}
+
+#[tauri::command(async)]
 fn workspace_instructions() -> Result<WorkspaceInstructions, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.instructions())
@@ -2678,6 +2694,7 @@ pub fn run() -> Result<(), tauri::Error> {
             context_link_markdown,
             document_context_links,
             ticket_from_document,
+            create_topic_instructions,
             workspace_instructions,
             create_workflow_guide,
             recent_documents,
