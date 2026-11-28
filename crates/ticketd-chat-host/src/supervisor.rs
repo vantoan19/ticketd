@@ -111,6 +111,7 @@ pub(crate) enum Command {
         native_id: String,
         reply: Reply<()>,
     },
+    RecoverStorage(Reply<()>),
     ResumeQueue(Reply<()>),
     /// The person asked for one queued input to go out now, ahead of the queue.
     SendQueuedNow {
@@ -1010,6 +1011,13 @@ impl Supervisor {
             Command::StopSubAgent { native_id, reply } => {
                 let _ = reply.send(self.stop_sub_agent(&native_id).await);
             }
+            Command::RecoverStorage(reply) => {
+                if self.storage_failed.is_some() {
+                    // A check must not restart a queue that was running before the failure.
+                    self.queue_started = false;
+                }
+                let _ = reply.send(self.recover_storage());
+            }
             Command::ResumeQueue(reply) => {
                 let _ = reply.send(self.resume_queue().await);
             }
@@ -1574,9 +1582,20 @@ impl Supervisor {
         }) == Some(false)
     }
 
-    /// Accept work again only once storage can record what was lost meanwhile.
+    /// Clears a storage error once the supervisor can read ownership or reconcile a lost runtime.
     fn recover_storage(&mut self) -> Result<(), HostError> {
         if self.storage_failed.is_none() {
+            if matches!(self.problem, Some(ChatProblem::StorageFailed { .. })) {
+                // The ownership read failed before submission and left the runtime intact.
+                self.core(|core| match &self.unattended {
+                    Some(unattended) => core
+                        .automation_chat_owned_by_run(&self.chat_id, &unattended.settings.run_id)
+                        .map(|_| ()),
+                    None => core.chat(&self.chat_id).map(|_| ()),
+                })
+                .map_err(|error| HostError::StorageFailed(error.to_string()))?;
+                self.problem = None;
+            }
             return Ok(());
         }
         let settled = if self.pending_runtime_loss.is_some() {
@@ -1594,7 +1613,9 @@ impl Supervisor {
         };
         settled.map_err(|error| HostError::StorageFailed(error.to_string()))?;
         self.storage_failed = None;
-        self.problem = None;
+        if !matches!(self.problem, Some(ChatProblem::CleanupUnconfirmed { .. })) {
+            self.problem = None;
+        }
         Ok(())
     }
 
@@ -4898,6 +4919,44 @@ mod tests {
             Arc::new(HostLifecycle::default()),
         );
         (supervisor, chat)
+    }
+
+    #[test]
+    fn storage_recovery_clears_an_admission_failure_after_reads_return() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, _) = supervisor(dir.path().join("workspace.sqlite3"));
+        supervisor.unattended = Some(UnattendedChat::new(
+            crate::Unattended {
+                run_id: "run-1".to_owned(),
+                model: None,
+                tools: ticketd_core::AutomationAgentTools::default(),
+                turn_limit: 1,
+            },
+            Arc::new(tokio::sync::Mutex::new(())),
+        ));
+        let opener = std::mem::replace(
+            &mut supervisor.open_workspace,
+            Arc::new(|| Err(Error::NoDataDirectory)),
+        );
+        // The ownership read failed, but the refusal itself was recorded successfully.
+        supervisor.problem = Some(ChatProblem::StorageFailed {
+            detail: Refusal::AutomationPromptOwnershipUnavailable
+                .reason()
+                .to_owned(),
+        });
+        assert!(matches!(
+            supervisor.recover_storage(),
+            Err(HostError::StorageFailed(_))
+        ));
+        assert!(matches!(
+            supervisor.live().problem,
+            Some(ChatProblem::StorageFailed { .. })
+        ));
+        assert!(supervisor.storage_failed.is_none());
+
+        supervisor.open_workspace = opener;
+        supervisor.recover_storage().unwrap();
+        assert_eq!(supervisor.live().problem, None);
     }
 
     #[test]
