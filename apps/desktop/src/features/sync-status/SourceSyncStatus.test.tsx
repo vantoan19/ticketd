@@ -267,11 +267,17 @@ test("keeps a queued manual refresh separate from background progress and retrie
           provider: "github",
           reference: null,
           code: "extension_crash_limit",
-          message: "Extension stopped.",
+          message: "Extension stopped at /tmp/provider.log",
         },
       ],
     }),
   );
+  expect(card.getByRole("alert").textContent).toContain(
+    "The source extension stopped after repeated crashes.",
+  );
+  expect(card.queryByText(/provider.log/)).toBeNull();
+  fireEvent.click(card.getByRole("button", { name: "Details" }));
+  expect(card.getByText(/provider.log/)).toBeTruthy();
   fireEvent.click(card.getByRole("button", { name: "Retry" }));
   expect(native.invoke).toHaveBeenLastCalledWith(
     "refresh_sources",
@@ -338,6 +344,7 @@ test("shows the saved Linear team label and opens Linear and the exact Settings 
     connection_presentation: {
       target_labels: { "238c120e-5e6d-4d8f-8f47-c82aca540424": "Product" },
       open_url: "https://linear.app/",
+      open_label: "Open Linear workspace",
     },
   };
   render(
@@ -371,8 +378,19 @@ test("shows the saved Linear team label and opens Linear and the exact Settings 
   expect(card.getByText("Product")).toBeTruthy();
   expect(card.getByText("18")).toBeTruthy();
   expect(card.getByText("Every 5 min")).toBeTruthy();
-  fireEvent.click(card.getByRole("button", { name: "Open in Linear" }));
+  vi.mocked(openUrl).mockRejectedValueOnce(
+    new Error("system handler /tmp/no-browser"),
+  );
+  fireEvent.click(card.getByRole("button", { name: "Open Linear workspace" }));
   expect(openUrl).toHaveBeenCalledWith("https://linear.app/");
+  expect((await card.findByRole("alert")).textContent).toContain(
+    "Couldn't open Linear",
+  );
+  expect(card.queryByText(/no-browser/)).toBeNull();
+  fireEvent.click(card.getByRole("button", { name: "Details" }));
+  expect(card.getByText(/no-browser/)).toBeTruthy();
+  fireEvent.click(card.getByRole("button", { name: "Open Linear workspace" }));
+  expect(card.queryByRole("alert")).toBeNull();
   fireEvent.click(card.getByRole("button", { name: "Settings" }));
   expect(openSettings).toHaveBeenCalledWith("linear-2");
 });

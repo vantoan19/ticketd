@@ -186,6 +186,8 @@ const sourceEntrySchema = lazySchema(() =>
       .object({
         target_labels: z.record(z.string(), z.string()),
         open_url: z.string().nullable(),
+        open_label: z.string().optional(),
+        target_plural: z.string().optional(),
       })
       .optional(),
     next_id: z.string().optional(),

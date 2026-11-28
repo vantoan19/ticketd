@@ -24,6 +24,8 @@ pub struct SourcePresentation {
     pub target: Option<TargetPresentation>,
     pub discovery_note: Option<String>,
     pub pull_request_link: Option<PullRequestLink>,
+    /// Website link offered from a saved connection's sync status.
+    pub connection_link: Option<ConnectionLink>,
     pub hosts: Vec<String>,
 }
 
@@ -120,6 +122,13 @@ pub struct TargetPresentation {
     pub example: String,
     pub choose: String,
     pub add: String,
+}
+
+/// A connector's public website destination for a saved connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ConnectionLink {
+    pub label: String,
+    pub url: String,
 }
 
 /// How to recognize an evidence link with the path /owner/project/segment/number.

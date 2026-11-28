@@ -1679,7 +1679,7 @@ fn list_sources(
 ) -> Result<Vec<SourceEntry>, SourceFailure> {
     let workspace = open_workspace()?;
     let engine = sources.engine()?;
-    let saved = workspace.source_connections_with_presentation()?;
+    let saved = workspace.source_connections_with_presentation(&engine)?;
     let extensions = sources.states()?;
     let mut entries = Vec::new();
     for connector in engine.descriptions() {

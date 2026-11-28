@@ -1,9 +1,14 @@
 import { CircleDot } from "lucide-react";
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
+import { FailureAlert } from "@/components/ui/failure-alert";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import { SIGNED_OUT } from "@/features/settings/sources/source-rows";
 import { useSourceActivity } from "@/features/tickets/source-activity";
 import { ago } from "@/features/tickets/ticket-source";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 import { workspaceClient } from "@/lib/api/workspace";
 import type { SourceEntry } from "@/lib/api/sources";
 import { formatTime } from "@/lib/format";
@@ -19,40 +24,19 @@ function targetFact(entry: SourceEntry) {
     (item): item is string => typeof item === "string" && item.trim() !== "",
   );
   if (!selected.length) return null;
-  if (entry.saved.provider === "github") {
-    const names = selected.map((name) => name.split("/").at(-1) ?? name);
-    return {
-      label: selected.length === 1 ? "Repository" : "Repositories",
-      value: (new Set(names).size === names.length ? names : selected).join(
-        ", ",
-      ),
-    };
-  }
-  const label = selected.length === 1 ? target.label : `${target.label}s`;
-  const labels = selected.map(
-    (key) => entry.connection_presentation?.target_labels[key],
-  );
+  const presentation = entry.connection_presentation;
+  const label =
+    selected.length === 1
+      ? target.label
+      : (presentation?.target_plural ?? `${target.label}s`);
+  const labels = selected.map((key) => presentation?.target_labels[key]);
   return {
     label,
     value: labels.every(Boolean) ? labels.join(", ") : String(selected.length),
   };
 }
 
-function externalLink(entry: SourceEntry): SyncStatusLink[] {
-  const url = entry.connection_presentation?.open_url;
-  if (!url) return [];
-  return [
-    {
-      label:
-        entry.connector.provider === "github"
-          ? "Open on GitHub"
-          : "Open in Linear",
-      external: true,
-      closeOnSelect: false,
-      onClick: () => void workspaceClient.openLink(url).catch(() => {}),
-    },
-  ];
-}
+type LinkAttempt = { url: string; failure: FailureDescription | null };
 
 function subscribeToConnectivity(update: () => void) {
   window.addEventListener("online", update);
@@ -65,6 +49,9 @@ function subscribeToConnectivity(update: () => void) {
 
 export function useSourceSyncRows(): SyncStatusRow[] {
   const activity = useSourceActivity();
+  const [launches, setLaunches] = useState<ReadonlyMap<string, LinkAttempt>>(
+    () => new Map(),
+  );
   const now = useNow();
   const online = useSyncExternalStore(
     subscribeToConnectivity,
@@ -167,11 +154,57 @@ export function useSourceSyncRows(): SyncStatusRow[] {
       : relative
         ? "positive"
         : undefined;
-    const description =
-      result?.cancelError ??
-      (state && !signedOut
-        ? (error?.message ?? health?.partial_message)
-        : null);
+    const refreshFailure =
+      state && !signedOut
+        ? error
+          ? describeFailure(
+              { ...error, ...(offline && { code: "offline" }) },
+              `refresh ${name}`,
+            )
+          : health?.partial_message
+            ? describeFailure(
+                new Error(health.partial_message),
+                `refresh all of ${name}`,
+              )
+            : null
+        : null;
+    const cancelFailure = result?.cancelError
+      ? describeFailure(
+          new Error(result.cancelError),
+          `cancel the ${name} refresh`,
+        )
+      : null;
+    const url = entry.connection_presentation?.open_url;
+    const link = launches.get(id);
+    const currentLaunch = link?.url === url ? link : undefined;
+    const external: SyncStatusLink | null =
+      url && !signedOut && !entry.unavailable
+        ? {
+            label: entry.connection_presentation?.open_label ?? "Open source",
+            external: true,
+            closeOnSelect: false,
+            disabled: currentLaunch?.failure === null,
+            onClick: () => {
+              const attempt = { url, failure: null };
+              setLaunches((previous) => new Map(previous).set(id, attempt));
+              function finish(failure: FailureDescription | null) {
+                setLaunches((previous) => {
+                  if (previous.get(id) !== attempt) return previous;
+                  const next = new Map(previous);
+                  if (failure) next.set(id, { url: attempt.url, failure });
+                  else next.delete(id);
+                  return next;
+                });
+              }
+              void workspaceClient.openLink(url).then(
+                () => finish(null),
+                (reason: unknown) =>
+                  finish(describeFailure(reason, `open ${name}`)),
+              );
+            },
+          }
+        : null;
+    const failure = currentLaunch?.failure ?? cancelFailure ?? refreshFailure;
     const primary = refreshing
       ? {
           label: "Cancel refresh",
@@ -184,7 +217,10 @@ export function useSourceSyncRows(): SyncStatusRow[] {
             onClick: openSettings,
             closeOnSelect: true,
           }
-        : state && canRefresh && !busy
+        : state &&
+            canRefresh &&
+            !busy &&
+            (!refreshFailure || refreshFailure.action === "retry")
           ? { label: "Retry", onClick: refresh }
           : undefined;
     return [
@@ -213,10 +249,12 @@ export function useSourceSyncRows(): SyncStatusRow[] {
             </SyncStatusIndicator>
           ),
           facts,
-          ...(description && { description }),
+          ...(failure && {
+            children: <FailureAlert size="compact" failure={failure} />,
+          }),
           ...(primary && { primary }),
           links: [
-            ...(!signedOut && !entry.unavailable ? externalLink(entry) : []),
+            ...(external ? [external] : []),
             { label: "Settings", onClick: openSettings },
           ],
         },
