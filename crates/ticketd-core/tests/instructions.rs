@@ -1,5 +1,6 @@
 use ticketd_core::{Document, DocumentRole, Workspace, WriteRequest, WriteResult};
 
+#[allow(clippy::panic)] // An unexpected write result fails the test.
 fn created(result: WriteResult) -> Document {
     let WriteResult::Document(document) = result else {
         panic!("expected a Document");

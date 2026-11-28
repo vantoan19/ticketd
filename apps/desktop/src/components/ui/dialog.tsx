@@ -119,7 +119,7 @@ function DialogContent({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   overlay?: boolean;
-  surface?: "default" | "create" | "capture";
+  surface?: "default" | "create" | "capture" | "modal-capture";
   expanded?: boolean;
   showCloseButton?: boolean;
   /**
@@ -154,7 +154,7 @@ function DialogContent({
   );
   return (
     <DialogPortal data-slot="dialog-portal">
-      {overlay && <DialogOverlay />}
+      {overlay && <DialogOverlay data-surface={surface} />}
       <DialogPrimitive.Content
         data-slot="dialog-content"
         data-size={size ?? "default"}

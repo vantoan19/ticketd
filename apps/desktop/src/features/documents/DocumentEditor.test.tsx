@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { BookOpen } from "lucide-react";
 import {
   act,
   cleanup,
@@ -100,6 +101,144 @@ it("lets an empty Capture close without creating a Document", async () => {
   await waitFor(() => expect(close).toHaveBeenCalledOnce());
   expect(documents.save).not.toHaveBeenCalled();
 });
+it("opens a saved Document in modal Capture, autosaves edits, and closes on Escape", async () => {
+  vi.useFakeTimers();
+  const initial = {
+    id: "d1",
+    title: "Everyday workflow",
+    body: "Original instructions",
+    created_at: "now",
+    updated_at: "now",
+    trashed: false,
+  };
+  vi.mocked(documents.save).mockResolvedValue({
+    ...initial,
+    title: "Team workflow",
+    body: "Use one Type tag.",
+    updated_at: "later",
+  });
+  const close = vi.fn();
+  renderEditor(
+    <>
+      <button>Open guide</button>
+      <DocumentEditor
+        initial={initial}
+        modalCapture={{ title: "Workflow guide", icon: BookOpen }}
+        onClose={close}
+      />
+    </>,
+  );
+
+  const dialog = screen.getByRole("dialog", { name: "Workflow guide" });
+  expect(screen.queryByRole("button", { name: "Open guide" })).toBeNull();
+  const title = screen.getByRole("textbox", { name: "Title" });
+  const body = screen.getByRole("textbox", { name: "Your thought" });
+  expect(title).toHaveProperty("value", "Everyday workflow");
+  expect(body).toHaveProperty("value", "Original instructions");
+  expect(screen.getByText("Kept in Documents")).toBeTruthy();
+  expect(
+    screen.getByRole("status", { name: "Document save status" }).textContent,
+  ).toBe("Saved");
+
+  fireEvent.change(title, { target: { value: "Team workflow" } });
+  fireEvent.change(body, { target: { value: "Use one Type tag." } });
+  await tick(400);
+  expect(documents.save).toHaveBeenCalledExactlyOnceWith(
+    "d1",
+    "Team workflow",
+    "Use one Type tag.",
+    true,
+    "now",
+    expect.any(String),
+    undefined,
+  );
+  expect(
+    screen.getByRole("status", { name: "Document save status" }).textContent,
+  ).toBe("Saved");
+
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await tick(0);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(close).toHaveBeenCalledOnce();
+});
+it("runs a modal Capture header action only after the draft saves", async () => {
+  const initial = {
+    id: "d1",
+    title: "Instructions for files",
+    body: "Attach before and after screenshots.",
+    created_at: "now",
+    updated_at: "now",
+    trashed: false,
+  };
+  vi.mocked(documents.save)
+    .mockRejectedValueOnce({ code: "disk_full", message: "disk full" })
+    .mockResolvedValueOnce({ ...initial, body: "Include screenshots." });
+  const openDocument = vi.fn();
+  renderEditor(
+    <DocumentEditor
+      initial={initial}
+      modalCapture={{
+        title: "Instructions",
+        icon: BookOpen,
+        metadata: "Agents read these right before attaching files.",
+        readOnlyTitle: true,
+        headerActions: (afterSave) => (
+          <button type="button" onClick={() => afterSave(openDocument)}>
+            Open in Documents
+          </button>
+        ),
+      }}
+      onClose={vi.fn()}
+    />,
+  );
+
+  expect(screen.getByText(initial.title)).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
+  expect(
+    screen.getByText("Agents read these right before attaching files."),
+  ).toBeTruthy();
+  fireEvent.change(screen.getByRole("textbox", { name: "Your thought" }), {
+    target: { value: "Include screenshots." },
+  });
+  const action = screen.getByRole("button", { name: "Open in Documents" });
+  fireEvent.click(action);
+  await screen.findByText(/Couldn't save the Document/);
+  expect(openDocument).not.toHaveBeenCalled();
+
+  fireEvent.click(action);
+  await waitFor(() => expect(openDocument).toHaveBeenCalledOnce());
+  expect(documents.save).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(documents.save).mock.calls[1]).toEqual(
+    vi.mocked(documents.save).mock.calls[0],
+  );
+  expect(screen.getByRole("dialog", { name: "Instructions" })).toBeTruthy();
+});
+
+it("saves a checklist toggle while reading a Document", async () => {
+  vi.useFakeTimers();
+  const document = {
+    id: "d1",
+    title: null,
+    body: "# Release\n\n- [ ] Verify the build",
+    created_at: "now",
+    updated_at: "now",
+    trashed: false,
+  };
+  const body = "# Release\n\n- [x] Verify the build";
+  vi.mocked(documents.version).mockResolvedValue([document.updated_at, false]);
+  vi.mocked(documents.save).mockResolvedValue({ ...document, body });
+  renderEditor(<DocumentEditor initial={document} onClose={vi.fn()} />);
+
+  fireEvent.click(screen.getByRole("checkbox", { name: "Verify the build" }));
+  expect(
+    screen.getByRole("checkbox", { name: "Verify the build", checked: true }),
+  ).toBeTruthy();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(vi.mocked(documents.save).mock.calls[0]?.[2]).toBe(body);
+});
+
 it("tells a capture it is saved to Documents once it has text", async () => {
   vi.mocked(documents.save).mockResolvedValue({
     id: "d1",

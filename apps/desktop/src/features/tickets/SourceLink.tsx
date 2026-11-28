@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { ExternalLink } from "lucide-react";
 import { cn } from "cn";
 import { workspaceClient } from "@/lib/api/workspace";
@@ -17,14 +17,12 @@ export function SourceLink({
   children,
   className,
   title,
-  label,
   icon = true,
-}: {
+  onClick,
+  ...props
+}: Omit<ComponentProps<"a">, "href"> & {
   url: string;
   children: ReactNode;
-  className?: string;
-  title?: string;
-  label?: string;
   icon?: boolean;
 }) {
   const statusLine = useStatusLine();
@@ -35,10 +33,12 @@ export function SourceLink({
     // in the default browser because a webview cannot follow it itself.
     <Tooltip content={title}>
       <a
+        {...props}
         href={url}
         className={cn("source-link", className)}
-        aria-label={label}
         onClick={(event) => {
+          onClick?.(event);
+          if (event.defaultPrevented) return;
           event.preventDefault();
           void workspaceClient.openLink(url).catch((reason: unknown) => {
             const failure = describeFailure(reason, "open the link");

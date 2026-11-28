@@ -225,12 +225,12 @@ test("marks a paragraph that is only bold so a Chat can set it as a heading", ()
   const { container } = render(
     <MarkdownDocument
       source={
-        "**What the plan does:**\n\n- First\n\nA **bold** word inside prose.\n\n**Lead-in** followed by prose.\n\n**One** **two**\n\n__Underscored__\n\n- **Item**\n\n- Second"
+        "**What the plan does:**\n\n- First\n\nA **bold** word inside prose.\n\n**Lead-in** followed by prose.\n\n**One** **two**\n\n**Alpha**__Beta__\n\n__Underscored__\n\n- **Item**\n\n- Second"
       }
     />,
   );
   const marked = [...container.querySelectorAll("p[data-bold-only]")].map(
     (paragraph) => paragraph.textContent,
   );
-  expect(marked).toEqual(["What the plan does:", "Underscored"]);
+  expect(marked).toEqual(["What the plan does:", "AlphaBeta", "Underscored"]);
 });
