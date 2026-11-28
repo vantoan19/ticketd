@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "@/app/App";
 import type { FindFilter, Ticket } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
+import { clearWorkspaceFailure } from "@/lib/workspace-state";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 import { chooseFilter } from "@/test/filters";
 import { planFlowFixture } from "@/test/plan-work-fixture";
@@ -398,6 +399,7 @@ test("Plan ticket details retain their draft and return to the same Board positi
 });
 afterEach(() => {
   cleanup();
+  clearWorkspaceFailure();
   vi.useRealTimers();
   bridge.invoke.mockReset();
   localStorage.clear();
