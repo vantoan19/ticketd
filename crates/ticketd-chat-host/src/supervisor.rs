@@ -720,19 +720,25 @@ impl Supervisor {
                     self.turn_span().in_scope(|| self.on_timer());
                 }
             }
-            if self.storage_failed.is_some() && (self.runtime.is_some() || self.opening.is_some()) {
-                // Controlled shutdown: nothing more can be recorded, so nothing more runs.
-                if let Some(reason) = self.stop_runtime(StopReason::StorageFailed).await {
-                    self.notice(format!("Stopping the harness was not confirmed: {reason}"));
-                }
-            }
+            self.stop_if_storage_failed().await;
             if let Some(value) = self.reopen_for_permission.take() {
                 self.reopen_for_permission(value).await;
             }
             // Before the queue can start another turn, so held changes apply to it.
             self.send_held_settings();
             self.pump();
+            // Dispatch preparation can fail without sending anything that would wake us.
+            self.stop_if_storage_failed().await;
             self.publish();
+        }
+    }
+
+    async fn stop_if_storage_failed(&mut self) {
+        if self.storage_failed.is_some()
+            && (self.runtime.is_some() || self.opening.is_some())
+            && let Some(reason) = self.stop_runtime(StopReason::StorageFailed).await
+        {
+            self.notice(format!("Stopping the harness was not confirmed: {reason}"));
         }
     }
 
@@ -782,17 +788,21 @@ impl Supervisor {
         if let Err(error) = &result
             && !is_refusal(error)
         {
-            if self.storage_failed.is_none() {
-                tracing::error!(
-                    chat_id = %self.chat_id,
-                    error_kind = error.kind().code(),
-                    error = storage_error_detail(error),
-                    "chat storage failed"
-                );
-            }
-            self.storage_failed = Some(error.to_string());
+            self.mark_storage_failed(error);
         }
         result
+    }
+
+    fn mark_storage_failed(&mut self, error: &Error) {
+        if self.storage_failed.is_none() {
+            tracing::error!(
+                chat_id = %self.chat_id,
+                error_kind = error.kind().code(),
+                error = storage_error_detail(error),
+                "chat storage failed"
+            );
+        }
+        self.storage_failed = Some(error.to_string());
     }
 
     /// Records observations after any streamed text that precedes them.
@@ -3192,6 +3202,8 @@ impl Supervisor {
                 if is_refusal(&error) {
                     self.notice(format!("A message was not sent: {detail}"));
                     let _ = self.write(|core| core.set_chat_queue_paused(&chat, true));
+                } else {
+                    self.mark_storage_failed(&error);
                 }
                 return DispatchProgress::Finished;
             }

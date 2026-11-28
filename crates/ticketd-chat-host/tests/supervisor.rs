@@ -1496,6 +1496,78 @@ async fn a_storage_failure_stops_admission_and_the_runtime_until_storage_returns
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_guide_read_failure_settles_the_attempt_and_stops_the_runtime() {
+    use ticketd_core::{DocumentPatch, WriteRequest, WriteResult};
+
+    let f = Fixture::new(FakeAdapter::codex());
+    let mut core = f.core();
+    let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
+    else {
+        panic!("expected a workflow guide");
+    };
+    core.change_document(
+        &guide.id,
+        DocumentPatch {
+            body: Some("Frozen retry guide.".to_owned()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let db = rusqlite::Connection::open(&f.path).unwrap();
+    // Keep the frozen snapshot bytes and store them as a BLOB to fail the later text read.
+    db.execute_batch(
+        "CREATE TRIGGER fail_guide_read AFTER INSERT ON chat_submission_attempts BEGIN
+             UPDATE chats SET workflow_guide = CAST(workflow_guide AS BLOB) WHERE id = NEW.chat_id;
+         END;",
+    )
+    .unwrap();
+
+    let first = f.queue("Retry this input").await;
+    let second = f.queue("Send after it").await;
+    let mut changed = f.host.changed();
+    f.host.resume_queue(&f.chat.id).await.unwrap();
+    let stopped = tokio::time::timeout(Duration::from_secs(10), async {
+        while !f.host.live().get(&f.chat.id).is_some_and(|live| {
+            !live.running && matches!(live.problem, Some(ChatProblem::StorageFailed { .. }))
+        }) {
+            changed.changed().await.unwrap();
+        }
+    })
+    .await;
+    assert!(
+        stopped.is_ok(),
+        "the guide read failure should close the runtime without another command"
+    );
+    assert!(matches!(f.fake.written().as_slice(), [Written::Close(_)]));
+    let recorded = f.message(&first.id);
+    assert_eq!(recorded.text, "Retry this input");
+    let [attempt] = recorded.attempts.as_slice() else {
+        panic!("the first input should have one recorded attempt");
+    };
+    assert_eq!(attempt.delivery, ChatDelivery::NotDelivered);
+    assert!(recorded.queued);
+    let waiting = f.message(&second.id);
+    assert!(waiting.queued);
+    assert!(waiting.attempts.is_empty());
+
+    db.execute_batch(
+        "DROP TRIGGER fail_guide_read;
+         UPDATE chats SET workflow_guide = CAST(workflow_guide AS TEXT);",
+    )
+    .unwrap();
+    f.host.recover_storage(&f.chat.id).await.unwrap();
+    f.host.send_queued_now(&f.chat.id, &first.id).await.unwrap();
+    let sent = f.wait_for_submissions(1).await;
+    assert!(sent[0].text.contains("Frozen retry guide."));
+    assert!(sent[0].text.ends_with("\n\nRetry this input"));
+    let retried = f.message(&first.id);
+    assert_eq!(retried.text, "Retry this input");
+    assert_eq!(retried.attempts.len(), 2);
+    assert_eq!(&retried.attempts[0], attempt);
+    assert!(f.message(&second.id).attempts.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn storage_recovery_keeps_an_unconfirmed_shutdown_visible() {
     let f = Fixture::new(FakeAdapter::codex());
     f.send("first").await;
