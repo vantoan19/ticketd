@@ -15,8 +15,39 @@
   gap: 8px;
 }
 
+.ticket-report-byline {
+  min-height: 24px;
+  gap: 4px;
+}
+
+.ticket-report-meta {
+  margin-inline-start: -8px;
+  gap: 2px;
+}
+
+.ticket-report-meta .ui-button {
+  padding-inline: 8px;
+}
+
+.ticket-report-proof {
+  margin-top: 4px;
+  gap: 6px;
+}
+
+.ticket-report-actions {
+  margin-top: 8px;
+}
+
 .ticket-decision-report {
   overflow-wrap: anywhere;
+}
+
+.ticket-decision-report .markdown-document > * + * {
+  margin-top: 8px;
+}
+
+.ticket-decision-report .ui-clamp-body[data-overflows] {
+  mask-image: none;
 }
 
 .ticket-decision-report .ui-clamp-toggle button {

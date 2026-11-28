@@ -1,5 +1,5 @@
 .ticket-decision-card.ui-card-well {
-  border: 1px solid var(--group-hairline);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 
 .ticket-decision-title {
@@ -15,9 +15,34 @@
   line-height: var(--text-caption-line);
 }
 
-.ticket-decision-report {
+.ticket-report-byline {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+
+.ticket-report-byline strong {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.ticket-report-meta .ui-button,
+.ticket-report-proof .ui-button,
+.ticket-decision-report .ui-clamp-toggle .ui-button {
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+
+.ticket-report-meta .ui-button {
+  color: var(--foreground);
+}
+
+.ticket-decision-report .ui-clamp-toggle .ui-button {
+  color: var(--muted-foreground);
+}
+
+.ticket-decision-report .markdown-document {
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
 }
 
 .ticket-decision-card
