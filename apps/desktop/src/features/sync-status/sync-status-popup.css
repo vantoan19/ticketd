@@ -380,3 +380,29 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.sync-status-card-title:has(> [data-slot="badge"]) h3 {
+  flex: 0 1 auto;
+}
+
+.sync-status-usage-windows,
+.sync-status-usage-window {
+  display: grid;
+  gap: 8px;
+}
+
+.sync-status-usage-window {
+  gap: 4px;
+}
+
+.sync-status-usage-window-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sync-status-usage-reset {
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}

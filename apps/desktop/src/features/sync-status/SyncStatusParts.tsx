@@ -33,12 +33,19 @@ export function SyncStatusProgress({
 }) {
   return (
     <span className="sync-status-progress" data-compact={compact || undefined}>
-      <Progress value={percent} aria-label={label} />
+      <Progress
+        value={percent}
+        aria-label={label}
+        aria-hidden={compact || undefined}
+      />
       {compact && (
-        <span className="sync-status-percent" aria-hidden="true">
-          {percent >= 80 && <StatusDot tone="attention" />}
-          {percent}%
-        </span>
+        <>
+          <span className="sr-only">{percent}% used</span>
+          <span className="sync-status-percent" aria-hidden="true">
+            {percent >= 80 && <StatusDot tone="attention" />}
+            {percent}%
+          </span>
+        </>
       )}
     </span>
   );
