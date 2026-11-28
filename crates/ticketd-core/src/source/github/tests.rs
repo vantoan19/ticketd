@@ -4492,12 +4492,23 @@ fn an_explicit_github_destination_keeps_the_configured_allowlist_across_hosts() 
         .unwrap()
         .execute(
             "INSERT INTO github_repository_rules (repository, host, labels, revision, saved_at)
-         VALUES ('github.com/o/allowed', 'github.com', '[]', '1', '2026-01-01T00:00:00Z')",
+         VALUES ('git.example/o/allowed', 'git.example', '[]', '1', '2026-01-01T00:00:00Z'),
+                ('git.example/o/second', 'git.example', '[]', '2', '2026-01-01T00:00:00Z')",
             [],
         )
         .unwrap();
 
-    let unlisted = "git.example/o/unlisted";
+    let open = workspace
+        .preview_publication(&engine, &ticket.reference, PROVIDER, None)
+        .unwrap();
+    assert!(matches!(open.eligibility, Eligibility::Eligible));
+    assert_eq!(open.destination, None);
+    assert_eq!(
+        open.destinations,
+        ["git.example/o/allowed", "git.example/o/second"]
+    );
+
+    let unlisted = "github.com/o/unlisted";
     let preview = workspace
         .preview_publication(&engine, &ticket.reference, PROVIDER, Some(unlisted))
         .unwrap();

@@ -1510,7 +1510,7 @@ impl Workspace {
         {
             eligibility = ineligible(reason, message);
         }
-        if matches!(eligibility, Eligibility::Eligible) && !host_allowed {
+        if matches!(eligibility, Eligibility::Eligible) && destination.is_some() && !host_allowed {
             eligibility = ineligible(
                 IneligibleReason::DestinationNotAllowed,
                 "No publication destination is configured on the selected GitHub host.".into(),
@@ -1666,13 +1666,6 @@ impl Workspace {
                     };
                 let scoped = target.bind(engine);
                 target.verify_effective_site(&scoped)?;
-                if !host_allowed {
-                    return Err(refuse(
-                        IneligibleReason::DestinationNotAllowed,
-                        "No publication destination is configured on the selected GitHub host."
-                            .into(),
-                    ));
-                }
                 let rules = &target.derived.publication;
                 let choice = chosen_destination(
                     &scoped,
@@ -1683,6 +1676,13 @@ impl Workspace {
                 )?;
                 let destination = choice.value();
                 if let Some(destination) = destination {
+                    if !host_allowed {
+                        return Err(refuse(
+                            IneligibleReason::DestinationNotAllowed,
+                            "No publication destination is configured on the selected GitHub host."
+                                .into(),
+                        ));
+                    }
                     check_destination(rules, destination)?;
                     if !destination_allowed(rules, destination) {
                         return Err(refuse(

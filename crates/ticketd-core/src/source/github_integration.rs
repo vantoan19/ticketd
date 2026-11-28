@@ -514,20 +514,22 @@ fn carry_legacy_observations(
     connection.execute(
         "WITH observed AS (
                 SELECT s.*, (SELECT COUNT(*) FROM github_legacy_repository_rules r
-                             WHERE r.connection_id = s.connection_id) AS repository_count
+                             WHERE r.connection_id = s.connection_id) AS repository_count,
+                       EXISTS(SELECT 1 FROM json_each(s.read_partitions) WHERE value IN (?3,?4)) AS covered
                 FROM github_legacy_status s WHERE connection_id IN (SELECT value FROM json_each(?1))
               ),
               attempt AS (SELECT * FROM observed ORDER BY last_attempt_at DESC, connection_id LIMIT 1),
               success AS (SELECT * FROM observed WHERE last_refreshed_at IS NOT NULL
+                          AND (covered OR (repository_count = 1 AND read_partitions IS NULL))
                           ORDER BY last_refreshed_at DESC, connection_id LIMIT 1)
          INSERT OR REPLACE INTO github_repository_status
          SELECT ?2, a.last_attempt_at, s.last_refreshed_at, a.error_code, a.error_message,
                 a.failing_since, a.retry_after, a.partial_message,
-                COALESCE(CASE WHEN a.repository_count = 1 THEN a.last_checked_tickets END,
-                         CASE WHEN s.repository_count = 1 THEN s.last_checked_tickets END),
-                CASE WHEN EXISTS(SELECT 1 FROM observed o, json_each(o.read_partitions) WHERE value IN (?3,?4))
-                     THEN json_array(?4)
-                     WHEN s.repository_count = 1 AND s.read_partitions IS NULL THEN NULL ELSE '[]' END
+                CASE WHEN s.repository_count = 1 THEN s.last_checked_tickets
+                     WHEN s.connection_id IS NULL AND a.last_refreshed_at IS NULL AND a.repository_count = 1
+                     THEN a.last_checked_tickets END,
+                CASE WHEN s.covered THEN json_array(?4)
+                     WHEN s.connection_id IS NOT NULL THEN NULL ELSE '[]' END
          FROM attempt a LEFT JOIN success s ON true",
         params![ids, rule.repository, partition, scoped],
     )?;

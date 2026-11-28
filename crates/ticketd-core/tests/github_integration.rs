@@ -318,9 +318,14 @@ fn a_verified_project_pin_resumes_equivalent_filters_without_an_active_login() {
            (id, name, provider, site, configuration, account, account_key, contract_version, saved_at, revision)
          VALUES
             ('one','First','github','','{"repositories":["o/r"],"labels":["bug","urgent"]}','octo','id:1',2,'2026-01-01T00:00:00Z','one'),
-            ('two','Second','github','','{"repositories":["o/r"],"labels":["urgent","bug","bug"]}','OCTO','octo',2,'2026-01-01T00:00:00Z','two');
+            ('two','Second','github','','{"repositories":["o/r","o/other"],"labels":["urgent","bug","bug"]}','OCTO','octo',2,'2026-01-01T00:00:00Z','two');
          INSERT INTO projects (id, name, path, remote)
-         VALUES ('project','Project','/tmp/ticketd-fixture','github.com/o/r');"#,
+         VALUES ('project','Project','/tmp/ticketd-fixture','github.com/o/r');
+         INSERT INTO source_connection_status
+           (connection_id,last_attempt_at,last_refreshed_at,read_partitions)
+         VALUES
+           ('one','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z','["o/r"]'),
+           ('two','2026-01-03T00:00:00Z','2026-01-03T00:00:00Z','["o/other"]');"#,
     ).unwrap();
     drop(fixture);
     let mut workspace = Workspace::open(&path).unwrap();
@@ -339,8 +344,18 @@ fn a_verified_project_pin_resumes_equivalent_filters_without_an_active_login() {
             })
         })
         .unwrap();
-    assert!(notices.is_empty());
-    let repositories = workspace.github_repositories().unwrap();
-    assert_eq!(repositories[0].rule.labels, ["bug", "urgent"]);
-    assert_eq!(repositories[0].project_login.as_deref(), Some("octo"));
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].repository, "github.com/o/other");
+    let repository = workspace
+        .github_repositories()
+        .unwrap()
+        .into_iter()
+        .find(|repository| repository.rule.repository == "github.com/o/r")
+        .unwrap();
+    assert_eq!(repository.rule.labels, ["bug", "urgent"]);
+    assert_eq!(repository.project_login.as_deref(), Some("octo"));
+    assert_eq!(
+        repository.last_refreshed_at.as_deref(),
+        Some("2026-01-02T00:00:00Z")
+    );
 }
