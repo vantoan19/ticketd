@@ -2,7 +2,10 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, test } from "vitest";
-import { useTranscriptScroll } from "@/features/chats/use-transcript-scroll";
+import {
+  anchorGroup,
+  useTranscriptScroll,
+} from "@/features/chats/use-transcript-scroll";
 
 /** A ResizeObserver the test triggers, with what each one watches. */
 const observers: { callback: ResizeObserverCallback; watched: Element[] }[] =
@@ -303,46 +306,58 @@ test("a reader in the answer keeps their place when the turn folds", () => {
   }
 });
 
-function Paging({ earlier }: { earlier: boolean }) {
-  const { root, content, onScroll } = useTranscriptScroll("paging", {
+function Paging({ earlier, group }: { earlier: boolean; group: boolean }) {
+  const { root, content, onScroll } = useTranscriptScroll(`paging:${group}`, {
     historyStart: earlier ? 1 : 201,
   });
   return (
     <div ref={root} data-testid="box" onScroll={onScroll}>
       <div ref={content}>
         {earlier && <div data-anchor="earlier" data-testid="earlier" />}
-        <div key={String(earlier)} data-anchor="reply" data-testid="reply" />
+        <div
+          key={String(earlier)}
+          {...(group
+            ? anchorGroup(
+                "work",
+                earlier ? ["first", "reply", "last"] : ["reply"],
+              )
+            : { "data-anchor": "reply" })}
+          data-testid="reply"
+        />
       </div>
     </div>
   );
 }
 
-test("a prepended page restores a rebuilt reading anchor before resize is delivered", () => {
-  let replyTop = 16;
-  const rect = (top: number, height: number) =>
-    ({ top, bottom: top + height }) as DOMRect;
-  const own = Element.prototype.getBoundingClientRect;
-  const view = render(<Paging earlier={false} />);
-  const box = view.getByTestId("box");
-  Element.prototype.getBoundingClientRect = function (this: HTMLElement) {
-    if (this === box) return rect(0, 200);
-    if (this.dataset.testid === "reply")
-      return rect(replyTop - box.scrollTop, 500);
-    return rect(16 - box.scrollTop, replyTop - 16);
-  };
-  try {
-    size(box, 200, 1000);
-    resized(box.firstElementChild!);
-    wheelUp(box, 165);
+test.each([false, true])(
+  "a prepended page restores a rebuilt reading anchor before resize is delivered (group: %s)",
+  (group) => {
+    let replyTop = 16;
+    const rect = (top: number, height: number) =>
+      ({ top, bottom: top + height }) as DOMRect;
+    const own = Element.prototype.getBoundingClientRect;
+    const view = render(<Paging earlier={false} group={group} />);
+    const box = view.getByTestId("box");
+    Element.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this === box) return rect(0, 200);
+      if (this.dataset.testid === "reply")
+        return rect(replyTop - box.scrollTop, 500);
+      return rect(16 - box.scrollTop, replyTop - 16);
+    };
+    try {
+      size(box, 200, 1000);
+      resized(box.firstElementChild!);
+      wheelUp(box, 165);
 
-    replyTop += 3500;
-    size(box, 200, 4500);
-    view.rerender(<Paging earlier />);
-    expect(box.scrollTop).toBe(3665);
+      replyTop += 3500;
+      size(box, 200, 4500);
+      view.rerender(<Paging earlier group={group} />);
+      expect(box.scrollTop).toBe(3665);
 
-    resized(box.firstElementChild!);
-    expect(box.scrollTop).toBe(3665);
-  } finally {
-    Element.prototype.getBoundingClientRect = own;
-  }
-});
+      resized(box.firstElementChild!);
+      expect(box.scrollTop).toBe(3665);
+    } finally {
+      Element.prototype.getBoundingClientRect = own;
+    }
+  },
+);

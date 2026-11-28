@@ -29,14 +29,23 @@ export const useReading = () => useContext(ReadingContext);
 
 type Anchor = { element: Element; offset: number; key: string } | null;
 
+/** A grouped row can gain earlier members when the history window expands. */
+export function anchorGroup(kind: string, ids: readonly string[]) {
+  const keys = ids.map((id) => `${kind}:${encodeURIComponent(id)}`);
+  return {
+    "data-anchor": keys.at(-1) ?? "",
+    "data-anchor-members": keys.length > 1 ? keys.join(" ") : undefined,
+  };
+}
+
 const atBottom = (box: HTMLElement) =>
   box.scrollHeight - box.scrollTop - box.clientHeight <= BOTTOM;
 
 /**
  * Notes the innermost first visible `[data-anchor]`, and returns the last
  * `[data-seen]` item in view when the window has focus. An anchor with a value
- * (an item id) is found again if its row is remounted, as a turn's answer is
- * when the turn folds.
+ * is found again if its row is remounted. A grouped row can also match one
+ * of its previous members if the grouping changed.
  */
 function note(box: HTMLElement, anchor: { current: Anchor }) {
   const top = box.getBoundingClientRect().top;
@@ -66,7 +75,11 @@ function anchored(box: HTMLElement, anchor: NonNullable<Anchor>) {
   if (anchor.element.isConnected) return anchor.element;
   if (!anchor.key) return null;
   for (const element of box.querySelectorAll<HTMLElement>("[data-anchor]"))
-    if (element.dataset.anchor === anchor.key) return element;
+    if (
+      element.dataset.anchor === anchor.key ||
+      element.dataset.anchorMembers?.split(" ").includes(anchor.key)
+    )
+      return element;
   return null;
 }
 
@@ -299,7 +312,11 @@ export function useTranscriptScroll(
     if (!box || follows.current) return;
     const offset =
       element.getBoundingClientRect().top - box.getBoundingClientRect().top;
-    anchor.current = { element, offset, key: "" };
+    anchor.current = {
+      element,
+      offset,
+      key: element.getAttribute("data-anchor") ?? "",
+    };
   };
 
   return {
