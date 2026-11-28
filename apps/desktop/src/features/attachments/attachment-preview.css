@@ -157,6 +157,9 @@
 .attachment-set-file .file-thumb[data-size="strip"] {
   height: 44px;
 }
+.attachment-set-file .file-thumb img {
+  object-position: top left;
+}
 .attachment-preview-details {
   flex: none;
   width: 280px;

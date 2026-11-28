@@ -16,7 +16,10 @@
 .attachment-preview-open.ui-button-outline {
   box-shadow: var(--shadow-border-base);
 }
-.attachment-preview-title > :is(h2, [data-slot="dialog-title"]) {
+.attachment-preview-crumb
+  .attachment-preview-title
+  > :is(h2, [data-slot="dialog-title"]) {
+  font-weight: 400;
   white-space: nowrap;
 }
 .attachment-preview-text {
