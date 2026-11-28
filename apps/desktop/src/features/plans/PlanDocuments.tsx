@@ -73,7 +73,6 @@ export function PlanDocuments({ view, state }: { view: View; state: Actions }) {
           <li key={doc.id}>
             <RecordLink
               variant="row"
-              className="plan-overview-document"
               aria-label={[
                 doc.heading,
                 doc.id === specId && "Spec",
@@ -98,7 +97,6 @@ export function PlanDocuments({ view, state }: { view: View; state: Actions }) {
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <IconButton
-                    className="plan-overview-document-action"
                     label={`Actions for ${doc.heading}`}
                     size="icon-row-action"
                     tooltipSide="top"
@@ -165,7 +163,7 @@ export function PlanDocumentPicker({
       <PopoverContent
         align="end"
         variant="list"
-        className="plan-document-picker"
+        className="w-80 max-w-(--radix-popover-content-available-width)"
         aria-label={`Link a Document to ${planName}`}
         onCloseAutoFocus={(event) => {
           event.preventDefault();

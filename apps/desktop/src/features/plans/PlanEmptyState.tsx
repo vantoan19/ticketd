@@ -64,18 +64,15 @@ export function PlanEmptyState({
   );
   if (overview) {
     return (
-      <Alert
-        presentation="callout"
-        className="plan-overview-callout plan-overview-empty"
-        role="region"
-        aria-labelledby={titleId}
-      >
-        <AlertTitle level={2} id={titleId}>
-          {copy.title}
-        </AlertTitle>
-        <AlertDescription>{copy.sentence}</AlertDescription>
-        {actions && <AlertActions>{actions}</AlertActions>}
-      </Alert>
+      <div className="plan-overview-callout plan-overview-empty">
+        <Alert presentation="callout" role="region" aria-labelledby={titleId}>
+          <AlertTitle level={2} id={titleId}>
+            {copy.title}
+          </AlertTitle>
+          <AlertDescription>{copy.sentence}</AlertDescription>
+          {actions && <AlertActions>{actions}</AlertActions>}
+        </Alert>
+      </div>
     );
   }
   return (

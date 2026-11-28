@@ -48,11 +48,6 @@
 .plan-context-note {
   padding: 0 20px 8px;
 }
-.plan-document-picker {
-  width: 320px;
-  max-width: calc(100vw - 32px);
-}
-
 .plan-workspace[data-plan] .ticket-detail[data-empty] .detail-header {
   display: none;
 }

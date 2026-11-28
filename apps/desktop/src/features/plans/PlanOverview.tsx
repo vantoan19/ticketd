@@ -188,7 +188,9 @@ export function PlanOverview({
               >
                 <Skeleton className="h-6 w-32" />
                 <div className="plan-overview-strip" aria-hidden="true">
-                  <Skeleton className="plan-overview-strip-track" />
+                  <div className="plan-overview-strip-track">
+                    <Skeleton className="h-full w-full" />
+                  </div>
                 </div>
                 <div className="plan-overview-loading-rows" aria-hidden="true">
                   {[1, 2, 3].map((row) => (

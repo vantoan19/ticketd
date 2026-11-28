@@ -46,37 +46,34 @@ export function PlanOverviewWrapUp({
         : `${remaining.length} tickets are left, blocked by other Plans.`;
 
   return (
-    <Alert
-      presentation="callout"
-      className="plan-overview-callout plan-overview-wrap-up"
-      role="region"
-      aria-labelledby={titleId}
-    >
-      <div className="plan-overview-wrap-up-copy">
-        <AlertTitle id={titleId} level={2}>
-          Ready to wrap up
-        </AlertTitle>
-        <AlertDescription>{description}</AlertDescription>
-      </div>
-      <AlertActions>
-        {first && (
-          <MoveRemainingTickets
-            current={view.plan}
-            plans={plans}
-            state={state}
-            references={remaining.map((ticket) => ticket.reference)}
-            subject={
-              remaining.length === 1
-                ? first.reference
-                : plural(remaining.length, "ticket")
-            }
-          />
-        )}
-        <Button size="sm" disabled={state.pending} onClick={archive}>
-          Archive Plan
-        </Button>
-      </AlertActions>
-    </Alert>
+    <div className="plan-overview-callout plan-overview-wrap-up">
+      <Alert presentation="callout" role="region" aria-labelledby={titleId}>
+        <div className="plan-overview-wrap-up-copy">
+          <AlertTitle id={titleId} level={2}>
+            Ready to wrap up
+          </AlertTitle>
+          <AlertDescription>{description}</AlertDescription>
+        </div>
+        <AlertActions>
+          {first && (
+            <MoveRemainingTickets
+              current={view.plan}
+              plans={plans}
+              state={state}
+              references={remaining.map((ticket) => ticket.reference)}
+              subject={
+                remaining.length === 1
+                  ? first.reference
+                  : plural(remaining.length, "ticket")
+              }
+            />
+          )}
+          <Button size="sm" disabled={state.pending} onClick={archive}>
+            Archive Plan
+          </Button>
+        </AlertActions>
+      </Alert>
+    </div>
   );
 }
 
