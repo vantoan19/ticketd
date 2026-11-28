@@ -15,6 +15,8 @@ use ticketd_core::{
     },
 };
 
+#[path = "support/old_workspace.rs"]
+mod old_workspace;
 #[path = "support/sync_desks.rs"]
 mod sync_desks;
 use sync_desks::{BYTES, Desks, desks};
@@ -2313,6 +2315,7 @@ fn a_format_97_workspace_with_a_drive_binding_becomes_a_google_drive_binding_and
     drop(desk);
     let path = desks.directory.path().join("a");
     let fixture = rusqlite::Connection::open(&path).unwrap();
+    old_workspace::remove_workspace_instructions(&fixture).unwrap();
     let mut columns = String::new();
     for column in [
         "provider",
@@ -2371,6 +2374,7 @@ fn a_format_98_s3_binding_has_no_endpoint_recorded_until_the_desktop_records_one
         .unwrap();
     drop(desk);
     let fixture = rusqlite::Connection::open(&path).unwrap();
+    old_workspace::remove_workspace_instructions(&fixture).unwrap();
     fixture
         .execute_batch(
             "DROP TRIGGER backlink_passages_activity_delete;
