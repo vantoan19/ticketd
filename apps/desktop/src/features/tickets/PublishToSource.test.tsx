@@ -142,6 +142,7 @@ function rail(value: Ticket, refresh = vi.fn(async () => {})) {
       onSaved={() => {}}
       refresh={refresh}
     />,
+    { wrapper: TestReads },
   );
   return refresh;
 }
