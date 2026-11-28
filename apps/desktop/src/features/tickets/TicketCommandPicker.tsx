@@ -68,7 +68,6 @@ export function TicketCommandPicker({
     plans,
     close: () => setOpen(false),
     refresh,
-    keepTagPickerOpen: true,
   });
   const time = useReminderTime(draft, occurrence);
   const instants = time.instants;

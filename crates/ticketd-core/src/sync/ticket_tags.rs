@@ -53,6 +53,13 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
         "CREATE TABLE ticket_tag_sync_format (
              ticket_id TEXT PRIMARY KEY NOT NULL REFERENCES tickets(id) ON DELETE CASCADE
          );
+         CREATE TABLE ticket_tag_sync_known_groups (id TEXT PRIMARY KEY NOT NULL);
+         INSERT INTO ticket_tag_sync_known_groups (id) SELECT id FROM ticket_tag_groups;
+         CREATE TRIGGER ticket_tag_sync_known_group AFTER INSERT ON ticket_tag_groups
+         BEGIN
+             INSERT INTO ticket_tag_sync_known_groups (id) VALUES (NEW.id)
+             ON CONFLICT(id) DO NOTHING;
+         END;
          INSERT INTO ticket_tag_sync_format (ticket_id)
          SELECT DISTINCT assignment.ticket_id FROM ticket_tags assignment
          JOIN ticket_tag_definitions definition ON definition.tag_name = assignment.tag_name
@@ -174,10 +181,7 @@ pub(crate) fn read(
                 .prepare_cached("SELECT id, name, look FROM ticket_tag_groups ORDER BY position")?
                 .query_map([], ticket_tag_groups::group_from_row)?
                 .collect::<Result<_, _>>()?;
-            let membership = connection
-                .prepare_cached("SELECT tag_name, group_id FROM ticket_tag_definitions WHERE group_id IS NOT NULL")?
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-                .collect::<Result<_, _>>()?;
+            let membership = membership(connection)?;
             let other_look = connection
                 .query_row(
                     "SELECT other_look FROM ticket_tag_appearance WHERE singleton = 1",
@@ -198,7 +202,7 @@ pub(crate) fn read(
         SyncKind::TicketTagAppearance => {
             let values = connection
                 .prepare_cached("SELECT tag_name, color, description, icon FROM ticket_tag_definitions WHERE id = ?1
-                     AND (color <> 'neutral' OR description IS NOT NULL OR icon IS NOT NULL
+                     AND (group_id IS NOT NULL OR color <> 'neutral' OR description IS NOT NULL OR icon IS NOT NULL
                           OR EXISTS(SELECT 1 FROM sync_files WHERE kind = 'ticket_tag_appearance' AND id = ?1)
                           OR EXISTS(SELECT 1 FROM sync_dirty WHERE kind = 'ticket_tag_appearance' AND id = ?1))")?
                 .query_row([id], |row| {
@@ -226,6 +230,36 @@ pub(crate) fn read(
         fields,
         parts: Vec::new(),
     }))
+}
+
+fn membership(connection: &Connection) -> Result<BTreeMap<String, String>, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT tag_name, group_id FROM ticket_tag_definitions WHERE group_id IS NOT NULL",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?)
+}
+
+pub(super) fn unpublished_membership(
+    connection: &Connection,
+    remote: Option<&SyncRecord>,
+) -> Result<BTreeSet<String>, Error> {
+    let local = membership(connection)?;
+    let remote = remote
+        .map(layout)
+        .transpose()?
+        .map_or_else(BTreeMap::new, |layout| layout.membership);
+    Ok(local
+        .keys()
+        .chain(remote.keys())
+        .filter(|tag| local.get(*tag) != remote.get(*tag))
+        .cloned()
+        .collect())
+}
+
+pub(super) fn uses_membership(record: &SyncRecord, changed: &BTreeSet<String>) -> bool {
+    !changed.is_empty() && !assignment_names(record).is_disjoint(changed)
 }
 
 fn layout(record: &SyncRecord) -> Result<Layout, Error> {
@@ -511,10 +545,60 @@ pub(crate) fn project(connection: &Connection, record: &mut SyncRecord) -> Resul
     if record.kind != SyncKind::Ticket {
         return Ok(());
     }
+    let pending = unknown_group_values(connection, record)?;
+    project_ticket(connection, record, pending)
+}
+
+/// Before a layout arrives, the local database holds an encoded choice as an
+/// ordinary tag. Its last remote copy identifies which group that name came from.
+pub(super) fn project_local(
+    connection: &Connection,
+    record: &mut SyncRecord,
+    base: &SyncRecord,
+) -> Result<(), Error> {
+    let pending = unknown_group_values(connection, base)?;
+    if pending.is_empty() {
+        return Ok(());
+    }
+    project_ticket(connection, record, pending)
+}
+
+fn unknown_group_values(
+    connection: &Connection,
+    record: &SyncRecord,
+) -> Result<Vec<(String, String)>, Error> {
+    let mut values = Vec::new();
+    for (field, value) in &record.fields {
+        if let (Some(group), SyncValue::Text(name)) = (group_id(field), value) {
+            // A group this device has already seen may have been removed or its
+            // members moved. Apply the current layout to that older encoding.
+            let known: bool = connection
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM ticket_tag_sync_known_groups WHERE id = ?1)",
+                )?
+                .query_row([group], |row| row.get(0))?;
+            if !known {
+                values.push((group.to_owned(), name.clone()));
+            }
+        }
+    }
+    Ok(values)
+}
+
+fn project_ticket(
+    connection: &Connection,
+    record: &mut SyncRecord,
+    pending: Vec<(String, String)>,
+) -> Result<(), Error> {
     let Assignments {
         mut ordinary,
-        grouped,
+        mut grouped,
     } = classify(connection, assignment_names(record))?;
+    for (group, tag) in pending {
+        if ordinary.remove(&tag) {
+            grouped.entry(group).or_default().insert(tag);
+        }
+    }
     record
         .fields
         .retain(|field, _| field != "tags" && group_id(field).is_none());
@@ -591,7 +675,8 @@ pub(crate) fn supersede_waiting_choice(
     ticket_id: &str,
     group_id: &str,
     choice: Option<&str>,
-) -> Result<(), Error> {
+    expected_candidate: Option<&str>,
+) -> Result<bool, Error> {
     let pending: Option<String> = connection
         .query_row(
             "SELECT wanted FROM sync_files WHERE kind = 'ticket' AND id = ?1",
@@ -601,16 +686,22 @@ pub(crate) fn supersede_waiting_choice(
         .optional()?
         .flatten();
     let Some(pending) = pending else {
-        return Ok(());
+        return Ok(false);
     };
     let Ok(mut wanted) = SyncRecord::parse(&pending) else {
-        return Ok(());
+        return Ok(false);
     };
+    project(connection, &mut wanted)?;
     let Assignments { grouped, .. } = classify(connection, assignment_names(&wanted))?;
-    let Some(candidates) = grouped.get(group_id).filter(|values| values.len() > 1) else {
-        return Ok(());
-    };
-    if let Some(SyncValue::Set(ordinary)) = wanted.fields.get_mut("tags") {
+    let candidates = grouped.get(group_id);
+    if expected_candidate.is_some_and(|name| {
+        !candidates.is_some_and(|values| values.len() > 1 && values.contains(name))
+    }) {
+        return Ok(false);
+    }
+    if let (Some(candidates), Some(SyncValue::Set(ordinary))) =
+        (candidates, wanted.fields.get_mut("tags"))
+    {
         ordinary.retain(|name| !candidates.contains(name));
         if ordinary.is_empty() {
             wanted.fields.remove("tags");
@@ -622,11 +713,15 @@ pub(crate) fn supersede_waiting_choice(
     } else {
         wanted.fields.remove(&field);
     }
-    connection.execute(
-        "UPDATE sync_files SET wanted = ?2 WHERE kind = 'ticket' AND id = ?1",
-        params![ticket_id, wanted.to_markdown()],
-    )?;
-    mark_dirty(connection, RecordKind::Ticket, ticket_id)
+    let resolved = wanted.to_markdown();
+    if resolved != pending {
+        connection.execute(
+            "UPDATE sync_files SET wanted = ?2 WHERE kind = 'ticket' AND id = ?1",
+            params![ticket_id, resolved],
+        )?;
+        mark_dirty(connection, RecordKind::Ticket, ticket_id)?;
+    }
+    Ok(true)
 }
 
 pub(super) fn waiting_candidates(

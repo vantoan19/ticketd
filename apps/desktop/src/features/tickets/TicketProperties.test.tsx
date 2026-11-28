@@ -65,6 +65,7 @@ test("the tag picker replaces a group's value and offers guarded Undo", async ()
     if (command === "search_tags") return ["bug", "design", "urgent"];
     if (command === "show_ticket") return original;
     if (command === "set_ticket_tag_group_value") return save(args);
+    if (command === "remove_tag") return { ...original, tags: ["bug"] };
     return [];
   });
   function Harness() {
@@ -87,7 +88,18 @@ test("the tag picker replaces a group's value and offers guarded Undo", async ()
   const current = screen.getByRole("option", { name: "bug" });
   expect(current.getAttribute("aria-checked")).toBe("true");
   fireEvent.click(current);
-  expect(save).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(save).toHaveBeenNthCalledWith(1, {
+      reference: "T-KQ1",
+      groupId: "type",
+      expectedTagId: "bug",
+      nextTagId: "bug",
+    }),
+  );
+  await waitFor(() =>
+    expect(current.getAttribute("aria-disabled")).toBe("false"),
+  );
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   fireEvent.click(screen.getByRole("option", { name: "design" }));
   expect(
     await screen.findByText("Changed T-KQ1 from bug to design"),
@@ -95,7 +107,7 @@ test("the tag picker replaces a group's value and offers guarded Undo", async ()
   expect(
     screen.getByRole("option", { name: "design" }).getAttribute("aria-checked"),
   ).toBe("true");
-  expect(save).toHaveBeenNthCalledWith(1, {
+  expect(save).toHaveBeenNthCalledWith(2, {
     reference: "T-KQ1",
     groupId: "type",
     expectedTagId: "bug",
@@ -103,12 +115,22 @@ test("the tag picker replaces a group's value and offers guarded Undo", async ()
   });
   fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
   await waitFor(() =>
-    expect(save).toHaveBeenNthCalledWith(2, {
+    expect(save).toHaveBeenNthCalledWith(3, {
       reference: "T-KQ1",
       groupId: "type",
       expectedTagId: "design",
       nextTagId: "bug",
     }),
+  );
+  const urgent = screen.getByRole("option", { name: "urgent" });
+  expect(urgent.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(urgent);
+  await waitFor(() =>
+    expect(
+      screen
+        .getByRole("option", { name: "urgent" })
+        .getAttribute("aria-checked"),
+    ).toBe("false"),
   );
 });
 test.each([

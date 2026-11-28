@@ -22,7 +22,7 @@ use super::{
     ticket_tags,
 };
 use crate::{
-    Error, SyncKind, SyncPart, SyncRecord, SyncValue, Workspace,
+    Error, SyncKind, SyncPart, SyncRecord, SyncValue, TicketTagColor, Workspace,
     sync_files::{
         MAX_FILE_BYTES, find_record, from_newer_version, resolve_ticket_references, write_source,
     },
@@ -430,6 +430,14 @@ fn ticket_file_of(cause: &str) -> Option<&str> {
 
 fn identity_collision_cause(kind: SyncKind, id: &str) -> String {
     format!("identity-collision:{}:{id}", name(kind))
+}
+
+fn is_colliding(connection: &Connection, kind: SyncKind, id: &str) -> Result<bool, Error> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sync_notices WHERE cause = ?1)",
+        [identity_collision_cause(kind, id)],
+        |row| row.get(0),
+    )?)
 }
 
 /// A collision notice holds its file even after someone reads the notice.
@@ -1076,7 +1084,16 @@ fn merge_records(
     remote: &SyncRecord,
 ) -> (SyncRecord, Vec<Conflict>) {
     let empty = BTreeMap::new();
-    let base_fields = base.map_or(&empty, |base| &base.fields);
+    let defaults = if local.kind == SyncKind::TicketTagAppearance && base.is_none() {
+        // Before the first appearance file, the tag's color is already Neutral.
+        BTreeMap::from([(
+            "color".into(),
+            SyncValue::Text(TicketTagColor::Neutral.as_str().into()),
+        )])
+    } else {
+        BTreeMap::new()
+    };
+    let base_fields = base.map_or(&defaults, |base| &base.fields);
     let mut top = merge(base_fields, &local.fields, &remote.fields);
     if local.kind == SyncKind::Ticket
         && [base_fields, &local.fields, &remote.fields]
@@ -1185,12 +1202,20 @@ fn local_view(
     id: &str,
     stored: &Stored,
 ) -> Result<Option<SyncRecord>, Error> {
-    let Some(local) = find_record(connection, kind, id)? else {
+    let Some(mut local) = find_record(connection, kind, id)? else {
         return Ok(None);
     };
+    if kind == SyncKind::Ticket
+        && let Some(base) = &stored.base
+    {
+        ticket_tags::project_local(connection, &mut local, base)?;
+    }
     Ok(Some(match (&stored.applied, &stored.wanted) {
         (Some(applied), Some(wanted)) if kind == SyncKind::Ticket => {
-            let applied = projected_copy(connection, applied)?;
+            let mut applied = projected_copy(connection, applied)?;
+            if let Some(base) = &stored.base {
+                ticket_tags::project_local(connection, &mut applied, base)?;
+            }
             let wanted = projected_copy(connection, wanted)?;
             merge_records(Some(&applied), &local, &wanted).0
         }
@@ -1579,6 +1604,22 @@ impl Workspace {
             {
                 stored.base = None;
             }
+            let projected = if kind == SyncKind::Ticket {
+                let incoming = projected_copy(&workspace.connection, &remote)?;
+                let base = stored
+                    .base
+                    .as_ref()
+                    .map(|base| projected_copy(&workspace.connection, base))
+                    .transpose()?;
+                Some((incoming, base))
+            } else {
+                None
+            };
+            let (incoming, base) = projected
+                .as_ref()
+                .map_or((&remote, stored.base.as_ref()), |(incoming, base)| {
+                    (incoming, base.as_ref())
+                });
             let (merged, conflicts) = match local_view(&workspace.connection, kind, id, &stored)? {
                 Some(local) => {
                     if legacy_github_id
@@ -1588,21 +1629,11 @@ impl Workspace {
                         *collision = CollisionHolder::from_record(&local);
                         return Err(Error::SyncFileIdentityCollision);
                     }
-                    if kind == SyncKind::Ticket {
-                        let projected = projected_copy(&workspace.connection, &remote)?;
-                        let base = stored
-                            .base
-                            .as_ref()
-                            .map(|base| projected_copy(&workspace.connection, base))
-                            .transpose()?;
-                        merge_records(base.as_ref(), &local, &projected)
-                    } else {
-                        merge_records(stored.base.as_ref(), &local, &remote)
-                    }
+                    merge_records(base, &local, incoming)
                 }
                 None => {
                     arrived.insert(id.to_owned());
-                    (projected_copy(&workspace.connection, &remote)?, Vec::new())
+                    (incoming.clone(), Vec::new())
                 }
             };
             // Two desktops can each import the same external issue before they
@@ -1670,8 +1701,8 @@ impl Workspace {
                     && conflicts
                         .iter()
                         .any(|conflict| conflict.field == COMMAND_POLICY);
-                let moved = stored.base.as_ref().is_some_and(|base| {
-                    conflict_value(base, &field) != conflict_value(&remote, &field)
+                let moved = base.is_some_and(|base| {
+                    conflict_value(base, &field) != conflict_value(incoming, &field)
                 });
                 if replaced_by_policy
                     || moved
@@ -1911,6 +1942,20 @@ impl Workspace {
             RecordKind::TicketTagAppearance => 1,
             _ => 2,
         });
+        let mut held_membership = BTreeSet::new();
+        if dirty_records
+            .iter()
+            .any(|dirty| dirty.kind == RecordKind::Ticket)
+        {
+            let kind = SyncKind::TicketTagLayout;
+            let id = ticket_tags::LAYOUT_ID;
+            let layout = stored(&self.connection, kind, id)?;
+            if layout.newer || layout.wanted.is_some() || is_colliding(&self.connection, kind, id)?
+            {
+                held_membership =
+                    ticket_tags::unpublished_membership(&self.connection, layout.base.as_ref())?;
+            }
+        }
         for dirty in dirty_records {
             let Some(kind) = SyncKind::ALL
                 .into_iter()
@@ -1920,13 +1965,8 @@ impl Workspace {
                 continue;
             };
             let mut stored = stored(&self.connection, kind, &dirty.id)?;
-            let collision: bool = self.connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sync_notices WHERE cause = ?1)",
-                [identity_collision_cause(kind, &dirty.id)],
-                |row| row.get(0),
-            )?;
             if stored.newer
-                || collision
+                || is_colliding(&self.connection, kind, &dirty.id)?
                 || (kind == SyncKind::TicketTagLayout && stored.wanted.is_some())
             {
                 continue;
@@ -1936,6 +1976,15 @@ impl Workspace {
                 self.clear_dirty(&dirty)?;
                 continue;
             };
+            if kind == SyncKind::Ticket
+                && (ticket_tags::uses_membership(&local, &held_membership)
+                    || stored
+                        .base
+                        .as_ref()
+                        .is_some_and(|base| ticket_tags::uses_membership(base, &held_membership)))
+            {
+                continue;
+            }
             // Marks over-report; only a real difference is worth a write. A file
             // that is gone from the storage (no version) is always written.
             let same_contents = match &stored.base {

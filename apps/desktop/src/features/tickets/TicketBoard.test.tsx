@@ -2359,6 +2359,43 @@ test("dragging a card says nothing of refusal in its own column, and Add waits",
   ).toBe(false);
 });
 
+test("a named board tag discloses its description on keyboard focus", async () => {
+  saved = [{ ...ticket(1), tags: ["bug"] }];
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({ ticketLayout: "board" }),
+  );
+  const fallback = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command: string, args) =>
+    command === "ticket_tag_vocabulary"
+      ? {
+          groups: [{ id: "type", name: "Type" }],
+          tags: [
+            {
+              id: "bug",
+              name: "bug",
+              group_id: "type",
+              description: "A broken behavior",
+            },
+          ],
+          read_only: false,
+        }
+      : fallback(command, args),
+  );
+  render(<App />);
+  await settle();
+
+  const tag = screen.getByRole("img", { name: "Type: bug" });
+  expect(tag.closest("button")).toBeNull();
+  expect(tag.tabIndex).toBe(0);
+  fireEvent.keyDown(document.body, { key: "Tab" });
+  act(() => tag.focus());
+  await settle();
+  expect(screen.getByRole("tooltip").textContent).toContain(
+    "A broken behavior",
+  );
+});
+
 test("a Type filter carries the same choices from the list into the board columns", async () => {
   saved = [
     { ...ticket(1), title: "Bug fixture", tags: ["bug"] },

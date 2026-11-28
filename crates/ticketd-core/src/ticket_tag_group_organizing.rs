@@ -141,8 +141,11 @@ impl Workspace {
         &mut self,
         removal: &RemovedTicketTagGroup,
     ) -> Result<(), Error> {
+        let group = &removal.group;
+        if !crate::sync_files::is_guid(&group.id) {
+            return Err(restore_conflict("the removed group has an invalid ID"));
+        }
         write_scope::run(&self.connection, |scope| {
-            let group = &removal.group;
             let name = validate_group_name(&group.name)?;
             // The Desktop sends the receipt back. Match the whole receipt before
             // using its values, and roll this deletion back if restoration fails.

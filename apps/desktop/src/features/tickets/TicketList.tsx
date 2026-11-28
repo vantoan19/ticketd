@@ -44,7 +44,6 @@ import { StatusIcon } from "./StatusIcon";
 import { RowTags } from "./RowTags";
 import { TicketTagPill } from "./TicketTagPill";
 import {
-  ticketTagLabel,
   useTicketTagDisplay,
   type TicketTagDisplay,
 } from "./ticket-tag-display";
@@ -212,7 +211,11 @@ export function TicketList({
             const primary = tags[0]?.primary ? tags[0] : undefined;
             return [
               ticket.id,
-              { primary, lane: primary?.icon ? tags.slice(1) : tags },
+              {
+                primary,
+                lane: primary?.icon ? tags.slice(1) : tags,
+                icons: tags.filter((tag) => tag.icon),
+              },
             ];
           }),
       ),
@@ -384,6 +387,16 @@ export function TicketList({
             const arriving = sticky.arrivals.has(ticket.id);
             const tags = rowTags.get(ticket.id);
             const primaryTag = tags?.primary;
+            const details = {
+              ticket,
+              scope,
+              simple,
+              navigator,
+              trashView,
+              needsReview: needsReview.has(ticket.id),
+              chat: ticketChats.get(ticket.reference),
+              reminder: attention?.reminders.get(ticket.reference),
+            };
             return (
               <Item
                 key={ticket.id}
@@ -459,10 +472,8 @@ export function TicketList({
                     data-rows={simple ? "simple" : "detailed"}
                     data-status={ticket.status}
                     aria-pressed={ticket.reference === selected}
-                    aria-description={
-                      navigator && !primaryTag?.icon && primaryTag?.description
-                        ? `${ticketTagLabel(primaryTag)}. ${primaryTag.description}`
-                        : undefined
+                    aria-describedby={
+                      navigator ? `ticket-caption-${ticket.id}` : undefined
                     }
                     tabIndex={ticket.id === tabStop ? 0 : -1}
                     onClick={(event) => {
@@ -542,27 +553,24 @@ export function TicketList({
                     }
                   >
                     <RowFace
-                      ticket={ticket}
+                      {...details}
                       grouped={Boolean(grouping && !singleStatus)}
-                      scope={scope}
-                      simple={simple}
-                      navigator={navigator}
-                      primaryTag={primaryTag}
-                      trashView={trashView}
-                      needsReview={needsReview.has(ticket.id)}
-                      chat={ticketChats.get(ticket.reference)}
-                      reminder={attention?.reminders.get(ticket.reference)}
                     />
                   </button>
-                  {primaryTag?.icon && (
+                  {navigator && (
+                    <RowDetails
+                      {...details}
+                      primaryTag={primaryTag}
+                      icons={tags?.icons}
+                      keyboard={ticket.id === tabStop}
+                    />
+                  )}
+                  {!navigator && primaryTag?.icon && (
                     <span className="ticket-list-primary-icon ticket-primary-icon">
-                      <Reference
-                        aria-hidden
-                        data-tag-reference={navigator ? ticket.reference : ""}
-                      />
+                      <Reference aria-hidden data-tag-reference="" />
                       <TicketTagPill
                         tag={primaryTag}
-                        iconSurface={navigator ? "navigator" : "list"}
+                        iconSurface="list"
                         disclosure="focus"
                         keyboard={ticket.id === tabStop}
                       />
@@ -648,7 +656,6 @@ type RowFaceProps = {
   scope: RowScope;
   simple: boolean;
   navigator: boolean;
-  primaryTag: TicketTagDisplay | undefined;
   trashView: boolean;
   needsReview: boolean;
   chat: ChatSummary | undefined;
@@ -681,7 +688,11 @@ const RowFace = memo(function RowFace({
           </span>
         </Tooltip>
       )}
-      {!details.navigator && <Reference>{ticket.reference}</Reference>}
+      {details.navigator ? (
+        <span className="sr-only">{ticket.reference}</span>
+      ) : (
+        <Reference>{ticket.reference}</Reference>
+      )}
 
       <span className="ticket-title-lane">
         <Tooltip content={ticket.title} overflowOnly>
@@ -689,7 +700,11 @@ const RowFace = memo(function RowFace({
         </Tooltip>
         <SourcePill ticket={ticket} />
       </span>
-      <RowDetails ticket={ticket} {...details} />
+      {details.navigator ? (
+        <RowTime ticket={ticket} navigator trashView={details.trashView} />
+      ) : (
+        <RowDetails ticket={ticket} {...details} />
+      )}
     </>
   );
 }, sameRowFace);
@@ -715,6 +730,8 @@ function RowDetails({
   simple,
   navigator,
   primaryTag,
+  icons,
+  keyboard,
   trashView,
   needsReview,
   chat,
@@ -724,7 +741,9 @@ function RowDetails({
   scope: RowScope;
   simple: boolean;
   navigator: boolean;
-  primaryTag: TicketTagDisplay | undefined;
+  primaryTag?: TicketTagDisplay | undefined;
+  icons?: readonly TicketTagDisplay[] | undefined;
+  keyboard?: boolean;
   trashView: boolean;
   needsReview: boolean;
   chat: ChatSummary | undefined;
@@ -764,10 +783,27 @@ function RowDetails({
       {navigator ? (
         <span className="ticket-navigator-caption">
           <Reference>{ticket.reference}</Reference>
-          {primaryTag?.icon ? (
-            <span aria-hidden className="ticket-tag-icon-slot" />
-          ) : (
-            primaryTag && <TicketTagPill tag={primaryTag} size="navigator" />
+          {primaryTag && !primaryTag.icon && (
+            <TicketTagPill
+              tag={primaryTag}
+              size="navigator"
+              disclosure="focus"
+              keyboard={keyboard ?? false}
+            />
+          )}
+          {!!icons?.length && (
+            <span
+              className="ticket-navigator-icons"
+              style={
+                { "--ticket-navigator-icons": icons.length } as CSSProperties
+              }
+            >
+              <RowTags
+                tags={icons}
+                iconSurface="navigator"
+                keyboard={keyboard ?? false}
+              />
+            </span>
           )}
           <span>·</span>
           {label === "Working" && chat ? (
@@ -778,11 +814,18 @@ function RowDetails({
               name={update?.editing_agent ?? harness}
             />
           ) : null}
-          <span aria-label={label || undefined}>
+          <span
+            className="ticket-navigator-summary"
+            id={`ticket-caption-${ticket.id}`}
+            aria-label={label || undefined}
+          >
             {label ||
               (update
                 ? `${update.editing_agent ?? "You"} · ${progressBrief(update.brief.text)}`
                 : contextLabel)}
+          </span>
+          <span className="ticket-row-time" aria-hidden>
+            {visibleAge(ticket, now, true, trashView)}
           </span>
         </span>
       ) : (
@@ -839,30 +882,9 @@ function RowDetails({
           </span>
         </>
       )}
-      <span className="ticket-row-time">
-        {ticket.updated_at ? (
-          <Tooltip
-            content={`${ticket.trashed ? "Trashed " : ""}${formatDateTime(ticket.updated_at)}`}
-          >
-            <time dateTime={ticket.updated_at}>
-              <span className="sr-only">
-                {ticket.trashed ? "Trashed" : "Updated"}{" "}
-                {ago(ticket.updated_at, now)}
-              </span>
-              {/* The Trash view's title already says it, and in the ledger
-                  "Trashed 9m" overflows the 44px time column (#454). A trashed
-                  row anywhere else (one held after Move to Trash, or in the
-                  navigator, whose time column fits it) still says Trashed. */}
-              <span aria-hidden="true">
-                {ticket.trashed && (navigator || !trashView) ? "Trashed " : ""}
-                {compactAgo(ticket.updated_at, now)}
-              </span>
-            </time>
-          </Tooltip>
-        ) : (
-          <span aria-label="Update time unknown">—</span>
-        )}
-      </span>
+      {!navigator && (
+        <RowTime ticket={ticket} navigator={false} trashView={trashView} />
+      )}
       {!navigator && !simple && (
         <span className="ticket-row-update">
           {update?.editing_agent ? (
@@ -888,5 +910,50 @@ function RowDetails({
         </span>
       )}
     </>
+  );
+}
+
+function visibleAge(
+  ticket: Ticket,
+  now: number,
+  navigator: boolean,
+  trashView: boolean,
+) {
+  if (!ticket.updated_at) return "—";
+  // The Trash ledger has a fixed time column and its title already says Trashed.
+  const prefix = ticket.trashed && (navigator || !trashView) ? "Trashed " : "";
+  return `${prefix}${compactAgo(ticket.updated_at, now)}`;
+}
+
+function RowTime({
+  ticket,
+  navigator,
+  trashView,
+}: {
+  ticket: Ticket;
+  navigator: boolean;
+  trashView: boolean;
+}) {
+  const now = useNow();
+  return (
+    <span className="ticket-row-time">
+      {ticket.updated_at ? (
+        <Tooltip
+          content={`${ticket.trashed ? "Trashed " : ""}${formatDateTime(ticket.updated_at)}`}
+        >
+          <time dateTime={ticket.updated_at}>
+            <span className="sr-only">
+              {ticket.trashed ? "Trashed" : "Updated"}{" "}
+              {ago(ticket.updated_at, now)}
+            </span>
+            <span aria-hidden>
+              {visibleAge(ticket, now, navigator, trashView)}
+            </span>
+          </time>
+        </Tooltip>
+      ) : (
+        <span aria-label="Update time unknown">—</span>
+      )}
+    </span>
   );
 }

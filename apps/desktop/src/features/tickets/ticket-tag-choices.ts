@@ -1,11 +1,8 @@
-import { useEffect, useState } from "react";
-import {
-  ticketTagGroupsClient,
-  type TicketTagGroup,
-  type TicketTagVocabulary,
+import type {
+  TicketTagGroup,
+  TicketTagVocabulary,
 } from "@/lib/api/ticket-tag-groups";
-import { useWorkspaceChange } from "@/lib/workspace-change";
-import { failureText } from "@/lib/api/describe-failure";
+import { skip, ticketTagVocabularyRead, useRead } from "@/lib/workspace-reads";
 
 type Tag = TicketTagVocabulary["tags"][number];
 
@@ -19,32 +16,14 @@ export type TicketTagChoice =
     };
 
 export function useTicketTagVocabulary(enabled: boolean) {
-  const [vocabulary, setVocabulary] = useState<TicketTagVocabulary>();
-  const [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  const version = useWorkspaceChange();
-  useEffect(() => {
-    if (!enabled) return;
-    let live = true;
-    void ticketTagGroupsClient.read().then(
-      (value) => {
-        if (live) {
-          setVocabulary(value);
-          setError("");
-        }
-      },
-      (reason: unknown) => {
-        if (live) setError(failureText(reason, "load workspace tags"));
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [attempt, enabled, version]);
+  const { value, failure, retry } = useRead(
+    ticketTagVocabularyRead,
+    enabled ? null : skip,
+  );
   return {
-    vocabulary,
-    error,
-    retry: () => setAttempt((previous) => previous + 1),
+    vocabulary: value,
+    error: failure ? `${failure.title}. ${failure.sentence}` : "",
+    retry,
   };
 }
 
@@ -76,7 +55,12 @@ export function ticketTagChoices(
   for (const group of vocabulary?.groups ?? []) {
     const tags =
       vocabulary?.tags.filter((tag) => tag.group_id === group.id) ?? [];
-    const previous = tags.find((tag) => assigned.includes(tag.name)) ?? null;
+    // A retained draft can have several members after the vocabulary changes.
+    // Creation applies staged tags in order, so the last member is its value.
+    const previous = assigned.reduce<Tag | null>(
+      (selection, name) => tags.find((tag) => tag.name === name) ?? selection,
+      null,
+    );
     for (const tag of tags) {
       grouped.add(tag.name);
       options.push({

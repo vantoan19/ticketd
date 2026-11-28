@@ -400,20 +400,29 @@
   display: none;
 }
 .ui-item-navigator .ticket-navigator-caption {
+  position: absolute;
+  inset-block-start: 28px;
+  inset-inline: 40px 20px;
   display: flex;
-  grid-column: 2;
-  grid-row: 2;
-  min-width: 0;
+  height: 16px;
   align-items: center;
   gap: 6px;
-  overflow: hidden;
+  pointer-events: none;
 }
-.ui-item-navigator .ticket-list-primary-icon {
-  inset-block-start: 24px;
-  inset-inline-start: 40px;
-  gap: 6px;
+.ticket-navigator-caption > [data-slot="reference"],
+.ticket-navigator-caption > .ticket-row-time {
+  flex: none;
 }
-.ui-item-navigator .ticket-navigator-caption > :last-child {
+.ticket-navigator-caption > .ui-badge-ticket-tag {
+  pointer-events: auto;
+}
+.ticket-navigator-icons {
+  width: calc(var(--ticket-navigator-icons) * 28px - 4px);
+  min-width: 24px;
+}
+.ticket-navigator-summary {
+  flex: 1 0 0;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -421,6 +430,11 @@
   grid-column: 3;
   grid-row: 2;
   margin-left: 0;
+}
+.ui-item-navigator .ticket-navigator-caption > .ticket-row-time {
+  /* The real time stays inside the row button. Hold its width and grid gap. */
+  visibility: hidden;
+  margin-inline-start: 4px;
 }
 
 .ticket-navigator-caption .harness-mark {

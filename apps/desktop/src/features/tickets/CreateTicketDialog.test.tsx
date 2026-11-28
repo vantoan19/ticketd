@@ -13,6 +13,7 @@ import type { Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
 import { DraftRecoveryProvider } from "@/lib/draft-recovery";
 import type { DraftRetention } from "@/lib/api/attachments";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { CreateTicketDialog } from "./CreateTicketDialog";
 
 // The description editor and its source editor load lazily. Load them once up front so no test waits on
@@ -63,6 +64,7 @@ window.ResizeObserver = class {
   unobserve() {}
   disconnect() {}
 };
+Element.prototype.scrollIntoView = () => {};
 afterEach(() => {
   cleanup();
   answers.tags = [];
@@ -132,7 +134,7 @@ function Harness({
   const [open, setOpen] = useState(true);
   const triggerRef = useRef<HTMLButtonElement>(null);
   return (
-    <>
+    <TestReads>
       <button ref={triggerRef} onClick={() => setOpen(true)}>
         New ticket
       </button>
@@ -145,7 +147,7 @@ function Harness({
         plans={plans}
         create={create}
       />
-    </>
+    </TestReads>
   );
 }
 
@@ -640,6 +642,66 @@ test("an unclassified draft announces that it has no tags", async () => {
   const empty = await screen.findByRole("option", { name: "No type" });
   expect(empty.getAttribute("aria-checked")).toBe("true");
   expect(screen.getByRole("button", { name: "Tags: none" })).toBeTruthy();
+});
+
+test("a retained draft uses the last staged member of a new group and clears all its members", async () => {
+  const recovery = recoveryBridge({ failFirstRelease: false });
+  recovery.records.set("new-ticket", {
+    owner: "new-ticket",
+    kind: "draft",
+    revision: 1,
+    markdown: [],
+    payload: {
+      title: "Draft",
+      body: "",
+      status: "Todo",
+      project: "",
+      plan: "",
+      tags: ["bug", "urgent", "design"],
+      restored: true,
+    },
+  });
+  const fallback = answers.invoke.getMockImplementation();
+  answers.invoke.mockImplementation(async (command, args) =>
+    command === "ticket_tag_vocabulary"
+      ? {
+          groups: [{ id: "type", name: "Type" }],
+          tags: ["bug", "design"].map((name) => ({
+            id: name,
+            name,
+            group_id: "type",
+          })),
+          read_only: false,
+        }
+      : fallback?.(command, args),
+  );
+  const create = vi.fn(async () => "T-KQ1");
+  render(
+    <DraftRecoveryProvider>
+      <Harness create={create} />
+    </DraftRecoveryProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Tags:/ }));
+  const empty = await screen.findByRole("option", { name: "No type" });
+  expect(
+    screen.getByRole("option", { name: "design" }).getAttribute("aria-checked"),
+  ).toBe("true");
+  fireEvent.click(empty);
+  expect(screen.getByRole("button", { name: "Tags: urgent" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith(
+      "Draft",
+      "",
+      "Todo",
+      null,
+      null,
+      ["urgent"],
+      false,
+      expect.any(String),
+      true,
+    ),
+  );
 });
 
 test("existing tags are offered in the list and stay there with a check", async () => {

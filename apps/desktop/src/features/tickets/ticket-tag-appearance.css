@@ -143,6 +143,10 @@ button.ticket-tag-icon-only:focus-visible {
     outline: 1px solid CanvasText;
     outline-offset: -1px;
   }
+  .ui-badge-ticket-tag.ui-badge:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: 1px;
+  }
   .ticket-tag-dot {
     border: 1px solid currentColor;
   }

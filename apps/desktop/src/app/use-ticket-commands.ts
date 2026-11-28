@@ -45,7 +45,6 @@ export function useTicketCommands({
   plans,
   close,
   refresh,
-  keepTagPickerOpen = false,
 }: {
   initialTicket: Ticket | null;
   reference: string | null;
@@ -57,7 +56,6 @@ export function useTicketCommands({
   close: () => void;
   /** The write report, with the Ticket the write returned. */
   refresh: (returned?: Ticket) => Promise<void>;
-  keepTagPickerOpen?: boolean;
 }) {
   const [target, setTarget] = useState<Ticket | null>(null);
   const [tags, setTags] = useState<string[]>([]);
@@ -312,9 +310,8 @@ export function useTicketCommands({
     }
     const reference = subject.reference;
     let forward: () => Promise<Ticket | void>;
-    let undo: () => Promise<Ticket | void>;
-    let message: string;
-    let keepPickerOpen = false;
+    let undo: (() => Promise<Ticket | void>) | undefined;
+    let message: string | undefined;
     let failureAction = `change ${scope.toLowerCase()}`;
     switch (scope) {
       case "Status":
@@ -346,12 +343,12 @@ export function useTicketCommands({
         if (!choice) return;
         if (choice.kind === "group") {
           const { group, previous, next } = choice;
-          if (previous?.id === next?.id) return;
-          keepPickerOpen = keepTagPickerOpen;
           const from = previous?.id ?? null;
           const to = next?.id ?? null;
           forward = () =>
             client.setTicketTagGroupValue(reference, group.id, from, to);
+          // Reaffirming a value also settles assignments waiting on sync.
+          if (from === to) break;
           undo = () =>
             client.setTicketTagGroupValue(reference, group.id, to, from);
           message = next
@@ -412,30 +409,34 @@ export function useTicketCommands({
       if (currentOpening.current === opening) {
         setRetry(null);
         setError("");
-        if (keepPickerOpen && written) setTarget(written);
+        if (scope === "Tags" && written) setTarget(written);
         else close();
       }
-      line.show({
-        message,
-        ...((scope !== "Status" || subject.status !== "Duplicate") &&
-        (scope !== "Project" ||
-          !projects.some(
-            (project) => project.id === subject.project_id && project.archived,
-          ))
-          ? {
-              undo: async () => {
-                const restored = (await undo()) ?? undefined;
-                if (
-                  scope === "Tags" &&
-                  restored &&
-                  currentOpening.current === opening
-                )
-                  setTarget(restored);
-                await refresh(restored);
-              },
-            }
-          : {}),
-      });
+      const reverse = undo;
+      if (message)
+        line.show({
+          message,
+          ...(reverse &&
+          (scope !== "Status" || subject.status !== "Duplicate") &&
+          (scope !== "Project" ||
+            !projects.some(
+              (project) =>
+                project.id === subject.project_id && project.archived,
+            ))
+            ? {
+                undo: async () => {
+                  const restored = (await reverse()) ?? undefined;
+                  if (
+                    scope === "Tags" &&
+                    restored &&
+                    currentOpening.current === opening
+                  )
+                    setTarget(restored);
+                  await refresh(restored);
+                },
+              }
+            : {}),
+        });
       await refresh(written ?? undefined).catch((reason: unknown) =>
         line.show({
           message: `Saved, not refreshed. ${failureText(reason, "refresh the ticket")}`,

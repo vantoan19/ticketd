@@ -613,10 +613,12 @@ function RecoveredCreateTicketDialog({
                 )?.change;
                 if (!choice) return;
                 if (choice.kind === "group") {
-                  if (choice.previous?.id === choice.next?.id) return;
-                  const tags = draft.tags.filter(
-                    (tag) => tag !== choice.previous?.name,
+                  const members = new Set(
+                    tagRead.vocabulary?.tags
+                      .filter((tag) => tag.group_id === choice.group.id)
+                      .map((tag) => tag.name),
                   );
+                  const tags = draft.tags.filter((tag) => !members.has(tag));
                   if (choice.next) tags.push(choice.next.name);
                   update({ tags });
                 } else {

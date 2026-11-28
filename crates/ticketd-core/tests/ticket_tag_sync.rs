@@ -1,11 +1,128 @@
 //! Two persistent Workspaces sharing the same storage.
 #![allow(clippy::unwrap_used)]
 
-use ticketd_core::{TicketTagColor, TicketTagIcon, TicketTagLook, Workspace};
+use ticketd_core::{TicketTagColor, TicketTagGlyph, TicketTagIcon, TicketTagLook, Workspace};
 
 #[path = "support/sync_desks.rs"]
 mod sync_desks;
 use sync_desks::Devices;
+
+#[test]
+fn two_desktops_can_customize_the_same_ordinary_tag_for_the_first_time() {
+    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    let studio = &mut devices.workspaces[0];
+    let ticket = studio.create_ticket("Fix Settings").unwrap();
+    studio.add_tag(&ticket.reference, "bug").unwrap();
+    let tag = studio.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    let icon = TicketTagIcon::Builtin {
+        glyph: TicketTagGlyph::Bug,
+    };
+    devices.sync(0);
+    devices.sync(1);
+
+    devices.workspaces[0]
+        .update_ticket_tag_color(&tag.id, TicketTagColor::Red)
+        .unwrap();
+    devices.workspaces[1]
+        .update_ticket_tag_icon(&tag.id, Some(&icon))
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+    devices.sync(0);
+
+    for workspace in &devices.workspaces {
+        assert!(workspace.sync_conflicts().unwrap().is_empty());
+        let tag = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+        assert_eq!(tag.color, TicketTagColor::Red);
+        assert_eq!(tag.icon.as_ref(), Some(&icon));
+    }
+}
+
+#[test]
+fn rewriting_a_flat_ticket_with_the_same_competing_value_keeps_group_review() {
+    use std::io::Cursor;
+    use ticketd_core::{
+        SyncKind, SyncValue,
+        sync::{
+            SyncRecovery,
+            remote::{RemoteError, RemoteKey, RemoteKind, RemoteOp, RemoteStorage},
+        },
+    };
+
+    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    let studio = &mut devices.workspaces[0];
+    let group = studio
+        .create_ticket_tag_group("Type", &["bug".into(), "design".into()])
+        .unwrap();
+    let ticket = studio.create_ticket("A legacy classification").unwrap();
+    devices.sync(0);
+    devices.sync(1);
+
+    let key = RemoteKey::new(RemoteKind::Ticket, &ticket.id);
+    let (version, bytes) = devices.desks.file(&key);
+    let original = String::from_utf8(bytes).unwrap();
+    assert!(original.contains("format: 1\n"));
+    let flat = original.replacen("trashed: false", "tags: [bug]\ntrashed: false", 1);
+    devices
+        .remote
+        .write(
+            &devices.folder,
+            &key,
+            "Ticket.md",
+            Some(&version),
+            &mut Cursor::new(flat),
+        )
+        .unwrap();
+    devices.workspaces[1]
+        .add_tag(&ticket.reference, "design")
+        .unwrap();
+    // The conflict is recorded on download. Stop before the upload can replace
+    // the flat file with this desktop's value.
+    devices
+        .remote
+        .fail(RemoteOp::Write, 1, RemoteError::Offline);
+    assert_eq!(
+        devices.try_sync(1).status.recovery,
+        Some(SyncRecovery::Offline)
+    );
+    let conflict = devices.workspaces[1]
+        .sync_conflict(SyncKind::Ticket, &ticket.id)
+        .unwrap();
+    assert_eq!(
+        conflict.fields[0].remote,
+        Some(SyncValue::Text("bug".into()))
+    );
+    let (version, bytes) = devices.desks.file(&key);
+    assert!(String::from_utf8(bytes).unwrap().contains("tags: [bug]"));
+
+    let grouped = original
+        .replace("format: 1\n", "format: 6\n")
+        .replace("A legacy classification", "Renamed elsewhere")
+        .replacen(
+            "trashed: false",
+            &format!("group_values: [\"{} bug\"]\ntrashed: false", group.id),
+            1,
+        );
+    devices
+        .remote
+        .write(
+            &devices.folder,
+            &key,
+            "Ticket.md",
+            Some(&version),
+            &mut Cursor::new(grouped),
+        )
+        .unwrap();
+    devices.sync(1);
+
+    let laptop = &devices.workspaces[1];
+    let saved = laptop.show_ticket(&ticket.reference).unwrap();
+    assert_eq!(saved.title, "Renamed elsewhere");
+    assert_eq!(saved.tags, ["design"]);
+    let review = laptop.sync_conflict(SyncKind::Ticket, &ticket.id).unwrap();
+    assert_eq!(review.fields.len(), 1);
+    assert_eq!(review.fields[0].remote, Some(SyncValue::Text("bug".into())));
+}
 
 #[test]
 fn another_workspace_receives_group_order_membership_and_appearance() {
@@ -376,4 +493,299 @@ fn an_older_writer_with_two_candidates_waits_for_an_explicit_group_value() {
         );
         assert!(workspace.sync_notices().unwrap().is_empty());
     }
+}
+
+#[test]
+fn removing_an_ambiguous_legacy_candidate_clears_the_group() {
+    use std::io::Cursor;
+    use ticketd_core::sync::remote::{RemoteKey, RemoteKind, RemoteStorage};
+
+    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    let studio = &mut devices.workspaces[0];
+    studio
+        .create_ticket_tag_group("Type", &["bug".into(), "design".into(), "docs".into()])
+        .unwrap();
+    let ticket = studio.create_ticket("A legacy classification").unwrap();
+    devices.sync(0);
+    devices.sync(1);
+    let key = RemoteKey::new(RemoteKind::Ticket, &ticket.id);
+    let (version, bytes) = devices.desks.file(&key);
+    let flat = String::from_utf8(bytes).unwrap().replacen(
+        "trashed: false",
+        "tags: [bug, design, urgent]\ntrashed: false",
+        1,
+    );
+    devices
+        .remote
+        .write(
+            &devices.folder,
+            &key,
+            "Ticket.md",
+            Some(&version),
+            &mut Cursor::new(flat),
+        )
+        .unwrap();
+    devices.sync(1);
+    assert_eq!(
+        devices.workspaces[1]
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .tags,
+        ["urgent"]
+    );
+
+    devices.workspaces[1]
+        .remove_tag(&ticket.reference, "docs")
+        .unwrap();
+    devices.sync(1);
+    assert!(!devices.workspaces[1].sync_notices().unwrap().is_empty());
+
+    devices.workspaces[1]
+        .remove_tag(&ticket.reference, "bug")
+        .unwrap();
+    devices.sync(1);
+    devices.sync(0);
+    for workspace in &devices.workspaces {
+        assert_eq!(
+            workspace.show_ticket(&ticket.reference).unwrap().tags,
+            ["urgent"]
+        );
+        assert!(workspace.sync_notices().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn undoing_a_legacy_choice_before_sync_leaves_the_ticket_unclassified() {
+    use std::io::Cursor;
+    use ticketd_core::sync::remote::{RemoteKey, RemoteKind, RemoteStorage};
+
+    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    let studio = &mut devices.workspaces[0];
+    let group = studio
+        .create_ticket_tag_group("Type", &["bug".into(), "design".into()])
+        .unwrap();
+    let ticket = studio.create_ticket("A legacy classification").unwrap();
+    devices.sync(0);
+    devices.sync(1);
+    let key = RemoteKey::new(RemoteKind::Ticket, &ticket.id);
+    let (version, bytes) = devices.desks.file(&key);
+    let flat = String::from_utf8(bytes).unwrap().replacen(
+        "trashed: false",
+        "tags: [bug, design, urgent]\ntrashed: false",
+        1,
+    );
+    devices
+        .remote
+        .write(
+            &devices.folder,
+            &key,
+            "Ticket.md",
+            Some(&version),
+            &mut Cursor::new(flat),
+        )
+        .unwrap();
+    devices.sync(1);
+
+    let laptop = &mut devices.workspaces[1];
+    let design = laptop
+        .ticket_tag_vocabulary()
+        .unwrap()
+        .tags
+        .into_iter()
+        .find(|tag| tag.name == "design")
+        .unwrap();
+    laptop
+        .set_ticket_tag_group_value(&ticket.reference, &group.id, None, Some(&design.id))
+        .unwrap();
+    laptop
+        .set_ticket_tag_group_value(&ticket.reference, &group.id, Some(&design.id), None)
+        .unwrap();
+    devices.sync(1);
+    devices.sync(0);
+    for workspace in &devices.workspaces {
+        assert_eq!(
+            workspace.show_ticket(&ticket.reference).unwrap().tags,
+            ["urgent"]
+        );
+        assert!(workspace.sync_notices().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_neutral_grouped_tag_is_exportable_before_its_appearance_file_arrives() {
+    use ticketd_core::{
+        SyncKind, SyncValue,
+        sync::{
+            SyncRecovery,
+            remote::{RemoteError, RemoteOp},
+        },
+    };
+
+    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    devices.workspaces[0]
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    devices.sync(0);
+    // Catch up the device registry before refusing the second record download.
+    let records = devices.versions().into_keys().collect::<Vec<_>>();
+    devices.remote.omit_from_next_listing(&records);
+    devices.sync(1);
+    devices
+        .remote
+        .fail(RemoteOp::Download, 2, RemoteError::Offline);
+    assert_eq!(
+        devices.try_sync(1).status.recovery,
+        Some(SyncRecovery::Offline)
+    );
+
+    let laptop = &devices.workspaces[1];
+    let ids = laptop
+        .sync_record_ids(SyncKind::TicketTagAppearance)
+        .unwrap();
+    assert_eq!(ids.len(), 1);
+    let tag = laptop
+        .export_sync_record(SyncKind::TicketTagAppearance, &ids[0])
+        .unwrap();
+    assert_eq!(tag.fields["name"], SyncValue::Text("bug".into()));
+    assert_eq!(tag.fields["color"], SyncValue::Text("neutral".into()));
+}
+
+#[test]
+fn a_held_layout_blocks_only_ticket_uploads_that_depend_on_its_membership() {
+    use std::io::Cursor;
+    use ticketd_core::sync::remote::{RemoteKey, RemoteKind, RemoteStorage};
+
+    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    devices.workspaces[0]
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+
+    let layout = devices
+        .versions()
+        .into_keys()
+        .find(|key| key.kind == RemoteKind::TicketTagLayout)
+        .unwrap();
+    let (version, bytes) = devices.desks.file(&layout);
+    let too_new = String::from_utf8(bytes)
+        .unwrap()
+        .replace("format: 1\n", "format: 99\n");
+    devices
+        .remote
+        .write(
+            &devices.folder,
+            &layout,
+            "Ticket tag groups.md",
+            Some(&version),
+            &mut Cursor::new(too_new),
+        )
+        .unwrap();
+
+    let laptop = &mut devices.workspaces[1];
+    laptop
+        .create_ticket_tag_group("Area", &["desktop".into()])
+        .unwrap();
+    let classified = laptop.create_ticket("Classified locally").unwrap();
+    laptop.add_tag(&classified.reference, "desktop").unwrap();
+    let ordinary = laptop.create_ticket("Unrelated").unwrap();
+    devices.sync(1);
+
+    let versions = devices.versions();
+    assert!(!versions.contains_key(&RemoteKey::new(RemoteKind::Ticket, &classified.id)));
+    assert!(versions.contains_key(&RemoteKey::new(RemoteKind::Ticket, &ordinary.id)));
+}
+
+#[test]
+fn a_clear_and_a_competing_value_remain_in_review_when_a_new_group_is_delayed() {
+    use ticketd_core::{SyncKind, SyncValue, TicketPatch, sync::remote::RemoteKind};
+
+    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    devices.workspaces[0]
+        .create_ticket_tag_group("Area", &["editor".into()])
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+    let studio = &mut devices.workspaces[0];
+    studio
+        .create_ticket_tag_group("Type", &["bug".into(), "design".into()])
+        .unwrap();
+    let ticket = studio.create_ticket("Classified").unwrap();
+    studio.add_tag(&ticket.reference, "bug").unwrap();
+    devices.sync(0);
+    let layout = devices
+        .versions()
+        .into_keys()
+        .find(|key| key.kind == RemoteKind::TicketTagLayout)
+        .unwrap();
+    devices
+        .remote
+        .omit_from_next_listing(std::slice::from_ref(&layout));
+    devices.sync(1);
+    assert_eq!(
+        devices.workspaces[1]
+            .ticket_tag_vocabulary()
+            .unwrap()
+            .groups
+            .len(),
+        1,
+    );
+    assert_eq!(
+        devices.workspaces[1]
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .tags,
+        ["bug"]
+    );
+
+    devices.workspaces[1]
+        .remove_tag(&ticket.reference, "bug")
+        .unwrap();
+    devices.workspaces[0]
+        .add_tag(&ticket.reference, "design")
+        .unwrap();
+    devices.workspaces[0]
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                title: Some("Updated elsewhere".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    devices.sync(0);
+    devices.remote.omit_from_next_listing(&[layout]);
+    devices.sync(1);
+    assert_eq!(
+        devices.workspaces[1]
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .title,
+        "Updated elsewhere"
+    );
+    devices.sync(1);
+
+    let laptop = &devices.workspaces[1];
+    assert!(
+        laptop
+            .ticket_tag_vocabulary()
+            .unwrap()
+            .groups
+            .iter()
+            .any(|group| group.name == "Type")
+    );
+    assert!(
+        laptop
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .tags
+            .is_empty()
+    );
+    let review = laptop.sync_conflict(SyncKind::Ticket, &ticket.id).unwrap();
+    assert_eq!(review.fields.len(), 1);
+    assert_eq!(review.fields[0].local, None);
+    assert_eq!(
+        review.fields[0].remote,
+        Some(SyncValue::Text("design".into()))
+    );
 }

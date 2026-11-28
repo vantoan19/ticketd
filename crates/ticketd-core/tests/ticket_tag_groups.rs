@@ -136,6 +136,40 @@ fn bulk_clearing_a_group_rolls_back_if_the_selection_contains_a_trashed_ticket()
 }
 
 #[test]
+fn a_serialized_batch_requires_the_tag_id_key_to_clear_a_group() {
+    let root = tempdir().unwrap();
+    let mut workspace = Workspace::open(root.path().join("workspace.sqlite3")).unwrap();
+    let group = workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let ticket = workspace.create_ticket("Fix login").unwrap();
+    workspace.add_tag(&ticket.reference, "bug").unwrap();
+    let mut operation = serde_json::json!({
+        "operation": "change",
+        "ticket": ticket.reference,
+        "change": { "set_tag_group": { "group_id": group.id } }
+    });
+    if let Ok(operation) = serde_json::from_value(operation.clone()) {
+        workspace.apply_batch(vec![operation]).unwrap();
+    }
+    assert_eq!(
+        workspace.show_ticket(&ticket.reference).unwrap().tags,
+        ["bug"]
+    );
+    operation["change"]["set_tag_group"]["tag_id"] = serde_json::Value::Null;
+    workspace
+        .apply_batch(vec![serde_json::from_value(operation).unwrap()])
+        .unwrap();
+    assert!(
+        workspace
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .tags
+            .is_empty()
+    );
+}
+
+#[test]
 fn a_ticket_keeps_one_value_per_group_across_workspace_reopens() {
     let root = tempdir().unwrap();
     let path = root.path().join("workspace.sqlite3");
