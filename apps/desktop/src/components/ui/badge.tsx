@@ -9,6 +9,7 @@ const badgeVariants = cva("ui-badge", {
   variants: {
     variant: {
       tag: "",
+      "ticket-tag": "ui-badge-ticket-tag",
       experimental: "ui-badge-experimental",
       source: "ui-badge-source",
       linked: "ui-badge-linked",

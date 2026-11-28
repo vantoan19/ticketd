@@ -1234,6 +1234,38 @@ fn add_ticket_tag_to_group(
 }
 
 #[tauri::command(async)]
+fn update_ticket_tag_color(
+    id: String,
+    color: ticketd_core::TicketTagColor,
+) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| workspace.update_ticket_tag_color(&id, color))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn update_ticket_tag_description(
+    id: String,
+    description: Option<String>,
+) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| {
+            workspace.update_ticket_tag_description(&id, description.as_deref())
+        })
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn update_ticket_tag_look(
+    group_id: Option<String>,
+    look: ticketd_core::TicketTagLook,
+) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| workspace.update_ticket_tag_look(group_id.as_deref(), look))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
 fn preview_ticket_tag_move(
     change: ticketd_core::TicketTagMove,
 ) -> Result<ticketd_core::TicketTagMovePreview, BridgeFailure> {
@@ -2885,6 +2917,9 @@ pub fn run() -> Result<(), tauri::Error> {
             delete_activity,
             search_tags,
             ticket_tag_vocabulary,
+            update_ticket_tag_color,
+            update_ticket_tag_description,
+            update_ticket_tag_look,
             create_ticket_tag_group,
             add_ticket_tag_to_group,
             set_ticket_tag_group_value,

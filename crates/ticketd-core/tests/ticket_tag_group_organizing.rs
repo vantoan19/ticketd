@@ -1,5 +1,5 @@
 use tempfile::tempdir;
-use ticketd_core::{FailureKind, Workspace};
+use ticketd_core::{FailureKind, TicketTagLook, Workspace};
 
 #[test]
 fn renamed_and_reordered_groups_keep_their_values_and_identities_after_reopen() {
@@ -70,6 +70,9 @@ fn undo_restores_a_removed_group_and_its_order_without_rewriting_assignments() {
     let kind = workspace
         .create_ticket_tag_group("Type", &["bug".into(), "design".into()])
         .unwrap();
+    workspace
+        .update_ticket_tag_look(Some(&kind.id), TicketTagLook::Solid)
+        .unwrap();
     let effort = workspace.create_ticket_tag_group("Effort", &[]).unwrap();
     let ticket = workspace.create_ticket("Fix Settings").unwrap().reference;
     workspace.add_tag(&ticket, "bug").unwrap();
@@ -97,7 +100,18 @@ fn undo_restores_a_removed_group_and_its_order_without_rewriting_assignments() {
     let later = reopened.create_ticket_tag_group("Stage", &[]).unwrap();
     reopened.undo_ticket_tag_group_removal(&removal).unwrap();
     let restored = reopened.ticket_tag_vocabulary().unwrap();
-    assert_eq!(restored.groups, [area, kind, effort, later]);
+    assert_eq!(
+        restored.groups,
+        [
+            area,
+            ticketd_core::TicketTagGroup {
+                look: TicketTagLook::Solid,
+                ..kind
+            },
+            effort,
+            later,
+        ]
+    );
     assert_eq!(restored.tags, before.tags);
     assert_eq!(
         reopened.show_ticket(&ticket).unwrap().tags,

@@ -1,12 +1,26 @@
-import { Minus } from "lucide-react";
+import { Minus, Tag } from "lucide-react";
+import type { TicketTagColor } from "@/lib/api/ticket-tag-groups";
+import "./ticket-tag-appearance.css";
 
-/** A quiet hollow dot for a neutral tag, or a dash for a group's empty choice. */
-export function TagChoiceIcon({ empty = false }: { empty?: boolean }) {
-  return empty ? (
-    <Minus aria-hidden className="text-muted-foreground" />
-  ) : (
-    <span aria-hidden className="grid size-4 shrink-0 place-items-center">
-      <span className="size-1.5 rounded-full border border-muted-foreground" />
+/** The shared tag marker. Space for a glyph is aligned with ordinary dots. */
+export function TagChoiceIcon({
+  empty = false,
+  color = "neutral",
+  size = "choice",
+}: {
+  empty?: boolean;
+  color?: TicketTagColor;
+  size?: "choice" | "pill" | "swatch" | "tile";
+}) {
+  if (empty) return <Minus aria-hidden className="text-muted-foreground" />;
+  return (
+    <span
+      aria-hidden
+      className="ticket-tag-marker"
+      data-tag-color={color}
+      data-marker-size={size}
+    >
+      {size === "tile" ? <Tag /> : <span className="ticket-tag-dot" />}
     </span>
   );
 }

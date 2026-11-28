@@ -123,7 +123,12 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding-right: 28px;
+  height: 20px;
+  padding-inline-start: 19px;
+}
+.board-card-top .ui-badge-ticket-tag {
+  min-width: 0;
+  flex-shrink: 1;
 }
 .board-card-pending {
   display: inline-flex;
@@ -170,13 +175,40 @@
   width: 12px;
   height: 12px;
 }
-/* The status trigger: a 24px outlined icon in the card's corner, revealed
-   on hover or focus (BD-03). */
+/* The leading status glyph is the one 24px status menu target. */
 .board-card-status {
   position: absolute;
-  top: 4px;
-  right: 4px;
+  top: 8px;
+  left: 4px;
   display: flex;
+}
+.board-card-footer {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 28px;
+  margin: 0 -12px -11px;
+  padding: 2px 12px;
+}
+.board-card-footer[data-tags] > .board-card-context {
+  max-width: 50%;
+}
+.board-card-tags {
+  position: absolute;
+  pointer-events: none;
+  bottom: 2px;
+  right: 12px;
+  left: 12px;
+}
+.board-card-tags .ticket-row-tags {
+  justify-content: flex-end;
+}
+.board-card-tags .ticket-row-tags {
+  pointer-events: none;
+}
+.board-card-tags .ticket-row-tags > .ui-badge-ticket-tag,
+.board-card-tags .ticket-row-tags > button {
+  pointer-events: auto;
 }
 .board-card-status [data-slot="button"] {
   width: 24px;
@@ -185,8 +217,8 @@
 .board-card-failure {
   position: absolute;
   top: 4px;
-  left: 10px;
-  right: 36px;
+  left: 32px;
+  right: 10px;
   height: 32px;
   display: flex;
   align-items: center;
@@ -269,17 +301,9 @@
   margin-inline-start: auto;
 }
 /* Card status glyphs keep the 14px specimen size inside shared buttons. */
-.board-card-top > .status-glyph,
 .board-card-status .status-glyph {
   width: 14px;
   height: 14px;
-}
-
-.board-card-agent {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
 }
 
 .board-column[data-folded] {
@@ -311,15 +335,18 @@
 @media (pointer: coarse) {
   .board-card-top {
     min-height: 44px;
-    padding-right: 48px;
+    padding-inline-start: 40px;
+  }
+  .board-card-status {
+    top: 10px;
   }
   .board-card-status [data-slot="button"] {
     width: 44px;
     height: 44px;
   }
   .board-card-failure {
-    left: 4px;
-    right: 50px;
+    left: 50px;
+    right: 12px;
     height: 44px;
   }
   .board-card-failure > .ui-failure-inline {
@@ -328,7 +355,7 @@
   .board-card-pending {
     position: absolute;
     top: 4px;
-    left: 12px;
+    left: 52px;
     height: 44px;
   }
 }

@@ -141,9 +141,9 @@ impl Workspace {
             let position = restored_position(&removal.previous_order, &groups, &group.id)?;
             let tag_ids = restorable_tag_ids(scope, &removal.tags)?;
             let new_position = scope.query_row(
-                "INSERT INTO ticket_tag_groups (id, name, name_key) VALUES (?1, ?2, ?3)
+                "INSERT INTO ticket_tag_groups (id, name, name_key, look) VALUES (?1, ?2, ?3, ?4)
                  RETURNING position",
-                params![group.id, name, name_key],
+                params![group.id, name, name_key, group.look.as_str()],
                 |row| row.get(0),
             )?;
             groups.push((new_position, group.id.clone()));

@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Error, TicketTag, TicketTagGroup, Workspace, WriteResult, history, read_scope, tags,
-    ticket_tag_groups, write_scope,
+    Error, TicketTagGroup, Workspace, WriteResult, history, read_scope, tags,
+    ticket_tag_groups::{self, TagMembership},
+    write_scope,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,7 +87,7 @@ struct Assignment {
 
 struct Plan {
     destination_name: String,
-    tags: Vec<TicketTag>,
+    tags: Vec<TagMembership>,
     assignments: Vec<Assignment>,
 }
 
@@ -203,10 +204,10 @@ fn validate_new_tags(connection: &Connection, new_tags: &[String]) -> Result<(),
     Ok(())
 }
 
-fn tag_by_id(connection: &Connection, id: &str) -> Result<Option<TicketTag>, Error> {
+fn tag_by_id(connection: &Connection, id: &str) -> Result<Option<TagMembership>, Error> {
     Ok(connection
         .prepare_cached("SELECT id, tag_name, group_id FROM ticket_tag_definitions WHERE id = ?1")?
-        .query_row([id], ticket_tag_groups::tag_from_row)
+        .query_row([id], ticket_tag_groups::membership_from_row)
         .optional()?)
 }
 

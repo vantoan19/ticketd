@@ -2,15 +2,21 @@
 import {
   cleanup,
   fireEvent,
-  render,
+  render as renderUI,
   screen,
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { useState } from "react";
+import { useState, type ReactElement } from "react";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { type Ticket } from "@/lib/api/client";
 import { TicketProperties } from "./TicketProperties";
+import { TestReads } from "@/lib/workspace-reads/testing";
+
+function render(ui: ReactElement) {
+  return renderUI(ui, { wrapper: TestReads });
+}
+
 window.ResizeObserver = class {
   observe() {}
   unobserve() {}

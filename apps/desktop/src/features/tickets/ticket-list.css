@@ -7,6 +7,8 @@
   position: relative;
 }
 .ticket-rows {
+  --ticket-tags-width: 140px;
+  --ticket-context-width: 152px;
   margin: 0;
   padding: 4px 0 64px;
   transition: padding var(--spring-smooth-t) var(--spring-smooth);
@@ -33,7 +35,7 @@
   display: grid;
   grid-template-columns:
     26px minmax(62px, max-content) minmax(0, 1fr)
-    168px 140px 152px 44px;
+    168px var(--ticket-tags-width) var(--ticket-context-width) 44px;
   align-items: center;
   width: 100%;
   min-width: 0;
@@ -72,6 +74,7 @@
   min-width: 0;
 }
 .ticket-row-state {
+  grid-column: 4;
   margin-left: 20px;
 }
 .ticket-row-state-content {
@@ -90,21 +93,14 @@
   flex: none;
 }
 .ticket-row-tags-lane {
-  min-width: 0;
-  margin-left: 12px;
-}
-.ticket-row-tags {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-}
-.ticket-row-tags [data-slot="badge"] {
-  min-width: 0;
-  max-width: 100%;
+  position: absolute;
+  pointer-events: none;
+  top: 6px;
+  right: calc(54px + var(--ticket-context-width));
+  width: calc(var(--ticket-tags-width) - 12px);
 }
 .ticket-row-context {
+  grid-column: 6;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -116,6 +112,7 @@
   height: 14px;
 }
 .ticket-row-time {
+  grid-column: 7;
   margin-left: 14px;
 }
 .ticket-row-update {
@@ -197,18 +194,19 @@
   }
 }
 /* The list's width (lib/width-queries) drops lanes as it narrows. */
-.ticket-list:where([data-width~="max-999"]) .ticket-row {
-  grid-template-columns:
-    26px minmax(62px, max-content) minmax(0, 1fr)
-    168px 152px 44px;
+.ticket-list:where([data-width~="max-999"]) .ticket-rows {
+  --ticket-tags-width: 0px;
 }
-:where([data-width~="max-999"]) .ticket-row-tags-lane {
+.ticket-list:where([data-width~="max-999"]) [data-primary-tag] {
+  --ticket-tags-width: 112px;
+}
+:where([data-width~="max-999"])
+  li:not([data-primary-tag])
+  > .ticket-row-tags-lane {
   display: none;
 }
-.ticket-list:where([data-width~="max-799"]) .ticket-row {
-  grid-template-columns:
-    26px minmax(62px, max-content) minmax(0, 1fr)
-    168px 44px;
+.ticket-list:where([data-width~="max-799"]) .ticket-rows {
+  --ticket-context-width: 0px;
 }
 :where([data-width~="max-799"]) .ticket-row-context {
   display: none;
@@ -216,7 +214,10 @@
 .ticket-list:where([data-width~="max-619"]) .ticket-row {
   grid-template-columns:
     26px minmax(62px, max-content) minmax(0, 1fr)
-    32px 44px;
+    32px 0px 0px 44px;
+}
+:where([data-width~="max-619"]) .ticket-row-tags-lane {
+  display: none;
 }
 :where([data-width~="max-619"]) .ticket-row-state {
   margin-left: 16px;
@@ -411,6 +412,12 @@
 @media (pointer: coarse) {
   .ticket-select {
     min-height: 44px;
+  }
+  .ticket-row-tags-lane {
+    top: 10px;
+  }
+  li:has([data-rows="detailed"]) > .ticket-row-tags-lane {
+    top: 6px;
   }
   .ticket-select {
     width: 44px;

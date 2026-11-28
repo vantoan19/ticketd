@@ -82,6 +82,7 @@
 .ui-item-ledger-group,
 .ui-item-ledger-group:hover {
   background: var(--surface);
+  box-shadow: inset 0 -1px var(--header-boundary);
 }
 .ticket-group-header h2 {
   font-size: var(--text-ui);

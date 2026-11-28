@@ -85,7 +85,9 @@ mod ticket_documents;
 mod ticket_tag_group_organizing;
 pub use ticket_tag_group_organizing::RemovedTicketTagGroup;
 mod ticket_tag_groups;
-pub use ticket_tag_groups::{TicketTag, TicketTagGroup, TicketTagVocabulary};
+pub use ticket_tag_groups::{
+    TicketTag, TicketTagColor, TicketTagGroup, TicketTagLook, TicketTagVocabulary,
+};
 mod ticket_tag_moves;
 pub use ticket_tag_moves::{
     AppliedTicketTagMove, TicketTagMove, TicketTagMoveCandidate, TicketTagMoveChoice,
@@ -433,6 +435,10 @@ pub enum Error {
     TicketTagNameTaken(String),
     #[error("this tag group no longer exists; reload the workspace tags")]
     TicketTagGroupNotFound,
+    #[error("this tag no longer exists; reload the workspace tags")]
+    TicketTagNotFound,
+    #[error("a tag description must be one line, up to {max} characters")]
+    InvalidTicketTagDescription { max: usize },
     #[error("the name of this group changed to '{0}'; review it before renaming")]
     TicketTagGroupRenamed(String),
     #[error("the tag group order changed; review the current order before moving a group")]

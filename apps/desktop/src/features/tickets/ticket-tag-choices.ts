@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   ticketTagGroupsClient,
+  type TicketTagColor,
   type TicketTagGroup,
   type TicketTagVocabulary,
 } from "@/lib/api/ticket-tag-groups";
@@ -52,12 +53,14 @@ export function ordinaryTagChoice(
   name: string,
   assigned: readonly string[],
   creating = false,
+  color: TicketTagColor = "neutral",
 ) {
   const removing = assigned.includes(name);
   return {
     value: `other:${name}`,
     label: creating ? `Create “${name}”` : name,
     selected: removing,
+    color,
     change: { kind: "ordinary", name, removing } satisfies TicketTagChoice,
   };
 }
@@ -81,6 +84,7 @@ export function ticketTagChoices(
         label: tag.name,
         group: group.name,
         selected: tag.id === previous?.id,
+        color: tag.color,
         change: {
           kind: "group",
           group,
@@ -94,6 +98,7 @@ export function ticketTagChoices(
       label: `No ${group.name.toLowerCase()}`,
       group: group.name,
       selected: previous === null,
+      color: "neutral" as const,
       change: {
         kind: "group",
         group,
@@ -103,10 +108,11 @@ export function ticketTagChoices(
     });
   }
   const hasGroups = (vocabulary?.groups.length ?? 0) > 0;
+  const colors = new Map(vocabulary?.tags.map((tag) => [tag.name, tag.color]));
   for (const tag of new Set([...suggestions, ...assigned])) {
     if (grouped.has(tag)) continue;
     options.push({
-      ...ordinaryTagChoice(tag, assigned),
+      ...ordinaryTagChoice(tag, assigned, false, colors.get(tag)),
       ...(hasGroups && { group: "Other tags" }),
     });
   }
