@@ -10,12 +10,16 @@ import {
 } from "react";
 import {
   ArrowLeft,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   CloudDownload,
   Download,
   Ellipsis,
   Link,
+  Maximize,
+  PanelLeft,
   PanelRight,
   Pencil,
   RefreshCw,
@@ -100,13 +104,26 @@ export type Position = {
  * "2 of 6", then Previous and Next. At an end the button that would go
  * further stays in place, disabled, and says why; the keys do nothing there.
  */
-function BrowseControls({ position }: { position: Position }) {
+function BrowseControls({
+  position,
+  vertical,
+}: {
+  position: Position;
+  vertical: boolean;
+}) {
   const { index, total, step } = position;
   const button = (delta: -1 | 1) => {
     const previous = delta < 0;
     const label = previous ? "Previous file" : "Next file";
     const key = previous ? "attachments-previous" : "attachments-next";
     const edge = previous ? index <= 1 : index >= total;
+    const Chevron = vertical
+      ? previous
+        ? ChevronUp
+        : ChevronDown
+      : previous
+        ? ChevronLeft
+        : ChevronRight;
     const control = (
       <IconButton
         label={label}
@@ -115,11 +132,7 @@ function BrowseControls({ position }: { position: Position }) {
         disabled={edge}
         onClick={() => step(delta)}
       >
-        {previous ? (
-          <ChevronLeft aria-hidden="true" />
-        ) : (
-          <ChevronRight aria-hidden="true" />
-        )}
+        <Chevron aria-hidden="true" />
       </IconButton>
     );
     return edge ? (
@@ -193,6 +206,11 @@ function HomeCrumb({
   );
 }
 
+export type PaneWidth = {
+  expanded: boolean;
+  toggle: () => boolean;
+};
+
 /**
  * The header row: the file's glyph and name, then Open (the one primary),
  * Export, Copy link, Details, "…" and Close. Rename edits the name in place.
@@ -213,10 +231,16 @@ export function PreviewHeader({
   position,
   onCommandsChange,
   onOpenHome,
+  onOpenPlan,
+  initialHome,
+  paneWidth,
 }: {
   preview: Preview;
-  /** Set when the viewer steps through several files. */
+  /** The place in a set, in the viewer or at full width. */
   position?: Position | undefined;
+  paneWidth?: PaneWidth | undefined;
+  initialHome?: AttachmentHome | null | undefined;
+  onOpenPlan?: ((id: string) => void) | undefined;
   /** Whether the Details panel is open, and the switch. */
   details: { shown: boolean; toggle: () => void };
   /** A compact window: Export moves under "…". */
@@ -237,6 +261,20 @@ export function PreviewHeader({
   onRenamingChange: (renaming: boolean) => void;
 }) {
   const { file, info, busy, external, uploadedCopy, workspace } = preview;
+  const home = info?.home ?? initialHome;
+  const expanded = paneWidth?.expanded ?? false;
+  const plan = expanded ? home?.plan : null;
+  const widthToggle = useRef<HTMLButtonElement>(null);
+  const focusWidthToggle = useRef(false);
+  const toggleWidth = () => {
+    focusWidthToggle.current = true;
+    if (!paneWidth?.toggle()) focusWidthToggle.current = false;
+  };
+  useLayoutEffect(() => {
+    if (!focusWidthToggle.current) return;
+    focusWidthToggle.current = false;
+    widthToggle.current?.focus({ preventScroll: true });
+  }, [expanded]);
   const family = fileType(
     file?.original_filename ?? "",
     info?.media_type,
@@ -296,7 +334,15 @@ export function PreviewHeader({
       title={file?.display_name ?? "Attachment"}
       titleLevel={2}
       leading={
-        pane ? (
+        expanded ? (
+          <IconButton
+            ref={widthToggle}
+            label="Show the Files list"
+            onClick={toggleWidth}
+          >
+            <PanelLeft />
+          </IconButton>
+        ) : pane ? (
           <IconButton
             label="Back to Files"
             shortcut={shortcutLabel("attachments-back")}
@@ -319,9 +365,30 @@ export function PreviewHeader({
           />
         ) : (
           <span className="attachment-preview-crumb">
-            {info?.home && (
-              <HomeCrumb home={info.home} onOpenHome={onOpenHome} />
+            {plan && (
+              <>
+                <span className="attachment-preview-plan">
+                  <Tooltip content={plan.name} overflowOnly>
+                    {onOpenPlan ? (
+                      <Button
+                        variant="ghost"
+                        size="inline"
+                        className="min-w-0 max-w-full"
+                        onClick={() => onOpenPlan(plan.id)}
+                      >
+                        <span className="truncate">{plan.name}</span>
+                      </Button>
+                    ) : (
+                      <span className="truncate">{plan.name}</span>
+                    )}
+                  </Tooltip>
+                </span>
+                <span aria-hidden="true" className="text-muted-foreground">
+                  /
+                </span>
+              </>
             )}
+            {home && <HomeCrumb home={home} onOpenHome={onOpenHome} />}
             <span aria-hidden="true" className="ui-pane-header-icon">
               <FileIcon family={family} />
             </span>
@@ -335,7 +402,20 @@ export function PreviewHeader({
       actions={
         !renaming && (
           <span className="attachment-preview-actions">
-            {position && <BrowseControls position={position} />}
+            {paneWidth && !expanded && (
+              <span className="attachment-preview-browse">
+                <IconButton
+                  ref={widthToggle}
+                  label="View full width"
+                  onClick={toggleWidth}
+                >
+                  <Maximize />
+                </IconButton>
+              </span>
+            )}
+            {position && (
+              <BrowseControls position={position} vertical={expanded} />
+            )}
             {openButton &&
               (blocked ? (
                 <Tooltip content={blocked}>

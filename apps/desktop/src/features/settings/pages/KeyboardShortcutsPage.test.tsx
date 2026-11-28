@@ -135,6 +135,7 @@ test("keys use platform glyphs and are read as words", () => {
     screen.getAllByRole("img", { name: "Up arrow or Down arrow or J or K" })
       .length,
   ).toBe(1);
+  fireEvent.change(filter(), { target: { value: "group or stack" } });
   expect(
     screen.getByRole("img", { name: "Left arrow or Right arrow" }),
   ).toBeTruthy();

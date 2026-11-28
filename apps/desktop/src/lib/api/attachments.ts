@@ -522,6 +522,11 @@ export const attachments = {
       await invoke("current_work_attachments"),
     );
   },
+  async homeSet(id: string) {
+    return z
+      .array(attachmentBrowseRowSchema)
+      .parse(await invoke("attachment_home_set", { id }));
+  },
   async finished(offset: number) {
     return z
       .array(attachmentBrowseRowSchema)

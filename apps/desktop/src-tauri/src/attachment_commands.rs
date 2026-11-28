@@ -425,6 +425,15 @@ pub fn current_work_attachments() -> Result<ticketd_core::AttachmentCurrentWork,
 }
 
 #[tauri::command(async)]
+pub fn attachment_home_set(
+    id: String,
+) -> Result<Vec<ticketd_core::AttachmentBrowseRow>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.attachment_home_set(&id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
 pub fn finished_attachments(
     limit: u32,
     offset: u32,

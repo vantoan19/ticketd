@@ -7,6 +7,10 @@ import {
 } from "@/lib/api/describe-failure";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { applyAttachmentOpens } from "./attachment-opens";
+import {
+  attachmentEntryIds,
+  attachmentListEntries,
+} from "./attachment-list-entries";
 import { ATTACHMENT_PAGE } from "./use-attachment-search";
 
 export function useAttachmentWork(
@@ -68,11 +72,13 @@ export function useAttachmentWork(
   };
   const groups = (work?.groups ?? []).map((group) => {
     const id = group.plan ? `plan:${group.plan.id}` : "open-tickets";
+    const files = applyAttachmentOpens(group.files, openedHere);
     return {
       ...group,
-      files: applyAttachmentOpens(group.files, openedHere),
+      files,
       id,
       open: folds.isOpen(id),
+      entries: attachmentListEntries(files, id),
     };
   });
   const visibleFiles = [
@@ -80,13 +86,14 @@ export function useAttachmentWork(
     ...finished.rows,
     ...unused.rows,
   ];
+  const finishedEntries = attachmentListEntries(finished.rows, "finished");
   const visibleIds = [
     ...groups.flatMap((group) => [
       group.id,
-      ...(group.open ? group.files.map(({ attachment }) => attachment.id) : []),
+      ...(group.open ? attachmentEntryIds(group.entries, folds.isOpen) : []),
     ]),
     ...(finishedCount > 0
-      ? ["finished", ...finished.rows.map(({ attachment }) => attachment.id)]
+      ? ["finished", ...attachmentEntryIds(finishedEntries, folds.isOpen)]
       : []),
     ...(unusedCount > 0
       ? ["unused", ...unused.rows.map(({ attachment }) => attachment.id)]
@@ -96,8 +103,9 @@ export function useAttachmentWork(
     work,
     failure,
     groups,
-    setOpen: folds.setOpen,
+    folds,
     finished,
+    finishedEntries,
     unused,
     unusedCount,
     finishedCount,

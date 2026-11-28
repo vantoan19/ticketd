@@ -9,8 +9,8 @@
   min-width: 0;
 }
 .attachment-workspace {
-  /* Measured by lib/width-queries (data-width), not a query container: WebKit
-     restyles a container's whole subtree each time it resizes. */
+  /* The workspace measures itself. WebKit restyles a query container's whole
+     subtree each time it resizes. */
   contain: inline-size layout style;
   display: flex;
   flex: 1 1 0;
@@ -26,7 +26,7 @@
   min-height: 0;
   min-width: 0;
 }
-.attachment-workspace[data-empty] .attachment-list-pane {
+.attachment-workspace:is([data-empty], [data-narrow]) .attachment-list-pane {
   flex: 1 1 auto;
   width: auto;
 }
@@ -104,6 +104,60 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.attachment-stack-header {
+  position: relative;
+}
+.attachment-stack-toggle {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+}
+.attachment-stack-header[data-expanded] .attachment-stack-toggle {
+  right: auto;
+  left: 2px;
+}
+.attachment-stack-header[data-expanded] .attachment-mrow-main {
+  min-height: 36px;
+  gap: 6px;
+  padding: 4px 8px 4px 36px;
+}
+.attachment-stack-header [data-slot="count"] {
+  margin-inline-start: auto;
+}
+.attachment-stack-source {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.attachment-stack-files {
+  padding-block-start: 0;
+  padding-inline: 18px 0;
+}
+.attachment-stack-stills {
+  position: relative;
+  width: 48px;
+  height: 40px;
+  flex: none;
+}
+.attachment-stack-stills .file-thumb {
+  position: absolute;
+  top: 7px;
+  left: 8px;
+}
+.attachment-stack-stills .file-thumb:first-child {
+  z-index: 1;
+  top: 9px;
+}
+.attachment-stack-stills .file-thumb:nth-child(2) {
+  left: 3px;
+  transform: rotate(-12deg);
+}
+.attachment-stack-stills .file-thumb:nth-child(3) {
+  left: 12px;
+  transform: rotate(12deg);
+}
 .attachment-mrow-actions {
   position: absolute;
   top: 4px;
@@ -123,14 +177,7 @@
     visibility: visible;
   }
 }
-:where(.attachment-workspace[data-width~="max-879"]) .attachment-list-pane {
-  flex: 1 1 auto;
-  width: auto;
-}
-.attachment-workspace:where([data-width~="max-879"])[data-open]
-  .attachment-list-pane,
-.attachment-workspace:where([data-width~="max-879"]):not([data-open])
-  .attachment-detail-pane {
+.attachment-workspace > [hidden] {
   display: none;
 }
 /* Clean up: one list with the choice on the left. */
