@@ -491,6 +491,7 @@ export function TicketContextLine({
             type="button"
             variant="ghost"
             size="compact"
+            className="ticket-rail-add"
           >
             <Plus aria-hidden="true" /> Add property
           </Button>
