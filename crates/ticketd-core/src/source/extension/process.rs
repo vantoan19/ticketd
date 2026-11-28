@@ -200,6 +200,9 @@ impl Process {
         limits: CallBudget,
         control: &mut CallControl<'_>,
     ) -> Result<Result<Value, SourceError>, Fault> {
+        if let Some(refresh) = control.refresh {
+            refresh.begin_call();
+        }
         let started = Instant::now();
         let hard = started + limits.hard;
         let hard = control.deadline.map_or(hard, |deadline| hard.min(deadline));

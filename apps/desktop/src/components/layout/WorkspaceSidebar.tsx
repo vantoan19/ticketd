@@ -63,7 +63,6 @@ import {
 import { ContextGraphNavigation } from "@/features/documents/navigation";
 import { setPreference, usePreferences } from "@/lib/preferences";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { SourceStatusFooter } from "@/components/layout/SourceStatusFooter";
 import { SidebarSettingsButton } from "@/components/layout/SidebarSettingsButton";
 import { SidebarSyncStatus } from "@/features/sync-status/SidebarSyncStatus";
 import { useChatFeature } from "@/features/chats/use-chats";
@@ -696,7 +695,6 @@ export function WorkspaceSidebar({
         className="sidebar-footer"
         data-responsive-navigation="navigation"
       >
-        <SourceStatusFooter />
         <nav aria-label="Workspace controls" className="sidebar-footer-actions">
           <SidebarSettingsButton
             current={view === "settings"}

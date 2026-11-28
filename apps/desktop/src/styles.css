@@ -2007,42 +2007,6 @@ html[data-window-bar] {
 .sidebar-footer .sidebar-nav {
   margin-top: 0;
 }
-.sidebar-sources {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 0 8px 8px;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: 16px;
-}
-.sidebar-source {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-}
-.sidebar-source > span,
-.sidebar-source-line {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--secondary-foreground);
-}
-.sidebar-source-line {
-  padding: 0;
-  font: inherit;
-  text-align: left;
-}
-.sidebar-source-line:hover {
-  color: var(--foreground);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.sidebar-source-line:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
-}
 /* The top row holds the wordmark and two buttons, which the rail stacks. Each
    sits at an explicit place so the move between the two arrangements is a
    transition and the rows below follow the height: the New ticket button drops
@@ -2408,34 +2372,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .sidebar[data-collapsed] .new-ticket-split > button:last-child {
   width: 32px;
   height: 20px;
-}
-.sidebar[data-collapsed] .sidebar-sources {
-  align-items: center;
-  padding: 0 0 8px;
-}
-/* The dot stands for the line, which keeps its name and tooltip; Retry stays. */
-.sidebar[data-collapsed] .sidebar-source-line {
-  justify-content: center;
-  width: 36px;
-  height: 32px;
-  font-size: 0;
-}
-.sidebar[data-collapsed] .sidebar-source-label {
-  font-size: 0;
-}
-.sidebar[data-collapsed] .sidebar-source-line small {
-  display: none;
-}
-.sidebar[data-collapsed] .sidebar-source > button:not(.sidebar-source-line) {
-  width: 36px;
-  padding-inline: 0;
-  margin-left: 0;
-}
-/* A word that only opens the line's page (Set up, Open, Sign in) would not fit
-   the 36px rail; the dot's tooltip names it and the line opens the page. Retry
-   fits and acts in place, so it stays, centred under the dots. */
-.sidebar[data-collapsed] .sidebar-source > [data-rail-hidden] {
-  display: none;
 }
 /* One inset, elevated panel holds every view; the canvas shows around it. */
 .content-panel {
@@ -3359,33 +3295,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   padding: 12px 8px;
 }
 
-.sidebar-source-line {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 8px;
-  width: 100%;
-  border-radius: var(--radius);
-}
-.sidebar-source-line:hover {
-  background: var(--accent);
-  text-decoration: none;
-}
-.sidebar-source-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--text-ui);
-  line-height: 20px;
-}
-.sidebar-source-line small {
-  font-size: var(--text-caption);
-  line-height: 16px;
-}
-.sidebar-source > .ui-button {
-  margin-left: -4px;
-}
 .markdown-preview .task-list-item {
   list-style: none;
 }

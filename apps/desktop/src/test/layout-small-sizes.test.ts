@@ -6,23 +6,10 @@ import { expect, it } from "vitest";
 // rail). jsdom has no layout, so each rule is asserted where it is written.
 const src = (...parts: string[]) =>
   readFileSync(join(__dirname, "..", ...parts), "utf8");
-const css = src("styles.css");
 const block = (text: string, selector: string) =>
   new RegExp(`${selector.replace(/[.[\]()>=]/g, "\\$&")} [{]([^}]*)[}]`).exec(
     text,
   )?.[1] ?? "";
-
-it("the folded rail centres a line's action and hides the words that only repeat the line", () => {
-  expect(
-    block(
-      css,
-      ".sidebar[data-collapsed] .sidebar-source > button:not(.sidebar-source-line)",
-    ),
-  ).toMatch(/margin-left: 0;/);
-  expect(
-    block(css, ".sidebar[data-collapsed] .sidebar-source > [data-rail-hidden]"),
-  ).toMatch(/display: none;/);
-});
 
 it("the Ticket sources table keeps one line per cell and drops the sign-in column when narrow", () => {
   const table = src("features", "settings", "pages", "sources-table.css");

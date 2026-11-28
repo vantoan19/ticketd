@@ -2592,12 +2592,13 @@ test("the source filter narrows list and counts together without a header Refres
   expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
 });
 
-test("the sidebar footer follows persisted source health and keeps the list", async () => {
+test("the sidebar popup follows persisted source health and keeps the list", async () => {
   let health: SourceHealth = {
     refreshing: false,
     sources: [
       {
         provider: "github",
+        connection_id: "github-2",
         last_attempt_at: "2026-02-01T00:10:00Z",
         last_refreshed_at: "2026-02-01T00:00:00Z",
         error: { code: "unavailable", message: "Network is down." },
@@ -2617,6 +2618,7 @@ test("the sidebar footer follows persisted source health and keeps the list", as
         ...githubSource,
         saved: {
           provider: "github",
+          id: "github-2",
           config: { repositories: ["o/r"] },
           account: "octo",
           saved_at: "2026-02-01T00:00:00Z",
@@ -2625,21 +2627,22 @@ test("the sidebar footer follows persisted source health and keeps the list", as
     ],
     source_health: () => health,
   });
-  const footer = screen.getByRole("group", { name: "Ticket sources" });
-  expect(within(footer).getByText("1 source issue")).toBeTruthy();
-  // The failure never empties the list.
+  fireEvent.click(screen.getByRole("button", { name: /Sync status:/ }));
+  const sources = screen.getByRole("region", { name: "Ticket sources" });
+  expect(
+    within(sources).getByRole("button", {
+      name: "GitHub",
+      description: "Unavailable",
+    }),
+  ).toBeTruthy();
+  // The failure keeps the saved ticket list visible.
   expect(screen.getByText("First")).toBeTruthy();
-  // A refresh started elsewhere (startup or periodic) shows up on the next poll.
-  health = { ...health, refreshing: true };
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(2100);
-  });
-  expect(within(footer).getByText("Refreshing GitHub…")).toBeTruthy();
   health = {
     refreshing: false,
     sources: [
       {
         provider: "github",
+        connection_id: "github-2",
         last_attempt_at: "2026-02-01T00:20:00Z",
         last_refreshed_at: "2026-02-01T00:20:00Z",
         error: null,
@@ -2654,8 +2657,9 @@ test("the sidebar footer follows persisted source health and keeps the list", as
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2100);
   });
-  expect(within(footer).queryByText("GitHub unavailable")).toBeNull();
-  expect(within(footer).getByText(/GitHub synced/)).toBeTruthy();
+  expect(
+    within(sources).getByRole("button", { name: "GitHub", description: /ago/ }),
+  ).toBeTruthy();
 });
 
 test("the header counts within a status while J and K walk the whole list", async () => {
