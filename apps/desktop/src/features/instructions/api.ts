@@ -2,6 +2,7 @@ import {
   documentSchema,
   documentSummarySchema,
   instructionTopicSchema,
+  type InstructionTopic,
 } from "@/features/documents/api";
 import { invoke } from "@/lib/api/bridge-failure";
 import { read, useRead } from "@/lib/workspace-reads";
@@ -34,6 +35,10 @@ export function useWorkspaceInstructions() {
 }
 
 export const instructions = {
+  createTopic: async (topic: InstructionTopic, requestId: string) =>
+    documentSchema.parse(
+      await invoke("create_topic_instructions", { topic, requestId }),
+    ),
   createGuide: async (requestId: string) =>
     documentSchema.parse(await invoke("create_workflow_guide", { requestId })),
   chooseGuide: (id: string | null, requestId: string) =>
