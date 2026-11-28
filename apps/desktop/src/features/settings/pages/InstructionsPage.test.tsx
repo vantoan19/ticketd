@@ -80,7 +80,8 @@ function renderInstructions(
         return {
           active_guide_id: activeGuideId,
           guides: guides.filter((item) => !item.trashed),
-          trashed_guide: guides.find((item) => item.id === trashedGuideId) ?? null,
+          trashed_guide:
+            guides.find((item) => item.id === trashedGuideId) ?? null,
           topics: [],
         };
       case "create_workflow_guide":
@@ -337,8 +338,9 @@ test("duplicates the saved draft without choosing it and opens the copy in Docum
   expect(screen.getByText("Everyday workflow")).toBeTruthy();
 });
 
-
-async function trashOpenWorkflowGuide(user: ReturnType<typeof userEvent.setup>) {
+async function trashOpenWorkflowGuide(
+  user: ReturnType<typeof userEvent.setup>,
+) {
   const editor = await screen.findByRole("dialog", { name: "Workflow guide" });
   await user.click(
     within(editor).getByRole("button", { name: "Workflow guide actions" }),
@@ -346,7 +348,10 @@ async function trashOpenWorkflowGuide(user: ReturnType<typeof userEvent.setup>) 
   const menu = screen.getByRole("menu");
   const actions = within(menu).getAllByRole("menuitem");
   expect(actions.at(-1)?.textContent).toBe("Move to Trash");
-  await user.click(within(menu).getByRole("menuitem", { name: "Move to Trash" }));
+  expect(within(menu).getByRole("separator")).toBeTruthy();
+  await user.click(
+    within(menu).getByRole("menuitem", { name: "Move to Trash" }),
+  );
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 }
 
@@ -376,4 +381,68 @@ test("undoes moving the chosen guide to Trash and puts it back in use", async ()
     wasActive: true,
     requestId: expect.any(String),
   });
+});
+
+test("restores a guide from its row without putting it back in use", async () => {
+  renderInstructions([everydayGuide], everydayGuide.id);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Open" }));
+  await trashOpenWorkflowGuide(user);
+  await screen.findByText("Everyday workflow was moved to Trash.");
+  expect(screen.getByText("No guide")).toBeTruthy();
+
+  await user.click(screen.getByRole("button", { name: "Restore" }));
+
+  await screen.findByText("Restored Everyday workflow");
+  expect(invoke).toHaveBeenCalledWith("set_document_trashed", {
+    id: everydayGuide.id,
+    trashed: false,
+    requestId: expect.any(String),
+  });
+  await user.click(await screen.findByRole("button", { name: "Choose" }));
+  expect(screen.getByRole("menuitemradio", { checked: true }).textContent).toBe(
+    "No guide",
+  );
+  expect(
+    screen.getByRole("menuitemradio", {
+      name: "Everyday workflow",
+      checked: false,
+    }),
+  ).toBeTruthy();
+});
+
+test("undoes moving an unused guide to Trash and keeps the current choice", async () => {
+  renderInstructions([everydayGuide], everydayGuide.id);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Open" }));
+  const editor = await screen.findByRole("dialog", { name: "Workflow guide" });
+  await user.click(
+    within(editor).getByRole("button", { name: "Workflow guide actions" }),
+  );
+  await user.click(screen.getByRole("menuitem", { name: "Duplicate" }));
+  await screen.findByRole("button", { name: "Use this guide" });
+
+  await trashOpenWorkflowGuide(user);
+  const message = await screen.findByText(
+    "Moved Everyday workflow copy to Trash",
+  );
+  expect(message.closest('[role="status"]')).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+
+  await screen.findByText("Restored Everyday workflow copy");
+  expect(invoke).toHaveBeenCalledWith("undo_trash_workflow_guide", {
+    id: "copy-id",
+    wasActive: false,
+    requestId: expect.any(String),
+  });
+  await user.click(await screen.findByRole("button", { name: "Change" }));
+  expect(screen.getByRole("menuitemradio", { checked: true }).textContent).toBe(
+    "Everyday workflow",
+  );
+  expect(
+    screen.getByRole("menuitemradio", {
+      name: "Everyday workflow copy",
+      checked: false,
+    }),
+  ).toBeTruthy();
 });
