@@ -387,6 +387,32 @@ impl Workspace {
         )
     }
 
+    pub(crate) fn trash_workflow_guide(&mut self, id: &str) -> Result<bool, Error> {
+        self.live_workflow_guide(id)?;
+        let was_active = self.connection.query_row(
+            "SELECT active_guide_id IS ?2 FROM workspace_instructions WHERE id = ?1",
+            params![SETTINGS_ID, id],
+            |row| row.get(0),
+        )?;
+        self.set_document_trashed(id, true)?;
+        Ok(was_active)
+    }
+
+    pub(crate) fn undo_trash_workflow_guide(
+        &mut self,
+        id: &str,
+        was_active: bool,
+    ) -> Result<Document, Error> {
+        let guide = self.set_document_trashed(id, false)?;
+        if guide.role != Some(DocumentRole::WorkflowGuide) {
+            return Err(Error::NotWorkflowGuide(id.to_owned()));
+        }
+        if was_active {
+            self.choose_workflow_guide(Some(id))?;
+        }
+        Ok(guide)
+    }
+
     fn live_workflow_guide(&self, id: &str) -> Result<Document, Error> {
         let document = self.show_document(id)?;
         if document.trashed {

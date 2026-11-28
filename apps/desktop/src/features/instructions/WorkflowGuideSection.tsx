@@ -27,6 +27,7 @@ import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import { useWrote, type ReadState } from "@/lib/workspace-reads";
 import { instructions, type WorkspaceInstructions } from "./api";
 import { InstructionsEditor } from "./InstructionsEditor";
+import { useInstructionTrash } from "./use-instruction-trash";
 
 export function WorkflowGuideSection({
   instructions: read,
@@ -34,6 +35,7 @@ export function WorkflowGuideSection({
   instructions: ReadState<WorkspaceInstructions>;
 }) {
   const wrote = useWrote();
+  const { pendingId: trashPendingId, setTrashed } = useInstructionTrash();
   const blockedReason = editingBlockedReason(useWorkspaceState());
   const requestId = useRef<string | null>(null);
   const running = useRef(false);
@@ -41,6 +43,7 @@ export function WorkflowGuideSection({
   const writeButton = useRef<HTMLButtonElement>(null);
   const newGuideButton = useRef<HTMLButtonElement>(null);
   const chooseButton = useRef<HTMLButtonElement>(null);
+  const restoreButton = useRef<HTMLButtonElement>(null);
   const checkedChoice = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{
@@ -58,7 +61,8 @@ export function WorkflowGuideSection({
   );
   const updated = active?.updated_at ? listTime(active.updated_at) : null;
   const hasGuides = !!value?.guides.length;
-  const empty = value && !hasGuides && !value.trashed_guide;
+  const trashed = value?.trashed_guide;
+  const empty = value && !hasGuides && !trashed;
   const writeBlocked = blockedReason !== null || read.failure !== null;
 
   async function open(id?: string) {
@@ -120,6 +124,18 @@ export function WorkflowGuideSection({
     }
   }
 
+  const description = updated ? (
+    <>
+      Updated <time dateTime={active?.updated_at}>{updated}</time>
+    </>
+  ) : trashed ? (
+    `${trashed.heading} was moved to Trash.`
+  ) : empty ? (
+    "Write down your ticket types, tags and how agents should report their work."
+  ) : !active ? (
+    "Agents follow your requests and their usual rules."
+  ) : undefined;
+
   return (
     <SettingsSection
       title="Workflow guide"
@@ -172,17 +188,7 @@ export function WorkflowGuideSection({
             title={
               active?.heading ?? (empty ? "No workflow guide yet" : "No guide")
             }
-            description={
-              updated ? (
-                <>
-                  Updated <time dateTime={active?.updated_at}>{updated}</time>
-                </>
-              ) : empty ? (
-                "Write down your ticket types, tags and how agents should report their work."
-              ) : !active ? (
-                "Agents follow your requests and their usual rules."
-              ) : undefined
-            }
+            description={description}
             trailing={
               empty ? (
                 <Button
@@ -209,6 +215,20 @@ export function WorkflowGuideSection({
                       onClick={() => void open(active.id)}
                     >
                       Open
+                    </Button>
+                  )}
+                  {trashed && (
+                    <Button
+                      ref={restoreButton}
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      busy={trashPendingId === trashed.id}
+                      disabled={writeBlocked}
+                      title={blockedReason ?? undefined}
+                      onClick={() => void setTrashed(trashed, false)}
+                    >
+                      Restore
                     </Button>
                   )}
                   {hasGuides && (
@@ -280,7 +300,8 @@ export function WorkflowGuideSection({
               ? editor.opener
               : (openButton.current ??
                 chooseButton.current ??
-                writeButton.current)
+                writeButton.current ??
+                restoreButton.current)
           }
         />
       )}

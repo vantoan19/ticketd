@@ -315,3 +315,70 @@ fn applying_synced_trash_clears_the_guide_and_moves_the_change_token() {
     assert!(workspace.instructions().unwrap().trashed_guide.is_none());
     assert!(workspace.active_workflow_guide().unwrap().is_none());
 }
+
+#[test]
+fn undo_restores_the_guides_and_only_reselects_the_guide_that_was_active_at_trash() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let active = created(
+        workspace
+            .write(None, WriteRequest::CreateWorkflowGuide)
+            .unwrap(),
+    );
+    let inactive = created(
+        workspace
+            .write(None, WriteRequest::CreateWorkflowGuide)
+            .unwrap(),
+    );
+
+    for (guide, was_active) in [(&inactive, false), (&active, true)] {
+        let trash = || WriteRequest::TrashWorkflowGuide {
+            id: guide.id.clone(),
+        };
+        let undo = || WriteRequest::UndoTrashWorkflowGuide {
+            id: guide.id.clone(),
+            was_active,
+        };
+        let trash_id = format!("trash-{}", guide.id);
+        let undo_id = format!("undo-{}", guide.id);
+        let trashed = workspace.write(Some(&trash_id), trash()).unwrap();
+        assert_eq!(trashed, WriteResult::WorkflowGuideTrashed { was_active });
+        assert!(workspace.show_document(&guide.id).unwrap().trashed);
+        assert_eq!(
+            workspace.instructions().unwrap().active_guide_id,
+            (!was_active).then(|| active.id.clone())
+        );
+
+        let restored = workspace.write(Some(&undo_id), undo()).unwrap();
+        assert_eq!(restored, WriteResult::Document(guide.clone()));
+        assert_eq!(
+            workspace.active_workflow_guide().unwrap().unwrap().id,
+            active.id
+        );
+
+        // Replaying either write returns its saved result without reapplying it.
+        assert_eq!(workspace.write(Some(&trash_id), trash()).unwrap(), trashed);
+        assert!(!workspace.show_document(&guide.id).unwrap().trashed);
+        workspace
+            .write(
+                None,
+                WriteRequest::ChooseWorkflowGuide {
+                    id: Some(inactive.id.clone()),
+                },
+            )
+            .unwrap();
+        assert_eq!(workspace.write(Some(&undo_id), undo()).unwrap(), restored);
+        assert_eq!(
+            workspace.active_workflow_guide().unwrap().unwrap().id,
+            inactive.id
+        );
+        workspace
+            .write(
+                None,
+                WriteRequest::ChooseWorkflowGuide {
+                    id: Some(active.id.clone()),
+                },
+            )
+            .unwrap();
+    }
+}

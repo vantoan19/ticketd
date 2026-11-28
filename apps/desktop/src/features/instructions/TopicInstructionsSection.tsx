@@ -1,7 +1,6 @@
-import { Plus, Trash2 } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -178,33 +177,6 @@ export function TopicInstructionsSection({
           document={editor.document}
           newlyCreated={editor.newlyCreated}
           metadata={`Agents read these right before ${topicCopy[editor.topic].before}.`}
-          menuActions={(afterSave) => (
-            <DropdownMenuItem
-              variant="destructive"
-              disabled={blockedReason !== null || trashPendingId !== null}
-              reason={blockedReason}
-              onSelect={() =>
-                afterSave((saved) => {
-                  void setTrashed(
-                    {
-                      id: saved.id,
-                      heading: saved.title ?? saved.heading ?? "Instructions",
-                    },
-                    true,
-                    {
-                      onSettled: () =>
-                        setEditor((current) =>
-                          current === editor ? null : current,
-                        ),
-                    },
-                  );
-                })
-              }
-            >
-              <Trash2 aria-hidden="true" />
-              Move to Trash
-            </DropdownMenuItem>
-          )}
           onClose={() => setEditor(null)}
           resolveReturnFocus={() =>
             rowButtons.current.get(editor.topic) ?? null

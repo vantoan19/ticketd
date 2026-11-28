@@ -3,16 +3,15 @@ import { useStatusLine } from "@/components/ui/use-status-line";
 import { documents, type DocumentSummary } from "@/features/documents/api";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { useWrote } from "@/lib/workspace-reads";
+import { instructions } from "./api";
 
-type Target = Pick<DocumentSummary, "id" | "heading">;
+type Target = Pick<DocumentSummary, "id" | "heading" | "role">;
 type MoveOptions = {
   /** Closes the saved editor so the pane's outcome and Retry are reachable. */
   onSettled?: () => void;
-  /** A chosen guide restores and selects itself in one core write. */
-  undo?: (id: string, requestId: string) => Promise<unknown>;
 };
 
-/** Runs a Settings Trash transition and reports it in the pane's status line. */
+/** Runs an instruction Trash transition and reports it in the pane's status line. */
 export function useInstructionTrash() {
   const wrote = useWrote();
   const statusLine = useStatusLine();
@@ -30,14 +29,22 @@ export function useInstructionTrash() {
     setPendingId(target.id);
     const restored = { message: `Restored ${target.heading}` };
     try {
-      await documents.setTrashed(target.id, trashed, requestId);
+      let wasActive: boolean | undefined;
+      if (trashed && target.role?.kind === "workflow_guide")
+        wasActive = await instructions.trashGuide(target.id, requestId);
+      else await documents.setTrashed(target.id, trashed, requestId);
       await wrote();
       if (trashed) {
         const undoRequestId = crypto.randomUUID();
         statusLine.show({
           message: `Moved ${target.heading} to Trash`,
           undo: async () => {
-            if (options.undo) await options.undo(target.id, undoRequestId);
+            if (wasActive !== undefined)
+              await instructions.undoTrashGuide(
+                target.id,
+                wasActive,
+                undoRequestId,
+              );
             else await documents.setTrashed(target.id, false, undoRequestId);
             await wrote();
             statusLine.show(restored);

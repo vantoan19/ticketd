@@ -47,4 +47,8 @@ export const instructions = {
     documentSchema.parse(
       await invoke("duplicate_workflow_guide", { id, requestId }),
     ),
+  trashGuide: async (id: string, requestId: string) =>
+    z.boolean().parse(await invoke("trash_workflow_guide", { id, requestId })),
+  undoTrashGuide: (id: string, wasActive: boolean, requestId: string) =>
+    invoke<void>("undo_trash_workflow_guide", { id, wasActive, requestId }),
 };

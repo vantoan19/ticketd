@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { TestReads } from "@/lib/workspace-reads/testing";
 import {
   act,
   cleanup,
@@ -53,7 +54,9 @@ function show(chat: MockChat, request: ChatRequest, then?: ChatRequest) {
       <ChatProvider>
         <Asker request={request} />
         {then && <Asker request={then} label="Then ask to open the Chat" />}
-        <ChatsView />
+        <TestReads>
+          <ChatsView />
+        </TestReads>
       </ChatProvider>
     </ChatClientContext>,
   );

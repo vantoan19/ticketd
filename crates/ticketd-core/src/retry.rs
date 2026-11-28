@@ -63,6 +63,13 @@ pub enum WriteRequest {
     DuplicateWorkflowGuide {
         id: String,
     },
+    TrashWorkflowGuide {
+        id: String,
+    },
+    UndoTrashWorkflowGuide {
+        id: String,
+        was_active: bool,
+    },
     ChangeDocument {
         id: String,
         patch: DocumentPatch,
@@ -313,6 +320,9 @@ pub enum WriteResult {
     Attachment(crate::Attachment),
     Document(Document),
     WorkflowGuideChosen(Option<String>),
+    WorkflowGuideTrashed {
+        was_active: bool,
+    },
     Ticket(Ticket),
     Tickets(Vec<Ticket>),
     SendBack(crate::SendBackOutcome),
@@ -541,6 +551,12 @@ impl Workspace {
             }
             WriteRequest::DuplicateWorkflowGuide { id } => {
                 WriteResult::Document(self.duplicate_workflow_guide(&id)?)
+            }
+            WriteRequest::TrashWorkflowGuide { id } => WriteResult::WorkflowGuideTrashed {
+                was_active: self.trash_workflow_guide(&id)?,
+            },
+            WriteRequest::UndoTrashWorkflowGuide { id, was_active } => {
+                WriteResult::Document(self.undo_trash_workflow_guide(&id, was_active)?)
             }
             WriteRequest::ChangeDocument { id, patch } => {
                 WriteResult::Document(self.change_document(&id, patch)?)
