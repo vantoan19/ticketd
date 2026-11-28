@@ -259,7 +259,7 @@ pub(super) fn unpublished_membership(
 }
 
 pub(super) fn uses_membership(record: &SyncRecord, changed: &BTreeSet<String>) -> bool {
-    !changed.is_empty() && !assignment_names(record).is_disjoint(changed)
+    !changed.is_empty() && !assignment_names(record, &BTreeMap::new()).is_disjoint(changed)
 }
 
 fn layout(record: &SyncRecord) -> Result<Layout, Error> {
@@ -481,16 +481,21 @@ pub(crate) fn decode_values(record: &mut SyncRecord) -> Result<(), Error> {
 }
 
 pub(crate) fn write_values(fields: &BTreeMap<String, SyncValue>) -> BTreeSet<String> {
-    fields
-        .iter()
-        .filter_map(|(field, value)| {
-            let group = group_id(field)?;
-            let SyncValue::Text(tag) = value else {
-                return None;
-            };
-            Some(format!("{group} {tag}"))
-        })
+    encoded_group_values(fields)
+        .map(|(group, tag)| format!("{group} {tag}"))
         .collect()
+}
+
+fn encoded_group_values(
+    fields: &BTreeMap<String, SyncValue>,
+) -> impl Iterator<Item = (&str, &str)> {
+    fields.iter().filter_map(|(field, value)| {
+        let group = group_id(field)?;
+        let SyncValue::Text(tag) = value else {
+            return None;
+        };
+        Some((group, tag.as_str()))
+    })
 }
 
 pub(crate) fn validate_choice(field: &str, value: &SyncValue) -> Result<(), Error> {
@@ -502,18 +507,19 @@ pub(crate) fn validate_choice(field: &str, value: &SyncValue) -> Result<(), Erro
     Err(invalid("invalid ticket tag group value"))
 }
 
-fn assignment_names(record: &SyncRecord) -> BTreeSet<String> {
+fn assignment_names(record: &SyncRecord, pending: &BTreeMap<String, String>) -> BTreeSet<String> {
     let mut names = match record.fields.get("tags") {
         Some(SyncValue::Set(names)) => names.clone(),
         _ => BTreeSet::new(),
     };
-    for (field, value) in &record.fields {
-        if group_id(field).is_some()
-            && let SyncValue::Text(tag) = value
-        {
-            names.insert(tag.clone());
-        }
+    for tag in pending.values() {
+        names.remove(tag);
     }
+    names.extend(
+        encoded_group_values(&record.fields)
+            .filter(|(group, _)| !pending.contains_key(*group))
+            .map(|(_, tag)| tag.to_owned()),
+    );
     names
 }
 
@@ -556,7 +562,11 @@ pub(super) fn project_local(
     record: &mut SyncRecord,
     base: &SyncRecord,
 ) -> Result<(), Error> {
-    let pending = unknown_group_values(connection, base)?;
+    let Some(SyncValue::Set(ordinary)) = record.fields.get("tags") else {
+        return Ok(());
+    };
+    let mut pending = unknown_group_values(connection, base)?;
+    pending.retain(|_, tag| ordinary.contains(tag));
     if pending.is_empty() {
         return Ok(());
     }
@@ -566,20 +576,18 @@ pub(super) fn project_local(
 fn unknown_group_values(
     connection: &Connection,
     record: &SyncRecord,
-) -> Result<Vec<(String, String)>, Error> {
-    let mut values = Vec::new();
-    for (field, value) in &record.fields {
-        if let (Some(group), SyncValue::Text(name)) = (group_id(field), value) {
-            // A group this device has already seen may have been removed or its
-            // members moved. Apply the current layout to that older encoding.
-            let known: bool = connection
-                .prepare_cached(
-                    "SELECT EXISTS(SELECT 1 FROM ticket_tag_sync_known_groups WHERE id = ?1)",
-                )?
-                .query_row([group], |row| row.get(0))?;
-            if !known {
-                values.push((group.to_owned(), name.clone()));
-            }
+) -> Result<BTreeMap<String, String>, Error> {
+    let mut values = BTreeMap::new();
+    for (group, tag) in encoded_group_values(&record.fields) {
+        // A group this device has already seen may have been removed or its
+        // members moved. Apply the current layout to that older encoding.
+        let known: bool = connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM ticket_tag_sync_known_groups WHERE id = ?1)",
+            )?
+            .query_row([group], |row| row.get(0))?;
+        if !known {
+            values.insert(group.to_owned(), tag.to_owned());
         }
     }
     Ok(values)
@@ -588,21 +596,16 @@ fn unknown_group_values(
 fn project_ticket(
     connection: &Connection,
     record: &mut SyncRecord,
-    pending: Vec<(String, String)>,
+    pending: BTreeMap<String, String>,
 ) -> Result<(), Error> {
     let Assignments {
         mut ordinary,
-        mut grouped,
-    } = classify(connection, assignment_names(record))?;
-    for (group, tag) in pending {
-        if ordinary.remove(&tag) {
-            grouped.entry(group).or_default().insert(tag);
-        }
-    }
+        grouped,
+    } = classify(connection, assignment_names(record, &pending))?;
     record
         .fields
         .retain(|field, _| field != "tags" && group_id(field).is_none());
-    if !grouped.is_empty() {
+    if !grouped.is_empty() || !pending.is_empty() {
         record
             .fields
             .insert(GROUP_VALUES.into(), SyncValue::Flag(true));
@@ -618,6 +621,11 @@ fn project_ticket(
             ordinary.extend(names);
         }
     }
+    record.fields.extend(
+        pending
+            .into_iter()
+            .map(|(group, tag)| (group_field(&group), SyncValue::Text(tag))),
+    );
     if !ordinary.is_empty() {
         record
             .fields
@@ -631,10 +639,11 @@ pub(crate) fn ticket_assignments(
     record: &SyncRecord,
     missing: &mut Vec<MissingTarget>,
 ) -> Result<BTreeSet<String>, Error> {
+    let pending = unknown_group_values(connection, record)?;
     let Assignments {
         ordinary: mut wanted,
         grouped,
-    } = classify(connection, assignment_names(record))?;
+    } = classify(connection, assignment_names(record, &pending))?;
     if record.fields.contains_key(GROUP_VALUES) || !grouped.is_empty() {
         connection.execute(
             "INSERT INTO ticket_tag_sync_format (ticket_id) VALUES (?1) ON CONFLICT(ticket_id) DO NOTHING",
@@ -656,6 +665,18 @@ pub(crate) fn ticket_assignments(
             wanted.extend(names);
         }
     }
+    for (group, tag) in pending {
+        // An unseen group can expose its tag as ordinary until the layout
+        // arrives. An existing membership would set a different group.
+        if ticket_tag_groups::group_of(connection, &tag)?.is_some() {
+            missing.push(MissingTarget {
+                field: group_field(&group),
+                id: record.id.clone(),
+            });
+        } else {
+            wanted.insert(tag);
+        }
+    }
     for tag in &wanted {
         tags::ensure_name(connection, tag)?;
     }
@@ -666,7 +687,8 @@ pub(crate) fn has_ambiguous_choices(
     connection: &Connection,
     record: &SyncRecord,
 ) -> Result<bool, Error> {
-    let Assignments { grouped, .. } = classify(connection, assignment_names(record))?;
+    let pending = unknown_group_values(connection, record)?;
+    let Assignments { grouped, .. } = classify(connection, assignment_names(record, &pending))?;
     Ok(grouped.values().any(|names| names.len() > 1))
 }
 
@@ -692,7 +714,9 @@ pub(crate) fn supersede_waiting_choice(
         return Ok(false);
     };
     project(connection, &mut wanted)?;
-    let Assignments { grouped, .. } = classify(connection, assignment_names(&wanted))?;
+    let pending_groups = unknown_group_values(connection, &wanted)?;
+    let Assignments { grouped, .. } =
+        classify(connection, assignment_names(&wanted, &pending_groups))?;
     let candidates = grouped.get(group_id);
     if expected_candidate.is_some_and(|name| {
         !candidates.is_some_and(|values| values.len() > 1 && values.contains(name))
@@ -739,6 +763,7 @@ pub(super) fn waiting_candidates(
             .filter(|name| waiting.membership.get(name).is_some_and(|id| id == group))
             .collect());
     }
-    let Assignments { mut grouped, .. } = classify(connection, assignment_names(record))?;
+    let pending = unknown_group_values(connection, record)?;
+    let Assignments { mut grouped, .. } = classify(connection, assignment_names(record, &pending))?;
     Ok(grouped.remove(group).unwrap_or_default())
 }

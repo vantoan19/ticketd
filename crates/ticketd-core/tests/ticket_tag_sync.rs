@@ -789,3 +789,95 @@ fn a_clear_and_a_competing_value_remain_in_review_when_a_new_group_is_delayed() 
         Some(SyncValue::Text("design".into()))
     );
 }
+
+#[test]
+fn a_tag_moved_to_a_delayed_group_does_not_restore_the_old_groups_cleared_value() {
+    use ticketd_core::{
+        TicketPatch, TicketTagMove, TicketTagMoveDestination, TicketTagMoveTag, WriteRequest,
+        sync::remote::RemoteKind,
+    };
+
+    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    let studio = &mut devices.workspaces[0];
+    let kind = studio
+        .create_ticket_tag_group("Type", &["bug".into(), "design".into()])
+        .unwrap();
+    let ticket = studio.create_ticket("Classified").unwrap();
+    studio.add_tag(&ticket.reference, "bug").unwrap();
+    devices.sync(0);
+    devices.sync(1);
+
+    let studio = &mut devices.workspaces[0];
+    let design = studio
+        .ticket_tag_vocabulary()
+        .unwrap()
+        .tags
+        .into_iter()
+        .find(|tag| tag.name == "design")
+        .unwrap();
+    let change = TicketTagMove {
+        destination: TicketTagMoveDestination::NewGroup {
+            name: "Area".into(),
+            new_tags: Vec::new(),
+        },
+        tags: vec![TicketTagMoveTag {
+            id: design.id,
+            group_id: Some(kind.id),
+        }],
+    };
+    let preview = studio.preview_ticket_tag_move(&change).unwrap();
+    studio
+        .write(
+            Some("move-design-to-area"),
+            WriteRequest::ApplyTicketTagMove {
+                change,
+                basis: preview.basis,
+                choices: Vec::new(),
+            },
+        )
+        .unwrap();
+    studio.add_tag(&ticket.reference, "design").unwrap();
+    studio
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                title: Some("Updated in Studio".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        studio.show_ticket(&ticket.reference).unwrap().tags,
+        ["bug", "design"]
+    );
+    devices.workspaces[1]
+        .remove_tag(&ticket.reference, "bug")
+        .unwrap();
+    devices.sync(0);
+
+    let layout = devices
+        .versions()
+        .into_keys()
+        .find(|key| key.kind == RemoteKind::TicketTagLayout)
+        .unwrap();
+    devices.remote.omit_from_next_listing(&[layout]);
+    devices.sync(1);
+    let laptop = &devices.workspaces[1];
+    assert_eq!(laptop.ticket_tag_vocabulary().unwrap().groups.len(), 1);
+    let saved = laptop.show_ticket(&ticket.reference).unwrap();
+    assert_eq!(saved.title, "Updated in Studio");
+    assert!(saved.tags.is_empty());
+    let deferred_notices = laptop.sync_notices().unwrap();
+
+    devices.sync(1);
+    devices.sync(0);
+    for workspace in &devices.workspaces {
+        assert_eq!(
+            workspace.show_ticket(&ticket.reference).unwrap().tags,
+            ["design"]
+        );
+        assert!(workspace.sync_conflicts().unwrap().is_empty());
+        assert!(workspace.sync_notices().unwrap().is_empty());
+    }
+    assert!(deferred_notices.is_empty());
+}

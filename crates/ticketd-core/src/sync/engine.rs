@@ -1777,10 +1777,12 @@ impl Workspace {
                             &wanted,
                             target,
                         )?;
-                        tag_assignments_waiting
-                            .entry(target.id.clone())
-                            .or_default()
-                            .extend(candidates);
+                        if !candidates.is_empty() {
+                            tag_assignments_waiting
+                                .entry(target.id.clone())
+                                .or_default()
+                                .extend(candidates);
+                        }
                     }
                 }
                 let noted = note_removals(&workspace.connection, &wanted, arrived.contains(&id))?;
