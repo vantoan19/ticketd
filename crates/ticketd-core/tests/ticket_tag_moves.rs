@@ -30,10 +30,7 @@ fn moving_a_tag_without_overlap_keeps_its_identity_and_replays_after_reopening()
         tag_ids: vec![bug.id.clone()],
         ..TicketFilter::default()
     };
-    let saved_by_name = TicketFilter {
-        tags: vec!["bug".into()],
-        ..TicketFilter::default()
-    };
+    let saved_by_name: TicketFilter = serde_json::from_str(r#"{"tags":["bug"]}"#).unwrap();
     let before = workspace.find_ticket_rows(&individual).unwrap();
     assert_eq!(before[0].reference, ticket.reference);
     let change = TicketTagMove {
