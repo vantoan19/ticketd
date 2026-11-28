@@ -4,7 +4,7 @@
   border-top: 1px solid var(--group-hairline);
 }
 
-.ui-button.ui-popover-footer-row {
+.ui-button.ui-button-popover-row {
   width: 100%;
   min-height: 36px;
   justify-content: space-between;
@@ -18,10 +18,10 @@
   white-space: normal;
 }
 
-.ui-button.ui-popover-footer-row:focus-visible {
+.ui-button.ui-button-popover-row:focus-visible {
   outline-offset: -2px;
 }
 
-.ui-popover-footer-row > svg:last-child {
+.ui-button-popover-row > svg:last-child {
   color: var(--muted-foreground);
 }

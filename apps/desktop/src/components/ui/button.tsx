@@ -22,6 +22,7 @@ const buttonVariants = cva(
         default: "h-10 px-4",
         xs: "h-8 px-2",
         compact: "h-7 gap-1.5 px-2.5",
+        "compact-caption": "ui-button-compact-caption h-7 gap-1.5 px-2.5",
         "compact-wrap":
           "h-auto min-h-7 max-w-full gap-1.5 px-2.5 py-1 whitespace-normal wrap-anywhere text-start",
         "compact-responsive": "ui-button-compact-responsive h-7 gap-1.5 px-2.5",
@@ -32,6 +33,7 @@ const buttonVariants = cva(
         "icon-card": "size-6 [&_svg]:size-3.5",
         "icon-compact": "size-7",
         card: "h-auto p-0",
+        "popover-row": "ui-button-popover-row",
         "icon-sm": "size-8",
         "icon-row-action": "ui-button-icon-row-action size-6",
         "icon-lg": "size-12",
