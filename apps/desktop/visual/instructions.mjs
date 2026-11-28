@@ -1,4 +1,6 @@
+/* global document, getComputedStyle, localStorage, window */
 import assert from "node:assert/strict";
+import { log } from "node:console";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -382,7 +384,7 @@ const output = values.output
   ? path.resolve(values.output)
   : await mkdtemp(path.join(target, "instructions-visual-"));
 await mkdir(output, { recursive: true });
-console.log("Instructions captures: " + output);
+log("Instructions captures: " + output);
 
 let server, browser;
 try {
@@ -463,7 +465,7 @@ try {
             path: path.join(output, theme, board + ".png"),
             animations: "disabled",
           });
-          console.log(theme, board);
+          log(theme, board);
           assert.deepEqual(errors, [], "Browser errors");
         };
         await scenario(page, capture);
