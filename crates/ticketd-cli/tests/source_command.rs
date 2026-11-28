@@ -33,6 +33,44 @@ fn migration_keeps_the_saved_enterprise_repository_host() {
     assert_eq!(cli.run(&["source", "list"])[0]["saved"], Value::Null);
 }
 
+#[test]
+fn migration_keeps_the_saved_github_site_under_a_different_live_host() {
+    let cli = Cli::new();
+    let path = cli.dir.path().join("workspace.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 92).unwrap();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            r#"INSERT INTO tickets (id, reference, title, status)
+           VALUES ('source-ticket', 'T-QZ1', 'Cached title', 'Todo');
+           INSERT INTO source_configurations
+               (provider, configuration, account, contract_version, saved_at, revision)
+           VALUES ('github', '{"repositories":["work/fixtures"]}', 'octo', 1,
+                   '2026-01-01T00:00:00Z', 'old-revision');
+           INSERT INTO external_identities
+               (ticket_id, provider, external_id, locator, display, url, origin, partition)
+           VALUES ('source-ticket', 'github', '123', 'work/fixtures#1', 'work/fixtures#1',
+                   'https://github.com/work/fixtures/issues/1', 'imported', 'work/fixtures');"#,
+        )
+        .unwrap();
+    let output = cli
+        .process(&["source", "github", "status"])
+        .env_remove("TICKETD_GITHUB_API_URL")
+        .env("GH_HOST", "ghe.example")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let workspace = ticketd_core::Workspace::open(path).unwrap();
+    assert_eq!(
+        workspace.github_repositories().unwrap()[0].rule.repository,
+        "github.com/work/fixtures"
+    );
+}
+
 const TOKEN: &str = "ghp_cli_test_secret";
 const SECOND_TOKEN: &str = "ghp_second_cli_test_secret";
 const ISSUE_CREATED_AT: &str = "2026-01-01T00:00:00Z";

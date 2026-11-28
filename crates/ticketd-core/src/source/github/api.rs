@@ -1,7 +1,7 @@
 //! Authenticated requests, conditional reads, and rate limits for GitHub.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
@@ -48,15 +48,22 @@ impl Operation {
 #[derive(Default)]
 struct Shared {
     limits: HashMap<(String, &'static str), Instant>,
-    entries: VecDeque<(CacheKey, Arc<HttpResponse>)>,
+    entries: VecDeque<(CacheKey, CacheEntry)>,
     bytes: usize,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct CacheKey {
     credential: [u8; 32],
     host: String,
     endpoint: String,
+}
+
+#[derive(Clone)]
+struct CacheEntry {
+    // A 304 can update headers without replacing the representation.
+    generation: Arc<()>,
+    response: Arc<HttpResponse>,
 }
 
 impl Shared {
@@ -67,20 +74,63 @@ impl Shared {
             .position(|(candidate, _)| candidate == key)
             && let Some((_, previous)) = self.entries.remove(index)
         {
-            self.bytes -= previous.body.len();
+            self.bytes -= previous.response.body.len();
         }
     }
 
     fn store(&mut self, key: CacheKey, response: HttpResponse) {
         self.remove(&key);
+        if response_forbids_storage(&response) {
+            return;
+        }
         self.bytes += response.body.len();
-        self.entries.push_back((key, Arc::new(response)));
+        self.entries.push_back((
+            key,
+            CacheEntry {
+                generation: Arc::new(()),
+                response: Arc::new(response),
+            },
+        ));
         while self.bytes > CACHE_BYTES || self.entries.len() > CACHE_ENTRIES {
             if let Some((_, evicted)) = self.entries.pop_front() {
-                self.bytes -= evicted.body.len();
+                self.bytes -= evicted.response.body.len();
             }
         }
     }
+    fn revalidate(
+        &mut self,
+        key: &CacheKey,
+        observed: &CacheEntry,
+        headers: BTreeMap<String, String>,
+    ) -> HttpResponse {
+        let current = self.entries.iter_mut().find_map(|(existing, entry)| {
+            (existing == key && Arc::ptr_eq(&entry.generation, &observed.generation))
+                .then_some(entry)
+        });
+        let mut merged = current
+            .as_deref()
+            .unwrap_or(observed)
+            .response
+            .as_ref()
+            .clone();
+        merged.headers.extend(headers);
+        if let Some(current) = current {
+            if response_forbids_storage(&merged) {
+                self.remove(key);
+            } else {
+                current.response = Arc::new(merged.clone());
+            }
+        }
+        merged
+    }
+}
+
+fn response_forbids_storage(response: &HttpResponse) -> bool {
+    response.header("cache-control").is_some_and(|value| {
+        value
+            .split(',')
+            .any(|directive| directive.trim().eq_ignore_ascii_case("no-store"))
+    })
 }
 
 type TokenLookup =
@@ -188,7 +238,10 @@ impl Api {
                 .map(|(_, response)| response.clone())
         });
         let mut headers = request_headers(&token, body.is_some());
-        if let Some(etag) = cached.as_ref().and_then(|response| response.header("etag")) {
+        if let Some(etag) = cached
+            .as_ref()
+            .and_then(|entry| entry.response.header("etag"))
+        {
             headers.push(("If-None-Match".into(), etag.to_owned()));
         }
         let request = HttpRequest {
@@ -218,7 +271,7 @@ impl Api {
                 std::thread::sleep(delay);
                 continue;
             }
-            let mut response = result.map_err(|error| {
+            let response = result.map_err(|error| {
                 if operation == Operation::Write && error.before_send {
                     SourceError::NotSent("Could not reach GitHub. The issue was never sent.".into())
                 } else {
@@ -248,19 +301,13 @@ impl Api {
                 let cached = cached.as_ref().ok_or_else(|| {
                     SourceError::Protocol("GitHub returned 304 without a cached response".into())
                 })?;
-                // A 304 updates metadata for the response that supplied the validator.
-                let mut merged = cached.as_ref().clone();
-                merged.headers.append(&mut response.headers);
                 if let Some(key) = &cache_key
                     && let Ok(mut state) = self.state.lock()
-                    && let Some((_, entry)) = state
-                        .entries
-                        .iter_mut()
-                        .find(|(existing, _)| existing == key)
-                    && Arc::ptr_eq(entry, cached)
                 {
-                    *entry = Arc::new(merged.clone());
+                    return Ok(state.revalidate(key, cached, response.headers));
                 }
+                let mut merged = cached.response.as_ref().clone();
+                merged.headers.extend(response.headers);
                 return Ok(merged);
             }
             if let Some(key) = cache_key
@@ -372,6 +419,125 @@ mod tests {
         assert_eq!(unchanged.header("link"), Some("updated link"));
         assert_eq!(read(&api).header("link"), unchanged.header("link"));
         assert_ne!(read(&api.for_account(Some("other-token"))).body, first.body);
+    }
+
+    #[test]
+    fn concurrent_304s_merge_headers_until_the_representation_changes() {
+        let mut cache = Shared::default();
+        let key = CacheKey {
+            credential: [0; 32],
+            host: "github.com".into(),
+            endpoint: "https://api.github.com/user/repos".into(),
+        };
+        cache.store(
+            key.clone(),
+            HttpResponse {
+                status: 200,
+                headers: [("link".into(), "old page".into())].into(),
+                body: vec![1],
+            },
+        );
+        let observed = cache.entries[0].1.clone();
+
+        cache.revalidate(&key, &observed, BTreeMap::new());
+        cache.revalidate(&key, &observed, [("link".into(), "new page".into())].into());
+        assert_eq!(cache.entries[0].1.response.header("link"), Some("new page"));
+
+        cache.store(
+            key.clone(),
+            HttpResponse {
+                status: 200,
+                body: vec![2],
+                ..Default::default()
+            },
+        );
+        let late = cache.revalidate(
+            &key,
+            &observed,
+            [("link".into(), "obsolete page".into())].into(),
+        );
+        assert_eq!(late.body, [1]);
+        assert_eq!(cache.entries[0].1.response.body, [2]);
+        assert_eq!(cache.entries[0].1.response.header("link"), None);
+    }
+
+    #[test]
+    fn no_store_responses_leave_no_validator_for_the_next_read() {
+        let calls = AtomicUsize::new(0);
+        let api = Api::new(credential, move |request: &HttpRequest| {
+            let call = calls.fetch_add(1, Ordering::Relaxed);
+            assert_eq!(
+                request
+                    .headers
+                    .iter()
+                    .any(|(key, _)| key == "If-None-Match"),
+                call == 2
+            );
+            let mut headers = BTreeMap::from([("etag".into(), r#""one""#.into())]);
+            if call == 0 || call == 2 {
+                headers.insert("cache-control".into(), "private, No-Store".into());
+            }
+            Ok(if call == 2 {
+                HttpResponse {
+                    status: 304,
+                    headers,
+                    ..Default::default()
+                }
+            } else {
+                HttpResponse {
+                    status: 200,
+                    headers,
+                    body: vec![call as u8],
+                }
+            })
+        });
+        let read = || {
+            api.request(
+                "github.com",
+                "https://api.github.com/user/repos",
+                Operation::Read,
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        assert_eq!(read().body, [0]);
+        assert_eq!(read().body, [1]);
+        assert_eq!(read().body, [1]);
+        assert_eq!(read().body, [3]);
+    }
+
+    #[test]
+    fn a_secondary_limit_uses_the_short_fallback_despite_a_primary_reset() {
+        let api = Api::new(credential, |_: &HttpRequest| {
+            let reset = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+                + 3600;
+            Ok(HttpResponse {
+                status: 403,
+                headers: [
+                    ("x-ratelimit-remaining".into(), "100".into()),
+                    ("x-ratelimit-reset".into(), reset.to_string()),
+                ]
+                .into(),
+                body: br#"{"message":"You have exceeded a secondary rate limit."}"#.to_vec(),
+            })
+        });
+        let result = api.request(
+            "github.com",
+            "https://api.github.com/user",
+            Operation::Read,
+            None,
+            None,
+        );
+        assert!(matches!(
+            result,
+            Err(SourceError::RateLimited {
+                retry_after_secs: Some(RATE_LIMIT_FALLBACK)
+            })
+        ));
     }
 
     #[test]

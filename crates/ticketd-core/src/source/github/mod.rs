@@ -1382,20 +1382,19 @@ fn configured_account(config: &ConfigValues) -> Option<&str> {
         .filter(|name| ValueFormat::Handle.is_valid(name))
 }
 
-fn configured_api_url() -> Option<String> {
+fn explicit_api_url() -> Option<String> {
     std::env::var(API_URL_VARIABLE)
         .ok()
         .map(|url| url.trim().trim_end_matches('/').to_owned())
         .filter(|url| !url.is_empty())
-        .or_else(|| {
-            let host = std::env::var("GH_HOST").ok()?;
-            let host = host.trim().to_ascii_lowercase();
-            if host.is_empty() {
-                None
-            } else {
-                Some(api_url_for_host(&host))
-            }
-        })
+}
+
+fn configured_api_url() -> Option<String> {
+    explicit_api_url().or_else(|| {
+        let host = std::env::var("GH_HOST").ok()?;
+        let host = host.trim().to_ascii_lowercase();
+        (!host.is_empty()).then(|| api_url_for_host(&host))
+    })
 }
 
 fn api_url_for_host(host: &str) -> String {
@@ -1444,9 +1443,11 @@ pub(crate) fn legacy_issue_origin_matches(provider: &str, stored: &str, incoming
 pub(super) fn legacy_site(issue_urls: &[String]) -> String {
     // Prior settings did not store the API host. An explicit API gateway can
     // differ from the hostname in a tracker’s human-readable issue links.
-    if let Some(api) = configured_api_url()
-        .filter(|api| url::Url::parse(api).is_ok_and(|url| credential_may_travel(&url)))
-    {
+    if let Some(api) = explicit_api_url().filter(|api| {
+        api.starts_with("https://")
+            || (api.starts_with("http://")
+                && matches!(host_of(api).as_str(), "localhost" | "127.0.0.1" | "[::1]"))
+    }) {
         return site_of(&api);
     }
     let mut sites = issue_urls.iter().filter_map(|text| {
@@ -1863,6 +1864,10 @@ fn retry_after(response: &HttpResponse) -> Option<u64> {
         .and_then(|v| v.trim().parse().ok())
     {
         return Some(seconds);
+    }
+    // Secondary limits can apply while the primary quota is still available.
+    if response.header("x-ratelimit-remaining") != Some("0") {
+        return None;
     }
     let reset: u64 = response.header("x-ratelimit-reset")?.trim().parse().ok()?;
     let now = std::time::SystemTime::now()

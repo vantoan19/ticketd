@@ -189,16 +189,18 @@ impl HttpTransport for UreqTransport {
             message: describe_transport_error(&error).into(),
         })?;
         let status = response.status().as_u16();
-        let headers = response
-            .headers()
-            .iter()
-            .filter_map(|(name, value)| {
-                value
-                    .to_str()
-                    .ok()
-                    .map(|value| (name.as_str().to_ascii_lowercase(), value.to_owned()))
-            })
-            .collect();
+        let mut headers = BTreeMap::<String, String>::new();
+        for (name, value) in response.headers() {
+            let Ok(value) = value.to_str() else { continue };
+            if name.as_str() == "cache-control"
+                && let Some(previous) = headers.get_mut(name.as_str())
+            {
+                previous.push_str(", ");
+                previous.push_str(value);
+            } else {
+                headers.insert(name.as_str().to_owned(), value.to_owned());
+            }
+        }
         let body = response
             .body_mut()
             .with_config()
@@ -234,8 +236,9 @@ where
 mod tests {
     use super::*;
     use std::{
-        io::{BufRead, BufReader, Read, Write},
+        io::{BufRead, BufReader, ErrorKind, Read, Write},
         net::{Ipv4Addr, TcpListener},
+        time::Instant,
     };
 
     #[test]
@@ -243,10 +246,21 @@ mod tests {
         let transport = UreqTransport::new();
         assert!(transport.agent.config().https_only());
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
         let url = format!("http://{}/issues", listener.local_addr().unwrap());
         let response = std::thread::scope(|scope| {
             scope.spawn(move || {
-                let (stream, _) = listener.accept().unwrap();
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(error) if error.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(error) => panic!("fixture did not accept the GitHub request: {error}"),
+                    }
+                };
+                stream.set_nonblocking(false).unwrap();
                 stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
                 let mut reader = BufReader::new(stream);
                 let mut line = String::new();
@@ -261,7 +275,7 @@ mod tests {
                 reader.read_exact(&mut body).unwrap();
                 assert_eq!(&body, b"{}");
                 reader.get_mut().write_all(
-                    b"HTTP/1.1 302 Found\r\nLocation: /moved\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    b"HTTP/1.1 302 Found\r\nLocation: /moved\r\nCache-Control: private\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                 ).unwrap();
             });
             transport.send(&HttpRequest {
@@ -273,5 +287,6 @@ mod tests {
         }).unwrap();
         assert_eq!(response.status, 302);
         assert_eq!(response.header("location"), Some("/moved"));
+        assert_eq!(response.header("cache-control"), Some("private, no-store"));
     }
 }

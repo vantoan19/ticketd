@@ -166,10 +166,16 @@ pub(in crate::source) async fn sign_in(
             if !opened
                 && let Some((_, value)) =
                     line.split_once("Open this URL to continue in your web browser:")
-                && url::Url::parse(value.trim()).is_ok_and(|url| url == expected)
+                && let Ok(url) = url::Url::parse(value.trim())
             {
-                browser(expected.to_string())?;
-                opened = true;
+                if url == expected {
+                    browser(expected.to_string())?;
+                    opened = true;
+                } else if uses_web_app_authorization(&expected, &url) {
+                    return Err(SourceError::Unauthenticated(format!(
+                        "This GitHub host uses browser callback sign-in. Run `gh auth login --web --hostname {host}` in a terminal."
+                    )));
+                }
             }
         }
         if child.wait().await.map_err(process_error)?.success() {
@@ -188,6 +194,13 @@ pub(in crate::source) async fn sign_in(
         result = finished => result.map_err(|_| SourceError::Unavailable("GitHub sign-in timed out. Try again.".into()))?,
         _ = canceled.wait_for(|value| *value) => Err(SourceError::RefreshCanceled),
     }
+}
+
+fn uses_web_app_authorization(expected: &url::Url, proposed: &url::Url) -> bool {
+    proposed.origin() == expected.origin()
+        && proposed.path() == "/login/oauth/authorize"
+        && proposed.username().is_empty()
+        && proposed.password().is_none()
 }
 
 fn sign_in_override(line: &str) -> Option<&'static str> {
@@ -289,6 +302,27 @@ fn process_error(error: io::Error) -> SourceError {
 
 fn missing_output(stream: &str) -> SourceError {
     SourceError::Unavailable(format!("could not capture GitHub CLI {stream}"))
+}
+
+#[cfg(test)]
+#[test]
+fn only_the_configured_github_host_can_report_web_app_authorization() {
+    let expected = url::Url::parse("https://github.example/login/device").unwrap();
+    for (address, fallback) in [
+        (
+            "https://github.example/login/oauth/authorize?state=fixture",
+            true,
+        ),
+        ("https://github.example/login/device", false),
+        ("http://github.example/login/oauth/authorize", false),
+        ("https://other.example/login/oauth/authorize", false),
+        ("https://user@github.example/login/oauth/authorize", false),
+    ] {
+        assert_eq!(
+            uses_web_app_authorization(&expected, &url::Url::parse(address).unwrap()),
+            fallback
+        );
+    }
 }
 
 #[cfg(all(test, unix))]
