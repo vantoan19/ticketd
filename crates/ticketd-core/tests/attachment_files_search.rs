@@ -75,6 +75,14 @@ fn file_names_are_found_before_the_work_the_files_belong_to() {
     assert_eq!(reference.work_count, 2);
     assert_eq!(reference.homes[0].files[0].attachment.id, named.id);
     assert_eq!(reference.homes[0].files[1].attachment.id, attached.id);
+    let plan_files = workspace
+        .search_files(&plan.id, AttachmentState::All, 1)
+        .unwrap();
+    assert_eq!(plan_files.names_count, 0);
+    assert_eq!(plan_files.work_count, 3);
+    assert_eq!(plan_files.homes.len(), 1);
+    assert_eq!(plan_files.homes[0].files.len(), 3);
+
     let id = workspace
         .search_files(&named.id, AttachmentState::All, 50)
         .unwrap();

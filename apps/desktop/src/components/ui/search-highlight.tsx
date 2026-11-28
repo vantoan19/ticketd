@@ -9,19 +9,6 @@ export function SearchHighlight({
   text: string;
   terms: string[];
 }) {
-  const words = queryWords(query);
-  const lower = heading.toLowerCase();
-  return (
-    words.length > 0 &&
-    words.every((word) => lower.includes(word.toLowerCase()))
-  );
-}
-
-/**
- * The text with each occurrence of a query word in a <mark>. The mark's fill and underline
- * come from `.document-list mark`, so a match never relies on colour alone.
- */
-export function highlight(text: string, query: string): ReactNode[] | string {
   const words = terms.filter(Boolean).sort((a, b) => b.length - a.length);
   if (words.length === 0) return text;
   const pattern = new RegExp(
