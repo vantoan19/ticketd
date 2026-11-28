@@ -1214,6 +1214,7 @@ it("offers one breadcrumb back and no second back button", () => {
   expect(close).toHaveBeenCalledOnce();
 });
 it("keeps Link a Document, Create ticket and Open in graph in the menu in Read and Edit", async () => {
+  vi.mocked(documents.version).mockResolvedValue([doc.updated_at, doc.trashed]);
   renderEditor(
     <DocumentEditor initial={doc} onClose={vi.fn()} onOpenGraph={vi.fn()} />,
   );
