@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
+import type { AttachmentFamily } from "@/lib/api/attachments";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 
@@ -39,6 +40,7 @@ function row(name: string, id = name) {
       kind: "local_snapshot",
       locator: `${id}/bytes/trace.log`,
     },
+    family: "text",
     home,
     used_in: 1,
     legacy_drafts_pending: false,
@@ -115,6 +117,101 @@ test("Files opens on Current work, remembers group folds, and switches to Recent
   expect(
     screen.queryByRole("button", { name: "Most recent trace" }),
   ).toBeNull();
+});
+
+test("file rows show the whole file name and tell when and where they were added", async () => {
+  const now = new Date(2026, 10, 28, 18, 0);
+  vi.setSystemTime(now);
+  const pictureName =
+    "Release candidate final screenshot – the Files list in dark mode.png";
+  const today = new Date(2026, 10, 28, 9, 42);
+  const thisWeek = new Date(2026, 10, 25, 8, 0);
+  const earlier = new Date(2026, 10, 12, 8, 0);
+  const dated = (
+    name: string,
+    filename: string,
+    family: AttachmentFamily,
+    size: number,
+    addedAt: Date,
+  ) => {
+    const file = row(name, filename);
+    return {
+      ...file,
+      family,
+      attachment: {
+        ...file.attachment,
+        original_filename: filename,
+        size_bytes: size,
+        added_at: addedAt.toISOString(),
+      },
+    };
+  };
+  const files = [
+    dated(pictureName, "files-dark.png", "image", 4096, today),
+    {
+      ...dated(
+        "Build archive",
+        "build.zip",
+        "archive",
+        11 * 1024 ** 2,
+        thisWeek,
+      ),
+      home: {
+        kind: "document",
+        id: "spec",
+        title: "Release spec",
+        plan,
+        spec: true,
+      },
+    },
+    {
+      ...dated("QA notes", "QA.txt", "text", 472, earlier),
+      home: {
+        kind: "document",
+        id: "qa",
+        title: "QA guide",
+        plan,
+        spec: false,
+      },
+    },
+  ];
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "current_work_attachments") {
+      return {
+        current: files.length,
+        groups: [{ plan, files }],
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
+    }
+    return bridgeDefault(command);
+  });
+  try {
+    render(<AttachmentLibrary />);
+    const picture = await screen.findByRole("button", { name: pictureName });
+    expect(within(picture).getByText(pictureName)).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: pictureName,
+        description: `${today.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · T-REVIEW`,
+      }),
+    ).toBe(picture);
+    expect(
+      screen.getByRole("button", {
+        name: "Build archive",
+        description: `${thisWeek.toLocaleDateString(undefined, { weekday: "short" })} · ZIP · 11 MB · Spec`,
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: "QA notes",
+        description: `${earlier.toLocaleDateString(undefined, { day: "numeric", month: "short" })} · Text · 472 B · QA guide`,
+      }),
+    ).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("Finished work and Unused load on opening, page in, and offer Clean up", async () => {

@@ -11636,6 +11636,7 @@ test.each(["All tickets", "Plans", "Documents", "Files"] as const)(
               files: [
                 {
                   attachment: file,
+                  family: "text",
                   home: {
                     kind: "document",
                     id: "cached-doc",

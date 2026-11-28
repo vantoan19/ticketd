@@ -1,16 +1,12 @@
-import type { Attachment, AttachmentUsage } from "@/lib/api/attachments";
+import type {
+  Attachment,
+  AttachmentFamily,
+  AttachmentHome,
+  AttachmentUsage,
+} from "@/lib/api/attachments";
 
 /** What a file is, for its icon: one glyph per family (shell AT-24). */
-export type FileFamily =
-  | "image"
-  | "audio"
-  | "video"
-  | "text"
-  | "code"
-  | "table"
-  | "pdf"
-  | "archive"
-  | "file";
+export type FileFamily = AttachmentFamily;
 
 const TYPES: Record<string, [string, FileFamily]> = {
   png: ["PNG image", "image"],
@@ -39,6 +35,7 @@ const TYPES: Record<string, [string, FileFamily]> = {
   yml: ["YAML", "code"],
   xml: ["XML", "code"],
   html: ["HTML", "code"],
+  htm: ["HTML", "code"],
   har: ["HAR file", "code"],
   zip: ["ZIP archive", "archive"],
   gz: ["Gzip archive", "archive"],
@@ -94,6 +91,12 @@ export function fileType(
     word: ext && ext.length <= 5 ? `${ext.toUpperCase()} file` : "File",
     family: "file",
   };
+}
+
+export function fileHomeLabel(home: AttachmentHome | null): string | null {
+  if (!home) return null;
+  if (home.kind === "ticket") return home.reference;
+  return home.spec ? "Spec" : home.title;
 }
 
 /**
