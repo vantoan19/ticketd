@@ -78,11 +78,13 @@ export function AttachmentThumbnailFrame({
   family,
   size,
   still,
+  fallbackLabel,
 }: {
   ref: Ref<HTMLSpanElement>;
   family: FileFamily;
   size: ThumbnailSize;
   still: Still | null;
+  fallbackLabel?: string;
 }) {
   const [failedPdf, setFailedPdf] = useState<string | null>(null);
   const picture = still?.kind === "image" ? still : null;
@@ -96,7 +98,15 @@ export function AttachmentThumbnailFrame({
       data-image={shown ? "" : undefined}
       aria-hidden="true"
     >
-      {!shown && <FileIcon family={family} />}
+      {!shown &&
+        (fallbackLabel ? (
+          <span className="file-thumb-fallback">
+            <FileIcon family={family} />
+            <span>{fallbackLabel}</span>
+          </span>
+        ) : (
+          <FileIcon family={family} />
+        ))}
       {picture && (
         <img
           key={picture.url}

@@ -18,7 +18,7 @@ import {
   Download,
   Ellipsis,
   Link,
-  Maximize,
+  Maximize2,
   PanelLeft,
   PanelRight,
   Pencil,
@@ -74,6 +74,7 @@ function exportButton(
   const button = (
     <IconButton
       label="Export file"
+      size="icon-compact"
       disabled={busy || blocked !== null}
       onClick={() => exportFile(preview, file)}
     >
@@ -127,6 +128,7 @@ function BrowseControls({
     const control = (
       <IconButton
         label={label}
+        size="icon-compact"
         shortcut={shortcutLabel(key)}
         aria-keyshortcuts={ariaKeyShortcuts(key)}
         disabled={edge}
@@ -169,37 +171,35 @@ function HomeCrumb({
   onOpenHome: ((home: AttachmentHome) => void) | undefined;
 }) {
   const name = home.kind === "ticket" ? home.reference : home.title;
-  const label = (
-    <>
-      {home.kind === "ticket" && <StatusIcon status={home.status} />}
-      {home.kind === "ticket" ? (
-        <Reference>{name}</Reference>
-      ) : (
-        <span className="truncate">{name}</span>
-      )}
-    </>
-  );
+  const label =
+    home.kind === "ticket" ? (
+      <Reference>{name}</Reference>
+    ) : (
+      <span className="truncate">{name}</span>
+    );
   return (
     <>
-      {onOpenHome ? (
-        <span className="attachment-preview-home">
-          <Tooltip content={home.title}>
+      <span className="attachment-preview-home">
+        {home.kind === "ticket" && <StatusIcon status={home.status} />}
+        <Tooltip
+          content={home.title}
+          overflowOnly={!onOpenHome && home.kind === "document"}
+        >
+          {onOpenHome ? (
             <Button
               variant="ghost"
-              size="sm"
+              size="inline"
               className="min-w-0 max-w-full"
               onClick={() => onOpenHome(home)}
             >
               {label}
             </Button>
-          </Tooltip>
-        </span>
-      ) : (
-        <Tooltip content={home.title} overflowOnly={home.kind === "document"}>
-          <span className="attachment-preview-home">{label}</span>
+          ) : (
+            label
+          )}
         </Tooltip>
-      )}
-      <span aria-hidden="true" className="text-muted-foreground">
+      </span>
+      <span aria-hidden="true" className="attachment-preview-slash">
         /
       </span>
     </>
@@ -319,7 +319,8 @@ export function PreviewHeader({
   const openButton = file && (
     <Button
       variant="outline"
-      size="sm"
+      size="compact"
+      className="attachment-preview-open"
       aria-keyshortcuts={ariaKeyShortcuts("attachments-open")}
       disabled={busy || blocked !== null}
       // The visible "Open" names what it opens for assistive technology.
@@ -331,6 +332,7 @@ export function PreviewHeader({
   );
   return (
     <PaneHeader
+      className="attachment-preview-header"
       title={file?.display_name ?? "Attachment"}
       titleLevel={2}
       leading={
@@ -338,13 +340,15 @@ export function PreviewHeader({
           <IconButton
             ref={widthToggle}
             label="Show the Files list"
+            size="icon-compact"
             onClick={toggleWidth}
           >
             <PanelLeft />
           </IconButton>
-        ) : pane ? (
+        ) : pane && !paneWidth ? (
           <IconButton
             label="Back to Files"
+            size="icon-compact"
             shortcut={shortcutLabel("attachments-back")}
             aria-keyshortcuts={ariaKeyShortcuts("attachments-back")}
             onClick={onClose}
@@ -383,7 +387,7 @@ export function PreviewHeader({
                     )}
                   </Tooltip>
                 </span>
-                <span aria-hidden="true" className="text-muted-foreground">
+                <span aria-hidden="true" className="attachment-preview-slash">
                   /
                 </span>
               </>
@@ -407,9 +411,10 @@ export function PreviewHeader({
                 <IconButton
                   ref={widthToggle}
                   label="View full width"
+                  size="icon-compact"
                   onClick={toggleWidth}
                 >
-                  <Maximize />
+                  <Maximize2 />
                 </IconButton>
               </span>
             )}
@@ -435,6 +440,7 @@ export function PreviewHeader({
             {file && external && workspace && (
               <ExportMarkdownButton
                 compact
+                size="icon-compact"
                 label={uploadedCopy ? "Export" : "Export link"}
                 source={{
                   kind: "markdown",
@@ -447,11 +453,17 @@ export function PreviewHeader({
               !compact &&
               exportButton(file, busy, exportBlocked, preview)}
             {link && (
-              <CopyButton text={link} label="Copy link" icon={<Link />} />
+              <CopyButton
+                text={link}
+                label="Copy link"
+                icon={<Link />}
+                size="icon-compact"
+              />
             )}
             {file && (
               <IconButton
                 label="Details"
+                size="icon-compact"
                 shortcut={shortcutLabel("attachments-details")}
                 aria-keyshortcuts={ariaKeyShortcuts("attachments-details")}
                 aria-pressed={details.shown}
@@ -466,6 +478,7 @@ export function PreviewHeader({
                   <IconButton
                     ref={moreTrigger}
                     label="More actions"
+                    size="icon-compact"
                     shortcut={shortcutLabel("attachments-more")}
                     aria-keyshortcuts={ariaKeyShortcuts("attachments-more")}
                     disabled={busy}
@@ -534,7 +547,7 @@ export function PreviewHeader({
             )}
             {!pane &&
               close(
-                <IconButton label="Close" onClick={onClose}>
+                <IconButton label="Close" size="icon-compact" onClick={onClose}>
                   <X />
                 </IconButton>,
               )}

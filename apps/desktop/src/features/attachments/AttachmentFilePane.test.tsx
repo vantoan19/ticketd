@@ -67,32 +67,27 @@ function serveFile(
     can_open: true,
   },
 ) {
+  const row = {
+    attachment,
+    family: state.family,
+    home,
+    used_in: 1,
+    legacy_drafts_pending: false,
+    pdf_pages: null,
+    missing: false,
+    opened: true,
+    last_opened_at: "2026-11-28T00:00:00.000Z",
+  };
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "current_work_attachments")
       return {
-        groups: [
-          {
-            plan: null,
-            files: [
-              {
-                attachment,
-                family: state.family,
-                home,
-                used_in: 1,
-                legacy_drafts_pending: false,
-                pdf_pages: null,
-                missing: false,
-                opened: true,
-                last_opened_at: "2026-11-28T00:00:00.000Z",
-              },
-            ],
-          },
-        ],
+        groups: [{ plan: null, files: [row] }],
         current: 1,
         finished: 0,
         unused: 0,
         unused_size_bytes: 0,
       };
+    if (command === "attachment_home_set") return [row];
     if (command === "attachment_availability") return [];
     if (command === "search_attachments")
       return [
@@ -124,15 +119,19 @@ test.each([
   { home: ticket, label: ticket.reference },
   { home: document, label: document.title },
 ])(
-  "the file pane names its home $label before the file",
+  "the wide file pane starts with the $label contact sheet control",
   async ({ home, label }) => {
+    setPreference("openFiles", "split");
     serveFile(home);
     render(<AttachmentLibrary />, { wrapper: TestReads });
     fireEvent.click(
       await screen.findByRole("button", { name: file.display_name }),
     );
     const pane = screen.getByRole("region", { name: "File preview" });
-    const origin = await within(pane).findByText(label);
+    const origin = await within(pane).findByRole("button", { name: label });
+    expect(
+      within(pane).queryByRole("button", { name: "Back to Files" }),
+    ).toBeNull();
     const heading = within(pane).getByRole("heading", {
       name: file.display_name,
     });
@@ -142,6 +141,14 @@ test.each([
     ).toBeTruthy();
     if ("status" in home)
       expect(within(pane).getByRole("img", { name: home.status })).toBeTruthy();
+    fireEvent.click(origin);
+    const sheet = screen.getByRole("region", { name: "Contact sheet" });
+    expect(
+      await within(sheet).findByRole("heading", { name: home.title }),
+    ).toBeTruthy();
+    expect(
+      await within(sheet).findByRole("button", { name: file.display_name }),
+    ).toBeTruthy();
   },
 );
 

@@ -26,6 +26,23 @@
   color: var(--foreground);
   pointer-events: auto;
 }
+/* Picture controls sit closer together in the file's zoom overlay. */
+.attachment-picture-bar .view-bar-dock {
+  bottom: 18px;
+}
+.attachment-picture-bar .view-bar {
+  height: 36px;
+  border-radius: var(--radius-card);
+}
+.attachment-picture-bar .attachment-picture-fit {
+  padding-inline: 8px;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.attachment-picture-bar .view-bar-value {
+  min-width: 44px;
+  color: var(--foreground);
+}
 .view-bar-group {
   display: flex;
   align-items: center;
