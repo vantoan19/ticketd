@@ -45,6 +45,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   resetNotificationPermission();
   localStorage.clear();
 });
@@ -135,11 +136,43 @@ const working = () => document.querySelector(".chat-working")?.textContent;
 const openMenu = (name: string) =>
   fireEvent.keyDown(button(name), { key: "Enter" });
 
-test("older replies can be loaded from the top of a long Chat", async () => {
-  await open(
+/** Report whether the transcript's beginning is within the browser's preload area. */
+function observeEarlierHistory() {
+  const observers = new Map<Element, IntersectionObserverCallback>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      private target?: Element;
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        if (!target.hasAttribute("data-chat-history-edge")) return;
+        this.target = target;
+        observers.set(target, this.callback);
+      }
+      disconnect() {
+        if (this.target) observers.delete(this.target);
+      }
+    },
+  );
+  return (isIntersecting = true) => {
+    const active = [...observers.values()];
+    act(() => {
+      for (const callback of active)
+        callback(
+          [{ isIntersecting } as IntersectionObserverEntry],
+          {} as IntersectionObserver,
+        );
+    });
+    return active.length;
+  };
+}
+
+test("scrolling near the beginning loads successive pages of older replies", async () => {
+  const approachTop = observeEarlierHistory();
+  const client = await open(
     one({ id: "c1", title: "Long Chat" }, [
       reply("earliest", "An older reply"),
-      ...Array.from({ length: 200 }, (_, index) => ({
+      ...Array.from({ length: 400 }, (_, index) => ({
         id: `recent-${index}`,
         at,
         kind: "user" as const,
@@ -148,18 +181,25 @@ test("older replies can be loaded from the top of a long Chat", async () => {
       })),
     ]),
   );
+  const openChat = vi.spyOn(client, "openChat");
+  expect(approachTop(false)).toBe(1);
+  expect(openChat).not.toHaveBeenCalled();
   expect(conversation().queryByText("An older reply")).toBeNull();
 
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Load earlier messages" }),
-  );
+  expect(approachTop()).toBe(1);
+  expect(approachTop()).toBe(0);
+  expect(await conversation().findByText("Recent message 0")).toBeTruthy();
+  expect(conversation().queryByText("An older reply")).toBeNull();
 
+  expect(approachTop()).toBe(1);
   expect(await conversation().findByText("An older reply")).toBeTruthy();
+  expect(approachTop()).toBe(0);
+  expect(openChat).toHaveBeenCalledTimes(2);
   expect(conversation().getAllByText("Recent message 0")).toHaveLength(1);
-  noButton("Load earlier messages");
 });
 
-test("a feed that gaps during a failed history load reconnects to the same history", async () => {
+test("a failed history load pauses automatic paging even if the feed reconnects", async () => {
+  const approachTop = observeEarlierHistory();
   const message = (id: string, text: string): TranscriptItem => ({
     id,
     at,
@@ -179,9 +219,7 @@ test("a feed that gaps during a failed history load reconnects to the same histo
   const openChat = vi
     .spyOn(client, "openChat")
     .mockReturnValueOnce(page.promise);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Load earlier messages" }),
-  );
+  expect(approachTop()).toBe(1);
   const loadingSignal = openChat.mock.calls[0]?.[1];
 
   act(() => client.push("c1", message("live", "An update while loading")));
@@ -202,8 +240,11 @@ test("a feed that gaps during a failed history load reconnects to the same histo
   expect(loadingSignal?.aborted).toBe(true);
   expect(openChat.mock.calls[1]?.[1]).not.toBe(loadingSignal);
 
-  fireEvent.click(button("Load earlier messages"));
+  expect(approachTop()).toBe(0);
+  expect(openChat).toHaveBeenCalledTimes(2);
+  fireEvent.click(button("Retry"));
   expect(await conversation().findByText("An older reply")).toBeTruthy();
+  expect(document.activeElement).toBe(document.querySelector(".chat-scroll"));
 });
 
 test("an idle Chat sends what was typed and shows the turn as working, not done", async () => {
@@ -2609,6 +2650,7 @@ test("a reconnect keeps the first prompt of a Chat that opened empty", async () 
 });
 
 test("a large transcript keeps up with many small streamed updates", async () => {
+  const approachTop = observeEarlierHistory();
   const history: TranscriptItem[] = Array.from({ length: 300 }, (_, index) =>
     index % 2
       ? reply(`r${index}`, `Reply ${index}`)
@@ -2626,9 +2668,7 @@ test("a large transcript keeps up with many small streamed updates", async () =>
       { id: "live", at, kind: "response", text: "", state: "streaming" },
     ]),
   );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Load earlier messages" }),
-  );
+  expect(approachTop()).toBe(1);
   expect(await conversation().findByText("Message 0")).toBeTruthy();
   // Deltas arrive in separate ticks, as coalesced host updates do.
   for (let batch = 0; batch < 20; batch += 1)

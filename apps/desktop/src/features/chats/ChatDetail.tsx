@@ -130,7 +130,7 @@ import {
 import {
   JumpToLatest,
   Transcript,
-  TranscriptNavigationButton,
+  EarlierMessages,
   type ShowSubAgent,
   type TranscriptActions,
 } from "@/features/chats/Transcript";
@@ -1390,29 +1390,8 @@ export function ChatDetail({
 }) {
   const client = useChatClient();
   const { snapshot, error, retry, history, loadEarlier } = useChat(id);
-  const historyControl = snapshot?.earlier && (
-    <div className="flex min-h-10 flex-col items-center justify-center gap-2">
-      <TranscriptNavigationButton
-        direction="earlier"
-        busy={history?.loading ?? false}
-        onClick={(event) => {
-          event.currentTarget.closest<HTMLElement>(".chat-scroll")?.focus({
-            preventScroll: true,
-          });
-          loadEarlier();
-        }}
-      />
-      <span className="sr-only" role="status">
-        {history?.loading ? "Loading earlier messages…" : ""}
-      </span>
-      {history?.error && (
-        <FailureAlert
-          size="compact"
-          className="self-stretch"
-          failure={history.error}
-        />
-      )}
-    </div>
+  const historyControl = snapshot?.earlier && history && (
+    <EarlierMessages history={history} loadEarlier={loadEarlier} />
   );
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
   const [linking, setLinking] = useState(false);

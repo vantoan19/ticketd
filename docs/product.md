@@ -793,6 +793,9 @@ what New Chat last started it with.
   and files together. While a queued message is being edited, its original text and
   files stay saved in the queue and can be reopened after restarting ticketd. Saving
   the edited message replaces the original. Sent files can be saved from Chat history.
+- **Earlier messages.** As you scroll near the top of a Chat, earlier messages
+  load automatically and the message you're reading stays in place. If a page
+  fails to load, the transcript offers Retry.
 - **Working turns.** A turn's progress notes (what the harness says while it
   works) stay in the transcript as lines of its story, and the steps between two
   notes fold into one row each, such as "Read 6 files and ran 3 commands", with

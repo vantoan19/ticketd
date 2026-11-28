@@ -104,7 +104,8 @@ export function useTranscriptScroll(
   onRead: (itemId: string) => void = () => {},
 ) {
   const root = useRef<HTMLDivElement>(null);
-  const content = useRef<HTMLDivElement>(null);
+  // The fresh-session picker replaces the column while keeping the scroller.
+  const [column, setColumn] = useState<HTMLDivElement | null>(null);
   const marker = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
   const follows = useRef(true);
@@ -211,7 +212,6 @@ export function useTranscriptScroll(
   // bottom, or the anchor, where it was.
   useEffect(() => {
     const box = root.current;
-    const column = content.current;
     if (!box || !column || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (follows.current) {
@@ -240,7 +240,7 @@ export function useTranscriptScroll(
     observer.observe(column);
     observer.observe(box);
     return () => observer.disconnect();
-  }, [chatId]);
+  }, [chatId, column]);
 
   const onScroll = () => {
     const box = root.current;
@@ -287,7 +287,7 @@ export function useTranscriptScroll(
 
   return {
     root,
-    content,
+    content: setColumn,
     marker,
     following,
     reading: { follows: () => follows.current, keep },

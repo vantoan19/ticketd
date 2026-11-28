@@ -11,13 +11,11 @@ import {
   useMemo,
   useRef,
   useState,
-  type MouseEventHandler,
   type ReactNode,
   type Ref,
 } from "react";
 import {
   ArrowDown,
-  ArrowUp,
   Check,
   ChevronDown,
   ChevronRight,
@@ -42,6 +40,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import type { ChatHistoryRead } from "@/features/chats/use-chats";
 import { RecordLink } from "@/components/ui/record-link";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -1661,33 +1661,65 @@ function NewMarker({ markerRef }: { markerRef: Ref<HTMLDivElement> }) {
   );
 }
 
-/** Matching controls for the two directions through the transcript. */
-export function TranscriptNavigationButton({
-  direction,
-  busy = false,
-  onClick,
+/** Load the next page as the beginning of the transcript comes into view. */
+export function EarlierMessages({
+  history,
+  loadEarlier,
 }: {
-  direction: "earlier" | "latest";
-  busy?: boolean;
-  onClick: MouseEventHandler<HTMLButtonElement>;
+  history: ChatHistoryRead;
+  loadEarlier: () => void;
 }) {
-  const earlier = direction === "earlier";
-  const Icon = busy ? LoaderCircle : earlier ? ArrowUp : ArrowDown;
+  const edge = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const target = edge.current;
+    const root = target?.closest(".chat-scroll");
+    if (!target || !root || history.loading || history.error) return;
+    if (typeof IntersectionObserver === "undefined") return;
+
+    // A completed read observes the new beginning again, including when a
+    // page leaves a short transcript (such as a sub-agent's) in view.
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) loadEarlier();
+      },
+      { root, rootMargin: "240px 0px 0px" },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [history, loadEarlier]);
+
   return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      busy={busy}
-      onClick={onClick}
-    >
-      <Icon
+    <>
+      <div
+        ref={edge}
+        data-chat-history-edge=""
+        className="pointer-events-none absolute top-0 size-px"
         aria-hidden
-        data-icon="inline-start"
-        className={busy ? "chat-spin" : undefined}
       />
-      {earlier ? "Load earlier messages" : "Jump to latest"}
-    </Button>
+      <div
+        role="status"
+        className={history.loading ? "flex justify-center" : "sr-only"}
+      >
+        {history.loading && (
+          <span className="inline-flex items-center gap-2 text-(length:--text-caption) leading-(--text-caption-line) text-muted-foreground">
+            <LoaderCircle aria-hidden className="chat-spin size-3" />
+            Loading earlier messages…
+          </span>
+        )}
+      </div>
+      {history.error && (
+        <FailureAlert
+          size="compact"
+          failure={history.error}
+          onRetry={() => {
+            edge.current?.closest<HTMLElement>(".chat-scroll")?.focus({
+              preventScroll: true,
+            });
+            loadEarlier();
+          }}
+        />
+      )}
+    </>
   );
 }
 
@@ -1711,11 +1743,16 @@ export function JumpToLatest({
       <Presence initial={false}>
         {shown && (
           <Appear key="jump">
-            <TranscriptNavigationButton
-              direction="latest"
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
               // A click from the keyboard has no pointer position.
               onClick={(event) => onJump(event.detail === 0)}
-            />
+            >
+              <ArrowDown aria-hidden data-icon="inline-start" />
+              Jump to latest
+            </Button>
           </Appear>
         )}
       </Presence>
@@ -1824,7 +1861,7 @@ export function Transcript({
         {items.map(
           (item) =>
             (item.kind === "user" || item.kind === "response") && (
-              <div key={item.id} className="chat-pickrow">
+              <div key={item.id} className="chat-pickrow" data-anchor={item.id}>
                 {canPickHistoryMessage(item) && (
                   <input
                     type="checkbox"

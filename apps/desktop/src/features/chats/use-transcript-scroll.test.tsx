@@ -35,13 +35,19 @@ afterEach(() => {
 });
 
 let chatCount = 0;
-function Reading({ chatId }: { chatId?: string }) {
+function Reading({
+  chatId,
+  columnKey,
+}: {
+  chatId?: string;
+  columnKey?: string;
+}) {
   const [id] = useState(() => chatId ?? `c${++chatCount}`);
   const { root, content, following, onScroll } = useTranscriptScroll(id);
   return (
     <>
       <div ref={root} data-testid="box" onScroll={onScroll}>
-        <div ref={content} />
+        <div key={columnKey} ref={content} />
       </div>
       <p data-testid="state">{following ? "following" : "stopped"}</p>
     </>
@@ -94,6 +100,18 @@ test("content that grows before the scroll event lands keeps following", () => {
   fireEvent.scroll(box);
   expect(state()).toBe("following");
   resized(column);
+  expect(box.scrollTop).toBe(1000);
+});
+
+test("scroll anchoring keeps watching when the picker replaces the column", () => {
+  const { box, view } = setup();
+  size(box, 200, 1000);
+  resized(box.firstElementChild!);
+  expect(box.scrollTop).toBe(800);
+
+  view.rerender(<Reading columnKey="picker" />);
+  size(box, 200, 1200);
+  resized(box.firstElementChild!);
   expect(box.scrollTop).toBe(1000);
 });
 

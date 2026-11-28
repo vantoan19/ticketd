@@ -340,6 +340,7 @@
    turns. A turn's reply actions show in the 40px after it, so the column ends
    with that much room too and a finished turn never moves the end. */
 .chat-col {
+  position: relative;
   flex: none;
   display: flex;
   flex-direction: column;
