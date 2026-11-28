@@ -19,35 +19,49 @@ export function SidebarSettingsButton({
   const notices = useNeeds().flatMap((need) => {
     switch (need.kind) {
       case "command-line":
-        return ["Command needs setup"];
+        return [{ label: "Command needs setup", announce: true }];
       case "agent-skills":
-        return ["Skills need setup"];
-      case "update":
+        return [{ label: "Skills need setup", announce: true }];
       case "logging":
-        return [need.mark];
+        return [{ label: need.mark, announce: true }];
+      case "update":
+        // The reminder moves here after dismissal from the update status line.
+        return [{ label: need.mark, announce: false }];
       default:
         return [];
     }
   });
-  const description = notices.join(" · ");
+  const description = notices.map(({ label }) => label).join(" · ");
   return (
-    <IconButton
-      id="sidebar-settings"
-      label="Settings"
-      tooltipLabel={description ? `Settings · ${description}` : "Settings"}
-      shortcut={shortcutLabel("go-settings")}
-      aria-keyshortcuts={ariaKeyShortcuts("go-settings")}
-      aria-current={current ? "page" : undefined}
-      aria-description={description || undefined}
-      onClick={onClick}
-    >
-      <Settings aria-hidden="true" />
-      {!!description && (
-        <StatusDot
-          tone={description === "Update ready" ? "unread" : "attention"}
-          size={6}
-        />
-      )}
-    </IconButton>
+    <>
+      <IconButton
+        id="sidebar-settings"
+        label="Settings"
+        tooltipLabel={description ? `Settings · ${description}` : "Settings"}
+        shortcut={shortcutLabel("go-settings")}
+        aria-keyshortcuts={ariaKeyShortcuts("go-settings")}
+        aria-current={current ? "page" : undefined}
+        aria-description={description || undefined}
+        onClick={onClick}
+      >
+        <Settings aria-hidden="true" />
+        {!!description && (
+          <StatusDot
+            tone={description === "Update ready" ? "unread" : "attention"}
+            size={6}
+          />
+        )}
+      </IconButton>
+      <span
+        role="status"
+        aria-atomic="false"
+        aria-relevant="additions"
+        className="sr-only"
+      >
+        {notices.map(({ label, announce }) =>
+          announce ? <span key={label}>{label}.</span> : null,
+        )}
+      </span>
+    </>
   );
 }

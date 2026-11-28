@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -10,6 +11,10 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { SidebarSettingsButton } from "@/components/layout/SidebarSettingsButton";
 import { SettingsStateContext } from "@/features/settings/use-settings-state";
 import { setDetailedLogging } from "@/features/settings/detailed-logging";
+import {
+  initialUpdateState,
+  UpdatesContext,
+} from "@/features/updates/update-state";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
@@ -46,6 +51,48 @@ test("the Settings control describes an open report and still opens Settings", a
   await waitFor(() =>
     expect(settings.getAttribute("aria-description")).toBeNull(),
   );
+});
+
+test("new Settings notices are announced without taking focus or repeating an update", () => {
+  appLevel(null);
+  const controls = (dismissed: boolean) => (
+    <UpdatesContext
+      value={{
+        snapshot: {
+          ...initialUpdateState,
+          dismissed,
+          status: "ready",
+          update: {
+            version: "0.3.0",
+            release_url: "https://example.com/releases/0.3.0",
+            upgrades_workspace: false,
+          },
+        },
+        setAutomatic: async () => {},
+        openRestart: () => {},
+        dismiss: async () => {},
+      }}
+    >
+      <SidebarSettingsButton current={false} onClick={() => {}} />
+      <button type="button">Keep working</button>
+    </UpdatesContext>
+  );
+  const { rerender } = render(controls(false));
+  const working = screen.getByRole("button", { name: "Keep working" });
+  working.focus();
+  const announcement = screen.getByRole("status");
+  expect(announcement.textContent).toBe("");
+
+  act(() => setDetailedLogging("2026-01-01T00:00:00Z"));
+  rerender(controls(true));
+
+  const settings = screen.getByRole("button", { name: "Settings" });
+  expect(settings.getAttribute("aria-description")).toBe(
+    "Detailed logging is on · Update ready",
+  );
+  expect(screen.getByRole("status")).toBe(announcement);
+  expect(announcement.textContent).toBe("Detailed logging is on.");
+  expect(document.activeElement).toBe(working);
 });
 
 test("the Settings control names command and skill setup and keeps its shortcut", async () => {

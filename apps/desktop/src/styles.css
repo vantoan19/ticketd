@@ -2137,7 +2137,7 @@ html[data-window-bar] {
     top var(--spring-smooth-t) var(--spring-smooth),
     left var(--spring-smooth-t) var(--spring-smooth);
 }
-.sidebar-footer-actions > button:nth-child(2) {
+.sidebar-footer-actions > button:nth-of-type(2) {
   left: calc(2px + var(--header-control-height));
 }
 .sidebar-footer-actions > [data-sync-status-trigger] {
@@ -2181,7 +2181,7 @@ html[data-window-bar] {
   top: 0;
   left: calc(50% - var(--header-control-height) / 2);
 }
-.sidebar[data-collapsed] .sidebar-footer-actions > button:nth-child(2) {
+.sidebar[data-collapsed] .sidebar-footer-actions > button:nth-of-type(2) {
   top: var(--header-control-height);
 }
 .sidebar[data-collapsed] .sidebar-footer-actions > [data-sync-status-trigger] {
