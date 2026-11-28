@@ -304,7 +304,6 @@ export const SHORTCUTS = [
     scope: "Ticket",
     label: "Open the agent’s Chat",
     note: "While the open ticket shows an agent.",
-    needs: "chat",
   },
   {
     id: "ticket-find-description",
