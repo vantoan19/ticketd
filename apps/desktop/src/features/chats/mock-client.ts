@@ -1259,15 +1259,15 @@ export function createMockChatClient(
       }
       return { chat_id: id };
     },
-    async openChat(id, historyStart, loadEarlier) {
+    async openChat(id, _signal, history) {
       const entry = get(id);
       // Opening a Chat any way marks it seen.
       marked.delete(id);
       if (entry.chat.unseen) patch(id, { unseen: false });
       const start =
-        historyStart === undefined
+        history === undefined
           ? Math.max(0, entry.items.length - 200)
-          : Math.max(0, historyStart - 1 - (loadEarlier ? 200 : 0));
+          : Math.max(0, history.start - 1 - (history.loadEarlier ? 200 : 0));
       return chatSnapshotSchema.parse(
         structuredClone({
           chat: reportedChat(entry.chat),
