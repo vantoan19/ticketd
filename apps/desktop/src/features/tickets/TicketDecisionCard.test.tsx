@@ -580,61 +580,72 @@ Fifth line.`);
   }
 });
 
-test("review proof leads with the pull request, then verification, then more evidence", async () => {
-  const proof = (
-    kind: Evidence["kind"],
-    name: string,
-    value: string,
-  ): Evidence => ({
-    id: name,
-    kind,
-    name,
-    value,
-    created_at: "2026-11-28T03:00:00Z",
-    updated_at: "2026-11-28T03:00:00Z",
-    editing_agent: null,
-  });
-  const pr = proof(
-    "pull_request",
-    "PR #23",
-    "https://github.com/example/project/pull/23",
-  );
-  const checked = proof("verification", "Regression suite", "23 tests passed.");
-  const branch = proof("branch", "Implementation branch", "feature/review");
-  const commit = proof("commit", "Merge commit", "c0ffee");
-  evidence = {
-    items: [branch, commit, checked, pr],
-    total: 4,
-    proof: [pr, checked],
-  };
-  open();
-  const group = within(
-    await screen.findByRole("group", { name: "Review evidence" }),
-  );
-  expect(
-    group
-      .getByRole("link", { name: "PR #23" })
-      .compareDocumentPosition(
-        group.getByRole("button", { name: "Regression suite" }),
-      ) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
-  fireEvent.click(group.getByRole("button", { name: "Regression suite" }));
-  expect(
-    within(
-      await screen.findByRole("dialog", { name: "Regression suite" }),
-    ).getByText("23 tests passed."),
-  ).toBeTruthy();
-  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-  fireEvent.click(group.getByRole("button", { name: "+2 evidence" }));
-  expect(document.activeElement).toBe(
-    screen.getByRole("heading", { name: "Evidence 4" }),
-  );
-  expect(
-    screen
-      .getByRole("button", { name: /1 more/ })
-      .getAttribute("aria-expanded"),
-  ).toBe("true");
-});
+test.each([
+  ["In review", "Review evidence"],
+  ["In progress", "Update evidence"],
+] as const)(
+  "%s proof leads with the pull request, then verification, then more evidence",
+  async (status, label) => {
+    ticket = { ...review, status };
+    const proof = (
+      kind: Evidence["kind"],
+      name: string,
+      value: string,
+    ): Evidence => ({
+      id: name,
+      kind,
+      name,
+      value,
+      created_at: "2026-11-28T03:00:00Z",
+      updated_at: "2026-11-28T03:00:00Z",
+      editing_agent: null,
+    });
+    const pr = proof(
+      "pull_request",
+      "PR #23",
+      "https://github.com/example/project/pull/23",
+    );
+    const checked = proof(
+      "verification",
+      "Regression suite",
+      "23 tests passed.",
+    );
+    const branch = proof("branch", "Implementation branch", "feature/review");
+    const commit = proof("commit", "Merge commit", "c0ffee");
+    evidence = {
+      items: [branch, commit, checked, pr],
+      total: 4,
+      proof: [pr, checked],
+    };
+    open();
+    const group = within(await screen.findByRole("group", { name: label }));
+    expect(
+      group
+        .getByRole("link", { name: "PR #23" })
+        .compareDocumentPosition(
+          group.getByRole("button", { name: "Regression suite" }),
+        ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    fireEvent.click(group.getByRole("button", { name: "Regression suite" }));
+    expect(
+      within(
+        await screen.findByRole("dialog", { name: "Regression suite" }),
+      ).getByText("23 tests passed."),
+    ).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+    fireEvent.click(group.getByRole("button", { name: "+2 evidence" }));
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { name: "Evidence 4" }),
+    );
+    expect(
+      screen
+        .getByRole("button", { name: /1 more/ })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+  },
+);
 
 test("a successful decision suggests the next In review ticket, wrapping at the end", async () => {
   const select = vi.fn();

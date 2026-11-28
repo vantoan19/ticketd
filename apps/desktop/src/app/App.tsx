@@ -344,6 +344,7 @@ function AppContent() {
   const [documentCommands, setDocumentCommands] =
     useState<DocumentCommands | null>(null);
   const [documentListRequest, setDocumentListRequest] = useState(0);
+  const [fullWidthTicketRequest, setFullWidthTicketRequest] = useState(0);
   const [creatingPlan, setCreatingPlan] = useState(false);
   // Settings opens on Set up ticketd until it is finished or hidden.
   const { setupHidden, setupFinished, settingsPage } = usePreferences();
@@ -957,6 +958,8 @@ function AppContent() {
         <TicketNavigation.Provider
           value={(reference) => {
             setSelected(reference);
+            if (view === "chats")
+              setFullWidthTicketRequest((count) => count + 1);
             setView("tickets");
           }}
         >
@@ -1740,6 +1743,9 @@ function AppContent() {
                                             key={`tickets:${recoveryGeneration}`}
                                             workspace={workspace}
                                             bulk={bulk}
+                                            fullWidthRequest={
+                                              fullWidthTicketRequest
+                                            }
                                             projectNotice={
                                               !scopedProject?.archived && (
                                                 <ProjectRemoteNote
