@@ -121,6 +121,7 @@ const noticeSchema = z.discriminatedUnion("kind", [
   z.object({
     ...noticeBase,
     kind: z.literal("tag_assignments_waiting"),
+    candidates: z.array(z.string()),
     reference: z.string(),
     title: z.string(),
   }),

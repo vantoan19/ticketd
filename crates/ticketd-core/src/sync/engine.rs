@@ -231,7 +231,11 @@ pub enum SyncNoticeKind {
     /// A record of this desktop is too large for a file and was not uploaded.
     OversizedRecord { path: String, reason: String },
     /// An incoming tag change would leave more than one value in a group.
-    TagAssignmentsWaiting { reference: String, title: String },
+    TagAssignmentsWaiting {
+        reference: String,
+        title: String,
+        candidates: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -379,6 +383,35 @@ fn notify_once(
         touch(connection)?;
     }
     Ok(recorded > 0)
+}
+
+fn record_conflicts(
+    connection: &Connection,
+    kind: SyncKind,
+    id: &str,
+    device: Option<&str>,
+    conflicts: &[Conflict],
+) -> Result<(), Error> {
+    for conflict in conflicts {
+        connection.execute(
+            &format!(
+                "INSERT INTO sync_conflicts (kind, id, field, base, remote, remote_device) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(kind, id, field) DO UPDATE SET base = excluded.base, remote = excluded.remote, remote_device = excluded.remote_device, remote_changed_at = NULL, detected_at = {NOW}, read = 0"
+            ),
+            params![
+                name(kind),
+                id,
+                conflict.field,
+                conflict.base.as_ref().map(json).transpose()?,
+                conflict.remote.as_ref().map(json).transpose()?,
+                device
+            ],
+        )?;
+    }
+    if !conflicts.is_empty() {
+        touch(connection)?;
+    }
+    Ok(())
 }
 
 /// The Ticket whose file a notice's cause is about: an unreadable, replaced
@@ -1538,22 +1571,28 @@ impl Workspace {
             source_holder(&workspace.connection, &remote, collision)?;
             let mut stored = stored(&workspace.connection, kind, id)?;
             stored.newer = false;
-            if stored.file.as_deref().is_some_and(|known| known != from.file_id)
+            if stored
+                .file
+                .as_deref()
+                .is_some_and(|known| known != from.file_id)
                 && !made_no_earlier(&from.created, stored.file_created.as_deref())
             {
                 stored.base = None;
             }
             let (merged, conflicts) = match local_view(&workspace.connection, kind, id, &stored)? {
                 Some(local) => {
-                    if legacy_github_id.as_deref().is_some_and(|number| {
-                        !legacy_github_site_matches(&local, &remote, number)
-                    }) {
+                    if legacy_github_id
+                        .as_deref()
+                        .is_some_and(|number| !legacy_github_site_matches(&local, &remote, number))
+                    {
                         *collision = CollisionHolder::from_record(&local);
                         return Err(Error::SyncFileIdentityCollision);
                     }
                     if kind == SyncKind::Ticket {
                         let projected = projected_copy(&workspace.connection, &remote)?;
-                        let base = stored.base.as_ref()
+                        let base = stored
+                            .base
+                            .as_ref()
                             .map(|base| projected_copy(&workspace.connection, base))
                             .transpose()?;
                         merge_records(base.as_ref(), &local, &projected)
@@ -1581,17 +1620,15 @@ impl Workspace {
                 )?;
                 let incoming = merged.fields.get("source_origin");
                 let published = SyncValue::Text("published".into());
-                let holder_keeps = (held != "published", holder.as_str())
-                    < (incoming != Some(&published), id);
+                let holder_keeps =
+                    (held != "published", holder.as_str()) < (incoming != Some(&published), id);
                 if holder_keeps {
                     duplicate_without_source(&mut merged, &holder);
                 } else if let Some(mut other) =
                     find_record(&workspace.connection, SyncKind::Ticket, &holder)?
                 {
                     // It gives the identity up before the incoming ticket takes it.
-                    other
-                        .fields
-                        .retain(|name, _| !name.starts_with("source_"));
+                    other.fields.retain(|name, _| !name.starts_with("source_"));
                     workspace.apply_sync_record(&other)?;
                     duplicate_without_source(&mut other, id);
                     demoted = Some(other);
@@ -1630,11 +1667,12 @@ impl Workspace {
                 }
                 let replaced_by_policy = kind == SyncKind::AutomationAgent
                     && command_policy_field(&field)
-                    && conflicts.iter().any(|conflict| conflict.field == COMMAND_POLICY);
-                let moved = stored
-                    .base
-                    .as_ref()
-                    .is_some_and(|base| conflict_value(base, &field) != conflict_value(&remote, &field));
+                    && conflicts
+                        .iter()
+                        .any(|conflict| conflict.field == COMMAND_POLICY);
+                let moved = stored.base.as_ref().is_some_and(|base| {
+                    conflict_value(base, &field) != conflict_value(&remote, &field)
+                });
                 if replaced_by_policy
                     || moved
                     || conflict_value(&merged, &field).as_deref() == from_json(other)?.as_ref()
@@ -1656,23 +1694,8 @@ impl Workspace {
             stored.base = Some(remote);
             store(connection, kind, id, &stored)?;
             withdraw_unreadable(connection, kind, id)?;
-            for conflict in &conflicts {
-                connection.execute(
-                    &format!(
-                        "INSERT INTO sync_conflicts (kind, id, field, base, remote, remote_device) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                         ON CONFLICT(kind, id, field) DO UPDATE SET base = excluded.base, remote = excluded.remote, remote_device = excluded.remote_device, remote_changed_at = NULL, detected_at = {NOW}, read = 0"
-                    ),
-                    params![
-                        name(kind),
-                        id,
-                        conflict.field,
-                        conflict.base.as_ref().map(json).transpose()?,
-                        conflict.remote.as_ref().map(json).transpose()?,
-                        device
-                    ],
-                )?;
-            }
-            if withdrawn || !conflicts.is_empty() {
+            record_conflicts(connection, kind, id, device.as_deref(), &conflicts)?;
+            if withdrawn {
                 touch(connection)?;
             }
             Ok(conflicts.len())
@@ -1692,22 +1715,43 @@ impl Workspace {
             })?
             .collect::<Result<Vec<_>, _>>()?;
         drop(statement);
-        let mut tag_assignments_waiting = BTreeSet::new();
+        let mut tag_assignments_waiting = BTreeMap::<_, BTreeSet<_>>::new();
         for (kind, id) in waiting {
             let Some(kind) = SyncKind::parse(&kind) else {
                 continue;
             };
             self.applying_incoming(None, |workspace| {
-                let mut stored = stored(&workspace.connection, kind, &id)?;
-                let Some(wanted) = local_view(&workspace.connection, kind, &id, &stored)? else {
+                let connection = &workspace.connection;
+                let mut stored = stored(connection, kind, &id)?;
+                // A local layout edit while another layout waited is a real
+                // competing edit, even if the remote file did not change again.
+                if kind == SyncKind::TicketTagLayout
+                    && let (Some(applied), Some(wanted), Some(local)) = (
+                        &stored.applied,
+                        &stored.wanted,
+                        find_record(connection, kind, &id)?,
+                    )
+                {
+                    let (_, conflicts) = merge_records(Some(applied), &local, wanted);
+                    record_conflicts(connection, kind, &id, None, &conflicts)?;
+                }
+                let Some(wanted) = local_view(connection, kind, &id, &stored)? else {
                     return Ok(());
                 };
                 let missing = workspace.apply_sync_record(&wanted)?;
-                tag_assignments_waiting.extend(missing.iter().filter_map(|target| {
-                    (kind == SyncKind::TicketTagLayout
-                        || ticket_tags::group_id(&target.field).is_some())
-                    .then(|| target.id.clone())
-                }));
+                for target in &missing {
+                    if ticket_tags::group_id(&target.field).is_some() {
+                        let candidates = ticket_tags::waiting_candidates(
+                            &workspace.connection,
+                            &wanted,
+                            target,
+                        )?;
+                        tag_assignments_waiting
+                            .entry(target.id.clone())
+                            .or_default()
+                            .extend(candidates);
+                    }
+                }
                 let noted = note_removals(&workspace.connection, &wanted, arrived.contains(&id))?;
                 (stored.wanted, stored.applied) = if missing.is_empty() && noted {
                     (None, None)
@@ -1721,9 +1765,12 @@ impl Workspace {
         self.note_waiting_tag_assignments(&tag_assignments_waiting)
     }
 
-    fn note_waiting_tag_assignments(&self, waiting: &BTreeSet<String>) -> Result<(), Error> {
+    fn note_waiting_tag_assignments(
+        &self,
+        waiting: &BTreeMap<String, BTreeSet<String>>,
+    ) -> Result<(), Error> {
         let causes = waiting
-            .iter()
+            .keys()
             .map(|id| format!("tag-assignments:{id}"))
             .collect::<Vec<_>>();
         let cleared = self.connection.execute(
@@ -1734,17 +1781,29 @@ impl Workspace {
         if cleared != 0 {
             touch(&self.connection)?;
         }
-        for (id, cause) in waiting.iter().zip(causes) {
+        for ((id, candidates), cause) in waiting.iter().zip(causes) {
             let (reference, title) = self.connection.query_row(
                 "SELECT reference, title FROM tickets WHERE id = ?1",
                 [id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?;
-            notify(
-                &self.connection,
-                &cause,
-                &SyncNoticeKind::TagAssignmentsWaiting { reference, title },
+            let notice = SyncNoticeKind::TagAssignmentsWaiting {
+                reference,
+                title,
+                candidates: candidates.iter().cloned().collect(),
+            };
+            let json = serde_json::to_string(&notice)?;
+            let changed = self.connection.execute(
+                &format!(
+                    "UPDATE sync_notices SET notice = ?2, read = 0, timestamp = {NOW}
+                           WHERE cause = ?1 AND notice <> ?2"
+                ),
+                params![cause, json],
             )?;
+            if changed != 0 {
+                touch(&self.connection)?;
+            }
+            notify(&self.connection, &cause, &notice)?;
         }
         Ok(())
     }
@@ -1886,7 +1945,7 @@ impl Workspace {
                 {
                     // Membership travels in the layout. A ticket's protected
                     // file may arrive while that layout is temporarily absent.
-                    &projected_copy(&self.connection, base)? == &local
+                    projected_copy(&self.connection, base)? == local
                 }
                 Some(base) => base == &local,
                 None => false,
@@ -1916,6 +1975,9 @@ impl Workspace {
                         ),
                     },
                 )?;
+                if kind == SyncKind::TicketTagLayout {
+                    break;
+                }
                 continue;
             }
             let key = RemoteKey::new(remote_kind(kind), dirty.id.clone());
@@ -2134,13 +2196,13 @@ impl Workspace {
                     remote_grant = unrestricted_harness(&record.fields).map(str::to_owned);
                 }
                 SyncChoice::Remote => {
-                    if let Some(group) = field.ticket_tag_group_id() {
-                        if crate::ticket_tag_groups::group_by_id(&self.connection, group)?.is_none()
+                    if let Some(group) = field.ticket_tag_group_id()
+                        && (crate::ticket_tag_groups::group_by_id(&self.connection, group)?
+                            .is_none()
                             || matches!(&field.remote, Some(SyncValue::Text(tag))
-                                if crate::ticket_tag_groups::group_of(&self.connection, tag)?.as_deref() != Some(group))
-                        {
-                            return Err(Error::SyncReviewChanged);
-                        }
+                                if crate::ticket_tag_groups::group_of(&self.connection, tag)?.as_deref() != Some(group)))
+                    {
+                        return Err(Error::SyncReviewChanged);
                     }
                     set_at(&mut record, &field.field, field.remote.clone());
                 }

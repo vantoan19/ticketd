@@ -278,15 +278,14 @@ pub(crate) fn validate(record: &SyncRecord) -> Result<(), Error> {
             icon.validate()
                 .map_err(|error| invalid(error.to_string()))?;
         }
-        if let Some(description) = sync_files::text(&record.fields, "description") {
-            if ticket_tag_groups::validate_description(Some(description))
+        if let Some(description) = sync_files::text(&record.fields, "description")
+            && ticket_tag_groups::validate_description(Some(description))
                 .map_err(|error| invalid(error.to_string()))?
                 != Some(description)
-            {
-                return Err(invalid(
-                    "the ticket tag description must be a trimmed nonempty line",
-                ));
-            }
+        {
+            return Err(invalid(
+                "the ticket tag description must be a trimmed nonempty line",
+            ));
         }
     }
     Ok(())
@@ -339,7 +338,7 @@ pub(crate) fn apply(
         if let Some(group) = group
             && !seen.insert((ticket.clone(), group))
         {
-            overlapping.insert(ticket.clone());
+            overlapping.insert((ticket.clone(), group.as_str()));
         }
         if old_group.as_ref() != group {
             changed.insert(ticket);
@@ -348,8 +347,8 @@ pub(crate) fn apply(
     if !overlapping.is_empty() {
         return Ok(overlapping
             .into_iter()
-            .map(|id| MissingTarget {
-                field: "tag_membership".into(),
+            .map(|(id, group)| MissingTarget {
+                field: group_field(group),
                 id,
             })
             .collect());
@@ -484,10 +483,12 @@ fn assignment_names(record: &SyncRecord) -> BTreeSet<String> {
     names
 }
 
-fn classify(
-    connection: &Connection,
-    names: BTreeSet<String>,
-) -> Result<(BTreeSet<String>, BTreeMap<String, BTreeSet<String>>), Error> {
+struct Assignments {
+    ordinary: BTreeSet<String>,
+    grouped: BTreeMap<String, BTreeSet<String>>,
+}
+
+fn classify(connection: &Connection, names: BTreeSet<String>) -> Result<Assignments, Error> {
     let mut ordinary = BTreeSet::new();
     let mut grouped = BTreeMap::<_, BTreeSet<_>>::new();
     for tag in names {
@@ -500,7 +501,7 @@ fn classify(
             }
         }
     }
-    Ok((ordinary, grouped))
+    Ok(Assignments { ordinary, grouped })
 }
 
 /// Project a saved file through today's membership before comparing changes.
@@ -510,7 +511,10 @@ pub(crate) fn project(connection: &Connection, record: &mut SyncRecord) -> Resul
     if record.kind != SyncKind::Ticket {
         return Ok(());
     }
-    let (mut ordinary, grouped) = classify(connection, assignment_names(record))?;
+    let Assignments {
+        mut ordinary,
+        grouped,
+    } = classify(connection, assignment_names(record))?;
     record
         .fields
         .retain(|field, _| field != "tags" && group_id(field).is_none());
@@ -543,7 +547,10 @@ pub(crate) fn ticket_assignments(
     record: &SyncRecord,
     missing: &mut Vec<MissingTarget>,
 ) -> Result<BTreeSet<String>, Error> {
-    let (mut wanted, grouped) = classify(connection, assignment_names(record))?;
+    let Assignments {
+        ordinary: mut wanted,
+        grouped,
+    } = classify(connection, assignment_names(record))?;
     if record.fields.contains_key(GROUP_VALUES) || !grouped.is_empty() {
         connection.execute(
             "INSERT INTO ticket_tag_sync_format (ticket_id) VALUES (?1) ON CONFLICT(ticket_id) DO NOTHING",
@@ -575,7 +582,7 @@ pub(crate) fn has_ambiguous_choices(
     connection: &Connection,
     record: &SyncRecord,
 ) -> Result<bool, Error> {
-    let (_, grouped) = classify(connection, assignment_names(record))?;
+    let Assignments { grouped, .. } = classify(connection, assignment_names(record))?;
     Ok(grouped.values().any(|names| names.len() > 1))
 }
 
@@ -597,8 +604,8 @@ pub(crate) fn supersede_waiting_choice(
         return Ok(());
     };
     let mut wanted: SyncRecord = serde_json::from_str(&pending)?;
-    let (_, groups) = classify(connection, assignment_names(&wanted))?;
-    let Some(candidates) = groups.get(group_id).filter(|values| values.len() > 1) else {
+    let Assignments { grouped, .. } = classify(connection, assignment_names(&wanted))?;
+    let Some(candidates) = grouped.get(group_id).filter(|values| values.len() > 1) else {
         return Ok(());
     };
     if let Some(SyncValue::Set(ordinary)) = wanted.fields.get_mut("tags") {
@@ -618,4 +625,23 @@ pub(crate) fn supersede_waiting_choice(
         params![ticket_id, serde_json::to_string(&wanted)?],
     )?;
     mark_dirty(connection, RecordKind::Ticket, ticket_id)
+}
+
+pub(super) fn waiting_candidates(
+    connection: &Connection,
+    record: &SyncRecord,
+    target: &MissingTarget,
+) -> Result<BTreeSet<String>, Error> {
+    let Some(group) = group_id(&target.field) else {
+        return Ok(BTreeSet::new());
+    };
+    if record.kind == SyncKind::TicketTagLayout {
+        let waiting = layout(record)?;
+        return Ok(tags::for_ticket(connection, &target.id)?
+            .into_iter()
+            .filter(|name| waiting.membership.get(name).is_some_and(|id| id == group))
+            .collect());
+    }
+    let Assignments { mut grouped, .. } = classify(connection, assignment_names(record))?;
+    Ok(grouped.remove(group).unwrap_or_default())
 }

@@ -1232,7 +1232,7 @@ impl Workspace {
         // A file replaced from here needs nothing more.
         let unreadable = count(
             connection,
-            &format!("SELECT (SELECT COUNT(*) FROM sync_notices WHERE read = 0 AND json_extract(notice, '$.kind') IN ('unreadable_file', 'oversized_record', 'tag_assignments_waiting'))
+            &format!("SELECT (SELECT COUNT(*) FROM sync_notices WHERE json_extract(notice, '$.kind') = 'tag_assignments_waiting' OR (read = 0 AND json_extract(notice, '$.kind') IN ('unreadable_file', 'oversized_record')))
                   + (SELECT COUNT(*) FROM sync_dirty WHERE id IN ({HELD_FILE_IDS}))"),
         )?;
         let blocked = matches!(
