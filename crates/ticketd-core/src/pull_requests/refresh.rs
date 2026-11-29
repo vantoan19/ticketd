@@ -51,6 +51,8 @@ pub(crate) struct GithubPullRequestRefresher {
     budgets: Arc<Mutex<HashMap<Fingerprint, DateTime<Utc>>>>,
     started_at: DateTime<Utc>,
     controls: Mutex<Controls>,
+    #[cfg(test)]
+    on_ticket_cache_read: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl GithubPullRequestRefresher {
@@ -60,6 +62,8 @@ impl GithubPullRequestRefresher {
             clock: Arc::new(clock),
             budgets: Arc::default(),
             controls: Mutex::default(),
+            #[cfg(test)]
+            on_ticket_cache_read: None,
         }
     }
 
@@ -186,8 +190,14 @@ impl GithubPullRequestRefresher {
             PULL_REQUEST_BACKGROUND_INTERVAL
         };
         cached.attempted_at.is_none_or(|attempted| {
+            // Older caches wrote account errors as if they were PR attempts.
             let checked = observation
-                .filter(|_| cached.problem.is_none())
+                .filter(|_| {
+                    matches!(
+                        cached.problem,
+                        None | Some(GithubPullRequestProblem::GithubUnavailable)
+                    )
+                })
                 .map_or(attempted, |observed| observed.last_checked_at);
             attempted.timestamp_micros() < self.started_at.timestamp_micros()
                 || now - checked >= interval
@@ -274,6 +284,15 @@ fn scheduled_links(workspace: &Workspace, foreground: Option<&str>) -> Result<Ca
 
 impl GithubPullRequestRefresher {
     #[cfg(test)]
+    pub(crate) fn with_ticket_cache_read(
+        mut self,
+        callback: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        self.on_ticket_cache_read = Some(Box::new(callback));
+        self
+    }
+
+    #[cfg(test)]
     pub(crate) fn read_ticket(
         &self,
         workspace: &Workspace,
@@ -345,6 +364,10 @@ impl GithubPullRequestRefresher {
         };
         let refreshed = watches.iter().any(|(_, cached)| needs_check(cached));
         if refreshed {
+            #[cfg(test)]
+            if let Some(on_ticket_cache_read) = &self.on_ticket_cache_read {
+                on_ticket_cache_read();
+            }
             let gate = self.credential_gate(fingerprint);
             let _guard = gate.lock().unwrap_or_else(PoisonError::into_inner);
             self.refresh_watches(&scope, &mut watches, Trigger::Ticket, needs_check)?;
@@ -415,6 +438,10 @@ impl GithubPullRequestRefresher {
                 }
                 return Ok(false);
             }
+            if matches!(problem, GithubPullRequestProblem::GithubUnavailable) {
+                report_verification_problem(watches, needed, problem);
+                return Ok(false);
+            }
             let mut changed = false;
             for index in needed {
                 let (key, cached) = &mut watches[index];
@@ -448,6 +475,9 @@ impl GithubPullRequestRefresher {
                         cached.problem = Some(sign_in_problem(scope.pin));
                     }
                     return Ok(false);
+                }
+                if retry.is_none() {
+                    return Ok(report_verification_problem(watches, needed, problem));
                 }
                 let mut changed = false;
                 for index in needed {
@@ -537,6 +567,24 @@ impl GithubPullRequestRefresher {
         }
         Ok(changed)
     }
+}
+
+fn report_verification_problem(
+    watches: &mut [(GithubPullRequest, CachedWatch)],
+    needed: Vec<usize>,
+    problem: GithubPullRequestProblem,
+) -> bool {
+    // The credential hold is saved separately. Preserve each PR's last
+    // attempt so watches that are already due can run as soon as it expires.
+    let mut changed = false;
+    for index in needed {
+        let (_, cached) = &mut watches[index];
+        if cached.problem.is_none() {
+            changed |= cached.observation.is_some();
+            cached.problem = Some(problem.clone());
+        }
+    }
+    changed
 }
 
 fn revision_changed(cached: &CachedWatch, next: &super::GithubPullRequestObservation) -> bool {

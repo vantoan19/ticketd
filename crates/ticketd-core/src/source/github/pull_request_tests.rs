@@ -992,16 +992,13 @@ fn a_manual_refresh_joins_the_scheduled_read_of_the_same_linked_pull_request() {
     let mut workspace = Workspace::open(&path).unwrap();
     linked_ticket(&mut workspace);
     let second = linked_ticket(&mut workspace);
-    let (credentials, selections) = mpsc::channel();
+    let (captured, cache_read) = mpsc::channel();
     let (reads, started) = mpsc::channel();
     let (release, waiting) = mpsc::channel();
     let waiting = Mutex::new(waiting);
     let calls = AtomicUsize::new(0);
     let api = Api::new(
-        move |_, _, _| {
-            let _ = credentials.send(());
-            Ok(Secret::new("shared-credential"))
-        },
+        |_, _, _| Ok(Secret::new("shared-credential")),
         move |request: &HttpRequest| {
             if request.url.ends_with("/user") {
                 return Ok(json_response(json!({"login": "reader", "id": 41})));
@@ -1013,7 +1010,10 @@ fn a_manual_refresh_joins_the_scheduled_read_of_the_same_linked_pull_request() {
             Ok(pull_request_response(Value::Null))
         },
     );
-    let refresher = Arc::new(GithubPullRequestRefresher::new(chrono::Utc::now));
+    let refresher = Arc::new(
+        GithubPullRequestRefresher::new(chrono::Utc::now)
+            .with_ticket_cache_read(move || captured.send(()).unwrap()),
+    );
     let scheduled = {
         let api = api.clone();
         let refresher = Arc::clone(&refresher);
@@ -1024,8 +1024,7 @@ fn a_manual_refresh_joins_the_scheduled_read_of_the_same_linked_pull_request() {
             refresher.tick(&workspace, None, &connector).unwrap()
         })
     };
-    selections.recv_timeout(Duration::from_secs(2)).unwrap();
-    started.recv_timeout(Duration::from_secs(2)).unwrap();
+    started.recv_timeout(Duration::from_secs(5)).unwrap();
     let manual = std::thread::spawn(move || {
         let workspace = Workspace::open(path).unwrap();
         let connector = GithubConnector::using_api(DEFAULT_API_URL.into(), api);
@@ -1038,14 +1037,15 @@ fn a_manual_refresh_joins_the_scheduled_read_of_the_same_linked_pull_request() {
             )
             .unwrap()
     });
-    selections.recv_timeout(Duration::from_secs(2)).unwrap();
-    let duplicate = started.recv_timeout(Duration::from_millis(200)).is_ok();
+    cache_read.recv_timeout(Duration::from_secs(5)).unwrap();
     release.send(()).unwrap();
     assert!(scheduled.join().unwrap());
     let result = manual.join().unwrap();
     assert!(result[0].observation.is_some());
-    assert!(!duplicate, "the manual refresh read the in-flight PR again");
-    assert!(started.try_recv().is_err());
+    assert!(
+        started.try_recv().is_err(),
+        "the manual refresh read the in-flight PR again"
+    );
 }
 
 #[test]
@@ -1335,6 +1335,68 @@ fn cold_watches_back_off_when_github_cannot_verify_the_shared_credential() {
         Ok(pull_request_response(Value::Null))
     });
     assert!(refresher.tick(&workspace, None, &online).unwrap());
+}
+
+#[test]
+fn a_warm_watch_retries_when_credential_verification_can_resume() {
+    use std::sync::Arc;
+
+    use chrono::{TimeDelta, Utc};
+
+    use crate::{GithubPullRequestProblem, pull_requests::GithubPullRequestRefresher};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let started = Utc::now();
+    let elapsed = Arc::new(AtomicUsize::new(0));
+    let clock = Arc::clone(&elapsed);
+    let refresher = GithubPullRequestRefresher::new(move || {
+        started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
+    });
+    let online = github("warm-verification", PrivatePullRequest);
+    let unavailable = github("warm-verification", |request: &HttpRequest| {
+        assert!(request.url.ends_with("/user"));
+        Ok(HttpResponse {
+            status: 503,
+            ..Default::default()
+        })
+    });
+    let read = |mode, connector| {
+        refresher
+            .read_ticket(&workspace, &ticket.reference, mode, connector)
+            .unwrap()
+            .remove(0)
+    };
+
+    assert!(refresher.tick(&workspace, None, &online).unwrap());
+    let original = read(GithubPullRequestRead::Cached, &online).observation;
+    assert!(original.is_some());
+
+    elapsed.store(300, Ordering::Relaxed);
+    assert!(refresher.tick(&workspace, None, &unavailable).unwrap());
+    let failed = read(GithubPullRequestRead::Cached, &online);
+    assert_eq!(failed.observation, original);
+    assert_eq!(
+        failed.problem,
+        Some(GithubPullRequestProblem::GithubUnavailable)
+    );
+
+    elapsed.store(359, Ordering::Relaxed);
+    let paused = github("warm-verification", Offline);
+    assert!(!refresher.tick(&workspace, None, &paused).unwrap());
+    let held = read(GithubPullRequestRead::Refresh, &paused);
+    assert_eq!(held.observation, original);
+    assert_eq!(held.problem, failed.problem);
+
+    elapsed.store(360, Ordering::Relaxed);
+    assert!(refresher.tick(&workspace, None, &online).unwrap());
+    let recovered = read(GithubPullRequestRead::Cached, &online);
+    assert_eq!(
+        recovered.observation.unwrap().last_checked_at,
+        started + TimeDelta::minutes(6)
+    );
+    assert!(recovered.problem.is_none());
 }
 
 #[test]
