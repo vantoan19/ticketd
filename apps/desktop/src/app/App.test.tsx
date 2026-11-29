@@ -7,6 +7,7 @@ import {
 } from "@/test/source-fixtures";
 import { DraftRecoveryProvider } from "@/lib/draft-recovery";
 import type { Ticket } from "@/lib/api/client";
+import * as pullRequestApi from "@/lib/api/github-pull-requests";
 import type { SourceHealth } from "@/lib/api/sources";
 import {
   reportWorkspaceFailure,
@@ -5267,7 +5268,24 @@ test.each(["All tickets", "Plan"])(
   },
 );
 
-test("a compact ticket row reports both PR reasons and opens from the keyboard", async () => {
+test("a compact ticket row reports both PR reasons and opens from the keyboard", async ({
+  onTestFinished,
+}) => {
+  const previousToken = bridge.token.next;
+  bridge.token.next = () => 0;
+  const listeners = new Set<() => void>();
+  const subscription = vi
+    .spyOn(pullRequestApi, "listenForPullRequestObservations")
+    .mockImplementation(async (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    });
+  onTestFinished(() => {
+    subscription.mockRestore();
+    bridge.token.next = previousToken;
+  });
   ticketListWidth = 480;
   const tickets = [
     bulkTicket(1, { title: "Failed and reviewed", tags: ["backend"] }),
@@ -5276,11 +5294,13 @@ test("a compact ticket row reports both PR reasons and opens from the keyboard",
   const expires = new Date(Date.now() + 60_000).toISOString();
   const reason =
     "Checks failed on 1 pull request. Changes requested on 2 pull requests.";
+  let settled = false;
   bridge.invoke.mockImplementation((command: string, args?: object) => {
     if (command === "find_tickets") return tickets;
     if (command === "show_ticket") return tickets[0];
     if (command === "ticket_pull_request_attention") {
       expect(args).toEqual({ references: ["T-KQ1", "T-KQ2"] });
+      if (settled) return [];
       return [
         {
           reference: "T-KQ1",
@@ -5318,6 +5338,12 @@ test("a compact ticket row reports both PR reasons and opens from the keyboard",
       pressed: true,
     }),
   ).toBe(affected);
+
+  settled = true;
+  act(() => listeners.forEach((listener) => listener()));
+  await waitFor(() => {
+    expect(within(affected).queryByText("Checks failed")).toBeNull();
+  });
 });
 
 test("a property drill-in highlights its current clearing value instead of the first project", async () => {
