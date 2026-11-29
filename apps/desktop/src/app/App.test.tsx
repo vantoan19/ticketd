@@ -7883,7 +7883,7 @@ test.each(["All tickets", "Plan"])(
     );
     await user.keyboard("{Escape}");
     const bar = await screen.findByLabelText("Active filters");
-    expect(bar.textContent).toContain("Tagsboard, ui");
+    expect(bar.textContent).toContain("Tagsboard and ui");
     await vi.waitFor(() => {
       expect(
         screen.queryByRole("button", { name: /Other pointer row/ }),
@@ -7993,7 +7993,7 @@ test("filter drafts keep every tag and Status when keyboard selection closes a p
   await user.keyboard("{ArrowLeft}{Home}{ArrowRight}{End}{Enter}");
   const bar = await screen.findByLabelText("Active filters");
   expect(bar.textContent).toContain("StatusDuplicate");
-  expect(bar.textContent).toContain("Tagsboard, ui");
+  expect(bar.textContent).toContain("Tagsboard and ui");
   await waitFor(() => expect(screen.queryAllByRole("menu")).toHaveLength(0));
   expect(document.activeElement).toBe(trigger);
   await screen.findByText("No tickets match these filters");
