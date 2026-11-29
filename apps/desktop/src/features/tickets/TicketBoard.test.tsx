@@ -2108,6 +2108,40 @@ test("board arrows reach adjacent cards and S opens the shared status drill for 
   ).toBeTruthy();
 });
 
+test("board card keyboard focus shows both pull request attention reasons", async () => {
+  saved.push(ticket(3));
+  const invoke = bridge.invoke.getMockImplementation();
+  const until = new Date(Date.now() + 60_000).toISOString();
+  bridge.invoke.mockImplementation((command, args) =>
+    command === "ticket_pull_request_attention"
+      ? [
+          {
+            reference: "T-KQ3",
+            checks_failed_until: [until],
+            changes_requested_until: [until, until],
+          },
+        ]
+      : invoke?.(command, args),
+  );
+  render(<App />);
+  await settle();
+  await showBoard();
+  const description =
+    "Checks failed on 1 pull request. Changes requested on 2 pull requests.";
+  const first = screen.getByRole("button", { name: /T-KQ1.*Ticket 1/ });
+  const affected = screen.getByRole("button", { name: /T-KQ3.*Ticket 3/ });
+  expect(affected.getAttribute("aria-description")).toBe(description);
+  act(() => first.focus());
+  fireEvent.keyDown(first, { key: "ArrowDown" });
+  await settle();
+  expect(document.activeElement).toBe(affected);
+  expect(screen.getByRole("tooltip").textContent).toBe(description);
+  fireEvent.keyDown(affected, { key: "ArrowUp" });
+  await settle();
+  expect(document.activeElement).toBe(first);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
 test("opening a folded column marks it to reveal and scrolls it into view; folding marks it to fade", async () => {
   const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
   render(<App />);

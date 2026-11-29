@@ -11,6 +11,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { SettingsNavigation } from "@/lib/settings-navigation";
+import type { GithubPullRequestWatch } from "@/lib/api/github-pull-requests";
 import { OpenEvidence } from "./evidence-test-support";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
@@ -72,7 +73,7 @@ test("copies any evidence value and keeps Edit and Delete in the row menu", asyn
   Reflect.deleteProperty(navigator, "clipboard");
 });
 
-test("keeps authored PR evidence usable when GitHub access is lost on refresh", async () => {
+test("keeps authored PR evidence usable when access is lost during a refresh", async () => {
   const time = "2026-11-29T10:00:00Z";
   const primary = {
     id: "a",
@@ -109,6 +110,15 @@ test("keeps authored PR evidence usable when GitHub access is lost on refresh", 
   };
   let nextProblem = "access_denied";
   let current: unknown = watch;
+  let observationsChanged: (() => void) | undefined;
+  let finishRefresh: (() => void) | undefined;
+  let finishRevalidation: (() => void) | undefined;
+  let responseSent = false;
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  bridge.listen.mockImplementation((_event: string, listener: () => void) => {
+    observationsChanged = listener;
+    return Promise.resolve(() => {});
+  });
   const openSettings = vi.fn();
   bridge.invoke.mockImplementation((command, args) => {
     if (command === "ticket_evidence_page") {
@@ -121,12 +131,27 @@ test("keeps authored PR evidence usable when GitHub access is lost on refresh", 
     }
     if (command === "ticket_pull_requests") {
       if (args.mode === "refresh") {
+        if (nextProblem === "access_denied")
+          return new Promise((resolve) => {
+            finishRefresh = () => {
+              responseSent = true;
+              resolve([watch]);
+            };
+          });
         current = {
           ...watch,
           observation: null,
           problem: { kind: nextProblem },
         };
       }
+      if (
+        args.mode === "cached" &&
+        responseSent &&
+        nextProblem === "access_denied"
+      )
+        return new Promise((resolve) => {
+          finishRevalidation = () => resolve([current]);
+        });
       return Promise.resolve([current]);
     }
     return Promise.resolve(null);
@@ -154,16 +179,22 @@ test("keeps authored PR evidence usable when GitHub access is lost on refresh", 
   const refresh = screen.getByRole("button", { name: "Refresh pull requests" });
   refresh.focus();
   fireEvent.click(refresh);
+  await waitFor(() => expect(finishRefresh).toBeDefined());
+  current = { ...watch, observation: null, problem: { kind: nextProblem } };
+  act(() => observationsChanged?.());
   expect(
     await screen.findByRole("button", {
       name: "Open Saved pull request on GitHub",
     }),
   ).toBeTruthy();
+  await act(async () => finishRefresh?.());
   expect(screen.queryByText("Verified private title")).toBeNull();
   expect(screen.queryByText("Draft")).toBeNull();
   expect(screen.getByText(/reader.*can’t read this pull request/)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Open on GitHub" })).toBeTruthy();
   expect(document.activeElement).toBe(refresh);
+  await waitFor(() => expect(finishRevalidation).toBeDefined());
+  await act(async () => finishRevalidation?.());
 
   nextProblem = "project_login_unavailable";
   act(() => window.dispatchEvent(new Event("ticketd:recheck-pull-requests")));
@@ -247,6 +278,7 @@ test("discloses check details for the current revision while the review stays in
     }
     if (command === "ticket_pull_requests") {
       if (args.mode === "refresh") index += 1;
+      const staged = args.mode === "refresh" && index === 1;
       const watches = [
         {
           key,
@@ -261,15 +293,18 @@ test("discloses check details for the current revision while the review stays in
               submitted_at: time,
               url: `${url}#pullrequestreview-8`,
             },
-            checks: changes[index],
+            checks: changes[staged ? 2 : index],
           },
           problem: null,
           login: "reader",
         },
       ];
-      if (args.mode === "refresh" && index === 1) {
+      if (staged) {
         return new Promise((resolve) => {
-          finishRefresh = () => resolve(watches);
+          finishRefresh = () => {
+            index = 2;
+            resolve(watches);
+          };
         });
       }
       return Promise.resolve(watches);
@@ -325,7 +360,6 @@ test("discloses check details for the current revision while the review stays in
   expect(screen.getByText("Checking…")).toBeTruthy();
   await act(async () => finishRefresh?.());
 
-  await user.click(refresh);
   expect(await screen.findByRole("button", { name: "Checks passed" })).toBe(
     checks,
   );
@@ -338,6 +372,106 @@ test("discloses check details for the current revision while the review stays in
   ).toBe(checks);
   expect(screen.queryByRole("list", { name: "Reported checks" })).toBeNull();
 });
+
+test.each(["cache", "refresh"] as const)(
+  "retains the latest observation for each pull request when %s finishes first",
+  async (first) => {
+    const time = "2026-11-29T10:00:00Z";
+    const links = [5, 6].map((number) => ({
+      key: { repository: "upstream/repo", number },
+      evidence: [
+        {
+          id: String(number),
+          kind: "pull_request",
+          name: `Linked pull request ${number}`,
+          value: `https://github.com/upstream/repo/pull/${number}`,
+          editing_agent: null,
+          created_at: time,
+          updated_at: time,
+        },
+      ],
+    }));
+    function watch(
+      number: number,
+      title: string,
+      checked = time,
+    ): GithubPullRequestWatch {
+      return {
+        key: { repository: "upstream/repo", number },
+        observation: {
+          title,
+          state: "open",
+          ended_at: null,
+          last_checked_at: checked,
+        },
+        problem: null,
+        login: "reader",
+      };
+    }
+    const initial = [watch(5, "Cached five"), watch(6, "Cached six")] as const;
+    const afterProgress = [
+      watch(5, "Current five", "2026-11-29T10:01:00.1239Z"),
+      initial[1],
+    ];
+    const afterRefresh = [
+      watch(5, "Older five", "2026-11-29T10:01:00.1231Z"),
+      watch(6, "Current six", "2026-11-29T10:01:00Z"),
+    ];
+    let observationsChanged: (() => void) | undefined;
+    let finishRefresh: (() => void) | undefined;
+    let finishCache: (() => void) | undefined;
+    let progress = false;
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    bridge.listen.mockImplementation((_event: string, listener: () => void) => {
+      observationsChanged = listener;
+      return Promise.resolve(() => {});
+    });
+    bridge.invoke.mockImplementation((command, args) => {
+      if (command === "ticket_evidence_page")
+        return { total: 2, ordinary_total: 0, items: [], pull_requests: links };
+      if (command === "ticket_pull_requests") {
+        if (args.mode === "refresh")
+          return new Promise((resolve) => {
+            finishRefresh = () => resolve(afterRefresh);
+          });
+        if (args.mode === "cached" && progress)
+          return new Promise((resolve) => {
+            finishCache = () => resolve(afterProgress);
+          });
+        return initial;
+      }
+      return null;
+    });
+
+    render(<OpenEvidence reference="T-KQ9" />);
+    await screen.findByRole("button", { name: "Open Cached five on GitHub" });
+    await screen.findByText("Refresh", { selector: "button" });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refresh pull requests" }),
+    );
+    await waitFor(() => expect(finishRefresh).toBeDefined());
+    progress = true;
+    act(() => observationsChanged?.());
+    await waitFor(() => expect(finishCache).toBeDefined());
+    if (first === "cache") {
+      await act(async () => finishCache?.());
+      await screen.findByRole("button", {
+        name: "Open Current five on GitHub",
+      });
+      await act(async () => finishRefresh?.());
+    } else {
+      await act(async () => finishRefresh?.());
+      await screen.findByRole("button", { name: "Open Current six on GitHub" });
+      await act(async () => finishCache?.());
+    }
+    expect(
+      screen.getByRole("button", { name: "Open Current five on GitHub" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Open Current six on GitHub" }),
+    ).toBeTruthy();
+  },
+);
 
 test("a foreground ticket rereads the cache when scheduled observations change", async () => {
   const time = "2026-11-29T10:00:00Z";

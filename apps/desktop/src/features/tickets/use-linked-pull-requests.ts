@@ -13,7 +13,56 @@ export function pullRequestId(key: GithubPullRequestKey) {
   return `${key.repository}#${key.number}`;
 }
 
-const empty = new Map<string, GithubPullRequestWatch>();
+type Watches = Map<string, GithubPullRequestWatch>;
+
+const empty: Watches = new Map();
+
+function indexWatches(watches: GithubPullRequestWatch[]): Watches {
+  return new Map(watches.map((watch) => [pullRequestId(watch.key), watch]));
+}
+
+function checkedLater(first: string, second: string) {
+  const milliseconds = Date.parse(first) - Date.parse(second);
+  if (milliseconds !== 0) return milliseconds > 0;
+  // The bridge supplies UTC ISO timestamps with finer precision than Date.
+  const fraction = (time: string) =>
+    (time.match(/\.(\d+)Z$/)?.[1] ?? "").replace(/0+$/, "");
+  return fraction(first) > fraction(second);
+}
+
+function mergeConcurrentWatches(cached: Watches, refreshed: Watches) {
+  const watches: Watches = new Map();
+  let recheck = false;
+  for (const id of new Set([...cached.keys(), ...refreshed.keys()])) {
+    const fromCache = cached.get(id);
+    const fromRefresh = refreshed.get(id);
+    // A missing observation or a changed problem/account has no check time
+    // that orders the invalidation. Hide the disputed result until a cache
+    // read begun after both responses can verify it.
+    if (!fromCache?.observation || !fromRefresh?.observation) {
+      const unavailable = fromCache?.observation
+        ? fromRefresh
+        : fromRefresh?.observation || fromCache?.problem
+          ? fromCache
+          : (fromRefresh ?? fromCache);
+      if (unavailable) watches.set(id, unavailable);
+      recheck ||= Boolean(fromCache?.observation || fromRefresh?.observation);
+    } else if (fromCache.login !== fromRefresh.login) {
+      recheck = true;
+    } else if (Boolean(fromCache.problem) !== Boolean(fromRefresh.problem)) {
+      watches.set(id, fromCache.problem ? fromCache : fromRefresh);
+      recheck = true;
+    } else {
+      // A completed refresh wins a timestamp tie with its staged cache entry.
+      const cachedIsNewer = checkedLater(
+        fromCache.observation.last_checked_at,
+        fromRefresh.observation.last_checked_at,
+      );
+      watches.set(id, cachedIsNewer ? fromCache : fromRefresh);
+    }
+  }
+  return { watches, recheck };
+}
 
 /** The authored rows can be displayed while GitHub is being checked. */
 export function useLinkedPullRequests(
@@ -40,7 +89,7 @@ export function useLinkedPullRequests(
   const [result, setResult] = useState<{
     key: string;
     identity: string;
-    watches: Map<string, GithubPullRequestWatch>;
+    watches: Watches;
     phase: "refreshing" | "ready" | "failed";
     now: number;
   } | null>(null);
@@ -99,8 +148,10 @@ export function useLinkedPullRequests(
     let stop: (() => void) | undefined;
     let cacheReads = 0;
     let checking = true;
+    let duringCheck: Watches | null | undefined;
+    let refreshed: Watches | undefined;
     function report(
-      watches: GithubPullRequestWatch[],
+      watches: Watches,
       phase: "refreshing" | "ready" | "failed",
     ) {
       if (!canceled)
@@ -109,19 +160,47 @@ export function useLinkedPullRequests(
           identity: scope,
           phase,
           now: Date.now(),
-          watches: new Map(
-            watches.map((watch) => [pullRequestId(watch.key), watch]),
-          ),
+          watches,
         });
     }
-    async function readCache() {
+    function reportCheck(refreshed: Watches) {
+      if (duringCheck === undefined) {
+        report(refreshed, "ready");
+      } else if (duringCheck === null) {
+        // A failed revalidation cannot authorize the overlapping refresh.
+        report(empty, "failed");
+        void readCache();
+      } else {
+        const { watches, recheck } = mergeConcurrentWatches(
+          duringCheck,
+          refreshed,
+        );
+        report(watches, "ready");
+        if (recheck) void readCache();
+      }
+    }
+    async function readCache(fromEvent = false) {
+      if (canceled) return;
       const sequence = ++cacheReads;
+      const concurrent = fromEvent && checking;
       try {
-        const watches = await readTicketPullRequests(reference, "cached");
-        if (sequence === cacheReads)
-          report(watches, checking ? "refreshing" : "ready");
+        const watches = indexWatches(
+          await readTicketPullRequests(reference, "cached"),
+        );
+        if (canceled || sequence !== cacheReads) return;
+        if (concurrent) {
+          duringCheck = watches;
+          if (refreshed) {
+            reportCheck(refreshed);
+            return;
+          }
+        }
+        report(watches, checking ? "refreshing" : "ready");
       } catch {
-        if (sequence === cacheReads) report([], "failed");
+        if (canceled || sequence !== cacheReads) return;
+        if (concurrent) duringCheck = null;
+        report(empty, "failed");
+        if (concurrent && refreshed) void readCache();
       }
     }
     async function check() {
@@ -129,20 +208,22 @@ export function useLinkedPullRequests(
       await readCache();
       if (canceled) return;
       try {
-        const refreshed = await readTicketPullRequests(
-          reference,
-          force ? "refresh" : "if_stale",
+        refreshed = indexWatches(
+          await readTicketPullRequests(
+            reference,
+            force ? "refresh" : "if_stale",
+          ),
         );
-        cacheReads += 1;
+        if (canceled) return;
         checking = false;
-        report(refreshed, "ready");
+        reportCheck(refreshed);
       } catch {
         cacheReads += 1;
         checking = false;
-        report([], "failed");
+        report(empty, "failed");
       }
     }
-    void listenForPullRequestObservations(() => void readCache())
+    void listenForPullRequestObservations(() => void readCache(true))
       .then((unlisten) => {
         if (canceled) unlisten();
         else stop = unlisten;

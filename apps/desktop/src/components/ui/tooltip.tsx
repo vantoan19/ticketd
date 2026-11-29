@@ -72,6 +72,7 @@ const NAVIGATION_KEYS = new Set([
 ]);
 const NAVIGATION_WINDOW_MS = 100;
 let lastNavigation = -Infinity;
+let lastListNavigation = -Infinity;
 let tracking = false;
 
 function trackNavigationKeys() {
@@ -80,16 +81,25 @@ function trackNavigationKeys() {
   document.addEventListener(
     "keydown",
     (event) => {
-      lastNavigation = NAVIGATION_KEYS.has(event.key)
-        ? performance.now()
-        : -Infinity;
+      const now = performance.now();
+      lastNavigation = NAVIGATION_KEYS.has(event.key) ? now : -Infinity;
+      lastListNavigation =
+        (event.key === "j" || event.key === "k") &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey
+          ? now
+          : -Infinity;
     },
     true,
   );
 }
 
-function focusFromNavigation() {
-  return performance.now() - lastNavigation < NAVIGATION_WINDOW_MS;
+function focusFromNavigation(includeListShortcuts = false) {
+  const time = includeListShortcuts
+    ? Math.max(lastNavigation, lastListNavigation)
+    : lastNavigation;
+  return performance.now() - time < NAVIGATION_WINDOW_MS;
 }
 
 // A label must not open, or outlive the moment, a menu, select or dialog is
@@ -125,7 +135,8 @@ function coveredByOverlay(trigger: Element | null) {
  *   that fits never repeats itself. The child clips its own text.
  *
  * The child must take a ref and DOM props (a button, link, or a `<time
- * tabIndex={0}>`); non-focusable children get the label on hover only.
+ * tabIndex={0}>`); non-focusable children use hover and can share a nearby
+ * control's keyboard focus through `focusTarget`.
  */
 function Tooltip({
   content,
@@ -136,6 +147,7 @@ function Tooltip({
   disabled = false,
   overflowOnly = false,
   openOnPress = false,
+  focusTarget,
   fallbackSide = "top",
 }: {
   content: React.ReactNode;
@@ -150,24 +162,59 @@ function Tooltip({
   overflowOnly?: boolean;
   /** Keeps an icon disclosure available to touch and pointer users on press. */
   openOnPress?: boolean;
+  /** Uses an existing focusable control while keeping the child as the hover anchor. */
+  focusTarget?: (anchor: HTMLElement) => HTMLElement | null;
 }) {
   const regionSide = React.useContext(DefaultSide);
   const hasProvider = React.useContext(ProviderMounted);
   const [open, setOpen] = React.useState(false);
   const [cut, setCut] = React.useState(false);
-  const measure = (node: HTMLElement) => {
-    if (overflowOnly)
-      setCut(
-        node.scrollWidth > node.clientWidth ||
-          node.scrollHeight > node.clientHeight,
-      );
-  };
+  const measure = React.useCallback(
+    (node: HTMLElement) => {
+      if (overflowOnly)
+        setCut(
+          node.scrollWidth > node.clientWidth ||
+            node.scrollHeight > node.clientHeight,
+        );
+    },
+    [overflowOnly],
+  );
+  const empty =
+    content === null ||
+    content === undefined ||
+    content === false ||
+    content === "";
   const trigger = React.useRef<HTMLElement | null>(null);
   const setTrigger = React.useCallback((node: HTMLElement | null) => {
     if (!node) setOpen(false);
     trigger.current = node;
   }, []);
   React.useEffect(trackNavigationKeys, []);
+  React.useEffect(() => {
+    const anchor = trigger.current;
+    if (!anchor || !focusTarget || disabled || empty) return;
+    const target = focusTarget(anchor);
+    if (!target) return;
+    const openFromFocus = () => {
+      if (
+        focusFromNavigation(true) &&
+        !inDialog(target) &&
+        !coveredByOverlay(target)
+      ) {
+        measure(anchor);
+        setOpen(true);
+      }
+    };
+    const close = () => setOpen(false);
+    target.addEventListener("focus", openFromFocus);
+    target.addEventListener("blur", close);
+    target.addEventListener("click", close);
+    return () => {
+      target.removeEventListener("focus", openFromFocus);
+      target.removeEventListener("blur", close);
+      target.removeEventListener("click", close);
+    };
+  }, [disabled, empty, focusTarget, measure]);
   React.useEffect(() => {
     if (!open) return;
     const observer = new MutationObserver(() => {
@@ -178,11 +225,6 @@ function Tooltip({
     return () => observer.disconnect();
   }, [open]);
 
-  const empty =
-    content === null ||
-    content === undefined ||
-    content === false ||
-    content === "";
   if (empty) return children;
 
   const keys =
