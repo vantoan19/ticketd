@@ -1157,6 +1157,15 @@ fn ticket_evidence_page(
 }
 
 #[tauri::command(async)]
+fn ticket_pull_request_attention(
+    references: Vec<String>,
+) -> Result<Vec<ticketd_core::GithubPullRequestAttention>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.ticket_pull_request_attention(&references))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
 fn add_evidence(
     reference: String,
     input: EvidenceInput,
@@ -3210,6 +3219,7 @@ pub fn run() -> Result<(), tauri::Error> {
             workspace_change_token,
             list_evidence,
             ticket_evidence_page,
+            ticket_pull_request_attention,
             pull_request_refresh::ticket_pull_requests,
             pull_request_refresh::set_foreground_pull_request_ticket,
             add_evidence,

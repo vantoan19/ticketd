@@ -1,10 +1,13 @@
 //! Observations of linked pull requests. Authored evidence lives in the
 //! Workspace. GitHub responses live in a separate, device-local cache.
 
+mod attention;
 mod cache;
 mod refresh;
 
 pub(crate) use refresh::GithubPullRequestRefresher;
+
+pub use attention::GithubPullRequestAttention;
 
 use std::collections::HashMap;
 

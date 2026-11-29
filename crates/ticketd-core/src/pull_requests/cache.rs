@@ -1,13 +1,13 @@
 use std::{ffi::OsString, fs::OpenOptions, path::PathBuf, time::Duration};
 
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
 use super::{CachedWatch, GithubPullRequest};
 use crate::Error;
 
-pub(super) fn open(workspace: &Connection) -> Result<Connection, Error> {
+fn path(workspace: &Connection) -> Result<PathBuf, Error> {
     let path = workspace
         .path()
         .filter(|path| !path.is_empty())
@@ -16,7 +16,21 @@ pub(super) fn open(workspace: &Connection) -> Result<Connection, Error> {
         })?;
     let mut path = OsString::from(path);
     path.push(".pull-requests");
-    let path = PathBuf::from(path);
+    Ok(PathBuf::from(path))
+}
+
+pub(super) fn open_existing(workspace: &Connection) -> Result<Option<Connection>, Error> {
+    let path = path(workspace)?;
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let cache = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    cache.busy_timeout(Duration::from_secs(5))?;
+    Ok(Some(cache))
+}
+
+pub(super) fn open(workspace: &Connection) -> Result<Connection, Error> {
+    let path = path(workspace)?;
     let mut options = OpenOptions::new();
     options.create(true).truncate(false).write(true);
     #[cfg(unix)]
