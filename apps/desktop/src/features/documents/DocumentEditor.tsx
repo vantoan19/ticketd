@@ -1159,7 +1159,14 @@ function RecoveredDocumentEditor({
   };
   const actionsTrigger = useRef<HTMLButtonElement>(null);
   const markdownExport = useMarkdownExport(
-    { kind: "markdown", body },
+    reader
+      ? {
+          kind: "document_content",
+          id: reader.id,
+          body,
+          summary: storedSummary(summary) || null,
+        }
+      : { kind: "markdown", body },
     actionsTrigger,
   );
   // E edits the Document in view, unless typing or another surface has focus.

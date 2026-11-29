@@ -5,6 +5,12 @@ import { driveCopyStatusSchema } from "./attachments";
 
 export type MarkdownExportSource =
   | { kind: "document"; id: string }
+  | {
+      kind: "document_content";
+      id: string;
+      body: string;
+      summary: string | null;
+    }
   | { kind: "ticket"; reference: string }
   | { kind: "markdown"; body: string }
   | { kind: "selection"; body: string; context: string };

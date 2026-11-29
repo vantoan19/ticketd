@@ -18,6 +18,12 @@ pub enum MarkdownExportSource {
     Document {
         id: String,
     },
+    /// The reader's current content with the saved Document's identity.
+    DocumentContent {
+        id: String,
+        body: String,
+        summary: Option<String>,
+    },
     Ticket {
         reference: String,
     },
@@ -136,15 +142,22 @@ impl Workspace {
                 Vec::new(),
                 None,
             ),
-            MarkdownExportSource::Document { id } => {
-                let document = self.show_document(&id)?;
+            MarkdownExportSource::Document { ref id }
+            | MarkdownExportSource::DocumentContent { ref id, .. } => {
+                let document = self.show_document(id)?;
+                let body = match source {
+                    MarkdownExportSource::DocumentContent { body, summary, .. } => {
+                        with_summary(&body, summary.as_deref())
+                    }
+                    _ => with_summary(&document.body, document.summary.as_deref()),
+                };
                 (
-                    with_summary(&document.body, document.summary.as_deref()),
+                    body,
                     Vec::new(),
                     Some(scoped_tags::assigned_tags(
                         &tx,
                         TagCollection::Documents,
-                        &id,
+                        &document.id,
                     )?),
                 )
             }

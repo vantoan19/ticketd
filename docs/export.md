@@ -57,6 +57,8 @@ that provenance, export reports an omission and `partial`, preserving the
 reference instead of treating the copy as a complete current-source link export.
 
 Desktop ticket headers and Document readers offer **Export Markdown with files**.
+The Document reader uses its current body and summary, including drafts, and
+reads the assigned tags from the saved Document.
 The shared editor exports selected rich/source content, or its current full
 Markdown when nothing is selected, without saving or changing its draft.
 Source selections carry only the reference definitions they use, including when

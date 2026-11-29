@@ -386,6 +386,7 @@ fn source_selection_carries_used_reference_definitions_without_exporting_unselec
         .unwrap();
     assert_eq!(export.status, ticketd_core::ExportStatus::Complete);
     assert_eq!(export.attachments.len(), 1);
+    assert!(export.document_tags.is_none());
     let output = std::fs::read_to_string(export.directory.join("content.md")).unwrap();
     assert!(output.contains("Read [chosen][file]."));
     assert!(output.contains("\"custom title\""));
@@ -653,4 +654,38 @@ fn a_documents_summary_leads_its_markdown_export_after_the_heading() {
     assert_eq!(export(&workspace, &bare.id), "Done.\n\nBody only.");
     let none = workspace.create_document(None, "# Plain\n\nBody.").unwrap();
     assert_eq!(export(&workspace, &none.id), "# Plain\n\nBody.");
+}
+
+#[test]
+fn reader_content_carries_saved_tags_and_exports_its_draft_summary_and_body() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let document = workspace
+        .create_document_with_summary(None, Some("Saved summary."), "Saved body.")
+        .unwrap();
+    workspace
+        .set_document_tag(&document.id, "release", true)
+        .unwrap();
+    let source = serde_json::from_value(serde_json::json!({
+        "kind": "document_content",
+        "id": document.id,
+        "body": "# Draft\n\nDraft body.",
+        "summary": "Draft summary.",
+    }))
+    .unwrap();
+    let bundle = workspace
+        .export_markdown_with_files(source, dir.path())
+        .unwrap();
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(bundle.directory.join(&bundle.manifest_path)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(manifest["document_tags"], serde_json::json!(["release"]));
+    assert_eq!(
+        std::fs::read_to_string(bundle.directory.join(&bundle.markdown_path)).unwrap(),
+        "# Draft\n\nDraft summary.\n\nDraft body."
+    );
+    let saved = workspace.show_document(&document.id).unwrap();
+    assert_eq!(saved.body, "Saved body.");
+    assert_eq!(saved.summary.as_deref(), Some("Saved summary."));
 }

@@ -98,6 +98,55 @@ afterEach(() => {
   clearMocks();
   vi.resetAllMocks();
 });
+it("exports the saved Document identity with the current reader draft", async () => {
+  const initial = {
+    id: "d1",
+    title: "Report",
+    body: "Saved body.",
+    summary: "Saved summary.",
+    created_at: "now",
+    updated_at: "now",
+    trashed: false,
+  };
+  const exportRequest = vi.fn();
+  mockIPC((command, args) => {
+    if (command === "plugin:dialog|open") return "/sharing";
+    if (command === "export_markdown_with_files") {
+      exportRequest(args);
+      return {
+        format_version: 1,
+        status: "complete",
+        directory: "/sharing/ticketd-export-1",
+        markdown_path: "content.md",
+        manifest_path: "manifest.json",
+        document_tags: ["release"],
+        attachments: [],
+      };
+    }
+  });
+
+  renderEditor(<DocumentEditor initial={initial} onClose={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Your thought" }), {
+    target: { value: "Draft body." },
+  });
+  fireEvent.change(screen.getByRole("textbox", { name: "Summary" }), {
+    target: { value: "  Draft summary. " },
+  });
+  await choose("Export Markdown with files…");
+  await screen.findByRole("dialog", { name: "Export complete" });
+
+  expect(exportRequest).toHaveBeenCalledExactlyOnceWith({
+    source: {
+      kind: "document_content",
+      id: "d1",
+      body: "Draft body.",
+      summary: "Draft summary.",
+    },
+    output: "/sharing",
+  });
+});
+
 it("lets an empty Capture close without creating a Document", async () => {
   const close = vi.fn();
   renderEditor(<DocumentEditor initial={null} onClose={close} />);
