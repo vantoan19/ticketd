@@ -393,6 +393,10 @@ fn cli_document_tags_replace_and_clear_scoped_group_choices_and_filter_results()
     let legacy = json(root, &["document", "search", "", "--tag", " Research "]);
     assert_eq!(legacy.as_array().unwrap().len(), 1);
     assert_eq!(legacy[0]["id"], id);
+    assert_eq!(
+        json(root, &["document", "search", "runbook", "--tag", " "]),
+        serde_json::json!([])
+    );
     let filtered = json(
         root,
         &[

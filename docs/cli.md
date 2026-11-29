@@ -470,8 +470,8 @@ heading. The JSON result includes the ID; `--request-id` makes a retry safe.
 `next_offset` for the next page. Change one with `document change ID`, which accepts
 `--title`, `--clear-title`, `--body`, or `--body-file`. Find Documents with
 `document recent`, `document search QUERY`, `document pins`, and the trash with
-`document trash`, `trash-list`, and `restore`. `document pin` and `document tag`
-take `--remove` to undo. Each row of `recent`, `search` and `pins` also says where the
+`document trash`, `trash-list`, and `restore`. Use `document pin ID --remove`
+to unpin. Each row of `recent`, `search` and `pins` also says where the
 Document belongs: `plans` (name, `archived`, and `spec` when it is that Plan's spec),
 `tickets` (reference, title and status of the tickets, not in Trash, that mention or
 attach it) and `opened` (whether this computer has opened it).
@@ -499,8 +499,8 @@ only tickets that mention a Document.
 ## Document and File tags
 
 `document tags DOCUMENT_ID` and `attachment tags ATTACHMENT_ID` return arrays of
-assigned tag names. Use the Attachment ID returned by `attachment add` or in
-`attachment search` results. A file keeps its tags across all its references.
+assigned tag names. Use `id` from `attachment add` or `attachment.id` from an
+`attachment search` result. A file keeps its tags across all its references.
 
 ```sh
 ticketd document tag DOCUMENT_ID research
