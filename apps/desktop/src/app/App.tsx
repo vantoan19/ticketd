@@ -81,10 +81,12 @@ import {
 import { useIsMobile } from "@/hooks/use-mobile";
 import { SourceActivityContext } from "@/features/tickets/source-activity";
 import { ExitDialog } from "@/features/sync/ExitDialog";
+import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
 import { SyncStatusProvider } from "@/features/sync/SyncStatusProvider";
 import { useSyncNavigation } from "@/features/sync/sync-status";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { SettingsNavigation } from "@/lib/settings-navigation";
+import type { SyncProvider } from "@/lib/sync-api";
 import {
   SetupActionsContext,
   type SetupActions,
@@ -228,14 +230,16 @@ export function App() {
     <WorkspaceReads>
       {/* One tooltip delay for the whole app (DESIGN.md section 4). */}
       <TooltipProvider>
-        <SyncStatusProvider>
-          <ChatProvider>
-            <InboxAttentionProvider>
-              <UpdateShell />
-            </InboxAttentionProvider>
-          </ChatProvider>
-          <ExitDialog />
-        </SyncStatusProvider>
+        <RestorePointsProvider>
+          <SyncStatusProvider>
+            <ChatProvider>
+              <InboxAttentionProvider>
+                <UpdateShell />
+              </InboxAttentionProvider>
+            </ChatProvider>
+            <ExitDialog />
+          </SyncStatusProvider>
+        </RestorePointsProvider>
       </TooltipProvider>
     </WorkspaceReads>
   );
@@ -290,10 +294,13 @@ function AppContent() {
   const [contentPanel, setContentPanel] = useState<HTMLElement | null>(null);
   const [settingsSection, setSettingsPage] =
     useState<SettingsPageId>("appearance");
+  const [syncSetupProvider, setSyncSetupProvider] = useState<SyncProvider>();
   // A page asked for by an old name opens the page that replaced it.
   const setSettingsSection = useCallback(
-    (page: SettingsPageId | LegacySettingsPageId) =>
-      setSettingsPage(resolveSettingsPage(page)),
+    (page: SettingsPageId | LegacySettingsPageId) => {
+      setSettingsPage(resolveSettingsPage(page));
+      setSyncSetupProvider(undefined);
+    },
     [],
   );
   const [projectSource, setProjectSource] = useState<
@@ -390,9 +397,10 @@ function AppContent() {
     setSettingsSection("ticket-sources");
   }
   useSyncNavigation({
-    openSettings: () => {
+    openSettings: (provider) => {
       openView("settings");
       setSettingsSection("workspace-sync");
+      setSyncSetupProvider(provider);
     },
     // A record that needs review has an Inbox entry that opens its comparison.
     openReview: () => openView("inbox"),
@@ -560,6 +568,7 @@ function AppContent() {
     revision,
     refresh,
     sourceHealth,
+    connectionRefreshes,
     verifiedCredentials,
     sourceHealthReadFailure,
     readSourceHealth,
@@ -993,8 +1002,12 @@ function AppContent() {
                 <SourceActivityContext.Provider
                   value={{
                     refreshing:
-                      sourceHealth.refreshing || sourceRefresh.running,
+                      sourceHealth.refreshing ||
+                      sourceRefresh.running ||
+                      Object.keys(connectionRefreshes.running).length > 0 ||
+                      connectionRefreshes.active.size > 0,
                     sources: sourceHealth.sources,
+                    connectionRefreshes,
                     entries: sourceEntries,
                     catalogObservation: sourceCatalogObservation,
                     readCatalog: () => readSourceEntries().generation,
@@ -1464,6 +1477,7 @@ function AppContent() {
                                       graphOrigin === null && (
                                         <SettingsView
                                           selected={settingsSection}
+                                          syncSetupProvider={syncSetupProvider}
                                           onSelect={setSettingsSection}
                                           onOpenAutomations={() =>
                                             setView("automations")

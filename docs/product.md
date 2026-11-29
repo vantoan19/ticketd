@@ -614,7 +614,7 @@ below applies to both unless it names one.
   ended, the folder is missing, storage is full, offline, slowed down, a changed S3
   service, a missing AWS CLI, or any other failure) the same row carries the cause, says
   what is kept meanwhile ("3 changes are saved here and upload after you sign in") and
-  offers the one fix, the same as the sidebar status line. Below it, Computers lists the
+  offers the one fix, the same as the sidebar Sync status popup. Below it, Computers lists the
   computers that share the Workspace from the device registry as this computer last read
   it: this one first, with Rename…, then the others with their last change and ticket
   codes. A new name reaches the registry on the next run. Options set how often to check
@@ -625,7 +625,7 @@ below applies to both unless it names one.
   the storage (every minute by default), shortly after a save, and on Sync now. Exit
   makes a bounded attempt to upload pending changes. The CLI never contacts the
   storage; its changes upload when the desktop next runs. Local saving continues
-  through outages and expired authorization. The status line and its states work the
+  through outages and expired authorization. The Sync status popup and its states work the
   same for both storages and name the one in use.
 - **Conflicts.** Each desktop compares both sides with its last-synced copy. Different
   fields combine; tags and other sets combine additions and removals. If the same
@@ -697,7 +697,7 @@ Setup, IAM permissions and the lifecycle rule are in
   move a bucket on purpose, Disconnect, then connect again. A Workspace connected
   before this was remembered takes the profile's service the next time sync works.
 - **Ended sign-in.** When the AWS session ends (an IAM Identity Center session lasts
-  8 hours by default), the status line and the Workspace sync page show Sign in to AWS
+  8 hours by default), the Sync status popup and the Workspace sync page show Sign in to AWS
   again, with a Sign in button, and no dialog interrupts the person. Changes keep
   saving on this computer and upload after sign-in. Quitting does not wait on an ended
   session. A profile with static access keys has no session to end.
@@ -715,16 +715,20 @@ Setup, IAM permissions and the lifecycle rule are in
 ### Backup, restore, and export
 
 **Restore points.** The first time the desktop opens each day it saves a restore point
-of the Workspace in the background, checks it as a restore would, and keeps the last 7
-(Back up now in Settings adds one at once, with no file to choose; it counts among the
-7). They are kept on this computer, in a folder beside the Workspace file, and are never
-synced, never part of the Workspace and never inside a sync folder. The Workspace's
+of the Workspace in the background, checks it as a restore would, and keeps the last 7.
+Back up now in Settings or on the sidebar Sync status popup's Backups row adds one at
+once, with no file to choose, and counts among the 7. The Backups row shows the latest
+verified restore point, and its card shows the recent points and opens Backups & export.
+The popup and Settings both show when a daily or manual backup is running. Both show a
+daily backup failure while keeping the latest verified point available. Restore points
+stay on this computer in a folder beside the Workspace file. They are never synced,
+never part of the Workspace and never inside a sync folder. The Workspace's
 retained local files are kept once for all the points that hold them, so seven points
 cost about one copy of the files, and deleting an old point never removes a file a newer
 one needs. The copies saved before a restore or before an update that changes the
 Workspace format are listed with them under a label and are kept besides the 7. A point
 that fails its check is listed as one that can't be restored. Writing a point never
-holds up the window, and Back up now does not wait for it. Restoring one goes through
+holds up the window. Restoring one goes through
 the same review as restoring a file, which stays available as Restore from a file….
 
 `ticketd backup PATH` saves a consistent backup including every retained local file.
@@ -743,6 +747,18 @@ Claude Code, Codex or Antigravity harness with its own sign-in. ticketd detects 
 collect OAuth tokens, proxy model requests, or change billing. Settings › Agents lists
 the agents found on this computer, their readiness, and a fix for a missing sign-in.
 Opening an agent shows its sign-in, its program, and the choices last used in New Chat.
+
+The Agents group in the sidebar Sync status popup shows agent readiness and
+the ticketd skill on this computer. Codex and Claude Code read available
+subscription usage from their installed harness before any Chat starts. The
+row shows the most consumed current window and flags 80% or more. The details
+card shows the reported windows, including model-specific limits where the
+harness supplies them, their resets, and when usage was read. Use the row action
+to check usage again. When the harness has no windows to share, the row reads
+“Not reported.” Claude Code's `/usage` command also shows the limits available
+to that account. Account and usage details stay on this computer. A failed read
+keeps prior usage only when the harness confirms the same account. Antigravity
+shows its setup and skill status with usage marked “Not reported.”
 
 - **Identity.** A Chat is a standalone Workspace conversation that can start without a
   project or ticket and link to several projects, tickets, and Documents without being

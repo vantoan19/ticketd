@@ -7,6 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { SettingsView } from "@/features/settings/SettingsView";
 import { loadPreferences } from "@/lib/preferences";
@@ -132,7 +133,10 @@ test("Workspace sync opens as its own page, apart from Files", () => {
 });
 
 test("Backups & export shows the Workspace file, its counts, size and format version", async () => {
-  render(<SettingsView selected="backups-export" onRestore={async () => {}} />);
+  render(
+    <SettingsView selected="backups-export" onRestore={async () => {}} />,
+    { wrapper: RestorePointsProvider },
+  );
   await screen.findAllByText("workspace.sqlite3");
   // The full path is in the PathText tooltip, not a native title.
   const folder = document.querySelector<HTMLElement>(
@@ -156,14 +160,20 @@ test("Copy path puts the workspace path on the clipboard", async () => {
     configurable: true,
     value: { writeText },
   });
-  render(<SettingsView selected="backups-export" onRestore={async () => {}} />);
+  render(
+    <SettingsView selected="backups-export" onRestore={async () => {}} />,
+    { wrapper: RestorePointsProvider },
+  );
   fireEvent.click(await screen.findByRole("button", { name: "Copy path" }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(info.path));
   expect(await screen.findByText("Copied")).toBeTruthy();
 });
 
 test("Show in the file manager reveals the workspace file", async () => {
-  render(<SettingsView selected="backups-export" onRestore={async () => {}} />);
+  render(
+    <SettingsView selected="backups-export" onRestore={async () => {}} />,
+    { wrapper: RestorePointsProvider },
+  );
   fireEvent.click(await screen.findByRole("button", { name: /^Show in / }));
   await waitFor(() =>
     expect(workspaceClient.reveal).toHaveBeenCalledWith(info.path),
@@ -172,7 +182,10 @@ test("Show in the file manager reveals the workspace file", async () => {
 
 test("a workspace that cannot be read shows an error instead of counts", async () => {
   vi.mocked(workspaceClient.info).mockRejectedValue(new Error("locked"));
-  render(<SettingsView selected="backups-export" onRestore={async () => {}} />);
+  render(
+    <SettingsView selected="backups-export" onRestore={async () => {}} />,
+    { wrapper: RestorePointsProvider },
+  );
   await revealFailureDetails();
   expect(screen.getByRole("alert").textContent).toContain("locked");
   expect(screen.queryByLabelText("Workspace path")).toBeNull();
@@ -190,7 +203,10 @@ test("Follow tickets I create is on by default and the choice persists", () => {
 });
 
 test("Location, Backups and Export are one page in that order", async () => {
-  render(<SettingsView selected="backups-export" onRestore={async () => {}} />);
+  render(
+    <SettingsView selected="backups-export" onRestore={async () => {}} />,
+    { wrapper: RestorePointsProvider },
+  );
   await screen.findAllByText("workspace.sqlite3");
   expect(
     screen

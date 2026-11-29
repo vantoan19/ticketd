@@ -10,7 +10,7 @@ use ticketd_core::{
     ActivityFeedEntry, Error, RecordKind, Status, SyncKind, SyncValue, TicketPatch, Workspace,
     WriteRequest,
     sync::{
-        SyncChoice, SyncNoticeKind, SyncRecovery, SyncResolution, SyncState,
+        SyncChoice, SyncNoticeKind, SyncRecovery, SyncResolution, SyncState, SyncUploadProgress,
         remote::{RemoteCapabilities, RemoteError, RemoteKey, RemoteKind, RemoteOp, RemoteStorage},
     },
 };
@@ -2741,5 +2741,31 @@ fn a_tag_arriving_through_workspace_sync_starts_no_run_and_one_added_here_does()
             .unwrap()
             .tags
             .contains(&"ready-for-triage".to_owned())
+    );
+}
+
+#[test]
+fn ordinary_upload_reports_progress_through_one_pass_and_clears_it_when_done() {
+    let mut devices = devices();
+    let workspace = &mut devices.workspaces[0];
+    workspace.create_ticket("First change").unwrap();
+    workspace.create_ticket("Second change").unwrap();
+
+    let mut observations = Vec::new();
+    let status = workspace
+        .sync_now_with_upload_progress(&devices.remote, &mut |progress| {
+            observations.push(progress);
+        })
+        .unwrap();
+
+    assert_eq!(status.pending_total, 0);
+    assert_eq!(
+        observations,
+        [
+            Some(SyncUploadProgress { done: 0, total: 2 }),
+            Some(SyncUploadProgress { done: 1, total: 2 }),
+            Some(SyncUploadProgress { done: 2, total: 2 }),
+            None,
+        ]
     );
 }

@@ -10,7 +10,6 @@ import {
   MessagesSquare,
   Workflow,
   Trash2,
-  Settings,
   SquarePen,
   Folder,
   Layers,
@@ -64,7 +63,8 @@ import {
 import { ContextGraphNavigation } from "@/features/documents/navigation";
 import { setPreference, usePreferences } from "@/lib/preferences";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { SourceStatusFooter } from "@/components/layout/SourceStatusFooter";
+import { SidebarSettingsButton } from "@/components/layout/SidebarSettingsButton";
+import { SidebarSyncStatus } from "@/features/sync-status/SidebarSyncStatus";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -695,18 +695,11 @@ export function WorkspaceSidebar({
         className="sidebar-footer"
         data-responsive-navigation="navigation"
       >
-        <SourceStatusFooter />
-        <nav aria-label="Trash and settings" className="sidebar-footer-actions">
-          <IconButton
-            id="sidebar-settings"
-            label="Settings"
-            shortcut={shortcutLabel("go-settings")}
-            aria-keyshortcuts={ariaKeyShortcuts("go-settings")}
-            aria-current={view === "settings" ? "page" : undefined}
+        <nav aria-label="Workspace controls" className="sidebar-footer-actions">
+          <SidebarSettingsButton
+            current={view === "settings"}
             onClick={() => setView("settings")}
-          >
-            <Settings aria-hidden="true" />
-          </IconButton>
+          />
           <IconButton
             label="Trash"
             shortcut={shortcutLabel("go-trash")}
@@ -720,6 +713,7 @@ export function WorkspaceSidebar({
           >
             <Trash2 aria-hidden="true" />
           </IconButton>
+          <SidebarSyncStatus />
         </nav>
       </SidebarFooter>
     </Sidebar>

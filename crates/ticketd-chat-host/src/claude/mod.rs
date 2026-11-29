@@ -20,6 +20,7 @@ pub use steps::read_claude_steps;
 pub(crate) mod tests;
 
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
@@ -27,10 +28,11 @@ use serde_json::{Value, json};
 use ticketd_core::ChatAttachmentContent;
 
 use crate::install::{LaunchEnvironment, Os, parse_version};
-use crate::stdio::{Serving, spawn};
+use crate::stdio::{Serving, spawn, spawn_configured};
 use crate::{
-    Capabilities, Capability, Harness, HarnessAdapter, HarnessOptions, Inspection, LoginState,
-    OpenRequest, OpenedRuntime, Problem, ProblemKind, ProviderDetail, Refusal, Setting, Unattended,
+    Capabilities, Capability, Harness, HarnessAdapter, HarnessOptions, HarnessUsage, Inspection,
+    LoginState, OpenRequest, OpenedRuntime, Problem, ProblemKind, ProviderDetail, Refusal, Setting,
+    Unattended, UsageState,
 };
 
 use runtime::Options;
@@ -157,6 +159,26 @@ impl HarnessAdapter for ClaudeAdapter {
             Err(error) => Inspection::ProbeFailed {
                 reason: self.bridge_problem(&error).message,
             },
+        }
+    }
+
+    async fn read_usage(&self) -> HarnessUsage {
+        let Some(executable) = self.executable() else {
+            return HarnessUsage::empty(UsageState::Unavailable);
+        };
+        // This is an account probe. Do not capture its stderr in diagnostics.
+        match spawn_configured(
+            &self.bridge,
+            &[],
+            Serving::Nothing,
+            self.harness(),
+            None,
+            |command| {
+                command.stderr(Stdio::null());
+            },
+        ) {
+            Ok(io) => runtime::probe_usage(io, &executable, self.options.clone()).await,
+            Err(_) => HarnessUsage::empty(UsageState::Unavailable),
         }
     }
 
