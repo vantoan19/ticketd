@@ -485,13 +485,13 @@ pub enum Error {
     TicketTagGroupRestoreConflict(String),
     #[error("this tag is no longer in the group; reload the workspace tags")]
     TicketTagNotInGroup,
-    #[error("the tag group choice on '{0}' changed; reload the ticket before editing again")]
+    #[error("the tag group choice on '{0}' changed; reload the item before editing again")]
     TicketTagGroupValueChanged(String),
     #[error("tag assignments changed while you reviewed the move")]
     TicketTagMoveReviewChanged,
     #[error("the tag membership changed; reopen Workspace Tags and choose the tag again")]
     TicketTagMoveMembershipChanged,
-    #[error("choose one of the competing values for each ticket before moving the tags")]
+    #[error("choose one of the competing values for each item before applying")]
     InvalidTicketTagMoveChoices,
     #[error("choose one or more distinct tags outside the destination")]
     InvalidTicketTagMove,

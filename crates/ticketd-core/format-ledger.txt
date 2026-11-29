@@ -1426,11 +1426,22 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 
 ## 116
 + table attachment_tags
++ table scoped_tag_move_guards
 + column attachment_tags.attachment_id
 + column attachment_tags.tag_name
++ column scoped_tag_move_guards.collection
++ column scoped_tag_move_guards.group_id
++ column scoped_tag_move_guards.item_id
++ column scoped_tag_move_guards.receipt_id
 + column ticket_tag_groups.scope
 + trigger attachment_tag_one_value
 + trigger document_tag_one_value
++ trigger scoped_tag_move_guard_attachment_tags_delete
++ trigger scoped_tag_move_guard_attachment_tags_insert
++ trigger scoped_tag_move_guard_document_tags_delete
++ trigger scoped_tag_move_guard_document_tags_insert
++ trigger scoped_tag_move_guard_ticket_tags_delete
++ trigger scoped_tag_move_guard_ticket_tags_insert
 + trigger workspace_change_attachment_tags_DELETE
 + trigger workspace_change_attachment_tags_INSERT
 + trigger workspace_change_attachment_tags_UPDATE

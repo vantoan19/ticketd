@@ -211,7 +211,10 @@ const LADDER: [(i64, Step); FORMAT_VERSION as usize] = [
         crate::ticket_tag_group_organizing::migrate_removal_receipts(tx)?;
         crate::ticket_tag_moves::migrate_undo_receipts(tx)
     }),
-    (116, |tx, _| crate::scoped_tags::migrate(tx)),
+    (116, |tx, _| {
+        crate::scoped_tags::migrate(tx)?;
+        crate::ticket_tag_moves::migrate_scoped_undo_guards(tx)
+    }),
 ];
 
 /// Takes a Workspace at format version `from` to the current one, or creates it when

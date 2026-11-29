@@ -6,7 +6,7 @@ use rusqlite::{Connection, params};
 
 use crate::{Error, TagCollection};
 
-use super::AppliedTicketTagMove;
+use super::{AppliedTicketTagMove, SavedAssignment};
 
 pub(super) fn migrate(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(
@@ -167,5 +167,91 @@ pub(super) fn require_current(connection: &Connection, receipt_id: &str) -> Resu
             "a relevant tag membership or assignment changed since the original move".into(),
         ));
     }
+    Ok(())
+}
+
+/// Scope and non-ticket reviews only restore tags the review removed. A later
+/// group choice invalidates that one restore even if the person selects the
+/// reviewed value again. Keep ordinary edits outside the guard.
+pub(crate) fn migrate_scoped(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "CREATE TABLE scoped_tag_move_guards (
+             receipt_id TEXT NOT NULL,
+             group_id TEXT NOT NULL,
+             collection INTEGER NOT NULL CHECK(collection IN (1, 2, 4)),
+             item_id TEXT NOT NULL,
+             PRIMARY KEY (receipt_id, collection, item_id)
+         );
+         CREATE INDEX scoped_tag_move_guard_assignments
+             ON scoped_tag_move_guards (collection, item_id, group_id);",
+    )?;
+    for collection in TagCollection::ALL {
+        let (table, key) = collection.assignments();
+        let bit = collection.bit();
+        for (event, row) in [("insert", "NEW"), ("delete", "OLD")] {
+            connection.execute_batch(&format!(
+                "CREATE TRIGGER scoped_tag_move_guard_{table}_{event} AFTER {event} ON {table}
+                 BEGIN
+                     DELETE FROM scoped_tag_move_guards
+                     WHERE collection = {bit} AND item_id = {row}.{key}
+                       AND group_id = (SELECT group_id FROM ticket_tag_definitions WHERE tag_name = {row}.tag_name);
+                 END;"
+            ))?;
+        }
+    }
+    Ok(())
+}
+
+fn scoped_restorations(saved: &AppliedTicketTagMove) -> impl Iterator<Item = &SavedAssignment> {
+    saved.assignments.iter().filter(|row| {
+        !row.removed.is_empty()
+            && (saved.scope_change.is_some() || row.collection != TagCollection::Tickets)
+    })
+}
+
+pub(super) fn register_scoped(
+    connection: &Connection,
+    saved: &AppliedTicketTagMove,
+) -> Result<(), Error> {
+    let Some(group_id) = &saved.group_id else {
+        return Ok(());
+    };
+    let mut insert = connection.prepare_cached(
+        "INSERT INTO scoped_tag_move_guards (receipt_id, group_id, collection, item_id) VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for row in scoped_restorations(saved) {
+        insert.execute(params![
+            saved.receipt_id,
+            group_id,
+            row.collection.bit(),
+            row.item_id
+        ])?;
+    }
+    Ok(())
+}
+
+pub(super) fn changed_scoped_assignment<'a>(
+    connection: &Connection,
+    saved: &'a AppliedTicketTagMove,
+) -> Result<Option<&'a SavedAssignment>, Error> {
+    let mut read = connection.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM scoped_tag_move_guards WHERE receipt_id = ?1 AND collection = ?2 AND item_id = ?3)",
+    )?;
+    for row in scoped_restorations(saved) {
+        if !read.query_row(
+            params![saved.receipt_id, row.collection.bit(), row.item_id],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Ok(Some(row));
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn forget_scoped(connection: &Connection, receipt_id: &str) -> Result<(), Error> {
+    connection.execute(
+        "DELETE FROM scoped_tag_move_guards WHERE receipt_id = ?1",
+        [receipt_id],
+    )?;
     Ok(())
 }

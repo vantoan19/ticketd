@@ -172,6 +172,17 @@ fn expanding_scope_refreshes_a_stale_review_then_applies_and_undoes_atomically()
         Err(ticketd_core::Error::TicketTagMoveUndoChanged(message)) if message.contains("First document")
     ));
     assert_eq!(workspace.document_tags(&first).unwrap(), ["task", "urgent"]);
+    workspace.set_document_tag(&first, "design", true).unwrap();
+    assert!(matches!(
+        workspace.write(Some("undo after round trip"), ticketd_core::WriteRequest::UndoTicketTagMove {
+            move_request_id: "scope-change-again".into(),
+        }),
+        Err(ticketd_core::Error::TicketTagMoveUndoChanged(message)) if message.contains("First document")
+    ));
+    assert_eq!(
+        workspace.document_tags(&first).unwrap(),
+        ["design", "urgent"]
+    );
 }
 
 #[test]
@@ -283,4 +294,76 @@ fn files_scope_applies_to_a_file_identity_and_membership_review_keeps_ticket_tag
         .unwrap();
     assert_ne!(file.id, revision.id);
     assert!(workspace.attachment_tags(&revision.id).unwrap().is_empty());
+}
+
+#[test]
+fn a_pre_scope_move_cannot_rejoin_a_group_whose_scope_has_expanded() {
+    use std::collections::BTreeSet;
+    use ticketd_core::{
+        Error, TagCollection, TicketTagMove, TicketTagMoveDestination, WriteRequest,
+    };
+
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 115).unwrap();
+    let legacy = rusqlite::Connection::open(&path).unwrap();
+    legacy
+        .execute_batch(
+            "INSERT INTO entities (id, kind) VALUES ('legacy-doc', 'document');
+             INSERT INTO documents (id, title, body) VALUES ('legacy-doc', 'Notes', '');
+             INSERT INTO tags (name) VALUES ('bug'), ('design');
+             INSERT INTO ticket_tag_groups (id, name, name_key) VALUES ('type', 'Type', 'type');
+             INSERT INTO ticket_tag_definitions (tag_name, id, group_id)
+                 VALUES ('bug', 'bug-id', NULL), ('design', 'design-id', 'type');
+             INSERT INTO document_tags (document_id, tag_name)
+                 VALUES ('legacy-doc', 'bug'), ('legacy-doc', 'design');
+             INSERT INTO ticket_tag_move_guards (receipt_id, scope, tag_or_group_id, ticket_id)
+                 VALUES ('legacy-guard', 'membership', 'bug-id', '');",
+        )
+        .unwrap();
+    // This is the v115 write outcome, before a receipt carried collection scopes.
+    legacy
+        .execute(
+            "INSERT INTO request_outcomes (id, request, outcome) VALUES (?1, ?2, ?3)",
+            [
+                "legacy-move",
+                r#"{"operation":"apply_ticket_tag_move","change":{"destination":{"kind":"other_tags"},"tags":[{"id":"bug-id","group_id":"type"}]},"basis":"reviewed","choices":[]}"#,
+                r#"{"kind":"ticket_tag_move","value":{"destination_name":"Other tags","affected_tickets":0,"changed_tickets":0,"group_id":null,"created_group":null,"moved_tags":[{"id":"bug-id","group_id":"type"}],"created_tags":[],"assignments":[],"receipt_id":"legacy-guard"}}"#,
+            ],
+        )
+        .unwrap();
+    drop(legacy);
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    let change = TicketTagMove {
+        destination: TicketTagMoveDestination::Scope {
+            id: "type".into(),
+            scope: BTreeSet::from([TagCollection::Tickets, TagCollection::Documents]),
+        },
+        tags: vec![],
+    };
+    let preview = workspace.preview_ticket_tag_move(&change).unwrap();
+    assert!(preview.conflicts.is_empty());
+    workspace
+        .write(
+            Some("expand scope"),
+            WriteRequest::ApplyTicketTagMove {
+                change,
+                basis: preview.basis,
+                choices: vec![],
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        workspace.write(Some("undo legacy move"), WriteRequest::UndoTicketTagMove { move_request_id: "legacy-move".into() }),
+        Err(Error::TicketTagMoveUndoChanged(message)) if message.contains("scope changed")
+    ));
+    assert_eq!(
+        workspace.document_tags("legacy-doc").unwrap(),
+        ["bug", "design"]
+    );
+    assert_eq!(
+        workspace.ticket_tag_vocabulary().unwrap().tags[0].group_id,
+        None
+    );
 }

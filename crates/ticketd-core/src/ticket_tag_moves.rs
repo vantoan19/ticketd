@@ -12,7 +12,7 @@ use crate::{
 };
 
 mod undo_guards;
-pub(crate) use undo_guards::track_layout_write;
+pub(crate) use undo_guards::{migrate_scoped as migrate_scoped_undo_guards, track_layout_write};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TicketTagMoveTag {
@@ -498,6 +498,7 @@ pub(crate) fn apply(
         if saved.scope_change.is_none() {
             undo_guards::register(scope, &saved)?;
         }
+        undo_guards::register_scoped(scope, &saved)?;
         Ok(saved)
     })
 }
@@ -645,13 +646,32 @@ pub(crate) fn undo(connection: &Connection, move_request_id: &str) -> Result<(),
                 "the original move was already undone".into(),
             ));
         }
+        if let Some(row) = undo_guards::changed_scoped_assignment(scope, &saved)? {
+            return Err(saved_assignment_changed(scope, row)?);
+        }
+        // Retire these guards in the same transaction as the restore.
+        undo_guards::forget_scoped(scope, &saved.receipt_id)?;
         undo_move(scope, saved)
     })
 }
 
-fn undo_move(connection: &Connection, saved: AppliedTicketTagMove) -> Result<(), Error> {
+fn undo_move(connection: &Connection, mut saved: AppliedTicketTagMove) -> Result<(), Error> {
     if let (Some(group_id), Some(change)) = (&saved.group_id, &saved.scope_change) {
         return undo_scope(connection, group_id, change, &saved.assignments);
+    }
+    if saved.group_scopes.is_empty() {
+        // Before format 116, the move only reviewed Tickets even if other
+        // collections carried both values. Protect its former groups from Undo
+        // reopening that overlap after someone expands their scope.
+        let groups = saved.group_id.iter().chain(
+            saved
+                .moved_tags
+                .iter()
+                .filter_map(|tag| tag.group_id.as_ref()),
+        );
+        saved
+            .group_scopes
+            .extend(groups.map(|id| (id.clone(), TagCollection::default_scope())));
     }
     for (id, expected) in &saved.group_scopes {
         if !ticket_tag_groups::group_by_id(connection, id)?

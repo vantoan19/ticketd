@@ -26,6 +26,14 @@ pub fn remove_ticket_tag_group_schema(fixture: &Connection) -> rusqlite::Result<
          DROP TRIGGER IF EXISTS ticket_tag_move_guard_delete;
          DROP TABLE IF EXISTS ticket_tag_move_guards;
          DROP TRIGGER ticket_tag_one_value;
+         DROP TRIGGER IF EXISTS document_tag_one_value;
+         DROP TRIGGER IF EXISTS attachment_tag_one_value;
+         DROP TRIGGER IF EXISTS scoped_tag_move_guard_ticket_tags_insert;
+         DROP TRIGGER IF EXISTS scoped_tag_move_guard_ticket_tags_delete;
+         DROP TRIGGER IF EXISTS scoped_tag_move_guard_document_tags_insert;
+         DROP TRIGGER IF EXISTS scoped_tag_move_guard_document_tags_delete;
+         DROP TABLE IF EXISTS attachment_tags;
+         DROP TABLE IF EXISTS scoped_tag_move_guards;
          DROP INDEX ticket_tags_by_name;
          DROP TABLE ticket_tag_appearance;
          DROP TABLE ticket_tag_definitions;

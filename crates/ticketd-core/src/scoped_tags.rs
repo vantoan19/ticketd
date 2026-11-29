@@ -63,7 +63,6 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
              tag_name TEXT NOT NULL REFERENCES tags(name),
              PRIMARY KEY (attachment_id, tag_name)
          );
-         CREATE INDEX document_tags_by_name ON document_tags(tag_name);
          CREATE INDEX attachment_tags_by_name ON attachment_tags(tag_name);
          DROP TRIGGER ticket_tag_one_value;",
     )?;

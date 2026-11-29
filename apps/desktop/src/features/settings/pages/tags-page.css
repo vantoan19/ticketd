@@ -40,3 +40,8 @@
     flex-wrap: wrap;
   }
 }
+
+.dialog-shell-form:has(.tag-scope-fields) .dialog-shell-note {
+  min-width: 0;
+  text-align: left;
+}

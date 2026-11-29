@@ -177,6 +177,7 @@ export function TagScopeDialog({
     }
   }
 
+  const choiceProgress = `${choicesMade} of ${conflicts.length} choices made`;
   const blockedReason =
     blocked ??
     (!change
@@ -186,7 +187,7 @@ export function TagScopeDialog({
         : preview && !added.length && !removed.length
           ? "The scope is up to date."
           : choicesMade !== conflicts.length
-            ? "Choose a value for each item."
+            ? choiceProgress
             : null);
   return (
     <DialogShell
@@ -202,13 +203,7 @@ export function TagScopeDialog({
             : "Apply scope"
       }
       blockedReason={blockedReason}
-      footerLeading={
-        conflicts.length ? (
-          <span aria-live="polite" className="text-xs text-muted-foreground">
-            {choicesMade} of {conflicts.length} choices made
-          </span>
-        ) : undefined
-      }
+      footerNote={conflicts.length ? choiceProgress : undefined}
       error={error || previewError}
       onOpenChange={(open) => {
         if (!open) onClose();
@@ -216,7 +211,7 @@ export function TagScopeDialog({
       onSubmit={() => void apply()}
       returnFocus={opener}
     >
-      <div className="flex flex-col gap-4">
+      <div className="tag-scope-fields flex flex-col gap-4">
         <FieldSet disabled={pending || !!blocked || !!savedAttempt}>
           <FieldLegend>Applies to</FieldLegend>
           <div className="flex flex-wrap gap-2">

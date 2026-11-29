@@ -301,6 +301,10 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
         "device-local receipts for undoing a tag group removal",
     ),
     (
+        "scoped_tag_move_guards",
+        "device-local Undo checks for scoped tag changes",
+    ),
+    (
         "ticket_tag_move_guards",
         "device-local records of tag moves that are still eligible for Undo",
     ),
