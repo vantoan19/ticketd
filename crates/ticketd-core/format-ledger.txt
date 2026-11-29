@@ -1445,3 +1445,23 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + trigger workspace_change_attachment_tags_DELETE
 + trigger workspace_change_attachment_tags_INSERT
 + trigger workspace_change_attachment_tags_UPDATE
+
+## 117
++ table document_tag_sync_format
++ column document_tag_sync_format.document_id
++ column sync_capture.scoped_tag_layout
++ column ticket_tag_sync_format.scoped_layout
++ column ticket_tag_sync_known_groups.scope
++ trigger document_tag_sync_format_insert
++ trigger sync_capture_attachment_tags_delete
++ trigger sync_capture_attachment_tags_insert
++ trigger sync_capture_attachment_tags_membership
++ trigger sync_capture_attachment_tags_scope
++ trigger sync_capture_document_tags_membership
++ trigger sync_capture_document_tags_scope
++ trigger sync_capture_ticket_tags_scope
++ trigger ticket_scoped_tag_format_insert
++ trigger ticket_scoped_tag_format_membership
++ trigger ticket_tag_sync_known_group_insert
++ trigger ticket_tag_sync_known_group_scope
+- trigger ticket_tag_sync_known_group

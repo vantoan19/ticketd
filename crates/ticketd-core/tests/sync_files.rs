@@ -205,7 +205,7 @@ fn every_record_kind_round_trips_into_an_empty_workspace() {
     assert_eq!(
         SyncKind::ALL.map(|kind| source.sync_record_ids(kind).unwrap().len()),
         // Vocabulary, Agents and Automations round-trip in their own integration tests.
-        [0, 0, 1, 3, 1, 1, 4, 0, 0]
+        [0, 0, 0, 1, 3, 1, 1, 4, 0, 0]
     );
 
     // Reversed: every relationship arrives before its target.
@@ -460,7 +460,7 @@ fn a_malformed_file_is_rejected_with_the_reason_and_changes_nothing() {
             good.replace("trashed: false", "parent: \"T-KQ1\""),
             "'parent'",
         ),
-        (good.replace("format: 1", "format: 8"), "newer ticketd"),
+        (good.replace("format: 1", "format: 9"), "newer ticketd"),
         (good.replace("format: 1", "format: one"), "'format'"),
         (
             good.replace("trashed: false", "source_provider: \"github\""),

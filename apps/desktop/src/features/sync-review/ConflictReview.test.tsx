@@ -438,44 +438,49 @@ test("a review that a newer change settles while open says so and stays open", a
   expect(onClose).not.toHaveBeenCalled();
 });
 
-test("a grouped ticket tag review offers the named value and the clear choice", async () => {
-  const field = "tag_group_9611b754-38cf-48d3-8fce-ce15bd9d34f2";
-  vi.mocked(syncReview.conflict).mockResolvedValue({
-    ...conflict,
-    fields: [
-      {
-        field,
-        label: "Type",
-        section: null,
-        local: "No type",
-        local_changed_at: null,
-        remote: "design",
-        remote_changed_at: null,
-        remote_device: "Studio desktop",
-        detected_at: shown,
-      },
-    ],
-  });
-  open();
-  expect(
-    (
-      await screen.findByRole("radio", {
-        name: "Type from this desktop: No type",
-      })
-    ).getAttribute("aria-checked"),
-  ).toBe("true");
-  fireEvent.click(
-    screen.getByRole("radio", { name: "Type from Studio desktop: design" }),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() =>
-    expect(syncReview.resolve).toHaveBeenCalledWith(
-      { kind: "ticket", id: "guid-12" },
-      [{ field, detected_at: shown, choice: "remote" }],
-      expect.any(String),
-    ),
-  );
-});
+test.each(["ticket", "document", "attachment_tags"] as const)(
+  "a grouped %s tag review offers the named value and the clear choice",
+  async (kind) => {
+    const field = "tag_group_9611b754-38cf-48d3-8fce-ce15bd9d34f2";
+    vi.mocked(syncReview.conflict).mockResolvedValue({
+      ...conflict,
+      kind,
+      reference: kind === "ticket" ? conflict.reference : null,
+      fields: [
+        {
+          field,
+          label: "Type",
+          section: null,
+          local: "No type",
+          local_changed_at: null,
+          remote: "design",
+          remote_changed_at: null,
+          remote_device: "Studio desktop",
+          detected_at: shown,
+        },
+      ],
+    });
+    open({ ...summary, kind, fields: [field] });
+    expect(
+      (
+        await screen.findByRole("radio", {
+          name: "Type from this desktop: No type",
+        })
+      ).getAttribute("aria-checked"),
+    ).toBe("true");
+    fireEvent.click(
+      screen.getByRole("radio", { name: "Type from Studio desktop: design" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(syncReview.resolve).toHaveBeenCalledWith(
+        { kind, id: "guid-12" },
+        [{ field, detected_at: shown, choice: "remote" }],
+        expect.any(String),
+      ),
+    );
+  },
+);
 
 test("workflow guide review names both choices and saves the one chosen", async () => {
   const guide: Conflict = {

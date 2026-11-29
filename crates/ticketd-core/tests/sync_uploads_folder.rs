@@ -129,6 +129,14 @@ fn sync_never_reads_the_uploads_folder_as_workspace_files() {
     a.use_sync_uploads_folder(&remote(&sim)).unwrap();
     let uploads = named(&sim, "Uploads")[0]["id"].as_str().unwrap().to_owned();
     add_files_to(&sim, &uploads);
+    let provider = GoogleDrive::new(CONNECTION, &Vault, &sim);
+    let file = a
+        .reference_drive_file(CONNECTION, "upload-1", None, &provider)
+        .unwrap();
+    a.set_attachment_tag(&file.id, "device local", true)
+        .unwrap();
+    a.sync_now(&remote(&sim)).unwrap();
+    assert_eq!(a.attachment_tags(&file.id).unwrap(), ["device local"]);
 
     // Another computer reads the storage, joins and syncs.
     let (_b_dir, b) = desk("Desk B");
@@ -141,6 +149,12 @@ fn sync_never_reads_the_uploads_folder_as_workspace_files() {
         .unwrap();
     b.sync_now(&remote(&sim)).unwrap();
     a.sync_now(&remote(&sim)).unwrap();
+    assert!(b.attachment_tags(&file.id).is_err());
+    assert!(
+        sim.items()
+            .iter()
+            .all(|item| item["appProperties"]["ticketdId"] != file.id)
+    );
 
     for workspace in [&a, &b] {
         let titles: Vec<_> = workspace

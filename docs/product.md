@@ -710,7 +710,10 @@ below applies to both unless it names one.
 
 - **Storage.** One visible folder, in Drive or under a prefix in the bucket, holds one
   Markdown file per ticket, Document, Plan, and project; a ticket's Activities and evidence are sections of its file.
-  Attachments are ordinary files. Content is stored unencrypted, and the live SQLite
+  Managed Attachment tags travel as metadata and are available when the file is set to
+  download on demand. Google Drive references and their tags stay on the device
+  that holds them. Managed Attachment bytes are ordinary files. Content is stored
+  unencrypted, and the live SQLite
   database is never synchronized. Inbox read state, checkout paths, credentials, source
   settings, window layout, drafts, and upload queues stay local.
 - **Setup.** Settings › Workspace sync takes four steps. First the person says whether
@@ -748,16 +751,17 @@ below applies to both unless it names one.
   through outages and expired authorization. The Sync status popup and its states work the
   same for both storages and name the one in use.
 - **Conflicts.** Each desktop compares both sides with its last-synced copy. Different
-  fields combine. Each ticket tag group is its own field, and changing a group to
-  no value counts as a change. Ordinary ticket tags, Document tags and other sets
-  combine additions and removals. If the same field changed on both, the local
+  fields combine. Each applicable tag group on a Ticket, Document or managed file
+  is its own field. Clearing a choice counts as a change. Ordinary tags and
+  other sets combine additions and removals. If the same field changed on both, the local
   value is kept and the record is marked Needs review, with a side-by-side
   comparison (also reachable from the inbox). Text is never merged automatically. A dependency loop formed by two desktops drops the later
   dependency everywhere, with a notice. No conflict copies are created.
-- **Ticket tag vocabulary.** Group order, membership, appearance and uploaded
-  thumbnails travel with the Workspace. If a group move and its ticket choices
-  arrive separately, sync waits to apply the move until the choices fit. The
-  Inbox names a ticket if its choices still need attention.
+- **Tag vocabulary.** Group order, membership, scope, appearance and uploaded
+  thumbnails travel with the Workspace. If a layout change and its reviewed
+  choices arrive separately, sync waits to apply the layout until the choices
+  fit. The Inbox names the affected Ticket, Document or file if its choices
+  still need attention.
 - **Deletion.** Sync never deletes a record; Trash is a synced field. A missing file or
   failed authorization is never a deletion, and unreadable or newer-format files are
   skipped with a Needs attention notice.
@@ -862,7 +866,9 @@ the same review as restoring a file, which stays available as Restore from a fil
 a separate database). The desktop offers the same review and restore, and missing or
 damaged bytes block restoration before the current Workspace changes. `ticketd export`
 writes a portable JSON snapshot, and `ticketd export-markdown` writes Markdown with
-files ([export](export.md)). Backups and exports never contain credentials or remote
+files. Backups preserve tag assignments and group scope. The Markdown bundle
+manifest includes the saved Document's tags and the tags of known files in the
+bundle ([export](export.md)). Backups and exports never contain credentials or remote
 file bytes.
 
 ### Native Chats

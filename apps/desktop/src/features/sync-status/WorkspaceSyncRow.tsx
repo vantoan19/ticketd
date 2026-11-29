@@ -51,6 +51,7 @@ const KINDS: Record<SyncPendingItem["kind"], string> = {
   ticket_tag_layout: "Tag layout",
   ticket_tag_appearance: "Tag appearance",
   attachment: "Attachment",
+  attachment_tags: "File tags",
 };
 
 type WorkspaceDetails = {

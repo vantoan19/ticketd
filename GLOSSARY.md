@@ -122,7 +122,7 @@ _Avoid_: Cloud sync, backup
 A device's own copy of a synced record as it was when that device last synchronized it. When a record changed both locally and in the sync storage, each side is compared with this copy to tell which fields each side changed. The copies are kept while a device is disconnected, so reconnecting to the same folder merges the same way.
 
 **Needs review**:
-The state of a synced record whose same field was changed on two devices. The local value is kept until the person chooses or edits the value in a comparison of the conflicting fields. Changes to different fields, including different ticket tag groups, combine without review. Ordinary ticket tags and Document tags combine as sets.
+The state of a synced record whose same field was changed on two devices. The local value is kept until the person chooses or edits the value in a comparison of the conflicting fields. Changes to different fields, including different applicable tag groups on a ticket, Document or managed Attachment, combine without review. Ordinary tags combine as sets.
 
 **Parent ticket**:
 A ticket whose outcome is broken into subtickets. It may be Done while subtickets remain open, and completing all subtickets does not necessarily fulfill its own outcome.

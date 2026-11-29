@@ -16,6 +16,7 @@ const resultSchema = lazySchema(() =>
     directory: z.string(),
     markdown_path: z.string(),
     manifest_path: z.string(),
+    document_tags: z.array(z.string()).optional(),
     attachments: z.array(
       z.object({
         uri: z.string(),
@@ -26,6 +27,7 @@ const resultSchema = lazySchema(() =>
           .optional(),
         display_name: z.string(),
         original_filename: z.string().nullable(),
+        tags: z.array(z.string()).optional(),
         path: z.string().nullable(),
         external_url: z.string().nullable(),
         omission: z.string().nullable(),

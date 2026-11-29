@@ -126,6 +126,7 @@ pub(crate) fn add(
         let previous = ticket_tag_groups::selected(scope, &ticket_id, &group_id)?;
         crate::sync::ticket_tags::supersede_waiting_choice(
             scope,
+            crate::TagCollection::Tickets,
             &ticket_id,
             &group_id,
             Some(&name),
@@ -195,6 +196,7 @@ pub(crate) fn remove(
         let is_selected = previous == Some(name.as_str());
         crate::sync::ticket_tags::supersede_waiting_choice(
             scope,
+            crate::TagCollection::Tickets,
             &ticket_id,
             &group_id,
             if is_selected { None } else { previous },
