@@ -349,7 +349,24 @@ async function searchLibrary(browser, navigator, name, query) {
   const input = `${navigator} input[aria-label="Search ${name}"]`;
   if (!(await (await browser.$(input)).isDisplayed()))
     await click(browser, `${navigator} button[aria-label="Search ${name}"]`);
-  await (await visible(browser, input)).setValue(query);
+  const field = await visible(browser, input);
+  await browser.execute((field) => field.focus(), field);
+  await waitForFocus(browser, field, `Could not focus Search ${name}`);
+  // WebView2 can restore a React-controlled value after WebDriver's clear.
+  // Native typing must replace the current query, even after changing views.
+  if ((await field.getValue()) !== "") {
+    await browser.keys(["Control", "a"]);
+    await browser.keys(["Backspace"]);
+    await browser.waitUntil(async () => (await field.getValue()) === "", {
+      timeout,
+      timeoutMsg: `Could not clear Search ${name}`,
+    });
+  }
+  await field.addValue(query);
+  await browser.waitUntil(async () => (await field.getValue()) === query, {
+    timeout,
+    timeoutMsg: `Search ${name} did not receive ${query}`,
+  });
 }
 
 async function selectFilters(browser, navigator, dimensions) {
