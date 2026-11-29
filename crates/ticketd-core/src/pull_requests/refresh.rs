@@ -362,25 +362,7 @@ impl GithubPullRequestRefresher {
             }
         }
 
-        // A ticket can move Projects or the GitHub CLI can switch accounts
-        // while HTTPS is in flight. Re-read the ticket's current selection
-        // before returning anything read with the former credential.
-        let still_selected = !refreshed
-            || github
-                .pull_request_credential(pin)
-                .is_ok_and(|(_, current)| current == fingerprint);
-        let current_pin = workspace.read(|_| workspace.pull_request_login(&ticket_id))?;
-        if !still_selected || current_pin.as_deref() != pin {
-            return Ok(with_problem(
-                watches.into_iter().map(|(key, _)| key),
-                current_pin.as_deref(),
-                GithubPullRequestProblem::LoginChanged,
-            ));
-        }
-        Ok(watches
-            .into_iter()
-            .map(|(key, cached)| cached.present(key, pin))
-            .collect())
+        workspace.present_pull_request_watches(&ticket_id, pin, github, fingerprint, watches)
     }
 
     fn refresh_watches(

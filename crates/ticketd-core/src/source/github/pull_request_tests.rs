@@ -510,8 +510,27 @@ fn github(token: &'static str, transport: impl HttpTransport + 'static) -> Githu
     )
 }
 
+fn github_with_switching_active_credential(original: &'static str) -> GithubConnector {
+    let lookups = AtomicUsize::new(0);
+    GithubConnector::using_api(
+        DEFAULT_API_URL.into(),
+        Api::new(
+            move |_, pin, _| {
+                assert_eq!(pin, None);
+                let token = if lookups.fetch_add(1, Ordering::Relaxed) == 0 {
+                    original
+                } else {
+                    "new-token"
+                };
+                Ok(Secret::new(token))
+            },
+            Offline,
+        ),
+    )
+}
+
 #[test]
-fn ticket_attention_counts_distinct_current_prs_with_one_cached_credential_read() {
+fn ticket_attention_counts_distinct_current_prs_with_one_credential_recheck() {
     use chrono::{TimeDelta, Utc};
 
     let directory = tempfile::tempdir().unwrap();
@@ -577,7 +596,7 @@ fn ticket_attention_counts_distinct_current_prs_with_one_cached_credential_read(
     let rows = workspace
         .read_ticket_pull_request_attention(&scope, now, &cached)
         .unwrap();
-    assert_eq!(credential_reads.load(Ordering::Relaxed), 1);
+    assert_eq!(credential_reads.load(Ordering::Relaxed), 2);
     let counts = rows
         .iter()
         .map(|row| {
@@ -668,6 +687,145 @@ fn saved_links_observe_a_private_fork_pr_and_reopen_only_for_the_verified_creden
         )
         .unwrap();
     assert!(other_account[0].observation.is_none());
+}
+
+#[test]
+fn cached_read_treats_an_unfinished_sidecar_as_empty() {
+    let directory = tempfile::tempdir().unwrap();
+    let cache_path = directory.path().join("workspace.sqlite3.pull-requests");
+    let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let cached = || {
+        workspace.read_linked_pull_requests(
+            &ticket.reference,
+            GithubPullRequestRead::Cached,
+            &github("reader-token", Offline),
+        )
+    };
+    std::fs::File::create(&cache_path).unwrap();
+    for partial_schema in [false, true] {
+        if partial_schema {
+            rusqlite::Connection::open(&cache_path)
+                .unwrap()
+                .execute_batch(
+                    "CREATE TABLE pull_request_observations (
+                        credential BLOB NOT NULL, repository TEXT NOT NULL, number INTEGER NOT NULL,
+                        attempt_started INTEGER NOT NULL, observation TEXT NOT NULL,
+                        PRIMARY KEY (credential, repository, number)
+                     );",
+                )
+                .unwrap();
+        }
+        let contents = std::fs::read(&cache_path).unwrap();
+        let watches = cached().unwrap();
+        assert_eq!(watches.len(), 1);
+        assert!(watches[0].observation.is_none());
+        assert!(watches[0].problem.is_none());
+        assert_eq!(std::fs::read(&cache_path).unwrap(), contents);
+    }
+
+    let refreshed = workspace
+        .read_linked_pull_requests(
+            &ticket.reference,
+            GithubPullRequestRead::Refresh,
+            &github("reader-token", PrivatePullRequest),
+        )
+        .unwrap();
+    assert!(refreshed[0].observation.is_some());
+
+    let sidecar = rusqlite::Connection::open(&cache_path).unwrap();
+    sidecar
+        .execute_batch("DROP TABLE pull_request_credential_state;")
+        .unwrap();
+    assert_eq!(cached().unwrap()[0].observation, refreshed[0].observation);
+    sidecar
+        .execute_batch("UPDATE pull_request_observations SET observation = '{';")
+        .unwrap();
+    assert!(matches!(cached(), Err(crate::Error::Serialization(_))));
+}
+
+#[test]
+fn cache_only_read_hides_observations_when_the_active_credential_changes() {
+    assert_credential_change_hides_observation(GithubPullRequestRead::Cached);
+}
+
+#[test]
+fn recent_if_stale_read_hides_observations_when_the_active_credential_changes() {
+    assert_credential_change_hides_observation(GithubPullRequestRead::IfStale);
+}
+
+fn assert_credential_change_hides_observation(read: GithubPullRequestRead) {
+    use crate::{GithubPullRequestProblem, pull_requests::GithubPullRequestRefresher};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let now = chrono::Utc::now();
+    let refresher = GithubPullRequestRefresher::new(move || now);
+    let seeded = refresher
+        .read_ticket(
+            &workspace,
+            &ticket.reference,
+            GithubPullRequestRead::Refresh,
+            &github("original-token", PrivatePullRequest),
+        )
+        .unwrap();
+    assert!(seeded[0].observation.is_some());
+
+    let watches = refresher
+        .read_ticket(
+            &workspace,
+            &ticket.reference,
+            read,
+            &github_with_switching_active_credential("original-token"),
+        )
+        .unwrap();
+
+    assert_eq!(watches.len(), 1);
+    assert!(watches[0].observation.is_none());
+    assert_eq!(
+        watches[0].problem,
+        Some(GithubPullRequestProblem::LoginChanged)
+    );
+}
+
+#[test]
+fn ticket_attention_hides_cached_flags_when_the_active_credential_changes() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let seeded = github("original-token", |request: &HttpRequest| {
+        if request.url.ends_with("/user") {
+            return Ok(json_response(json!({"login": "reader", "id": 41})));
+        }
+        let mut response = pull_request_body(Value::Null);
+        response["data"]["repository"]["pullRequest"]["reviewDecision"] =
+            json!("CHANGES_REQUESTED");
+        Ok(json_response(response))
+    });
+    workspace
+        .read_linked_pull_requests(&ticket.reference, GithubPullRequestRead::Refresh, &seeded)
+        .unwrap();
+
+    let now = chrono::Utc::now();
+    let scope = [ticket.reference];
+    assert_eq!(
+        workspace
+            .read_ticket_pull_request_attention(&scope, now, &github("original-token", Offline))
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        workspace
+            .read_ticket_pull_request_attention(
+                &scope,
+                now,
+                &github_with_switching_active_credential("original-token"),
+            )
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

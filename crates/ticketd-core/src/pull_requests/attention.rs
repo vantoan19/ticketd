@@ -23,7 +23,7 @@ pub struct GithubPullRequestAttention {
 
 impl Workspace {
     /// Reads the device cache for the effective GitHub login of each ticket.
-    /// Only a local credential lookup is needed for each distinct login.
+    /// Resolves and rechecks credentials locally through the GitHub CLI.
     pub fn ticket_pull_request_attention(
         &self,
         references: &[String],
@@ -56,6 +56,7 @@ impl Workspace {
         }
         let workspace_id = embedded_attachments::workspace_id(&self.connection)?;
         let mut rows = BTreeMap::new();
+        let mut contributing_credentials = Vec::new();
         for (pin, pull_requests) in &candidates {
             let Some(cache) = cache::open_existing(&self.connection)? else {
                 break;
@@ -69,6 +70,7 @@ impl Workspace {
             if credential.revoked_at.is_some() || credential.hold(now).is_some() {
                 continue;
             }
+            let mut contributes = false;
             for (key, tickets) in pull_requests {
                 let cached = account.get(key, pin)?;
                 let Some(observation) = cached.observation else {
@@ -91,6 +93,7 @@ impl Workspace {
                 if !failed && !requested {
                     continue;
                 }
+                contributes = true;
                 for reference in tickets {
                     let row = rows
                         .entry(reference)
@@ -107,9 +110,18 @@ impl Workspace {
                     }
                 }
             }
+            if contributes {
+                contributing_credentials.push((pin, fingerprint));
+            }
         }
-        // A pin change, move, or evidence edit during local account lookup can
-        // make these results inapplicable. The next Workspace read will catch up.
+        if contributing_credentials
+            .into_iter()
+            .any(|(pin, fingerprint)| !github.matches_pull_request_credential(pin, fingerprint))
+        {
+            return Ok(Vec::new());
+        }
+        // Check Workspace changes after the local credential rechecks to cover
+        // pin changes, moves and evidence edits while they were in progress.
         if !rows.is_empty()
             && self.change_token()? != version
             && self.pull_request_attention_candidates(&references)? != candidates

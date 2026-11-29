@@ -191,6 +191,15 @@ impl GithubConnector {
         Ok((Self::using_api(self.api_url.clone(), api), fingerprint))
     }
 
+    pub(crate) fn matches_pull_request_credential(
+        &self,
+        login: Option<&str>,
+        fingerprint: [u8; 32],
+    ) -> bool {
+        self.pull_request_credential(login)
+            .is_ok_and(|(_, current)| current == fingerprint)
+    }
+
     pub(crate) fn with_pull_request_budget(
         mut self,
         budget: impl Fn(Instant) -> Result<(), SourceError> + Send + Sync + 'static,
