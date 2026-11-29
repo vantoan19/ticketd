@@ -612,6 +612,50 @@ describe("open", () => {
     }
   });
 
+  it("keeps the reservation when PID publication fails until native exit", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "ticketd-claude-"));
+    const filename = "child-7d033adf-ae1c-4923-a354-2998478447ce";
+    const marker = join(directory, filename);
+    writeFileSync(marker, "");
+    // A pre-existing temporary file prevents atomic publication of the PID.
+    writeFileSync(join(directory, `.${filename}.pid`), "");
+    try {
+      let reservedAtFailure: boolean | undefined;
+      const h = harness(undefined, (fake) => {
+        try {
+          fake.options.spawnClaudeCodeProcess?.({
+            command: process.execPath,
+            args: ["-e", "process.stdin.resume();"],
+            cwd: directory,
+            env: process.env,
+            signal: new AbortController().signal,
+          });
+        } catch (cause) {
+          reservedAtFailure = readFileSync(marker).length === 0;
+          throw cause;
+        }
+        return fake;
+      });
+      await h.send({
+        cmd: "open",
+        generation: 1,
+        cwd: directory,
+        claude_executable: process.execPath,
+        managed_process_markers: [marker],
+      });
+      expect(reservedAtFailure).toBe(true);
+      expect(h.named("command_rejected")[0]).toMatchObject({
+        message: expect.stringContaining(
+          "Could not record Claude Code worktree usage",
+        ),
+      });
+      expect(h.named("session_opened")).toHaveLength(0);
+      await vi.waitFor(() => expect(existsSync(marker)).toBe(false));
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("keeps the person's own CLAUDE_CODE_ARTIFACT", async () => {
     vi.stubEnv("CLAUDE_CODE_ARTIFACT", "0");
     try {
