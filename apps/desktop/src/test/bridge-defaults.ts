@@ -112,8 +112,6 @@ export function bridgeDefault(
     case "attachment_home_set":
     case "attachment_tags":
     case "attachment_contact_sheet":
-    case "attachment_stack_page":
-      return { rows: [], next_offset: null };
     case "browse_attachments":
     case "inbox":
     case "search_tags":
@@ -128,6 +126,8 @@ export function bridgeDefault(
     case "source_configuration_summary":
     case "list_sources": // no built-in connector unless a test supplies one
       return [];
+    case "attachment_stack_page":
+      return { rows: [], next_offset: null };
     case "ticket_tag_vocabulary":
       return { groups: [], tags: [], read_only: false };
     case "search_files":
