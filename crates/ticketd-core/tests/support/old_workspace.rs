@@ -8,7 +8,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, params};
 
-/// Strip tag group schema from a populated fixture representing a format before 110.
+/// Strip tag group schema from a populated fixture representing a format before 111.
 pub fn remove_ticket_tag_group_schema(fixture: &Connection) -> rusqlite::Result<()> {
     fixture.execute_batch(
         "DROP TRIGGER IF EXISTS ticket_tag_sync_format_insert;
@@ -64,6 +64,26 @@ pub fn add_ticket(path: &Path, id: &str, title: &str) {
         .execute(
             "INSERT INTO tickets (id, title, status) VALUES (?1, ?2, 'Todo')",
             params![id, title],
+        )
+        .unwrap();
+}
+
+/// Removes the format-110 tables when a test needs to reconstruct an older
+/// fixture from live-generated Chat or sync state.
+#[allow(clippy::unwrap_used)]
+pub fn remove_github_integration(connection: &Connection) {
+    connection
+        .execute_batch(
+            "DROP TABLE github_ticket_bindings;
+         DROP TABLE github_tracked_status;
+         DROP TABLE github_publication_context;
+         DROP TABLE github_legacy_ticket_bindings;
+         DROP TABLE github_legacy_status;
+         DROP TABLE github_legacy_repository_rules;
+         DROP TABLE github_legacy_accounts;
+         DROP TABLE github_project_logins;
+         DROP TABLE github_repository_status;
+         DROP TABLE github_repository_rules;",
         )
         .unwrap();
 }

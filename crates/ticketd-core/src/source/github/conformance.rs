@@ -1,8 +1,8 @@
-//! GitHub's driver translates the shared scenarios into HTTP fixture responses.
+//! GitHub's driver translates the shared scenarios into recorded GitHub HTTP responses.
 
 use super::{
-    API, Cursor, Fixture as TransportFixture, TOKEN, TransportError, config, connector, created,
-    gh_comment, issue, json, ok, ok_with, status,
+    API, Cursor, Fixture as TransportFixture, GithubConnector, TOKEN, TransportError, config,
+    created, gh_comment, issue, json, ok, ok_with, status,
 };
 use crate::source::{
     ExternalIdentity, ExternalRef, PublicationSearch, PublishRequest,
@@ -73,10 +73,12 @@ impl Driver for GitHubDriver {
             &format!("{API}/repos/o/r/issues/5"),
             status(404, json!({}), &[]),
         );
-        transport.respond(
-            &format!("{API}/repos/o/r/issues/6"),
-            status(503, json!({}), &[]),
-        );
+        for _ in 0..3 {
+            transport.respond(
+                &format!("{API}/repos/o/r/issues/6"),
+                status(503, json!({}), &[]),
+            );
+        }
         let probes = ClosureProbes {
             open: reference(4, 1004),
             completed: add(1, json!("completed")),
@@ -174,7 +176,26 @@ impl Driver for GitHubDriver {
 
 fn github_fixture<T>(transport: &Arc<TransportFixture>, data: T) -> Fixture<T> {
     Fixture {
-        connector: Box::new(connector(transport, Some(TOKEN))),
+        connector: Box::new(GithubConnector::using_api(
+            API.into(),
+            super::Api::new(
+                |host, account, _| {
+                    assert_eq!((host, account), ("api.example.test", None));
+                    Ok(super::Secret::new(TOKEN))
+                },
+                {
+                    let transport = super::Shared(transport.clone());
+                    move |request: &super::HttpRequest| {
+                        assert_eq!(super::request_token(request), TOKEN);
+                        super::HttpTransport::send(
+                            &transport,
+                            request,
+                            std::time::Duration::from_secs(30),
+                        )
+                    }
+                },
+            ),
+        )),
         config: config(json!({"repositories": ["o/r"]})),
         data,
     }

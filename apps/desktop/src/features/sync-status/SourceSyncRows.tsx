@@ -2,7 +2,11 @@ import { CircleDot } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
-import { SIGNED_OUT } from "@/features/settings/sources/source-rows";
+import { repositoryName } from "@/features/settings/sources/github-repositories";
+import {
+  SIGNED_OUT,
+  githubSourceRow,
+} from "@/features/settings/sources/source-rows";
 import { useSourceActivity } from "@/features/tickets/source-activity";
 import { ago } from "@/features/tickets/ticket-source";
 import {
@@ -57,24 +61,42 @@ export function useSourceSyncRows(): SyncStatusRow[] {
     subscribeToConnectivity,
     () => navigator.onLine,
   );
+  const github = activity.github;
+  const githubRow = github ? githubSourceRow(github, now) : undefined;
   const rows = (activity.entries ?? []).flatMap((entry): SyncStatusRow[] => {
     const { saved, connector } = entry;
-    const id = saved?.id;
-    if (!saved || !id) return [];
-    const name = saved.name ?? connector.name;
-    const health = activity.sources.find(
-      (status) => status.connection_id === id,
+    const builtInGithub =
+      connector.provider === "github" && !saved ? github : null;
+    const id = builtInGithub?.id ?? saved?.id;
+    if (!id) return [];
+    const health = activity.sources.find((status) =>
+      builtInGithub
+        ? status.provider === "github" && !status.connection_id
+        : status.connection_id === id,
     );
+    if (
+      builtInGithub &&
+      !builtInGithub.repositories.length &&
+      !builtInGithub.has_tracked_tickets &&
+      !(health?.tracked_tickets || health?.last_attempt_at)
+    )
+      return [];
+    const name = saved?.name ?? connector.name;
     const refreshing = activity.connectionRefreshes?.active.get(id);
     const running = activity.connectionRefreshes?.running[id];
     const result = activity.connectionRefreshes?.outcomes.get(id);
     const busy = !!refreshing || running !== undefined;
-    const progress = running === undefined ? refreshing?.progress : running;
+    const progress = running ?? refreshing?.progress;
     const last = health?.last_refreshed_at;
     const relative = last ? ago(last, now) : null;
     const verified = activity.verifiedCredentials?.get(id);
     const lastError = result?.error ?? health?.error;
-    const authFailure = SIGNED_OUT.includes(lastError?.code ?? "");
+    const authFailure =
+      SIGNED_OUT.includes(lastError?.code ?? "") ||
+      (builtInGithub && githubRow?.status === "Needs sign-in");
+    const unavailable =
+      entry.unavailable ||
+      (builtInGithub && githubRow?.status === "Unavailable");
     const verifiedSinceFailure = !!verified && authFailure;
     const error = verifiedSinceFailure ? null : lastError;
     const signedOut = authFailure && !verifiedSinceFailure;
@@ -82,13 +104,13 @@ export function useSourceSyncRows(): SyncStatusRow[] {
       !online || error?.code === "network" || error?.code === "offline";
     const openSettings = () => activity.openSettings(id);
     const canRefresh =
-      !signedOut && !entry.unavailable && !!activity.connectionRefreshes;
+      !signedOut && !unavailable && !!activity.connectionRefreshes;
     const refresh = () =>
       void activity.connectionRefreshes?.start(
         id,
         error?.code === "extension_crash_limit",
       );
-    const state = entry.unavailable
+    const state = unavailable
       ? "Unavailable"
       : signedOut
         ? "Signed out"
@@ -126,13 +148,28 @@ export function useSourceSyncRows(): SyncStatusRow[] {
             ? `Synced · ${relative}`
             : "Not refreshed yet";
     const interval = activity.intervalSecs;
-    const target = targetFact(entry);
+    const repositories = builtInGithub?.repositories ?? [];
+    const target = repositories.length
+      ? {
+          label: repositories.length === 1 ? "Repository" : "Repositories",
+          value: repositories
+            .map(({ repository }) => repositoryName(repository))
+            .join(", "),
+        }
+      : targetFact(entry);
+    const account = builtInGithub
+      ? [
+          ...new Set(
+            builtInGithub.hosts.flatMap(({ login }) => (login ? [login] : [])),
+          ),
+        ].join(", ")
+      : saved?.account;
     const facts = [
       ...(target ? [target] : []),
       ...(health?.tracked_tickets != null
         ? [{ label: "Tickets", value: String(health.tracked_tickets) }]
         : []),
-      ...(saved.account ? [{ label: "Account", value: saved.account }] : []),
+      ...(account ? [{ label: "Account", value: account }] : []),
       ...(signedOut
         ? [{ label: "Checks", value: "Paused until you sign in" }]
         : interval
@@ -178,7 +215,7 @@ export function useSourceSyncRows(): SyncStatusRow[] {
     const link = launches.get(id);
     const currentLaunch = link?.url === url ? link : undefined;
     const external: SyncStatusLink | null =
-      url && !signedOut && !entry.unavailable
+      url && !signedOut && !unavailable
         ? {
             label: entry.connection_presentation?.open_label ?? "Open source",
             external: true,
@@ -211,9 +248,9 @@ export function useSourceSyncRows(): SyncStatusRow[] {
           disabled: !refreshing.ready || refreshing.stopping,
           onClick: () => void activity.connectionRefreshes?.cancel(id),
         }
-      : entry.unavailable || signedOut
+      : unavailable || signedOut
         ? {
-            label: entry.unavailable ? "Open Settings" : "Sign in",
+            label: unavailable ? "Open Settings" : "Sign in",
             onClick: openSettings,
             closeOnSelect: true,
           }
@@ -261,11 +298,7 @@ export function useSourceSyncRows(): SyncStatusRow[] {
       },
     ];
   });
-  if (
-    rows.length ||
-    activity.entries === null ||
-    activity.catalogObservation === 0
-  )
+  if (rows.length || activity.entries === null || activity.catalogLoading)
     return rows;
   return [
     {

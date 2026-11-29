@@ -3,8 +3,6 @@
 
 use std::{
     collections::{BTreeMap, VecDeque},
-    io::{Read, Write},
-    net::TcpListener,
     ops::ControlFlow,
     sync::{Arc, Mutex},
 };
@@ -67,7 +65,11 @@ impl Fixture {
 struct Shared(Arc<Fixture>);
 
 impl HttpTransport for Shared {
-    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+    fn send(
+        &self,
+        request: &HttpRequest,
+        _timeout: std::time::Duration,
+    ) -> Result<HttpResponse, TransportError> {
         self.0.requests.lock().unwrap().push(request.clone());
         let hook = {
             let mut hook = self.0.on_request.lock().unwrap();
@@ -119,10 +121,6 @@ fn setup_at(api: &str, token: Option<&'static str>) -> (Arc<Fixture>, Engine) {
     (fixture, engine)
 }
 
-fn connector(fixture: &Arc<Fixture>, token: Option<&'static str>) -> GithubConnector {
-    connector_at(API, fixture, token)
-}
-
 fn connector_at(api: &str, fixture: &Arc<Fixture>, token: Option<&'static str>) -> GithubConnector {
     GithubConnector::new(
         api,
@@ -169,46 +167,56 @@ fn issue(id: u64, number: u64, repo: &str) -> Value {
 }
 
 #[test]
-fn repository_picker_filters_paginated_results_from_the_github_cli() {
-    let http = Arc::new(Fixture::default());
-    let mut connector = connector_at(DEFAULT_API_URL, &http, None);
-    connector.repository_options_gh = Some(gh::GhApi::new(|args| {
-        let [api, hostname, host, include, endpoint] = args else {
-            panic!("unexpected GitHub CLI arguments: {args:?}");
-        };
-        assert_eq!(
-            [*api, *hostname, *host, *include],
-            ["api", "--hostname", "github.com", "--include"]
-        );
+fn repository_picker_filters_paginated_results_from_github() {
+    let api = test_api(|request| {
+        assert_eq!(request.method, Method::Get);
+        assert_eq!(request_token(request), "fixture-token");
+        let endpoint = api_endpoint(request);
         let first = "user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member";
         let next = "user/repos?affiliation=owner%2Ccollaborator%2Corganization_member&page=2&per_page=100&sort=pushed";
-        let (page, link) = match *endpoint {
-            endpoint if endpoint == first => (
+        match endpoint {
+            endpoint if endpoint == first => ok_with(
                 json!([{"full_name": "acme/gizmo", "private": false}]),
-                format!("Link: <https://api.github.com/{next}>; rel=\"next\"\r\n"),
+                &[(
+                    "link",
+                    &format!("<https://api.github.com/{next}>; rel=\"next\""),
+                )],
             ),
-            endpoint if endpoint == next => (
-                json!([{"full_name": "acme/widgets", "private": true}]),
-                String::new(),
-            ),
+            endpoint if endpoint == next => {
+                ok(json!([{"full_name": "acme/widgets", "private": true}]))
+            }
             _ => panic!("unexpected GitHub endpoint: {endpoint}"),
-        };
-        Ok(gh::Output {
-            success: true,
-            stdout: format!(
-                "HTTP/2.0 200 OK\r\n{link}Content-Type: application/json\r\n\r\n{page}"
-            )
-            .into_bytes(),
-            stderr: Vec::new(),
-        })
-    }));
+        }
+    });
+    let connector = GithubConnector::using_api(DEFAULT_API_URL.into(), api);
     let options = connector
         .options("repositories", "WIDGET", &ConfigValues::new())
         .unwrap();
     assert_eq!(options.len(), 1);
     assert_eq!(options[0].value, "acme/widgets");
     assert_eq!(options[0].description.as_deref(), Some("Private"));
-    assert!(http.urls().is_empty());
+}
+
+fn test_api(
+    send: impl Fn(&HttpRequest) -> Result<HttpResponse, TransportError> + Send + Sync + 'static,
+) -> Api {
+    Api::new(|_, _, _| Ok(Secret::new("fixture-token")), send)
+}
+
+fn api_endpoint(request: &HttpRequest) -> &str {
+    request
+        .url
+        .strip_prefix("https://api.github.com/")
+        .unwrap_or(&request.url)
+}
+
+fn request_token(request: &HttpRequest) -> &str {
+    request
+        .headers
+        .iter()
+        .find(|(name, _)| name == "Authorization")
+        .and_then(|(_, value)| value.strip_prefix("Bearer "))
+        .expect("GitHub request has a bearer credential")
 }
 
 fn public_issue(id: u64, number: u64, repository: &str) -> Value {
@@ -608,14 +616,6 @@ fn enterprise_issue_scopes_keep_nondefault_ports_separate() {
         .unwrap();
     assert_eq!(backfill.linked_tickets, ["T-KQ8"]);
     assert!(workspace.show_ticket("T-KQ9").unwrap().project_id.is_none());
-}
-
-#[test]
-fn a_pinned_github_connection_names_its_script_token() {
-    let connector = GithubConnector::ambient_for(Some("github-2"), Some("octo"));
-    let hint = connector.presentation().sign_in.terminal_hint.unwrap();
-    assert!(hint.contains("TICKETD_SOURCE_GITHUB_2_TOKEN"));
-    assert!(!hint.contains("TICKETD_GITHUB_TOKEN"));
 }
 
 #[test]
@@ -2297,15 +2297,21 @@ fn a_repository_is_read_under_its_assignee_and_labels() {
 }
 
 #[test]
-fn a_credential_is_never_sent_over_plain_http_except_to_this_machine() {
+fn a_credential_requires_a_valid_https_api_address() {
     for (url, allowed) in [
         ("https://ghe.corp.example/api/v3", true),
         ("http://ghe.corp.example/api/v3", false),
-        ("http://localhost:8080", true),
-        ("http://127.0.0.1:9", true),
-        ("http://localhost.evil.example", false),
+        ("http://localhost:8080", false),
+        ("http://127.0.0.1:8080", cfg!(debug_assertions)),
+        ("https://ghe.corp.example:9443/api/v3", true),
+        ("https://user@ghe.corp.example/api/v3", false),
+        ("https://ghe.corp.example/api/v3?query=1", false),
     ] {
-        assert_eq!(credential_may_travel(url), allowed, "{url}");
+        assert_eq!(
+            credential_may_travel(&url::Url::parse(url).unwrap()),
+            allowed,
+            "{url}"
+        );
     }
     let fixture = Arc::new(Fixture::default());
     let connector = GithubConnector::new(
@@ -2375,20 +2381,19 @@ fn the_credential_is_sent_only_to_the_api_and_redirects_stay_there() {
         );
     }
 
-    // A redirect, or a forged paging link, to another host is refused unsent.
-    let (fixture, engine) = setup(Some(TOKEN));
-    fixture.respond(
-        &url,
-        ok_with(json!({}), &[("location", "https://evil.example/steal")]).map(|mut r| {
-            r.status = 302;
-            r
-        }),
-    );
-    assert_eq!(
-        discover_all(&engine, &values).unwrap_err().code(),
-        "protocol"
-    );
-    assert_eq!(fixture.urls(), std::slice::from_ref(&url));
+    for outside in [
+        "https://other.example/next".to_owned(),
+        format!("http://{}/next", host_of(API)),
+        format!("https://{}:8443/next", host_of(API)),
+    ] {
+        let (fixture, engine) = setup(Some(TOKEN));
+        fixture.respond(&url, status(302, json!(null), &[("location", &outside)]));
+        assert_eq!(
+            discover_all(&engine, &values).unwrap_err().code(),
+            "protocol"
+        );
+        assert_eq!(fixture.urls(), std::slice::from_ref(&url));
+    }
 
     let (fixture, engine) = setup(Some(TOKEN));
     fixture.respond(
@@ -2554,54 +2559,6 @@ fn label_options_come_from_the_selected_repositories() {
         .unwrap();
     let values: Vec<_> = options.iter().map(|o| o.value.as_str()).collect();
     assert_eq!(values, ["bug", "bugfix"]);
-}
-
-#[test]
-fn the_real_transport_pages_over_http_and_sends_the_credential() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let server_base = base.clone();
-    let server = std::thread::spawn(move || {
-        let mut seen = Vec::new();
-        for _ in 0..2 {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut buffer = [0u8; 4096];
-            let read = stream.read(&mut buffer).unwrap();
-            let request = String::from_utf8_lossy(&buffer[..read]).to_string();
-            let path = request.split_whitespace().nth(1).unwrap().to_owned();
-            let (body, link) = if path.contains("page=2") {
-                (json!([issue(2, 2, "o/one")]).to_string(), String::new())
-            } else {
-                (
-                    json!([issue(1, 1, "o/one")]).to_string(),
-                    format!("Link: <{server_base}/repos/o/one/issues?page=2>; rel=\"next\"\r\n"),
-                )
-            };
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{link}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).unwrap();
-            seen.push(request);
-        }
-        seen
-    });
-
-    let connector = GithubConnector::new(
-        base,
-        Box::new(UreqTransport::new()),
-        Box::new(Token(Some(TOKEN))),
-    );
-    let mut engine = Engine::new();
-    engine.register(Box::new(connector)).unwrap();
-    let issues = discover_all(&engine, &config(json!({"repositories": ["o/one"]}))).unwrap();
-    assert_eq!(issues.len(), 2);
-    let requests = server.join().unwrap();
-    for request in &requests {
-        let lower = request.to_lowercase();
-        assert!(lower.contains(&format!("authorization: bearer {TOKEN}").to_lowercase()));
-        assert!(lower.contains("user-agent: ticketd"));
-    }
 }
 
 #[test]
@@ -3486,9 +3443,8 @@ fn credential_failures_end_in_a_sentence_and_take_the_hint_of_their_surface() {
     for error in [&missing, &rejected] {
         let terminal = error.message_for(Surface::Terminal);
         assert!(
-            terminal.ends_with(
-                ". From a script, set TICKETD_GITHUB_TOKEN to a token that can read and create issues instead."
-            ),
+            terminal
+                .ends_with(". For scripts, the GitHub CLI reads GH_TOKEN or GH_ENTERPRISE_TOKEN."),
             "{terminal}"
         );
         assert!(!terminal.contains("Settings"), "{terminal}");
@@ -3497,7 +3453,7 @@ fn credential_failures_end_in_a_sentence_and_take_the_hint_of_their_surface() {
             desktop.ends_with(". Then choose Check connection in Settings › Ticket sources."),
             "{desktop}"
         );
-        assert!(!desktop.contains("TICKETD_GITHUB_TOKEN"), "{desktop}");
+        assert!(!desktop.contains("GH_TOKEN"), "{desktop}");
     }
     // Other failures read the same everywhere.
     let other = SourceError::Unavailable("GitHub is unavailable".into());
@@ -3569,6 +3525,956 @@ fn github_describes_how_to_present_its_configuration() {
             .collect::<String>(),
         "Imports open issues from example/api that have the labels bug and help, assigned to someone."
     );
+}
+
+#[test]
+fn removing_a_rule_during_auth_preflight_prevents_dispatch_without_a_project_destination() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use crate::source::{AttemptState, GithubRepositoryRule, PublicationError, PublishOptions};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    let remove = Arc::new(AtomicBool::new(false));
+    let api = test_api({
+        let path = path.clone();
+        let remove = remove.clone();
+        move |request: &HttpRequest| {
+            let response = match api_endpoint(request) {
+                "user" => {
+                    if remove.swap(false, Ordering::AcqRel) {
+                        crate::Workspace::open(&path)
+                            .unwrap()
+                            .remove_github_repository("github.com/o/r")
+                            .unwrap();
+                    }
+                    recorded_response(200, &json!({"id": 1, "login": "octo"}))
+                }
+                "repos/o/r/issues?state=open&per_page=100" => recorded_response(200, &json!([])),
+                "repos/o/r/issues" => recorded_response(201, &public_issue(107, 7, "o/r")),
+                endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
+            };
+            Ok(response)
+        }
+    });
+    let mut engine = Engine::new();
+    engine
+        .register(Box::new(GithubConnector::using_api(
+            DEFAULT_API_URL.into(),
+            api,
+        )))
+        .unwrap();
+    let mut workspace = crate::Workspace::open(path).unwrap();
+    workspace
+        .save_github_repository(
+            &engine,
+            GithubRepositoryRule {
+                repository: "github.com/o/r".into(),
+                assignee: None,
+                labels: vec![],
+            },
+        )
+        .unwrap();
+    let ticket = workspace.create_ticket("Publish this ticket").unwrap();
+    remove.store(true, Ordering::Release);
+    let result = workspace.publish_ticket(&engine, &ticket.reference, &PublishOptions::default());
+    assert!(
+        matches!(
+            result,
+            Err(crate::Error::Publication(PublicationError::Failed { .. }))
+        ),
+        "{result:?}"
+    );
+    let attempts = workspace.publication_attempts(&ticket.reference).unwrap();
+    assert_eq!(attempts[0].state, AttemptState::Failed);
+    assert!(
+        attempts[0]
+            .failure
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("before the request could be sent")
+    );
+    assert!(
+        workspace
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .source
+            .is_none()
+    );
+}
+
+#[test]
+fn publication_keeps_its_verified_login_and_recovers_a_redirect_without_repeating_the_write() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use crate::source::{
+        GithubRepositoryRule, PublicationError, PublishOptions, Resolution, ResolveOptions,
+    };
+
+    let active_changed = Arc::new(AtomicBool::new(false));
+    let armed = Arc::new(AtomicBool::new(false));
+    let writes = Arc::new(AtomicUsize::new(0));
+    let token_changed = active_changed.clone();
+    let api = Api::new(
+        move |host, account, _| {
+            assert_eq!(host, "github.com");
+            if account.is_some() {
+                return Err(missing_credential());
+            }
+            Ok(Secret::new(if token_changed.load(Ordering::Acquire) {
+                "different-credential"
+            } else {
+                "first-credential"
+            }))
+        },
+        {
+            let active_changed = active_changed.clone();
+            let armed = armed.clone();
+            let writes = writes.clone();
+            move |request: &HttpRequest| {
+                let endpoint = api_endpoint(request);
+                let body = match endpoint {
+                    "user" if request_token(request) == "different-credential" => {
+                        json!({"id": 2, "login": "other"})
+                    }
+                    "user" => {
+                        assert_eq!(request_token(request), "first-credential");
+                        if armed.load(Ordering::Acquire) {
+                            active_changed.store(true, Ordering::Release);
+                        }
+                        json!({"id": 1, "login": "octo"})
+                    }
+                    "repos/o/r/issues?state=open&per_page=100" => json!([]),
+                    "repos/o/r/issues" => {
+                        assert_eq!(request.method, Method::Post);
+                        assert_eq!(request_token(request), "first-credential");
+                        writes.fetch_add(1, Ordering::AcqRel);
+                        let body: Value =
+                            serde_json::from_slice(request.body.as_deref().unwrap()).unwrap();
+                        assert_eq!(body["title"], "Publish this ticket");
+                        return status(302, json!(null), &[("location", "/unconfirmed")]);
+                    }
+                    "repos/o/r/issues/7" => {
+                        assert_eq!(request_token(request), "first-credential");
+                        let mut remote = public_issue(107, 7, "o/r");
+                        remote["title"] = json!("Publish this ticket");
+                        remote["body"] = json!("");
+                        remote["user"] = json!({"id": 1, "login": "octo"});
+                        remote["created_at"] = json!("2026-01-02T00:00:00Z");
+                        remote
+                    }
+                    _ => panic!("unexpected GitHub endpoint: {endpoint}"),
+                };
+                Ok(recorded_response(200, &body))
+            }
+        },
+    );
+    let mut engine = Engine::new();
+    engine
+        .register(Box::new(GithubConnector::using_api(
+            DEFAULT_API_URL.into(),
+            api,
+        )))
+        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = crate::Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    workspace
+        .save_github_repository(
+            &engine,
+            GithubRepositoryRule {
+                repository: "github.com/o/r".into(),
+                assignee: None,
+                labels: vec![],
+            },
+        )
+        .unwrap();
+    let ticket = workspace.create_ticket("Publish this ticket").unwrap();
+
+    armed.store(true, Ordering::Release);
+    let error = workspace
+        .publish_ticket(&engine, &ticket.reference, &PublishOptions::default())
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        crate::Error::Publication(PublicationError::Unresolved { .. })
+    ));
+    assert_eq!(writes.load(Ordering::Acquire), 1);
+
+    armed.store(false, Ordering::Release);
+    let options = ResolveOptions {
+        resolution: Resolution::Attach {
+            issue: Some("7".into()),
+        },
+        now: None,
+        agent: None,
+        accept_different_content: false,
+    };
+    let error = workspace
+        .resolve_publication(&engine, &ticket.reference, &options)
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        crate::Error::Publication(PublicationError::Unverified { .. })
+    ));
+    assert_eq!(writes.load(Ordering::Acquire), 1);
+
+    active_changed.store(false, Ordering::Release);
+    let resolved = workspace
+        .resolve_publication(&engine, &ticket.reference, &options)
+        .unwrap();
+    assert_eq!(resolved.ticket.source.unwrap().id, "107");
+    assert_eq!(writes.load(Ordering::Acquire), 1);
+}
+
+#[test]
+fn a_project_publication_syncs_without_discovering_issues_until_a_rule_is_saved() {
+    use crate::source::{GithubRepositoryRule, PublishOptions, RefreshOptions};
+
+    let allow_discovery = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let api = test_api({
+        let allow_discovery = allow_discovery.clone();
+        move |request: &HttpRequest| {
+            let response = match api_endpoint(request) {
+                "user" => recorded_response(200, &json!({"id": 1, "login": "octo"})),
+                "repos/o/r/issues" => recorded_response(201, &public_issue(107, 7, "o/r")),
+                "repos/o/r/issues/7" => {
+                    let mut issue = public_issue(107, 7, "o/r");
+                    issue["title"] = json!("Changed on GitHub");
+                    recorded_response(200, &issue)
+                }
+                "repos/o/r/issues/7/comments?per_page=100"
+                | "repos/o/r/issues/7/events?per_page=100" => recorded_response(200, &json!([])),
+                "repos/o/r/issues?state=open&per_page=100" => {
+                    assert!(allow_discovery.load(std::sync::atomic::Ordering::Acquire));
+                    recorded_response(200, &json!([]))
+                }
+                "graphql" => recorded_response(200, &json!({"data": {}})),
+                endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
+            };
+            Ok(response)
+        }
+    });
+    let mut engine = Engine::new();
+    engine
+        .register(Box::new(GithubConnector::using_api(
+            DEFAULT_API_URL.into(),
+            api,
+        )))
+        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = crate::Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    let project = workspace
+        .create_project_with_remote(
+            "Project",
+            directory.path().to_str().unwrap(),
+            Some("github.com/o/r"),
+        )
+        .unwrap();
+    let ticket = workspace.create_ticket("Publish this ticket").unwrap();
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            crate::TicketPatch {
+                project_id: Some(Some(project.id)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let preview = workspace
+        .preview_publication(&engine, &ticket.reference, PROVIDER, None)
+        .unwrap();
+    workspace
+        .publish_ticket(
+            &engine,
+            &ticket.reference,
+            &PublishOptions {
+                expected_fingerprint: Some(preview.fingerprint),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let note = workspace
+        .add_activity(&ticket.reference, "Local note", None)
+        .unwrap();
+    assert_eq!(
+        workspace
+            .ticket_source_connection(&ticket.reference)
+            .unwrap()
+            .as_deref(),
+        Some("github")
+    );
+    assert!(workspace.github_repositories().unwrap().is_empty());
+
+    let report = workspace
+        .refresh_connection(&engine, "github", &RefreshOptions::default())
+        .unwrap();
+    assert_eq!(
+        report.updated.as_slice(),
+        std::slice::from_ref(&ticket.reference),
+        "{report:?}"
+    );
+    assert!(report.imported.is_empty());
+    assert_eq!(
+        workspace.show_ticket(&ticket.reference).unwrap().title,
+        "Changed on GitHub"
+    );
+
+    allow_discovery.store(true, std::sync::atomic::Ordering::Release);
+    workspace
+        .save_github_repository(
+            &engine,
+            GithubRepositoryRule {
+                repository: "github.com/o/r".into(),
+                assignee: None,
+                labels: vec![],
+            },
+        )
+        .unwrap();
+    workspace
+        .remove_github_repository("github.com/o/r")
+        .unwrap();
+    assert_eq!(
+        workspace
+            .ticket_source_connection(&ticket.reference)
+            .unwrap(),
+        None
+    );
+    let report = workspace
+        .refresh_connection(&engine, "github", &RefreshOptions::default())
+        .unwrap();
+    assert!(report.updated.is_empty());
+    let cached = workspace.show_ticket(&ticket.reference).unwrap();
+    assert_eq!(cached.title, "Changed on GitHub");
+    assert_eq!(
+        workspace
+            .activity(&ticket.reference, &note.id)
+            .unwrap()
+            .brief,
+        "Local note"
+    );
+}
+
+#[test]
+fn the_project_account_resolver_uses_a_pin_without_an_import_rule_and_can_clear_it() {
+    let api = Api::new(
+        |host, account, _| {
+            assert_eq!(host, "github.com");
+            Ok(Secret::new(match account {
+                None => "ambient-credential",
+                Some("pat") => "pinned-credential",
+                Some(account) => panic!("unexpected account lookup {account}"),
+            }))
+        },
+        |request: &HttpRequest| {
+            assert_eq!(request.url, "https://api.github.com/user");
+            let account = match request_token(request) {
+                "pinned-credential" => json!({ "id": 22, "login": "pat" }),
+                "ambient-credential" => json!({ "id": 1, "login": "octo" }),
+                _ => panic!("account was not scoped"),
+            };
+            Ok(recorded_response(200, &account))
+        },
+    );
+    let mut engine = Engine::new();
+    engine
+        .register(Box::new(GithubConnector::using_api(
+            DEFAULT_API_URL.into(),
+            api,
+        )))
+        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = crate::Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    let project = workspace
+        .create_project_with_remote(
+            "Platform",
+            directory.path().to_str().unwrap(),
+            Some("github.com/o/r"),
+        )
+        .unwrap();
+    let first_token = workspace.change_token().unwrap();
+    workspace
+        .set_github_project_login(&engine, &project.id, "github.com", Some("pat"))
+        .unwrap();
+    assert!(workspace.change_token().unwrap() > first_token);
+    let (_, verified) = workspace
+        .github_account_for_project(&engine, Some(&project.id), "github.com")
+        .unwrap();
+    assert_eq!(verified.account, "pat");
+    let integration = workspace.github_integration(&engine).unwrap();
+    assert!(integration.repositories.is_empty());
+    assert_eq!(
+        integration.project_sites_without_rules[0].login.as_deref(),
+        Some("pat")
+    );
+    workspace
+        .set_github_project_login(&engine, &project.id, "github.com", None)
+        .unwrap();
+    let (_, verified) = workspace
+        .github_account_for_project(&engine, Some(&project.id), "github.com")
+        .unwrap();
+    assert_eq!(verified.account, "octo");
+}
+
+#[test]
+fn a_migrated_ticket_still_refreshes_after_its_issue_moved_outside_import_rules() {
+    use crate::source::{GithubRepositoryRule, RefreshOptions};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    crate::create_workspace_at_format_version(&path, 105).unwrap();
+    let fixture = rusqlite::Connection::open(&path).unwrap();
+    fixture.execute_batch(
+        "INSERT INTO source_connections
+           (id, name, provider, site, configuration, account, account_key, contract_version, saved_at, revision)
+         VALUES ('github','Account','github','','{\"repositories\":[\"o/original\"]}','octo','id:1',2,'2026-01-01T00:00:00Z','old');
+         INSERT INTO tickets (id, reference, title, status) VALUES ('moved', 'T-OLD', 'Before transfer', 'In progress');
+         INSERT INTO external_identities (ticket_id,provider,external_id,locator,display,url,origin,partition,repository)
+         VALUES ('moved','github','107','o/destination#7','o/destination#7','https://github.com/o/destination/issues/7','imported','o/destination','github.com/o/destination');
+         INSERT INTO external_ownership (ticket_id,authority) VALUES ('moved','external');
+         INSERT INTO source_sync (ticket_id,state_category,state_name) VALUES ('moved','open','Open');
+         INSERT INTO source_connection_tickets VALUES ('moved','github');",
+    ).unwrap();
+    drop(fixture);
+    let api = test_api(|request: &HttpRequest| {
+        let response = match api_endpoint(request) {
+            "user" => {
+                assert_eq!(request_token(request), "fixture-token");
+                recorded_response(200, &json!({ "id": 1, "login": "octo" }))
+            }
+            "repos/o/destination/issues/7" => {
+                let mut issue = public_issue(107, 7, "o/destination");
+                issue["title"] = json!("After transfer");
+                recorded_response(200, &issue)
+            }
+            "repos/o/original/issues?state=open&per_page=100"
+            | "repos/o/destination/issues/7/comments?per_page=100"
+            | "repos/o/destination/issues/7/events?per_page=100" => {
+                recorded_response(200, &json!([]))
+            }
+            "graphql" => recorded_response(200, &json!({"data": {}})),
+            endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
+        };
+        Ok(response)
+    });
+    let mut engine = Engine::new();
+    engine
+        .register(Box::new(GithubConnector::using_api(
+            DEFAULT_API_URL.into(),
+            api,
+        )))
+        .unwrap();
+    let mut workspace = crate::Workspace::open(path).unwrap();
+    let report = workspace
+        .refresh_connection(
+            &engine,
+            PROVIDER,
+            &RefreshOptions {
+                ticket: Some("T-OLD".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(report.updated, ["T-OLD"], "{report:?}");
+    let ticket = workspace.show_ticket("T-OLD").unwrap();
+    assert_eq!(ticket.title, "After transfer");
+    assert_eq!(ticket.status, crate::Status::InProgress);
+    assert_eq!(
+        workspace.github_repositories().unwrap()[0].rule.repository,
+        "github.com/o/original"
+    );
+    workspace
+        .remove_github_repository("github.com/o/original")
+        .unwrap();
+    assert_eq!(workspace.ticket_source_connection("T-OLD").unwrap(), None);
+    let paused = workspace.show_ticket("T-OLD").unwrap();
+    assert_eq!(paused.title, "After transfer");
+    assert_eq!(
+        paused.source.unwrap().unavailable.unwrap().code,
+        "connection_removed"
+    );
+
+    workspace
+        .save_github_repository(
+            &engine,
+            GithubRepositoryRule {
+                repository: "github.com/o/original".into(),
+                assignee: None,
+                labels: Vec::new(),
+            },
+        )
+        .unwrap();
+    let resumed = workspace.show_ticket("T-OLD").unwrap();
+    assert_eq!(resumed.id, paused.id);
+    assert!(resumed.source.unwrap().unavailable.is_none());
+    let report = workspace
+        .refresh_connection(
+            &engine,
+            PROVIDER,
+            &RefreshOptions {
+                ticket: Some("T-OLD".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(report.failures.is_empty(), "{report:?}");
+}
+
+fn recorded_response(status: u16, body: &Value) -> HttpResponse {
+    HttpResponse {
+        status,
+        headers: [("date".into(), "Thu, 01 Jan 2026 00:00:00 GMT".into())].into(),
+        body: body.to_string().into_bytes(),
+    }
+}
+
+#[test]
+fn refresh_batches_empty_conversations_and_reads_existing_events_with_their_rest_ids() {
+    let api = test_api(|request: &HttpRequest| {
+        let body = match api_endpoint(request) {
+            "user" => json!({"id": 1, "login": "octo"}),
+            "repos/o/r/issues?state=open&per_page=100" => {
+                json!([public_issue(107, 7, "o/r"), public_issue(108, 8, "o/r"),])
+            }
+            "graphql" => {
+                let body: Value = serde_json::from_slice(request.body.as_deref().unwrap()).unwrap();
+                let query = body["query"].as_str().unwrap();
+                assert!(query.contains("i0:"));
+                assert!(query.contains("i1:"));
+                json!({"data": {
+                    "i0": {"issue": {
+                        "databaseId": 107,
+                        "comments": {"totalCount": 0},
+                        "timelineItems": {"nodes": [], "pageInfo": {"hasNextPage": false}}
+                    }},
+                    "i1": {"issue": {
+                        "databaseId": 108,
+                        "comments": {"totalCount": 0},
+                        "timelineItems": {"nodes": [{"__typename": "AssignedEvent"}], "pageInfo": {"hasNextPage": false}}
+                    }}
+                }})
+            }
+            "repos/o/r/issues/8/comments?per_page=100" => json!([]),
+            "repos/o/r/issues/8/events?per_page=100" => json!([{
+                "id": 901, "event": "assigned", "assignee": {"login": "octo"}, "created_at": "2026-01-01T00:00:00Z"
+            }]),
+            endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
+        };
+        Ok(recorded_response(200, &body))
+    });
+    let mut engine = Engine::new();
+    engine
+        .register(Box::new(GithubConnector::using_api(
+            DEFAULT_API_URL.into(),
+            api,
+        )))
+        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = crate::Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    workspace
+        .add_source_connection(
+            &engine,
+            PROVIDER,
+            None,
+            None,
+            &config(json!({"repositories": ["o/r"]})),
+        )
+        .unwrap();
+
+    let refresh = workspace
+        .refresh_connection(&engine, PROVIDER, &Default::default())
+        .unwrap();
+    assert!(refresh.failures.is_empty());
+    assert_eq!(refresh.imported.len(), 2);
+    let event = |reference| {
+        workspace
+            .source_conversation(reference)
+            .unwrap()
+            .iter()
+            .any(|entry| {
+                matches!(
+                    entry, crate::source::ConversationEntry::Event { id, .. } if id == "901"
+                )
+            })
+    };
+    assert!(!event(&refresh.imported[0]));
+    assert!(event(&refresh.imported[1]));
+}
+
+#[test]
+fn the_https_transport_confirms_each_permanent_hop_of_a_transferred_issue() {
+    let api = test_api(|request| match api_endpoint(request) {
+        "repos/o/one/issues/7" => status(
+            301,
+            json!(null),
+            &[("location", "/repos/o/renamed/issues/7")],
+        ),
+        "repos/o/renamed/issues/7" => {
+            status(308, json!(null), &[("location", "/repos/o/two/issues/10")])
+        }
+        "repos/o/two/issues/10" => Ok(recorded_response(200, &public_issue(785, 10, "o/two"))),
+        endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
+    });
+    let mut engine = Engine::new();
+    engine
+        .register(Box::new(GithubConnector::using_api(
+            DEFAULT_API_URL.into(),
+            api,
+        )))
+        .unwrap();
+    let original = ExternalRef {
+        identity: ExternalIdentity {
+            provider: PROVIDER.into(),
+            id: "700".into(),
+        },
+        locator: "o/one#7".into(),
+        partition: "o/one".into(),
+    };
+    let found = engine
+        .fetch_tracked(
+            PROVIDER,
+            &config(json!({"repositories": ["o/one"]})),
+            &original,
+        )
+        .unwrap();
+    assert_eq!(found.transferred_from, Some(original));
+    assert_eq!(found.issue.reference.identity.id, "785");
+}
+
+#[test]
+fn removing_a_repository_during_refresh_preserves_its_tickets_and_leaves_the_other_rule_running() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use crate::source::GithubRepositoryRule;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    let mut workspace = crate::Workspace::open(&path).unwrap();
+    let removing = Arc::new(AtomicBool::new(false));
+    let changed = Arc::new(AtomicBool::new(false));
+    let removed = Arc::new(AtomicBool::new(false));
+    let api = test_api({
+        let removing = removing.clone();
+        let changed = changed.clone();
+        let removed = removed.clone();
+        let path = path.clone();
+        move |request: &HttpRequest| {
+            let endpoint = api_endpoint(request);
+            assert!(
+                !removed.load(Ordering::Acquire) || !endpoint.starts_with("repos/o/one/"),
+                "refreshed the removed repository: {endpoint}"
+            );
+            let surviving_issue = || {
+                let mut issue = public_issue(201, 1, "o/two");
+                if changed.load(Ordering::Acquire) {
+                    issue["title"] = json!("Updated during the second refresh");
+                }
+                issue
+            };
+            let body = match endpoint {
+                "user" => json!({"id": 1, "login": "octo"}),
+                "repos/o/one/issues?state=open&per_page=100" => {
+                    if removing.swap(false, Ordering::AcqRel) {
+                        crate::Workspace::open(&path)
+                            .unwrap()
+                            .remove_github_repository("GITHUB.COM/O/one")
+                            .unwrap();
+                        json!([public_issue(101, 1, "o/one"), public_issue(102, 2, "o/one")])
+                    } else {
+                        json!([public_issue(101, 1, "o/one")])
+                    }
+                }
+                "repos/o/two/issues?state=open&per_page=100" => {
+                    json!([surviving_issue()])
+                }
+                "repos/o/one/issues/1" => public_issue(101, 1, "o/one"),
+                "repos/o/two/issues/1" => surviving_issue(),
+                "graphql" => json!({"data": {}}),
+                endpoint if endpoint.ends_with("per_page=100") => json!([]),
+                _ => panic!("unexpected GitHub endpoint: {endpoint}"),
+            };
+            Ok(recorded_response(200, &body))
+        }
+    });
+    let mut engine = Engine::new();
+    engine
+        .register(Box::new(GithubConnector::using_api(
+            DEFAULT_API_URL.into(),
+            api,
+        )))
+        .unwrap();
+    let rule = |repository: &str| GithubRepositoryRule {
+        repository: repository.into(),
+        assignee: None,
+        labels: Vec::new(),
+    };
+    workspace
+        .save_github_repository(&engine, rule("github.com/o/one"))
+        .unwrap();
+    workspace
+        .save_github_repository(&engine, rule("github.com/o/two"))
+        .unwrap();
+
+    let first = workspace
+        .refresh_connection(&engine, PROVIDER, &Default::default())
+        .unwrap();
+    assert!(first.failures.is_empty(), "{:?}", first.failures);
+    assert_eq!(first.imported.len(), 2);
+    let one = workspace
+        .list_tickets()
+        .unwrap()
+        .into_iter()
+        .find(|ticket| {
+            ticket
+                .source
+                .as_ref()
+                .is_some_and(|source| source.id == "101")
+        })
+        .unwrap();
+
+    changed.store(true, Ordering::Release);
+    removing.store(true, Ordering::Release);
+    let removed_during_refresh = workspace
+        .refresh_connection(&engine, PROVIDER, &Default::default())
+        .unwrap();
+    assert!(
+        removed_during_refresh.failures.is_empty(),
+        "{:?}",
+        removed_during_refresh.failures
+    );
+    assert!(removed_during_refresh.imported.is_empty());
+    let repositories = workspace.github_repositories().unwrap();
+    assert_eq!(repositories.len(), 1);
+    assert_eq!(repositories[0].rule.repository, "github.com/o/two");
+    assert_eq!(repositories[0].tracked_tickets, 1);
+    assert!(workspace.list_tickets().unwrap().iter().any(|ticket| {
+        ticket
+            .source
+            .as_ref()
+            .is_some_and(|source| source.id == "201")
+            && ticket.title == "Updated during the second refresh"
+    }));
+    let preserved = workspace.show_ticket(&one.reference).unwrap();
+    assert_eq!(preserved.id, one.id);
+    let source = preserved.source.unwrap();
+    assert_eq!(source.id, "101");
+    assert_eq!(source.unavailable.unwrap().code, "connection_removed");
+
+    removed.store(true, Ordering::Release);
+    let after_removal = workspace
+        .refresh_connection(&engine, PROVIDER, &Default::default())
+        .unwrap();
+    assert!(after_removal.failures.is_empty());
+    removed.store(false, Ordering::Release);
+
+    workspace
+        .save_github_repository(&engine, rule("github.com/o/one"))
+        .unwrap();
+    let again = workspace
+        .refresh_connection(&engine, PROVIDER, &Default::default())
+        .unwrap();
+    assert!(again.imported.is_empty());
+    assert_eq!(workspace.show_ticket(&one.reference).unwrap().id, one.id);
+    assert!(
+        workspace
+            .show_ticket(&one.reference)
+            .unwrap()
+            .source
+            .unwrap()
+            .unavailable
+            .is_none()
+    );
+}
+
+#[test]
+fn a_custom_port_uses_a_stored_token_and_the_exact_api_url() {
+    let api = Api::new(
+        |host, account, _| {
+            assert_eq!((host, account), ("git.example", None));
+            Ok(Secret::new("fixture-only"))
+        },
+        |request: &HttpRequest| {
+            assert_eq!(request.url, "https://git.example:8443/api/v3/user");
+            assert_eq!(request_token(request), "fixture-only");
+            Ok(recorded_response(200, &json!({"id": 1, "login": "octo"})))
+        },
+    );
+    let connector = GithubConnector::using_api("https://git.example:8443/api/v3".into(), api);
+    let check = connector
+        .check_connection(&config(json!({"repositories": ["o/r"]})))
+        .unwrap();
+    assert_eq!(check.connection.account, "octo");
+    assert_eq!(check.connection.site, "git.example:8443");
+}
+
+#[test]
+fn an_explicit_github_destination_can_publish_without_a_rule_or_project() {
+    use crate::source::{AttemptState, PublishOptions};
+    let api = test_api(|request: &HttpRequest| match api_endpoint(request) {
+        "user" => Ok(recorded_response(200, &json!({"id": 1, "login": "octo"}))),
+        "repos/o/r/issues" => Ok(recorded_response(201, &public_issue(107, 7, "o/r"))),
+        endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
+    });
+    let mut engine = Engine::new();
+    engine
+        .register(Box::new(GithubConnector::using_api(
+            DEFAULT_API_URL.into(),
+            api,
+        )))
+        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = crate::Workspace::open(directory.path().join("test.sqlite3")).unwrap();
+    let ticket = workspace.create_ticket("Publish this ticket").unwrap();
+    let published = workspace
+        .publish_ticket(
+            &engine,
+            &ticket.reference,
+            &PublishOptions {
+                destination: Some("github.com/o/r".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(published.attempt.state, AttemptState::Succeeded);
+}
+
+#[test]
+fn recovering_without_the_original_github_login_tracks_the_issue_and_allows_replay() {
+    use crate::source::{AttemptState, Resolution, ResolveOptions};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    let mut workspace = crate::Workspace::open(&path).unwrap();
+    let ticket = workspace.create_ticket("Recover this issue").unwrap();
+    let fixture = rusqlite::Connection::open(&path).unwrap();
+    fixture.execute(
+        "INSERT INTO publication_attempts
+           (id, ticket_id, provider, destination, destination_host, title, body, status,
+            started_at, lease_expires_at, updated_at)
+         VALUES ('uncertain', ?1, 'github', 'o/r', 'github.com', 'Recover this issue', '',
+                 'unresolved', '2026-01-01T00:00:00Z', '2026-01-01T00:01:00Z', '2026-01-01T00:01:00Z')",
+        [&ticket.id],
+    ).unwrap();
+    drop(fixture);
+
+    let api = test_api(|request: &HttpRequest| {
+        let response = match api_endpoint(request) {
+            "user" => json!({"id": 1, "login": "octo"}),
+            "repos/o/r/issues/7" => {
+                let mut issue = public_issue(107, 7, "o/r");
+                issue["title"] = json!("Recover this issue");
+                issue["body"] = json!("");
+                issue["user"] = json!({"id": 1, "login": "octo"});
+                issue["created_at"] = json!("2026-01-01T00:00:30Z");
+                issue
+            }
+            "repos/o/r/issues/7/comments?per_page=100"
+            | "repos/o/r/issues/7/events?per_page=100" => json!([]),
+            "graphql" => json!({"data": {}}),
+            endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
+        };
+        Ok(recorded_response(200, &response))
+    });
+    let mut engine = Engine::new();
+    engine
+        .register(Box::new(GithubConnector::using_api(
+            DEFAULT_API_URL.into(),
+            api,
+        )))
+        .unwrap();
+
+    let options = ResolveOptions {
+        resolution: Resolution::Attach {
+            issue: Some("7".into()),
+        },
+        now: None,
+        agent: None,
+        accept_different_content: false,
+    };
+    let recovered = workspace
+        .resolve_publication(&engine, &ticket.reference, &options)
+        .unwrap();
+    assert_eq!(recovered.attempt.state, AttemptState::Succeeded);
+    assert!(!recovered.replayed);
+    assert_eq!(recovered.ticket.source.unwrap().id, "107");
+    assert_eq!(
+        workspace.source_schedule().unwrap(),
+        [("github-tracked:github.com/o/r".into(), 0)]
+    );
+
+    let replay = workspace
+        .resolve_publication(&engine, &ticket.reference, &options)
+        .unwrap();
+    assert!(replay.replayed);
+    assert_eq!(replay.ticket.id, ticket.id);
+}
+
+#[test]
+fn an_explicit_github_destination_keeps_the_configured_allowlist_across_hosts() {
+    use crate::source::{Eligibility, IneligibleReason, PublicationError, PublishOptions};
+
+    let api = test_api(|_| panic!("an ineligible preview or publication called GitHub"));
+    let mut engine = Engine::new();
+    engine
+        .register(Box::new(GithubConnector::using_api(
+            DEFAULT_API_URL.into(),
+            api,
+        )))
+        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("test.sqlite3");
+    let mut workspace = crate::Workspace::open(&path).unwrap();
+    let ticket = workspace
+        .create_ticket("Keep the destination allowlist")
+        .unwrap();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "INSERT INTO github_repository_rules (repository, host, labels, revision, saved_at)
+         VALUES ('git.example/o/allowed', 'git.example', '[]', '1', '2026-01-01T00:00:00Z'),
+                ('git.example/o/second', 'git.example', '[]', '2', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+    let open = workspace
+        .preview_publication(&engine, &ticket.reference, PROVIDER, None)
+        .unwrap();
+    assert!(matches!(open.eligibility, Eligibility::Eligible));
+    assert_eq!(open.destination, None);
+    assert_eq!(
+        open.destinations,
+        ["git.example/o/allowed", "git.example/o/second"]
+    );
+
+    let unlisted = "github.com/o/unlisted";
+    let preview = workspace
+        .preview_publication(&engine, &ticket.reference, PROVIDER, Some(unlisted))
+        .unwrap();
+    assert!(matches!(
+        preview.eligibility,
+        Eligibility::Ineligible {
+            reason: IneligibleReason::DestinationNotAllowed,
+            ..
+        }
+    ));
+    let error = workspace
+        .publish_ticket(
+            &engine,
+            &ticket.reference,
+            &PublishOptions {
+                destination: Some(unlisted.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        crate::Error::Publication(PublicationError::Ineligible {
+            reason: IneligibleReason::DestinationNotAllowed,
+            ..
+        })
+    ));
 }
 
 #[test]

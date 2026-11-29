@@ -20,10 +20,11 @@ import { sourcesClient } from "@/lib/api/sources";
 import { workspaceClient } from "@/lib/api/workspace";
 import { syncApi } from "@/lib/sync-api";
 import { TestReads } from "@/lib/workspace-reads/testing";
-import { githubSource } from "@/test/source-fixtures";
+import { githubSource, githubIntegration } from "@/test/source-fixtures";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn().mockImplementation(async (command: string) => {
+    if (command === "get_github_integration") return githubIntegration();
     if (command === "workspace_instructions")
       return {
         active_guide_id: null,

@@ -51,6 +51,24 @@ covering connection discovers the issue again. Taking ownership makes a ticket
 local. That authority decision persists after rediscovery. Unresolved publications
 remain recorded and block a second create.
 
+## GitHub
+
+GitHub uses the GitHub CLI login on each repository's host. Configure and
+refresh it with the integration ID.
+
+```sh
+ticketd source github show
+ticketd source github repository github.com/OWNER/NAME --label bug --preview
+ticketd source github repository github.com/OWNER/NAME --label bug
+ticketd source github refresh --ticket T-KQ1
+ticketd source github remove github.com/OWNER/NAME
+```
+
+Each repository has separate import rules. Removing a repository stops refresh
+and keeps the tickets' cached content and local work. The GitHub CLI chooses the
+active login unless a Project selects another through
+`source github project-login PROJECT_ID --host HOST --login LOGIN`.
+
 ## Register and test an extension
 
 Use `source extension list` to find registered extension IDs. `source extension
@@ -78,10 +96,11 @@ ticketd project connect-source PROJECT_ID --preview
 ticketd project connect-source PROJECT_ID --expect FINGERPRINT
 ```
 
-The preview is offline. It reports whether the selected connection needs to
-add the repository to discovery, which unlinked tickets would be linked, and
+The preview is offline. It reports whether GitHub or the selected extension
+needs to add the repository to discovery, which unlinked tickets would be linked, and
 what fingerprint to confirm. If several connections match the Project remote,
-pass `--connection CONNECTION` for both preview and confirmation. If the
+pass `--provider github` to select GitHub or `--connection CONNECTION` to
+select an extension. Use the same option for preview and confirmation. If the
 repository is already listed, confirmation works offline. If the preview
 reports `not_connected`, use `source add PROVIDER --set repositories=OWNER/NAME`
 with its `provider` and `repository`, then preview again.
@@ -95,14 +114,17 @@ ticketd source publish T-KQ1 --connection CONNECTION --preview
 ticketd source publish T-KQ1 --connection CONNECTION --expect FINGERPRINT
 ```
 
-Choose the connection's `saved.id` from `ticketd source list`. You can omit
-`--connection` when exactly one saved connection can publish.
+Choose an extension connection's `saved.id` from `ticketd source list`. For
+GitHub, use `ticketd source publish T-KQ1 --provider github --preview`. You can
+omit the selector when exactly one source can publish.
 
-The preview defaults to the ticket's Project remote when the saved source lists
-that repository on the matching host. Without a match, it selects the sole listed
-repository if there is one. Use `--destination owner/repository` to choose
-explicitly. If the saved source lists repositories, it only publishes to those
-repositories.
+GitHub can publish to an eligible Project remote without any saved issue-import
+rules. The preview defaults to that remote. It can also use a saved GitHub
+repository, or an explicit destination when no repository rules restrict the
+selected host. For extensions, the preview defaults to a matching Project
+remote or the sole listed repository. Extensions that list destinations
+restrict publication to those destinations. Use `--destination owner/repository`
+to choose explicitly.
 
 Keep the same destination arguments and pass the returned fingerprint with
 `--expect FINGERPRINT` when publishing. Using the Project remote as the default
@@ -118,10 +140,10 @@ different external content and has different consequences. An unknown outcome is
 not evidence that creation failed, and changing retry identity could duplicate work.
 For an unbound GitHub attempt with an unverified site, verify the original host
 and port, then run `ticketd source resolve T-KQ1 --confirm-host HOST` separately.
-Use `HOST:PORT` for a nondefault port. For GitHub Enterprise, set
-`TICKETD_GITHUB_API_URL` to that site's API address for both commands. After
-confirmation, attach the verified issue with
-`ticketd source resolve T-KQ1 --issue ISSUE --using-connection ID`.
+Use `HOST:PORT` for a nondefault port. After confirmation, attach the verified
+issue with `ticketd source resolve T-KQ1 --issue ISSUE`. When an attempt
+recorded a GitHub login, recovery verifies that same account on its original
+host.
 
 An interactive refresh reports extension progress on stderr. Press Ctrl+C to
 cancel it. A canceled refresh exits 130.

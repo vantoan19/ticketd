@@ -12,7 +12,7 @@ import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider"
 import { useSourceConnectionRefresh } from "@/features/tickets/useSourceConnectionRefresh";
 import { SourceActivityContext } from "@/features/tickets/source-activity";
 import type { SourceEntry, SourceStatus } from "@/lib/api/sources";
-import { githubSource } from "@/test/source-fixtures";
+import { githubIntegration, githubSource } from "@/test/source-fixtures";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { SidebarSyncStatus } from "./SidebarSyncStatus";
 
@@ -137,6 +137,59 @@ test("opens the exact signed-out GitHub account while its other account stays sy
   ).toBe(false);
   fireEvent.click(card.getByRole("button", { name: "Sign in" }));
   expect(openSettings).toHaveBeenCalledWith("github-2");
+});
+
+test("shows one GitHub integration and routes expired sign-in to GitHub Settings", async () => {
+  const openSettings = vi.fn();
+  const start = vi.fn();
+  const activity = {
+    refreshing: false,
+    sources: [{ ...health("github", null), connection_id: undefined }],
+    entries: [githubSource],
+    intervalSecs: 300,
+    openSettings,
+    refreshAll: async () => {},
+    connectionRefreshes: {
+      active: new Map(),
+      running: {},
+      outcomes: new Map(),
+      start,
+      cancel: vi.fn(),
+    },
+  };
+  const shell = (state: "connected" | "not_signed_in") => (
+    <SourceActivityContext.Provider
+      value={{ ...activity, github: githubIntegration(state) }}
+    >
+      <SidebarSyncStatus />
+    </SourceActivityContext.Provider>
+  );
+  const { rerender } = render(shell("connected"), {
+    wrapper: RestorePointsProvider,
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /Sync status:/ }));
+  });
+  const sources = within(
+    screen.getByRole("region", { name: "Ticket sources" }),
+  );
+  fireEvent.click(sources.getByRole("button", { name: "GitHub" }), {
+    detail: 1,
+  });
+  const card = within(screen.getByRole("region", { name: "GitHub details" }));
+  expect(card.getByText("acme/web")).toBeTruthy();
+  expect(card.getByText("octo")).toBeTruthy();
+  fireEvent.click(sources.getByRole("button", { name: "Refresh GitHub" }));
+  expect(start).toHaveBeenCalledWith("github", false);
+
+  rerender(shell("not_signed_in"));
+  expect(card.getByText(/Signed out · showing the copy from/)).toBeTruthy();
+  expect(
+    sources.getByRole<HTMLButtonElement>("button", { name: "Refresh GitHub" })
+      .disabled,
+  ).toBe(true);
+  fireEvent.click(card.getByRole("button", { name: "Sign in" }));
+  expect(openSettings).toHaveBeenCalledWith("github");
 });
 
 test("keeps a queued manual refresh separate from background progress and retries its failure", async () => {

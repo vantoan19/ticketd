@@ -2325,6 +2325,7 @@ fn a_format_97_workspace_with_a_drive_binding_becomes_a_google_drive_binding_and
     let path = desks.directory.path().join("a");
     let fixture = rusqlite::Connection::open(&path).unwrap();
     old_workspace::remove_ticket_tag_group_schema(&fixture).unwrap();
+    old_workspace::remove_github_integration(&fixture);
     old_workspace::remove_workspace_instructions(&fixture).unwrap();
     let mut columns = String::new();
     for column in [
@@ -2387,6 +2388,7 @@ fn a_format_98_s3_binding_has_no_endpoint_recorded_until_the_desktop_records_one
     drop(desk);
     let fixture = rusqlite::Connection::open(&path).unwrap();
     old_workspace::remove_ticket_tag_group_schema(&fixture).unwrap();
+    old_workspace::remove_github_integration(&fixture);
     old_workspace::remove_workspace_instructions(&fixture).unwrap();
     fixture
         .execute_batch(

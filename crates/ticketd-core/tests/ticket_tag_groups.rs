@@ -445,6 +445,49 @@ fn migrating_format_109_keeps_the_active_workflow_guide() {
 }
 
 #[test]
+fn migrating_format_110_keeps_github_repository_rules_and_refresh_history() {
+    let root = tempdir().unwrap();
+    let path = root.path().join("workspace.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 110).unwrap();
+    let repository = "git.example/owner/repo";
+    let refreshed_at = "2026-11-01T12:00:00Z";
+    let legacy = rusqlite::Connection::open(&path).unwrap();
+    legacy
+        .execute(
+            "INSERT INTO github_repository_rules
+                 (repository, host, assignee, labels, revision, saved_at)
+             VALUES (?1, 'git.example', 'fixture-user', ?2, 'fixture-revision', ?3)",
+            [repository, r#"["support"]"#, refreshed_at],
+        )
+        .unwrap();
+    legacy
+        .execute(
+            "INSERT INTO github_repository_status (repository, last_refreshed_at) VALUES (?1, ?2)",
+            [repository, refreshed_at],
+        )
+        .unwrap();
+    drop(legacy);
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    let group = workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    assert_eq!(workspace.ticket_tag_vocabulary().unwrap().groups, [group]);
+    let repositories = workspace.github_repositories().unwrap();
+    assert_eq!(repositories.len(), 1);
+    assert_eq!(repositories[0].rule.repository, repository);
+    assert_eq!(
+        repositories[0].rule.assignee.as_deref(),
+        Some("fixture-user")
+    );
+    assert_eq!(repositories[0].rule.labels, ["support"]);
+    assert_eq!(
+        repositories[0].last_refreshed_at.as_deref(),
+        Some(refreshed_at)
+    );
+}
+
+#[test]
 fn grouped_filters_match_rows_status_counts_and_continuation_pages() {
     use ticketd_core::{Status, TicketFilter, TicketOrder, TicketPatch, TicketTagGroupFilter};
 
@@ -641,7 +684,7 @@ fn tag_icons_survive_an_upgrade_and_reopen_and_export_with_the_tag() {
 
     let root = tempdir().unwrap();
     let path = root.path().join("workspace.sqlite3");
-    create_workspace_at_format_version(&path, 111).unwrap();
+    create_workspace_at_format_version(&path, 112).unwrap();
     let mut workspace = Workspace::open(&path).unwrap();
     workspace
         .create_ticket_tag_group("Type", &["bug".into()])
