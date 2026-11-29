@@ -215,6 +215,16 @@ async function expectTags(browser, collection, id, names) {
   );
 }
 
+async function expectGroupChangeNotice(browser, name) {
+  const message = name ? `Set ${stage} to ${name}` : `Cleared ${stage}`;
+  // The chip can update from the write response before the picker has finished
+  // refreshing. Wait for the UI's outcome before making a second change.
+  await visible(
+    browser,
+    `//*[@data-slot="status-line" and @role="status"][.//span[normalize-space(.)="${message}"]]//button[normalize-space(.)="Undo"]`,
+  );
+}
+
 async function withDesktop(scenario) {
   const browser = await remote({
     hostname: "127.0.0.1",
@@ -544,6 +554,7 @@ await withDesktop(async (browser) => {
   await browser.keys(["ArrowDown"]);
   await browser.keys(["Enter"]);
   await expectTags(browser, "document", fixture.document, revisedTags);
+  await expectGroupChangeNotice(browser, replacement);
   await visible(
     browser,
     `${reader} button[aria-label="Remove tag ${replacement}"]`,
@@ -563,6 +574,7 @@ await withDesktop(async (browser) => {
   await browser.keys(["Backspace"]);
   await click(browser, named("option", "No qa stage", "Edit tags"));
   await expectTags(browser, "document", fixture.document, ordinary);
+  await expectGroupChangeNotice(browser);
   await visible(
     browser,
     `${reader} button[aria-label="Remove tag ${replacement}"]`,
@@ -586,6 +598,7 @@ await withDesktop(async (browser) => {
   await openTagPicker(browser, fileTagTrigger, "Add tags");
   await click(browser, named("option", original, "Edit tags"));
   await expectTags(browser, "attachment", fixture.unusedImage, [original]);
+  await expectGroupChangeNotice(browser, original);
   await browser.keys(["Escape"]);
   await visible(browser, picker, false);
 
@@ -609,6 +622,7 @@ await withDesktop(async (browser) => {
   await openTagPicker(browser, fileTagTrigger, "Edit tags");
   await click(browser, named("option", "No qa stage", "Edit tags"));
   await expectTags(browser, "attachment", fixture.unusedImage, []);
+  await expectGroupChangeNotice(browser);
   await visible(browser, fileTag(replacement), false);
   console.log(
     "File tags remained visible after desktop reopen and could be cleared from Details",
