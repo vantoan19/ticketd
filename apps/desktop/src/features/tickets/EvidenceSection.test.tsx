@@ -624,7 +624,7 @@ test("a foreground ticket rereads the cache when scheduled observations change",
 
   retryAt = new Date(Date.now() + 120_000).toISOString();
   act(() => observationsChanged?.());
-  const retryTime = await screen.findByText(formatDateTime(retryAt));
+  const retryTime = await screen.findByText(formatDateTime(retryAt, "medium"));
   expect(retryTime.getAttribute("datetime")).toBe(retryAt);
   expect(retryTime.parentElement?.textContent).toContain("Retry at");
 

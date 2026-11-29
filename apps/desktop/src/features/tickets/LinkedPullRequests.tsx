@@ -230,7 +230,7 @@ function PullRequestNotice({
             {" "}
             Retry at{" "}
             <time dateTime={problem.retry_at}>
-              {formatDateTime(problem.retry_at)}
+              {formatDateTime(problem.retry_at, "medium")}
             </time>
             .
           </span>
