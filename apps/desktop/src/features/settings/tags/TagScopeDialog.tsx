@@ -3,7 +3,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FieldLegend, FieldSet } from "@/components/ui/field";
 import { useStatusLine } from "@/components/ui/use-status-line";
-import { toFailure } from "@/lib/api/bridge-failure";
+import { isWorkspaceCode, toFailure } from "@/lib/api/bridge-failure";
 import { describeFailure, sentence } from "@/lib/api/describe-failure";
 import {
   tagCollectionLabels,
@@ -52,8 +52,10 @@ export function TagScopeDialog({
   } | null>(null);
   const [attempt, setAttempt] = useState<{
     id: string;
+    change: TicketTagMove;
     basis: string;
     choices: TicketTagMoveChoice[];
+    unconfirmed: boolean;
   } | null>(null);
   const [pending, setPending] = useState(false);
   const [stale, setStale] = useState(false);
@@ -78,8 +80,12 @@ export function TagScopeDialog({
   const conflicts = preview?.conflicts ?? [];
   const choices =
     selection && selection.basis === preview?.basis ? selection.values : {};
-  // Replay only the same request. An intervening refresh can change the conflicts.
-  const savedAttempt = attempt?.basis === preview?.basis ? attempt : null;
+  // Replay the original request after a lost reply, even if a new preview
+  // sees the committed scope. A refused request can follow the new preview.
+  const savedAttempt =
+    attempt && (attempt.unconfirmed || attempt.basis === preview?.basis)
+      ? attempt
+      : null;
   const previewChanged = !!(preview && attempt && !savedAttempt);
   const choicesMade = conflicts.filter(
     ({ reference }) => !!choices[reference],
@@ -131,26 +137,32 @@ export function TagScopeDialog({
   }
 
   async function apply() {
-    if (blocked || pending || !change) return;
-    if (previewError) {
+    if (blocked || pending) return;
+    if (!savedAttempt && previewError) {
       refresh();
       return;
     }
-    if (!preview || choicesMade !== conflicts.length) return;
-    const submission = savedAttempt ?? {
-      id: crypto.randomUUID(),
-      basis: preview.basis,
-      choices: conflicts.flatMap(({ reference }) => {
-        const tag_id = choices[reference];
-        return tag_id ? [{ reference, tag_id }] : [];
-      }),
-    };
+    const submission =
+      savedAttempt ??
+      (change && preview && choicesMade === conflicts.length
+        ? {
+            id: crypto.randomUUID(),
+            change,
+            basis: preview.basis,
+            choices: conflicts.flatMap(({ reference }) => {
+              const tag_id = choices[reference];
+              return tag_id ? [{ reference, tag_id }] : [];
+            }),
+            unconfirmed: false,
+          }
+        : null);
+    if (!submission) return;
     setAttempt(submission);
     setPending(true);
     setError("");
     try {
       const result = await ticketTagMovesClient.apply(
-        change,
+        submission.change,
         submission.basis,
         submission.choices,
         submission.id,
@@ -177,12 +189,16 @@ export function TagScopeDialog({
       });
       onSaved();
     } catch (reason) {
-      if (toFailure(reason).code === "review_changed") {
+      const failure = toFailure(reason);
+      if (failure.code === "review_changed") {
         setAttempt(null);
         setStale(true);
         setSelection(null);
         refresh();
       } else {
+        if (!isWorkspaceCode(failure.kind)) {
+          setAttempt({ ...submission, unconfirmed: true });
+        }
         setError(failureMessage(reason, "apply the scope"));
       }
     } finally {
@@ -193,15 +209,17 @@ export function TagScopeDialog({
   const choiceProgress = `${choicesMade} of ${conflicts.length} choices made`;
   const blockedReason =
     blocked ??
-    (!change
-      ? "Choose which collections to change."
-      : !preview && !previewError
-        ? "Reviewing tag assignments…"
-        : preview && !added.length && !removed.length
-          ? "The scope is up to date."
-          : choicesMade !== conflicts.length
-            ? choiceProgress
-            : null);
+    (savedAttempt?.unconfirmed
+      ? null
+      : !change
+        ? "Choose which collections to change."
+        : !preview && !previewError
+          ? "Reviewing tag assignments…"
+          : preview && !added.length && !removed.length
+            ? "The scope is up to date."
+            : choicesMade !== conflicts.length
+              ? choiceProgress
+              : null);
   return (
     <DialogShell
       open
@@ -209,10 +227,10 @@ export function TagScopeDialog({
       description="An item can have one value from this group in each selected collection."
       busy={pending}
       primaryLabel={
-        previewError
-          ? "Retry preview"
-          : savedAttempt && error
-            ? "Retry apply"
+        savedAttempt && error
+          ? "Retry apply"
+          : previewError
+            ? "Retry preview"
             : "Apply scope"
       }
       blockedReason={blockedReason}

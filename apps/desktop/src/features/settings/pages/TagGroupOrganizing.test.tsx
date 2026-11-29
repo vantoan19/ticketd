@@ -11,7 +11,10 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { TestReads } from "@/lib/workspace-reads/testing";
-import { clearWorkspaceFailure } from "@/lib/workspace-state";
+import {
+  clearWorkspaceFailure,
+  reportWorkspaceFailure,
+} from "@/lib/workspace-state";
 import { TagsPage } from "./TagsPage";
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -390,4 +393,71 @@ test("a scope preview can be reviewed again when a changed assignment appears af
   fireEvent.click(secondChoices.getByRole("radio", { name: "design" }));
   fireEvent.click(dialog.getByRole("button", { name: "Apply scope" }));
   expect(await screen.findByText("Updated scope for Type")).toBeTruthy();
+});
+
+test("a scope write with a lost reply can recover its Undo after a newer preview", async () => {
+  const design = { id: "design", name: "design", group_id: type.id };
+  const conflict = {
+    reference: "document:sample",
+    collection: "documents",
+    title: "Review notes",
+    trashed: false,
+    candidates: [bug, design],
+  };
+  let committed = false;
+  let submission: unknown;
+  invoke.mockImplementation((command, args) => {
+    if (command === "ticket_tag_vocabulary")
+      return Promise.resolve({ ...vocabulary, tags: [bug, design] });
+    if (command === "preview_ticket_tag_move")
+      return Promise.resolve({
+        basis: committed ? "after-commit" : "before-commit",
+        scope_before: committed ? ["tickets", "documents"] : ["tickets"],
+        destination_name: "Type",
+        affected_tickets: 0,
+        affected_documents: committed ? 0 : 1,
+        conflicts: committed ? [] : [conflict],
+      });
+    if (command === "apply_ticket_tag_move") {
+      if (!committed) {
+        committed = true;
+        submission = args;
+        return Promise.reject(new Error("Lost reply"));
+      }
+      expect(args).toEqual(submission);
+      return Promise.resolve({
+        destination_name: "Type",
+        affected_tickets: 0,
+        changed_tickets: 0,
+        changed_documents: 1,
+      });
+    }
+    if (command === "undo_ticket_tag_move") {
+      expect(args.moveRequestId).toBe(
+        (submission as { requestId: string }).requestId,
+      );
+      return Promise.resolve();
+    }
+    throw new Error(`Unexpected command ${command}`);
+  });
+
+  renderPage();
+  await chooseAction("Type", "Edit scope…");
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Edit scope for Type" }),
+  );
+  fireEvent.click(dialog.getByRole("checkbox", { name: "Documents" }));
+  fireEvent.click(await dialog.findByRole("radio", { name: "design" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Apply scope" }));
+  await dialog.findByText(/Lost reply/);
+  act(() => reportWorkspaceFailure("workspace_locked", "locked"));
+  act(() => clearWorkspaceFailure());
+  await waitFor(() => expect(dialog.queryByText(conflict.title)).toBeNull());
+
+  const retry = dialog.getByRole("button", { name: "Retry apply" });
+  expect(retry.hasAttribute("disabled")).toBe(false);
+  fireEvent.click(retry);
+  expect(await screen.findByText("Updated scope for Type")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(await screen.findByText("Restored scope for Type")).toBeTruthy();
 });
