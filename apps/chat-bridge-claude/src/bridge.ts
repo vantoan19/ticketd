@@ -565,7 +565,14 @@ export function createBridge(deps: BridgeDeps) {
       : undefined;
     const options: Options = {
       cwd: command.cwd,
-      ...(managed && { spawnClaudeCodeProcess: managed.spawn }),
+      ...(managed && {
+        spawnClaudeCodeProcess: managed.spawn,
+        // The SDK skips its automatic native debug file with a custom spawn.
+        // Keep Claude Code's own per-session debug logs enabled on request.
+        debug: ["1", "true", "yes", "on"].includes(
+          (process.env.DEBUG_CLAUDE_AGENT_SDK ?? "").trim().toLowerCase(),
+        ),
+      }),
       // Always the user's installed Claude Code, never a binary bundled with the SDK.
       pathToClaudeCodeExecutable: command.claude_executable,
       // The SDK defaults to an empty system prompt; these keep Claude Code's own

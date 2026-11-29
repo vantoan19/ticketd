@@ -1,7 +1,7 @@
 // The stdio protocol between the Rust Chat host and this bridge: one JSON object
 // per line, commands on stdin and events on stdout.
 
-import { isAbsolute } from "node:path";
+import { basename, isAbsolute } from "node:path";
 import { z } from "zod";
 
 export const PROTOCOL_VERSION = 1;
@@ -14,6 +14,12 @@ export const SDK_CLAUDE_CODE_VERSION = "2.1.322";
 const id = z.string().min(1).max(200);
 const generation = z.number().int().nonnegative();
 const absolutePath = z.string().refine(isAbsolute, "must be an absolute path");
+const managedProcessMarker = absolutePath.refine(
+  (path) =>
+    basename(path).startsWith("child-") &&
+    z.uuid().safeParse(basename(path).slice("child-".length)).success,
+  "must be a worktree process marker path",
+);
 const attachment = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("image"),
@@ -68,7 +74,7 @@ export const commandSchema = z.discriminatedUnion("cmd", [
     generation,
     cwd: absolutePath,
     claude_executable: absolutePath,
-    managed_process_markers: z.array(absolutePath).min(1).optional(),
+    managed_process_markers: z.array(managedProcessMarker).min(1).optional(),
     resume_session_id: z.string().min(1).optional(),
     // New Chat's picks; without one Claude Code's own setting applies.
     model: z.string().min(1).optional(),

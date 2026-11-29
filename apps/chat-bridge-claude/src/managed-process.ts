@@ -145,6 +145,7 @@ export function managedClaudeProcess(
         // Leave the evidence until this process actually exits.
         throw new Error(
           `Could not record Claude Code worktree usage (${errorCode(cause)}). Check the workspace storage and try again.`,
+          { cause },
         );
       }
       return child;

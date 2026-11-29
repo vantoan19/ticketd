@@ -797,7 +797,10 @@ The common Chat host takes a shared worktree claim for the actual execution
 folder before starting a Chat or Automation harness. It matches nested
 folders and filesystem aliases and holds the claim through confirmed exit.
 The lock is outside the checkout. A per-child marker lets a later desktop
-detect a process that survived the host. Removal holds the exclusive claim
+detect a process that survived the host. Before sending a managed session open
+to the Claude bridge, the host reserves a marker for the separate native Claude
+Code process. The bridge publishes its PID and only retires the marker after
+confirmed exit or a confirmed launch refusal. Removal holds the exclusive claim
 through its last verification and the Git command.
 
 Worktree storage uses the same ownership records, including archived Projects.

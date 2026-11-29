@@ -53,6 +53,12 @@ impl ManagedWorktreeUse {
 }
 
 impl ManagedWorktreeChild {
+    /// Empty reservations for a bridge that owns the native child. The bridge
+    /// publishes the PID after spawn and retires the markers on confirmed exit.
+    pub fn marker_paths(&self) -> &[PathBuf] {
+        &self.markers
+    }
+
     /// Records the PID before starting protocol setup. Four fixed bytes let
     /// reconciliation tell a torn write from a known PID.
     pub fn record_pid(&self, pid: u32) -> Result<(), Error> {

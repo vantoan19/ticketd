@@ -1,4 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -150,6 +156,7 @@ function harness(
 ) {
   const events: BridgeEvent[] = [];
   const queries: FakeQuery[] = [];
+  const diagnostics: string[] = [];
   const query: QueryFn = ({ prompt, options }) => {
     const fake = configureQuery(new FakeQuery(prompt, options));
     queries.push(fake);
@@ -158,7 +165,7 @@ function harness(
   const bridge = createBridge({
     query,
     emit: (event) => events.push(event),
-    diagnostic: () => {},
+    diagnostic: (text) => diagnostics.push(text),
     readClaudeVersion: async () => "2.1.322 (Claude Code)",
     writable,
   });
@@ -184,7 +191,7 @@ function harness(
       (event): event is Extract<BridgeEvent, { event: E }> =>
         event.event === name,
     );
-  return { bridge, events, queries, send, open, named };
+  return { bridge, diagnostics, events, queries, send, open, named };
 }
 
 const submit = (
@@ -522,10 +529,14 @@ describe("open", () => {
 
   it("publishes the managed native PID before the SDK takes the child", async () => {
     const directory = mkdtempSync(join(tmpdir(), "ticketd-claude-"));
-    const marker = join(directory, "child-fixture");
+    const marker = join(
+      directory,
+      "child-429c8548-b66a-48b4-975f-42fdb685e1d5",
+    );
     writeFileSync(marker, "");
     try {
-      const fake = await harness().open(1, {
+      const h = harness();
+      const fake = await h.open(1, {
         cwd: directory,
         claude_executable: process.execPath,
         managed_process_markers: [marker],
@@ -535,7 +546,10 @@ describe("open", () => {
       if (!spawn) throw new Error("missing managed spawn hook");
       const child = spawn({
         command: process.execPath,
-        args: ["-e", "process.stdin.resume();"],
+        args: [
+          "-e",
+          "console.error('native diagnostic'); process.stdin.resume();",
+        ],
         cwd: directory,
         env: process.env,
         signal: new AbortController().signal,
@@ -543,6 +557,9 @@ describe("open", () => {
       try {
         expect(readFileSync(marker).readUInt32LE()).toBe(
           "pid" in child ? child.pid : undefined,
+        );
+        await vi.waitFor(() =>
+          expect(h.diagnostics.join("")).toContain("native diagnostic"),
         );
       } finally {
         const exited = new Promise<void>((resolve) =>
@@ -552,6 +569,44 @@ describe("open", () => {
         await exited;
       }
       expect(() => readFileSync(marker)).toThrow(/ENOENT/);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses an indirect managed launch and clears the unused reservation", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "ticketd-claude-"));
+    const marker = join(
+      directory,
+      "child-83e98cc5-7cc8-478c-aad9-3f55c9ffbcd1",
+    );
+    const executable = join(directory, "claude.js");
+    writeFileSync(marker, "");
+    try {
+      const h = harness(undefined, (fake) => {
+        fake.options.spawnClaudeCodeProcess?.({
+          command: process.execPath,
+          args: [executable],
+          cwd: directory,
+          env: process.env,
+          signal: new AbortController().signal,
+        });
+        return fake;
+      });
+      await h.send({
+        cmd: "open",
+        generation: 1,
+        cwd: directory,
+        claude_executable: executable,
+        managed_process_markers: [marker],
+      });
+      expect(h.named("command_rejected")[0]).toMatchObject({
+        message: expect.stringContaining(
+          "Install Claude Code with the native installer",
+        ),
+      });
+      expect(h.named("session_opened")).toHaveLength(0);
+      expect(existsSync(marker)).toBe(false);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
