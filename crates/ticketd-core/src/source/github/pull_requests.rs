@@ -1,4 +1,5 @@
 use std::{
+    cmp::Reverse,
     collections::HashSet,
     time::{Duration, Instant},
 };
@@ -31,8 +32,15 @@ fragment CheckFields on StatusCheckRollupContextConnection {
   pageInfo { hasNextPage endCursor }
   nodes {
     __typename
-    ... on CheckRun { id name status conclusion permalink }
-    ... on StatusContext { id context state targetUrl }
+    ... on CheckRun {
+      id name status conclusion permalink startedAt
+      checkSuite {
+        app { id }
+        createdAt updatedAt
+        workflowRun { event runNumber runAttempt workflow { id } }
+      }
+    }
+    ... on StatusContext { id context state targetUrl createdAt updatedAt }
   }
 }"#;
 
@@ -210,14 +218,13 @@ impl GithubConnector {
                 return None;
             }
             for item in page.nodes {
-                let check = item.into_check();
-                if !seen.insert(check.id.clone()) {
+                if !seen.insert(item.id().to_owned()) {
                     return None;
                 }
-                items.push(check);
+                items.push(item);
             }
             if !page.page_info.has_next_page {
-                return (items.len() == total).then_some(items);
+                return (items.len() == total).then(|| current_checks(items));
             }
             if number == MAX_CHECK_PAGES || items.len() >= total {
                 return None;
@@ -403,16 +410,104 @@ enum CheckContext {
         status: String,
         conclusion: Option<String>,
         permalink: Option<Value>,
+        started_at: Option<DateTime<Utc>>,
+        check_suite: Option<CheckSuite>,
     },
     StatusContext {
         id: String,
         context: String,
         state: String,
         target_url: Option<Value>,
+        created_at: Option<DateTime<Utc>>,
+        updated_at: Option<DateTime<Utc>>,
     },
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckSuite {
+    app: Option<ProviderNode>,
+    created_at: Option<DateTime<Utc>>,
+    updated_at: Option<DateTime<Utc>>,
+    workflow_run: Option<WorkflowRun>,
+}
+
+#[derive(Deserialize)]
+struct ProviderNode {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkflowRun {
+    event: String,
+    run_number: u32,
+    run_attempt: u32,
+    workflow: ProviderNode,
+}
+
+#[derive(Eq, Hash, PartialEq)]
+enum CheckIdentity {
+    App {
+        app: String,
+        workflow: Option<(String, String)>,
+        name: String,
+    },
+    StatusContext(String),
+}
+
 impl CheckContext {
+    fn id(&self) -> &str {
+        match self {
+            Self::CheckRun { id, .. } | Self::StatusContext { id, .. } => id,
+        }
+    }
+
+    fn identity(&self) -> Option<CheckIdentity> {
+        match self {
+            Self::CheckRun {
+                name, check_suite, ..
+            } => {
+                let suite = check_suite.as_ref()?;
+                Some(CheckIdentity::App {
+                    app: suite.app.as_ref()?.id.clone(),
+                    workflow: suite
+                        .workflow_run
+                        .as_ref()
+                        .map(|run| (run.workflow.id.clone(), run.event.clone())),
+                    name: name.clone(),
+                })
+            }
+            Self::StatusContext { context, .. } => {
+                Some(CheckIdentity::StatusContext(context.clone()))
+            }
+        }
+    }
+
+    fn attempt_order(&self) -> (u32, u32, Option<DateTime<Utc>>) {
+        match self {
+            Self::CheckRun {
+                started_at,
+                check_suite,
+                ..
+            } => {
+                let suite = check_suite.as_ref();
+                let workflow = suite.and_then(|suite| suite.workflow_run.as_ref());
+                (
+                    workflow.map_or(0, |run| run.run_number),
+                    workflow.map_or(0, |run| run.run_attempt),
+                    started_at
+                        .or_else(|| suite.and_then(|suite| suite.updated_at.or(suite.created_at))),
+                )
+            }
+            Self::StatusContext {
+                created_at,
+                updated_at,
+                ..
+            } => (0, 0, updated_at.or(*created_at)),
+        }
+    }
+
     fn into_check(self) -> GithubPullRequestCheck {
         use GithubPullRequestCheckState::*;
         let (id, name, state, url) = match self {
@@ -422,6 +517,7 @@ impl CheckContext {
                 status,
                 conclusion,
                 permalink,
+                ..
             } => {
                 let state = match status.as_str() {
                     "COMPLETED" => match conclusion.as_deref() {
@@ -449,6 +545,7 @@ impl CheckContext {
                 context,
                 state,
                 target_url,
+                ..
             } => {
                 let state = match state.as_str() {
                     "SUCCESS" => Passed,
@@ -467,6 +564,19 @@ impl CheckContext {
             url: url.as_ref().and_then(github_link),
         }
     }
+}
+
+fn current_checks(mut items: Vec<CheckContext>) -> Vec<GithubPullRequestCheck> {
+    // The rollup can contain both older and current attempts for a check.
+    // Scope the name to its app, workflow and event so related runs replace
+    // one another while equally named checks from other jobs survive.
+    items.sort_by_key(|item| Reverse(item.attempt_order()));
+    let mut seen = HashSet::new();
+    items
+        .into_iter()
+        .filter(|item| item.identity().is_none_or(|key| seen.insert(key)))
+        .map(CheckContext::into_check)
+        .collect()
 }
 
 fn check_status(items: &[GithubPullRequestCheck]) -> GithubPullRequestCheckStatus {

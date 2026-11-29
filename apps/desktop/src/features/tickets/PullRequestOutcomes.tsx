@@ -152,7 +152,12 @@ export function PullRequestChecks({
   if (checkStatus === "running" && active.length < items.length) {
     label = `${label} · ${items.length - active.length}/${items.length}`;
   }
-  if (checkStatus === "passed" && items.length > 1) {
+  if (
+    checkStatus === "passed" &&
+    items.length > 1 &&
+    other.length === 1 &&
+    other[0]?.state === "passed"
+  ) {
     label = `${items.length} checks passed`;
   }
   const status =

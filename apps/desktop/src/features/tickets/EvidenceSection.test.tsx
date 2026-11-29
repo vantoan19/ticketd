@@ -210,7 +210,10 @@ test("discloses check details for the current revision while the review stays in
       status: "passed",
       head_sha: nextSha,
       revision: { sha: nextSha, source: "head" },
-      items: [{ ...build, id: "run-4", state: "passed" }],
+      items: [
+        { ...build, id: "run-4", state: "passed" },
+        { ...build, id: "run-5", name: "Scan", state: "skipped" },
+      ],
     },
     {
       status: "no_checks",
@@ -303,6 +306,7 @@ test("discloses check details for the current revision while the review stays in
   expect(await screen.findByRole("button", { name: "Checks passed" })).toBe(
     checks,
   );
+  expect(screen.getByText("1 skipped")).toBeTruthy();
   expect(screen.getByText(nextSha.slice(0, 7))).toBeTruthy();
 
   await user.click(refresh);

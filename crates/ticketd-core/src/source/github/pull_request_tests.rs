@@ -262,6 +262,64 @@ fn watch_reads_later_checks_from_the_selected_commit_rollup() {
 }
 
 #[test]
+fn a_rerun_supersedes_its_old_failure_without_hiding_same_named_checks() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let connector = github("fixture", |request: &HttpRequest| {
+        if request.url.ends_with("/user") {
+            return Ok(json_response(json!({"login": "reader", "id": 41})));
+        }
+        let run = |id, workflow, event, attempt, started, status, conclusion| {
+            json!({
+                "__typename": "CheckRun", "id": id, "name": "Build",
+                "status": status, "conclusion": conclusion, "permalink": null,
+                "startedAt": started,
+                "checkSuite": {
+                    "app": {"id": "actions"}, "createdAt": "2026-11-29T09:00:00Z",
+                    "updatedAt": "2026-11-29T10:00:00Z",
+                    "workflowRun": {
+                        "event": event, "workflow": {"id": workflow},
+                        "runNumber": 14, "runAttempt": attempt
+                    }
+                }
+            })
+        };
+        Ok(pull_request_response(json!({
+            "oid": MERGE_SHA,
+            "statusCheckRollup": rollup(&[
+                run("old-attempt", "ci", "pull_request", 2, Some("2026-11-29T09:05:00Z"), "COMPLETED", Some("FAILURE")),
+                run("new-attempt", "ci", "pull_request", 2, None, "QUEUED", None),
+                run("other-workflow", "release", "pull_request", 1, Some("2026-11-29T09:10:00Z"), "COMPLETED", Some("SUCCESS")),
+                run("other-event", "ci", "push", 1, Some("2026-11-29T09:15:00Z"), "COMPLETED", Some("SUCCESS")),
+            ])
+        })))
+    });
+    let watches = workspace
+        .read_linked_pull_requests(
+            &ticket.reference,
+            GithubPullRequestRead::Refresh,
+            &connector,
+        )
+        .unwrap();
+    let checks = watches[0]
+        .observation
+        .as_ref()
+        .unwrap()
+        .checks
+        .as_ref()
+        .unwrap();
+    assert_eq!(checks.status, GithubPullRequestCheckStatus::Pending);
+    let mut visible = checks
+        .items
+        .iter()
+        .map(|check| check.id.as_str())
+        .collect::<Vec<_>>();
+    visible.sort_unstable();
+    assert_eq!(visible, ["new-attempt", "other-event", "other-workflow"]);
+}
+
+#[test]
 fn a_delayed_read_cannot_replace_the_newer_head_or_its_cached_check_results() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("work.sqlite3");
