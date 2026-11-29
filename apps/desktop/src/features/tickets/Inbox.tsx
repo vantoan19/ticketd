@@ -423,7 +423,7 @@ function SyncRow({
       disabledReason={disabledReason ?? null}
       opens={!!(entry.conflict || entry.reference || entry.target)}
       wrap={entry.file ?? false}
-      markLabel={`Mark ${entry.reference ?? "Drive file"} ${entry.conflict ? "review" : "notice"} ${entry.read ? "unread" : "read"}`}
+      markLabel={`Mark ${entry.reference ?? (entry.target ? entry.title : "Drive file")} ${entry.conflict ? "review" : "notice"} ${entry.read ? "unread" : "read"}`}
       onOpen={() => {
         if (!entry.read) mark(true);
         open();

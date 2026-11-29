@@ -280,7 +280,7 @@ export function LibraryTagFilterMenu({
           {read.failure && !types && (
             <FailureState
               size="inline"
-              className="px-2 py-1"
+              className="mx-2 my-1"
               failure={{ ...read.failure, action: "retry" }}
               onRetry={() => void read.retry()}
               detailsVariant="popover"
