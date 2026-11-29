@@ -87,6 +87,9 @@ import {
   PopoverContent,
 } from "@/components/ui/popover";
 import { DocumentPicker } from "@/features/tickets/DocumentPicker";
+import { SavedItemTagPicker } from "@/features/tags/SavedItemTagPicker";
+import { useLibraryTagDisplay } from "@/features/tags/library-tags";
+import { useWrote } from "@/lib/workspace-reads";
 import { documentLinkMarkdown } from "./document-link";
 import { documents, type Document, type DocumentSummary } from "./api";
 import { DocumentMeta } from "./DocumentMeta";
@@ -372,6 +375,8 @@ function RecoveredDocumentEditor({
   children,
 }: DocumentEditorProps) {
   const reader = modalCapture ? null : initial;
+  const tagDisplay = useLibraryTagDisplay("documents", !!reader && active);
+  const wrote = useWrote();
   const capture = reader === null;
   const initialEditorFocus = useRef<HTMLDivElement>(null);
   // The dialog holds focus here until the lazy editor is ready. If a person
@@ -416,13 +421,14 @@ function RecoveredDocumentEditor({
   const [row, setRow] = useState<DocumentSummary | null>(null);
   const rowKey = useRef("");
   // The "…" menu opens one panel at a time, anchored to the menu's button.
-  const [panel, setPanel] = useState<
-    "details" | "tags" | "link" | "ticket" | null
-  >(null);
-  const [newTag, setNewTag] = useState("");
-  const [actionError, setActionError] = useState<FailureDescription | null>(
+  const [panel, setPanel] = useState<"details" | "link" | "ticket" | null>(
     null,
   );
+  const [tagPickerOpen, setTagPickerOpen] = useState(false);
+  const [tagRemovalError, setTagRemovalError] = useState<{
+    failure: FailureDescription;
+    name: string;
+  } | null>(null);
   const [suggestion, setSuggestion] = useState(
     recovered ? recovered.draft.suggestion : (currentTicket ?? null),
   );
@@ -446,20 +452,22 @@ function RecoveredDocumentEditor({
           if (request === linksRequest.current)
             setLinkError(describeFailure(error, "load the connections"));
         });
-      const rowRead = ++rowRequest.current;
-      void documents
-        .row(reader.id)
-        .then((next) => {
-          if (rowRead !== rowRequest.current) return;
-          const key = JSON.stringify(next);
-          if (key === rowKey.current) return;
-          rowKey.current = key;
-          setRow(next);
-        })
-        .catch((error: unknown) => {
-          if (rowRead === rowRequest.current)
-            setLinkError(describeFailure(error, "load the connections"));
-        });
+      void refreshRow();
+    }
+  };
+  const refreshRow = async () => {
+    if (!reader) return;
+    const rowRead = ++rowRequest.current;
+    try {
+      const next = await documents.row(reader.id);
+      if (rowRead !== rowRequest.current) return;
+      const key = JSON.stringify(next);
+      if (key === rowKey.current) return;
+      rowKey.current = key;
+      setRow(next);
+    } catch (error) {
+      if (rowRead === rowRequest.current)
+        setLinkError(describeFailure(error, "load the connections"));
     }
   };
   const refreshLinksRef = useRef(refreshLinks);
@@ -1400,29 +1408,47 @@ function RecoveredDocumentEditor({
   const updatedAt = savedDocument?.updated_at ?? initial?.updated_at ?? "";
   const createdAt = savedDocument?.created_at ?? initial?.created_at ?? "";
   const panelLabel =
-    panel === "tags"
-      ? "Add tags"
-      : panel === "link"
-        ? "Link a Document"
-        : panel === "ticket"
-          ? "Create ticket from this"
-          : "Details";
-  /** Adds or removes a tag; resolves to whether it worked. */
+    panel === "link"
+      ? "Link a Document"
+      : panel === "ticket"
+        ? "Create ticket from this"
+        : "Details";
   const changeTag = async (tag: string, present: boolean) => {
-    if (!initial) return false;
-    setActionError(null);
+    if (!reader || locked) return;
     try {
-      await documents.tag(initial.id, tag, present);
-      refreshLinks();
-      return true;
-    } catch (error) {
-      setActionError(
-        describeFailure(
-          error,
-          present ? `add the tag ${tag.trim()}` : `remove the tag ${tag}`,
-        ),
+      await documents.tag(reader.id, tag, present);
+    } finally {
+      await refreshRow();
+    }
+    void wrote();
+  };
+  const changeTagGroup = async (
+    groupId: string,
+    expectedTagId: string | null,
+    nextTagId: string | null,
+  ) => {
+    if (!reader || locked) return;
+    try {
+      await documents.setTagGroupValue(
+        reader.id,
+        groupId,
+        expectedTagId,
+        nextTagId,
       );
-      return false;
+    } finally {
+      await refreshRow();
+    }
+    void wrote();
+  };
+  const removeTag = async (name: string) => {
+    setTagRemovalError(null);
+    try {
+      await changeTag(name, false);
+    } catch (error) {
+      setTagRemovalError({
+        failure: describeFailure(error, `remove the tag ${name}`),
+        name,
+      });
     }
   };
   const panelContent = initial && panel && (
@@ -1437,34 +1463,6 @@ function RecoveredDocumentEditor({
             navigate(() => onOpenTicket?.(reference))
           }
         />
-      )}
-      {panel === "tags" && (
-        <form
-          className="document-panel-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const tag = newTag;
-            if (!tag.trim()) return;
-            void changeTag(tag, true).then((added) => {
-              if (!added) return;
-              setNewTag("");
-              setPanel(null);
-            });
-          }}
-        >
-          <Field>
-            <FieldLabel htmlFor="new-document-tag">Add tag</FieldLabel>
-            <Input
-              id="new-document-tag"
-              autoFocus
-              value={newTag}
-              onChange={(event) => setNewTag(event.target.value)}
-            />
-          </Field>
-          <Button type="submit" disabled={!newTag.trim()}>
-            Add tag
-          </Button>
-        </form>
       )}
       {panel === "link" && (
         <DocumentPicker
@@ -1810,7 +1808,7 @@ function RecoveredDocumentEditor({
                       sideOffset={4}
                       onCloseAutoFocus={(event) => {
                         // A panel the menu opened keeps focus.
-                        if (panel) event.preventDefault();
+                        if (panel || tagPickerOpen) event.preventDefault();
                       }}
                     >
                       {!locked &&
@@ -1826,7 +1824,7 @@ function RecoveredDocumentEditor({
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         disabled={locked}
-                        onSelect={() => setPanel("tags")}
+                        onSelect={() => setTagPickerOpen(true)}
                       >
                         <Tag aria-hidden="true" />
                         Add tags…
@@ -2007,9 +2005,30 @@ function RecoveredDocumentEditor({
               updatedAt={updatedAt}
               minutes={readingMinutes(readSource)}
               storage={(isSaved || reviewRequired) && statusLine}
-              tags={row?.tags ?? []}
+              tags={tagDisplay.tagsFor(row?.tags ?? [])}
               tagsLocked={locked}
-              onRemoveTag={(tag) => void changeTag(tag, false)}
+              onRemoveTag={(tag) => void removeTag(tag)}
+              tagEditor={
+                <SavedItemTagPicker
+                  collection="documents"
+                  names={row?.tags ?? []}
+                  open={tagPickerOpen && !locked}
+                  onOpenChange={setTagPickerOpen}
+                  onToggle={changeTag}
+                  onGroupChange={changeTagGroup}
+                >
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="compact-caption"
+                    className="h-6"
+                    disabled={locked}
+                  >
+                    <Tag aria-hidden="true" data-icon="inline-start" />
+                    {row?.tags?.length ? "Edit tags" : "Add tags"}
+                  </Button>
+                </SavedItemTagPicker>
+              }
               onOpenPlan={(id) => navigate(() => onOpenPlan?.(id))}
               onOpenTicket={(reference) =>
                 navigate(() => onOpenTicket?.(reference))
@@ -2045,8 +2064,12 @@ function RecoveredDocumentEditor({
                 <p className="document-summary">{storedSummary(summary)}</p>
               )
             )}
-            {actionError && (
-              <FailureAlert size="compact" failure={actionError} />
+            {tagRemovalError && (
+              <FailureAlert
+                size="compact"
+                failure={tagRemovalError.failure}
+                onRetry={() => void removeTag(tagRemovalError.name)}
+              />
             )}
           </>
         )}

@@ -4,7 +4,11 @@
   flex: 0 1 auto;
   align-items: center;
   min-width: 24px;
-  max-width: var(--library-row-tags-width, min(50%, 156px));
+  --library-row-tags-default-width: min(50%, 156px);
+  max-width: var(
+    --library-row-tags-width,
+    var(--library-row-tags-default-width)
+  );
   height: 18px;
   margin-inline-start: auto;
 }
