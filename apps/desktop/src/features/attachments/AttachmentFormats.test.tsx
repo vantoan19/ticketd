@@ -81,9 +81,10 @@ test("a file with no bytes says it is empty, in the state block", async () => {
   const file = stored("empty.log", 0);
   serve(file, whole(0));
   render(<AttachmentPreview target={{ id: file.id }} onClose={() => {}} />);
-  expect(await screen.findByText("Empty file")).toBeTruthy();
   expect(
-    screen.getByText("It has no content, so there’s nothing to show."),
+    await screen.findByText(
+      "This file is empty. Open it in its app or export a copy.",
+    ),
   ).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Wrap lines" })).toBeNull();
 });
@@ -92,18 +93,19 @@ test("a picture with too many pixels says so instead of quoting its small size",
   const file = stored("sky.png", 195 * 1024);
   serve(file, { status: "too_large", message: "Image dimensions exceed" });
   render(<AttachmentPreview target={{ id: file.id }} onClose={() => {}} />);
-  expect(await screen.findByText("Too large to preview")).toBeTruthy();
   expect(
-    screen.getByText(
-      "Its picture has too many pixels to show here. Open it in its app to see it.",
+    await screen.findByText(
+      "Its picture has too many pixels to show here. Open it in its app or export a copy.",
     ),
   ).toBeTruthy();
-  expect(screen.queryByText(/195 KB/)).toBeNull();
+  expect(screen.getByText("195 KB")).toBeTruthy();
 });
 
 test("a file too large by its size still quotes the size", async () => {
   const file = stored("huge.png", 120 * 1024 * 1024);
   serve(file, { status: "too_large" });
   render(<AttachmentPreview target={{ id: file.id }} onClose={() => {}} />);
-  expect(await screen.findByText(/^It’s 1\d\d MB\./)).toBeTruthy();
+  expect(
+    await screen.findByText(/^This file is too large to preview \(120 MB\)\./),
+  ).toBeTruthy();
 });

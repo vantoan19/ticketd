@@ -1065,6 +1065,87 @@ async fn a_codex_slow_to_start_is_not_checked_rather_than_checking_forever() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_usage_probe_returns_reported_windows_without_private_identity() {
+    let (mut peer, io) = pipes();
+    peer.load(fixture!("usage"));
+    let (usage, ()) = tokio::join!(super::runtime::probe_usage(io, options()), async {
+        peer.play().await;
+        assert!(peer.stdin_closed().await);
+        peer.exit(0);
+    });
+
+    assert_eq!(usage.account.as_deref(), Some("user@example.com"));
+    assert_eq!(usage.plan.as_deref(), Some("Plus"));
+    let windows: Vec<_> = usage
+        .windows
+        .iter()
+        .map(|window| (window.label.as_str(), window.used_percent, window.resets_at))
+        .collect();
+    assert_eq!(
+        windows,
+        [
+            ("Session", 12.0, None),
+            ("Weekly", 80.0, Some(1893456000)),
+            ("Test Model weekly", 100.0, None),
+        ]
+    );
+    assert!(
+        !serde_json::to_string(&usage)
+            .expect("usage JSON")
+            .contains("private-account-id")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_usage_read_discards_windows_when_the_account_switches_or_signs_out() {
+    for second_account in [
+        r#"{"type":"chatgpt","email":"other@example.com","planType":"plus","userId":"other"}"#,
+        "null",
+    ] {
+        let (mut peer, io) = pipes();
+        let mut script: Vec<_> = fixture!("usage").lines().collect();
+        script.pop();
+        let next = format!(
+            r#"{{"server":{{"id":4,"result":{{"account":{second_account},"requiresOpenaiAuth":true}}}}}}"#
+        );
+        script.push(&next);
+        peer.load(&script.join("\n"));
+        let (usage, ()) = tokio::join!(super::runtime::probe_usage(io, options()), async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        });
+        assert!(usage.windows.is_empty());
+        assert!(usage.read_at.is_none());
+        if second_account == "null" {
+            assert_eq!(usage.state, crate::UsageState::SignedOut);
+            assert!(usage.account.is_none());
+        } else {
+            assert_eq!(usage.account.as_deref(), Some("other@example.com"));
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_usage_probe_closes_if_codex_never_answers() {
+    let (mut peer, io) = pipes();
+    peer.load(
+        &fixture!("usage")
+            .lines()
+            .take(7)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    let (usage, ()) = tokio::join!(super::runtime::probe_usage(io, options()), async {
+        peer.play().await;
+        assert!(peer.stdin_closed().await);
+        peer.exit(0);
+    });
+    assert_eq!(usage.state, crate::UsageState::Unavailable);
+    assert!(usage.windows.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_options_probe_lists_every_page_of_models_with_their_efforts_and_closes() {
     let (mut peer, io) = pipes();
     peer.load(fixture!("options"));
@@ -2787,4 +2868,47 @@ impl Provider for AppServer {
     async fn assert_nothing_else_written(&mut self) {
         self.peer.assert_nothing_written().await;
     }
+}
+
+#[test]
+fn codex_does_not_stamp_usage_from_an_expired_window() {
+    let mut usage = crate::HarnessUsage::empty(crate::UsageState::Unavailable);
+    super::usage::apply_limits(
+        &mut usage,
+        &json!({
+            "rateLimits": {
+                "primary": {"usedPercent": 100, "windowDurationMins": 300, "resetsAt": 1}
+            }
+        }),
+    );
+    assert_eq!(usage.state, crate::UsageState::Unavailable);
+    assert!(usage.read_at.is_none());
+    assert!(usage.windows.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_usage_timeout_cannot_confirm_the_account_read_before_an_update() {
+    let (mut peer, io) = pipes();
+    let mut script: Vec<_> = fixture!("usage").lines().take(9).collect();
+    script.insert(
+        7,
+        r#"{"server":{"method":"account/updated","params":{"authMode":"chatgpt","planType":"plus"}}}"#,
+    );
+    peer.load(&script.join("\n"));
+    let options = Options {
+        rpc_timeout: Duration::from_secs(600),
+        ..options()
+    };
+    let (usage, ()) = tokio::join!(super::runtime::probe_usage(io, options), async {
+        peer.play().await;
+        assert!(peer.stdin_closed().await);
+        peer.exit(0);
+    });
+
+    assert_eq!(usage.state, crate::UsageState::Unavailable);
+    assert!(usage.account.is_none());
+    assert!(usage.plan.is_none());
+    assert!(usage.identity.is_none());
+    assert!(usage.read_at.is_none());
+    assert!(usage.windows.is_empty());
 }

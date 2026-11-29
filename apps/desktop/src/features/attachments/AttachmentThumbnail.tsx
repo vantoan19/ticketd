@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState, type Ref } from "react";
 import {
   Archive,
   File,
@@ -9,7 +9,8 @@ import {
   FileText,
   FileVideo,
 } from "lucide-react";
-import { attachments, type Attachment } from "@/lib/api/attachments";
+import type { Attachment } from "@/lib/api/attachments";
+import { useNearStill, type Still } from "./attachment-still";
 import { fileType, type FileFamily } from "./file-words";
 import "./attachment-thumbnail.css";
 
@@ -37,66 +38,87 @@ export function FileIcon({
   return <Icon aria-hidden="true" {...(className && { className })} />;
 }
 
+type ThumbnailSize =
+  "icon" | "row" | "tile" | "navigator" | "stack" | "strip" | "contact";
+
 /**
  * Decorative only: the file's authored name and actions remain outside the thumbnail.
- * `icon` is the 36px tile of the rail and pickers, `row` the 24px tile of a
- * library row, `tile` the 96×72 image tile a Chat message shows. Images sit
- * on a checkerboard so a white or transparent one stays visible.
+ * Images sit on a checkerboard so a white or transparent one stays visible.
  */
 export function AttachmentThumbnail({
   file,
   size = "icon",
+  available = true,
 }: {
   file: Attachment;
-  size?: "icon" | "row" | "tile" | "navigator";
+  size?: ThumbnailSize;
+  available?: boolean;
 }) {
-  const [image, setImage] = useState<{ id: string; url: string } | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  const candidate =
-    file.kind === "local_snapshot" &&
-    !file.quarantined &&
-    // The native protocol buffers responses; a library must not auto-load many 100 MB images.
-    // Larger images keep their icon and remain available through the explicit shared preview.
-    file.size_bytes !== null &&
-    file.size_bytes <= 5 * 1024 * 1024 &&
-    /\.(png|jpe?g|gif|webp|bmp)$/i.test(file.original_filename);
-  useEffect(() => {
-    if (!candidate) return;
-    let current = true;
-    void (async () => {
-      const workspace = await attachments.workspaceId();
-      const info = await attachments.preview(workspace, file.id);
-      if (
-        current &&
-        info.status === "available" &&
-        info.media_type?.startsWith("image/")
-      )
-        setImage({
-          id: file.id,
-          url: attachments.mediaUrl(workspace, file.id),
-        });
-    })().catch(() => {});
-    return () => {
-      current = false;
-    };
-  }, [candidate, file.id]);
-  const shown = candidate && image?.id === file.id && failed !== file.id;
+  const thumbnail = useNearStill(
+    file,
+    available,
+    size === "navigator" ||
+      size === "stack" ||
+      size === "strip" ||
+      size === "contact"
+      ? "picture-or-pdf"
+      : "picture",
+  );
+  return (
+    <AttachmentThumbnailFrame
+      family={fileType(file.original_filename).family}
+      size={size}
+      {...thumbnail}
+    />
+  );
+}
+
+export function AttachmentThumbnailFrame({
+  ref,
+  family,
+  size,
+  still,
+  fallbackLabel,
+}: {
+  ref: Ref<HTMLSpanElement>;
+  family: FileFamily;
+  size: ThumbnailSize;
+  still: Still | null;
+  fallbackLabel?: string;
+}) {
+  const [failedPdf, setFailedPdf] = useState<string | null>(null);
+  const picture = still?.kind === "image" ? still : null;
+  const pdf = still?.kind === "pdf" && failedPdf !== still.url ? still : null;
+  const shown = picture?.loaded || pdf;
   return (
     <span
+      ref={ref}
       className="file-thumb"
       data-size={size === "icon" ? undefined : size}
       data-image={shown ? "" : undefined}
       aria-hidden="true"
     >
-      {shown ? (
+      {!shown &&
+        (fallbackLabel ? (
+          <span className="file-thumb-fallback">
+            <FileIcon family={family} />
+            <span>{fallbackLabel}</span>
+          </span>
+        ) : (
+          <FileIcon family={family} />
+        ))}
+      {picture && (
         <img
-          src={image.url}
-          loading="lazy"
+          key={picture.url}
+          src={picture.url}
+          hidden={!picture.loaded}
           alt=""
-          onError={() => setFailed(file.id)}
+          onLoad={picture.onLoad}
+          onError={picture.onError}
         />
-      ) : (
-        <FileIcon family={fileType(file.original_filename).family} />
+      )}
+      {pdf && (
+        <img src={pdf.url} alt="" onError={() => setFailedPdf(pdf.url)} />
       )}
     </span>
   );

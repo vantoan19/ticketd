@@ -72,6 +72,12 @@ const COPY = {
     sentence: "Add existing tickets or create one.",
     action: "Add to Plan…",
   },
+  "plan-start": {
+    title: "No tickets yet",
+    sentence:
+      "Let an agent break the spec into tickets, or add tickets you already have.",
+    action: "Add tickets",
+  },
   "plan-archived": {
     title: "No tickets in this Plan",
     sentence: "Reactivate the Plan to add tickets.",
@@ -119,12 +125,12 @@ const COPY = {
     sentence: "Documents you move to Trash wait here.",
   },
   attachments: {
-    title: "No attachments yet",
+    title: "No files yet",
     sentence: "Files you attach to tickets and Documents appear here.",
   },
   "attachments-search": {
-    title: "No attachments match “{query}”",
-    sentence: "Searched names and metadata in {name}.",
+    title: "No files match “{query}”",
+    sentence: "Searched file names, tickets and Plans in {name}.",
     action: "Clear search",
   },
   "attachments-in-use": {
@@ -144,7 +150,7 @@ const COPY = {
     action: "Show all files",
   },
   "attachments-select": {
-    title: "Select a file to preview it",
+    title: "Choose a file, or a stack to see it as a contact sheet.",
     sentence: "",
   },
   "workspace-graph": {

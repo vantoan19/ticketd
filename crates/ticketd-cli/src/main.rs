@@ -4,10 +4,11 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::io::{Read, Write};
 use ticketd_core::{
     ActivityPatch, Availability, BatchOperation, ContextOptions, DocumentPatch, EvidenceInput,
-    EvidenceKind, ProjectRemoteChange, Status, TicketFilter, TicketPatch, Workspace, WriteRequest,
-    WriteResult,
+    EvidenceKind, InstructionTopic, ProjectRemoteChange, Status, TicketFilter, TicketPatch,
+    Workspace, WriteRequest, WriteResult,
 };
 
+mod instructions;
 mod output;
 mod skills;
 mod source_refresh;
@@ -422,6 +423,11 @@ enum DocumentCommand {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Read the workflow guide in use or the current instructions for one topic
+    Instructions {
+        /// Choose tickets, updates, documents, files, evidence or plans
+        topic: Option<InstructionTopic>,
+    },
     /// Manage workspace file snapshots without the desktop running
     Attachment {
         #[command(subcommand)]
@@ -760,6 +766,11 @@ struct SourceSettings {
 
 #[derive(Subcommand)]
 enum SourceCommand {
+    /// Manage the built-in GitHub integration on this device
+    Github {
+        #[command(subcommand)]
+        command: GithubCommand,
+    },
     /// Manage ticket source extensions on this device
     Extension {
         #[command(subcommand)]
@@ -820,12 +831,16 @@ enum SourceCommand {
     Publish {
         /// The local ticket to publish, for example T-KQ12
         ticket: String,
-        /// The source connection. Optional when only one can publish or a successful attempt is replayed
-        #[arg(long)]
+        /// An extension connection ID. Optional when only one source can publish
+        #[arg(long, conflicts_with = "provider")]
         connection: Option<String>,
+        /// Choose the built-in GitHub integration when more than one source can publish
+        #[arg(long, value_parser = ["github"])]
+        provider: Option<String>,
         /// Where to create the issue, for example owner/name. Defaults to the
-        /// ticket's Project remote when listed by the source, or to the only
-        /// listed repository. A configured list limits where issues can be sent
+        /// ticket's GitHub Project remote even without an issue-import rule.
+        /// Extensions default to a matching remote or their sole destination,
+        /// and respect the extension's destination restrictions
         #[arg(long)]
         destination: Option<String>,
         /// Print the title, description, destination and eligibility; create nothing
@@ -859,12 +874,8 @@ enum SourceCommand {
         #[arg(long)]
         no_search: bool,
         /// Record the independently verified host of a legacy attempt without looking up an issue
-        #[arg(long, conflicts_with_all = ["issue", "attach", "not_created", "no_search", "accept_different", "agent", "using_connection"])]
+        #[arg(long, conflicts_with_all = ["issue", "attach", "not_created", "no_search", "accept_different", "agent"])]
         confirm_host: Option<String>,
-        /// The saved GitHub connection to use with --issue when the original binding is
-        /// missing. The connection must use the verified original host
-        #[arg(long, requires = "issue", conflicts_with_all = ["not_created", "no_search"])]
-        using_connection: Option<String>,
         /// Attach an issue whose title or description differs from what was sent. Its text
         /// then replaces the ticket's, and the ticket's own text is kept as a note
         #[arg(long)]
@@ -875,6 +886,47 @@ enum SourceCommand {
     /// Operate on a saved connection by its ID
     #[command(external_subcommand)]
     Connection(Vec<OsString>),
+}
+
+#[derive(Subcommand)]
+enum GithubCommand {
+    /// Show GitHub login readiness and repository rules
+    Show,
+    /// Verify the active login on a GitHub host
+    Test {
+        #[arg(long, default_value = "github.com")]
+        host: String,
+    },
+    /// Show saved repository rules and their last refresh results
+    Status,
+    /// Preview or save issue import filters for a repository
+    Repository {
+        /// The full repository name, such as github.com/owner/name
+        repository: String,
+        #[arg(long)]
+        assignee: Option<String>,
+        #[arg(long = "label")]
+        labels: Vec<String>,
+        #[arg(long)]
+        preview: bool,
+    },
+    /// Remove a repository from issue import and refresh
+    Remove { repository: String },
+    /// Import matching GitHub issues and refresh tracked tickets
+    Refresh {
+        #[arg(long)]
+        ticket: Option<String>,
+    },
+    /// Pin a Project to a login for a host, or clear the pin to use the active login
+    ProjectLogin {
+        project: String,
+        #[arg(long, default_value = "github.com")]
+        host: String,
+        #[arg(long, required_unless_present = "clear", conflicts_with = "clear")]
+        login: Option<String>,
+        #[arg(long)]
+        clear: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1124,6 +1176,9 @@ enum ProjectCommand {
         /// The source connection. Defaults to the one matching the Project remote
         #[arg(long)]
         connection: Option<String>,
+        /// Select the built-in GitHub integration when more than one source matches
+        #[arg(long, value_parser = ["github"], conflicts_with = "connection")]
+        provider: Option<String>,
         /// Show the local effect and fingerprint without contacting the source
         #[arg(long)]
         preview: bool,
@@ -1638,10 +1693,36 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     if origin.automation_run_id.is_some() {
         workspace.act_for_automation()?;
     }
+    if let Command::Source {
+        command:
+            SourceCommand::Github {
+                command: GithubCommand::Refresh { ticket },
+            },
+    } = &command
+    {
+        let integration = ticketd_core::source::GITHUB_INTEGRATION;
+        let engine = ticketd_core::source::Engine::builtin();
+        let report = source_refresh::controlled(integration, |control| {
+            workspace.refresh_connection(
+                &engine.clone().with_refresh_control(control),
+                integration,
+                &ticketd_core::source::RefreshOptions {
+                    ticket: ticket.clone(),
+                    now: None,
+                },
+            )
+        })??;
+        writeln!(output, "{}", serde_json::to_string(&report)?)?;
+        if let Some(failure) = report.failures.first() {
+            return Err(failure.message.clone().into());
+        }
+        return Ok(());
+    }
     if let Some((id, operation)) = connection_command {
         return run_source_connection(&mut workspace, &id, operation, output);
     }
     let text = match command {
+        Command::Instructions { topic } => instructions::read(&workspace, topic)?,
         Command::Attachment { command } => attachment_command(&mut workspace, command)?,
         Command::Document { command } => match command {
             DocumentCommand::References { id, offset } => {
@@ -1814,13 +1895,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                         "provide --title, --clear-title, --summary, --body or --body-file".into(),
                     );
                 }
-                match request_id {
-                    None => serde_json::to_string(&workspace.change_document(&id, patch)?)?,
-                    Some(request) => bare(
-                        workspace
-                            .write(Some(&request), WriteRequest::ChangeDocument { id, patch })?,
-                    )?,
-                }
+                bare(workspace.write_from_cli(
+                    request_id.as_deref(),
+                    WriteRequest::ChangeDocument { id, patch },
+                )?)?
             }
         },
         Command::Reminder { command } => match command {
@@ -1904,7 +1982,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         Command::Write { file, request_id } => {
             let input = read_content(None, Some(file))?.ok_or("missing request")?;
             let request: WriteRequest = serde_json::from_str(&input)?;
-            serde_json::to_string(&workspace.write(request_id.as_deref(), request)?)?
+            serde_json::to_string(&workspace.write_from_cli(request_id.as_deref(), request)?)?
         }
         Command::Batch { file } => {
             let reader: Box<dyn Read> = if file == "-" {
@@ -1972,20 +2050,28 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             ProjectCommand::ConnectSource {
                 project,
                 connection,
+                provider,
                 preview,
                 expect,
             } => {
                 let engine = ticketd_core::source::ExtensionRegistry::device()?.engine()?;
                 let source = match connection {
+                    Some(connection) if connection == "github" => {
+                        return Err("Run project connect-source without --connection for GitHub.".into());
+                    }
                     Some(connection) => workspace.source_connection(&connection)?.id,
+                    None if provider.is_some() => ticketd_core::source::GITHUB_INTEGRATION.to_owned(),
                     None => {
                         let candidates = workspace.project_source_candidates(&engine, &project)?;
                         match candidates.as_slice() {
                             [candidate] => candidate.source.clone(),
                             [] => return Err("No available source matches the Project remote. Add a connection for its site.".into()),
                             _ => {
-                                let connections: Vec<_> = candidates.iter().filter_map(|candidate| candidate.connection_id.as_deref()).collect();
-                                return Err(format!("Select --connection from: {}", connections.join(", ")).into());
+                                let choices: Vec<_> = candidates.iter().filter_map(|candidate| {
+                                    candidate.connection_id.as_ref().map(|id| format!("--connection {id}"))
+                                        .or_else(|| (candidate.provider == "github").then(|| "--provider github".into()))
+                                }).collect();
+                                return Err(format!("Select a source with one of: {}", choices.join(", ")).into());
                             }
                         }
                     }
@@ -2441,6 +2527,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 SourceCommand::Publish {
                     ticket,
                     connection,
+                    provider,
                     destination,
                     preview,
                     expect,
@@ -2449,6 +2536,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         } => {
             let registry = ExtensionRegistry::device()?;
             let engine = registry.engine()?;
+            if connection.as_deref() == Some("github") {
+                return Err("Use --provider github to choose the built-in integration.".into());
+            }
+            let connection = provider.or(connection);
             if preview {
                 let connection = match connection {
                     Some(id) => id,
@@ -2514,7 +2605,6 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     not_created,
                     no_search,
                     confirm_host: None,
-                    using_connection,
                     accept_different,
                     agent,
                 },
@@ -2522,12 +2612,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             use ticketd_core::source::{PublicationError, Resolution, ResolveOptions};
             let registry = ExtensionRegistry::device()?;
             let engine = registry.engine()?;
-            let resolution = if let (Some(connection), Some(issue)) = (using_connection, &issue) {
-                Some(Resolution::AttachUsingConnection {
-                    issue: issue.clone(),
-                    connection,
-                })
-            } else if not_created {
+            let resolution = if not_created {
                 Some(Resolution::NotCreated)
             } else if attach || issue.is_some() {
                 Some(Resolution::Attach { issue })
@@ -2643,6 +2728,7 @@ fn source_command(
 ) -> Result<String, Box<dyn std::error::Error>> {
     use ticketd_core::source::ConfigValues;
     Ok(match command {
+        SourceCommand::Github { command } => return github_command(workspace, command),
         SourceCommand::List => {
             let registry = ExtensionRegistry::device()?;
             let engine = registry.engine()?;
@@ -2689,6 +2775,9 @@ fn source_command(
         } => {
             let registry = ExtensionRegistry::device()?;
             let engine = registry.engine()?;
+            if provider == "github" {
+                return Err("Use ticketd source github repository HOST/OWNER/NAME to configure GitHub import.".into());
+            }
             let values = source_settings(&engine, &provider, ConfigValues::new(), settings)?;
             if preview {
                 serde_json::to_string(
@@ -2719,6 +2808,57 @@ fn source_command(
             return Err(
                 "this source operation must be handled before opening source settings".into(),
             );
+        }
+    })
+}
+
+fn github_command(
+    workspace: &mut Workspace,
+    command: GithubCommand,
+) -> Result<String, Box<dyn std::error::Error>> {
+    use ticketd_core::source::GithubRepositoryRule;
+    let engine = ticketd_core::source::Engine::builtin();
+    Ok(match command {
+        GithubCommand::Show => serde_json::to_string(&workspace.github_integration(&engine)?)?,
+        GithubCommand::Status => {
+            serde_json::json!({"id": "github", "repositories": workspace.github_repositories()?})
+                .to_string()
+        }
+        GithubCommand::Test { host } => {
+            serde_json::to_string(&workspace.github_host_readiness(&engine, &host)?)?
+        }
+        GithubCommand::Repository {
+            repository,
+            assignee,
+            labels,
+            preview,
+        } => {
+            let rule = GithubRepositoryRule {
+                repository,
+                assignee,
+                labels,
+            };
+            if preview {
+                serde_json::to_string(&workspace.preview_github_repository(&engine, rule)?)?
+            } else {
+                serde_json::to_string(&workspace.save_github_repository(&engine, rule)?)?
+            }
+        }
+        GithubCommand::Remove { repository } => {
+            workspace.remove_github_repository(&repository)?;
+            serde_json::json!({ "ok": true }).to_string()
+        }
+        GithubCommand::Refresh { .. } => {
+            return Err("GitHub refresh must report its outcome directly".into());
+        }
+        GithubCommand::ProjectLogin {
+            project,
+            host,
+            login,
+            clear: _,
+        } => {
+            workspace.set_github_project_login(&engine, &project, &host, login.as_deref())?;
+            serde_json::json!({ "ok": true }).to_string()
         }
     })
 }
@@ -3012,20 +3152,27 @@ fn attachment_command(
             related_ticket,
             limit,
             offset,
-        } => serde_json::to_string(&workspace.search_attachments(
-            &ticketd_core::AttachmentQuery {
-                search,
-                state: match state {
-                    AttachmentStateArg::All => ticketd_core::AttachmentState::All,
-                    AttachmentStateArg::InUse => ticketd_core::AttachmentState::InUse,
-                    AttachmentStateArg::Unused => ticketd_core::AttachmentState::Unused,
-                    AttachmentStateArg::Quarantined => ticketd_core::AttachmentState::Quarantined,
-                },
-                ticket: related_ticket,
-                limit,
-                offset,
-            },
-        )?)?,
+        } => {
+            let rows: Vec<_> = workspace
+                .search_attachments(&ticketd_core::AttachmentQuery {
+                    search,
+                    state: match state {
+                        AttachmentStateArg::All => ticketd_core::AttachmentState::All,
+                        AttachmentStateArg::InUse => ticketd_core::AttachmentState::InUse,
+                        AttachmentStateArg::Unused => ticketd_core::AttachmentState::Unused,
+                        AttachmentStateArg::Quarantined => {
+                            ticketd_core::AttachmentState::Quarantined
+                        }
+                    },
+                    ticket: related_ticket,
+                    limit,
+                    offset,
+                })?
+                .into_iter()
+                .map(output::AttachmentSearchRow::from)
+                .collect();
+            serde_json::to_string(&rows)?
+        }
         AttachmentCommand::Rename {
             id,
             display_name,

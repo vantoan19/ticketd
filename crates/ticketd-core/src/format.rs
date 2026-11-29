@@ -19,16 +19,17 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::{
-    Error, activities, attachment_cleanup, attachment_retention, attachments, automation_agents,
-    automation_background, automation_runs, automations, backlinks, change_token, chats, device,
-    document_links, documents, drive, duplicates, embedded_attachments, events, hierarchy, history,
-    inbox, plans, projects, relationships, retry, search, source, sync, tags, ticket_documents,
-    upload_destination, versions,
+    Error, activities, attachment_cleanup, attachment_current_work, attachment_retention,
+    attachments, automation_agents, automation_background, automation_runs, automations, backlinks,
+    change_token, chats, device, document_links, documents, drive, duplicates,
+    embedded_attachments, events, hierarchy, history, inbox, instructions, plans, projects,
+    relationships, retry, search, source, sync, tags, ticket_documents, upload_destination,
+    versions,
 };
 
 /// The workspace format version this application reads and writes. The next
 /// format change bumps this and adds one step to [`LADDER`]; nothing else holds the number.
-pub const FORMAT_VERSION: i64 = 107;
+pub const FORMAT_VERSION: i64 = 111;
 
 /// One change to what a Workspace stores. The second argument is the format version
 /// the run started from, `0` for a new Workspace.
@@ -189,6 +190,17 @@ const LADDER: [(i64, Step); FORMAT_VERSION as usize] = [
     }),
     (106, |tx, _| backlinks::migrate(tx)),
     (107, |tx, _| {
+        attachment_current_work::migrate_attachment_opens(tx)
+    }),
+    (108, |tx, _| {
+        attachment_current_work::migrate_attachment_pdf_pages(tx)
+    }),
+    (109, |tx, _| {
+        instructions::migrate(tx)?;
+        chats::workflow_guide::migrate(tx)
+    }),
+    (110, |tx, _| source::migrate_github_integration(tx)),
+    (111, |tx, _| {
         add_column_if_missing(tx, "chats", "title_is_custom", "INTEGER NOT NULL DEFAULT 0")
     }),
 ];

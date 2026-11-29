@@ -445,6 +445,30 @@ describe("Editor chrome", () => {
     expect(down.defaultPrevented).toBe(true);
     host.remove();
   });
+  it.each(["session", "floating"] as const)(
+    "hides Insert attachment in %s controls when the host provides it",
+    async (chrome) => {
+      render(
+        <MarkdownEditor
+          value="text"
+          onChange={vi.fn()}
+          chrome={chrome}
+          showAttachmentButton={false}
+        />,
+      );
+      expect(
+        screen.queryByRole("button", { name: "Insert attachment" }),
+      ).toBeNull();
+      fireEvent.keyDown(
+        screen.getByRole("button", { name: "More formatting" }),
+        { key: "Enter" },
+      );
+      const menu = await screen.findByRole("menu");
+      expect(
+        within(menu).queryByRole("menuitem", { name: "Insert attachment" }),
+      ).toBeNull();
+    },
+  );
   it("says in one caption why source editing is needed (DS-03)", () => {
     render(<MarkdownEditor value="<aside>raw</aside>" onChange={vi.fn()} />);
     expect(screen.getByRole("note").textContent).toBe(

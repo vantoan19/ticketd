@@ -17,6 +17,7 @@ import type { DocumentSummary } from "./api";
  */
 export function DocumentMeta({
   row,
+  role,
   updatedAt,
   minutes,
   storage,
@@ -27,6 +28,7 @@ export function DocumentMeta({
   onOpenTicket,
 }: {
   row: Pick<DocumentSummary, "plans" | "tickets"> | null;
+  role?: ReactNode;
   updatedAt: string;
   minutes: number;
   /** The storage state, already a status element. */
@@ -64,6 +66,8 @@ export function DocumentMeta({
   const first = tickets[0];
   const updated = listTime(updatedAt);
   const parts: [string, ReactNode][] = [];
+  if (role)
+    parts.push(["role", <span className="document-meta-part">{role}</span>]);
   if (spec)
     parts.push([
       "spec",

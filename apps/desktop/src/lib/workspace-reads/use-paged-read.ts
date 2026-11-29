@@ -6,6 +6,7 @@ import {
   useFailure,
   useLatest,
   withCurrent,
+  type ReadOptions,
   type ReadState,
 } from "./read-state";
 import { useReads } from "./reads-context";
@@ -16,6 +17,8 @@ export type PagedState<V> = ReadState<V> & {
   more: boolean;
   /** Reads one more page; ignored while one is loading. */
   showMore(): void;
+  /** Re-reads the loaded pages, before any pending request for the next page. */
+  refresh(): void;
   loadingMore: boolean;
   /** Whether `failure` is a failed `showMore()`, not a failed read or re-read. */
   failedMore: boolean;
@@ -30,10 +33,11 @@ export type PagedState<V> = ReadState<V> & {
 export function usePagedRead<A, V, P>(
   spec: PagedReadSpec<A, V, P>,
   args: A | Skip,
+  { active = true, defer = false }: ReadOptions = {},
 ): PagedState<V> {
   const reads = useReads("usePagedRead");
   const visible = useVisible();
-  const enabled = args !== skip && visible;
+  const enabled = args !== skip && visible && active;
   // The key as a value that changes only when the read's identity does.
   const identity = JSON.stringify(readKey(spec, args));
   const queryKey = useMemo(() => JSON.parse(identity) as unknown[], [identity]);
@@ -44,7 +48,7 @@ export function usePagedRead<A, V, P>(
       initialPageParam: 0,
       getNextPageParam: (last, all) => spec.next(last, all) ?? undefined,
       enabled: (entry) => enabled && reads.mayRead(entry),
-      meta: { visible: enabled },
+      meta: { visible: enabled, defer },
     },
     reads.client,
   );
@@ -71,6 +75,9 @@ export function usePagedRead<A, V, P>(
   const showMore = useLatest(() => {
     if (enabled) reads.showMore(queryKey);
   });
+  const refresh = useLatest(() => {
+    if (enabled) reads.refreshPages(queryKey);
+  });
   // Retry repeats what failed: the page after a failed "Show more", the loaded
   // pages after a failed re-read. It resolves once that read has answered.
   const retry = useLatest(async () => {
@@ -82,8 +89,10 @@ export function usePagedRead<A, V, P>(
   // A page asked for while hidden is read when the view is shown again, and is
   // forgotten when the last view of the read goes away.
   useEffect(() => {
-    if (enabled) reads.resumeMore(queryKey);
-  }, [reads, enabled, queryKey]);
+    if (!enabled) return;
+    if (!defer) reads.resume(queryKey);
+    reads.resumeMore(queryKey);
+  }, [reads, enabled, defer, queryKey]);
   useEffect(() => reads.watchMore(queryKey), [reads, queryKey]);
   return withCurrent(
     {
@@ -94,6 +103,7 @@ export function usePagedRead<A, V, P>(
       status: statusOf(value !== undefined, failure !== null, enabled),
       more: query.hasNextPage,
       showMore,
+      refresh,
       loadingMore,
     },
     // A failed re-read leaves the pages as old as the change that asked for it;

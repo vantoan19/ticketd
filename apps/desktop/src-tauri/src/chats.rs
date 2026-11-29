@@ -373,6 +373,8 @@ impl Stopping {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HarnessStatus {
     pub mark_id: &'static str,
+    pub sync_status_mark_id: Option<&'static str>,
+    pub supports_usage: bool,
     pub id: &'static str,
     pub name: &'static str,
     pub status: HarnessState,
@@ -575,6 +577,8 @@ fn harness_status(descriptor: Harness, inspection: Inspection) -> HarnessStatus 
     };
     HarnessStatus {
         mark_id: descriptor.mark_id,
+        sync_status_mark_id: descriptor.sync_status_mark_id,
+        supports_usage: descriptor.supports_usage,
         id,
         name,
         status,
@@ -805,6 +809,7 @@ fn surroundings(
         .collect();
     Ok(Surroundings {
         trashed_links,
+        workflow_guide: workspace.chat_workflow_guide_status(&chat.id)?,
         checked_turn,
         folder_missing,
         shared_with,
@@ -1576,6 +1581,8 @@ impl Chats {
                     let reason = self.unavailable(id);
                     HarnessStatus {
                         mark_id: descriptor.mark_id,
+                        sync_status_mark_id: descriptor.sync_status_mark_id,
+                        supports_usage: descriptor.supports_usage,
                         id,
                         name,
                         status: HarnessState::Unavailable,
@@ -1605,6 +1612,13 @@ impl Chats {
         }
         statuses.sort_unstable_by_key(|(index, _)| *index);
         Ok(statuses.into_iter().map(|(_, status)| status).collect())
+    }
+
+    pub async fn read_usage(&self, harness_id: &str) -> Outcome<ticketd_chat_host::HarnessUsage> {
+        self.host()?
+            .read_usage(harness_id)
+            .await
+            .map_err(|_| failed("Could not read agent usage."))
     }
 
     fn catalog(&self) -> Vec<Harness> {
@@ -1934,6 +1948,7 @@ impl Chats {
             self.mark_seen(chat_id).await,
         );
         let projects = self.projects.subscribe();
+        let workspace_changes = crate::wake::CHANGED.subscribe();
         let (attached, subscription) = host
             .attach_with_history(chat_id, history_start, load_earlier)
             .await?;
@@ -1989,7 +2004,14 @@ impl Chats {
         let chats = self.clone();
         tokio::spawn(async move {
             chats
-                .feed(view, subscription, projects, resynced, sink)
+                .feed(
+                    view,
+                    subscription,
+                    projects,
+                    workspace_changes,
+                    resynced,
+                    sink,
+                )
                 .await;
             lock(&chats.feeds).remove(&id);
         });
@@ -2022,6 +2044,7 @@ impl Chats {
         mut view: View,
         mut subscription: Subscription,
         mut projects: watch::Receiver<Arc<Vec<Project>>>,
+        mut workspace_changes: watch::Receiver<()>,
         mut resynced: oneshot::Receiver<()>,
         sink: Sink,
     ) {
@@ -2034,10 +2057,12 @@ impl Chats {
             enum Update {
                 Chat(Option<ChatUpdate>),
                 Projects,
+                Workspace,
             }
             let update = tokio::select! {
                 update = subscription.next() => Update::Chat(update),
                 Ok(()) = projects.changed() => Update::Projects,
+                Ok(()) = workspace_changes.changed() => Update::Workspace,
                 // Closed by the view (nobody is listening) or asked to resync.
                 _ = &mut resynced => Update::Chat(None),
             };
@@ -2050,6 +2075,17 @@ impl Chats {
                     let projects = projects.borrow_and_update().clone();
                     if let Some(around) = &mut view.around {
                         refresh_project_surroundings(around, &view.chat, &projects);
+                    }
+                    Vec::new()
+                }
+                Update::Workspace => {
+                    if let Some(around) = &mut view.around
+                        && around.workflow_guide.is_some()
+                        && let Ok(guide) = self.workspace().and_then(|workspace| {
+                            Ok(workspace.chat_workflow_guide_status(&view.chat.id)?)
+                        })
+                    {
+                        around.workflow_guide = guide;
                     }
                     Vec::new()
                 }

@@ -45,6 +45,14 @@ impl Readiness {
             Self::NoReadyState => None,
         }
     }
+
+    pub(crate) fn from_indicator(indicator: Option<&str>) -> Self {
+        match indicator {
+            Some(READY) => Self::Ready,
+            Some(BLOCKED) => Self::Blocked,
+            _ => Self::NoReadyState,
+        }
+    }
 }
 
 /// Whether a blocker with this status is still unresolved. Only Done resolves one; In review,
@@ -119,17 +127,22 @@ fn has_indicator_sql(alias: &str) -> String {
     )
 }
 
-/// SQL that is true when the ticket named by `alias` has a blocker that is unresolved.
-fn has_unresolved_blocker_sql(alias: &str) -> String {
+/// SQL that is true when a prerequisite with the given status column is unresolved.
+pub(crate) fn unresolved_sql(status: &str) -> String {
     let resolving: Vec<String> = Status::ALL
         .into_iter()
         .filter(|status| !unresolved(*status))
         .map(|status| format!("'{status}'"))
         .collect();
+    format!("{status} NOT IN ({})", resolving.join(", "))
+}
+
+/// SQL that is true when the ticket named by `alias` has a blocker that is unresolved.
+fn has_unresolved_blocker_sql(alias: &str) -> String {
     format!(
         "EXISTS (SELECT 1 FROM dependencies rd JOIN tickets rb ON rb.id = rd.blocker_id \
-         WHERE rd.dependent_id = {alias}.id AND rb.status NOT IN ({}))",
-        resolving.join(", ")
+         WHERE rd.dependent_id = {alias}.id AND {})",
+        unresolved_sql("rb.status"),
     )
 }
 

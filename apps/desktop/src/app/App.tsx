@@ -81,10 +81,12 @@ import {
 import { useIsMobile } from "@/hooks/use-mobile";
 import { SourceActivityContext } from "@/features/tickets/source-activity";
 import { ExitDialog } from "@/features/sync/ExitDialog";
+import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
 import { SyncStatusProvider } from "@/features/sync/SyncStatusProvider";
 import { useSyncNavigation } from "@/features/sync/sync-status";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { SettingsNavigation } from "@/lib/settings-navigation";
+import type { SyncProvider } from "@/lib/sync-api";
 import {
   SetupActionsContext,
   type SetupActions,
@@ -218,7 +220,7 @@ const VIEW_NAMES = {
   settings: "Settings",
   inbox: "Inbox",
   documents: "Documents",
-  attachments: "Attachments",
+  attachments: "Files",
   chats: "Chats",
   automations: "Automations",
 } as const;
@@ -228,14 +230,16 @@ export function App() {
     <WorkspaceReads>
       {/* One tooltip delay for the whole app (DESIGN.md section 4). */}
       <TooltipProvider>
-        <SyncStatusProvider>
-          <ChatProvider>
-            <InboxAttentionProvider>
-              <UpdateShell />
-            </InboxAttentionProvider>
-          </ChatProvider>
-          <ExitDialog />
-        </SyncStatusProvider>
+        <RestorePointsProvider>
+          <SyncStatusProvider>
+            <ChatProvider>
+              <InboxAttentionProvider>
+                <UpdateShell />
+              </InboxAttentionProvider>
+            </ChatProvider>
+            <ExitDialog />
+          </SyncStatusProvider>
+        </RestorePointsProvider>
       </TooltipProvider>
     </WorkspaceReads>
   );
@@ -279,7 +283,7 @@ function AppContent() {
     setSeenChatOpen(chat.openRequest.n);
     setViewState("chats");
   }
-  // A Chat asked for from a ticket shows the Chats screen; it opens the Chat itself.
+  // A Chat requested from another view brings the person to the Chats screen.
   const [seenChatRequest, setSeenChatRequest] = useState(0);
   if (chat.chatRequest && chat.chatRequest.n !== seenChatRequest) {
     setSeenChatRequest(chat.chatRequest.n);
@@ -290,10 +294,13 @@ function AppContent() {
   const [contentPanel, setContentPanel] = useState<HTMLElement | null>(null);
   const [settingsSection, setSettingsPage] =
     useState<SettingsPageId>("appearance");
+  const [syncSetupProvider, setSyncSetupProvider] = useState<SyncProvider>();
   // A page asked for by an old name opens the page that replaced it.
   const setSettingsSection = useCallback(
-    (page: SettingsPageId | LegacySettingsPageId) =>
-      setSettingsPage(resolveSettingsPage(page)),
+    (page: SettingsPageId | LegacySettingsPageId) => {
+      setSettingsPage(resolveSettingsPage(page));
+      setSyncSetupProvider(undefined);
+    },
     [],
   );
   const [projectSource, setProjectSource] = useState<
@@ -387,12 +394,15 @@ function AppContent() {
   function setupProjectSource(setup: ProjectSourceSetup) {
     setProjectSource({ mode: "setup", ...setup });
     openView("settings");
-    setSettingsSection("ticket-sources");
+    setSettingsSection(
+      setup.provider === "github" ? "source-github" : "ticket-sources",
+    );
   }
   useSyncNavigation({
-    openSettings: () => {
+    openSettings: (provider) => {
       openView("settings");
       setSettingsSection("workspace-sync");
+      setSyncSetupProvider(provider);
     },
     // A record that needs review has an Inbox entry that opens its comparison.
     openReview: () => openView("inbox"),
@@ -512,13 +522,11 @@ function AppContent() {
     id: string;
     key: number;
   } | null>(null);
-  const [documentReturn, setDocumentReturn] = useState<typeof view | null>(
-    null,
-  );
-  // What a reader opened from a ticket returns to, named for its Back button.
-  const [documentReturnLabel, setDocumentReturnLabel] = useState<string | null>(
-    null,
-  );
+  const [documentReturn, setDocumentReturn] = useState<{
+    view: View;
+    label: string | null;
+    preferReturnCrumb: boolean;
+  } | null>(null);
   const [creating, setCreating] = useState(false);
   // The status a group's Add action asked for; the sidebar's New ticket has none.
   const [createStatus, setCreateStatus] = useState<string | undefined>();
@@ -560,11 +568,15 @@ function AppContent() {
     revision,
     refresh,
     sourceHealth,
+    connectionRefreshes,
     verifiedCredentials,
     sourceHealthReadFailure,
     readSourceHealth,
     sourceEntries,
-    sourceCatalogObservation,
+    githubIntegration,
+    sourceCatalogFailure,
+    githubCatalogFailure,
+    sourceCatalogLoading,
     readSourceEntries,
     sourceConnectionsChanged,
     sourceRefresh,
@@ -793,7 +805,11 @@ function AppContent() {
     if (projectSource.mode === "setup") setProjectSource(null);
   }
   const sourceRevision = JSON.stringify(
-    sourceEntries.map(({ saved }) => [saved?.id, saved?.saved_at]),
+    sourceEntries.map(({ saved, integration_revision }) => [
+      saved?.id,
+      saved?.saved_at,
+      integration_revision,
+    ]),
   );
   function finishProjectSourceSetup(connection: string) {
     if (!pendingSourceSetup) return;
@@ -978,13 +994,16 @@ function AppContent() {
               <DocumentNavigation.Provider
                 value={(id, backLabel) => {
                   if (view !== "documents") {
-                    setDocumentReturn(view);
-                    setDocumentReturnLabel(
-                      backLabel ??
+                    setDocumentReturn({
+                      view,
+                      label:
+                        backLabel ??
                         (view === "tickets" && workspace.selected
                           ? `Back to ${workspace.selected}`
                           : null),
-                    );
+                      // The Plan's links name their actual return destination.
+                      preferReturnCrumb: view === "tickets" && !!backLabel,
+                    });
                   }
                   setDocumentTarget({ id, key: Date.now() });
                   setView("documents");
@@ -993,11 +1012,18 @@ function AppContent() {
                 <SourceActivityContext.Provider
                   value={{
                     refreshing:
-                      sourceHealth.refreshing || sourceRefresh.running,
+                      sourceHealth.refreshing ||
+                      sourceRefresh.running ||
+                      Object.keys(connectionRefreshes.running).length > 0 ||
+                      connectionRefreshes.active.size > 0,
                     sources: sourceHealth.sources,
+                    connectionRefreshes,
                     entries: sourceEntries,
-                    catalogObservation: sourceCatalogObservation,
-                    readCatalog: () => readSourceEntries().generation,
+                    github: githubIntegration,
+                    catalogFailure: sourceCatalogFailure,
+                    githubFailure: githubCatalogFailure,
+                    catalogLoading: sourceCatalogLoading,
+                    readCatalog: readSourceEntries,
                     intervalSecs: sourceHealth.interval_secs ?? null,
                     openSettings: (connection) => {
                       openView("settings");
@@ -1464,6 +1490,7 @@ function AppContent() {
                                       graphOrigin === null && (
                                         <SettingsView
                                           selected={settingsSection}
+                                          syncSetupProvider={syncSetupProvider}
                                           onSelect={setSettingsSection}
                                           onOpenAutomations={() =>
                                             setView("automations")
@@ -1503,6 +1530,10 @@ function AppContent() {
                                           onCommandsChange={
                                             setAttachmentCommands
                                           }
+                                          onOpenPlan={(id) => {
+                                            scope("all", "all", id);
+                                            setView("tickets");
+                                          }}
                                         />
                                       )}
                                     {projectsMounted && (
@@ -1551,11 +1582,6 @@ function AppContent() {
                                           known={workspace.plansKnown}
                                           failure={workspace.plansFailure}
                                           retry={workspace.refreshPlans}
-                                          projects={projects}
-                                          onTicket={(reference) => {
-                                            setSelected(reference);
-                                            setView("tickets");
-                                          }}
                                           archived={view === "archived-plans"}
                                           onOpen={(id) =>
                                             scope("all", "all", id)
@@ -1585,9 +1611,12 @@ function AppContent() {
                                           listRequest={documentListRequest}
                                           target={documentTarget}
                                           backLabel={
-                                            (documentReturn &&
-                                              documentReturnLabel) ||
+                                            documentReturn?.label ??
                                             "Back to Documents"
+                                          }
+                                          preferReturnCrumb={
+                                            documentReturn?.preferReturnCrumb ??
+                                            false
                                           }
                                           capture={capture}
                                           onCapture={() => openCapture()}
@@ -1609,7 +1638,7 @@ function AppContent() {
                                           }}
                                           onDocumentClose={() => {
                                             if (documentReturn) {
-                                              setView(documentReturn);
+                                              setView(documentReturn.view);
                                               setDocumentReturn(null);
                                             }
                                           }}

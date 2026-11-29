@@ -1,4 +1,4 @@
-use crate::{Error, Workspace};
+use crate::{DocumentRole, Error, Workspace};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -23,6 +23,8 @@ pub struct Document {
     /// The author's one-line plain-text summary. ticketd never writes one.
     #[serde(default)]
     pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<DocumentRole>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +51,10 @@ pub struct DocumentSummary {
     pub opened: bool,
     #[serde(default)]
     pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<DocumentRole>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub active_workflow_guide: bool,
 }
 
 /// A Plan a Document is attached to, as a list row names it.
@@ -90,6 +96,10 @@ pub struct DocumentSearchResult {
     pub opened: bool,
     #[serde(default)]
     pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<DocumentRole>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub active_workflow_guide: bool,
 }
 
 impl From<DocumentSummary> for DocumentSearchResult {
@@ -105,6 +115,8 @@ impl From<DocumentSummary> for DocumentSearchResult {
             tickets: summary.tickets,
             opened: summary.opened,
             summary: summary.summary,
+            role: summary.role,
+            active_workflow_guide: summary.active_workflow_guide,
         }
     }
 }
@@ -187,7 +199,7 @@ pub(crate) const HEADING: &str = "coalesce(nullif(substr(trim(d.title), 1, 200),
 /// Columns read by every Document list query; see `summary_from_row`.
 pub(crate) fn summary_columns() -> String {
     format!(
-        "d.id, {HEADING}, (SELECT t.reference FROM activities a JOIN tickets t ON t.id=a.ticket_id WHERE a.id=d.originating_activity_id), d.body, d.updated_at, (SELECT group_concat(tag_name, char(31)) FROM (SELECT tag_name FROM document_tags WHERE document_id = d.id ORDER BY tag_name)), d.summary, {PLANS_JSON}, {tickets}, EXISTS (SELECT 1 FROM document_opens WHERE document_id = d.id)",
+        "d.id, {HEADING}, (SELECT t.reference FROM activities a JOIN tickets t ON t.id=a.ticket_id WHERE a.id=d.originating_activity_id), d.body, d.updated_at, (SELECT group_concat(tag_name, char(31)) FROM (SELECT tag_name FROM document_tags WHERE document_id = d.id ORDER BY tag_name)), d.summary, {PLANS_JSON}, {tickets}, EXISTS (SELECT 1 FROM document_opens WHERE document_id = d.id), d.role, EXISTS (SELECT 1 FROM workspace_instructions WHERE active_guide_id = d.id)",
         tickets = tickets_json()
     )
 }
@@ -227,6 +239,8 @@ pub(crate) fn summary_from_row(
         plans: json_column(row, 7)?,
         tickets: json_column(row, 8)?,
         opened: row.get(9)?,
+        role: row.get(10)?,
+        active_workflow_guide: row.get(11)?,
     })
 }
 
@@ -349,6 +363,16 @@ impl Workspace {
         summary: Option<&str>,
         body: &str,
     ) -> Result<Document, Error> {
+        self.create_document_with_role(title, summary, body, None)
+    }
+
+    pub(crate) fn create_document_with_role(
+        &mut self,
+        title: Option<&str>,
+        summary: Option<&str>,
+        body: &str,
+        role: Option<DocumentRole>,
+    ) -> Result<Document, Error> {
         let summary = summary.and_then(one_line_summary);
         let id = Uuid::new_v4().to_string();
         self.connection.execute_batch("SAVEPOINT create_document")?;
@@ -361,6 +385,9 @@ impl Workspace {
                 "INSERT INTO documents (id, title, body, summary) VALUES (?1, ?2, ?3, ?4)",
                 params![id, title, body, summary],
             )?;
+            if let Some(role) = role {
+                crate::instructions::assign_document_role(&self.connection, &id, Some(role))?;
+            }
             crate::document_links::index_body(&self.connection, &id, body)?;
             self.open_document(&id)
         })();
@@ -381,7 +408,7 @@ impl Workspace {
     pub fn show_document(&self, id: &str) -> Result<Document, Error> {
         self.connection
             .query_row(
-                &format!("SELECT d.id, d.title, d.body, d.created_at, d.updated_at, d.trashed, (SELECT brief FROM activities WHERE id = d.originating_activity_id), d.kept, (SELECT t.reference FROM activities a JOIN tickets t ON t.id = a.ticket_id WHERE a.id = d.originating_activity_id), {HEADING}, d.summary FROM documents d WHERE d.id = ?1"),
+                &format!("SELECT d.id, d.title, d.body, d.created_at, d.updated_at, d.trashed, (SELECT brief FROM activities WHERE id = d.originating_activity_id), d.kept, (SELECT t.reference FROM activities a JOIN tickets t ON t.id = a.ticket_id WHERE a.id = d.originating_activity_id), {HEADING}, d.summary, d.role FROM documents d WHERE d.id = ?1"),
                 [id],
                 |row| {
                     Ok(Document {
@@ -396,6 +423,7 @@ impl Workspace {
                         origin_ticket: row.get(8)?,
                         heading: row.get(9)?,
                         summary: row.get(10)?,
+                        role: row.get(11)?,
                     })
                 },
             )
@@ -641,12 +669,16 @@ impl Workspace {
     }
 
     pub fn change_document(&mut self, id: &str, patch: DocumentPatch) -> Result<Document, Error> {
-        if self.show_document(id)?.trashed {
-            return Err(Error::DocumentTrashed(id.to_owned()));
-        }
         self.in_write_scope(|workspace| {
+            let current = workspace.show_document(id)?;
+            if current.trashed {
+                return Err(Error::DocumentTrashed(id.to_owned()));
+            }
+            if let (Some(role), Some(title)) = (current.role, &patch.title) {
+                role.validate_title(title.as_deref())?;
+            }
             if let Some(expected) = &patch.expected_updated_at
-                && *expected != workspace.show_document(id)?.updated_at
+                && *expected != current.updated_at
             {
                 return Err(Error::DocumentChanged(id.to_owned()));
             }
@@ -696,11 +728,12 @@ impl Workspace {
     }
 
     pub fn set_document_trashed(&mut self, id: &str, trashed: bool) -> Result<Document, Error> {
-        self.show_document(id)?;
-        self.connection.execute(
-            "UPDATE documents SET trashed = ?2 WHERE id = ?1",
-            params![id, trashed],
-        )?;
-        self.show_document(id)
+        self.in_write_scope(|workspace| {
+            workspace.connection.execute(
+                "UPDATE documents SET trashed = ?2 WHERE id = ?1 AND trashed <> ?2",
+                params![id, trashed],
+            )?;
+            workspace.show_document(id)
+        })
     }
 }

@@ -27,7 +27,10 @@ const relationshipsRead = pagedRead({
 /** The failure a read that already has links shows: they are kept, the refresh failed. */
 const refreshing = "Couldn't refresh relationships";
 
-export type LinkedWorkRead = Omit<PagedState<Relationships>, "failure"> & {
+export type LinkedWorkRead = Omit<
+  PagedState<Relationships>,
+  "failure" | "refresh"
+> & {
   /** Why the links could not be read or refreshed; the links shown stay. */
   failure: PagedState<Relationships>["failure"];
   /** Why the next page could not be read, apart from the read itself. */

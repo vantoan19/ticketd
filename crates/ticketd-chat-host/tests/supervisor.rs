@@ -1078,6 +1078,59 @@ async fn automation_dispatches_its_prompt_without_draining_older_ordinary_input(
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_automation_chat_keeps_the_guide_sent_with_its_prompt() {
+    use ticketd_core::{DocumentPatch, WriteRequest, WriteResult};
+
+    let f = Fixture::new(FakeAdapter::codex());
+    let (chat_id, unattended) = f.automation_chat();
+    let mut core = f.core();
+    let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
+    else {
+        panic!("expected a workflow guide");
+    };
+    core.change_document(
+        &guide.id,
+        DocumentPatch {
+            title: Some(Some("Triage workflow".into())),
+            body: Some("Identify duplicate reports.".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let run = tokio::spawn({
+        let host = f.host.clone();
+        let chat_id = chat_id.clone();
+        async move {
+            host.run_unattended(
+                &chat_id,
+                "Run-owned Prompt",
+                unattended,
+                Duration::from_secs(60),
+            )
+            .await
+        }
+    });
+    let submissions = f.wait_for_submissions(1).await;
+    assert!(submissions[0].text.contains("Identify duplicate reports."));
+    assert!(submissions[0].text.ends_with("\n\nRun-owned Prompt"));
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    assert!(matches!(run.await.unwrap(), Ok(TurnEnd::Finished)));
+
+    core.change_document(
+        &guide.id,
+        DocumentPatch {
+            body: Some("Check delivery times.".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let stored = f.core().chat_workflow_guide(&chat_id).unwrap().unwrap();
+    assert_eq!(stored.title, "Triage workflow");
+    assert_eq!(stored.markdown, "Identify duplicate reports.");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_cold_automation_prompt_waits_for_its_harness_lookup_to_recover() {
     let f = Fixture::new(FakeAdapter::codex());
     let (chat, unattended) = f.automation_chat();
@@ -1443,6 +1496,78 @@ async fn a_storage_failure_stops_admission_and_the_runtime_until_storage_returns
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_guide_read_failure_settles_the_attempt_and_stops_the_runtime() {
+    use ticketd_core::{DocumentPatch, WriteRequest, WriteResult};
+
+    let f = Fixture::new(FakeAdapter::codex());
+    let mut core = f.core();
+    let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
+    else {
+        panic!("expected a workflow guide");
+    };
+    core.change_document(
+        &guide.id,
+        DocumentPatch {
+            body: Some("Frozen retry guide.".to_owned()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let db = rusqlite::Connection::open(&f.path).unwrap();
+    // Keep the frozen snapshot bytes and store them as a BLOB to fail the later text read.
+    db.execute_batch(
+        "CREATE TRIGGER fail_guide_read AFTER INSERT ON chat_submission_attempts BEGIN
+             UPDATE chats SET workflow_guide = CAST(workflow_guide AS BLOB) WHERE id = NEW.chat_id;
+         END;",
+    )
+    .unwrap();
+
+    let first = f.queue("Retry this input").await;
+    let second = f.queue("Send after it").await;
+    let mut changed = f.host.changed();
+    f.host.resume_queue(&f.chat.id).await.unwrap();
+    let stopped = tokio::time::timeout(Duration::from_secs(10), async {
+        while !f.host.live().get(&f.chat.id).is_some_and(|live| {
+            !live.running && matches!(live.problem, Some(ChatProblem::StorageFailed { .. }))
+        }) {
+            changed.changed().await.unwrap();
+        }
+    })
+    .await;
+    assert!(
+        stopped.is_ok(),
+        "the guide read failure should close the runtime without another command"
+    );
+    assert!(matches!(f.fake.written().as_slice(), [Written::Close(_)]));
+    let recorded = f.message(&first.id);
+    assert_eq!(recorded.text, "Retry this input");
+    let [attempt] = recorded.attempts.as_slice() else {
+        panic!("the first input should have one recorded attempt");
+    };
+    assert_eq!(attempt.delivery, ChatDelivery::NotDelivered);
+    assert!(recorded.queued);
+    let waiting = f.message(&second.id);
+    assert!(waiting.queued);
+    assert!(waiting.attempts.is_empty());
+
+    db.execute_batch(
+        "DROP TRIGGER fail_guide_read;
+         UPDATE chats SET workflow_guide = CAST(workflow_guide AS TEXT);",
+    )
+    .unwrap();
+    f.host.recover_storage(&f.chat.id).await.unwrap();
+    f.host.send_queued_now(&f.chat.id, &first.id).await.unwrap();
+    let sent = f.wait_for_submissions(1).await;
+    assert!(sent[0].text.contains("Frozen retry guide."));
+    assert!(sent[0].text.ends_with("\n\nRetry this input"));
+    let retried = f.message(&first.id);
+    assert_eq!(retried.text, "Retry this input");
+    assert_eq!(retried.attempts.len(), 2);
+    assert_eq!(&retried.attempts[0], attempt);
+    assert!(f.message(&second.id).attempts.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn storage_recovery_keeps_an_unconfirmed_shutdown_visible() {
     let f = Fixture::new(FakeAdapter::codex());
     f.send("first").await;
@@ -1727,6 +1852,92 @@ async fn a_new_session_gets_the_ticketd_context_once_and_it_is_kept_apart_from_t
         })
         .collect();
     assert_eq!(kept, [context]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_chat_without_links_sends_its_frozen_guide_instead_of_the_current_document() {
+    use ticketd_core::{DocumentPatch, WriteRequest, WriteResult};
+
+    let f = fixture_with_link_context(FakeAdapter::codex(), || Ok(()));
+    let mut core = f.core();
+    let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
+    else {
+        panic!("expected a workflow guide");
+    };
+    let update = |core: &mut Workspace, title: &str, body: &str| {
+        core.change_document(
+            &guide.id,
+            DocumentPatch {
+                title: Some(Some(title.into())),
+                body: Some(body.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    };
+    update(
+        &mut core,
+        "Everyday workflow",
+        "Guide text at the first send.",
+    );
+
+    let first = f.send("first").await;
+    let sent = f.wait_for_submissions(1).await;
+    assert!(sent[0].text.contains("linked records: 0"));
+    assert!(sent[0].text.contains("Guide text at the first send."));
+    assert!(sent[0].text.ends_with("\n\nfirst"));
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+
+    let status = core
+        .chat_workflow_guide_status(&f.chat.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(status.document_id, guide.id);
+    assert!(!status.changed);
+    assert!(status.available);
+    update(&mut core, "Renamed workflow", "Edited guide text.");
+    let status = core
+        .chat_workflow_guide_status(&f.chat.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(status.title, "Everyday workflow");
+    assert!(status.changed);
+    let ticket = core.create_ticket("New link").unwrap();
+    f.host
+        .send_linking(
+            &f.chat.id,
+            "second",
+            SendMode::Auto,
+            Vec::new(),
+            vec![ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: ticket.id,
+            }],
+        )
+        .await
+        .unwrap();
+    let sent = f.wait_for_submissions(2).await;
+    assert!(sent[1].text.contains("linked records: 1"));
+    assert!(sent[1].text.contains("Guide text at the first send."));
+    assert!(sent[1].text.contains("Everyday workflow"));
+    assert!(!sent[1].text.contains("Edited guide text."));
+    assert!(sent[1].text.ends_with("\n\nsecond"));
+
+    assert_eq!(f.message(&first.id).text, "first");
+    let step = f
+        .items()
+        .into_iter()
+        .find_map(|item| match item {
+            ChatItem::Tool(tool) if tool.name == CONTEXT_RECORD_NAME => Some(tool),
+            _ => None,
+        })
+        .unwrap();
+    assert!(step.input.contains("linked records: 0"));
+    assert!(!step.input.contains("Guide text at the first send."));
+    assert_eq!(
+        step.output.as_deref(),
+        Some("Workflow guide: Everyday workflow")
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -3079,12 +3290,29 @@ async fn linked_attachment_reaches_the_session_with_context(active_mode: Option<
     assert_eq!(submissions[new_turn].attachments, [file]);
 }
 
-/// L4: links changed after the session started reach the agent with the next new turn,
-/// kept as context like the first delivery; a resumed native session is told only
-/// when its context differs from what it was given.
+/// A linked queue edit starts a refresh while the first native session opens.
 #[tokio::test]
-async fn a_linked_edit_during_open_leaves_the_unrelated_first_turn_free_to_start() {
+async fn a_linked_edit_during_open_holds_link_context_but_sends_the_first_turns_guide() {
+    use ticketd_core::{DocumentPatch, WriteRequest, WriteResult};
+
     let mut f = Fixture::new(FakeAdapter::codex());
+    let mut core = f.core();
+    let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
+    else {
+        panic!("expected a workflow guide");
+    };
+    let update_guide = |core: &mut Workspace, title: &str, body: &str| {
+        core.change_document(
+            &guide.id,
+            DocumentPatch {
+                title: Some(Some(title.into())),
+                body: Some(body.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    };
+    update_guide(&mut core, "Everyday workflow", "Original guide text.");
     let path = f.path.clone();
     let context_path = path.clone();
     let (read, mut context_reads) = tokio::sync::mpsc::unbounded_channel();
@@ -3106,7 +3334,7 @@ async fn a_linked_edit_during_open_leaves_the_unrelated_first_turn_free_to_start
     .unwrap();
     f.host.stop(&f.chat.id).await.unwrap();
     let open = f.fake.hold_next_open();
-    f.send("first").await;
+    let first = f.send("first").await;
     let (count, first_read) = tokio::time::timeout(Duration::from_secs(10), context_reads.recv())
         .await
         .unwrap()
@@ -3151,20 +3379,57 @@ async fn a_linked_edit_during_open_leaves_the_unrelated_first_turn_free_to_start
         .unwrap();
     assert_eq!(count, 1);
 
-    assert_eq!(f.wait_for_submissions(1).await[0].text, "first");
+    let sent = f.wait_for_submissions(1).await;
+    assert!(!sent[0].text.contains("linked records:"));
+    assert!(sent[0].text.contains("Original guide text."));
+    assert!(sent[0].text.ends_with("\n\nfirst"));
     assert!(f.core().chat(&f.chat.id).unwrap().queue_paused);
     assert_eq!(f.queued(), ["Edited"]);
     assert!(f.message(&edited.id).attempts.is_empty());
 
+    f.emit(EventKind::TurnEnded {
+        turn: turn_1(),
+        outcome: TurnOutcome::Completed,
+        submissions: vec![sent[0].submission.clone()],
+    })
+    .await;
+    assert_eq!(f.message(&first.id).text, "first");
+    let step = f
+        .items()
+        .into_iter()
+        .find_map(|item| match item {
+            ChatItem::Tool(tool) if tool.name == CONTEXT_RECORD_NAME => Some(tool),
+            _ => None,
+        })
+        .unwrap();
+    assert!(step.input.is_empty());
+    assert_eq!(
+        step.output.as_deref(),
+        Some("Workflow guide: Everyday workflow")
+    );
+
+    update_guide(&mut core, "Renamed workflow", "Edited guide text.");
+    f.send("While links refresh").await;
+    let sent = f.wait_for_submissions(2).await;
+    assert_eq!(sent[1].kind, SubmissionKind::StartTurn);
+    assert_eq!(sent[1].text, "While links refresh");
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-2"),
+        TurnOutcome::Completed,
+    ))
+    .await;
+
     linked_read.send(()).unwrap();
-    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
     f.host
         .send_queued_now(&f.chat.id, &edited.id)
         .await
         .unwrap();
-    let submissions = f.wait_for_submissions(2).await;
-    assert_eq!(submissions[1].text, "linked records: 1\n\nEdited");
-    assert_eq!(submissions[1].attachments, [saved_file()]);
+    let sent = f.wait_for_submissions(3).await;
+    assert!(sent[2].text.starts_with("linked records: 1\n\n"));
+    assert!(sent[2].text.contains("Original guide text."));
+    assert!(!sent[2].text.contains("Edited guide text."));
+    assert!(sent[2].text.ends_with("\n\nEdited"));
+    assert_eq!(sent[2].attachments, [saved_file()]);
     assert!(f.core().chat(&f.chat.id).unwrap().queue_paused);
 }
 

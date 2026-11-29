@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureCaption } from "@/components/ui/failure-alert";
 import { Input } from "@/components/ui/input";
@@ -29,6 +29,13 @@ export function RenameAttachment({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FailureDescription | null>(null);
   const request = useRef<{ name: string; id: string } | null>(null);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const blocked = name.trim() ? null : "Enter a name.";
   async function save() {
     if (blocked || busy) return;
@@ -47,7 +54,7 @@ export function RenameAttachment({
         request.current.id,
       );
       onRenamed(renamed);
-      onClose();
+      if (mounted.current) onClose();
     } catch (reason) {
       setError(describeFailure(reason, "rename the file"));
     } finally {

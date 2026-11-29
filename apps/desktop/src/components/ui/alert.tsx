@@ -7,6 +7,7 @@ const alertVariants = cva("ui-notice", {
   variants: {
     presentation: {
       inline: "",
+      callout: "ui-notice-callout",
       floating: "ui-notice-floating",
       hint: "ui-notice-hint",
     },
@@ -46,6 +47,7 @@ const ToneContext = React.createContext<Tone>("neutral");
  * error colour. It is `role="alert"` unless the caller passes another role,
  * such as `status` for a calm update. `presentation="floating"` takes the
  * place of a floating action bar and wraps its full failure explanation.
+ * `presentation="callout"` gives a content section a recessed panel.
  */
 function Alert({
   className,

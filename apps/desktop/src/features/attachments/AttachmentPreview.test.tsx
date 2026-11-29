@@ -3,19 +3,24 @@ import { StrictMode, useState } from "react";
 import {
   act,
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { AttachmentPreview } from "./AttachmentPreview";
 import { ShellSlotProvider } from "@/components/ui/list-header";
-import type { Attachment } from "@/lib/api/attachments";
+import type { Attachment, AttachmentHome } from "@/lib/api/attachments";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { setPreference } from "@/lib/preferences";
+import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import reportSource from "@/test/fixtures/attachment-report.html?raw";
 import { fakePdf } from "@/test/fake-pdf";
 import { openPdf, PdfUnreadable } from "./pdf-document";
@@ -30,7 +35,7 @@ vi.mock("./pdf-document", () => ({
   PdfUnreadable: class PdfUnreadable extends Error {},
 }));
 beforeEach(() => {
-  // These tests read the facts; the viewer keeps them behind "…" until asked.
+  // These tests read the facts with the Details panel open.
   setPreference("attachmentDetails", true);
 });
 afterEach(() => {
@@ -76,6 +81,27 @@ test("purged Undo references retain their name with unavailable bytes and delibe
   expect(
     screen.queryByText("Quarantined · Restore this file to reuse it."),
   ).toBeNull();
+});
+
+test("an unfinished purge points to Files", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "attachment_workspace_id"
+      ? "workspace"
+      : {
+          attachment: { ...file, quarantined: true, purge_state: "pending" },
+          status: "unavailable",
+          media_type: null,
+          can_open: false,
+          message: null,
+          usage: { total: 0, entries: [], legacy_drafts_pending: false },
+        },
+  );
+  render(<AttachmentPreview target={{ id: file.id }} onClose={() => {}} />);
+  expect(
+    await screen.findByText(
+      "ticketd started deleting its stored copy. Finish deleting it from Files.",
+    ),
+  ).toBeTruthy();
 });
 
 test("closing pending inspection ignores its late response and media close releases playback", async () => {
@@ -178,16 +204,15 @@ test("preview exposes Added, same-identity rename and a reusable workspace link"
   });
   try {
     render(<AttachmentPreview target={{ id: file.id }} onClose={() => {}} />);
-    await screen.findByRole("heading", { name: "Screenshot" });
+    const card = await screen.findByRole("region", {
+      name: "File information",
+    });
     expect(
-      screen.getByText("Added").nextElementSibling?.querySelector("time")
+      within(card).getByText("Added").nextElementSibling?.querySelector("time")
         ?.dateTime,
     ).toBe("2026-11-04T10:00:00Z");
-    // Copy link lives under "…" in the viewer.
-    expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Copy link" }));
     const more = screen.getByRole("button", { name: "More actions" });
-    fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Copy link" }));
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith(
         "<ticketd://attachment/workspace/file-1>",
@@ -198,7 +223,7 @@ test("preview exposes Added, same-identity rename and a reusable workspace link"
     const name = await screen.findByRole("textbox", { name: "Display name" });
     fireEvent.change(name, { target: { value: "Renamed screenshot" } });
     fireEvent.click(screen.getByRole("button", { name: "Save name" }));
-    await screen.findByRole("heading", { name: "Renamed screenshot" });
+    await within(card).findByRole("heading", { name: "Renamed screenshot" });
     expect(invoke).toHaveBeenCalledWith(
       "rename_attachment",
       expect.objectContaining({ id: file.id }),
@@ -251,7 +276,9 @@ test.each(["ticket", "document"])(
       </TicketNavigation.Provider>,
     );
     fireEvent.click(
-      await screen.findByRole("button", { name: "Saved context" }),
+      within(
+        await screen.findByRole("region", { name: "File information" }),
+      ).getByRole("button", { name: "Saved context" }),
     );
     expect(kind === "ticket" ? openTicket : openDocument).toHaveBeenCalledWith(
       kind === "ticket" ? "T-KQ7" : "document-id",
@@ -551,7 +578,7 @@ test("viewer retains its media and owner until the closing animation completes",
   try {
     const close = vi.fn();
     render(<AttachmentPreview target={{ id: file.id }} onClose={close} />);
-    await screen.findByRole("heading", { name: "Screenshot" });
+    await screen.findByRole("heading", { name: "Screenshot", level: 2 });
     const dialog = screen.getByRole("dialog");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(close).not.toHaveBeenCalled();
@@ -583,10 +610,11 @@ const reportPreview = {
   text_excerpt: { text: "<!doctype html>", truncated: true },
   usage: { total: 0, entries: [], legacy_drafts_pending: false },
 };
-function serveReport(html: () => Promise<string> | string) {
+function serveReport(html: () => Promise<string> | string, canOpen = true) {
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "attachment_workspace_id") return "workspace";
-    if (command === "attachment_preview") return reportPreview;
+    if (command === "attachment_preview")
+      return { ...reportPreview, can_open: canOpen };
     if (command === "attachment_html") return html();
     return null;
   });
@@ -642,15 +670,22 @@ test("Tabbing into the report is left alone, and so is the window losing focus",
   );
   const frame = await screen.findByLabelText("Report: E2E report");
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  fireEvent.keyDown(frame.parentElement!, { key: "Tab" });
+  // The focus step can take longer than a real Tab on a loaded test runner.
+  const tab = createEvent.keyDown(frame.parentElement!, { key: "Tab" });
+  const arrival = createEvent.blur(window);
+  Object.defineProperty(arrival, "timeStamp", { value: tab.timeStamp + 1 });
+  fireEvent(frame.parentElement!, tab);
   frame.focus();
-  fireEvent.blur(window);
+  fireEvent(window, arrival);
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(document.activeElement).toBe(frame);
   // The app losing focus altogether is not a click either.
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  fireEvent.blur(window);
+  const losingFocus = createEvent.blur(window);
+  Object.defineProperty(losingFocus, "timeStamp", {
+    value: tab.timeStamp + 200,
+  });
+  fireEvent(window, losingFocus);
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(document.activeElement).toBe(frame);
 });
@@ -700,18 +735,26 @@ test("a .mov is named the same in the stage, the live region and the description
   );
 });
 
-test("a report that needs scripts or files that are not attached can't show here", async () => {
-  serveReport(() => '<div id="app"></div><script>render()</script>');
+test("an HTML report that can't render offers Export and explains what is missing", async () => {
+  serveReport(() => '<div id="app"></div><script>render()</script>', false);
   render(
     <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
   );
-  expect(await screen.findByText("This report can’t show here")).toBeTruthy();
-  expect(screen.queryByLabelText("Report: E2E report")).toBeNull();
-  // Open stays in the header as the way to the full report.
+  const card = await screen.findByRole("region", { name: "File information" });
   expect(
-    screen.getByRole<HTMLButtonElement>("button", { name: "Open file" })
-      .disabled,
-  ).toBe(false);
+    within(card).getByText(
+      "This report needs scripts or files outside the preview. Export it to open it in another app.",
+    ),
+  ).toBeTruthy();
+  expect(within(card).getByRole("button", { name: "Export…" })).toHaveProperty(
+    "disabled",
+    false,
+  );
+  expect(screen.queryByLabelText("Report: E2E report")).toBeNull();
+  expect(screen.getByRole("button", { name: "Open file" })).toHaveProperty(
+    "disabled",
+    true,
+  );
 });
 
 test("a report that can't be read says so and retries", async () => {
@@ -728,7 +771,7 @@ test("a report that can't be read says so and retries", async () => {
   expect(await screen.findByLabelText("Report: E2E report")).toBeTruthy();
 });
 
-test("Details stay behind … until asked, then I toggles them and the choice is kept", async () => {
+test("I opens Details in the viewer and the choice is kept", async () => {
   setPreference("attachmentDetails", false);
   serveReport(() => reportSource);
   const view = render(
@@ -813,6 +856,254 @@ function servePdf() {
     return null;
   });
 }
+
+test("a home walk keeps the opening reference's actions on its own file", async () => {
+  const home = {
+    kind: "document",
+    id: "document",
+    title: "Release notes",
+    spec: false,
+    plan: null,
+  } satisfies AttachmentHome;
+  const renamedHome = { ...home, title: "Release checklist" };
+  const other = { ...file, id: "other", display_name: "Other file" };
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "resolve_attachment_uri") return file;
+    if (command === "attachment_preview")
+      return {
+        ...pdfPreview,
+        pdf: false,
+        attachment: args && "id" in args && args.id === file.id ? file : other,
+        home,
+      };
+    if (command === "attachment_contact_sheet")
+      return [file, other].map((attachment) => ({
+        attachment,
+        family: "image",
+        pdf_pages: null,
+        missing: false,
+        home: renamedHome,
+        used_in: 1,
+        opened: false,
+        last_opened_at: null,
+        legacy_drafts_pending: false,
+      }));
+    return null;
+  });
+  render(
+    <AttachmentPreview
+      target={{ uri: `ticketd://attachment/workspace/${file.id}` }}
+      onClose={() => {}}
+      onReplace={vi.fn()}
+      menuItems={<span>Opening reference action</span>}
+      source={{
+        content: <span>Plan ticket</span>,
+        actionLabel: "Open ticket",
+        onAction: vi.fn(),
+      }}
+    />,
+    { wrapper: TestReads },
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: home.title }));
+  expect(
+    screen.getByRole("dialog", { name: "Release notes contact sheet" }),
+  ).toBeTruthy();
+  await screen.findByRole("heading", { name: renamedHome.title });
+  expect(
+    screen.getByRole("dialog", { name: "Release checklist contact sheet" }),
+  ).toBeTruthy();
+  fireEvent.click(
+    await screen.findByRole("button", { name: file.display_name }),
+  );
+  expect(screen.getByText("Plan ticket")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Open ticket" })).toBeTruthy();
+  function openActions() {
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "More actions" }),
+      {
+        button: 0,
+        ctrlKey: false,
+      },
+    );
+    return screen.findByRole("menu");
+  }
+  const menu = await openActions();
+  expect(within(menu).getByRole("menuitem", { name: "Replace…" })).toBeTruthy();
+  expect(within(menu).getByText("Opening reference action")).toBeTruthy();
+
+  fireEvent.keyDown(menu, { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Next file" }));
+  expect(
+    await screen.findByRole("dialog", { name: other.display_name }),
+  ).toBeTruthy();
+  expect(screen.queryByText("Plan ticket")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open ticket" })).toBeNull();
+  const otherMenu = await openActions();
+  expect(
+    within(otherMenu).queryByRole("menuitem", { name: "Replace…" }),
+  ).toBeNull();
+  expect(within(otherMenu).queryByText("Opening reference action")).toBeNull();
+});
+
+test("the viewer returns from a home sheet to the PDF's reading position and breadcrumb", async () => {
+  let stageWidth = 800;
+  const clientWidth = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "clientWidth",
+  )!.get!;
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
+    function (this: Element) {
+      return this.classList.contains("attachment-preview-stage")
+        ? stageWidth
+        : clientWidth.call(this);
+    },
+  );
+  // jsdom has no layout. As the PDF scrolls, the column moves within the stage.
+  const bounds = Element.prototype.getBoundingClientRect;
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: Element) {
+      if (this.classList.contains("attachment-pdf"))
+        return new DOMRect(
+          0,
+          -(this.closest(".attachment-preview-stage")?.scrollTop ?? 0),
+        );
+      return bounds.call(this);
+    },
+  );
+  const home = {
+    kind: "ticket",
+    id: "ticket",
+    reference: "T-KQ12",
+    title: "Review refunds",
+    status: "In review",
+    plan: null,
+  } satisfies AttachmentHome;
+  const otherPdf = {
+    ...pdfFile,
+    id: "other-pdf",
+    display_name: "Other report",
+  };
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_availability") return [];
+    if (command === "attachment_preview")
+      return {
+        ...pdfPreview,
+        attachment:
+          (args as { id: string }).id === pdfFile.id ? pdfFile : otherPdf,
+        home,
+      };
+    if (command === "attachment_pdf") return new Uint8Array([37, 80, 68, 70]);
+    if (command === "attachment_contact_sheet")
+      return [pdfFile, otherPdf].map((attachment) => ({
+        attachment,
+        family: "pdf",
+        pdf_pages: 8,
+        missing: false,
+        home,
+        used_in: 1,
+        opened: true,
+        last_opened_at: null,
+        legacy_drafts_pending: false,
+      }));
+    return null;
+  });
+  vi.mocked(openPdf).mockImplementation(async () => fakePdf(8).document);
+  const close = vi.fn();
+  render(<AttachmentPreview target={{ id: pdfFile.id }} onClose={close} />, {
+    wrapper: TestReads,
+  });
+  const page = () => screen.findByRole("textbox", { name: "Page" });
+  const crumb = () => screen.getByRole("button", { name: home.reference });
+  const stage = (name: string) => screen.getByRole("group", { name });
+  const sheetName = `${home.title} contact sheet`;
+  async function openSheet() {
+    fireEvent.click(crumb());
+    const sheet = await screen.findByRole("dialog", { name: sheetName });
+    expect(screen.getAllByRole("dialog")).toEqual([sheet]);
+    expect(screen.queryByRole("textbox", { name: "Page" })).toBeNull();
+    return sheet;
+  }
+  const field = await page();
+  const recordedOpens = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "record_attachment_open");
+  expect(recordedOpens()).toEqual([
+    ["record_attachment_open", { workspace: "workspace", id: pdfFile.id }],
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+  fireEvent.change(field, { target: { value: "5" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  const top = stage("Refunds API, PDF").scrollTop;
+  expect(top).toBeGreaterThan(0);
+  expect(screen.getByText("110%")).toBeTruthy();
+
+  const firstSheet = await openSheet();
+  fireEvent.click(
+    within(firstSheet).getByRole("button", { name: "Back to file" }),
+  );
+  expect(document.activeElement).toBe(crumb());
+  expect(await page()).toHaveProperty("value", "5");
+  expect(screen.getByText("110%")).toBeTruthy();
+  expect(stage("Refunds API, PDF").scrollTop).toBe(top);
+  expect(recordedOpens()).toHaveLength(1);
+
+  await openSheet();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(document.activeElement).toBe(crumb());
+  expect(await page()).toHaveProperty("value", "5");
+  expect(screen.getByText("110%")).toBeTruthy();
+  expect(close).not.toHaveBeenCalled();
+
+  let sheet = await openSheet();
+  fireEvent.click(
+    await within(sheet).findByRole("button", { name: pdfFile.display_name }),
+  );
+  expect(await page()).toHaveProperty("value", "5");
+  expect(screen.getByText("110%")).toBeTruthy();
+  expect(stage("Refunds API, PDF, 1 of 2").scrollTop).toBe(top);
+
+  fireEvent.click(screen.getByRole("button", { name: "Fit" }));
+  const fitPage = await page();
+  fireEvent.change(fitPage, { target: { value: "5" } });
+  fireEvent.keyDown(fitPage, { key: "Enter" });
+  // The jump leaves a 16px gap above page 5. Move 100px inside the page,
+  // then shrink from 125% to 100% Fit while the sheet is open.
+  stage("Refunds API, PDF, 1 of 2").scrollTop += 116;
+  sheet = await openSheet();
+  stageWidth = 644;
+  fireEvent.click(within(sheet).getByRole("button", { name: "Back to file" }));
+  expect(await page()).toHaveProperty("value", "5");
+  expect(screen.getByText("100%")).toBeTruthy();
+  // Four 792px pages plus the gutters precede the 80px scaled offset.
+  expect(stage("Refunds API, PDF, 1 of 2").scrollTop).toBe(3328);
+
+  sheet = await openSheet();
+  fireEvent.click(
+    await within(sheet).findByRole("button", { name: otherPdf.display_name }),
+  );
+  expect(await page()).toHaveProperty("value", "1");
+  expect(
+    screen.getByRole("button", { name: "Fit", pressed: true }),
+  ).toBeTruthy();
+  const otherStage = stage("Other report, PDF, 2 of 2");
+  expect(otherStage.scrollTop).toBe(0);
+  expect(document.activeElement).toBe(otherStage);
+  expect(recordedOpens()).toEqual([
+    ["record_attachment_open", { workspace: "workspace", id: pdfFile.id }],
+    ["record_attachment_open", { workspace: "workspace", id: otherPdf.id }],
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Previous file" }));
+  await page();
+  expect(recordedOpens()).toHaveLength(3);
+  expect(recordedOpens().at(-1)).toEqual([
+    "record_attachment_open",
+    { workspace: "workspace", id: pdfFile.id },
+  ]);
+});
 
 test("a PDF opens as pages with its view bar, and the original stays exportable", async () => {
   servePdf();
@@ -964,6 +1255,49 @@ function Walk({ start, onClose }: { start: number; onClose?: () => void }) {
 }
 const header = () => screen.getByRole("group", { name: "Browse files" });
 
+test("Tab reads the reason for unavailable preview controls without opening a tooltip", async () => {
+  const user = userEvent.setup();
+  serveWalk();
+  render(<Walk start={3} />);
+  fireEvent.click(screen.getByRole("button", { name: "Open file" }));
+  await screen.findByText("Couldn’t read this file");
+  const viewer = within(screen.getByRole("dialog"));
+  viewer.getByRole("button", { name: "Previous file" }).focus();
+
+  for (const [name, description] of [
+    ["Next file", "Last file"],
+    ["Open file", "ticketd can’t read the stored copy."],
+    ["Export file", "ticketd can’t read the stored copy."],
+  ] as const) {
+    await user.tab();
+    expect(document.activeElement).toBe(
+      viewer.getByRole("group", { name, description }),
+    );
+  }
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
+test("the Copy link confirmation clears when the viewer steps to another file", async () => {
+  const user = userEvent.setup();
+  const write = vi.spyOn(navigator.clipboard, "writeText");
+  serveWalk();
+  render(<Walk start={0} />);
+  fireEvent.click(screen.getByRole("button", { name: "Open file" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Copy link" }));
+  await screen.findByRole("button", { name: "Copied" });
+  expect(write).toHaveBeenLastCalledWith(
+    `<ticketd://attachment/workspace/${shot.id}>`,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Next file" }));
+  await screen.findByRole("dialog", { name: reportFile.display_name });
+  expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Copy link" }));
+  expect(write).toHaveBeenLastCalledWith(
+    `<ticketd://attachment/workspace/${reportFile.id}>`,
+  );
+});
+
 test("a neighbor whose preview fails to read does not stop the read-ahead of the next one", async () => {
   serveWalk();
   const served = vi.mocked(invoke).getMockImplementation()!;
@@ -986,6 +1320,48 @@ test("a neighbor whose preview fails to read does not stop the read-ahead of the
       id: pdfFile.id,
     }),
   );
+});
+
+test("an ID-only target shows its prefetched PDF before the live read finishes", async () => {
+  serveWalk();
+  const served = vi.mocked(invoke).getMockImplementation()!;
+  let resolveLive!: (response: unknown) => void;
+  const live = new Promise((resolve) => {
+    resolveLive = resolve;
+  });
+  let pdfReads = 0;
+  vi.mocked(invoke).mockImplementation(async (command, args) =>
+    command === "attachment_preview" &&
+    args &&
+    "id" in args &&
+    args.id === pdfFile.id &&
+    ++pdfReads === 2
+      ? live
+      : served(command, args),
+  );
+  vi.mocked(openPdf).mockResolvedValue(fakePdf(3).document);
+  const view = render(
+    <AttachmentPreview
+      target={{ id: reportFile.id }}
+      browse={{ files: [reportFile, pdfFile], onSelect: vi.fn() }}
+      onClose={() => {}}
+    />,
+  );
+  await screen.findByLabelText("Report: E2E report");
+  await waitFor(() => expect(pdfReads).toBe(1));
+  view.rerender(
+    <AttachmentPreview target={{ id: pdfFile.id }} onClose={() => {}} />,
+  );
+
+  expect(await screen.findByRole("img", { name: "Page 3" })).toBeTruthy();
+  expect(pdfReads).toBe(2);
+  await act(async () =>
+    resolveLive({
+      ...pdfPreview,
+      attachment: { ...pdfFile, display_name: "Updated refunds" },
+    }),
+  );
+  expect(screen.getByRole("dialog", { name: "Updated refunds" })).toBeTruthy();
 });
 
 test("browsing a mixed set: each file shows its own state and recovery, J and K step, the ends hold", async () => {
@@ -1035,8 +1411,9 @@ test("browsing a mixed set: each file shows its own state and recovery, J and K 
   // The last file: Next is disabled and says so, and J does nothing.
   expect(header().textContent).toContain("4 of 4");
   expect(
-    header().querySelector<HTMLButtonElement>("[aria-label='Next file']")
-      ?.disabled,
+    within(header()).getByRole<HTMLButtonElement>("button", {
+      name: "Next file",
+    }).disabled,
   ).toBe(true);
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "j" });
   expect(header().textContent).toContain("4 of 4");
@@ -1053,6 +1430,12 @@ test("browsing a mixed set: each file shows its own state and recovery, J and K 
   );
   expect(screen.queryByText("Couldn’t read this file")).toBeNull();
   expect(header().textContent).toContain("1 of 4");
+  expect(
+    within(header()).getByRole("group", {
+      name: "Previous file",
+      description: "First file",
+    }),
+  ).toBeTruthy();
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "k" });
   expect(header().textContent).toContain("1 of 4");
   // Each step was announced politely.
@@ -1306,6 +1689,7 @@ function serveLog() {
 }
 
 test("a long log shows its scope and keeps Open and Export, and Find leaves browsing and Esc alone", async () => {
+  const user = userEvent.setup();
   setPreference("attachmentDetails", false);
   serveLog();
   const files = [runLog, shot];
@@ -1338,6 +1722,17 @@ test("a long log shows its scope and keeps Open and Export, and Find leaves brow
   });
   await waitFor(() => expect(document.activeElement).toBe(stage));
 
+  // The scrolling text stage has one stop between the header and its controls.
+  screen.getByRole("button", { name: "Close" }).focus();
+  await user.tab();
+  expect(document.activeElement).toBe(stage);
+  await user.tab();
+  expect(document.activeElement).toBe(
+    within(stage).getByRole("button", { name: "Find" }),
+  );
+  await user.tab({ shift: true });
+  expect(document.activeElement).toBe(stage);
+
   // ⌘F-style find: J and K are letters in the field, not file steps.
   fireEvent.keyDown(stage, { key: "/" });
   const field = await screen.findByRole("textbox", {
@@ -1345,7 +1740,7 @@ test("a long log shows its scope and keeps Open and Export, and Find leaves brow
   });
   fireEvent.change(field, { target: { value: "fail" } });
   await waitFor(() =>
-    expect(screen.getByRole("status", { name: "" }).textContent).toBe("1 of 3"),
+    expect(within(stage).getByRole("status").textContent).toBe("1 of 3"),
   );
   fireEvent.keyDown(field, { key: "j" });
   expect(header().textContent).toContain("1 of 2");
@@ -1383,7 +1778,7 @@ test("the viewer's header takes none of the shell's controls", async () => {
   ).toBeNull();
 });
 
-test("the … menu leads each item with an icon and shows the details key as a chip", async () => {
+test("the … menu leads each item with an icon and Details is in the header", async () => {
   setPreference("attachmentDetails", false);
   serveReport(() => reportSource);
   render(
@@ -1394,17 +1789,18 @@ test("the … menu leads each item with an icon and shows the details key as a c
     />,
   );
   await screen.findByLabelText("Report: E2E report");
+  expect(
+    screen
+      .getByRole("button", { name: "Details" })
+      .getAttribute("aria-keyshortcuts"),
+  ).toBe("I");
   fireEvent.pointerDown(screen.getByRole("button", { name: "More actions" }), {
     button: 0,
     ctrlKey: false,
   });
   const items = await screen.findAllByRole("menuitem");
-  expect(items.length).toBeGreaterThan(2);
+  expect(items.length).toBeGreaterThan(1);
   for (const item of items) expect(item.querySelector("svg")).not.toBeNull();
-  expect(
-    screen.getByRole("menuitem", { name: /Show details/ }).querySelector("kbd")
-      ?.textContent,
-  ).toBe("I");
 });
 
 test("the scripts line carries an info glyph, and a damaged PDF sits in the centred block", async () => {
@@ -1436,6 +1832,9 @@ test("Esc in the Rename field cancels the rename and leaves the viewer open", as
   fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
   fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
   const name = await screen.findByRole("textbox", { name: "Display name" });
+  expect(
+    screen.getByRole("dialog", { name: pdfFile.display_name }),
+  ).toBeTruthy();
   fireEvent.keyDown(name, { key: "j" });
   fireEvent.keyDown(name, { key: "Escape" });
   // The field goes, the viewer stays, and focus has somewhere to be.
@@ -1480,6 +1879,83 @@ test("a report is not read until the storage has said it is on this computer", a
   // Once it has, the file reads as it always did.
   await act(async () => answer([]));
   expect(await screen.findByLabelText("Report: E2E report")).toBeTruthy();
+});
+
+test("a preview that recovers after a download drops its old read error", async () => {
+  let availability = "not_downloaded";
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "sync_settings")
+      return {
+        desktop_name: "Desktop",
+        device_code: "AB",
+        poll_interval_secs: 30,
+        attachment_download: "automatic",
+      };
+    if (command === "attachment_availability")
+      return [{ id: reportFile.id, state: availability, progress: null }];
+    if (command === "attachment_preview") {
+      if (availability === "not_downloaded") throw new Error("bytes pending");
+      return reportPreview;
+    }
+    if (command === "attachment_html") return reportSource;
+    return null;
+  });
+  const viewer = (version: number) => (
+    <WorkspaceChangeProvider value={version}>
+      <AttachmentPreview
+        target={{ id: reportFile.id, initial: reportFile }}
+        onClose={() => {}}
+      />
+    </WorkspaceChangeProvider>
+  );
+  const { rerender } = render(viewer(0));
+  await screen.findByText("Couldn't load the preview");
+  availability = "downloaded";
+  rerender(viewer(1));
+  await screen.findByLabelText("Report: E2E report");
+  expect(screen.queryByText(/Couldn't load the preview/)).toBeNull();
+});
+
+test("a successful preview read preserves a newer Open failure", async () => {
+  let availability = "downloading";
+  let recoveryRequested = false;
+  let resolveRecovery!: (preview: typeof reportPreview) => void;
+  const recovery = new Promise<typeof reportPreview>((resolve) => {
+    resolveRecovery = resolve;
+  });
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_availability")
+      return [{ id: reportFile.id, state: availability, progress: null }];
+    if (command === "attachment_preview") {
+      if (availability === "downloading") return reportPreview;
+      recoveryRequested = true;
+      return recovery;
+    }
+    if (command === "attachment_html") return reportSource;
+    if (command === "open_attachment") throw new Error("could not open");
+    return null;
+  });
+  const viewer = (version: number) => (
+    <WorkspaceChangeProvider value={version}>
+      <AttachmentPreview
+        target={{ id: reportFile.id, initial: reportFile }}
+        onClose={() => {}}
+      />
+    </WorkspaceChangeProvider>
+  );
+  const { rerender } = render(viewer(0));
+  await screen.findByRole("heading", { name: "Downloading…" });
+  await act(async () => {});
+  availability = "downloaded";
+  rerender(viewer(1));
+  await waitFor(() => expect(recoveryRequested).toBe(true));
+  await screen.findByLabelText("Report: E2E report");
+  fireEvent.click(screen.getByRole("button", { name: "Open file" }));
+  await screen.findByText("Couldn't open the file.");
+  await act(async () => resolveRecovery(reportPreview));
+  expect(screen.getByText("Couldn't open the file.")).toBeTruthy();
 });
 
 test("a viewer opened with the mouse returns focus to the card that was pressed, though WebKit never focused it", async () => {

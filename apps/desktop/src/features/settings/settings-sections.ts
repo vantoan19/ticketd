@@ -1,6 +1,7 @@
 import {
   Archive,
   Bell,
+  BookOpenText,
   Bot,
   CircleDot,
   Contrast,
@@ -94,6 +95,13 @@ export const SETTINGS_SECTIONS = [
     group: "AI",
     icon: Bot,
     job: "Run the coding agents on this computer inside ticketd, in Chats.",
+  },
+  {
+    id: "instructions",
+    label: "Instructions",
+    group: "AI",
+    icon: BookOpenText,
+    job: "Tell agents how you work in this Workspace.",
   },
   {
     id: "automations",

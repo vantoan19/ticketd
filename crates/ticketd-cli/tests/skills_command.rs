@@ -94,6 +94,14 @@ fn the_context_guide_asks_for_documents_people_can_skim() {
 }
 
 #[test]
+fn the_core_guide_directs_agents_to_workspace_instructions() {
+    let dir = tempfile::tempdir().unwrap();
+    let guide = run(dir.path(), &["skills", "get"]);
+    assert!(guide.contains("`ticketd instructions`"));
+    assert!(guide.contains("`ticketd instructions <topic>`"));
+}
+
+#[test]
 fn the_tickets_guide_asks_for_tickets_people_can_skim() {
     let dir = tempfile::tempdir().unwrap();
     let guide = run(dir.path(), &["skills", "get", "tickets"]);

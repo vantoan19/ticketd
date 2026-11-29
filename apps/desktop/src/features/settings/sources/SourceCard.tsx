@@ -31,6 +31,7 @@ import {
   SettingsRowTile,
 } from "@/features/settings/layout/SettingsList";
 import { useSourceActivity } from "@/features/tickets/source-activity";
+import { useSourceConnectionRefresh } from "@/features/tickets/useSourceConnectionRefresh";
 import { ago } from "@/features/tickets/ticket-source";
 import {
   SchemaForm,
@@ -45,7 +46,7 @@ import {
 } from "@/features/settings/sources/config-values";
 import { SourceRepositoryRoutes } from "@/features/settings/sources/SourceRepositoryRoutes";
 import { SIGNED_OUT } from "@/features/settings/sources/source-rows";
-import { SourceLink } from "@/features/tickets/SourceLink";
+import { SourcePreview } from "@/features/settings/sources/SourcePreview";
 import { useNow } from "@/lib/use-now";
 import { formatDateTime } from "@/lib/format";
 import {
@@ -181,88 +182,6 @@ function signInStep(connector: SourceEntry["connector"]) {
   return (
     connector.presentation?.sign_in.desktop_instruction ??
     `Sign in to ${connector.name} on this computer, then choose Check connection.`
-  );
-}
-
-function PreviewPanel({
-  preview,
-  discoveryNote,
-  refresh,
-  busy,
-}: {
-  preview: DiscoveryPreview;
-  discoveryNote: string | null | undefined;
-  refresh: () => void;
-  busy: boolean;
-}) {
-  return (
-    <div className="source-preview" role="region" aria-label="Preview">
-      <div className="source-preview-heading">
-        <div className="source-preview-title">
-          <h3>
-            Preview · {preview.complete ? "" : "at least "}
-            {preview.matched}{" "}
-            {preview.matched === 1 ? "issue matches" : "issues match"}
-          </h3>
-          <p>
-            {preview.new !== undefined && (
-              <>
-                <span>
-                  {preview.new} new · {preview.already_here} already here
-                </span>
-                {" · "}
-              </>
-            )}
-            {preview.matched === 0
-              ? "No open issues match these rules. You can still save them."
-              : `Checked as ${preview.account}; nothing has been imported.`}
-            {discoveryNote && ` ${discoveryNote}`}
-            {preview.issues.length < preview.matched &&
-              ` Showing the first ${preview.issues.length}.`}
-          </p>
-        </div>
-        <Button variant="ghost" size="sm" disabled={busy} onClick={refresh}>
-          Refresh preview
-        </Button>
-      </div>
-      {preview.issues.length > 0 && (
-        <div className="source-table-scroll">
-          <table className="source-table">
-            <thead>
-              <tr>
-                <th scope="col">Issue</th>
-                <th scope="col">Title</th>
-                <th scope="col">In ticketd</th>
-              </tr>
-            </thead>
-            <tbody>
-              {preview.issues.map((issue) => (
-                <tr key={issue.display}>
-                  <td>
-                    <SourceLink url={issue.url} className="source-preview-ref">
-                      {issue.label ?? issue.display}
-                    </SourceLink>
-                  </td>
-                  <td>{issue.title}</td>
-                  <td>
-                    {issue.ticket ? (
-                      <StatusLabel tone="positive" size="caption">
-                        Already{" "}
-                        <span className="source-number">{issue.ticket}</span>
-                      </StatusLabel>
-                    ) : (
-                      <StatusLabel tone="neutral" size="caption">
-                        New · Todo
-                      </StatusLabel>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -523,61 +442,31 @@ export function SourceCard({
     checked.current = true;
     firstCheck();
   }, [hidden]);
-  const [activeSync, setActiveSync] = useState<{
-    id: string;
-    ready: boolean;
-    stopping: boolean;
-    progress: string;
-  } | null>(null);
-  const [canceledSync, setCanceledSync] = useState<{
-    lastRefreshed: string | null;
-  } | null>(null);
-  const syncCanceled =
-    canceledSync !== null &&
-    canceledSync.lastRefreshed === (lastRefreshed ?? null);
-  async function refreshConnection(connection: string) {
-    const id = crypto.randomUUID();
-    setCanceledSync(null);
-    setActiveSync({ id, ready: false, stopping: false, progress: "" });
-    try {
-      const report = await sourcesClient.refresh(undefined, connection, retry, {
-        id,
-        update(event) {
-          setActiveSync((sync) => {
-            if (sync?.id !== id) return sync;
-            if (event.kind === "started") return { ...sync, ready: true };
-            const progress =
-              event.total == null
-                ? String(event.completed)
-                : `${event.completed} of ${event.total}`;
-            return { ...sync, progress };
-          });
-        },
-      });
-      if (report.failures.length > 0) throw report.failures[0];
-    } catch (reason) {
-      if (toSourceFailure(reason).code === "refresh_canceled") {
-        setCanceledSync({ lastRefreshed: lastRefreshed ?? null });
-      } else {
-        setNotice(describeFailure(reason, "sync this connection").sentence);
-      }
-    } finally {
-      setActiveSync(null);
-    }
-  }
-  async function cancelSync() {
-    if (!activeSync) return;
-    const { id } = activeSync;
-    setActiveSync({ ...activeSync, stopping: true });
-    try {
-      await sourcesClient.cancelRefresh(id);
-    } catch (reason) {
-      setNotice(describeFailure(reason, "cancel this sync").sentence);
-      setActiveSync((sync) =>
-        sync?.id === id ? { ...sync, stopping: false } : sync,
-      );
-    }
-  }
+  const standaloneRefresh = useSourceConnectionRefresh(
+    schedule.sources,
+    schedule.readHealth ?? (() => {}),
+    false,
+  );
+  const refreshes = schedule.connectionRefreshes ?? standaloneRefresh;
+  const activeSync = connectionId
+    ? refreshes.active.get(connectionId)
+    : undefined;
+  const runningSync = connectionId
+    ? refreshes.running[connectionId]
+    : undefined;
+  const outcome = connectionId
+    ? refreshes.outcomes.get(connectionId)
+    : undefined;
+  const progress =
+    runningSync === undefined ? activeSync?.progress : runningSync;
+  const progressLabel = progress
+    ? progress.total == null
+      ? String(progress.completed)
+      : `${progress.completed} of ${progress.total}`
+    : "";
+  const refreshing = connectionId
+    ? runningSync !== undefined || !!activeSync
+    : schedule.refreshing;
   const previewMatches = () =>
     run(
       "previewing",
@@ -954,7 +843,7 @@ export function SourceCard({
             <Readback parts={readback.parts} />
           )}
           {preview && (
-            <PreviewPanel
+            <SourcePreview
               preview={preview}
               discoveryNote={presentation?.discovery_note}
               refresh={() => void previewMatches()}
@@ -997,7 +886,9 @@ export function SourceCard({
               variant="ghost"
               size="sm"
               disabled={!activeSync.ready || activeSync.stopping}
-              onClick={() => void cancelSync()}
+              onClick={() =>
+                connectionId && void refreshes.cancel(connectionId)
+              }
             >
               Cancel sync
             </Button>
@@ -1005,10 +896,10 @@ export function SourceCard({
             <Button
               variant="ghost"
               size="sm"
-              disabled={schedule.refreshing || saved === null}
+              disabled={refreshing || saved === null}
               onClick={() =>
                 void (connectionId
-                  ? refreshConnection(connectionId)
+                  ? refreshes.start(connectionId, retry)
                   : schedule.refreshAll())
               }
             >
@@ -1024,9 +915,9 @@ export function SourceCard({
               <span role="status">
                 {activeSync?.stopping
                   ? "Canceling sync…"
-                  : schedule.refreshing || activeSync
-                    ? `Syncing ${connector.name}…${activeSync?.progress ? ` · ${activeSync.progress}` : ""}`
-                    : syncCanceled
+                  : refreshing
+                    ? `Syncing ${connector.name}…${progressLabel ? ` · ${progressLabel}` : ""}`
+                    : outcome?.canceled
                       ? "Sync canceled"
                       : lastRefreshed
                         ? `${syncing ? "Synced" : "Last synced"} ${ago(lastRefreshed, now) ?? formatDateTime(lastRefreshed)}${health?.last_checked_tickets != null ? ` · ${health.last_checked_tickets} ${connector.name} ${health.last_checked_tickets === 1 ? "ticket" : "tickets"} checked` : ""}`
@@ -1039,6 +930,19 @@ export function SourceCard({
                 : " and periodically while it is open"
             }. An issue that stops matching stays in your workspace and keeps syncing.`}
           />
+          {(outcome?.error || outcome?.cancelError) && (
+            <SettingsRow
+              description={
+                <span role="alert">
+                  {outcome.cancelError
+                    ? describeFailure(outcome.cancelError, "cancel this sync")
+                        .sentence
+                    : describeFailure(outcome.error, "sync this connection")
+                        .sentence}
+                </span>
+              }
+            />
+          )}
           {healthCheckFailed && (
             <SettingsRow
               description={

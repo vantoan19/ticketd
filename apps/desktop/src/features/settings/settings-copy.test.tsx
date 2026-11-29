@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ChatClientContext } from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
@@ -19,22 +20,30 @@ import { sourcesClient } from "@/lib/api/sources";
 import { workspaceClient } from "@/lib/api/workspace";
 import { syncApi } from "@/lib/sync-api";
 import { TestReads } from "@/lib/workspace-reads/testing";
-import { githubSource } from "@/test/source-fixtures";
+import { githubSource, githubIntegration } from "@/test/source-fixtures";
 
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn().mockImplementation(async (command: string) =>
-    command === "attachment_upload_destination"
-      ? {
-          kind: "google_drive",
-          destination: {
-            connection_id: "account",
-            folder_id: "folder",
-            resource_key: null,
-          },
-          folder_name: "Specs",
-        }
-      : 104857600,
-  ),
+  invoke: vi.fn().mockImplementation(async (command: string) => {
+    if (command === "get_github_integration") return githubIntegration();
+    if (command === "workspace_instructions")
+      return {
+        active_guide_id: null,
+        guides: [],
+        trashed_guide: null,
+        topics: [],
+      };
+    if (command === "attachment_upload_destination")
+      return {
+        kind: "google_drive",
+        destination: {
+          connection_id: "account",
+          folder_id: "folder",
+          resource_key: null,
+        },
+        folder_name: "Specs",
+      };
+    return 104857600;
+  }),
 }));
 vi.mock("@/lib/api/workspace", () => ({
   workspaceClient: {
@@ -191,6 +200,7 @@ test("every search entry's title and description are on the page it opens", asyn
           />
         </SyncStatusProvider>
       </TestReads>,
+      { wrapper: RestorePointsProvider },
     );
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 100));

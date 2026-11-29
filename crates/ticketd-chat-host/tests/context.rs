@@ -141,6 +141,10 @@ fn a_chat_without_links_still_gets_the_operating_guidance() {
     let block = context::agent_context(&cli(), "claude-code", &[]);
     assert!(block.contains("`ticketd skills get chat`"), "{block}");
     assert!(
+        block.contains("Before working on tickets, updates, Documents, files, evidence or Plans, run `ticketd instructions <topic>`."),
+        "{block}"
+    );
+    assert!(
         block.contains("No records are linked to this Chat."),
         "{block}"
     );

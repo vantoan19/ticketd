@@ -1,5 +1,6 @@
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
+import { invoke } from "@tauri-apps/api/core";
 import {
   act,
   cleanup,
@@ -13,6 +14,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import {
   ChatClientContext,
+  type ChatClient,
   type ChatSnapshot,
   type HarnessSetting,
   type LinkedRecord,
@@ -25,9 +27,16 @@ import { resetNotificationPermission } from "@/lib/notification-permission";
 import { setPreference } from "@/lib/preferences";
 import { addQuote, clearQuotes } from "@/features/chats/quotes";
 import { ChatsView } from "@/features/chats/ChatsView";
+import {
+  createHostChatClient,
+  type HostBridge,
+} from "@/features/chats/host-client";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { ProjectNavigation } from "@/features/documents/navigation";
+import { SettingsNavigation } from "@/lib/settings-navigation";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { deferred } from "@/lib/workspace-reads/test-support";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import {
   chatState,
   createMockChatClient,
@@ -45,6 +54,8 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.mocked(invoke).mockReset();
+  vi.unstubAllGlobals();
   resetNotificationPermission();
   localStorage.clear();
 });
@@ -81,7 +92,17 @@ const approval: TranscriptItem = {
 async function open(
   chats: MockChat[],
   title?: string,
-  openProject: (id: string) => void = () => {},
+  {
+    openProject = () => {},
+    openSettings = null,
+    signal = fakeChangeSignal(),
+    wrapClient = (client) => client,
+  }: {
+    openProject?: (id: string) => void;
+    openSettings?: React.ContextType<typeof SettingsNavigation>;
+    signal?: ReturnType<typeof fakeChangeSignal>;
+    wrapClient?: (client: ChatClient) => ChatClient;
+  } = {},
 ) {
   const client = createMockChatClient({
     chats,
@@ -98,15 +119,19 @@ async function open(
     ],
   });
   render(
-    <ProjectNavigation.Provider value={openProject}>
-      <ChatClientContext value={client}>
-        <ChatProvider>
-          <StatusLineRegion>
-            <ChatsView />
-          </StatusLineRegion>
-        </ChatProvider>
-      </ChatClientContext>
-    </ProjectNavigation.Provider>,
+    <TestReads signal={signal}>
+      <SettingsNavigation.Provider value={openSettings}>
+        <ProjectNavigation.Provider value={openProject}>
+          <ChatClientContext value={wrapClient(client)}>
+            <ChatProvider>
+              <StatusLineRegion>
+                <ChatsView />
+              </StatusLineRegion>
+            </ChatProvider>
+          </ChatClientContext>
+        </ProjectNavigation.Provider>
+      </SettingsNavigation.Provider>
+    </TestReads>,
   );
   const first = chats[0];
   if (first) {
@@ -134,11 +159,43 @@ const working = () => document.querySelector(".chat-working")?.textContent;
 const openMenu = (name: string) =>
   fireEvent.keyDown(button(name), { key: "Enter" });
 
-test("older replies can be loaded from the top of a long Chat", async () => {
-  await open(
+/** Report whether the transcript's beginning is within the browser's preload area. */
+function observeEarlierHistory() {
+  const observers = new Map<Element, IntersectionObserverCallback>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      private target?: Element;
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        if (!target.hasAttribute("data-chat-history-edge")) return;
+        this.target = target;
+        observers.set(target, this.callback);
+      }
+      disconnect() {
+        if (this.target) observers.delete(this.target);
+      }
+    },
+  );
+  return (isIntersecting = true) => {
+    const active = [...observers.values()];
+    act(() => {
+      for (const callback of active)
+        callback(
+          [{ isIntersecting } as IntersectionObserverEntry],
+          {} as IntersectionObserver,
+        );
+    });
+    return active.length;
+  };
+}
+
+test("scrolling near the beginning loads successive pages of older replies", async () => {
+  const approachTop = observeEarlierHistory();
+  const client = await open(
     one({ id: "c1", title: "Long Chat" }, [
       reply("earliest", "An older reply"),
-      ...Array.from({ length: 200 }, (_, index) => ({
+      ...Array.from({ length: 400 }, (_, index) => ({
         id: `recent-${index}`,
         at,
         kind: "user" as const,
@@ -147,18 +204,132 @@ test("older replies can be loaded from the top of a long Chat", async () => {
       })),
     ]),
   );
+  const openChat = vi.spyOn(client, "openChat");
+  expect(approachTop(false)).toBe(1);
+  expect(openChat).not.toHaveBeenCalled();
   expect(conversation().queryByText("An older reply")).toBeNull();
 
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Load earlier messages" }),
-  );
+  expect(approachTop()).toBe(1);
+  expect(approachTop()).toBe(0);
+  expect(await conversation().findByText("Recent message 0")).toBeTruthy();
+  expect(conversation().queryByText("An older reply")).toBeNull();
 
+  expect(approachTop()).toBe(1);
   expect(await conversation().findByText("An older reply")).toBeTruthy();
+  expect(approachTop()).toBe(0);
+  expect(openChat).toHaveBeenCalledTimes(2);
   expect(conversation().getAllByText("Recent message 0")).toHaveLength(1);
-  noButton("Load earlier messages");
 });
 
-test("a feed that gaps during a failed history load reconnects to the same history", async () => {
+test.each(["mock client", "desktop client"])(
+  "a page that starts partway through a turn keeps the visible note in place (%s)",
+  async (source) => {
+    const approachTop = observeEarlierHistory();
+    const note = (id: string, message: string): TranscriptItem => ({
+      id,
+      at,
+      kind: "marker",
+      reason: "note",
+      message,
+      turn_id: "long-turn",
+    });
+    const desktopOpen = vi.fn<HostBridge["invoke"]>();
+    await open(
+      one({ id: "split-turn", title: "Long turn" }, [
+        note("earlier", "Earlier part of the turn"),
+        note("visible", "Visible note"),
+        ...Array.from({ length: 199 }, (_, index) => ({
+          id: `step-${index}`,
+          at,
+          kind: "steps" as const,
+          steps: [{ kind: "run" as const, target: "npm test" }],
+          turn_id: "long-turn",
+        })),
+      ]),
+      undefined,
+      {
+        wrapClient: (mock) => {
+          if (source === "mock client") return mock;
+          let subscription = 0;
+          desktopOpen.mockImplementation(async (command, args) => {
+            if (command === "chat_close") return;
+            if (command !== "chat_open")
+              throw new Error(`Unexpected ${command}`);
+            const snapshot = await mock.openChat(
+              String(args?.chatId),
+              undefined,
+              typeof args?.historyStart === "number"
+                ? {
+                    start: args.historyStart,
+                    loadEarlier: args.loadEarlier === true,
+                  }
+                : undefined,
+            );
+            return { subscription: ++subscription, snapshot };
+          });
+          const host = createHostChatClient({
+            invoke: desktopOpen,
+            listen: async () => () => {},
+            channel: (feed) => feed,
+            pickFolder: async () => null,
+            saveFile: async () => null,
+          });
+          return {
+            ...mock,
+            openChat: host.openChat,
+            subscribe: host.subscribe,
+          };
+        },
+      },
+    );
+    const visible = await conversation().findByText("Visible note");
+    const box = visible.closest<HTMLElement>(".chat-scroll")!;
+    const rect = (top: number, height: number) =>
+      new DOMRect(0, top, 600, height);
+    Object.defineProperties(box, {
+      clientHeight: { value: 200 },
+      scrollHeight: { value: 1200 },
+    });
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this === box) return rect(0, 200);
+        const earlierLoaded = box.textContent?.includes(
+          "Earlier part of the turn",
+        );
+        const noteTop = earlierLoaded ? 156 : 56;
+        if (
+          this.matches(".chat-note") &&
+          this.textContent?.includes("Visible note")
+        )
+          return rect(noteTop - box.scrollTop, 32);
+        if (this.matches(".chat-turnpart"))
+          return rect(56 - box.scrollTop, noteTop + 32 - 56);
+        return rect(0, 0);
+      },
+    );
+
+    box.scrollTop = 1000;
+    fireEvent.wheel(box, { deltaY: -960 });
+    box.scrollTop = 40;
+    fireEvent.scroll(box);
+    expect(visible.closest(".chat-note")!.getBoundingClientRect().top).toBe(16);
+
+    expect(approachTop()).toBe(1);
+    await conversation().findByText("Earlier part of the turn");
+    const rebuilt = conversation()
+      .getByText("Visible note")
+      .closest(".chat-note")!;
+    expect(rebuilt.getBoundingClientRect().top).toBe(16);
+    if (source === "desktop client")
+      expect(desktopOpen).toHaveBeenCalledWith(
+        "chat_open",
+        expect.objectContaining({ historyStart: 2, loadEarlier: true }),
+      );
+  },
+);
+
+test("a failed history load pauses automatic paging even if the feed reconnects", async () => {
+  const approachTop = observeEarlierHistory();
   const message = (id: string, text: string): TranscriptItem => ({
     id,
     at,
@@ -178,9 +349,7 @@ test("a feed that gaps during a failed history load reconnects to the same histo
   const openChat = vi
     .spyOn(client, "openChat")
     .mockReturnValueOnce(page.promise);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Load earlier messages" }),
-  );
+  expect(approachTop()).toBe(1);
   const loadingSignal = openChat.mock.calls[0]?.[1];
 
   act(() => client.push("c1", message("live", "An update while loading")));
@@ -201,8 +370,11 @@ test("a feed that gaps during a failed history load reconnects to the same histo
   expect(loadingSignal?.aborted).toBe(true);
   expect(openChat.mock.calls[1]?.[1]).not.toBe(loadingSignal);
 
-  fireEvent.click(button("Load earlier messages"));
+  expect(approachTop()).toBe(0);
+  expect(openChat).toHaveBeenCalledTimes(2);
+  fireEvent.click(button("Retry"));
   expect(await conversation().findByText("An older reply")).toBeTruthy();
+  expect(document.activeElement).toBe(document.querySelector(".chat-scroll"));
 });
 
 test("an idle Chat sends what was typed and shows the turn as working, not done", async () => {
@@ -2671,6 +2843,7 @@ test("a reconnect keeps the first prompt of a Chat that opened empty", async () 
 });
 
 test("a large transcript keeps up with many small streamed updates", async () => {
+  const approachTop = observeEarlierHistory();
   const history: TranscriptItem[] = Array.from({ length: 300 }, (_, index) =>
     index % 2
       ? reply(`r${index}`, `Reply ${index}`)
@@ -2688,9 +2861,7 @@ test("a large transcript keeps up with many small streamed updates", async () =>
       { id: "live", at, kind: "response", text: "", state: "streaming" },
     ]),
   );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Load earlier messages" }),
-  );
+  expect(approachTop()).toBe(1);
   expect(await conversation().findByText("Message 0")).toBeTruthy();
   // Deltas arrive in separate ticks, as coalesced host updates do.
   for (let batch = 0; batch < 20; batch += 1)
@@ -3684,6 +3855,157 @@ test("a check that never answers reads as Couldn't check after a while", async (
   }
 });
 
+test("the header's Chat context names the guide it got and orders its action after the folder", async () => {
+  await open(
+    one({
+      id: "c1",
+      title: "Limiter",
+      workflow_guide: {
+        document_id: "guide-1",
+        title: "Everyday workflow",
+        changed: false,
+        available: true,
+      },
+      folder: {
+        shared_with: [
+          { id: "c9", title: "Alert on-call", retention: "active" },
+        ],
+      },
+    }),
+  );
+  fireEvent.click(button(/^Folder web-app/));
+  const panel = within(
+    await screen.findByRole("dialog", { name: "Chat context" }),
+  );
+  const guide = panel.getByRole("region", { name: "Workflow guide" });
+  expect(within(guide).getByText("Everyday workflow")).toBeTruthy();
+  expect(
+    within(guide).getByText("Workflow guide, sent with the first message."),
+  ).toBeTruthy();
+  expect(within(guide).queryByText(/^The guide changed since/)).toBeNull();
+  expect(
+    panel
+      .getAllByRole("region")
+      .map((region) => region.getAttribute("aria-label")),
+  ).toEqual(["Folder", "Harness", "Workflow guide"]);
+  expect(
+    panel
+      .getAllByRole("button")
+      .slice(-3)
+      .map((row) => row.textContent),
+  ).toEqual([
+    expect.stringMatching(/^Open in /),
+    "Open guide",
+    "1 other Chat here",
+  ]);
+});
+
+test("the context count explains a changed guide and opens its current Document", async () => {
+  const current = {
+    id: "guide-1",
+    title: "Updated everyday workflow",
+    body: "## Current rules",
+    created_at: at,
+    updated_at: at,
+    trashed: false,
+    role: { kind: "workflow_guide" },
+  };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "show_document":
+        return current;
+      case "document_version":
+        return [at, false];
+      case "workspace_instructions":
+        return {
+          active_guide_id: null,
+          guides: [],
+          trashed_guide: null,
+          topics: [],
+        };
+      default:
+        return [];
+    }
+  });
+  await open(
+    one({
+      id: "c1",
+      title: "Limiter",
+      activity: "working",
+      context: {
+        used: 124_000,
+        window: 200_000,
+        categories: [],
+        at: Date.now(),
+      },
+      workflow_guide: {
+        document_id: current.id,
+        title: "Everyday workflow",
+        changed: true,
+        available: true,
+      },
+    }),
+  );
+  fireEvent.click(button(/^Context window:/));
+  const panel = await screen.findByRole("dialog", { name: "Chat context" });
+  const guide = within(panel).getByRole("region", { name: "Workflow guide" });
+  expect(within(guide).getByText("Everyday workflow")).toBeTruthy();
+  expect(
+    within(guide).getByText(
+      "The guide changed since. This Chat keeps the version it got; new Chats get the current one.",
+    ),
+  ).toBeTruthy();
+  fireEvent.click(within(panel).getByRole("button", { name: "Open guide" }));
+  const editor = await screen.findByRole("dialog", { name: "Workflow guide" });
+  expect(invoke).toHaveBeenCalledWith("show_document", { id: "guide-1" });
+  expect(within(editor).getByRole("textbox", { name: "Title" })).toHaveProperty(
+    "value",
+    current.title,
+  );
+  expect(within(editor).getByText("Kept in Documents")).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: "Chat context" })).toBeNull();
+  fireEvent.keyDown(editor, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("textbox", { name: /Codex$/ }),
+    ),
+  );
+});
+
+test.each([
+  {
+    case: "no guide",
+    guide: null,
+    text: "No workflow guide was active when this Chat started.",
+  },
+  {
+    case: "an unavailable guide",
+    guide: {
+      document_id: "guide-1",
+      title: "Everyday workflow",
+      changed: false,
+      available: false,
+    },
+    text: "Everyday workflow",
+  },
+])(
+  "the Chat context reports $case without an Open guide action",
+  async ({ guide, text }) => {
+    await open(one({ id: "c1", title: "Limiter", workflow_guide: guide }));
+    fireEvent.click(button(/^Folder web-app/));
+    const panel = within(
+      await screen.findByRole("dialog", { name: "Chat context" }),
+    );
+    expect(
+      within(panel.getByRole("region", { name: "Workflow guide" })).getByText(
+        text,
+      ),
+    ).toBeTruthy();
+    expect(panel.queryByRole("button", { name: "Open guide" })).toBeNull();
+  },
+);
+
 test("the context popover opens the other Chats here and the Project's tickets", async () => {
   const openProject = vi.fn();
   const client = await open(
@@ -3701,7 +4023,7 @@ test("the context popover opens the other Chats here and the Project's tickets",
       ...one({ id: "c2", title: "Alert on-call" }),
     ],
     undefined,
-    openProject,
+    { openProject },
   );
   void client;
   fireEvent.click(button(/^Folder web-app/));
@@ -3727,6 +4049,8 @@ test("the context popover opens the other Chats here and the Project's tickets",
 });
 
 test("the context popover holds the harness, folder, branch and the other Chats sharing the folder", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const user = userEvent.setup();
   const client = await open(
     one({
       id: "c1",
@@ -3765,8 +4089,19 @@ test("the context popover holds the harness, folder, branch and the other Chats 
   expect(popover.textContent).toContain("Web App");
   // The harness's own settings sentence is #367's, not this popover's (#307).
   expect(popover.textContent).not.toContain("Uses your Codex settings.");
-  fireEvent.click(within(popover).getByRole("button", { name: /^Open in / }));
+  await user.tab();
+  expect(document.activeElement).toBe(
+    within(popover).getByRole("button", { name: "Copy path" }),
+  );
+  await user.tab();
+  expect(document.activeElement).toBe(
+    within(popover).getByRole("button", { name: "Open in Finder" }),
+  );
+  await user.keyboard("{Enter}");
   await waitFor(() => expect(client.openedFiles).toEqual(["~/code/web-app"]));
+  expect(document.activeElement).toBe(
+    within(popover).getByRole("button", { name: "Open in Finder" }),
+  );
 });
 
 test("after reopening the window the view says it is catching up while work continues", async () => {
@@ -3884,7 +4219,9 @@ test("a first message that was not sent opens the Chat with the text, and New Ch
   render(
     <ChatClientContext value={client}>
       <ChatProvider>
-        <ChatsView />
+        <TestReads>
+          <ChatsView />
+        </TestReads>
       </ChatProvider>
     </ChatClientContext>,
   );
@@ -3942,7 +4279,9 @@ test.each([false, true])(
     render(
       <ChatClientContext value={{ ...mock, createChat, send }}>
         <ChatProvider>
-          <ChatsView />
+          <TestReads>
+            <ChatsView />
+          </TestReads>
         </ChatProvider>
       </ChatClientContext>,
     );
@@ -4096,7 +4435,7 @@ test("a signed-out Antigravity Chat shows one sign-in instruction and holds its 
 
 test("a linked Project opens its ticket scope and can still be unlinked", async () => {
   const openProject = vi.fn();
-  await open(one({ id: "c1", title: "Limiter" }), undefined, openProject);
+  await open(one({ id: "c1", title: "Limiter" }), undefined, { openProject });
   await linkFromMenu();
   fireEvent.change(
     await screen.findByLabelText(
@@ -4513,7 +4852,9 @@ test("New Chat keeps its Project link and removes it from mentions when the Proj
       <ChatClientContext value={client}>
         <ChatProvider>
           <StatusLineRegion>
-            <ChatsView projects={[{ ...project, archived }]} />
+            <TestReads>
+              <ChatsView projects={[{ ...project, archived }]} />
+            </TestReads>
           </StatusLineRegion>
         </ChatProvider>
       </ChatClientContext>
@@ -5002,6 +5343,158 @@ test("the notice, the request and the message box are one tray; options carry no
     "Fail openLet logins through and log a warning",
   );
   expect(option.getAttribute("aria-keyshortcuts")).toBe("1");
+});
+
+const workflowGuide = {
+  id: "guide-1",
+  title: "Everyday workflow",
+  body: "## Ticket types",
+  created_at: at,
+  updated_at: at,
+  trashed: false,
+  role: { kind: "workflow_guide" },
+};
+
+const anotherWorkflowGuide = {
+  id: "guide-2",
+  title: "Revised workflow",
+};
+
+function mockWorkflowGuide(
+  active: () => string | null = () => workflowGuide.id,
+) {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "workspace_instructions":
+        return {
+          active_guide_id: active(),
+          guides: [workflowGuide, anotherWorkflowGuide].map(
+            ({ id, title }) => ({ id, heading: title }),
+          ),
+          trashed_guide: null,
+          topics: [],
+        };
+      case "show_document":
+        return workflowGuide;
+      case "document_version":
+        return [at, false];
+      default:
+        return [];
+    }
+  });
+}
+
+test("New Chat shows its guide only while one is in use", async () => {
+  const signal = fakeChangeSignal();
+  let active: string | null = workflowGuide.id;
+  mockWorkflowGuide(() => active);
+  await open([], undefined, { signal });
+  expect(
+    await screen.findByRole("button", { name: "Guide: Everyday workflow" }),
+  ).toBeTruthy();
+
+  active = null;
+  act(() => signal.change());
+  await waitFor(() => noButton(/^Guide:/));
+});
+
+test.each([
+  { next: null, destination: "the composer" },
+  { next: anotherWorkflowGuide.id, destination: "the replacement guide chip" },
+])(
+  "New Chat returns focus to $destination when an open guide stops applying",
+  async ({ next }) => {
+    const signal = fakeChangeSignal();
+    let active: string | null = workflowGuide.id;
+    mockWorkflowGuide(() => active);
+    await open([], undefined, { signal });
+    const user = userEvent.setup();
+    const trigger = await screen.findByRole("button", {
+      name: "Guide: Everyday workflow",
+    });
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    const popover = await screen.findByRole("dialog", {
+      name: "Workflow guide",
+    });
+    await user.tab();
+    expect(document.activeElement).toBe(
+      within(popover).getByRole("button", { name: "Open guide" }),
+    );
+
+    active = next;
+    act(() => signal.change());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const target = next
+      ? await screen.findByRole("button", { name: "Guide: Revised workflow" })
+      : composer("Describe a task or ask a question");
+    await waitFor(() => expect(document.activeElement).toBe(target), {
+      timeout: 2000,
+    });
+  },
+);
+
+test("New Chat opens the active guide over the draft and restores focus when it closes", async () => {
+  mockWorkflowGuide();
+  await open([], undefined, { openSettings: vi.fn() });
+  const user = userEvent.setup();
+  const trigger = await screen.findByRole("button", {
+    name: "Guide: Everyday workflow",
+  });
+  const composerName = "Describe a task or ask a question";
+  type("A draft to keep", composerName);
+  expect(composer(composerName)).toHaveProperty("value", "A draft to keep");
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  const popover = await screen.findByRole("dialog", { name: "Workflow guide" });
+  expect(within(popover).getByText(workflowGuide.title)).toBeTruthy();
+  expect(
+    within(popover).getByText(
+      "Workflow guide, sent with your first message. It isn't shown in the Chat.",
+    ),
+  ).toBeTruthy();
+  expect(
+    within(popover).getByRole("button", { name: "Open Instructions" }),
+  ).toBeTruthy();
+  const edit = within(popover).getByRole("button", { name: "Open guide" });
+  await user.tab();
+  expect(document.activeElement).toBe(edit);
+  await user.keyboard("{Enter}");
+  const editor = await screen.findByRole("dialog", { name: "Workflow guide" });
+  expect(invoke).toHaveBeenCalledWith("show_document", {
+    id: workflowGuide.id,
+  });
+  expect(within(editor).getByRole("textbox", { name: "Title" })).toHaveProperty(
+    "value",
+    workflowGuide.title,
+  );
+  expect(within(editor).getByText("Active workflow guide")).toBeTruthy();
+  expect(within(editor).getByText("Kept in Documents")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(composer(composerName)).toHaveProperty("value", "A draft to keep");
+});
+
+test("the New Chat guide popover opens Instructions in Settings", async () => {
+  mockWorkflowGuide();
+  const openSettings = vi.fn();
+  await open([], undefined, { openSettings });
+  const trigger = await screen.findByRole("button", {
+    name: "Guide: Everyday workflow",
+  });
+  const user = userEvent.setup();
+  await user.click(trigger);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+
+  await user.click(trigger);
+  await user.click(
+    await screen.findByRole("button", { name: "Open Instructions" }),
+  );
+  expect(openSettings).toHaveBeenCalledWith("instructions");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
 test("with no Chat open the detail pane is New Chat, and the pencil keeps its draft", async () => {

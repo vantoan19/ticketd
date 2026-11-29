@@ -1,5 +1,5 @@
 //! The Documents view that opens first: the Documents of work still going on, grouped by Plan
-//! (GLOSSARY.md, Current work), with counts for the two groups that stay closed.
+//! (GLOSSARY.md, Current work), Workspace instructions, and counts for the two closed groups.
 
 use crate::documents::{DocumentSummary, summary_columns, summary_from_row};
 use crate::{Error, Workspace};
@@ -26,6 +26,9 @@ pub struct CurrentWorkGroup {
 pub struct CurrentWork {
     /// Active Plans by their most recently updated Document, then the group without a Plan.
     pub groups: Vec<CurrentWorkGroup>,
+    /// Live workflow guides and topic instructions, after the open-ticket group.
+    #[serde(default)]
+    pub instructions: Vec<DocumentSummary>,
     /// Documents linked to a Plan or ticket, none of them an Active Plan or an open ticket.
     pub finished: u32,
     /// Documents with no Plan and no ticket (tickets in Trash do not count).
@@ -34,7 +37,7 @@ pub struct CurrentWork {
     pub trashed: u32,
 }
 
-/// Every live Document with where it belongs. A ticket links a Document when it mentions or
+/// Every live ordinary Document with where it belongs. A ticket links a Document when it mentions or
 /// attaches it (the same links a list row shows), and is open in Todo, In progress or In review.
 /// `?1` includes Activity details, as in every other browsing read.
 const CLASSIFIED: &str = "SELECT d.id AS id, d.updated_at AS updated_at,
@@ -42,7 +45,7 @@ const CLASSIFIED: &str = "SELECT d.id AS id, d.updated_at AS updated_at,
     (SELECT p.id FROM tickets t JOIN plans p ON p.id = t.plan_id WHERE t.trashed = 0 AND t.status IN ({OPEN}) AND p.archived = 0 AND t.id IN (SELECT m.source_id FROM {MENTIONS} m WHERE m.target_id = d.id) ORDER BY p.name, p.id LIMIT 1) AS ticket_plan,
     EXISTS (SELECT 1 FROM tickets t WHERE t.trashed = 0 AND t.status IN ({OPEN}) AND t.id IN (SELECT m.source_id FROM {MENTIONS} m WHERE m.target_id = d.id)) AS open_ticket,
     (EXISTS (SELECT 1 FROM plan_documents pd WHERE pd.document_id = d.id) OR EXISTS (SELECT 1 FROM tickets t WHERE t.trashed = 0 AND t.id IN (SELECT m.source_id FROM {MENTIONS} m WHERE m.target_id = d.id))) AS linked
-    FROM documents d WHERE d.trashed = 0 AND (?1 OR d.originating_activity_id IS NULL OR d.kept = 1)";
+    FROM documents d WHERE d.trashed = 0 AND d.role IS NULL AND (?1 OR d.originating_activity_id IS NULL OR d.kept = 1)";
 
 fn classified() -> String {
     CLASSIFIED
@@ -51,8 +54,8 @@ fn classified() -> String {
 }
 
 impl Workspace {
-    /// The Documents of Active Plans and open tickets, grouped, with the sizes of Finished work
-    /// and of the Documents with no Plan or ticket; read those with
+    /// The Documents of Active Plans and open tickets, grouped, then Workspace instructions.
+    /// Includes the sizes of Finished work and of the Documents with no Plan or ticket. Read those with
     /// [`finished_documents_page`](Self::finished_documents_page) and
     /// [`unlinked_documents_page`](Self::unlinked_documents_page).
     pub fn current_work(&self, include_support: bool) -> Result<CurrentWork, Error> {
@@ -162,8 +165,15 @@ impl Workspace {
                             .cmp(&b.plan.as_ref().map(|p| (&p.name, &p.id)))
                     })
             });
+            let mut statement = self.connection.prepare(&format!(
+                "SELECT {columns} FROM documents d WHERE d.trashed = 0 AND d.role IS NOT NULL ORDER BY d.role = 'workflow_guide' DESC, d.updated_at DESC, d.id"
+            ))?;
+            let instructions = statement
+                .query_map([], |row| summary_from_row(row, None))?
+                .collect::<Result<_, _>>()?;
             Ok(CurrentWork {
                 groups: groups.into_iter().map(|(_, group)| group).collect(),
+                instructions,
                 finished,
                 unlinked,
                 trashed,
@@ -171,8 +181,8 @@ impl Workspace {
         })
     }
 
-    /// Finished work: linked Documents none of whose links is an Active Plan or an open
-    /// ticket, most recently updated first.
+    /// Finished work: ordinary linked Documents with no Active Plan or open ticket,
+    /// most recently updated first.
     pub fn finished_documents_page(
         &self,
         limit: u32,
@@ -187,7 +197,7 @@ impl Workspace {
         )
     }
 
-    /// Documents with no Plan and no ticket, most recently updated first.
+    /// Ordinary Documents with no Plan and no ticket, most recently updated first.
     pub fn unlinked_documents_page(
         &self,
         limit: u32,

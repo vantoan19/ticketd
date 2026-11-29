@@ -134,6 +134,28 @@ POSIX process groups. A wrapper process exiting does not prove all tools stopped
 Archive does not stop execution; trash does. Process pooling and a standalone
 always-running service are not selected for the initial design.
 
+### Account usage outside a Chat
+
+The Agents group reads subscription windows through a bounded adapter probe
+independent of the Chat supervisor's running sessions. The response contains
+only the account display name, plan, time of the read, and reported window
+labels, percentages and resets. The desktop holds it in memory and drops stale
+results as the popup rechecks readiness or the account. Usage probes discard
+provider stderr and do not write account or usage data to the Workspace or logs.
+
+Claude Code's packaged bridge checks its installed CLI against the pinned Agent
+SDK pairing. With a compatible binary, the bridge checks for the SDK's
+experimental structured usage method. It sets `skipBehaviors: true` to skip
+local transcript scanning. The isolated SDK query runs with hooks, tools, MCP and
+session persistence disabled, sends no input and closes after the read. Claude
+Code can return cached or partial windows, so the read time records when the
+bridge answered. The experimental method can disappear or return no usable
+windows. A missing result leaves readiness and sign-in to the usual harness
+checks. Claude Code's [status line](https://code.claude.com/docs/en/statusline)
+reports limits only after an API response. The popup can read available
+subscription windows before that response through the
+[Agent SDK usage addition](https://github.com/anthropics/claude-agent-sdk-typescript/blob/main/CHANGELOG.md#03169).
+
 ### Harness registration and Step readers
 
 The plug-in design moves native tool decoding into Step readers in
@@ -418,10 +440,15 @@ rules. Agent attribution never substitutes for Chat identity or permission.
 
 `ticketd-chat-host` builds that context as text from the Chat's current links
 (`context`) and finds the CLI the same way Settings does (`cli`). The text names
-each record, the command that returns it, and the bundled `chat` guide; it holds no
-record content and the host writes nothing into harness settings, skills or hooks.
-When links change, the next new turn of a live session carries the context again,
-and a resumed native session gets it when it differs from what it was last given.
+each linked record, the command that returns it, the bundled `chat` guide, and
+the topics with instructions and their CLI commands. The first recorded
+submission freezes the active workflow guide, or its absence, for that Chat.
+The host carries the Markdown as ordinary message context, with the guide's title
+in the context Step and only the person's input in the transcript. When links
+change, the next new turn of a live session carries the context again, using the
+same guide. A resumed native session gets the context when it differs from what
+it was last given. Automation agent Chats take the same path. See
+[ADR 0032](adr/0032-chats-keep-their-first-workflow-guide.md).
 Agents change records only by running the CLI. At the end of a Turn, the core keeps
 the status moves and Activities attributed to it with the transcript. The host
 starts each harness process with the Chat's ID in `TICKETD_CHAT_ID` (only the ID);
@@ -805,7 +832,10 @@ embedded, Document, draft, Undo and Trash usage from one read snapshot. Literal
 filename/metadata search and in-use/unused filtering run in core before paging;
 current-ticket context ranks related files ahead of recent workspace uploads.
 Ranking never turns linked Document files into direct ticket associations.
-Desktop library and insertion search use this same query as the independent CLI.
+The insertion picker and CLI use this query. The Files view uses
+`Workspace::search_files` to group matches by display name, original filename or
+file ID first, then by matching ticket titles, ticket references and Plan names.
+Filename search within Quarantine keeps its storage scope and recovery actions.
 Display-name changes use `rename_attachment` and the retryable write interface;
 they never rewrite Markdown labels, original filenames, upload outcomes or bytes.
 
@@ -1090,6 +1120,8 @@ Record versions are outside the MVP. An editor may send the title, body or Docum
 
 Request IDs prevent repeated execution after a lost response; they do not prevent overwrites by different requests. Successful request outcomes are retained indefinitely in the MVP and included in backups. Replays return original results, not current ticket state.
 
+Plan wrap-up moves require the expected Plan assignment, which can be no Plan. The core checks it in the write transaction. If a move or its retry finds a different assignment, the entire batch rolls back. Retry returns the original outcome for any batch that already committed. Undo restores only tickets whose current assignment matches the move's destination and reports the tickets it skipped.
+
 ## Workspace and persistence
 
 One default workspace lives in the operating system's application-data directory, outside project checkouts. The database holds tickets, project registrations, Plans, Activities, tags, relationships, ticket history, and successful request outcomes. Project checkout paths locate repositories; they do not select a different database. Multiple selectable workspaces are outside the MVP.
@@ -1157,16 +1189,17 @@ The code lives in `ticketd_core::source`, from the inside out:
 - **Engine** (`engine.rs`): the only caller of connectors. It validates
   configuration, walks pages with a progress guard, de-duplicates by external
   identity, bounds previews, and holds no database handle.
-- **Connectors** translate tracker data. The built-in GitHub connector uses a
-  `gh` process seam for repository picker results with the active github.com
-  login. Operations and configurations still being migrated use the
-  `HttpTransport` seam. Both have deterministic fixtures.
-  [ADR 0028](adr/0028-github-goes-through-the-github-cli.md) describes the move
-  to one GitHub integration through the GitHub CLI. Linear implements the
+- **Connectors** translate tracker data. The built-in GitHub connector uses
+  a bounded, non-interactive `gh` process to resolve credentials. Its HTTPS
+  client follows validated same-origin redirects for GET requests. It shares a
+  bounded conditional REST cache scoped to the verified credential, batches
+  issue conversation probes with GraphQL, and pauses a rate-limited host and
+  API bucket until reset. Issue publication is dispatched once and returns the
+  original response to the publication workflow.
+  [ADR 0028](adr/0028-github-goes-through-the-github-cli.md) explains the transport
+  and account selection. Linear implements the
   Rust SDK's `Extension` trait and uses the same process adapter as locally
-  installed or linked extensions. GitHub uses the person's own credential
-  (environment token or `gh auth token`), which is never stored, exported,
-  backed up, logged, or sent to any host other than the API.
+  installed or linked extensions.
 - **Workflows** (`source/tracking.rs`, `publication.rs`, `takeover.rs`,
   `conversation.rs`, `freshness.rs`, `connect_source.rs`, and `mod.rs` for saved configuration):
   methods on `Workspace` that call the engine first and then write in one short
@@ -1179,29 +1212,42 @@ instructions, settings fields and summary, required target, and network hosts.
 Clients render those descriptions using their own components. Saving a source
 caches its description locally so existing tickets can still name their source.
 
-Each device stores its named source connections in `source_connections`. The
-verified account and site are unique per provider. A connection check returns
-the account, site, discovery parts, filters, and publication destinations. The
-core caches successful answers for offline routing and previews. GitHub can
-use the active GitHub CLI account, a named account already signed in with it,
-or a connection-specific token override such as `TICKETD_SOURCE_GITHUB_2_TOKEN`.
-GitHub binds a checked connection to the authenticated account's numeric ID.
-A same-site authenticated check for the saved login upgrades an older binding.
-Each request that can change authority checks the saved account and site first.
-When upgrading a pre-connection Workspace that used GitHub Enterprise, keep its
-`TICKETD_GITHUB_API_URL` configured for the first open. The old format recorded
-no API URL. The upgrade uses the configured endpoint first, then a distinct
-known issue host if there is one. GitHub recovery uses tracker time recorded
-before dispatch. For an older attempt with no tracker time, only a complete
-listing with no issues in its destination can clear the attempt as not created.
-A listing with issues can still supply candidates for review.
+Extensions store their named, device-local source connections in
+`source_connections`. A connection check returns the verified account, site,
+discovery parts, filters and publication destinations. The core caches those
+answers for offline routing and previews.
 
-External identity uses the provider and its stable opaque ID. A device refreshes a ticket
-through its local discovery connection, or the first saved connection that
-covers the issue's part. Tickets with no covering connection keep their cached
-source content. Connection settings, discovery affinity and refresh scheduling
-stay off portable backups, SQLite exports, and Workspace sync. A restore keeps
-the destination device's settings. The private copy taken before a migration
+The built-in GitHub integration stores issue import rules and refresh coverage
+per repository. A Project may choose a GitHub CLI login for a repository host.
+The host and optional login bind the engine to one checked credential for a
+workflow. Ticketd keeps tokens out of storage, exports, backups, logs and
+diagnostics. Account choices store the login name. Publication additionally
+records the verified account ID, original site, and tracker clock before
+dispatch so recovery can verify that same account. For an older attempt with
+no tracker clock, only a complete listing with no issues in its destination
+can clear the attempt as not created. A listing with issues can still supply
+candidates for review.
+
+Format 110 copies GitHub rules, refresh observations, ticket bindings, and
+original publication context from Source connections. It leaves ticket
+identity and authority in place. When legacy connections overlap, their
+observations remain separate until the account and filters match the selected
+rule. Only matching observations can establish discovery coverage. An active-login check after migration proposes or applies Project
+login choices. Conflicting filters, unverifiable accounts, and repositories
+without an active Project can keep their migration notices until reviewed.
+The migration ladder performs its writes without starting the GitHub CLI.
+
+External identity uses the provider and its stable opaque ID. A GitHub issue
+uses its saved repository rule when one applies. Device-local ticket bindings
+keep previously tracked issues current after publication or a repository
+transfer outside the import rules. A refresh routed through a ticket binding
+reads tracked issues only. An explicit repository removal stops refresh for
+its tickets and keeps their cached source content and local work. An extension
+uses the local discovery connection or the first saved connection that covers
+the issue's part.
+Repository rules, Project login choices, extension settings, discovery
+affinity and refresh scheduling stay off portable backups, SQLite exports and
+Workspace sync. A restore keeps the destination device's settings. The private copy taken before a migration
 keeps the pre-migration Workspace intact.
 
 An imported ticket stores three things apart, each keyed by the ticket:

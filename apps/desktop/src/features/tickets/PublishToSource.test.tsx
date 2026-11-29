@@ -278,6 +278,36 @@ test("Publish stays in place while the preview reads again after an edit", async
   ).toBeTruthy();
 });
 
+test("a Project change hides the previous publication action while GitHub is checked again", async () => {
+  bridgeAnswers(eligible);
+  const props = {
+    projects: [],
+    plans: [],
+    onSaved: () => {},
+    refresh: async () => {},
+  };
+  const { rerender } = render(
+    <TicketProperties ticket={ticket()} {...props} />,
+  );
+  await screen.findByRole("button", { name: /Publish to GitHub/ });
+  bridge.invoke.mockImplementation(async (command: string) =>
+    command === "list_sources"
+      ? [githubEntry]
+      : command === "preview_publication"
+        ? new Promise(() => {})
+        : [],
+  );
+  rerender(
+    <TicketProperties
+      ticket={ticket({ project_id: "changes-destination" })}
+      {...props}
+    />,
+  );
+  expect(
+    screen.queryByRole("button", { name: /Publish to GitHub/ }),
+  ).toBeNull();
+});
+
 test("workspace links open the core preflight with affected files and no publication action", async () => {
   const message =
     "Workspace-only attachment links cannot be published. Remove or replace links in the description, or export Markdown with files.";

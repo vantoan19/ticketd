@@ -29,7 +29,11 @@ const EXPORTED: &[(&str, &str)] = &[
     ("entities", "id, kind"),
     (
         "documents",
-        "id, title, body, created_at, updated_at, trashed, originating_activity_id, kept, summary",
+        "id, title, body, created_at, updated_at, trashed, originating_activity_id, kept, summary, role",
+    ),
+    (
+        "workspace_instructions",
+        "id, active_guide_id, trashed_guide_id",
     ),
     ("context_mentions", "source_id, target_id, passage"),
     (
@@ -98,12 +102,16 @@ const EXPORTED: &[(&str, &str)] = &[
         "provider, last_attempt_at, last_refreshed_at, error_code, error_message, failing_since, retry_after, last_checked_tickets",
     ),
     (
+        "github_publication_context",
+        "attempt_id, host, login, account_key, tracker_started_at",
+    ),
+    (
         "publication_attempts",
         "id, ticket_id, provider, destination, title, body, status, started_at, lease_expires_at, updated_at, failure_code, failure_message, external_id, locator, display, url, partition, destination_host, destination_site_unconfirmed",
     ),
     (
         "chats",
-        "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, muted, effective_settings, created_at, automation_run_id, restart_notice, title_is_custom",
+        "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, muted, effective_settings, created_at, automation_run_id, restart_notice, workflow_guide, title_is_custom",
     ),
     ("chat_links", "chat_id, kind, target_id"),
     (
@@ -189,6 +197,11 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
         "attachment_drafts",
         "device-local retention of recoverable drafts",
     ),
+    ("attachment_opens", "device-local file viewing history"),
+    (
+        "attachment_pdf_pages",
+        "page counts derived from local PDF previews",
+    ),
     (
         "attachment_workspace",
         "the identity of this installation's attachment storage, not content",
@@ -226,6 +239,42 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
     (
         "embedded_attachments",
         "an index derived from the files linked in Markdown",
+    ),
+    (
+        "github_repository_rules",
+        "device-local GitHub issue import rules",
+    ),
+    (
+        "github_repository_status",
+        "device-local GitHub repository refresh scheduling and coverage",
+    ),
+    (
+        "github_project_logins",
+        "device-local GitHub login choices for Projects",
+    ),
+    (
+        "github_legacy_accounts",
+        "device-local migration records for GitHub accounts",
+    ),
+    (
+        "github_legacy_repository_rules",
+        "device-local GitHub import rules pending review",
+    ),
+    (
+        "github_legacy_status",
+        "device-local GitHub refresh status before migration",
+    ),
+    (
+        "github_legacy_ticket_bindings",
+        "device-local GitHub discovery affinity before migration",
+    ),
+    (
+        "github_ticket_bindings",
+        "device-local GitHub ticket refresh bindings",
+    ),
+    (
+        "github_tracked_status",
+        "device-local refresh status for GitHub tickets outside import rules",
     ),
     ("last_backup", "device-local record of the last backup"),
     ("plan_graph_fts", "a search index derived from Plans"),

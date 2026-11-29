@@ -15,10 +15,12 @@ import {
   type Ticket,
   type TicketSource,
 } from "@/lib/api/client";
+import type { RefreshReport } from "@/lib/api/sources";
 import { SourceFilter } from "./SourceFilter";
 import { SourceDescription } from "./ReadOnlySource";
 import { TicketDetails } from "./TicketDetails";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { SourcePill, TicketList } from "./TicketList";
 import { TicketProperties } from "./TicketProperties";
 import { freshness, sourceLocation, sourceState } from "./ticket-source";
@@ -385,7 +387,7 @@ test("a local ticket with retained provenance reads Local and names the issue it
   expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
 });
 
-test("an externally owned description is a read-only source card without editing controls", () => {
+test("an externally owned description is a read-only source card without editing controls", async () => {
   bridge.invoke.mockResolvedValue([]);
   render(<DetailsFixture value={ticket()} />);
   const card = screen.getByRole("region", {
@@ -407,9 +409,63 @@ test("an externally owned description is a read-only source card without editing
   ).toBe("https://github.com/acme/api/issues/98");
   fireEvent.click(screen.getByRole("button", { name: ticket().title }));
   expect(screen.getByText("GitHub owns this title.")).toBeTruthy();
+  const editTitle = within(
+    screen.getByRole("dialog", { name: "Read-only title" }),
+  ).getByRole("link", { name: "Edit on GitHub" });
+  const issue = "https://github.com/acme/api/issues/98";
+  expect(editTitle.getAttribute("href")).toBe(issue);
+  fireEvent.click(editTitle);
+  await waitFor(() => expect(opener.openUrl).toHaveBeenCalledWith(issue));
   fireEvent.keyDown(document, { key: "Escape" });
   fireEvent.click(within(card).getByText("Described on GitHub"));
   expect(screen.getByText("GitHub owns this description.")).toBeTruthy();
+});
+
+test("the Source popup keeps Discovery settings available during a ticket refresh", async () => {
+  const { promise, resolve } = deferred<RefreshReport>();
+  bridge.invoke.mockImplementation((command: string) =>
+    command === "refresh_sources" ? promise : Promise.resolve([]),
+  );
+  const openSettings = vi.fn();
+  render(
+    <SourceActivityContext.Provider
+      value={{
+        refreshing: false,
+        sources: [],
+        entries: [githubSource],
+        intervalSecs: null,
+        openSettings,
+        refreshAll: async () => {},
+      }}
+    >
+      <DetailsFixture value={ticket()} />
+    </SourceActivityContext.Provider>,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Explain read-only description" }),
+  );
+  const popup = within(
+    await screen.findByRole("dialog", { name: "Read-only description" }),
+  );
+  const refreshButton = popup.getByRole("button", { name: "Refresh" });
+  const discovery = popup.getByRole("button", { name: "Discovery settings" });
+  expect(popup.getAllByRole("button")).toEqual([refreshButton, discovery]);
+  fireEvent.click(refreshButton);
+  expect(refreshButton).toHaveProperty("disabled", true);
+  expect(popup.getByText("Refreshing GitHub…")).toBeTruthy();
+  expect(bridge.invoke).toHaveBeenCalledWith("refresh_sources", {
+    ticket: "T-KQ1",
+  });
+  fireEvent.click(discovery);
+  expect(openSettings).toHaveBeenCalledWith("github");
+  resolve({
+    imported: [],
+    updated: [],
+    unchanged: 1,
+    failures: [],
+    refreshed_at: "2026-02-02T00:00:00Z",
+  });
+  await waitFor(() => expect(refreshButton).toHaveProperty("disabled", false));
 });
 
 test.each([3, 4])(

@@ -28,7 +28,7 @@ import {
   type ExistingChoice,
 } from "./ExistingAttachments";
 import { FileIcon } from "./AttachmentThumbnail";
-import { fileType } from "./file-words";
+import { fileType, purged } from "./file-words";
 import { formatSize } from "./format-size";
 import { useNativeFileDrop } from "./use-native-file-drop";
 import { UploadRecovery, type UploadRecord } from "./upload-recovery";
@@ -87,6 +87,7 @@ export function AttachmentPicker({
   /** The name of the file a replacement swaps out: titles "Replace notes.txt". */
   replacing?: string | undefined;
   onOpenChange: (open: boolean) => void;
+  /** In store mode, reports a completed upload even after the picker closes. */
   onPick: (
     file: Attachment,
     requestId: string,
@@ -95,6 +96,7 @@ export function AttachmentPicker({
   capture?: { sources: CaptureSource[] } | undefined;
   single?: boolean;
 }) {
+  const store = purpose === "store";
   const [tab, setTab] = useState<"upload" | "existing" | "drive">("upload");
   const [existing, setExisting] = useState<ExistingChoice[]>([]);
   const [driveFiles, setDriveFiles] = useState<DriveChoice[]>([]);
@@ -248,8 +250,9 @@ export function AttachmentPicker({
           // Persist the original identity and clipboard bytes before starting any effect.
           await journal?.put(next);
           if (isCanceled(next)) continue;
-          next.stored = next.stored
-            ? await attachments.inspect(next.stored.id)
+          const alreadyStored = next.stored;
+          next.stored = alreadyStored
+            ? await attachments.inspect(alreadyStored.id)
             : await attachments.upload(
                 next.source,
                 next.requestId,
@@ -259,11 +262,13 @@ export function AttachmentPicker({
                 },
                 next.destination,
               );
+          const unavailable = purged(next.stored);
+          // The native upload has committed. Report it before the recovery
+          // journal or the dialog's canceled session can stop the picker.
+          if (store && !alreadyStored && !unavailable)
+            await pick.current(next.stored, next.linkRequestId);
           await journal?.put(next);
-          if (
-            next.stored.purge_state === "purged" ||
-            next.stored.purge_state === "pending"
-          )
+          if (unavailable)
             throw new Error(
               next.stored.purge_state === "purged"
                 ? "This file was deleted permanently. Choose it again from your computer."
@@ -274,20 +279,24 @@ export function AttachmentPicker({
             update();
             continue;
           }
-          next.state = "attaching";
-          update();
-          const later = attempts.current
-            .filter((row) => row.state === "inserted" && row.order > next.order)
-            .sort((left, right) => left.order - right.order)[0];
-          await pick.current(
-            next.stored,
-            next.linkRequestId,
-            later?.stored?.id,
-          );
-          if (insertion.current !== currentInsertion) {
-            next.state = "canceled";
+          if (!store) {
+            next.state = "attaching";
             update();
-            continue;
+            const later = attempts.current
+              .filter(
+                (row) => row.state === "inserted" && row.order > next.order,
+              )
+              .sort((left, right) => left.order - right.order)[0];
+            await pick.current(
+              next.stored,
+              next.linkRequestId,
+              later?.stored?.id,
+            );
+            if (insertion.current !== currentInsertion) {
+              next.state = "canceled";
+              update();
+              continue;
+            }
           }
           next.state = "inserted";
           await journal?.remove(next.requestId);
@@ -423,7 +432,7 @@ export function AttachmentPicker({
   }
   const dropFailure = useNativeFileDrop(
     dropTarget,
-    open && (tab === "upload" || purpose === "store"),
+    open && (tab === "upload" || store),
     (paths) => enqueue(paths),
     setOver,
   );
@@ -582,6 +591,8 @@ export function AttachmentPicker({
       .then(async (result) => {
         if (result.attachment) {
           row.stored = result.attachment;
+          if (store && !purged(row.stored))
+            await pick.current(row.stored, row.linkRequestId);
           await (await loadRecovery())?.put(row);
           delete row.failure;
           row.note = "The upload finished. Retry to add it.";
@@ -596,7 +607,6 @@ export function AttachmentPicker({
       })
       .finally(() => setBusy(false));
   }
-  const store = purpose === "store";
   const title = store
     ? "Add files"
     : replacing

@@ -1,102 +1,76 @@
-//! Read GitHub through the user's CLI. Raw process output stays at this seam.
+//! Resolve credentials and sign in through the user's GitHub CLI.
 
-use std::{collections::BTreeMap, io, process::Stdio, time::Duration};
+use std::{io, process::Stdio, time::Duration};
 
-use tokio::{io::AsyncReadExt, process::Command};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+    process::Command,
+};
 
-use super::{SourceError, classify, missing_credential, transport::HttpResponse};
+use super::{SourceError, credentials::Secret, missing_credential};
 
-const TIMEOUT: Duration = Duration::from_secs(30);
-const BODY_LIMIT: u64 = 16 * 1024 * 1024;
+const TOKEN_LIMIT: u64 = 8 * 1024;
 const STDERR_LIMIT: u64 = 64 * 1024;
-pub(super) const PROGRAMS: [&str; 4] = [
+const PROGRAMS: [&str; 4] = [
     "gh",
     "/opt/homebrew/bin/gh",
     "/usr/local/bin/gh",
     "/usr/bin/gh",
 ];
 
-pub(super) struct Output {
-    pub(super) success: bool,
-    pub(super) stdout: Vec<u8>,
-    pub(super) stderr: Vec<u8>,
+struct Output {
+    success: bool,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
 }
 
-type Runner = dyn Fn(&[&str]) -> Result<Output, SourceError> + Send + Sync;
+#[derive(Clone, Copy)]
+enum Authentication {
+    Ambient,
+    NamedLookup,
+}
 
-pub(super) struct GhApi(Box<Runner>);
-
-impl GhApi {
-    pub(super) fn new(
-        run: impl Fn(&[&str]) -> Result<Output, SourceError> + Send + Sync + 'static,
-    ) -> Self {
-        Self(Box::new(run))
-    }
-
-    pub(super) fn system() -> Self {
-        Self::new(run)
-    }
-
-    pub(super) fn get(
-        &self,
-        host: &str,
-        endpoint: &str,
-        subject: &str,
-    ) -> Result<HttpResponse, SourceError> {
-        let output = (self.0)(&["api", "--hostname", host, "--include", endpoint])?;
-        if let Some(response) = parse_response(output.stdout)
-            && (output.success || response.status >= 300)
-        {
-            return classify(response, subject);
+pub(super) fn token(
+    host: &str,
+    account: Option<&str>,
+    timeout: Duration,
+) -> Result<Secret, SourceError> {
+    let mut args = vec!["auth", "token", "--hostname", host];
+    let auth = match account {
+        Some(account) => {
+            args.extend(["--user", account]);
+            Authentication::NamedLookup
         }
+        None => Authentication::Ambient,
+    };
+    let output = run(&args, auth, timeout)?;
+    if !output.success {
         let stderr = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
-        if stderr.contains("gh auth login") || stderr.contains("gh_token environment variable") {
-            return Err(missing_credential());
+        if let Some(account) = account {
+            if stderr.contains("unknown flag") && stderr.contains("--user") {
+                return Err(SourceError::Unauthenticated(
+                        "A pinned GitHub login requires GitHub CLI 2.40 or later. Update the GitHub CLI and try again.".into(),
+                    ));
+            }
+            return Err(SourceError::Unauthenticated(format!(
+                "The GitHub CLI login {account} is unavailable on {host}. Run `gh auth login --hostname {host}` to sign in."
+            )));
         }
-        if output.success {
-            return Err(SourceError::Protocol(
-                "the GitHub CLI response had no HTTP headers".into(),
-            ));
-        }
-        Err(SourceError::Unavailable(
-            "could not reach GitHub through the GitHub CLI".into(),
-        ))
+        return Err(missing_credential());
     }
+    let token = std::str::from_utf8(&output.stdout)
+        .ok()
+        .map(str::trim)
+        .filter(|token| !token.is_empty() && token.bytes().all(|byte| byte.is_ascii_graphic()))
+        .ok_or_else(missing_credential)?;
+    Ok(Secret::new(token))
 }
 
-fn parse_response(mut stdout: Vec<u8>) -> Option<HttpResponse> {
-    let mut end = 0;
-    let mut separator = 0;
-    for line in stdout.split_inclusive(|byte| *byte == b'\n') {
-        if matches!(line, b"\n" | b"\r\n") {
-            separator = line.len();
-            break;
-        }
-        end += line.len();
-    }
-    if separator == 0 {
-        return None;
-    }
-    let mut lines = std::str::from_utf8(&stdout[..end]).ok()?.lines();
-    let (version, rest) = lines.next()?.split_once(' ')?;
-    if !version.starts_with("HTTP/") {
-        return None;
-    }
-    let status = rest.split_whitespace().next()?.parse().ok()?;
-    let mut headers = BTreeMap::new();
-    for line in lines {
-        let (name, value) = line.split_once(':')?;
-        headers.insert(name.to_ascii_lowercase(), value.trim().to_owned());
-    }
-    let body = stdout.split_off(end + separator);
-    Some(HttpResponse {
-        status,
-        headers,
-        body,
-    })
-}
+pub(in crate::source) const NOT_INSTALLED: &str =
+    "the GitHub CLI (gh) was not found. Install it to use GitHub";
+const TIMED_OUT: &str = "the GitHub CLI request timed out";
 
-fn run(args: &[&str]) -> Result<Output, SourceError> {
+fn run(args: &[&str], auth: Authentication, timeout: Duration) -> Result<Output, SourceError> {
     // The connector is synchronous, including when called by a Tokio worker.
     std::thread::scope(|scope| {
         std::thread::Builder::new()
@@ -106,7 +80,7 @@ fn run(args: &[&str]) -> Result<Output, SourceError> {
                     .enable_all()
                     .build()
                     .map_err(process_error)?;
-                runtime.block_on(run_with_timeout(&PROGRAMS, args, TIMEOUT))
+                runtime.block_on(run_with_timeout(&PROGRAMS, args, auth, timeout))
             })
             .map_err(process_error)?
             .join()
@@ -116,28 +90,157 @@ fn run(args: &[&str]) -> Result<Output, SourceError> {
     })
 }
 
+fn command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    command
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_PAGER", "")
+        .env("GH_TELEMETRY", "false")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env("GH_NO_EXTENSION_UPDATE_NOTIFIER", "1")
+        .env("NO_COLOR", "1")
+        .env_remove("CLICOLOR_FORCE")
+        .env_remove("GH_DEBUG")
+        .env_remove("GH_FORCE_TTY");
+    #[cfg(windows)]
+    command.creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0);
+    command
+}
+
+pub(in crate::source) async fn sign_in(
+    host: &str,
+    mut canceled: tokio::sync::watch::Receiver<bool>,
+    mut code: impl FnMut(String) -> Result<(), SourceError>,
+    mut browser: impl FnMut(String) -> Result<(), SourceError>,
+) -> Result<(), SourceError> {
+    if host.contains(':') {
+        return Err(SourceError::Unauthenticated(format!(
+            "GitHub CLI browser sign-in needs a host without a port. For {host}, use credentials stored by gh for the hostname or set GH_ENTERPRISE_TOKEN and restart ticketd."
+        )));
+    }
+    let expected = url::Url::parse(&format!("https://{host}/login/device"))
+        .map_err(|_| SourceError::Unavailable("the GitHub sign-in host is invalid".into()))?;
+    let mut child = None;
+    for program in PROGRAMS {
+        match command(program)
+            .args(["auth", "login", "--web", "--hostname", host])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+        {
+            Ok(process) => {
+                child = Some(process);
+                break;
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(process_error(error)),
+        }
+    }
+    let mut child = child.ok_or_else(|| SourceError::Unavailable(NOT_INSTALLED.into()))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| missing_output("stderr"))?;
+    let mut lines = BufReader::new(stderr.take(STDERR_LIMIT)).lines();
+    let finished = tokio::time::timeout(Duration::from_secs(900), async {
+        let mut sent_code = false;
+        let mut opened = false;
+        let mut environment_override = None;
+        while let Some(line) = lines.next_line().await.map_err(process_error)? {
+            environment_override = environment_override.or_else(|| sign_in_override(&line));
+            if !sent_code
+                && let Some((_, value)) = line.split_once("First copy your one-time code:")
+                && let Some((first, last)) = value.trim().split_once('-')
+                && [first, last].into_iter().all(|part| {
+                    part.len() == 4
+                        && part
+                            .bytes()
+                            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+                })
+            {
+                code(value.trim().to_owned())?;
+                sent_code = true;
+            }
+            if !opened
+                && let Some((_, value)) =
+                    line.split_once("Open this URL to continue in your web browser:")
+                && let Ok(url) = url::Url::parse(value.trim())
+            {
+                if url == expected {
+                    browser(expected.to_string())?;
+                    opened = true;
+                } else if uses_web_app_authorization(&expected, &url) {
+                    return Err(SourceError::Unauthenticated(format!(
+                        "This GitHub host uses browser callback sign-in. Run `gh auth login --web --hostname {host}` in a terminal."
+                    )));
+                }
+            }
+        }
+        if child.wait().await.map_err(process_error)?.success() {
+            Ok(())
+        } else if let Some(variable) = environment_override {
+            Err(SourceError::Unauthenticated(format!(
+                "GitHub CLI uses {variable} for authentication. Clear that variable and restart ticketd to sign in, or replace it with a valid token."
+            )))
+        } else {
+            Err(SourceError::Unauthenticated(
+                "GitHub sign-in did not finish. Try again.".into(),
+            ))
+        }
+    });
+    tokio::select! {
+        result = finished => result.map_err(|_| SourceError::Unavailable("GitHub sign-in timed out. Try again.".into()))?,
+        _ = canceled.wait_for(|value| *value) => Err(SourceError::RefreshCanceled),
+    }
+}
+
+fn uses_web_app_authorization(expected: &url::Url, proposed: &url::Url) -> bool {
+    proposed.origin() == expected.origin()
+        && proposed.path() == "/login/oauth/authorize"
+        && proposed.username().is_empty()
+        && proposed.password().is_none()
+}
+
+fn sign_in_override(line: &str) -> Option<&'static str> {
+    let variable = line
+        .strip_prefix("The value of the ")?
+        .strip_suffix(" environment variable is being used for authentication.")?;
+    [
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_ENTERPRISE_TOKEN",
+        "GITHUB_ENTERPRISE_TOKEN",
+    ]
+    .into_iter()
+    .find(|known| *known == variable)
+}
+
 async fn run_with_timeout(
     programs: &[&str],
     args: &[&str],
+    auth: Authentication,
     timeout: Duration,
 ) -> Result<Output, SourceError> {
     for program in programs {
-        let mut command = Command::new(program);
+        let mut command = command(program);
         command
             .args(args)
-            .env("GH_PROMPT_DISABLED", "1")
-            .env("GH_PAGER", "")
-            .env("GH_TELEMETRY", "false")
-            .env("NO_COLOR", "1")
-            .env_remove("CLICOLOR_FORCE")
-            .env_remove("GH_DEBUG")
-            .env_remove("GH_FORCE_TTY")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        #[cfg(windows)]
-        command.creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0);
+        if !matches!(auth, Authentication::Ambient) {
+            for key in [
+                "GH_TOKEN",
+                "GITHUB_TOKEN",
+                "GH_ENTERPRISE_TOKEN",
+                "GITHUB_ENTERPRISE_TOKEN",
+            ] {
+                command.env_remove(key);
+            }
+        }
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
@@ -154,8 +257,8 @@ async fn run_with_timeout(
         let output = tokio::time::timeout(timeout, async {
             tokio::try_join!(
                 child.wait(),
-                read_output(stdout.take(BODY_LIMIT + 1), BODY_LIMIT),
-                read_output(stderr.take(STDERR_LIMIT + 1), STDERR_LIMIT)
+                read_output(stdout.take(TOKEN_LIMIT + 1), TOKEN_LIMIT),
+                read_output(stderr.take(STDERR_LIMIT + 1), STDERR_LIMIT),
             )
         })
         .await;
@@ -168,14 +271,12 @@ async fn run_with_timeout(
                 });
             }
             Ok(Err(error)) => process_error(error),
-            Err(_) => SourceError::Unavailable("the GitHub CLI request timed out".into()),
+            Err(_) => SourceError::Unavailable(TIMED_OUT.into()),
         };
         let _ = child.kill().await;
         return Err(error);
     }
-    Err(SourceError::Unavailable(
-        "the GitHub CLI (gh) was not found. Install it to use GitHub".into(),
-    ))
+    Err(SourceError::Unavailable(NOT_INSTALLED.into()))
 }
 
 async fn read_output(
@@ -203,9 +304,31 @@ fn missing_output(stream: &str) -> SourceError {
     SourceError::Unavailable(format!("could not capture GitHub CLI {stream}"))
 }
 
+#[cfg(test)]
+#[test]
+fn only_the_configured_github_host_can_report_web_app_authorization() {
+    let expected = url::Url::parse("https://github.example/login/device").unwrap();
+    for (address, fallback) in [
+        (
+            "https://github.example/login/oauth/authorize?state=fixture",
+            true,
+        ),
+        ("https://github.example/login/device", false),
+        ("http://github.example/login/oauth/authorize", false),
+        ("https://other.example/login/oauth/authorize", false),
+        ("https://user@github.example/login/oauth/authorize", false),
+    ] {
+        assert_eq!(
+            uses_web_app_authorization(&expected, &url::Url::parse(address).unwrap()),
+            fallback
+        );
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    const TIMEOUT: Duration = Duration::from_secs(30);
 
     #[tokio::test]
     async fn runs_with_machine_readable_output_and_preserves_failures() {
@@ -216,6 +339,7 @@ mod tests {
                 "printf '%s:%s:%s:%s:%s' \"$GH_PROMPT_DISABLED\" \"$GH_PAGER\" \"$NO_COLOR\" \"$CLICOLOR_FORCE\" \"$0\"; printf 'failure detail' >&2; exit 1",
                 "repos/acme/widgets/issues?state=open&per_page=20",
             ],
+            Authentication::Ambient,
             TIMEOUT,
         )
         .await
@@ -233,6 +357,7 @@ mod tests {
         let error = run_with_timeout(
             &["/bin/sh"],
             &["-c", "while :; do :; done"],
+            Authentication::Ambient,
             Duration::from_millis(20),
         )
         .await

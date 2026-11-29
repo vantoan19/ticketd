@@ -1,0 +1,646 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { invoke } from "@tauri-apps/api/core";
+import { afterEach, expect, test, vi } from "vitest";
+import type {
+  AttachmentBrowseRow,
+  AttachmentFamily,
+  AttachmentHome,
+} from "@/lib/api/attachments";
+import { bridgeDefault } from "@/test/bridge-defaults";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { AttachmentLibrary } from "./AttachmentLibrary";
+import { AttachmentPreview } from "./AttachmentPreview";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
+
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+  localStorage.clear();
+});
+
+const plan = { id: "release-plan", name: "Release", archived: false };
+const home = {
+  kind: "ticket",
+  id: "review-ticket",
+  reference: "T-REVIEW",
+  title: "Review the release",
+  status: "In review",
+  plan,
+} satisfies AttachmentHome;
+function row(name: string, id = name): AttachmentBrowseRow {
+  return {
+    attachment: {
+      id,
+      display_name: name,
+      original_filename: "trace.log",
+      size_bytes: 4,
+      kind: "local_snapshot",
+      locator: `${id}/bytes/trace.log`,
+    },
+    family: "text",
+    home,
+    used_in: 1,
+    legacy_drafts_pending: false,
+    pdf_pages: null,
+    missing: false,
+    opened: true,
+    last_opened_at: "2026-11-28T00:00:00.000Z",
+  };
+}
+
+test("the Files pane clears the opened file's dot and leaves other rows unread", async () => {
+  const first = row("Baseline trace", "baseline");
+  const second = row("Follow-up trace", "follow-up");
+  const files = [first, second].map((file) => ({
+    ...file,
+    pdf_pages: null,
+    missing: false,
+    opened: false,
+    last_opened_at: null,
+  }));
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "current_work_attachments") {
+      return {
+        current: files.length,
+        groups: [{ plan, files }],
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
+    }
+    if (command === "attachment_preview") {
+      return {
+        attachment: first.attachment,
+        status: "unsupported",
+        message: null,
+        media_type: null,
+        can_open: false,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    }
+    if (command === "record_attachment_open") return "2026-11-28T12:45:00.000Z";
+    return bridgeDefault(command);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  const baseline = await screen.findByRole("button", {
+    name: "Baseline trace",
+  });
+  expect(
+    screen.getByRole("button", {
+      name: "Baseline trace",
+      description: /Not opened yet/,
+    }),
+  ).toBe(baseline);
+  fireEvent.click(baseline);
+  expect(
+    await screen.findByRole("heading", { name: "Baseline trace" }),
+  ).toBeTruthy();
+  await waitFor(() => {
+    expect(
+      screen.queryByRole("button", {
+        name: "Baseline trace",
+        description: /Not opened yet/,
+      }),
+    ).toBeNull();
+  });
+  expect(
+    screen.getByRole("button", {
+      name: "Follow-up trace",
+      description: /Not opened yet/,
+    }),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Baseline trace" })).toBe(baseline);
+});
+
+test("Files opens on Current work, remembers group folds, and switches to Recent", async () => {
+  const planned = row("Release trace");
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "current_work_attachments") {
+      return {
+        current: 2,
+        groups: [
+          { plan, files: [planned] },
+          { plan: null, files: [row("Open work trace")] },
+        ],
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
+    }
+    if (command === "browse_attachments") return [row("Most recent trace")];
+    return bridgeDefault(command);
+  });
+  const view = render(<AttachmentLibrary />, { wrapper: TestReads });
+  expect(
+    await screen.findByRole("radio", { name: /Current work\s*2/ }),
+  ).toHaveProperty("ariaChecked", "true");
+  const release = screen.getByRole("button", { name: /Release\s*1/ });
+  expect(release.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("button", { name: /Open tickets\s*1/ })).toBeTruthy();
+  const file = screen.getByRole("button", { name: "Release trace" });
+  expect(file.tabIndex).toBe(-1);
+  expect(release.tabIndex).toBe(0);
+  release.focus();
+  fireEvent.keyDown(release, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(file);
+  fireEvent.keyDown(file, { key: "k" });
+  expect(document.activeElement).toBe(release);
+  fireEvent.keyDown(release, { key: "ArrowLeft" });
+  expect(release.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("button", { name: "Release trace" })).toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "search_attachments",
+    expect.anything(),
+  );
+  view.unmount();
+
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  expect(
+    (await screen.findByRole("button", { name: /Release\s*1/ })).getAttribute(
+      "aria-expanded",
+    ),
+  ).toBe("false");
+  expect(screen.queryByRole("button", { name: "Release trace" })).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  expect(
+    await screen.findByRole("button", { name: "Most recent trace" }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: /Current work\s*2/ }));
+  expect(screen.getByRole("button", { name: "Open work trace" })).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "Most recent trace" }),
+  ).toBeNull();
+});
+
+test("file rows show the whole file name and tell when and where they were added", async () => {
+  const now = new Date(2026, 10, 28, 18, 0);
+  vi.setSystemTime(now);
+  const pictureName =
+    "Release candidate final screenshot – the Files list in dark mode.png";
+  const today = new Date(2026, 10, 28, 9, 42);
+  const thisWeek = new Date(2026, 10, 25, 8, 0);
+  const earlier = new Date(2026, 10, 12, 8, 0);
+  const dated = (
+    name: string,
+    filename: string,
+    family: AttachmentFamily,
+    size: number,
+    addedAt: Date,
+  ) => {
+    const file = row(name, filename);
+    return {
+      ...file,
+      family,
+      attachment: {
+        ...file.attachment,
+        original_filename: filename,
+        size_bytes: size,
+        added_at: addedAt.toISOString(),
+      },
+    };
+  };
+  const files = [
+    dated(pictureName, "files-dark.png", "image", 4096, today),
+    {
+      ...dated(
+        "Build archive",
+        "build.zip",
+        "archive",
+        11 * 1024 ** 2,
+        thisWeek,
+      ),
+      home: {
+        kind: "document",
+        id: "spec",
+        title: "Release spec",
+        plan,
+        spec: true,
+      },
+    },
+    {
+      ...dated("QA notes", "QA.txt", "text", 472, earlier),
+      home: {
+        kind: "document",
+        id: "qa",
+        title: "QA guide",
+        plan,
+        spec: false,
+      },
+    },
+  ];
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "current_work_attachments") {
+      return {
+        current: files.length,
+        groups: [{ plan, files }],
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
+    }
+    return bridgeDefault(command);
+  });
+  try {
+    render(<AttachmentLibrary />, { wrapper: TestReads });
+    const picture = await screen.findByRole("button", { name: pictureName });
+    expect(within(picture).getByText(pictureName)).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: pictureName,
+        description: `${today.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · T-REVIEW`,
+      }),
+    ).toBe(picture);
+    expect(
+      screen.getByRole("button", {
+        name: "Build archive",
+        description: `${thisWeek.toLocaleDateString(undefined, { weekday: "short" })} · ZIP · 11 MB · Spec`,
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: "QA notes",
+        description: `${earlier.toLocaleDateString(undefined, { day: "numeric", month: "short" })} · Text · 472 B · QA guide`,
+      }),
+    ).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("four files from one home share a row and three files keep their rows", async () => {
+  const now = new Date(2026, 10, 28, 18, 0);
+  const newest = new Date(2026, 10, 28, 9, 42);
+  vi.setSystemTime(now);
+  const releaseFiles = ["Before", "After", "Dark", "Light"].map((name) => {
+    const file = row(name);
+    return {
+      ...file,
+      attachment: {
+        ...file.attachment,
+        ...(name === "Dark" && { added_at: newest.toISOString() }),
+      },
+    };
+  });
+  const notes = ["Questions", "Answers", "Summary"].map((name) => ({
+    ...row(name),
+    home: {
+      kind: "document",
+      id: "review-notes",
+      title: "Review notes",
+      plan,
+      spec: false,
+    },
+  }));
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "current_work_attachments") {
+      return {
+        current: 7,
+        groups: [{ plan, files: [...releaseFiles, ...notes] }],
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
+    }
+    return bridgeDefault(command);
+  });
+  try {
+    render(<AttachmentLibrary />, { wrapper: TestReads });
+    const stack = await screen.findByRole("button", {
+      name: /Review the release.*4 files/,
+      expanded: false,
+    });
+    expect(
+      screen.getByRole("button", {
+        name: /Review the release.*4 files/,
+        description: `4 files · ${newest.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · T-REVIEW`,
+      }),
+    ).toBe(stack);
+    expect(screen.queryByRole("button", { name: "Before" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Questions" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Answers" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Summary" })).toBeTruthy();
+    const group = screen.getByRole("button", { name: /Release\s*7/ });
+    group.focus();
+    fireEvent.keyDown(group, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(stack);
+    fireEvent.keyDown(stack, { key: "j" });
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Questions" }),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("the stack folds by chevron and arrow keys and remembers its open state", async () => {
+  const files = ["Before", "After", "Dark", "Light"].map((name) => row(name));
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "current_work_attachments") {
+      return {
+        current: files.length,
+        groups: [{ plan, files }],
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
+    }
+    return bridgeDefault(command);
+  });
+  const stackName = /Review the release.*4 files/;
+  const view = render(<AttachmentLibrary />, { wrapper: TestReads });
+  const stack = await screen.findByRole("button", {
+    name: stackName,
+    expanded: false,
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Expand stack for Review the release" }),
+  );
+  expect(screen.getByRole("button", { name: stackName, expanded: true })).toBe(
+    stack,
+  );
+  expect(within(stack).getByText("T-REVIEW")).toBeTruthy();
+  expect(within(stack).getByRole("img", { name: "In review" })).toBeTruthy();
+  expect(document.activeElement).toBe(stack);
+  fireEvent.keyDown(stack, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Before" }),
+  );
+  fireEvent.keyDown(screen.getByRole("button", { name: "Before" }), {
+    key: "j",
+  });
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "After" }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Collapse stack for Review the release",
+    }),
+  );
+  expect(document.activeElement).toBe(stack);
+  expect(stack.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("button", { name: "Before" })).toBeNull();
+  fireEvent.keyDown(stack, { key: "ArrowRight" });
+  expect(stack.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("button", { name: "Light" })).toBeTruthy();
+  view.unmount();
+
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  const remembered = await screen.findByRole("button", {
+    name: stackName,
+    expanded: true,
+  });
+  expect(screen.getByRole("button", { name: "Before" })).toBeTruthy();
+  remembered.focus();
+  fireEvent.keyDown(remembered, { key: "ArrowLeft" });
+  expect(remembered.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("button", { name: "Before" })).toBeNull();
+});
+
+test("a stack stays unread until its final file opens in the viewer", async () => {
+  const last = {
+    ...row("Light"),
+    pdf_pages: null,
+    missing: false,
+    opened: false,
+    last_opened_at: null,
+  };
+  const dark = row("Dark");
+  const files = [row("Before"), row("After"), dark, last];
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "current_work_attachments") {
+      return {
+        current: files.length,
+        groups: [{ plan, files }],
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
+    }
+    if (command === "attachment_preview") {
+      const id = args && "id" in args ? args.id : undefined;
+      return {
+        attachment: files.find((file) => file.attachment.id === id)?.attachment,
+        status: "unsupported",
+        message: null,
+        media_type: null,
+        can_open: false,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    }
+    return bridgeDefault(command);
+  });
+  const view = render(
+    <>
+      <AttachmentLibrary />
+    </>,
+    { wrapper: TestReads },
+  );
+  const name = /Review the release.*4 files/;
+  const stack = await screen.findByRole("button", { name, expanded: false });
+  expect(
+    screen.getByRole("button", { name, description: /Not opened yet/ }),
+  ).toBe(stack);
+  fireEvent.keyDown(stack, { key: "ArrowRight" });
+  expect(
+    screen.getByRole("button", {
+      name,
+      expanded: true,
+      description: /Not opened yet/,
+    }),
+  ).toBe(stack);
+
+  const onClose = vi.fn();
+  function withViewer(target: AttachmentBrowseRow["attachment"]) {
+    view.rerender(
+      <>
+        <AttachmentLibrary />
+        <AttachmentPreview
+          target={{ id: target.id }}
+          onClose={onClose}
+          browse={{
+            files: files.map(({ attachment }) => attachment),
+            onSelect: withViewer,
+          }}
+        />
+      </>,
+    );
+  }
+  withViewer(dark.attachment);
+  const darkViewer = await screen.findByRole("dialog", { name: "Dark" });
+  await waitFor(() => {
+    expect(invoke).toHaveBeenCalledWith("attachment_preview", {
+      workspace: "workspace-test",
+      id: last.attachment.id,
+    });
+  });
+  fireEvent.click(within(darkViewer).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(onClose).toHaveBeenCalled());
+  view.rerender(
+    <>
+      <AttachmentLibrary />
+    </>,
+  );
+  expect(
+    screen.getByRole("button", {
+      name,
+      expanded: true,
+      description: /Not opened yet/,
+    }),
+  ).toBe(stack);
+  expect(
+    screen.getByRole("button", {
+      name: "Light",
+      description: /Not opened yet/,
+    }),
+  ).toBeTruthy();
+
+  withViewer(last.attachment);
+  const lightViewer = await screen.findByRole("dialog", { name: "Light" });
+  await waitFor(() => {
+    expect(invoke).toHaveBeenCalledWith("record_attachment_open", {
+      workspace: "workspace-test",
+      id: last.attachment.id,
+    });
+  });
+  fireEvent.click(within(lightViewer).getByRole("button", { name: "Close" }));
+  view.rerender(
+    <>
+      <AttachmentLibrary />
+    </>,
+  );
+  expect(
+    screen.queryByRole("button", { name, description: /Not opened yet/ }),
+  ).toBeNull();
+  expect(screen.getByRole("button", { name, expanded: true })).toBe(stack);
+});
+
+test("Finished work and Unused load on opening, page in, and offer Clean up", async () => {
+  const finished = Array.from({ length: 51 }, (_, i) => ({
+    ...row(`Finished file ${i + 1}`),
+    home: { ...home, id: `finished-ticket-${i}`, status: "Done" },
+  }));
+  const unused = Array.from({ length: 51 }, (_, i) => ({
+    ...row(`Unused file ${i + 1}`),
+    home: null,
+    used_in: 0,
+  }));
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "current_work_attachments")
+      return {
+        current: 0,
+        groups: [],
+        finished: finished.length,
+        unused: unused.length,
+        unused_size_bytes: 204,
+      };
+    if (
+      command === "finished_attachments" ||
+      command === "unused_attachments"
+    ) {
+      const records = command === "finished_attachments" ? finished : unused;
+      const offset = Number((args as { offset?: number })?.offset);
+      return records.slice(offset, offset + 50);
+    }
+    if (command === "attachment_cleanup_reviews") return [];
+    return bridgeDefault(command);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  const finishedFold = await screen.findByRole("button", {
+    name: /Finished work\s*51/,
+  });
+  const unusedFold = screen.getByRole("button", {
+    name: /Unused · 204 B\s*51/,
+  });
+  expect(finishedFold.getAttribute("aria-expanded")).toBe("false");
+  expect(unusedFold.getAttribute("aria-expanded")).toBe("false");
+  const more = screen.getByRole("button", { name: "More library actions" });
+  fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
+  const menu = await screen.findByRole("menu");
+  expect(
+    within(menu).getByRole("menuitem", {
+      name: /^Clean up unused files…\s*51$/,
+    }),
+  ).toBeTruthy();
+  fireEvent.keyDown(menu, { key: "Escape" });
+  expect(invoke).not.toHaveBeenCalledWith(
+    "finished_attachments",
+    expect.anything(),
+  );
+  expect(invoke).not.toHaveBeenCalledWith(
+    "unused_attachments",
+    expect.anything(),
+  );
+
+  fireEvent.click(finishedFold);
+  expect(
+    await screen.findByRole("button", { name: "Finished file 1" }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Show 1 more/ }));
+  expect(
+    await screen.findByRole("button", { name: "Finished file 51" }),
+  ).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith("finished_attachments", {
+    limit: 50,
+    offset: 50,
+  });
+  fireEvent.click(finishedFold);
+
+  fireEvent.click(unusedFold);
+  expect(
+    await screen.findByRole("button", { name: "Unused file 1" }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Show 1 more/ }));
+  expect(
+    await screen.findByRole("button", { name: "Unused file 51" }),
+  ).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith("unused_attachments", {
+    limit: 50,
+    offset: 50,
+  });
+  const list = screen.getByRole("region", { name: "Files" });
+  expect(within(list).queryByText(/Drop files anywhere/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Clean up…" }));
+  expect(
+    await screen.findByRole("dialog", { name: "Clean up unused files" }),
+  ).toBeTruthy();
+});
+
+test("Unused pages past an older Current work count", async () => {
+  const unused = Array.from({ length: 51 }, (_, index) => ({
+    ...row(`Unused file ${index + 1}`),
+    home: null,
+    used_in: 0,
+  }));
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "current_work_attachments")
+      return {
+        current: 0,
+        groups: [],
+        finished: 0,
+        unused: 50,
+        unused_size_bytes: 200,
+      };
+    if (command === "unused_attachments" && args && "offset" in args) {
+      const offset = Number(args.offset);
+      return unused.slice(offset, offset + 50);
+    }
+    return bridgeDefault(command);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Unused · 200 B\s*50/ }),
+  );
+  await screen.findByRole("button", { name: "Unused file 1" });
+  fireEvent.click(screen.getByRole("button", { name: "Show 50 more files" }));
+  await screen.findByRole("button", { name: "Unused file 51" });
+});

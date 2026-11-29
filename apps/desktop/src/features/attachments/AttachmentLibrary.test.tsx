@@ -1,6 +1,8 @@
+import { attachmentBrowseFixture, bridgeDefault } from "@/test/bridge-defaults";
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -10,6 +12,9 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
+import { IDBFactory } from "fake-indexeddb";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 import { AttachmentCleanup } from "./AttachmentCleanup";
 import { SettingsNavigation } from "@/lib/settings-navigation";
@@ -25,15 +30,16 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.resetAllMocks();
 });
 
 test("discovery identifies uploaded copies without opening each preview", async () => {
   vi.mocked(invoke).mockImplementation(async (command) => {
-    if (command === "search_attachments")
+    if (command === "browse_attachments")
       return [
-        {
-          attachment: {
+        attachmentBrowseFixture(
+          {
             id: "uploaded",
             display_name: "Uploaded trace",
             original_filename: "trace.txt",
@@ -42,17 +48,13 @@ test("discovery identifies uploaded copies without opening each preview", async 
             locator: "drive:account:file",
             uploaded_copy: true,
           },
-          related: false,
-          usage: {
-            eligible: false,
-            legacy_drafts_pending: false,
-            protections: [],
-          },
-        },
+          "text",
+        ),
       ];
     throw new Error(`Unexpected ${command}`);
   });
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "Uploaded trace" });
   expect(screen.getByText(/Uploaded copy/)).toBeTruthy();
   expect(screen.queryByText(/External reference/)).toBeNull();
@@ -73,20 +75,25 @@ test("explicit local cleanup reviews protections and restores quarantine", async
     locator: "stable/bytes/trace.txt",
     added_at: "2026-11-04T10:00:00Z",
   };
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
     const attachment = { ...file, quarantined };
-    if (command === "search_attachments")
-      return [
-        {
-          attachment,
-          related: false,
-          usage: {
-            eligible: true,
-            legacy_drafts_pending: false,
-            protections: [],
-          },
-        },
-      ];
+    if (command === "browse_attachments") {
+      const inQuarantine = args && "quarantined" in args && args.quarantined;
+      return Boolean(inQuarantine) === quarantined
+        ? [attachmentBrowseFixture(attachment, "text")]
+        : [];
+    }
+    if (command === "attachment_browse_counts")
+      return {
+        all: 1,
+        pictures: 0,
+        pdfs: 0,
+        reports: 0,
+        text: 1,
+        archives: 0,
+        video: 0,
+        quarantined: Number(quarantined),
+      };
     if (command === "attachment_cleanup_reviews")
       return [
         {
@@ -127,7 +134,8 @@ test("explicit local cleanup reviews protections and restores quarantine", async
     }
     throw new Error(`Unexpected ${command}`);
   });
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "Unused trace" });
   await openMenu("More library actions");
   fireEvent.click(
@@ -159,6 +167,8 @@ test("explicit local cleanup reviews protections and restores quarantine", async
   // The status line says what moved and offers Undo.
   await screen.findByText("Moved Unused trace to quarantine");
   expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+  await openMenu("More library actions");
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Quarantine\s*1$/ }));
   await screen.findByText("Quarantined");
   await openMenu("More actions for Unused trace");
   fireEvent.click(screen.getByRole("menuitem", { name: "Restore" }));
@@ -169,6 +179,133 @@ test("explicit local cleanup reviews protections and restores quarantine", async
       .mock.calls.some(([command]) => String(command).includes("delete")),
   ).toBe(false);
 });
+
+const attachmentCounts = {
+  all: 0,
+  pictures: 0,
+  pdfs: 0,
+  reports: 0,
+  text: 0,
+  archives: 0,
+  video: 0,
+  quarantined: 0,
+};
+
+test("searching from Quarantine keeps its scope and recovery actions", async () => {
+  const file = {
+    id: "quarantined",
+    display_name: "Quarantined report",
+    original_filename: "report.log",
+    kind: "local_snapshot",
+    locator: "quarantined/bytes/report.log",
+    size_bytes: 20,
+    quarantined: true,
+  };
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_browse_counts")
+      return { ...attachmentCounts, quarantined: 1 };
+    if (command === "search_attachments") {
+      expect(args).toMatchObject({ query: { state: "quarantined" } });
+      if (
+        args &&
+        "query" in args &&
+        (args.query as { search: string }).search === "report.log"
+      )
+        return [
+          {
+            attachment: file,
+            related: false,
+            usage: {
+              eligible: false,
+              legacy_drafts_pending: false,
+              protections: [],
+            },
+          },
+        ];
+    }
+    return bridgeDefault(command);
+  });
+
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  await openMenu("More library actions");
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Quarantine/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Search files" }));
+  const search = screen.getByRole("searchbox", { name: "Search files" });
+  fireEvent.change(search, { target: { value: "report.log" } });
+
+  await screen.findByRole("button", { name: "Quarantined report" });
+  expect(screen.getByRole("button", { name: "Back to Files" })).toBeTruthy();
+  await openMenu("More actions for Quarantined report");
+  expect(screen.getByRole("menuitem", { name: "Restore" })).toBeTruthy();
+});
+
+test.each([
+  { action: "Open", role: "heading", name: "Actionable trace" },
+  { action: "Rename…", role: "textbox", name: "Display name" },
+])(
+  "a Files row restores focus on Escape and gives $action focus to the preview",
+  async ({ action, role, name }) => {
+    const file = {
+      id: "actionable",
+      display_name: "Actionable trace",
+      original_filename: "trace.log",
+      kind: "local_snapshot",
+      locator: "actionable/bytes/trace.log",
+      size_bytes: 20,
+    };
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "browse_attachments")
+        return [attachmentBrowseFixture(file, "text")];
+      if (command === "attachment_preview")
+        return {
+          attachment: file,
+          status: "available",
+          media_type: null,
+          message: null,
+          can_open: true,
+          text_excerpt: { text: "Trace", truncated: false },
+          usage: { total: 0, entries: [], legacy_drafts_pending: false },
+        };
+      if (command === "record_attachment_open")
+        return "2026-11-28T12:45:00.000Z";
+      return bridgeDefault(command);
+    });
+
+    render(<AttachmentLibrary />, { wrapper: TestReads });
+    fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+    const fileRow = await screen.findByRole("button", {
+      name: "Actionable trace",
+    });
+    fileRow.focus();
+    expect(fileRow.tabIndex).toBe(0);
+    expect(
+      screen.getByRole("button", { name: "More actions for Actionable trace" })
+        .tabIndex,
+    ).toBe(-1);
+
+    fireEvent.keyDown(fileRow, { key: "F10", shiftKey: true });
+    expect(
+      await screen.findByRole("menuitem", { name: "Rename…" }),
+    ).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(fileRow));
+
+    fireEvent.contextMenu(fileRow);
+    expect(
+      await screen.findByRole("menuitem", { name: "Rename…" }),
+    ).toBeTruthy();
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByRole("menuitem", { name: action }));
+      // Radix returns focus on a timer after the menu unmounts.
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(document.activeElement).toBe(screen.getByRole(role, { name }));
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 test("a rejected cleanup keeps its review and original request identity for explicit retry", async () => {
   const file = {
@@ -221,30 +358,36 @@ test("a rejected cleanup keeps its review and original request identity for expl
 });
 
 test("external references with unknown size stay external and are not fetched for thumbnails", async () => {
-  vi.mocked(invoke).mockResolvedValue([
-    {
-      attachment: {
-        id: "native-doc",
-        display_name: "Current plan",
-        original_filename: "Current plan",
-        size_bytes: null,
-        kind: "external_reference",
-        locator: "drive:connection:native-doc",
-      },
-      related: false,
-      usage: { eligible: true, legacy_drafts_pending: false, protections: [] },
-    },
-  ]);
-  render(<AttachmentLibrary />);
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "browse_attachments"
+      ? [
+          attachmentBrowseFixture(
+            {
+              id: "native-doc",
+              display_name: "Current plan",
+              original_filename: "Current plan",
+              size_bytes: null,
+              kind: "external_reference",
+              locator: "drive:connection:native-doc",
+            },
+            "file",
+          ),
+        ]
+      : bridgeDefault(command),
+  );
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "Current plan" });
   expect(screen.getByText(/Google Drive/)).toBeTruthy();
   expect(screen.queryByText(/0 B/)).toBeNull();
   expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toEqual([
-    "search_attachments",
+    "current_work_attachments",
+    "attachment_browse_counts",
+    "browse_attachments",
   ]);
 });
 
-test("library searches core metadata and state and opens the chosen stable file", async () => {
+test("library searches core metadata and Type and opens the chosen stable file", async () => {
   const file = {
     id: "stable",
     display_name: "Trace",
@@ -254,44 +397,49 @@ test("library searches core metadata and state and opens the chosen stable file"
     locator: "stable/bytes/trace.log",
   };
   vi.mocked(invoke).mockImplementation(async (command, args) => {
-    if (command === "search_attachments") {
-      const { query } = args as { query: { search: string; state: string } };
-      return query.search === "no match"
-        ? []
-        : [
-            {
-              attachment: file,
-              related: false,
-              usage: {
-                eligible: true,
-                legacy_drafts_pending: false,
-                protections: [],
-              },
-            },
-          ];
+    if (command === "browse_attachments")
+      return [attachmentBrowseFixture(file, "text")];
+    if (command === "search_files") {
+      expect(args).toEqual({
+        search: "no match",
+        state: "all",
+        limit: 50,
+        fileType: "text",
+      });
+      return bridgeDefault(command);
     }
+    if (command === "search_attachments")
+      return [
+        {
+          attachment: file,
+          related: false,
+          usage: {
+            eligible: true,
+            legacy_drafts_pending: false,
+            protections: [],
+          },
+        },
+      ];
     throw new Error(`Unexpected ${command}`);
   });
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   fireEvent.click(await screen.findByRole("button", { name: "Trace" }));
   // The file opens in the detail pane beside the list.
   expect(await screen.findByRole("region", { name: "Trace" })).toBeTruthy();
-  await openMenu("Filters");
-  fireEvent.click(screen.getByRole("menuitemradio", { name: "Unused" }));
-  await waitFor(() =>
-    expect(invoke).toHaveBeenLastCalledWith("search_attachments", {
-      query: expect.objectContaining({ state: "unused", limit: 50 }),
-    }),
+  await openMenu("More library actions");
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: /^Text and logs/ }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Search files" }));
   fireEvent.change(screen.getByRole("searchbox", { name: "Search files" }), {
     target: { value: "no match" },
   });
-  await screen.findByText("No attachments match “no match”");
+  await screen.findByText("No files match “no match”");
   expect(screen.queryByRole("list", { name: "Files" })).toBeNull();
   // The empty state's Clear search, not the search field's own clear button.
   const empty = screen
-    .getByText("No attachments match “no match”")
+    .getByText("No files match “no match”")
     .closest<HTMLElement>('[data-slot="empty-state"]')!;
   fireEvent.click(within(empty).getByRole("button", { name: "Clear search" }));
   expect(await screen.findByRole("button", { name: "Trace" })).toBeTruthy();
@@ -305,24 +453,82 @@ test("adding files to the library offers storage without an insertion into nowhe
         ? "workspace"
         : 104857600,
   );
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("button", { name: "Add files" }));
   expect(screen.getByRole("dialog", { name: "Add files" })).toBeTruthy();
   expect(screen.queryByRole("radio", { name: "Existing files" })).toBeNull();
   expect(screen.getByRole("button", { name: "Choose files" })).toBeTruthy();
 });
 
-test("the library opens its storage settings from the header menu", async () => {
-  vi.mocked(invoke).mockResolvedValue([]);
+test("Recent shows each file once its upload commits, even after the Add files picker closes", async () => {
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  const file = (name: string) => ({
+    id: name,
+    display_name: name,
+    original_filename: name,
+    kind: "local_snapshot",
+    locator: `${name}/bytes/${name}`,
+    size_bytes: 7,
+  });
+  const stored: ReturnType<typeof file>[] = [];
+  let finishLast: (() => void) | undefined;
+  const lastUpload = new Promise<void>((resolve) => {
+    finishLast = resolve;
+  });
+  const browse = vi.fn(() =>
+    stored.map((attachment) => attachmentBrowseFixture(attachment, "text")),
+  );
+  vi.mocked(open).mockResolvedValue(["/tmp/first.txt", "/tmp/last.txt"]);
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "browse_attachments") return browse();
+    if (command === "begin_attachment_upload") return { kind: "local" };
+    if (command === "import_attachment") {
+      const last = args && "source" in args && args.source === "/tmp/last.txt";
+      if (last) await lastUpload;
+      const attachment = file(last ? "last.txt" : "first.txt");
+      stored.push(attachment);
+      return attachment;
+    }
+    return bridgeDefault(command);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await screen.findByText("No files yet");
+  const initialReads = browse.mock.calls.length;
+  fireEvent.click(screen.getByRole("button", { name: "Add files" }));
+  const picker = within(screen.getByRole("dialog", { name: "Add files" }));
+  fireEvent.click(picker.getByRole("button", { name: "Choose files" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "import_attachment",
+      expect.objectContaining({ source: "/tmp/last.txt" }),
+    ),
+  );
+
+  fireEvent.click(picker.getByRole("button", { name: "Close" }));
+  await screen.findByRole("button", { name: "first.txt" });
+  expect(browse).toHaveBeenCalledTimes(initialReads + 1);
+  expect(screen.queryByRole("button", { name: "last.txt" })).toBeNull();
+
+  await act(async () => finishLast?.());
+  await screen.findByRole("button", { name: "last.txt" });
+  expect(browse).toHaveBeenCalledTimes(initialReads + 2);
+});
+
+test("the library opens Files settings from the header menu", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    bridgeDefault(command),
+  );
   const settings = vi.fn();
   render(
     <SettingsNavigation.Provider value={settings}>
       <AttachmentLibrary />
     </SettingsNavigation.Provider>,
+    { wrapper: TestReads },
   );
-  await screen.findByText("No attachments yet");
+  await screen.findByText("No files yet");
   await openMenu("More library actions");
-  fireEvent.click(screen.getByRole("menuitem", { name: "Storage settings" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Files settings" }));
   expect(settings).toHaveBeenCalledWith("files");
 });
 
@@ -364,7 +570,8 @@ test("usage stays compact in the row without labeling recovery as unused", async
       usage: { eligible: false, legacy_drafts_pending: true, protections: [] },
     },
   ]);
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("button", { name: "Search files" }));
   expect(await screen.findByText(/Used in 2/)).toBeTruthy();
   expect(screen.queryByText(/not a direct ticket attachment/)).toBeNull();
   expect(screen.queryByText(/Unused/)).toBeNull();
@@ -372,13 +579,15 @@ test("usage stays compact in the row without labeling recovery as unused", async
 });
 
 test("an empty library says so, with no table, paging or Clean up over nothing", async () => {
-  vi.mocked(invoke).mockResolvedValue([]);
-  render(<AttachmentLibrary />);
-  expect(await screen.findByText("No attachments yet")).toBeTruthy();
-  expect(screen.queryByText(/No attachments match/)).toBeNull();
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    bridgeDefault(command),
+  );
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  expect(await screen.findByText("No files yet")).toBeTruthy();
+  expect(screen.queryByText(/No files match/)).toBeNull();
   expect(screen.queryByRole("list", { name: "Files" })).toBeNull();
   expect(screen.queryByRole("button", { name: /Show \d+ more/ })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Search files" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Search files" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Filters" })).toBeNull();
   expect(
     screen.queryByRole("button", { name: "More library actions" }),
@@ -399,30 +608,56 @@ test("typing a search keeps the rows in place until the new answer arrives", asy
     related: false,
     usage: { eligible: true, legacy_drafts_pending: false, protections: [] },
   });
-  let answer: (rows: unknown[]) => void = () => {};
+  let answer: (result: unknown) => void = () => {};
   vi.mocked(invoke).mockImplementation(async (command, args) => {
-    if (command !== "search_attachments") return [];
-    const { query } = args as { query: { search: string } };
-    if (query.search === "") return [row("Trace"), row("Notes")];
-    return new Promise((done) => {
-      answer = done;
-    });
+    if (command === "browse_attachments")
+      return [row("Trace"), row("Notes")].map(({ attachment }) =>
+        attachmentBrowseFixture(attachment, "text"),
+      );
+    if (command === "search_attachments") return [row("Trace"), row("Notes")];
+    if (command === "search_files") {
+      expect(args).toEqual({ search: "no", state: "all", limit: 50 });
+      return new Promise((done) => {
+        answer = done;
+      });
+    }
+    return bridgeDefault(command);
   });
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "Trace" });
   fireEvent.click(screen.getByRole("button", { name: "Search files" }));
   fireEvent.change(screen.getByRole("searchbox", { name: "Search files" }), {
     target: { value: "no" },
   });
   await waitFor(() =>
-    expect(invoke).toHaveBeenCalledWith("search_attachments", {
-      query: expect.objectContaining({ search: "no" }),
+    expect(invoke).toHaveBeenCalledWith("search_files", {
+      search: "no",
+      state: "all",
+      limit: 50,
     }),
   );
   // No blank "Loading files…" between keystrokes: the old rows stay.
   expect(screen.queryByText("Loading files…")).toBeNull();
   expect(screen.getByRole("button", { name: "Trace" })).toBeTruthy();
-  answer([row("Notes")]);
+  answer({
+    names: [
+      {
+        attachment: row("Notes").attachment,
+        family: "text",
+        home: null,
+        used_in: 0,
+        legacy_drafts_pending: false,
+        pdf_pages: null,
+        missing: false,
+        opened: false,
+        last_opened_at: null,
+      },
+    ],
+    homes: [],
+    names_count: 1,
+    work_count: 0,
+  });
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: "Trace" })).toBeNull(),
   );

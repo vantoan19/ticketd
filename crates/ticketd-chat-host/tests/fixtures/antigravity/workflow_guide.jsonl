@@ -1,0 +1,8 @@
+{"note":"Synthetic workflow-guide first submission using this harness's existing protocol fixtures."}
+{"client":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"auth":{"terminal":false}},"clientInfo":{"name":"ticketd","version":"$ticketd-version"}}}}
+{"server":{"jsonrpc":"2.0","result":{"protocolVersion":1},"id":1}}
+{"client":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/chat-1","mcpServers":[]}}}
+{"server":{"jsonrpc":"2.0","result":{"sessionId":"session-1"},"id":2}}
+{"mark":"the session is open"}
+{"client":{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"session-1","prompt":[{"type":"text","text":"Workflow guide for this Workspace: Review workflow\n\nFollow this guide for ticketd work. The person's request comes first.\n\nReport the verification result.\n\nEnd of workflow guide.\n\nReview the change."}]}}}
+{"server":{"jsonrpc":"2.0","result":{"stopReason":"end_turn","usage":{"inputTokens":1,"outputTokens":1,"cachedReadTokens":0,"cachedWriteTokens":0,"thoughtTokens":0,"totalTokens":2}},"id":3}}

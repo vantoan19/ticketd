@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
 import { DraftRecoveryProvider } from "@/lib/draft-recovery";
 import {
   type DraftRecovery,
@@ -162,6 +163,7 @@ test.each([false, true])(
           onRestored={async () => {}}
         />
       </DraftRecoveryProvider>,
+      { wrapper: RestorePointsProvider },
     );
     await screen.findByText(/Integrity checked/);
     fireEvent.click(screen.getByRole("button", { name: "Replace workspace" }));
@@ -261,6 +263,7 @@ test("restoring remounts a retained New Ticket draft from the backup", async () 
         onRestored={async () => {}}
       />
     </DraftRecoveryProvider>,
+    { wrapper: RestorePointsProvider },
   );
   await screen.findByText(/Integrity checked/);
   fireEvent.click(screen.getByRole("button", { name: "Replace workspace" }));
@@ -349,6 +352,7 @@ test("the replaced store rejects stale undo cleanup and flush without touching t
         onRestored={async () => {}}
       />
     </DraftRecoveryProvider>,
+    { wrapper: RestorePointsProvider },
   );
   await screen.findByText(/Integrity checked/);
   await waitFor(() => expect(staleStore).not.toBeNull());
@@ -444,6 +448,7 @@ test.each(["draft_retentions", "draft_cutover_pending"] as const)(
           onRestored={async () => {}}
         />
       </DraftRecoveryProvider>,
+      { wrapper: RestorePointsProvider },
     );
     await screen.findByText(/Integrity checked/);
     await waitFor(() => expect(oldStore).not.toBeNull());

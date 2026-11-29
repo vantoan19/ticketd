@@ -9,7 +9,9 @@ import { useSources } from "@/features/settings/sources/use-sources";
  * no publishing (DESIGN.md section 7).
  */
 export function useSourcesConfigured(): boolean {
-  return useSources().entries.some((entry) => entry.saved !== null);
+  return useSources().entries.some(
+    (entry) => entry.saved !== null || entry.integration_revision !== undefined,
+  );
 }
 
 /**
@@ -18,7 +20,7 @@ export function useSourcesConfigured(): boolean {
  * was saved, so changing it in Settings makes the answer change. A connector
  * that is not set up offers nothing to publish to.
  */
-export function usePublishTarget(): {
+export function usePublishTarget(ticket?: Ticket): {
   provider: string;
   saved: string;
   name: string;
@@ -26,13 +28,16 @@ export function usePublishTarget(): {
   const { entries } = useSources();
   const entry = entries.find(
     (item) =>
-      item.saved !== null && item.connector.capabilities.includes("publish"),
+      (item.saved !== null ||
+        item.integration_revision !== undefined ||
+        (item.connector.provider === "github" && ticket?.project_id)) &&
+      item.connector.capabilities.includes("publish"),
   );
   return entry
     ? {
         provider: entry.saved?.id ?? entry.connector.provider,
         name: entry.saved?.name ?? entry.connector.name,
-        saved: entry.saved?.saved_at ?? "",
+        saved: entry.saved?.saved_at ?? entry.integration_revision ?? "",
       }
     : null;
 }
@@ -40,31 +45,30 @@ export function usePublishTarget(): {
 /**
  * Whether and how a local ticket can be published, read from the core. It reads
  * again whenever what decides the answer changes (the ticket's title, description,
- * status, trash or attempt, or the source being saved). While it reads again the
- * last answer for the same ticket stays, so the rail's Publish action never
- * blinks after an edit. Failure to read leaves the rail without a Publish action
- * rather than guessing.
+ * status, trash or attempt, or the source being saved). Text edits keep the
+ * rail's action in place while it refreshes. Opening publication reads a new
+ * preview for the exact content. A routing or eligibility change clears the
+ * previous answer immediately.
  */
 export function usePublicationPreview(
   ticket: Ticket | undefined,
   target: { provider: string; saved: string } | null,
 ): PublicationPreview | null {
   const [result, setResult] = useState<{
-    reference: string;
-    provider: string;
+    basis: string;
     preview: PublicationPreview;
   } | null>(null);
   const reference = ticket?.reference;
-  const basis = JSON.stringify([
-    ticket?.reference,
-    ticket?.title,
-    ticket?.body,
+  const routeBasis = JSON.stringify([
+    reference,
+    ticket?.project_id,
     ticket?.status,
     ticket?.trashed,
     ticket?.publication?.state,
     target?.provider,
     target?.saved,
   ]);
+  const contentBasis = JSON.stringify([ticket?.title, ticket?.body]);
   const provider = target?.provider;
 
   useEffect(() => {
@@ -72,7 +76,7 @@ export function usePublicationPreview(
     let active = true;
     sourcesClient.previewPublication(reference, provider).then(
       (found) => {
-        if (active) setResult({ reference, provider, preview: found });
+        if (active) setResult({ basis: routeBasis, preview: found });
       },
       () => {
         if (active) setResult(null);
@@ -81,11 +85,8 @@ export function usePublicationPreview(
     return () => {
       active = false;
     };
-  }, [provider, reference, basis]);
-  if (!provider || !result) return null;
-  return result.reference === reference && result.provider === provider
-    ? result.preview
-    : null;
+  }, [provider, reference, routeBasis, contentBasis]);
+  return result?.basis === routeBasis ? result.preview : null;
 }
 
 /** Desktop wording of the core's eligibility reason; no eligibility decisions here. */

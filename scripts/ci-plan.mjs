@@ -5,19 +5,23 @@
 //        node scripts/ci-plan.mjs result   (the `CI result` job: reads $NEEDS_JSON)
 //   (or `scripts/check plan <revision>`)
 //
-// It diffs <revision> against HEAD, maps each changed path to the frontend and Rust lanes, and
-// prints the plan. In GitHub Actions it also writes the outputs `frontend`, `rust` and `plan`
+// It diffs <revision> against HEAD, maps each changed path to the lanes, and
+// prints the plan. In GitHub Actions it also writes the outputs `frontend`, `rust`, `visual` and `plan`
 // (JSON) to $GITHUB_OUTPUT. The fast checks are not a lane: they always run.
 //
 // The one rule that matters: when in doubt, everything runs. A path that matches no rule, a git
-// failure, an empty diff, a `ci-full` label and every event except a pull request all plan both
-// lanes. A skipped job must never be able to look like "nothing to check".
+// failure, an empty diff, a `ci-full` label and every event except a pull request all plan every
+// lane. A skipped job must never be able to look like "nothing to check".
 import { spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const BOTH = { frontend: true, rust: true };
-const NONE = { frontend: false, rust: false };
+const LANES = ["frontend", "rust", "visual"];
+const NONE = { frontend: false, rust: false, visual: false };
+const FRONTEND = { ...NONE, frontend: true };
+const RUST = { ...NONE, rust: true };
+const DESKTOP = { ...FRONTEND, visual: true };
+const ALL = { ...DESKTOP, rust: true };
 
 const startsWith = (prefix) => (p) => p.startsWith(prefix);
 const oneOf = (...names) => {
@@ -26,7 +30,7 @@ const oneOf = (...names) => {
 };
 
 // First match wins, so the specific rules come before the folders that contain them. The
-// agreed table is in the "Fast CI: agreed design" spec and ADR 0023.
+// change plan is recorded in ADR 0023 and the visual lane in ADR 0033.
 const rules = [
   // Rust embeds these three frontend files at compile time (chat_view.rs, lib.rs).
   {
@@ -35,29 +39,29 @@ const rules = [
       "apps/desktop/src/features/chats/Transcript.tsx",
       "apps/desktop/public/startup-fallback.js",
     ),
-    ...BOTH,
+    ...ALL,
   },
   // The desktop build bundles the chat bridge, and the chat-host fixtures replay its protocol.
-  { match: startsWith("apps/chat-bridge-claude/"), ...BOTH },
+  { match: startsWith("apps/chat-bridge-claude/"), ...ALL },
   // Frontend tests and the docs site read files here too (tauri.conf.json, icons/).
-  { match: startsWith("apps/desktop/src-tauri/"), frontend: true, rust: true },
-  { match: startsWith("apps/desktop/"), frontend: true, rust: false },
+  { match: startsWith("apps/desktop/src-tauri/"), ...ALL },
+  // Every desktop change runs the browser check against the rendered app.
+  { match: startsWith("apps/desktop/"), ...DESKTOP },
   // The website is an npm workspace; its tests and Pages check run in the frontend shards.
-  { match: startsWith("apps/docs/"), frontend: true, rust: false },
-  { match: startsWith("crates/"), frontend: false, rust: true },
+  { match: startsWith("apps/docs/"), ...FRONTEND },
+  { match: startsWith("crates/"), ...RUST },
   // skills/ticketd/SKILL.md is embedded by ticketd-core (agent_skills.rs).
-  { match: startsWith("skills/"), frontend: false, rust: true },
+  { match: startsWith("skills/"), ...RUST },
   // A Rust test parses the examples in this document (tests/sync_files.rs).
-  { match: oneOf("docs/sync-file-format.md"), frontend: false, rust: true },
+  { match: oneOf("docs/sync-file-format.md"), ...RUST },
   // The source extension tests compare this schema with the generated contract.
   {
     match: oneOf("docs/source-extensions/contract-2.schema.json"),
-    frontend: false,
-    rust: true,
+    ...RUST,
   },
   // The docs site includes this file (apps/docs/content/docs/reference/glossary.mdx).
   // It also includes PRIVACY.md (content/docs/reference/privacy.mdx).
-  { match: oneOf("GLOSSARY.md", "PRIVACY.md"), frontend: true, rust: false },
+  { match: oneOf("GLOSSARY.md", "PRIVACY.md"), ...FRONTEND },
   // Documentation and files only people or the fast checks read.
   {
     match: (p) =>
@@ -102,14 +106,17 @@ const rules = [
         "AGENTS.md",
         "CLAUDE.md",
       )(p),
-    ...BOTH,
+    ...ALL,
   },
 ];
 
 /** The lanes one path needs, or null when no rule matches it. */
 export function classify(file) {
   for (const rule of rules) {
-    if (rule.match(file)) return { frontend: rule.frontend, rust: rule.rust };
+    if (rule.match(file)) {
+      const { frontend, rust, visual } = rule;
+      return { frontend, rust, visual };
+    }
   }
   return null;
 }
@@ -118,20 +125,19 @@ const MAX_CAUSES = 10;
 
 function everything(reason, extra = {}) {
   return {
-    ...BOTH,
+    ...ALL,
     reason,
     unmatched: [],
-    causes: {
-      frontend: { count: 0, paths: [] },
-      rust: { count: 0, paths: [] },
-    },
+    causes: Object.fromEntries(
+      LANES.map((lane) => [lane, { count: 0, paths: [] }]),
+    ),
     ...extra,
   };
 }
 
 /**
  * The plan for one run. `files` is the list of changed paths, or null/undefined when it could
- * not be read; `gitError` says why. Anything uncertain plans both lanes.
+ * not be read; `gitError` says why. Anything uncertain plans every lane.
  */
 export function makePlan({ event, labels = [], files, gitError }) {
   if (event !== "pull_request")
@@ -145,7 +151,7 @@ export function makePlan({ event, labels = [], files, gitError }) {
   if (files.length === 0)
     return everything("no changed files were found, so everything runs");
 
-  const causes = { frontend: [], rust: [] };
+  const causes = Object.fromEntries(LANES.map((lane) => [lane, []]));
   const unmatched = [];
   for (const file of files) {
     const lanes = classify(file);
@@ -153,17 +159,17 @@ export function makePlan({ event, labels = [], files, gitError }) {
       unmatched.push(file);
       continue;
     }
-    if (lanes.frontend) causes.frontend.push(file);
-    if (lanes.rust) causes.rust.push(file);
+    for (const lane of LANES) {
+      if (lanes[lane]) causes[lane].push(file);
+    }
   }
   const summarize = (paths) => ({
     count: paths.length,
     paths: paths.slice(0, MAX_CAUSES),
   });
-  const shown = {
-    frontend: summarize(causes.frontend),
-    rust: summarize(causes.rust),
-  };
+  const shown = Object.fromEntries(
+    LANES.map((lane) => [lane, summarize(causes[lane])]),
+  );
 
   if (unmatched.length > 0) {
     return everything(
@@ -175,8 +181,7 @@ export function makePlan({ event, labels = [], files, gitError }) {
     );
   }
   return {
-    frontend: causes.frontend.length > 0,
-    rust: causes.rust.length > 0,
+    ...Object.fromEntries(LANES.map((lane) => [lane, causes[lane].length > 0])),
     reason: null,
     unmatched: [],
     causes: shown,
@@ -232,6 +237,7 @@ export const JOBS = {
   ui: { name: "Frontend tests", lane: "frontend" },
   pages: { name: "Windows Pages check", lane: "frontend" },
   minio: { name: "S3 storage (MinIO)", lane: "rust" },
+  visual: { name: "Desktop visual checks", lane: "visual" },
 };
 
 function readPlan(needs) {
@@ -244,10 +250,7 @@ function readPlan(needs) {
   } catch {
     return { error: "the plan job's output is not valid JSON" };
   }
-  if (
-    typeof parsed?.frontend !== "boolean" ||
-    typeof parsed?.rust !== "boolean"
-  ) {
+  if (LANES.some((lane) => typeof parsed?.[lane] !== "boolean")) {
     return { error: "the plan job's output does not say which lanes run" };
   }
   return { plan: parsed };
@@ -360,9 +363,10 @@ export function main(argv, env = process.env) {
 
   console.log(`frontend lane: ${plan.frontend}`);
   console.log(`rust lane:     ${plan.rust}`);
+  console.log(`visual lane:   ${plan.visual}`);
   if (plan.reason) console.log(`reason: ${plan.reason}`);
   for (const path of plan.unmatched) console.log(`  no rule for ${path}`);
-  for (const lane of ["frontend", "rust"]) {
+  for (const lane of LANES) {
     for (const path of plan.causes[lane].paths)
       console.log(`  ${lane}: ${path}`);
     const more = plan.causes[lane].count - plan.causes[lane].paths.length;
@@ -372,7 +376,7 @@ export function main(argv, env = process.env) {
   if (env.GITHUB_OUTPUT) {
     appendFileSync(
       env.GITHUB_OUTPUT,
-      `frontend=${plan.frontend}\nrust=${plan.rust}\nplan=${JSON.stringify(plan)}\n`,
+      `frontend=${plan.frontend}\nrust=${plan.rust}\nvisual=${plan.visual}\nplan=${JSON.stringify(plan)}\n`,
     );
   }
   return plan;

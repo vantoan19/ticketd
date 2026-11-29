@@ -3,6 +3,7 @@
 // "./testing" and "./fake-signal" and are imported by tests only.
 export { WorkspaceReads } from "./WorkspaceReads";
 export { Visibility } from "./Visibility";
+export { useVisible } from "./visibility-context";
 export {
   read,
   pagedRead,

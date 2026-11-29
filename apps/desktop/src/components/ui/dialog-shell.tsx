@@ -5,7 +5,7 @@ import {
   type RefObject,
   type KeyboardEventHandler,
 } from "react";
-import { XIcon, FilePlus2 } from "lucide-react";
+import { XIcon, FilePlus2, type LucideIcon } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Button } from "@/components/ui/button";
@@ -45,6 +45,7 @@ export function DialogShell({
   onOpenChange,
   onExitComplete,
   title,
+  titleIcon,
   description,
   size = "md",
   primaryLabel,
@@ -72,7 +73,7 @@ export function DialogShell({
   headerActions,
   onKeyDownCapture,
 }: {
-  variant?: "default" | "create" | "capture";
+  variant?: "default" | "create" | "capture" | "modal-capture";
   expanded?: boolean;
   headerActions?: ReactNode;
   onKeyDownCapture?: KeyboardEventHandler<HTMLFormElement>;
@@ -81,6 +82,7 @@ export function DialogShell({
   /** Called after the closing content has left Radix Presence. */
   onExitComplete?: () => void;
   title: string;
+  titleIcon?: LucideIcon;
   description?: string;
   size?: "sm" | "md" | "lg";
   /**
@@ -118,9 +120,9 @@ export function DialogShell({
   showClose?: boolean;
   /**
    * Where focus starts: the first field (default), the primary, or Cancel
-   * (the default for a destructive confirm).
+   * (the default for a destructive confirm), or a field's explicit ref.
    */
-  initialFocus?: "first" | "primary" | "cancel";
+  initialFocus?: "first" | "primary" | "cancel" | RefObject<HTMLElement | null>;
   /** Tab reaches the primary button before the dismissing one; both stay where they are drawn. */
   primaryFirst?: boolean;
   children?: ReactNode;
@@ -143,6 +145,9 @@ export function DialogShell({
     initialFocus ?? (primaryVariant === "destructive" ? "cancel" : "first");
   const note = blockedReason ?? footerNote;
   const compact = variant !== "default";
+  const capture = variant === "capture" || variant === "modal-capture";
+  const modal = variant !== "capture";
+  const TitleIcon = titleIcon ?? (capture ? FilePlus2 : null);
   const header = (
     <div
       className={
@@ -152,7 +157,7 @@ export function DialogShell({
       }
     >
       <DialogTitle>
-        {variant === "capture" && <FilePlus2 aria-hidden="true" />}
+        {TitleIcon && <TitleIcon aria-hidden="true" />}
         {title}
       </DialogTitle>
       <DialogDescription className={description ? "" : "sr-only"}>
@@ -206,7 +211,7 @@ export function DialogShell({
   );
   return (
     <Dialog
-      modal={variant !== "capture"}
+      modal={modal}
       open={open}
       onOpenChange={(next) => {
         if (!busy) onOpenChange(next);
@@ -216,7 +221,7 @@ export function DialogShell({
         size={size}
         surface={variant}
         expanded={expanded}
-        overlay={variant !== "capture"}
+        overlay={modal}
         variant="flush"
         showCloseButton={false}
         inert={!open || undefined}
@@ -232,8 +237,16 @@ export function DialogShell({
         {...(resolveReturnFocus && { resolveReturnFocus })}
         {...(focus !== "first" && {
           onOpenAutoFocus: (event: Event) => {
-            event.preventDefault();
-            (focus === "primary" ? primary : dismiss).current?.focus();
+            const target =
+              focus === "primary"
+                ? primary
+                : focus === "cancel"
+                  ? dismiss
+                  : focus;
+            if (target.current) {
+              event.preventDefault();
+              target.current.focus();
+            }
           },
         })}
       >
@@ -281,8 +294,7 @@ export function DialogShell({
             <p id={reasonId} className="dialog-shell-note min-w-40 flex-1">
               {note}
             </p>
-            {variant !== "capture" &&
-              (primaryFirst ? [submit, cancel] : [cancel, submit])}
+            {!capture && (primaryFirst ? [submit, cancel] : [cancel, submit])}
           </div>
           {/* Last in the tab order, drawn on the title line. */}
           {showClose && (

@@ -3,7 +3,23 @@ import { z } from "zod";
 import { loadPreferences } from "@/lib/preferences";
 import { plainLabel, plainSnippet } from "@/lib/plain-text";
 
-const schema = z.object({
+export const instructionTopicSchema = z.enum([
+  "tickets",
+  "updates",
+  "documents",
+  "files",
+  "evidence",
+  "plans",
+]);
+export type InstructionTopic = z.infer<typeof instructionTopicSchema>;
+
+const documentRoleSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("workflow_guide") }),
+  z.object({ kind: z.literal("instructions"), topic: instructionTopicSchema }),
+]);
+export type DocumentRole = z.infer<typeof documentRoleSchema>;
+
+export const documentSchema = z.object({
   id: z.string(),
   title: z.string().nullable(),
   body: z.string(),
@@ -16,8 +32,9 @@ const schema = z.object({
   kept: z.boolean().optional(),
   /** The author's one-line summary; absent when there is none. */
   summary: z.string().nullable().optional(),
+  role: documentRoleSchema.optional(),
 });
-export type Document = z.infer<typeof schema>;
+export type Document = z.infer<typeof documentSchema>;
 const linkSchema = z.object({
   source_id: z.string(),
   target_id: z.string(),
@@ -65,7 +82,7 @@ const linkDocuments = {
     ),
 };
 // A derived heading is the body's first line and can hold Markdown; list rows show plain text.
-const summary = z.object({
+export const documentSummarySchema = z.object({
   id: z.string(),
   heading: z.string().transform(plainLabel),
   origin_ticket: z.string().nullable().optional(),
@@ -96,9 +113,12 @@ const summary = z.object({
     .optional(),
   /** Whether this computer has opened the Document; a row without it counts as opened. */
   opened: z.boolean().optional(),
+  role: documentRoleSchema.optional(),
+  active_workflow_guide: z.boolean().optional(),
 });
+const summary = documentSummarySchema;
 const searchResult = summary;
-export type DocumentSummary = z.infer<typeof summary>;
+export type DocumentSummary = z.infer<typeof documentSummarySchema>;
 export type DocumentSearchResult = z.infer<typeof searchResult>;
 const currentWorkSchema = z.object({
   /** Active Plans by their newest Document, then the Documents of open tickets with no Plan. */
@@ -108,6 +128,8 @@ const currentWorkSchema = z.object({
       documents: z.array(summary),
     }),
   ),
+  /** Live workflow guides and topic instructions, after the open-ticket group. */
+  instructions: z.array(summary).optional(),
   /** Linked Documents with no Active Plan and no open ticket; read them with `finished`. */
   finished: z.number(),
   /** Documents with no Plan and no ticket; read them with `unlinked`. */
@@ -157,7 +179,7 @@ export const documents = {
   row: async (id: string) =>
     summary.parse(await invoke("document_row", { id })),
   keep: async (id: string, requestId: string) =>
-    schema.parse(await invoke("keep_document", { id, requestId })),
+    documentSchema.parse(await invoke("keep_document", { id, requestId })),
   pin: async (id: string, pinned: boolean) =>
     invoke("set_document_pin", { id, pinned }),
   tags: async (id: string) =>
@@ -171,17 +193,17 @@ export const documents = {
   trash: async (offset: number) =>
     z.array(summary).parse(await invoke("trashed_documents", { offset })),
   setTrashed: async (id: string, trashed: boolean, requestId: string) =>
-    schema.parse(
+    documentSchema.parse(
       await invoke("set_document_trashed", { id, trashed, requestId }),
     ),
   show: async (id: string) =>
-    schema.parse(await invoke("show_document", { id })),
+    documentSchema.parse(await invoke("show_document", { id })),
   version: async (id: string) =>
     z
       .tuple([z.string(), z.boolean()])
       .parse(await invoke("document_version", { id })),
   open: async (id: string) =>
-    schema.parse(await invoke("open_document", { id })),
+    documentSchema.parse(await invoke("open_document", { id })),
   save: async (
     id: string | null,
     title: string | null,
@@ -192,7 +214,7 @@ export const documents = {
     /** The summary to store (empty clears it); leave it out to keep the stored one. */
     summary?: string,
   ) =>
-    schema.parse(
+    documentSchema.parse(
       await invoke("save_document", {
         id,
         title,

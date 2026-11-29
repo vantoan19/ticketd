@@ -2,6 +2,9 @@
 //! the status model, through the shared-core interface against the fake storage.
 #![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
 
+#[path = "support/old_workspace.rs"]
+mod old_workspace;
+
 use std::io::Cursor;
 use std::path::PathBuf;
 
@@ -15,6 +18,8 @@ use ticketd_core::{
     },
 };
 
+#[path = "support/old_workspace.rs"]
+mod old_workspace;
 #[path = "support/sync_desks.rs"]
 mod sync_desks;
 use sync_desks::{BYTES, Desks, desks};
@@ -243,6 +248,7 @@ fn a_saved_change_is_pending_until_the_next_run_uploads_it() {
                 item.id.as_str(),
                 item.reference.as_deref(),
                 item.title.as_str(),
+                item.size_bytes,
             )
         })
         .collect();
@@ -253,9 +259,16 @@ fn a_saved_change_is_pending_until_the_next_run_uploads_it() {
                 RecordKind::Ticket,
                 id.as_str(),
                 Some(reference.as_str()),
-                "Sign in"
+                "Sign in",
+                None,
             ),
-            (RecordKind::Attachment, extra.as_str(), None, "more.txt"),
+            (
+                RecordKind::Attachment,
+                extra.as_str(),
+                None,
+                "more.txt",
+                Some(4)
+            ),
         ]
     );
 
@@ -1534,7 +1547,7 @@ fn a_record_held_back_by_a_newer_format_file_is_not_a_pending_upload_and_is_put_
     let (version, synced) = desks.file(&key);
     let newer = String::from_utf8(synced)
         .unwrap()
-        .replacen("format: 1\n", "format: 6\n", 1);
+        .replacen("format: 1\n", "format: 7\n", 1);
     desks
         .remote
         .write(
@@ -2313,6 +2326,8 @@ fn a_format_97_workspace_with_a_drive_binding_becomes_a_google_drive_binding_and
     drop(desk);
     let path = desks.directory.path().join("a");
     let fixture = rusqlite::Connection::open(&path).unwrap();
+    old_workspace::remove_github_integration(&fixture);
+    old_workspace::remove_workspace_instructions(&fixture).unwrap();
     let mut columns = String::new();
     for column in [
         "provider",
@@ -2331,6 +2346,8 @@ fn a_format_97_workspace_with_a_drive_binding_becomes_a_google_drive_binding_and
             "{columns}
              DROP TRIGGER backlink_passages_activity_delete;
              DROP TABLE backlink_passages;
+             DROP TABLE attachment_pdf_pages;
+             DROP TABLE attachment_opens;
              ALTER TABLE projects DROP COLUMN archived;
              ALTER TABLE projects DROP COLUMN archive_change;
              PRAGMA user_version = 97;"
@@ -2371,10 +2388,14 @@ fn a_format_98_s3_binding_has_no_endpoint_recorded_until_the_desktop_records_one
         .unwrap();
     drop(desk);
     let fixture = rusqlite::Connection::open(&path).unwrap();
+    old_workspace::remove_github_integration(&fixture);
+    old_workspace::remove_workspace_instructions(&fixture).unwrap();
     fixture
         .execute_batch(
             "DROP TRIGGER backlink_passages_activity_delete;
              DROP TABLE backlink_passages;
+             DROP TABLE attachment_pdf_pages;
+             DROP TABLE attachment_opens;
              ALTER TABLE sync_state DROP COLUMN s3_endpoint;
              ALTER TABLE projects DROP COLUMN archived;
              ALTER TABLE projects DROP COLUMN archive_change;

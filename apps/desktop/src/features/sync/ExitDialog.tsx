@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  BookOpen,
   Bot,
   FileText,
   Folder,
@@ -21,6 +22,7 @@ import "./sync.css";
 const ICONS: Record<SyncPendingItem["kind"], LucideIcon> = {
   ticket: Ticket,
   document: FileText,
+  workspace_instructions: BookOpen,
   plan: Layers,
   project: Folder,
   automation_agent: Bot,

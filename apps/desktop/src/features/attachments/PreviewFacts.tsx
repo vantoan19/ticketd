@@ -1,0 +1,126 @@
+import { useContext } from "react";
+import { FileText, Ticket } from "lucide-react";
+import { RecordLink } from "@/components/ui/record-link";
+import { Time } from "@/components/ui/time";
+import { DocumentNavigation } from "@/features/documents/navigation";
+import { storageWord } from "@/features/sync-review/availability";
+import { TicketNavigation } from "@/features/tickets/navigation";
+import { DriveReferenceDetails } from "./DriveReferenceDetails";
+import { fileType } from "./file-words";
+import { formatSize } from "./format-size";
+import type { Preview } from "./use-attachment-preview";
+
+/** Where a file is used, as the "Used in" list names each place. */
+const usageKinds: Record<string, string> = {
+  ticket_attachment: "Attached to the ticket",
+  ticket_body: "Ticket description",
+  document_body: "Document",
+  activity_brief: "Update details",
+  draft: "Unsaved draft",
+  undo: "Kept for Undo",
+};
+
+/** The file's metadata and the places that use it. */
+export function PreviewFacts({
+  preview,
+  onNavigate,
+}: {
+  preview: Preview;
+  onNavigate?: (() => void) | undefined;
+}) {
+  const { file, info, external, uploadedCopy, attempt, pictureSize } = preview;
+  const openDocument = useContext(DocumentNavigation);
+  const openTicket = useContext(TicketNavigation);
+  if (!file) return null;
+  const type = fileType(file.original_filename, info?.media_type);
+  const usage = info?.usage;
+  return (
+    <div className="attachment-preview-facts">
+      <dl className="attachment-facts">
+        <dt>Added</dt>
+        <dd>
+          {file.added_at ? (
+            <Time value={file.added_at} />
+          ) : (
+            <span className="attachment-facts-muted">Not recorded</span>
+          )}
+        </dd>
+        {external ? (
+          <DriveReferenceDetails
+            id={file.id}
+            revision={attempt}
+            uploadedCopy={uploadedCopy}
+          />
+        ) : (
+          <>
+            <dt>Size</dt>
+            <dd>
+              {file.size_bytes != null
+                ? formatSize(file.size_bytes)
+                : "Not recorded"}
+            </dd>
+            <dt>Type</dt>
+            <dd>
+              {type.word}
+              {pictureSize &&
+                ` · ${pictureSize.width} × ${pictureSize.height} px`}
+            </dd>
+            <dt>Stored</dt>
+            <dd>{storageWord(preview.stored)}</dd>
+          </>
+        )}
+        <dt>Original name</dt>
+        <dd className="attachment-facts-name">{file.original_filename}</dd>
+        {info?.html && (
+          <>
+            <dt>Preview</dt>
+            <dd>Read-only, offline · Scripts and network are off</dd>
+          </>
+        )}
+      </dl>
+      <section className="attachment-preview-usage">
+        <h3>{usage?.total ? `Used in ${usage.total}` : "Used in"}</h3>
+        {!usage ? (
+          <span className="attachment-facts-muted">…</span>
+        ) : usage.total === 0 ? (
+          <span>
+            {usage.legacy_drafts_pending ? "Kept for recovery" : "Unused"}
+          </span>
+        ) : (
+          <ul className="attachment-uses" aria-label="Attachment usage">
+            {usage.entries.map((entry) => {
+              const Icon = entry.target?.kind === "ticket" ? Ticket : FileText;
+              return (
+                <li key={`${entry.kind}:${entry.owner}`}>
+                  <Icon aria-hidden="true" />
+                  <div>
+                    {(entry.target?.kind === "ticket" && openTicket) ||
+                    (entry.target?.kind === "document" && openDocument) ? (
+                      <RecordLink
+                        onClick={() => {
+                          onNavigate?.();
+                          if (entry.target?.kind === "ticket")
+                            openTicket?.(entry.target.id);
+                          else if (entry.target?.kind === "document")
+                            openDocument?.(entry.target.id);
+                        }}
+                      >
+                        {entry.label}
+                      </RecordLink>
+                    ) : (
+                      <span>{entry.label}</span>
+                    )}
+                    <small>
+                      {usageKinds[entry.kind] ?? entry.kind}
+                      {entry.trashed ? " · In Trash" : ""}
+                    </small>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}

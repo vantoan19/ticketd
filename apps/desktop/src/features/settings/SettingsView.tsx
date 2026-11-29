@@ -1,5 +1,6 @@
 import type { ProjectSourceSetup } from "@/features/projects/ConnectProjectSource";
 import { modifierKeyLabel } from "@/lib/platform";
+import { useDraftRecoveryGeneration } from "@/lib/draft-recovery-context";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   SEARCH_INPUT_ID,
@@ -10,6 +11,7 @@ import {
 } from "@/features/settings/settings-sections";
 import { useSources } from "@/features/settings/sources/use-sources";
 import type { SourceEntry } from "@/lib/api/sources";
+import type { SyncProvider } from "@/lib/sync-api";
 import { AboutPage } from "@/features/settings/pages/AboutPage";
 import { AgentPage } from "@/features/settings/pages/AgentPage";
 import { AgentsPage } from "@/features/settings/pages/AgentsPage";
@@ -21,10 +23,12 @@ import { BackupsExportPage } from "@/features/settings/pages/BackupsExportPage";
 import { CommandLinePage } from "@/features/settings/pages/CommandLinePage";
 import { DiagnosticsPage } from "@/features/settings/pages/DiagnosticsPage";
 import { FilesPage } from "@/features/settings/pages/FilesPage";
+import { InstructionsPage } from "@/features/settings/pages/InstructionsPage";
 import { WorkspaceSyncPage } from "@/features/settings/pages/WorkspaceSyncPage";
 import { KeyboardShortcutsPage } from "@/features/settings/pages/KeyboardShortcutsPage";
 import { SearchPage } from "@/features/settings/pages/SearchPage";
 import { SetupPage } from "@/features/settings/pages/SetupPage";
+import { GithubPage } from "@/features/settings/pages/GithubPage";
 import { SourcePage } from "@/features/settings/pages/SourcePage";
 import { SourcesPage } from "@/features/settings/pages/SourcesPage";
 import { useFadeThrough } from "@/features/settings/fade-through";
@@ -60,10 +64,13 @@ export function SettingsView({
   onProjectSourceSaved,
   onProjectSourceCancel,
   onProjectLinked,
+  syncSetupProvider,
   selected: chosenName = "appearance",
 }: {
   /** The open page, under its current or an old name (`resolveSettingsPage`). */
   selected?: SettingsPageId | LegacySettingsPageId;
+  /** Preselects storage when Settings was opened from Workspace sync setup. */
+  syncSetupProvider?: SyncProvider | undefined;
   /** Opens another page, for links between pages and for ⌘F. */
   onSelect?: (page: SettingsPageId) => void;
   /** Leaves Settings for the Automations view. */
@@ -83,11 +90,12 @@ export function SettingsView({
   // under an open page, so source pages (the only ones kept mounted) start over
   // afterwards.
   const [restores, setRestores] = useState(0);
+  const recoveryGeneration = useDraftRecoveryGeneration();
   const replaced = async () => {
     setRestores((count) => count + 1);
     await onRestore();
   };
-  const { entries: sources } = useSources();
+  const { entries: sources, github, githubFailure, readCatalog } = useSources();
   const chosen = resolveSettingsPage(chosenName);
   // Choosing another page fades the open one out, then the next arrives.
   const { shown: selected, leaving } = useFadeThrough(chosen);
@@ -131,7 +139,12 @@ export function SettingsView({
       }
     }
     function onKeyDown(event: KeyboardEvent) {
-      if (!isFindShortcut(event)) return;
+      if (!isFindShortcut(event) || event.defaultPrevented) return;
+      const dialog =
+        event.target instanceof Element
+          ? event.target.closest("[role=dialog], [role=alertdialog]")
+          : null;
+      if (dialog && !dialog.hasAttribute("data-settings-nav-sheet")) return;
       event.preventDefault();
       onSelect?.("search");
       if (mobile && !document.getElementById(SEARCH_INPUT_ID))
@@ -147,6 +160,7 @@ export function SettingsView({
       ref={scroller}
       className="settings-page"
       data-own-entrance=""
+      data-github={selected === "source-github" || undefined}
       data-leaving={leaving || undefined}
       // Fading out, the page is out of reach: nothing in it takes focus or a click.
       inert={leaving || undefined}
@@ -167,6 +181,9 @@ export function SettingsView({
       {selected === "agents" && (
         <AgentsPage onOpen={(id) => onSelect?.(agentPageId(id))} />
       )}
+      {selected === "instructions" && (
+        <InstructionsPage key={recoveryGeneration} />
+      )}
       {selected.startsWith("agent:") && (
         <AgentPage
           id={selected.slice("agent:".length)}
@@ -178,6 +195,7 @@ export function SettingsView({
       )}
       {selected === "workspace-sync" && (
         <WorkspaceSyncPage
+          setupProvider={syncSetupProvider}
           onReplaced={() => {
             onWorkspaceReplaced?.();
             return replaced();
@@ -193,6 +211,7 @@ export function SettingsView({
           onOpen={(id) => onSelect?.(`source-${id}`)}
           onChanged={onSourcesChanged}
           {...(projectSourceSetup &&
+            projectSourceSetup.provider !== "github" &&
             onProjectSourceSaved &&
             onProjectSourceCancel && {
               projectSetup: {
@@ -203,21 +222,45 @@ export function SettingsView({
             })}
         />
       )}
-      {sources.map((entry) => (
-        <SourcePage
-          key={`${restores}:${entry.saved?.id ?? entry.connector.provider}`}
-          entry={entry}
-          active={
-            selected === `source-${entry.saved?.id ?? entry.connector.provider}`
-          }
-          onBack={() => onSelect?.("ticket-sources")}
-          {...(onSourcesChanged && {
-            onChanged: (added?: SourceEntry) => onSourcesChanged(added),
+      <GithubPage
+        key={`github:${restores}`}
+        hidden={selected !== "source-github"}
+        integration={github}
+        failure={githubFailure}
+        onCheck={() => readCatalog?.()}
+        onBack={() => onSelect?.("ticket-sources")}
+        {...(projectSourceSetup?.provider === "github" &&
+          onProjectSourceSaved &&
+          onProjectSourceCancel && {
+            projectSetup: {
+              repository: projectSourceSetup.repository,
+              onSaved: () => onProjectSourceSaved("github"),
+              onCancel: onProjectSourceCancel,
+            },
           })}
-          onOpen={(id) => onSelect?.(`source-${id}`)}
-          {...(onProjectLinked && { onProjectLinked })}
-        />
-      ))}
+        onChanged={() => {
+          if (onSourcesChanged) void onSourcesChanged();
+          else readCatalog?.();
+        }}
+      />
+      {sources
+        .filter(({ connector }) => connector.provider !== "github")
+        .map((entry) => (
+          <SourcePage
+            key={`${restores}:${entry.saved?.id ?? entry.connector.provider}`}
+            entry={entry}
+            active={
+              selected ===
+              `source-${entry.saved?.id ?? entry.connector.provider}`
+            }
+            onBack={() => onSelect?.("ticket-sources")}
+            {...(onSourcesChanged && {
+              onChanged: (added?: SourceEntry) => onSourcesChanged(added),
+            })}
+            onOpen={(id) => onSelect?.(`source-${id}`)}
+            {...(onProjectLinked && { onProjectLinked })}
+          />
+        ))}
     </div>
   );
 }

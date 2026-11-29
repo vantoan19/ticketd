@@ -30,6 +30,8 @@ pub use receipt::ChatTurnReceipt;
 pub use sub_agents::{
     ChatSubAgent, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper, sub_agent_title,
 };
+pub(crate) mod workflow_guide;
+pub use workflow_guide::{ChatWorkflowGuide, ChatWorkflowGuideStatus};
 #[cfg(test)]
 mod tests;
 
@@ -3713,6 +3715,7 @@ impl Workspace {
             if !message.queued {
                 return Err(Error::ChatSubmissionUnresolved(message_id.to_owned()));
             }
+            workflow_guide::freeze(connection, chat_id)?;
             let sequence = log(connection, chat_id, "message", message_id)?;
             connection.execute(
                 "INSERT INTO chat_submission_attempts (id, chat_id, message_id, intent, delivery)

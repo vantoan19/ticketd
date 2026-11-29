@@ -13,10 +13,11 @@ use tokio::time::timeout;
 
 use crate::{
     ADAPTER_CLOSE_TIMEOUT, AutomationPromptAdmission, Capabilities, CloseOutcome, DispatchOutcome,
-    EventKind, EventStream, HarnessOptions, HarnessRuntime, InteractionResponse, InterruptOutcome,
-    InterruptRequest, LoginState, OpenRequest, OpenedRuntime, Problem, ProblemKind, ProviderDetail,
-    Refusal, RespondOutcome, RuntimeGeneration, SessionStart, SettingChange, SettingOutcome,
-    StopSubAgentOutcome, StopSubAgentRequest, Submission, SubmissionKind,
+    EventKind, EventStream, HarnessOptions, HarnessRuntime, HarnessUsage, InteractionResponse,
+    InterruptOutcome, InterruptRequest, LoginState, OpenRequest, OpenedRuntime, Problem,
+    ProblemKind, ProviderDetail, Refusal, RespondOutcome, RuntimeGeneration, SessionStart,
+    SettingChange, SettingOutcome, StopSubAgentOutcome, StopSubAgentRequest, Submission,
+    SubmissionKind, UsageState,
 };
 
 use crate::attachment_input::AttachmentFiles;
@@ -55,6 +56,7 @@ impl Default for Options {
 #[derive(Default)]
 struct CodexPeer {
     session: Session,
+    account_updates: u64,
     /// Set for a thread that can call the ticketd CLI as its own tool.
     ticket_tool: Option<Arc<TicketTool>>,
     attachment_files: Vec<AttachmentFiles>,
@@ -97,6 +99,9 @@ impl Peer for CodexPeer {
                 return (events, response.map(Response::Immediate));
             }
             Incoming::Notification { method, params } => {
+                if method == "account/updated" {
+                    self.account_updates += 1;
+                }
                 self.session.notification(&method, &params)
             }
             Incoming::UnknownReply { id } => {
@@ -509,6 +514,47 @@ pub(super) async fn probe_login(io: Io, options: Options) -> LoginState {
         .unwrap_or(LoginState::Unknown);
     connection.close().await;
     login
+}
+
+/// No session or turn is needed to read an account's usage. Check the account
+/// again after the rate-limit request, which takes a network round trip.
+pub(super) async fn probe_usage(io: Io, options: Options) -> HarnessUsage {
+    let (connection, _events) = AppServer::start(io, RuntimeGeneration(0), options);
+    let read = async {
+        connection.initialize(false).await.ok()?;
+        let account = || async {
+            let CallOutcome::Reply(result) = connection
+                .request("account/read", json!({"refreshToken": false}))
+                .await
+            else {
+                return None;
+            };
+            Some(result)
+        };
+        let before = account().await?;
+        if login_state(&before) != LoginState::SignedIn {
+            return Some(super::usage::account_usage(&before));
+        }
+        let updates = connection.rpc.state().peer.account_updates;
+        let limits = connection
+            .request("account/rateLimits/read", Value::Null)
+            .await;
+        let after = account().await?;
+        if updates != connection.rpc.state().peer.account_updates {
+            return None;
+        }
+        let mut usage = super::usage::account_usage(&after);
+        if let CallOutcome::Reply(limits) = limits
+            && super::usage::same_account(&before, &after)
+            && super::usage::limits_for_account(&limits, &after)
+        {
+            super::usage::apply_limits(&mut usage, &limits);
+        }
+        Some(usage)
+    };
+    let usage = timeout(crate::CHECK_TIMEOUT, read).await.ok().flatten();
+    connection.close().await;
+    usage.unwrap_or_else(|| HarnessUsage::empty(UsageState::Unavailable))
 }
 
 /// Asks app-server for its models, each with its efforts, and its permission

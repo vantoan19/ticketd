@@ -2,6 +2,7 @@ import { Channel, convertFileSrc } from "@tauri-apps/api/core";
 import { invoke } from "@/lib/api/bridge-failure";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { lazySchema } from "@/lib/api/lazy-schema";
+import { ticketStatuses } from "@/lib/statuses";
 import { z } from "zod";
 
 export const attachmentSchema = lazySchema(() =>
@@ -19,6 +20,33 @@ export const attachmentSchema = lazySchema(() =>
   }),
 );
 export type Attachment = z.infer<typeof attachmentSchema>;
+export const attachmentHomePlanSchema = lazySchema(() =>
+  z.object({ id: z.string(), name: z.string(), archived: z.boolean() }),
+);
+export const attachmentHomeSchema = lazySchema(() =>
+  z.discriminatedUnion("kind", [
+    z.object({
+      kind: z.literal("ticket"),
+      id: z.string(),
+      reference: z.string(),
+      title: z.string(),
+      status: z.enum(ticketStatuses),
+      plan: attachmentHomePlanSchema.nullable(),
+    }),
+    z.object({
+      kind: z.literal("document"),
+      id: z.string(),
+      title: z.string(),
+      plan: attachmentHomePlanSchema.nullable(),
+      spec: z.boolean(),
+    }),
+  ]),
+);
+export type AttachmentHome = z.infer<typeof attachmentHomeSchema>;
+export type AttachmentContactSheetSource = {
+  kind: AttachmentHome["kind"] | "plan";
+  id: string;
+};
 export const attachmentUsageSchema = lazySchema(() =>
   z.object({
     eligible: z.boolean(),
@@ -47,17 +75,103 @@ const cleanupReviewSchema = lazySchema(() =>
 );
 export type AttachmentCleanupReview = z.infer<typeof cleanupReviewSchema>;
 const attachmentSearchResultSchema = lazySchema(() =>
-  z.object({
-    attachment: attachmentSchema,
-    usage: attachmentUsageSchema,
-    related: z.boolean(),
-    /** A kept local file whose stored copy is no longer on this computer. */
-    missing: z.boolean().optional(),
-  }),
+  z
+    .object({
+      attachment: attachmentSchema,
+      usage: attachmentUsageSchema,
+      related: z.boolean(),
+      /** A kept local file whose stored copy is no longer on this computer. */
+      missing: z.boolean().optional(),
+      last_opened_at: z.string().nullable().default(null),
+    })
+    .transform((row) => ({ ...row, opened: row.last_opened_at !== null })),
 );
 export type AttachmentSearchResult = z.infer<
   typeof attachmentSearchResultSchema
 >;
+const attachmentFamilySchema = lazySchema(() =>
+  z.enum([
+    "image",
+    "audio",
+    "video",
+    "text",
+    "code",
+    "table",
+    "pdf",
+    "archive",
+    "file",
+  ]),
+);
+export type AttachmentFamily = z.infer<typeof attachmentFamilySchema>;
+const attachmentBrowseRowSchema = lazySchema(() =>
+  z.object({
+    attachment: attachmentSchema,
+    family: attachmentFamilySchema,
+    pdf_pages: z.number().int().positive().nullable(),
+    missing: z.boolean(),
+    home: attachmentHomeSchema.nullable(),
+    used_in: z.number().int().nonnegative(),
+    opened: z.boolean(),
+    last_opened_at: z.string().nullable(),
+    legacy_drafts_pending: z.boolean(),
+  }),
+);
+export type AttachmentBrowseRow = z.infer<typeof attachmentBrowseRowSchema>;
+export type AttachmentBrowseSort = "added" | "opened" | "name" | "largest";
+export type AttachmentBrowseType =
+  "all" | "pictures" | "pdfs" | "reports" | "text" | "archives" | "video";
+const attachmentBrowseCountsSchema = lazySchema(() =>
+  z.object({
+    all: z.number().int().nonnegative(),
+    pictures: z.number().int().nonnegative(),
+    pdfs: z.number().int().nonnegative(),
+    reports: z.number().int().nonnegative(),
+    text: z.number().int().nonnegative(),
+    archives: z.number().int().nonnegative(),
+    video: z.number().int().nonnegative(),
+    quarantined: z.number().int().nonnegative(),
+  }),
+);
+export type AttachmentBrowseCounts = z.infer<
+  typeof attachmentBrowseCountsSchema
+>;
+const attachmentFilesSearchSchema = lazySchema(() =>
+  z.object({
+    names: z.array(attachmentBrowseRowSchema),
+    homes: z.array(
+      z.object({
+        source: z.union([
+          attachmentHomeSchema,
+          z.object({
+            kind: z.literal("plan"),
+            id: z.string(),
+            title: z.string(),
+          }),
+        ]),
+        files: z.array(attachmentBrowseRowSchema),
+      }),
+    ),
+    names_count: z.number().int().nonnegative(),
+    work_count: z.number().int().nonnegative(),
+  }),
+);
+export type AttachmentFilesSearch = z.infer<typeof attachmentFilesSearchSchema>;
+const attachmentCurrentWorkSchema = lazySchema(() =>
+  z.object({
+    groups: z.array(
+      z.object({
+        plan: attachmentHomePlanSchema.nullable(),
+        files: z.array(attachmentBrowseRowSchema),
+      }),
+    ),
+    current: z.number().int().nonnegative(),
+    finished: z.number().int().nonnegative(),
+    unused: z.number().int().nonnegative(),
+    unused_size_bytes: z.number().int().nonnegative(),
+  }),
+);
+export type AttachmentCurrentWork = z.infer<typeof attachmentCurrentWorkSchema>;
+
 const previewSchema = lazySchema(() =>
   z.object({
     attachment: attachmentSchema,
@@ -88,6 +202,7 @@ const previewSchema = lazySchema(() =>
       .nullable(),
     message: z.string().nullable(),
     can_open: z.boolean(),
+    home: attachmentHomeSchema.nullish(),
     /** The start of a plain-text file, shown in place of a media preview. */
     text_excerpt: z
       .object({ text: z.string(), truncated: z.boolean() })
@@ -434,16 +549,102 @@ export const attachments = {
     await invoke("cancel_drive_selection", { operationId });
   },
 
-  async search(query: {
-    search: string;
-    state: AttachmentState;
-    ticket: string | null;
-    limit: number;
-    offset: number;
-  }) {
+  async search(
+    query: {
+      search: string;
+      state: AttachmentState;
+      ticket: string | null;
+      limit: number;
+      offset: number;
+    },
+    fileType: AttachmentBrowseType = "all",
+  ) {
+    return z.array(attachmentSearchResultSchema).parse(
+      await invoke("search_attachments", {
+        query,
+        ...(fileType !== "all" && { fileType }),
+      }),
+    );
+  },
+  async searchFiles(
+    search: string,
+    state: AttachmentState,
+    limit: number,
+    fileType: AttachmentBrowseType,
+  ) {
+    return attachmentFilesSearchSchema.parse(
+      await invoke("search_files", {
+        search,
+        state,
+        limit,
+        ...(fileType !== "all" && { fileType }),
+      }),
+    );
+  },
+  async recordPdfPages(workspace: string, id: string, pages: number) {
+    await invoke("record_attachment_pdf_pages", { workspace, id, pages });
+  },
+  async recordOpen(workspace: string, id: string) {
     return z
-      .array(attachmentSearchResultSchema)
-      .parse(await invoke("search_attachments", { query }));
+      .string()
+      .parse(await invoke("record_attachment_open", { workspace, id }));
+  },
+  async currentWork(fileType: AttachmentBrowseType) {
+    return attachmentCurrentWorkSchema.parse(
+      await invoke(
+        "current_work_attachments",
+        fileType === "all" ? undefined : { fileType },
+      ),
+    );
+  },
+  async browse(
+    fileType: AttachmentBrowseType,
+    sort: AttachmentBrowseSort,
+    quarantined: boolean,
+    offset: number,
+  ) {
+    return z.array(attachmentBrowseRowSchema).parse(
+      await invoke("browse_attachments", {
+        fileType,
+        sort,
+        quarantined,
+        limit: 50,
+        offset,
+      }),
+    );
+  },
+  async browseCounts(quarantined: boolean) {
+    return attachmentBrowseCountsSchema.parse(
+      await invoke("attachment_browse_counts", { quarantined }),
+    );
+  },
+  async homeSet(id: string) {
+    return z
+      .array(attachmentBrowseRowSchema)
+      .parse(await invoke("attachment_home_set", { id }));
+  },
+  async contactSheet(source: AttachmentContactSheetSource) {
+    return z
+      .array(attachmentBrowseRowSchema)
+      .parse(await invoke("attachment_contact_sheet", { source }));
+  },
+  async finished(offset: number, fileType: AttachmentBrowseType) {
+    return z.array(attachmentBrowseRowSchema).parse(
+      await invoke("finished_attachments", {
+        limit: 50,
+        offset,
+        ...(fileType !== "all" && { fileType }),
+      }),
+    );
+  },
+  async unused(offset: number, fileType: AttachmentBrowseType) {
+    return z.array(attachmentBrowseRowSchema).parse(
+      await invoke("unused_attachments", {
+        limit: 50,
+        offset,
+        ...(fileType !== "all" && { fileType }),
+      }),
+    );
   },
   async rename(id: string, displayName: string, requestId: string) {
     return attachmentSchema.parse(
