@@ -160,6 +160,26 @@ export function rememberStart(
 /** What New Chat started the Chat with, while the app has been open since. */
 export const startOf = (chatId: string) => started.get(chatId);
 
+const FOLDER_KEY = "ticketd.chat-folder";
+
+/** The folder explicitly picked for the next New Chat. */
+export function rememberedFolder(): string | null {
+  try {
+    return localStorage.getItem(FOLDER_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function rememberFolderChoice(path: string | null) {
+  try {
+    if (path === null) localStorage.removeItem(FOLDER_KEY);
+    else localStorage.setItem(FOLDER_KEY, path);
+  } catch {
+    // The current selection still applies when storage is unavailable.
+  }
+}
+
 const FOLDERS_KEY = "ticketd.chat-folders";
 const RECENT_FOLDERS = 5;
 

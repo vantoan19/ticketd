@@ -900,9 +900,12 @@ shows its setup and skill status with usage marked “Not reported.”
   ticket's status moves read as the net move; else the files it changed, or the first
   words of its reply), and "Working" while it runs.
 - **Folder choice.** New Chat offers locally registered Project checkouts,
-  recent folders, a Scratch folder, and the system folder chooser. If a Chat's
-  folder goes missing, it can continue in another Project checkout or a folder
-  chosen through the system chooser.
+  recent folders, a Scratch folder, and the system folder chooser. New Chat
+  remembers the last folder picked on this computer, including Scratch. A
+  Chat opened from a ticket or Plan uses its supplied folder. If the remembered
+  folder is missing, New Chat opens on Scratch. If an existing Chat's folder
+  goes missing, it can continue in another Project checkout or a folder chosen
+  through the system chooser.
 - **Workflow guide.** The guide in use goes with the first message of a new Chat,
   including a Chat with no linked records or a Chat started by an Automation.
   The Chat keeps that copy for later context sends. The context Step names the

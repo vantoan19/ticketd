@@ -4824,6 +4824,59 @@ test("New Chat starts in the Project checkout chosen from the folder menu", asyn
   expect(chat.folder.path).toBe(checkout);
 });
 
+test.each(["project folder", "system chooser"])(
+  "New Chat remembers a %s without sending, until Scratch is picked",
+  async (source) => {
+    const client = await open([]);
+    const folder = "/work/storefront";
+    client.projectCheckouts = [
+      { project: { id: "p1", title: "Storefront" }, path: folder },
+    ];
+    client.nextFolder = folder;
+
+    fireEvent.keyDown(button("Scratch folder"), { key: "Enter" });
+    fireEvent.click(
+      await screen.findByRole("menuitem", {
+        name:
+          source === "project folder"
+            ? "Storefront /work/storefront"
+            : "Choose a folder…",
+      }),
+    );
+    await screen.findByRole("button", { name: "Folder: /work/storefront" });
+
+    cleanup();
+    await open([]);
+    const restored = await screen.findByRole("button", {
+      name: "Folder: /work/storefront",
+    });
+    fireEvent.keyDown(restored, { key: "Enter" });
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: /Scratch folder/ }),
+    );
+
+    cleanup();
+    await open([]);
+    expect(
+      await screen.findByRole("button", { name: "Scratch folder" }),
+    ).toBeTruthy();
+  },
+);
+
+test("New Chat uses Scratch when the remembered folder is missing", async () => {
+  localStorage.setItem("ticketd.chat-folder", "/work/missing");
+  await open([], undefined, {
+    wrapClient: (client) => {
+      vi.spyOn(client, "folderFiles").mockRejectedValueOnce(
+        new Error("Folder is missing"),
+      );
+      return client;
+    },
+  });
+  await screen.findByText(/Remembered folder isn’t on this computer/);
+  expect(button("Scratch folder")).toBeTruthy();
+});
+
 test("linking a Project with a folder in New Chat starts the Chat there", async () => {
   localStorage.clear();
   const client = await open([]);

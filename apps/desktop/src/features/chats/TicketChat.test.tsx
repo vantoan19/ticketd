@@ -21,7 +21,10 @@ window.ResizeObserver = class {
   disconnect() {}
 };
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
 
 const ticket: LinkedRecord = {
   kind: "ticket",
@@ -34,6 +37,7 @@ const ticket: LinkedRecord = {
 test.each([false, true])(
   "Chat about this ticket offers its prompt without changing a file-only draft (file attached: %s)",
   async (fileOnly) => {
+    localStorage.setItem("ticketd.chat-folder", "/work/remembered");
     const client = createMockChatClient({ records: [ticket] });
     const create = vi.spyOn(client, "createChat");
     render(

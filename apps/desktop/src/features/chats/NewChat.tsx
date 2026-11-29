@@ -64,6 +64,8 @@ import {
   NO_PICK,
   recentFolders,
   rememberFolder,
+  rememberFolderChoice,
+  rememberedFolder,
   rememberHarness,
   rememberPick,
   rememberedHarness,
@@ -144,10 +146,21 @@ export function NewChat({
   /** null until the first probe answers: seconds, while each harness is asked. */
   const [harnesses, setHarnesses] = useState<HarnessStatus[] | null>(null);
   const [harnessId, setHarnessId] = useState("");
+  const [initialFolder] = useState(() => ({
+    path: start
+      ? start.folder
+      : pendingCreate
+        ? pendingCreate.request.folder
+        : rememberedFolder(),
+    check: Boolean(start || !pendingCreate),
+  }));
   /** null is the managed folder ticketd keeps for the Chat. */
-  const [folder, setFolder] = useState<string | null>(() =>
-    start ? start.folder : (pendingCreate?.request.folder ?? null),
-  );
+  const [folder, setFolder] = useState(initialFolder.path);
+  const chooseFolder = (path: string | null) => {
+    rememberFolderChoice(path);
+    setFolder(path);
+    setFolderMissing(false);
+  };
   const [links, setLinks] = useState<LinkedRecord[]>(() =>
     start && "ticket" in start ? [start.ticket] : (pendingCreate?.links ?? []),
   );
@@ -256,23 +269,23 @@ export function NewChat({
     };
   }, [client, folder, workspaceChange]);
   const project = projectOf?.folder === folder ? projectOf.project : null;
-  // A Project's folder that is not on this computer gives way to a ticketd folder.
+  // A folder restored from context or preferences may have moved since then.
   useEffect(() => {
-    const path = start?.folder;
-    if (!path) return;
+    if (!folder || folder !== initialFolder.path || !initialFolder.check)
+      return;
     let current = true;
-    client.folderFiles(path, "").then(
+    client.folderFiles(folder, "").then(
       () => {},
       () => {
         if (!current) return;
-        setFolder((chosen) => (chosen === path ? null : chosen));
+        setFolder((chosen) => (chosen === folder ? null : chosen));
         setFolderMissing(true);
       },
     );
     return () => {
       current = false;
     };
-  }, [client, start?.folder]);
+  }, [client, folder, initialFolder]);
   const found = harnesses ?? [];
   // An automatic probe keeps the pending request's harness until a choice is made.
   const selectedHarness = harnessId || pendingCreate?.request.harness_id;
@@ -640,8 +653,12 @@ export function NewChat({
                 </Tooltip>
                 <DropdownMenuContent align="start" className="w-72">
                   <ChatFolderChoices
-                    draft={{ folder, recent, onScratch: () => setFolder(null) }}
-                    onPick={setFolder}
+                    draft={{
+                      folder,
+                      recent,
+                      onScratch: () => chooseFolder(null),
+                    }}
+                    onPick={chooseFolder}
                     onBrowseError={(reason) =>
                       setFailure(chatFailure(reason, "choose the folder"))
                     }
@@ -722,7 +739,8 @@ export function NewChat({
             </p>
             {folderMissing && folder === null && (
               <p className="chat-fine">
-                Project folder isn’t on this computer; using a scratch folder.
+                {start ? "Project folder" : "Remembered folder"} isn’t on this
+                computer. Using a scratch folder.
               </p>
             )}
             {/* While the picker is open it shows this notice itself. */}
