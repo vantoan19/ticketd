@@ -698,13 +698,20 @@ pub(crate) fn validate(record: &SyncRecord) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) fn canonicalize(record: &mut SyncRecord) -> Result<(), Error> {
-    if record.kind == SyncKind::TicketTagLayout {
-        record.fields.insert(
-            "body".into(),
-            SyncValue::Text(serde_json::to_string_pretty(&layout(record)?)?),
-        );
+pub(crate) fn canonicalize_layout(
+    record: &mut SyncRecord,
+    scoped_format: bool,
+) -> Result<(), Error> {
+    let layout = layout(record)?;
+    match (scoped_format, layout.scopes.is_some()) {
+        (true, false) => return Err(invalid("sync file format 8 requires tag group scopes")),
+        (false, true) => return Err(invalid("tag group scopes require sync file format 8")),
+        _ => {}
     }
+    record.fields.insert(
+        "body".into(),
+        SyncValue::Text(serde_json::to_string_pretty(&layout)?),
+    );
     Ok(())
 }
 

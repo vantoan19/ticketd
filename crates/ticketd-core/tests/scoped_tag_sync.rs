@@ -467,6 +467,13 @@ fn layout_format_requires_the_matching_scope_map() {
     assert!(SyncRecord::parse(&layout(8, "[]", "")).is_err());
     assert!(SyncRecord::parse(&layout(8, "[]", r#", "scopes": null"#)).is_err());
     assert!(SyncRecord::parse(&layout(1, "[]", r#", "scopes": {}"#)).is_err());
+    for scopes in [r#", "scopes": {"#, r#", "scopes": []"#] {
+        let error = SyncRecord::parse(&layout(8, "[]", scopes)).unwrap_err();
+        assert!(
+            error.to_string().contains("invalid ticket tag layout"),
+            "{error}"
+        );
+    }
     assert!(
         SyncRecord::parse(&layout(
             8,

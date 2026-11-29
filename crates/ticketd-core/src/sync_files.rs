@@ -1255,7 +1255,7 @@ impl SyncRecord {
         for (part, block) in blocks(file)? {
             let (mut entries, body) = read_block(&block)?;
             match (part, &mut record) {
-                (Some(kind), Some(SyncRecord { parts, .. })) => {
+                (Some(kind), Some((SyncRecord { parts, .. }, _))) => {
                     let (id, fields) = typed(Block::Part(kind), LATEST_FILE_FORMAT, entries, body)?;
                     parts.push(SyncPart { kind, id, fields });
                 }
@@ -1293,19 +1293,6 @@ impl SyncRecord {
                     }
                     let block = Block::Record(kind);
                     let (id, mut fields) = typed(block, format, entries, body)?;
-                    if kind == SyncKind::TicketTagLayout {
-                        let scoped_format = format >= FILE_FORMAT_WITH_SCOPED_TAGS;
-                        let scopes = ticket_tags::has_scopes(text(&fields, "body"));
-                        match (scoped_format, scopes) {
-                            (true, false) => {
-                                return Err(bad("sync file format 8 requires tag group scopes"));
-                            }
-                            (false, true) => {
-                                return Err(bad("tag group scopes require sync file format 8"));
-                            }
-                            _ => {}
-                        }
-                    }
                     if kind == SyncKind::Project && format < FILE_FORMAT_WITH_PROJECT_ARCHIVE {
                         // The merge base must agree with the Active value stored in the Workspace.
                         fields.insert("archived".into(), SyncValue::Flag(false));
@@ -1339,15 +1326,16 @@ impl SyncRecord {
                         next.fields
                             .insert(ticket_tags::SCOPED_TICKET.into(), SyncValue::Flag(true));
                     }
-                    record = Some(next);
+                    record = Some((next, format));
                 }
             }
         }
-        let mut record = record.ok_or_else(|| bad("a sync file must start with a '---' line"))?;
+        let (mut record, format) =
+            record.ok_or_else(|| bad("a sync file must start with a '---' line"))?;
         record.parts.sort_by(|a, b| a.order().cmp(&b.order()));
         record.validate()?;
-        if ticket_tags::is_vocabulary(record.kind) {
-            ticket_tags::canonicalize(&mut record)?;
+        if record.kind == SyncKind::TicketTagLayout {
+            ticket_tags::canonicalize_layout(&mut record, format >= FILE_FORMAT_WITH_SCOPED_TAGS)?;
         }
         Ok((record, legacy_github_id))
     }
