@@ -137,6 +137,7 @@ const noticeSchema = z.discriminatedUnion("kind", [
     reference: z.string().nullable(),
     title: z.string(),
     record_kind: recordKindSchema.default("ticket"),
+    record_id: z.string().optional(),
   }),
 ]);
 export type Notice = z.infer<typeof noticeSchema>;

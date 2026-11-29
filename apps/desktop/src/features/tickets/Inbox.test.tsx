@@ -22,15 +22,76 @@ import { InboxAttentionProvider } from "./inbox-attention";
 import { useInboxAttention } from "./use-inbox-attention";
 import { InboxTriageContext } from "./inbox-triage-context";
 import type { Entry } from "./inboxModel";
+import { DocumentNavigation } from "@/features/documents/navigation";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { setPreference } from "@/lib/preferences";
+import userEvent from "@testing-library/user-event";
+
+window.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+Element.prototype.scrollIntoView ??= () => {};
 
 const hours = (n: number) => new Date(Date.now() - n * 3600000).toISOString();
 
 let store: Entry[] = [];
+let pendingTags: {
+  record_kind: "document" | "attachment_tags";
+  record_id: string;
+  title: string;
+}[] = [];
+let attachmentTags: string[] = [];
 const calls: { command: string; args: Record<string, unknown> }[] = [];
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (command: string, args: Record<string, unknown> = {}) => {
     calls.push({ command, args });
+    if (command === "sync_conflicts") return [];
+    if (command === "sync_notices")
+      return pendingTags.map((notice) => ({
+        ...notice,
+        id: `notice-${notice.record_id}`,
+        kind: "tag_assignments_waiting",
+        reference: null,
+        candidates: ["started", "done"],
+        read: false,
+        timestamp: hours(0),
+      }));
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "record_attachment_open") return hours(0);
+    if (command === "attachment_preview")
+      return {
+        attachment: {
+          id: args.id,
+          display_name: "Notes.txt",
+          original_filename: "notes.txt",
+          size_bytes: 1,
+          kind: "local_snapshot",
+          locator: "file/bytes/notes.txt",
+        },
+        status: "missing",
+        media_type: null,
+        can_open: false,
+        message: null,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    if (command === "attachment_tags") return attachmentTags;
+    if (command === "ticket_tag_vocabulary")
+      return {
+        groups: [{ id: "phase", name: "Phase", scope: ["files"] }],
+        tags: [
+          { id: "started", name: "started", group_id: "phase" },
+          { id: "done", name: "done", group_id: "phase" },
+        ],
+        read_only: false,
+      };
+    if (command === "set_attachment_tag_group_value") {
+      attachmentTags =
+        typeof args.nextTagId === "string" ? [args.nextTagId] : [];
+      return attachmentTags;
+    }
     if (command === "set_inbox_read") {
       const ids = args.ids as number[];
       store = store.map((e) =>
@@ -69,6 +130,8 @@ function entry(over: Partial<Entry> & Pick<Entry, "id">): Entry {
 
 beforeEach(() => {
   calls.length = 0;
+  pendingTags = [];
+  attachmentTags = [];
   store = [
     entry({ id: 1, reference: "T-KQ1", title: "First" }),
     entry({
@@ -102,6 +165,56 @@ test("opening an entry marks it read and shown entries can be marked together", 
     expect(screen.queryByText("Unread", unreadState)).toBeNull(),
   );
   expect(store.every((e) => e.read)).toBe(true);
+});
+
+test("opens pending tag assignments by saved identity and puts File Undo inside the preview", async () => {
+  pendingTags = [
+    { record_kind: "document", record_id: "doc-stable", title: "Guide" },
+    {
+      record_kind: "attachment_tags",
+      record_id: "file-stable",
+      title: "Notes.txt",
+    },
+  ];
+  attachmentTags = ["started"];
+  setPreference("attachmentDetails", false);
+  const openDocument = vi.fn();
+  const user = userEvent.setup();
+  const select = vi.fn();
+  render(
+    <DocumentNavigation.Provider value={openDocument}>
+      <Inbox revision={0} select={select} onBrowse={vi.fn()} />
+    </DocumentNavigation.Provider>,
+    { wrapper: TestReads },
+  );
+
+  await user.click(await screen.findByRole("button", { name: /^Guide/ }));
+  expect(openDocument).toHaveBeenCalledWith("doc-stable", "Back to Inbox");
+  await user.click(await screen.findByRole("button", { name: /^Notes.txt/ }));
+  const preview = within(
+    await screen.findByRole("dialog", { name: "Notes.txt" }),
+  );
+  expect(calls).toContainEqual({
+    command: "attachment_preview",
+    args: { workspace: "workspace", id: "file-stable" },
+  });
+  const details = preview.getByRole("complementary", { name: "Details" });
+  await user.click(
+    await within(details).findByRole("button", { name: "Edit tags" }),
+  );
+  await user.click(await screen.findByRole("option", { name: "done" }));
+  await user.keyboard("{Escape}");
+  await user.click(await preview.findByRole("button", { name: "Undo" }));
+  expect(calls).toContainEqual({
+    command: "set_attachment_tag_group_value",
+    args: {
+      id: "file-stable",
+      groupId: "phase",
+      expectedTagId: "done",
+      nextTagId: "started",
+    },
+  });
+  expect(select).not.toHaveBeenCalled();
 });
 
 test("opens the note identified by an inbox entry and shows its text", async () => {

@@ -20,6 +20,7 @@ export type SyncEntry = {
   read: boolean;
   /** Present on a conflict: opening the entry opens its comparison. */
   conflict?: ConflictSummary;
+  target?: { kind: "document" | "attachment_tags"; id: string };
   icon: "review" | "dependency" | "file";
   /**
    * A notice about a file in the sync storage: its summary names a path and wraps rather
@@ -119,6 +120,11 @@ function fromNotice(
       title: notice.title,
       summary: `Tag group change waiting · Review these tags on the ${collection}: ${notice.candidates.join(", ")}`,
       icon: "file",
+      ...(notice.record_id &&
+        (notice.record_kind === "document" ||
+          notice.record_kind === "attachment_tags") && {
+          target: { kind: notice.record_kind, id: notice.record_id },
+        }),
     };
   }
   if (notice.kind === "parent_removed")

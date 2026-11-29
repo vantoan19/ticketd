@@ -56,6 +56,8 @@ import { PaneHeader } from "@/components/ui/list-header";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { RunNavigation } from "@/features/automations/navigation";
+import { DocumentNavigation } from "@/features/documents/navigation";
+import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
 import { compactAgo, formatDateTime, formatTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { inboxClient } from "@/lib/api/inbox";
@@ -419,7 +421,7 @@ function SyncRow({
       current={false}
       arriving={arriving}
       disabledReason={disabledReason ?? null}
-      opens={!!(entry.conflict || entry.reference)}
+      opens={!!(entry.conflict || entry.reference || entry.target)}
       wrap={entry.file ?? false}
       markLabel={`Mark ${entry.reference ?? "Drive file"} ${entry.conflict ? "review" : "notice"} ${entry.read ? "unread" : "read"}`}
       onOpen={() => {
@@ -501,6 +503,8 @@ function InboxContent({
   const openRun = useContext(RunNavigation);
   const sync = useSyncEntries(revision);
   const [reviewing, setReviewing] = useState<ConflictSummary | null>(null);
+  const [previewFile, setPreviewFile] = useState<string | null>(null);
+  const openDocument = useContext(DocumentNavigation);
   const reload = attention.reload;
   const blocked = editingBlockedReason(useWorkspaceState());
   const { pending, perform } = useInboxAction(
@@ -976,6 +980,10 @@ function InboxContent({
                       mark={(read) => void markSync([e.id], read)}
                       open={() => {
                         if (e.conflict) setReviewing(e.conflict);
+                        else if (e.target?.kind === "document")
+                          openDocument?.(e.target.id, "Back to Inbox");
+                        else if (e.target?.kind === "attachment_tags")
+                          setPreviewFile(e.target.id);
                         else if (e.reference) {
                           // This Ticket replaces the entry read before it:
                           // that entry's triage card and Chat do not stay.
@@ -1068,6 +1076,13 @@ function InboxContent({
                 : null;
               setPages(pages + 1);
             }}
+          />
+        )}
+        {previewFile && (
+          <AttachmentPreview
+            target={{ id: previewFile }}
+            showDetailsOnOpen
+            onClose={() => setPreviewFile(null)}
           />
         )}
         {reviewing && (
