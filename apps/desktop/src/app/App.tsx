@@ -86,7 +86,11 @@ import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider"
 import { SyncStatusProvider } from "@/features/sync/SyncStatusProvider";
 import { useSyncNavigation } from "@/features/sync/sync-status";
 import { TicketNavigation } from "@/features/tickets/navigation";
-import { SettingsNavigation } from "@/lib/settings-navigation";
+import {
+  SettingsNavigation,
+  type NavigateSettings,
+  type SourceControlTarget,
+} from "@/lib/settings-navigation";
 import type { SyncProvider } from "@/lib/sync-api";
 import {
   SetupActionsContext,
@@ -296,11 +300,20 @@ function AppContent() {
   const [settingsSection, setSettingsPage] =
     useState<SettingsPageId>("appearance");
   const [syncSetupProvider, setSyncSetupProvider] = useState<SyncProvider>();
+  const [sourceControlTarget, setSourceControlTarget] =
+    useState<SourceControlTarget>();
   // A page asked for by an old name opens the page that replaced it.
   const setSettingsSection = useCallback(
-    (page: SettingsPageId | LegacySettingsPageId) => {
-      setSettingsPage(resolveSettingsPage(page));
+    (
+      page: SettingsPageId | LegacySettingsPageId,
+      target?: SourceControlTarget,
+    ) => {
+      const nextPage = resolveSettingsPage(page);
+      setSettingsPage(nextPage);
       setSyncSetupProvider(undefined);
+      setSourceControlTarget(
+        nextPage === "source-control" ? target : undefined,
+      );
     },
     [],
   );
@@ -330,10 +343,30 @@ function AppContent() {
   // Leaving Settings unmounts its navigation, so focus returns to the sidebar
   // entry that opened it.
   const returnToSettingsEntry = useRef(false);
+  const settingsEvidenceOrigin = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (view !== "settings" && returnToSettingsEntry.current) {
       returnToSettingsEntry.current = false;
-      document.getElementById("sidebar-settings")?.focus();
+      const evidence = settingsEvidenceOrigin.current;
+      settingsEvidenceOrigin.current = null;
+      // A compact Settings sheet restores focus as it leaves. Let that finish
+      // before returning to the original ticket's Evidence and rechecking it.
+      const focusSidebar = () =>
+        document.getElementById("sidebar-settings")?.focus();
+      const frame = evidence
+        ? requestAnimationFrame(() => {
+            if (
+              !evidence.isConnected ||
+              evidence.closest('[hidden], [inert], [aria-hidden="true"]')
+            ) {
+              focusSidebar();
+              return;
+            }
+            evidence.focus();
+            window.dispatchEvent(new Event("ticketd:recheck-pull-requests"));
+          })
+        : null;
+      if (frame === null) focusSidebar();
       // The sidebar comes back under a pointer that has not moved: the row it
       // happens to rest on shows no hover fill until the pointer moves, so only
       // the current view reads as selected (LIVE2-12).
@@ -344,7 +377,10 @@ function AppContent() {
         document.removeEventListener("pointermove", release, true);
       };
       document.addEventListener("pointermove", release, true);
-      return release;
+      return () => {
+        if (frame !== null) cancelAnimationFrame(frame);
+        release();
+      };
     }
   }, [view]);
   const [attachmentCommands, setAttachmentCommands] =
@@ -374,6 +410,7 @@ function AppContent() {
       setDocumentListRequest((count) => count + 1);
     }
     if (next === "settings" && view !== "settings") {
+      settingsEvidenceOrigin.current = null;
       setViewBeforeSettings(view);
       setSettingsSection(
         initialSettingsPage({
@@ -970,10 +1007,21 @@ function AppContent() {
           setWorkspaceGraphPlan(options?.workspacePlan ?? null);
           navigate({ graph: isWorkspaceGraph ? "__workspace__" : id });
         }}
-        settings={(page) => {
-          // Opening Settings starts on Appearance, so choose the page after.
+        settings={(page, target) => {
+          const evidence =
+            view !== "settings" && page === "source-control" && target
+              ? [
+                  ...document.querySelectorAll<HTMLElement>(
+                    "#ticket-evidence-heading",
+                  ),
+                ].find(
+                  (heading) =>
+                    !heading.closest('[hidden], [inert], [aria-hidden="true"]'),
+                )
+              : undefined;
           openView("settings");
-          setSettingsSection(page);
+          setSettingsSection(page, target);
+          if (evidence) settingsEvidenceOrigin.current = evidence;
         }}
       >
         <TicketNavigation.Provider
@@ -1496,6 +1544,9 @@ function AppContent() {
                                         <SettingsView
                                           selected={settingsSection}
                                           syncSetupProvider={syncSetupProvider}
+                                          sourceControlTarget={
+                                            sourceControlTarget
+                                          }
                                           onSelect={setSettingsSection}
                                           onOpenAutomations={() =>
                                             setView("automations")
@@ -1897,7 +1948,7 @@ function ShellNavigation({
   children,
 }: {
   graph: ContextType<typeof ContextGraphNavigation>;
-  settings: (page: SettingsPageId) => void;
+  settings: NavigateSettings;
   /** What Set up ticketd starts outside Settings. */
   setup: SetupActions;
   children: ReactNode;

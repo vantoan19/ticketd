@@ -573,27 +573,34 @@ impl Workspace {
         })?;
         let repositories = self.github_repositories()?;
         let mut project_sites_without_rules = Vec::new();
-        for project in self.list_projects()? {
-            let Some((hostname, _)) = project
+        let mut pins = self
+            .connection
+            .prepare("SELECT host FROM github_project_logins WHERE project_id = ?1")?;
+        for project in self
+            .list_projects()?
+            .into_iter()
+            .filter(|project| !project.archived)
+        {
+            // A device-local pin can still serve a linked PR after editing the
+            // Project remote. Keep its editor reachable even without a rule.
+            let mut sites = pins
+                .query_map([&project.id], |row| row.get::<_, String>(0))?
+                .collect::<Result<BTreeSet<_>, _>>()?;
+            if let Some((hostname, _)) = project
                 .remote
                 .as_deref()
                 .and_then(|remote| remote.split_once('/'))
-            else {
-                continue;
-            };
-            if project.archived {
-                continue;
+            {
+                let mut matching = hosts
+                    .iter()
+                    .map(|host| &host.host)
+                    .filter(|host| github::site_host(host) == hostname)
+                    .peekable();
+                if matching.peek().is_none() {
+                    sites.insert(hostname.into());
+                }
+                sites.extend(matching.cloned());
             }
-            let matching_hosts: Vec<_> = hosts
-                .iter()
-                .map(|host| host.host.as_str())
-                .filter(|host| github::site_host(host) == hostname)
-                .collect();
-            let sites = if matching_hosts.is_empty() {
-                vec![hostname]
-            } else {
-                matching_hosts
-            };
             for host in sites {
                 if repositories.iter().any(|entry| {
                     entry
@@ -609,12 +616,12 @@ impl Workspace {
                     continue;
                 }
                 project_sites_without_rules.push(GithubProjectSite {
-                    login: project_login(&self.connection, Some(&project.id), host)?,
+                    login: project_login(&self.connection, Some(&project.id), &host)?,
                     project: SourceRepositoryProject {
                         id: project.id.clone(),
                         name: project.name.clone(),
                     },
-                    host: host.into(),
+                    host,
                 });
             }
         }
