@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { m, useIsPresent } from "motion/react";
 import { Presence } from "@/components/ui/motion";
 import { stateTransition } from "@/lib/motion-tokens";
-import { scrollParent } from "./detail-scroll";
+import { restoreActivityAnchor, scrollParent } from "./detail-scroll";
 
 function Layer({
   transition,
@@ -110,6 +110,11 @@ function followCardHeight(card: HTMLElement, scroller: HTMLElement) {
     const change = rect.height - height;
     height = rect.height;
     const top = scroller.scrollTop;
+    if (restoreActivityAnchor(scroller)) {
+      scrollTop = scroller.scrollTop;
+      remainder = 0;
+      return;
+    }
     // If shrinking clamped the scroll, use the old offset for both the
     // previous position of the card and the compensated scroll target.
     const clamped =
