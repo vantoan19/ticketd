@@ -236,10 +236,31 @@ pub(crate) fn migrate_scoped(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-fn scoped_restorations(saved: &AppliedTicketTagMove) -> impl Iterator<Item = &SavedAssignment> {
-    saved.assignments.iter().filter(|row| {
-        !row.removed.is_empty()
-            && (saved.scope_change.is_some() || row.collection != TagCollection::Tickets)
+fn scoped_guards(
+    saved: &AppliedTicketTagMove,
+) -> impl Iterator<Item = (&SavedAssignment, BTreeSet<&str>)> {
+    let sources = moved_sources(saved);
+    saved.assignments.iter().filter_map(move |row| {
+        if saved.scope_change.is_some() {
+            // Changing scope back leaves ordinary assignments intact unless Undo restores a removed choice.
+            return saved
+                .group_id
+                .as_deref()
+                .filter(|_| !row.removed.is_empty())
+                .map(|group| (row, BTreeSet::from([group])));
+        }
+        if row.collection == TagCollection::Tickets {
+            return None;
+        }
+        // Moving membership back can reselect a source value even if no tag was removed.
+        let mut groups = guarded_sources(saved, &sources, row);
+        groups.extend(
+            saved
+                .group_id
+                .as_deref()
+                .filter(|group| applies_to(saved, group, row.collection)),
+        );
+        (!groups.is_empty()).then_some((row, groups))
     })
 }
 
@@ -247,17 +268,11 @@ pub(super) fn register_scoped(
     connection: &Connection,
     saved: &AppliedTicketTagMove,
 ) -> Result<(), Error> {
-    let Some(group_id) = &saved.group_id else {
-        return Ok(());
-    };
-    let source_groups = moved_sources(saved);
     let mut insert = connection.prepare_cached(
         "INSERT INTO scoped_tag_move_guards (receipt_id, group_id, collection, item_id) VALUES (?1, ?2, ?3, ?4)",
     )?;
-    for row in scoped_restorations(saved) {
-        for group in
-            std::iter::once(group_id.as_str()).chain(guarded_sources(saved, &source_groups, row))
-        {
+    for (row, groups) in scoped_guards(saved) {
+        for group in groups {
             insert.execute(params![
                 saved.receipt_id,
                 group,
@@ -276,7 +291,7 @@ pub(super) fn changed_scoped_assignment<'a>(
     let mut read = connection.prepare_cached(
         "SELECT EXISTS(SELECT 1 FROM scoped_tag_move_guards WHERE receipt_id = ?1 AND collection = ?2 AND item_id = ?3)",
     )?;
-    for row in scoped_restorations(saved) {
+    for (row, _) in scoped_guards(saved) {
         if !read.query_row(
             params![saved.receipt_id, row.collection.bit(), row.item_id],
             |row| row.get::<_, bool>(0),

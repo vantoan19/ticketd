@@ -386,16 +386,19 @@ fn ordinary_ticket_tags_in_a_files_only_group_do_not_block_undo() {
 
 #[test]
 #[allow(clippy::unwrap_used)]
-fn a_document_or_file_source_group_clear_blocks_undo_of_a_reviewed_move() {
+fn a_document_or_file_source_group_clear_blocks_move_undo_even_without_overlap() {
     use ticketd_core::{
         Error, TagCollection, TicketTagMove, TicketTagMoveDestination, TicketTagMoveTag,
         WriteRequest,
     };
 
-    for (collection, edited) in [
-        (TagCollection::Documents, true),
-        (TagCollection::Files, true),
-        (TagCollection::Files, false),
+    for (collection, overlap, edited) in [
+        (TagCollection::Documents, true, true),
+        (TagCollection::Files, true, true),
+        (TagCollection::Files, true, false),
+        (TagCollection::Documents, false, true),
+        (TagCollection::Files, false, true),
+        (TagCollection::Files, false, false),
     ] {
         let directory = tempdir().unwrap();
         let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
@@ -437,7 +440,9 @@ fn a_document_or_file_source_group_clear_blocks_undo_of_a_reviewed_move() {
             }
         };
         set_tag(&mut workspace, "bug", true);
-        set_tag(&mut workspace, "design", true);
+        if overlap {
+            set_tag(&mut workspace, "design", true);
+        }
         let tag = workspace
             .ticket_tag_vocabulary()
             .unwrap()
@@ -455,12 +460,15 @@ fn a_document_or_file_source_group_clear_blocks_undo_of_a_reviewed_move() {
                     group_id: Some(source.id),
                 }],
             },
-            Some("design"),
+            overlap.then_some("design"),
         );
-        assert_eq!(saved_tags(&workspace), ["design"]);
+        let moved = if overlap { "design" } else { "bug" };
+        assert_eq!(saved_tags(&workspace), [moved]);
         if edited {
             set_tag(&mut workspace, "chore", true);
             set_tag(&mut workspace, "chore", false);
+        } else {
+            set_tag(&mut workspace, "independent", true);
         }
         let undo = workspace.write(
             Some("undo move"),
@@ -473,10 +481,15 @@ fn a_document_or_file_source_group_clear_blocks_undo_of_a_reviewed_move() {
                 matches!(undo, Err(Error::TicketTagMoveUndoChanged(_))),
                 "{collection:?} {undo:?}"
             );
-            assert_eq!(saved_tags(&workspace), ["design"]);
+            assert_eq!(saved_tags(&workspace), [moved]);
         } else {
             undo.unwrap();
-            assert_eq!(saved_tags(&workspace), ["bug", "design"]);
+            let expected = if overlap {
+                vec!["bug", "design", "independent"]
+            } else {
+                vec!["bug", "independent"]
+            };
+            assert_eq!(saved_tags(&workspace), expected);
         }
     }
 }
