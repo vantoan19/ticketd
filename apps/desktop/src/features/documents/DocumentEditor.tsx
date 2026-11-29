@@ -364,7 +364,7 @@ export function DocumentEditor(props: DocumentEditorProps) {
 const documentRowRead = read({
   key: "document-row",
   call: (id: string) => documents.row(id),
-  failure: "load Document details",
+  failure: "load the connections",
 });
 
 function RecoveredDocumentEditor({
