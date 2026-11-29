@@ -1355,7 +1355,10 @@ pub(crate) fn supersede_waiting_choice(
     let kind = kind(collection);
     let pending: Option<String> = connection
         .query_row(
-            "SELECT wanted FROM sync_files WHERE kind = ?1 AND id = ?2",
+            // If the manifest was missing, no remote choice was visible to
+            // the person. Their edit is independent of the waiting choice.
+            "SELECT wanted FROM sync_files WHERE kind = ?1 AND id = ?2
+             AND (kind <> 'attachment_tags' OR applied IS NOT NULL)",
             params![kind.name(), id],
             |row| row.get(0),
         )

@@ -1228,11 +1228,10 @@ fn unapplied_record(
     if fully_applied {
         return Ok((None, None));
     }
-    let applied = find_record(connection, record.kind, &record.id)?.or_else(|| match record.kind {
-        SyncKind::TicketTagLayout => Some(ticket_tags::empty_layout()),
-        SyncKind::AttachmentTags => Some(ticket_tags::empty_attachment(&record.id)),
-        _ => None,
-    });
+    // A missing Attachment identity has no applied state. An existing
+    // Attachment with no tags has an empty sidecar instead.
+    let applied = find_record(connection, record.kind, &record.id)?
+        .or_else(|| (record.kind == SyncKind::TicketTagLayout).then(ticket_tags::empty_layout));
     Ok((Some(record.clone()), applied))
 }
 
@@ -1790,13 +1789,22 @@ impl Workspace {
             {
                 stored.base = None;
             }
+            let waiting_for_attachment = kind == SyncKind::AttachmentTags
+                && stored.wanted.is_some()
+                && stored.applied.is_none();
             let mut projected = if ticket_tags::collection(kind).is_some() {
                 let incoming = projected_copy(&workspace.connection, &remote)?;
-                let base = stored
-                    .base
-                    .as_ref()
-                    .map(|base| projected_copy(&workspace.connection, base))
-                    .transpose()?;
+                let base = if waiting_for_attachment {
+                    // None of the earlier sidecar was visible when the local
+                    // choice was made. Compare against the empty Assignment.
+                    Some(ticket_tags::empty_attachment(id))
+                } else {
+                    stored
+                        .base
+                        .as_ref()
+                        .map(|base| projected_copy(&workspace.connection, base))
+                        .transpose()?
+                };
                 Some((incoming, base))
             } else {
                 None
@@ -1806,18 +1814,21 @@ impl Workspace {
             if let (Some(local), Some((incoming, Some(base))), Some(previous_remote)) =
                 (&mut local, &mut projected, &stored.base)
             {
-                if !matches!(
-                    revision,
-                    IncomingRevision::Listed {
-                        layout_confirmed: true
-                    }
-                ) && ticket_tags::needs_confirmed_layout(
-                    &workspace.connection,
-                    &remote,
-                    previous_remote,
-                    base,
-                    local,
-                )? {
+                if !waiting_for_attachment
+                    && !matches!(
+                        revision,
+                        IncomingRevision::Listed {
+                            layout_confirmed: true
+                        }
+                    )
+                    && ticket_tags::needs_confirmed_layout(
+                        &workspace.connection,
+                        &remote,
+                        previous_remote,
+                        base,
+                        local,
+                    )?
+                {
                     // Merge the other fields now, leaving the local assignments in place.
                     ticket_tags::copy_assignments(incoming, base);
                     deferred_assignment_base = Some(previous_remote);
@@ -2019,9 +2030,19 @@ impl Workspace {
                     let (_, conflicts) = merge_records(Some(applied), &local, wanted);
                     record_conflicts(connection, kind, &id, None, &conflicts)?;
                 }
-                let Some(wanted) = local_view(connection, kind, &id, &stored)? else {
+                let Some(mut wanted) = local_view(connection, kind, &id, &stored)? else {
                     return Ok(());
                 };
+                if kind == SyncKind::AttachmentTags
+                    && stored.applied.is_none()
+                    && let Some(waiting) = &stored.wanted
+                {
+                    let waiting = projected_copy(connection, waiting)?;
+                    let (merged, conflicts) =
+                        merge_records(Some(&ticket_tags::empty_attachment(&id)), &wanted, &waiting);
+                    record_conflicts(connection, kind, &id, None, &conflicts)?;
+                    wanted = merged;
+                }
                 let missing = workspace.apply_sync_record(&wanted)?;
                 for target in &missing {
                     if let Some(item) = ticket_tags::waiting_target(&wanted, target) {

@@ -124,6 +124,89 @@ fn document_group_clear_and_replacement_require_review_while_independent_tags_co
 }
 
 #[test]
+fn a_file_choice_made_before_its_waiting_tags_apply_requires_review() {
+    use ticketd_core::sync::{
+        AttachmentDownload, SyncRecovery,
+        remote::{RemoteError, RemoteKey, RemoteKind, RemoteOp},
+    };
+
+    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    devices.workspaces[1]
+        .set_sync_settings("Laptop", 60, AttachmentDownload::OnOpen)
+        .unwrap();
+    let studio = &mut devices.workspaces[0];
+    let group = studio
+        .create_ticket_tag_group("Phase", &["idea".into(), "started".into()])
+        .unwrap();
+    scope(studio, &group.id, &[TagCollection::Files]);
+    let file = studio
+        .import_attachment_bytes("file", "Notes.txt", b"file bytes", |_, _| true)
+        .unwrap();
+    studio.set_attachment_tag(&file.id, "idea", true).unwrap();
+    studio.set_attachment_tag(&file.id, "shared", true).unwrap();
+    let unrelated = studio.create_document(None, "Unrelated").unwrap();
+    devices.sync(0);
+    devices.remote.omit_from_next_listing(&[
+        RemoteKey::new(RemoteKind::Devices, "attachments"),
+        RemoteKey::new(RemoteKind::Document, &unrelated.id),
+    ]);
+    devices.sync(1);
+    assert!(devices.workspaces[1].attachment_tags(&file.id).is_err());
+
+    // The manifest is the first download. The unrelated Document fails
+    // before the engine can retry the sidecar that waited for the manifest.
+    devices
+        .remote
+        .fail(RemoteOp::Download, 2, RemoteError::Offline);
+    assert_eq!(
+        devices.try_sync(1).status.recovery,
+        Some(SyncRecovery::Offline)
+    );
+    let laptop = &mut devices.workspaces[1];
+    assert!(laptop.attachment_tags(&file.id).unwrap().is_empty());
+    laptop
+        .set_attachment_tag(&file.id, "started", true)
+        .unwrap();
+    devices.workspaces[1] = devices.desks.launched_again("Laptop");
+
+    devices.sync(1);
+    let laptop = &mut devices.workspaces[1];
+    assert_eq!(
+        laptop.attachment_tags(&file.id).unwrap(),
+        ["shared", "started"]
+    );
+    let conflict = laptop
+        .sync_conflict(SyncKind::AttachmentTags, &file.id)
+        .unwrap();
+    assert_eq!(conflict.fields.len(), 1);
+    let field = &conflict.fields[0];
+    assert_eq!(field.field, format!("tag_group_{}", group.id));
+    assert_eq!(field.base, None);
+    assert_eq!(field.local, Some(SyncValue::Text("started".into())));
+    assert_eq!(field.remote, Some(SyncValue::Text("idea".into())));
+    laptop
+        .resolve_sync_conflict(
+            SyncKind::AttachmentTags,
+            &file.id,
+            &[SyncResolution {
+                field: field.field.clone(),
+                detected_at: field.detected_at.clone(),
+                choice: SyncChoice::Remote,
+            }],
+        )
+        .unwrap();
+    devices.sync(1);
+    devices.sync(0);
+    for workspace in &devices.workspaces {
+        assert_eq!(
+            workspace.attachment_tags(&file.id).unwrap(),
+            ["idea", "shared"]
+        );
+        assert!(workspace.sync_conflicts().unwrap().is_empty());
+    }
+}
+
+#[test]
 fn managed_file_choices_recover_a_write_displaced_by_drive() {
     managed_file_choices_arrive_before_identity_and_bytes(false);
 }
