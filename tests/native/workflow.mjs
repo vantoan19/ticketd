@@ -93,18 +93,15 @@ const ticketRow = async (title) =>
 // The compact navigator places the readiness caption beside the row button.
 // Read both layouts in the page and distinguish a cleared state from a missing row.
 const rowState = (reference) =>
-  browser.execute(
-    (reference) => {
-      const row = document.querySelector(
-        `.ticket-rows button[data-ticket-reference="${CSS.escape(reference)}"]`,
-      );
-      const state = row
-        ?.closest("li")
-        ?.querySelector(".ticket-navigator-summary, .ticket-row-state");
-      return state ? (state.getAttribute("aria-label") ?? "") : null;
-    },
-    reference,
-  );
+  browser.execute((reference) => {
+    const row = document.querySelector(
+      `.ticket-rows button[data-ticket-reference="${CSS.escape(reference)}"]`,
+    );
+    const state = row
+      ?.closest("li")
+      ?.querySelector(".ticket-navigator-summary, .ticket-row-state");
+    return state ? (state.getAttribute("aria-label") ?? "") : null;
+  }, reference);
 const ticketActions = () =>
   browser.$(
     'section[aria-labelledby="detail-heading"] .detail-header button[aria-label="Ticket actions"]',
@@ -288,7 +285,8 @@ try {
   });
   await browser.waitUntil(
     async () =>
-      (await rowState(evidence.reference)) === `Blocked by ${harness.reference}`,
+      (await rowState(evidence.reference)) ===
+      `Blocked by ${harness.reference}`,
     {
       timeout: 10000,
       timeoutMsg: "Evidence row is not still blocked after In review",
