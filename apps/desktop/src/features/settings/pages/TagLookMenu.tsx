@@ -36,8 +36,8 @@ export function TagLookMenu(props: Props) {
       <DropdownMenuTrigger asChild>
         <IconButton
           variant="ghost"
-          size="icon-sm"
-          label={`${props.label} options`}
+          size="icon-row-action"
+          label={`${props.label} actions`}
           disabled={props.disabled}
         >
           <Ellipsis aria-hidden />

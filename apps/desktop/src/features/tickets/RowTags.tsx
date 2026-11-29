@@ -231,7 +231,7 @@ function MoreTags({
               aria-label={ticketTagLabel(tag)}
               aria-description={tag.description ?? undefined}
             >
-              <TagChoiceIcon color={tag.color} icon={tag.icon} />
+              <TagChoiceIcon color={tag.color} icon={tag.icon} size="small" />
               <span>{tag.name}</span>
             </li>
           ))}

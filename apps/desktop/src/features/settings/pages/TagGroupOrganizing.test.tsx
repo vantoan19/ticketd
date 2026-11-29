@@ -37,7 +37,7 @@ function renderPage() {
 
 async function chooseAction(group: string, action: string) {
   const opening = await screen.findByRole("button", {
-    name: `${group} group actions`,
+    name: `${group} actions`,
   });
   fireEvent.keyDown(opening, { key: "Enter" });
   fireEvent.click(await screen.findByRole("menuitem", { name: action }));
@@ -80,7 +80,9 @@ test("Rename, Move down, and dragging update the saved Settings groups", async (
     screen
       .getAllByRole("heading", { level: 2 })
       .map((heading) => heading.textContent);
-  await waitFor(() => expect(groupHeadings()).toEqual(["Area", "Category"]));
+  await waitFor(() =>
+    expect(groupHeadings()).toEqual(["Area", "Category", "Other tags"]),
+  );
   const grip = (name: string) => {
     const handle = screen
       .getByRole("region", { name })
@@ -104,7 +106,9 @@ test("Rename, Move down, and dragging update the saved Settings groups", async (
   fireEvent.dragStart(categoryGrip, { dataTransfer });
   fireEvent.dragOver(areaGrip, { dataTransfer });
   fireEvent.drop(areaGrip, { dataTransfer });
-  await waitFor(() => expect(groupHeadings()).toEqual(["Category", "Area"]));
+  await waitFor(() =>
+    expect(groupHeadings()).toEqual(["Category", "Area", "Other tags"]),
+  );
   expect(
     invoke.mock.calls.filter(([name]) => name === "move_ticket_tag_group"),
   ).toHaveLength(2);
@@ -160,7 +164,7 @@ test("Removing a group moves its tags to Other and Undo explains the conflicting
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() =>
-    expect(screen.queryByText("Couldn't load workspace tags")).toBeNull(),
+    expect(screen.queryByText("Couldn't load tags")).toBeNull(),
   );
   expect(
     within(screen.getByRole("region", { name: "Other tags" })).getByText("bug"),

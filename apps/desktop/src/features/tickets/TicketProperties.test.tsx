@@ -122,6 +122,30 @@ test("the tag picker replaces a group's value and offers guarded Undo", async ()
       nextTagId: "bug",
     }),
   );
+  await waitFor(() =>
+    expect(
+      screen.getByRole("option", { name: "bug" }).getAttribute("aria-checked"),
+    ).toBe("true"),
+  );
+  const empty = screen.getByRole("option", { name: "No type" });
+  fireEvent.click(empty);
+  expect(await screen.findByText("Removed bug from T-KQ1")).toBeTruthy();
+  expect(empty.getAttribute("aria-checked")).toBe("true");
+  expect(save).toHaveBeenNthCalledWith(4, {
+    reference: "T-KQ1",
+    groupId: "type",
+    expectedTagId: "bug",
+    nextTagId: null,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() =>
+    expect(save).toHaveBeenNthCalledWith(5, {
+      reference: "T-KQ1",
+      groupId: "type",
+      expectedTagId: null,
+      nextTagId: "bug",
+    }),
+  );
   const urgent = screen.getByRole("option", { name: "urgent" });
   expect(urgent.getAttribute("aria-checked")).toBe("true");
   fireEvent.click(urgent);

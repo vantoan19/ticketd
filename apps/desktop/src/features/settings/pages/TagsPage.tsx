@@ -1,7 +1,7 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useState } from "react";
 import { GripVertical, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { FailureAlert } from "@/components/ui/failure-alert";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
@@ -16,6 +16,7 @@ import {
   TicketTagGroupEditDialog,
   type TicketTagGroupEdit,
 } from "@/features/settings/tags/TicketTagGroupEditDialog";
+import { AddTagPopover } from "@/features/settings/tags/AddTagPopover";
 import { TagMoveMenu } from "@/features/settings/tags/TagMoveMenu";
 import { plural } from "@/lib/format";
 import { emptyCopy } from "@/lib/empty-copy";
@@ -33,8 +34,10 @@ import { useTagGroupOrganizing } from "./use-tag-group-organizing";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
 
 export function TagsPage() {
-  const [edit, setEdit] = useState<TicketTagGroupEdit | null>(null);
-  const opener = useRef<HTMLElement | null>(null);
+  const [editor, setEditor] = useState<{
+    edit: TicketTagGroupEdit;
+    opener: HTMLElement | null;
+  } | null>(null);
   const [detail, setDetail] = useState<{
     id: string;
     opener: HTMLButtonElement | null;
@@ -52,7 +55,7 @@ export function TagsPage() {
   } = useRead(ticketTagVocabularyRead, null);
   const wrote = useWrote();
   const saved = useCallback(() => {
-    setEdit(null);
+    setEditor(null);
     void wrote();
   }, [wrote]);
   const blocked =
@@ -61,44 +64,59 @@ export function TagsPage() {
   const actionsBlocked =
     blocked ?? (failure ? "Reload the workspace tags to make changes." : null);
   const groups = vocabulary?.groups ?? [];
-  const organize = useTagGroupOrganizing(groups, actionsBlocked !== null);
+  const organize = useTagGroupOrganizing(
+    groups,
+    actionsBlocked !== null || editor !== null,
+  );
+  const organizing = organize.pending || editor !== null;
   const other = vocabulary?.tags.filter((tag) => tag.group_id === null) ?? [];
   const empty = emptyCopy("ticket-tag-groups");
   const activeTag =
     !returned && detail && vocabulary?.tags.find(({ id }) => id === detail.id);
   const activeGroup =
     activeTag && vocabulary?.groups.find(({ id }) => id === activeTag.group_id);
-  function tagList(tags: TicketTagVocabulary["tags"]) {
+  function openEditor(edit: TicketTagGroupEdit, opener: HTMLElement | null) {
+    setEditor((current) => current ?? { edit, opener });
+  }
+
+  function openDetail(id: string, button: HTMLButtonElement | null) {
+    setReturned(false);
+    setDetail({ id, opener: button });
+  }
+
+  function tagList(label: string, tags: TicketTagVocabulary["tags"]) {
     return (
-      <SettingsList>
+      <SettingsList role="list" aria-label={label}>
         {tags.map((tag) => (
           <SettingsRow
             key={tag.id}
+            role="listitem"
+            tight={!tag.description}
             title={tag.name}
             {...(tag.description && { description: tag.description })}
             trailing={
               <>
-                <span className="type-caption text-muted-foreground">
+                <span className="settings-list-row-description">
                   {plural(tag.usage_count, "ticket")}
                 </span>
                 {vocabulary && (
                   <TagMoveMenu
                     tag={tag}
                     groups={vocabulary.groups}
-                    disabled={!!actionsBlocked || organize.pending}
-                    onMove={(destination, name, trigger) => {
-                      opener.current = trigger;
-                      setEdit({ kind: "move", tag, destination, name });
-                    }}
+                    disabled={!!actionsBlocked || organizing}
+                    onEdit={(trigger) => openDetail(tag.id, trigger)}
+                    onMove={(destination, name, trigger) =>
+                      openEditor(
+                        { kind: "move", tag, destination, name },
+                        trigger,
+                      )
+                    }
                   />
                 )}
               </>
             }
-            openLabel={`Open ${tag.name}`}
-            onOpen={(button) => {
-              setReturned(false);
-              setDetail({ id: tag.id, opener: button });
-            }}
+            openLabel={`Edit ${tag.name}`}
+            onOpen={(button) => openDetail(tag.id, button)}
             leading={
               <SettingsRowTile>
                 <TagChoiceIcon color={tag.color} icon={tag.icon} size="tile" />
@@ -116,18 +134,21 @@ export function TagsPage() {
         hidden={!!activeTag}
         focusTitle={!returned}
         endSlot={
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!!actionsBlocked || !vocabulary || organize.pending}
-            onClick={(event) => {
-              opener.current = event.currentTarget;
-              setEdit({ kind: "new-group" });
-            }}
-          >
-            <Plus data-icon="inline-start" aria-hidden />
-            New group
-          </Button>
+          vocabulary &&
+          !failure && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!!actionsBlocked || organize.pending}
+              aria-disabled={editor !== null || undefined}
+              onClick={(event) =>
+                openEditor({ kind: "new-group" }, event.currentTarget)
+              }
+            >
+              <Plus data-icon="inline-start" aria-hidden />
+              New group
+            </Button>
+          )
         }
       >
         {blocked && (
@@ -135,114 +156,142 @@ export function TagsPage() {
             {blocked}
           </p>
         )}
-        {status === "loading" && (
-          <p role="status" className="text-sm text-muted-foreground">
-            Loading tags…
-          </p>
+        {status === "loading" && !vocabulary && !failure && (
+          <SettingsList aria-busy="true" aria-label="Loading tags">
+            <SettingsRow title={<Skeleton className="h-4 w-32" />} />
+            <SettingsRow title={<Skeleton className="h-4 w-24" />} />
+          </SettingsList>
         )}
         {failure && (
-          <FailureAlert
-            failure={{ ...failure, action: "retry" }}
-            onRetry={() => void retry()}
-          />
+          <SettingsList>
+            <SettingsRow
+              title={<span role="alert">Couldn't load tags</span>}
+              description="Your tags and groups are safe. ticketd couldn't read them just now."
+              trailing={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void retry()}
+                >
+                  Retry
+                </Button>
+              }
+            />
+          </SettingsList>
         )}
         {vocabulary && !failure && vocabulary.groups.length === 0 && (
-          <SettingsSection title="Groups">
-            <SettingsList>
-              <SettingsRow title={empty.title} description={empty.sentence} />
-            </SettingsList>
-          </SettingsSection>
+          <SettingsList>
+            <SettingsRow title={empty.title} description={empty.sentence} />
+          </SettingsList>
         )}
-        {vocabulary?.groups.map((group, index) => {
-          const up = groups[index - 1];
-          const down = groups[index + 1];
-          const tags = vocabulary.tags.filter(
-            (tag) => tag.group_id === group.id,
-          );
-          return (
-            <SettingsSection
-              key={group.id}
-              title={group.name}
-              {...(organize.target === group.id && {
-                className: "rounded-md ring-1 ring-ring",
-              })}
-              {...organize.dropTarget(group)}
-              actions={
-                <>
-                  {groups.length > 1 &&
-                    !actionsBlocked &&
-                    !organize.pending && (
+        {!failure &&
+          vocabulary?.groups.map((group, index) => {
+            const up = groups[index - 1];
+            const down = groups[index + 1];
+            const tags = vocabulary.tags.filter(
+              (tag) => tag.group_id === group.id,
+            );
+            return (
+              <SettingsSection
+                key={group.id}
+                title={group.name}
+                {...(organize.target === group.id && {
+                  className: "rounded-md ring-1 ring-ring",
+                })}
+                {...organize.dropTarget(group)}
+                actions={
+                  <>
+                    {groups.length > 1 && !actionsBlocked && (
                       <Tooltip content={`Drag to reorder ${group.name}`}>
                         <span
                           aria-hidden
                           className="inline-flex cursor-grab text-muted-foreground active:cursor-grabbing"
                           {...organize.dragHandle(group)}
+                          draggable={!organizing}
                         >
                           <GripVertical size={16} />
                         </span>
                       </Tooltip>
                     )}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={!!actionsBlocked || organize.pending}
-                    onClick={(event) => {
-                      opener.current = event.currentTarget;
-                      setEdit({ kind: "add-tag", group });
-                    }}
-                  >
-                    <Plus data-icon="inline-start" aria-hidden />
-                    Add tag
-                  </Button>
-                  <TagGroupActions
-                    group={group}
-                    blocked={actionsBlocked}
-                    busy={organize.pending}
-                    canMoveUp={!!up}
-                    canMoveDown={!!down}
-                    onMoveUp={() => up && organize.move(group.id, up.id)}
-                    onMoveDown={() => down && organize.move(group.id, down.id)}
-                    onRemove={() => void organize.remove(group)}
-                    lookItems={
-                      <TagLookMenuItems
-                        groupId={group.id}
-                        label={group.name}
-                        look={group.look}
-                        example={tags.find((tag) => tag.color !== "neutral")}
-                        disabled={!!actionsBlocked || organize.pending}
-                      />
-                    }
-                  />
-                </>
-              }
-            >
-              {tagList(tags)}
-            </SettingsSection>
-          );
-        })}
-        {vocabulary && other.length > 0 && (
+                    <AddTagPopover
+                      group={group}
+                      vocabulary={vocabulary}
+                      disabled={!!actionsBlocked}
+                      busy={organizing}
+                      onMove={(tag, trigger) =>
+                        openEditor(
+                          {
+                            kind: "move",
+                            tag,
+                            destination: { kind: "group", id: group.id },
+                            name: group.name,
+                          },
+                          trigger,
+                        )
+                      }
+                    />
+                    <TagGroupActions
+                      group={group}
+                      blocked={actionsBlocked}
+                      busy={organizing}
+                      canMoveUp={!!up}
+                      canMoveDown={!!down}
+                      onMoveUp={() => up && organize.move(group.id, up.id)}
+                      onMoveDown={() =>
+                        down && organize.move(group.id, down.id)
+                      }
+                      onRemove={() => void organize.remove(group)}
+                      lookItems={
+                        <TagLookMenuItems
+                          groupId={group.id}
+                          label={group.name}
+                          look={group.look}
+                          example={tags.find((tag) => tag.color !== "neutral")}
+                          disabled={!!actionsBlocked || organizing}
+                        />
+                      }
+                    />
+                  </>
+                }
+              >
+                {tagList(group.name, tags)}
+              </SettingsSection>
+            );
+          })}
+        {vocabulary && !failure && (
           <SettingsSection
-            title="Other tags"
+            title={groups.length ? "Other tags" : "Tags"}
             actions={
               <TagLookMenu
                 groupId={null}
                 label="Other tags"
                 look={vocabulary.other_look}
                 example={other.find((tag) => tag.color !== "neutral")}
-                disabled={!!actionsBlocked || organize.pending}
+                disabled={!!actionsBlocked || organizing}
               />
             }
           >
-            {tagList(other)}
+            {other.length ? (
+              tagList("Other tags", other)
+            ) : (
+              <SettingsList role="list" aria-label="Other tags">
+                <SettingsRow
+                  role="listitem"
+                  tight
+                  title="No other tags"
+                  description="Tags you add to tickets show here."
+                />
+              </SettingsList>
+            )}
           </SettingsSection>
         )}
-        {edit && vocabulary && (
+        {editor && vocabulary && (
           <TicketTagGroupEditDialog
-            edit={edit}
+            edit={editor.edit}
             vocabulary={vocabulary}
             blocked={actionsBlocked}
-            opener={opener}
-            onClose={() => setEdit(null)}
+            opener={editor.opener}
+            onClose={() => setEditor(null)}
             onSaved={saved}
           />
         )}

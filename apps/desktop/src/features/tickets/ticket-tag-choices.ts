@@ -67,6 +67,7 @@ export function ticketTagChoices(
         value: `tag:${tag.id}`,
         label: tag.name,
         group: group.name,
+        groupId: `tag-group:${group.id}`,
         selected: tag.id === previous?.id,
         color: tag.color,
         artwork: tag.icon,
@@ -82,6 +83,7 @@ export function ticketTagChoices(
       value: `empty:${group.id}`,
       label: `No ${group.name.toLowerCase()}`,
       group: group.name,
+      groupId: `tag-group:${group.id}`,
       selected: previous === null,
       color: "neutral" as const,
       artwork: null,
@@ -99,7 +101,7 @@ export function ticketTagChoices(
     if (grouped.has(tag)) continue;
     options.push({
       ...ordinaryTagChoice(tag, assigned, false, definitions.get(tag)),
-      ...(hasGroups && { group: "Other tags" }),
+      ...(hasGroups && { group: "Tags", groupId: "ordinary-tags" }),
     });
   }
   return options;

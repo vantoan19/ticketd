@@ -24,12 +24,15 @@ export type Choice = {
   meta?: ReactNode;
   disabled?: boolean;
   group?: string;
+  /** Use when distinct groups can have the same heading. */
+  groupId?: string;
   /** Why a disabled row is unavailable; a 12/16 line under the label. */
   reason?: string;
 };
 
 /** A titled group of rows ("Linked to this ticket", "Recent"). */
 export type ChoiceGroup = {
+  id?: string;
   heading?: string;
   choices: Choice[];
   separator?: boolean;
@@ -39,11 +42,16 @@ function groupChoices(choices: Choice[]): ChoiceGroup[] {
   const groups: ChoiceGroup[] = [];
   for (const choice of choices) {
     const previous = groups.at(-1);
-    if (previous && previous.heading === choice.group) {
+    if (
+      previous &&
+      previous.heading === choice.group &&
+      previous.id === choice.groupId
+    ) {
       previous.choices.push(choice);
     } else {
       groups.push({
         ...(choice.group && { heading: choice.group, separator: true }),
+        ...(choice.groupId && { id: choice.groupId }),
         choices: [choice],
       });
     }
@@ -201,9 +209,12 @@ export function ChoiceList({
         )}
         {sets.map((set, index) =>
           set.choices.length === 0 ? null : (
-            <Fragment key={set.heading ?? index}>
+            <Fragment key={set.id ?? set.heading ?? index}>
               {set.separator && index > 0 && <CommandSeparator />}
-              <CommandGroup {...(set.heading && { heading: set.heading })}>
+              <CommandGroup
+                {...(set.heading && { heading: set.heading })}
+                {...(set.id && { value: set.id })}
+              >
                 {set.choices.map(row)}
               </CommandGroup>
             </Fragment>

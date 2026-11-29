@@ -4094,6 +4094,36 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   overflow-y: auto;
 }
 
+/* A constrained choice list keeps search visible and scrolls its results. */
+.ui-popover[data-pin-search] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ui-popover[data-pin-search] > [data-slot="command"] {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.ui-popover[data-pin-search]
+  > [data-slot="command"]
+  > [data-slot="command-input-wrapper"] {
+  flex: none;
+}
+
+.ticket-tag-marker[data-marker-size="picker"] > :is(svg, img) {
+  width: 14px;
+  height: 14px;
+}
+.ticket-tag-marker[data-marker-size="picker"][data-tag-color="neutral"]
+  .ticket-tag-dot {
+  border-color: var(--control-boundary);
+}
+.ticket-picker-empty-mark {
+  width: 8px;
+  height: 1px;
+  background: var(--muted-foreground);
+}
+
 /* Documents use the shared pane, navigator and reading roles (S13). */
 .documents-list-view {
   box-shadow: inset -1px 0 0 var(--border);

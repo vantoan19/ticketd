@@ -48,7 +48,8 @@ export function TagGroupActions({
         <DropdownMenuTrigger asChild>
           <IconButton
             ref={trigger}
-            label={`${group.name} group actions`}
+            label={`${group.name} actions`}
+            size="icon-row-action"
             disabled={blocked !== null}
           >
             <Ellipsis aria-hidden />

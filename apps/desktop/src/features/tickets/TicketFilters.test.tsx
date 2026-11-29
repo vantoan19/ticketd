@@ -97,9 +97,9 @@ test("tags check in their submenu and stay one chip for the dimension", async ()
   expect(setTags).toHaveBeenCalledWith("ui");
   cleanup();
 
-  render(<TicketFilters part="chips" {...props({ tags: "bug, ui" })} />);
+  render(<TicketFilters part="chips" {...props({ tags: "ui, bug" })} />);
   const chips = screen.getByLabelText("Active filters");
-  expect(chips.textContent).toContain("Tagsbug, ui");
+  expect(chips.textContent).toContain("Tagsui and bug");
   expect(
     screen.getAllByRole("button", { name: /^Remove Tags filter$/ }),
   ).toHaveLength(1);
@@ -176,7 +176,7 @@ test("a tag group applies its staged choices as one filter on dismissal", async 
     screen.getByRole("button", { name: "Filters, 1 active" }),
   ).toBeTruthy();
   expect(screen.getByLabelText("Active filters").textContent).toContain(
-    "Typebug, design, or no type",
+    "Typebug, design or no type",
   );
   expect(
     screen.getAllByRole("button", { name: "Remove Type filter" }),

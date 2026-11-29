@@ -862,7 +862,7 @@ function RowDetails({
               />
             </span>
           )}
-          {(!hideContext || label || update) && <span>·</span>}
+          {!primaryTag && (!hideContext || label || update) && <span>·</span>}
           {label === "Working" && chat ? (
             <HarnessMark harness={chat.harness_id} name={chat.harness_name} />
           ) : (!label || label === "Ready for review") && harness ? (

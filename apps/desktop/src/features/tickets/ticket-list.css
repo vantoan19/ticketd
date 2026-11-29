@@ -62,7 +62,7 @@
   min-width: 0;
 }
 [data-primary-artwork] .ui-item-ledger .ticket-title-lane {
-  padding-inline-start: 24px;
+  padding-inline-start: 30px;
 }
 .ticket-list-primary-icon {
   position: absolute;
@@ -413,7 +413,9 @@
 .ticket-navigator-caption > .ticket-row-time {
   flex: none;
 }
-.ticket-navigator-caption > .ui-badge-ticket-tag {
+.ticket-navigator-caption > .ui-badge-ticket-tag.ui-badge {
+  /* The summary yields first. A long value can then ellipsize beside the date. */
+  flex: 0 1 auto;
   pointer-events: auto;
 }
 .ticket-navigator-icons {

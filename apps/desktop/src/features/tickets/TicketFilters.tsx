@@ -103,7 +103,11 @@ type Props = {
   menu?: FiltersMenuState;
 };
 
-const formatGroupValues = new Intl.ListFormat("en", { type: "disjunction" });
+function formatTagFilterValues(values: string[], conjunction: "and" | "or") {
+  const last = values.at(-1) ?? "";
+  if (values.length < 2) return last;
+  return `${values.slice(0, -1).join(", ")} ${conjunction} ${last}`;
+}
 const groupDimension = (id: string): Dimension => `tag-group:${id}`;
 
 /** Which dimensions apply in this view, and the value each has now. */
@@ -162,7 +166,7 @@ function dimensions(p: Props) {
     chips.push({
       dimension: groupDimension(group.id),
       label: group.name,
-      value: formatGroupValues.format(labels),
+      value: formatTagFilterValues(labels, "or"),
       clear: () => {
         p.setTagGroups(
           p.tagGroups.filter((item) => item.group_id !== group.id),
@@ -175,7 +179,7 @@ function dimensions(p: Props) {
   if (tagList.length)
     chips.push({
       dimension: "Tags",
-      value: tagList.join(", "),
+      value: formatTagFilterValues(tagList, "and"),
       clear: () => update(p.setTags, ""),
     });
   if (p.family)

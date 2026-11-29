@@ -1,7 +1,6 @@
 import {
   Bug,
   FlaskConical,
-  Minus,
   PenTool,
   Sparkles,
   Tag,
@@ -32,9 +31,15 @@ export function TagChoiceIcon({
   empty?: boolean;
   color?: TicketTagColor;
   icon?: TicketTagIcon | null;
-  size?: "choice" | "pill" | "swatch" | "tile" | "ledger" | "small";
+  size?: "choice" | "picker" | "pill" | "swatch" | "tile" | "ledger" | "small";
 }) {
-  if (empty) return <Minus aria-hidden className="text-muted-foreground" />;
+  if (empty) {
+    return (
+      <span aria-hidden className="ticket-tag-marker">
+        <span className="ticket-picker-empty-mark" />
+      </span>
+    );
+  }
   const Glyph = icon?.kind === "builtin" ? glyphs[icon.glyph] : Tag;
   return (
     <span

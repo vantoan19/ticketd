@@ -178,11 +178,12 @@ fn plan(connection: &Connection, change: &TicketTagMove) -> Result<Plan, Error> 
         })
         .collect::<Result<Vec<_>, Error>>()?;
     let tag_ids: BTreeSet<_> = tags.iter().map(|tag| tag.id.as_str()).collect();
-    if tag_ids.is_empty()
-        || tag_ids.len() != tags.len()
-        || (matches!(&change.destination, TicketTagMoveDestination::OtherTags)
-            && tag_ids.len() != 1)
-    {
+    let valid_tag_count = match &change.destination {
+        TicketTagMoveDestination::NewGroup { .. } => true,
+        TicketTagMoveDestination::Group { .. } => !tag_ids.is_empty(),
+        TicketTagMoveDestination::OtherTags => tag_ids.len() == 1,
+    };
+    if !valid_tag_count || tag_ids.len() != tags.len() {
         return Err(Error::InvalidTicketTagMove);
     }
     let assignments = assignments(connection, &tag_ids, destination_id, &[])?;
@@ -531,7 +532,11 @@ fn undo_move(connection: &Connection, saved: AppliedTicketTagMove) -> Result<(),
         }
     }
 
-    undo_guards::require_current(connection, &saved.receipt_id)?;
+    // An originally empty group has no tag memberships to guard. Its group
+    // identity, properties and membership were checked above.
+    if saved.created_group.is_none() || !moving.is_empty() {
+        undo_guards::require_current(connection, &saved.receipt_id)?;
+    }
     for (id, group_id) in &moving {
         set_group(connection, id, *group_id)?;
     }

@@ -20,7 +20,6 @@ import {
   type TicketTagGlyph,
   type TicketTagIcon,
 } from "@/lib/api/ticket-tag-groups";
-import { plural } from "@/lib/format";
 import {
   readTagIcon,
   tagIconFileTypes,
@@ -32,15 +31,15 @@ import {
 } from "@/lib/workspace-reads";
 
 const glyphNames = {
-  bug: "Bug",
-  pen_tool: "Pen tool",
+  bug: "Beetle",
+  pen_tool: "Pen nib",
   sparkles: "Sparkles",
   flask_conical: "Flask",
   wrench: "Wrench",
 } satisfies Record<TicketTagGlyph, string>;
 
 const iconButtonClass =
-  "grid size-7 place-items-center rounded-md border border-transparent text-muted-foreground data-[state=checked]:border-input data-[state=checked]:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60";
+  "grid size-7 shrink-0 place-items-center rounded-(--radius-segment) text-secondary-foreground [&_.ticket-tag-marker]:text-inherit data-[state=checked]:bg-(--recessed) data-[state=checked]:shadow-[inset_0_0_0_1px_var(--control-boundary)] focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60";
 
 function tagColorName(color: TicketTagColor) {
   return color.charAt(0).toUpperCase() + color.slice(1);
@@ -175,7 +174,7 @@ export function TagAppearancePage({
       iconContent={
         <TagChoiceIcon color={tag.color} icon={tag.icon} size="tile" />
       }
-      lede={`${group} · ${plural(tag.usage_count, "ticket")}`}
+      lede={group}
       onBack={back}
     >
       {blocked && (
@@ -231,7 +230,7 @@ export function TagAppearancePage({
                 if (glyph) void saveIcon({ kind: "builtin", glyph });
                 else if (value === "none") void saveIcon(null);
               }}
-              className="flex flex-wrap gap-1 aria-disabled:opacity-60"
+              className="mt-1.5 flex flex-wrap gap-1.5 aria-disabled:opacity-60"
             >
               <RadioGroup.Item
                 value="none"
@@ -249,10 +248,7 @@ export function TagAppearancePage({
                   title={glyphNames[glyph]}
                   className={iconButtonClass}
                 >
-                  <TagChoiceIcon
-                    color={iconValue === glyph ? tag.color : "neutral"}
-                    icon={{ kind: "builtin", glyph }}
-                  />
+                  <TagChoiceIcon icon={{ kind: "builtin", glyph }} />
                 </RadioGroup.Item>
               ))}
               {tag.icon?.kind === "image" && (
@@ -289,7 +285,7 @@ export function TagAppearancePage({
                   );
                   if (color) void setColor(color);
                 }}
-                className="flex flex-wrap gap-0.5 aria-disabled:opacity-60"
+                className="flex flex-wrap gap-1.5 aria-disabled:opacity-60"
               >
                 {ticketTagColors.map((color) => (
                   <RadioGroup.Item
@@ -297,7 +293,7 @@ export function TagAppearancePage({
                     value={color}
                     aria-label={tagColorName(color)}
                     title={tagColorName(color)}
-                    className="grid size-8 place-items-center rounded-full border-2 border-transparent data-[state=checked]:border-current focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
+                    className="grid size-7 shrink-0 place-items-center rounded-full data-[state=checked]:shadow-[inset_0_0_0_2px_var(--foreground)] focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
                   >
                     <TagChoiceIcon color={color} size="swatch" />
                   </RadioGroup.Item>

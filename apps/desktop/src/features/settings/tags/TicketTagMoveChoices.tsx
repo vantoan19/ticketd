@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { Reference } from "@/components/ui/reference";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { TicketTagMovePreview } from "@/lib/api/ticket-tag-moves";
 
@@ -34,10 +35,10 @@ export function TicketTagMoveChoices({
     return <p role="status">This move is ready to apply.</p>;
   }
   return (
-    <>
+    <div className="flex flex-col gap-2">
       {conflicts.length > 1 && (common.length > 0 || keepCurrent) && (
         <div className="flex flex-wrap items-center justify-end gap-1">
-          <span className="text-sm text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             For all {conflicts.length}
           </span>
           {common
@@ -83,12 +84,12 @@ export function TicketTagMoveChoices({
                 )
               }
             >
-              Keep current {destination.toLowerCase()}
+              Keep their current {destination.toLowerCase()}
             </Button>
           )}
         </div>
       )}
-      <ul className="divide-y divide-border rounded-lg border border-border">
+      <ul className="rounded-(--radius-panel) shadow-(--shadow-border-base)">
         {conflicts.map(({ reference, title, trashed, candidates }) => {
           const ordered = movingTag
             ? [...candidates].sort(
@@ -99,22 +100,24 @@ export function TicketTagMoveChoices({
           return (
             <li
               key={reference}
-              className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2"
+              className="grid min-h-12 grid-cols-[4rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-4 py-2 shadow-[inset_0_1px_0_var(--group-hairline)] first:shadow-none sm:grid-cols-[4rem_minmax(0,1fr)_15rem]"
             >
-              <span className="min-w-16 text-sm text-muted-foreground">
-                {reference}
-              </span>
-              <span className="min-w-28 flex-1 text-sm break-words">
-                {title}
-              </span>
-              {trashed && (
-                <span className="text-sm text-muted-foreground">In Trash</span>
-              )}
+              <Reference className="truncate">{reference}</Reference>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate text-sm" title={title}>
+                  {title}
+                </span>
+                {trashed && (
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    In Trash
+                  </span>
+                )}
+              </div>
               <SegmentedControl
                 className={
                   ordered.length > 2
-                    ? "h-auto w-full grid-flow-row grid-cols-2 sm:grid-cols-3"
-                    : "max-w-full basis-56"
+                    ? "col-span-full h-auto w-full grid-flow-row grid-cols-2 sm:grid-cols-3"
+                    : "col-span-full w-full sm:col-span-1"
                 }
                 aria-label={`${reference} ${title}`}
                 value={selected[reference] ?? ""}
@@ -132,6 +135,6 @@ export function TicketTagMoveChoices({
           );
         })}
       </ul>
-    </>
+    </div>
   );
 }

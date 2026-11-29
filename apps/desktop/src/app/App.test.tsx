@@ -1139,7 +1139,7 @@ test("multiple tag filters count as one active dimension and clear together", as
     screen.getByRole("button", { name: "Filters, 1 active" }),
   ).toBeTruthy();
   expect(screen.getByLabelText("Active filters").textContent).toContain(
-    "Tagsbug, ui",
+    "Tagsbug and ui",
   );
   fireEvent.click(
     screen.getAllByRole("button", { name: "Clear filters" }).at(-1)!,
@@ -4172,7 +4172,7 @@ test.each([
   ["t", "Tags", "polish", "add_tag", { tag: "polish" }],
   ["h", "Reminder", "Tomorrow", "set_reminder", {}],
 ])(
-  "focused Ticket %s key uses the existing %s mutation and Undo",
+  "focused Ticket %s key applies %s, restores focus and offers Undo",
   async (key, scope, label, command, expected) => {
     const current = bulkTicket(1, {
       reference: "T-FV1",
@@ -4220,6 +4220,10 @@ test.each([
     fireEvent.click(
       await screen.findByRole("option", { name: new RegExp(`^${label}`) }),
     );
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Go anywhere" })).toBeNull();
+      expect(document.activeElement).toBe(row);
+    });
     const undo = await screen.findByRole("button", { name: "Undo" });
     expect(bridge.invoke).toHaveBeenCalledWith(
       command,

@@ -97,6 +97,7 @@ export function DraftPropertyPicker({
         align="start"
         side="bottom"
         variant="constrained-list"
+        data-pin-search={label === "Tags" || undefined}
         aria-label={`${label} choices`}
       >
         <TicketPropertyChoices

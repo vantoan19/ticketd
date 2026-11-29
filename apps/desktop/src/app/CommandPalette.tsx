@@ -598,7 +598,12 @@ export function CommandPalette({
                   .map(({ heading, options }, groupIndex) => (
                     <Fragment key={groupIndex}>
                       {groupIndex > 0 && <CommandSeparator />}
-                      <CommandGroup {...(heading && { heading })}>
+                      <CommandGroup
+                        {...(heading && { heading })}
+                        {...(options[0]?.groupId && {
+                          value: options[0].groupId,
+                        })}
+                      >
                         {options.map((option) => {
                           const index = actions.options.indexOf(option);
                           return (
@@ -618,6 +623,7 @@ export function CommandPalette({
                                 <StatusIcon status={option.value} decorative />
                               ) : option.change ? (
                                 <TagChoiceIcon
+                                  size="picker"
                                   color={option.color ?? "neutral"}
                                   icon={option.artwork ?? null}
                                   empty={

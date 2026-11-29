@@ -44,6 +44,10 @@
   width: 14px;
   height: 14px;
 }
+.settings-page-header .ticket-tag-marker[data-marker-size="tile"] {
+  width: 20px;
+  height: 20px;
+}
 .ticket-tag-marker > :is(svg, img) {
   width: 100%;
   height: 100%;
@@ -158,6 +162,7 @@ button.ticket-tag-icon-only:focus-visible {
   align-items: center;
   gap: 4px;
   min-width: 0;
+  min-height: 24px;
   width: 100%;
 }
 .ticket-row-tags > .ui-badge-ticket-tag[data-state],
@@ -186,18 +191,27 @@ button.ticket-tag-icon-only:focus-visible {
   place-items: center;
   padding-inline: 4px;
   color: var(--muted-foreground);
-  border-radius: var(--radius);
+  border-radius: var(--radius-segment);
   font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   line-height: var(--text-caption-line);
 }
 button.ticket-more-tags {
+  position: relative;
+  isolation: isolate;
   cursor: pointer;
 }
-.ticket-more-tags[data-state="open"],
-button.ticket-more-tags:hover {
-  background: var(--accent);
+button.ticket-more-tags:is([data-state="open"], :hover) {
   color: var(--foreground);
+}
+button.ticket-more-tags:is([data-state="open"], :hover)::before {
+  /* Keep the count highlight aligned with the 20px pills inside its target. */
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 2px;
+  border-radius: inherit;
+  background: var(--accent);
 }
 button.ticket-more-tags:focus-visible {
   outline: 2px solid var(--ring);
@@ -205,24 +219,23 @@ button.ticket-more-tags:focus-visible {
 }
 .ui-popover[data-variant="tag-overflow"] {
   width: max-content;
-  min-width: 112px;
+  min-width: 92px;
   max-width: min(320px, var(--radix-popover-content-available-width));
   max-height: var(--radix-popover-content-available-height);
   overflow: auto;
   padding: 4px;
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-menu);
 }
 .ui-popover[data-variant="tag-overflow"] li {
-  display: flex;
-  gap: 4px;
-  align-items: baseline;
-  padding: 4px 6px;
-  color: var(--foreground);
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+  padding: 2px 6px;
   overflow-wrap: anywhere;
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
-}
-.ui-popover[data-variant="tag-overflow"] .ticket-tag-marker {
-  align-self: flex-start;
 }
 
 .ticket-tag-measure > .ui-badge-ticket-tag {

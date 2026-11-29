@@ -1,7 +1,7 @@
 use tempfile::tempdir;
 use ticketd_core::{
-    SyncKind, TicketFilter, TicketTag, TicketTagLook, TicketTagMove, TicketTagMoveDestination,
-    TicketTagMoveTag, Workspace, WriteRequest, WriteResult,
+    Error, SyncKind, TicketFilter, TicketTag, TicketTagLook, TicketTagMove,
+    TicketTagMoveDestination, TicketTagMoveTag, Workspace, WriteRequest, WriteResult,
 };
 
 #[allow(clippy::expect_used)] // A missing fixture tag should fail the test.
@@ -372,6 +372,140 @@ fn creating_a_group_resolves_every_competing_value_and_undo_restores_original_as
         workspace.show_ticket(&ticket).unwrap().tags,
         ["bug", "design", "desktop", "research", "urgent"]
     );
+}
+
+#[test]
+fn creating_a_group_without_existing_tags_replays_and_can_be_undone() {
+    for new_tags in [vec!["bug".into(), "design".into()], vec![]] {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let other = workspace
+            .create_ticket_tag_group("Area", &["desktop".into()])
+            .unwrap();
+        let before = workspace.ticket_tag_vocabulary().unwrap();
+        let change = TicketTagMove {
+            destination: TicketTagMoveDestination::NewGroup {
+                name: "Type".into(),
+                new_tags: new_tags.clone(),
+            },
+            tags: vec![],
+        };
+        let preview = workspace.preview_ticket_tag_move(&change).unwrap();
+        assert_eq!(preview.destination_name, "Type");
+        assert_eq!(preview.affected_tickets, 0);
+        assert!(preview.conflicts.is_empty());
+        assert_eq!(workspace.ticket_tag_vocabulary().unwrap(), before);
+
+        let apply = || WriteRequest::ApplyTicketTagMove {
+            change: change.clone(),
+            basis: preview.basis.clone(),
+            choices: vec![],
+        };
+        let expected = workspace.write(Some("create-type"), apply()).unwrap();
+        let WriteResult::TicketTagMove(applied) = &expected else {
+            panic!("expected the move outcome")
+        };
+        assert_eq!(applied.affected_tickets, 0);
+        assert_eq!(applied.changed_tickets, 0);
+        let created = workspace.ticket_tag_vocabulary().unwrap();
+        assert_eq!(created.groups.len(), 2);
+        assert_eq!(created.groups[0], other);
+        assert_eq!(created.groups[1].name, "Type");
+        for name in &new_tags {
+            assert_eq!(
+                membership(&workspace, name).group_id.as_deref(),
+                Some(created.groups[1].id.as_str())
+            );
+        }
+        drop(workspace);
+
+        let mut workspace = Workspace::open(&path).unwrap();
+        assert_eq!(
+            workspace.write(Some("create-type"), apply()).unwrap(),
+            expected
+        );
+        assert_eq!(workspace.ticket_tag_vocabulary().unwrap(), created);
+
+        let undo = || WriteRequest::UndoTicketTagMove {
+            move_request_id: "create-type".into(),
+        };
+        for _ in 0..2 {
+            assert_eq!(
+                workspace.write(Some("undo-create-type"), undo()).unwrap(),
+                WriteResult::Deleted
+            );
+        }
+        let restored = workspace.ticket_tag_vocabulary().unwrap();
+        assert_eq!(restored.groups, before.groups);
+        for name in &new_tags {
+            let original = created.tags.iter().find(|tag| &tag.name == name).unwrap();
+            let restored = membership(&workspace, name);
+            assert_eq!(restored.id, original.id);
+            assert!(restored.group_id.is_none());
+        }
+        assert!(matches!(
+            workspace.write(Some("undo-type-again"), undo()),
+            Err(Error::TicketTagMoveUndoChanged(_))
+        ));
+    }
+}
+
+#[test]
+fn assigning_a_new_tag_after_creating_its_group_blocks_undo() {
+    let directory = tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    let change = TicketTagMove {
+        destination: TicketTagMoveDestination::NewGroup {
+            name: "Type".into(),
+            new_tags: vec!["bug".into()],
+        },
+        tags: vec![],
+    };
+    let preview = workspace.preview_ticket_tag_move(&change).unwrap();
+    workspace
+        .write(
+            Some("create-type"),
+            WriteRequest::ApplyTicketTagMove {
+                change,
+                basis: preview.basis,
+                choices: vec![],
+            },
+        )
+        .unwrap();
+    let ticket = workspace.create_ticket("Fix the picker").unwrap().reference;
+    workspace.add_tag(&ticket, "bug").unwrap();
+    let before = workspace.ticket_tag_vocabulary().unwrap();
+    let Err(Error::TicketTagMoveUndoChanged(reason)) = workspace.write(
+        Some("undo-create-type"),
+        WriteRequest::UndoTicketTagMove {
+            move_request_id: "create-type".into(),
+        },
+    ) else {
+        panic!("expected Undo to refuse the newer assignment")
+    };
+    assert!(reason.contains(&ticket));
+    assert_eq!(workspace.ticket_tag_vocabulary().unwrap(), before);
+    assert_eq!(workspace.show_ticket(&ticket).unwrap().tags, ["bug"]);
+}
+
+#[test]
+fn moving_no_tags_to_an_existing_group_or_other_tags_is_invalid() {
+    let directory = tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    let existing = workspace.create_ticket_tag_group("Type", &[]).unwrap();
+    for destination in [
+        TicketTagMoveDestination::Group { id: existing.id },
+        TicketTagMoveDestination::OtherTags,
+    ] {
+        assert!(matches!(
+            workspace.preview_ticket_tag_move(&TicketTagMove {
+                destination,
+                tags: vec![],
+            }),
+            Err(Error::InvalidTicketTagMove)
+        ));
+    }
 }
 
 #[test]

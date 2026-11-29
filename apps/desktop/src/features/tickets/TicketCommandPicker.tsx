@@ -66,6 +66,7 @@ export function TicketCommandPicker({
     query,
     projects,
     plans,
+    keepTagPickerOpen: true,
     close: () => setOpen(false),
     refresh,
   });
@@ -115,6 +116,7 @@ export function TicketCommandPicker({
         </span>
         <PopoverContent
           variant="constrained-list"
+          data-pin-search={scope === "Tags" || undefined}
           align="start"
           aria-label={`${scope} choices`}
           onFocusOutside={(event) => {
@@ -185,6 +187,7 @@ export function TicketCommandPicker({
                 ...(option.change && {
                   icon: (
                     <TagChoiceIcon
+                      size="picker"
                       color={option.color ?? "neutral"}
                       icon={option.artwork ?? null}
                       empty={

@@ -32,6 +32,7 @@ type Option = {
   label: string;
   selected?: boolean;
   group?: string;
+  groupId?: string;
   change?: TicketTagChoice;
   color?: TicketTagColor;
   artwork?: TicketTagIcon | null;
@@ -44,6 +45,7 @@ export function useTicketCommands({
   query,
   projects,
   plans,
+  keepTagPickerOpen = false,
   close,
   refresh,
 }: {
@@ -54,6 +56,7 @@ export function useTicketCommands({
   query: string;
   projects: Project[];
   plans: { id: string; name: string; archived: boolean }[];
+  keepTagPickerOpen?: boolean;
   close: () => void;
   /** The write report, with the Ticket the write returned. */
   refresh: (returned?: Ticket) => Promise<void>;
@@ -343,11 +346,13 @@ export function useTicketCommands({
           if (from === to) break;
           undo = () =>
             client.setTicketTagGroupValue(reference, group.id, to, from);
-          message = next
-            ? previous
+          if (next) {
+            message = previous
               ? `Changed ${reference} from ${previous.name} to ${next.name}`
-              : `Set ${group.name} to ${next.name} on ${reference}`
-            : `Cleared ${group.name} on ${reference}`;
+              : `Added ${next.name} to ${reference}`;
+          } else if (previous) {
+            message = `Removed ${previous.name} from ${reference}`;
+          }
           break;
         }
         const { name } = choice;
@@ -401,7 +406,8 @@ export function useTicketCommands({
       if (currentOpening.current === opening) {
         setRetry(null);
         setError("");
-        if (scope === "Tags" && written) setTarget(written);
+        if (keepTagPickerOpen && scope === "Tags" && written)
+          setTarget(written);
         else close();
       }
       const reverse = undo;
@@ -474,10 +480,7 @@ function groupTagOptions(options: Option[]) {
     { heading: string | undefined; options: Option[] }
   >();
   for (const option of options) {
-    const key =
-      option.change?.kind === "group"
-        ? `group:${option.change.group.id}`
-        : "ordinary";
+    const key = option.groupId ?? "ordinary-tags";
     const group = groups.get(key);
     if (group) group.options.push(option);
     else groups.set(key, { heading: option.group, options: [option] });

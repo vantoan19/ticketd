@@ -581,6 +581,7 @@ function RecoveredCreateTicketDialog({
                 ...option,
                 icon: (
                   <TagChoiceIcon
+                    size="picker"
                     color={option.color ?? "neutral"}
                     icon={option.artwork ?? null}
                     empty={
