@@ -382,7 +382,14 @@ impl GithubPullRequestRefresher {
             }
         }
 
-        workspace.present_pull_request_watches(&ticket_id, pin, github, fingerprint, watches)
+        workspace.present_pull_request_watches(
+            &ticket_id,
+            pin,
+            github,
+            fingerprint,
+            self.now(),
+            watches,
+        )
     }
 
     fn refresh_watches(
@@ -485,7 +492,8 @@ impl GithubPullRequestRefresher {
                 }
                 return Ok(false);
             }
-            Err(RequestError::Source(error)) => {
+            Err(error) => {
+                let error = error.into_credential_error();
                 let now = self.now();
                 let problem = account_problem(&error, scope.pin, now);
                 if hides_observation(&problem) {
@@ -574,7 +582,8 @@ impl GithubPullRequestRefresher {
                     );
                     break;
                 }
-                Err(RequestError::Source(error)) => {
+                Err(error) => {
+                    let error = error.into_credential_error();
                     let problem = pull_request_problem(&error, scope.pin, self.now());
                     if matches!(
                         problem,

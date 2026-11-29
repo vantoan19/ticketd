@@ -378,6 +378,7 @@ impl Workspace {
             pin.as_deref(),
             github,
             fingerprint,
+            now,
             keys.into_iter().zip(watches),
         )
     }
@@ -388,6 +389,7 @@ impl Workspace {
         pin: Option<&str>,
         github: &GithubConnector,
         fingerprint: [u8; 32],
+        now: DateTime<Utc>,
         watches: impl IntoIterator<Item = (GithubPullRequest, CachedWatch)>,
     ) -> Result<Vec<GithubPullRequestWatch>, Error> {
         // The GitHub CLI can switch credentials and the ticket can move Projects
@@ -402,9 +404,29 @@ impl Workspace {
                 GithubPullRequestProblem::LoginChanged,
             ));
         }
+        // The transport keeps this pause in memory across cache and refresh reads.
+        let shared_retry = github
+            .pull_request_shared_retry_after()
+            .and_then(|seconds| retry_deadline(seconds, now));
         Ok(watches
             .into_iter()
-            .map(|(key, cached)| cached.present(key, pin))
+            .map(|(key, cached)| {
+                let mut watch = cached.present(key, pin);
+                if let Some(retry) = shared_retry {
+                    match &mut watch.problem {
+                        Some(GithubPullRequestProblem::RateLimited { retry_at }) => {
+                            *retry_at = (*retry_at).max(Some(retry));
+                        }
+                        Some(problem) if hides_observation(problem) => {}
+                        _ => {
+                            watch.problem = Some(GithubPullRequestProblem::RateLimited {
+                                retry_at: Some(retry),
+                            });
+                        }
+                    }
+                }
+                watch
+            })
             .collect())
     }
 
@@ -564,9 +586,13 @@ fn pull_request_problem(
 
 fn rate_limited(retry_after: Option<u64>, now: DateTime<Utc>) -> GithubPullRequestProblem {
     GithubPullRequestProblem::RateLimited {
-        retry_at: i64::try_from(retry_after.unwrap_or(60))
-            .ok()
-            .and_then(TimeDelta::try_seconds)
-            .and_then(|delay| now.checked_add_signed(delay)),
+        retry_at: retry_deadline(retry_after.unwrap_or(60), now),
     }
+}
+
+fn retry_deadline(seconds: u64, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    i64::try_from(seconds)
+        .ok()
+        .and_then(TimeDelta::try_seconds)
+        .and_then(|delay| now.checked_add_signed(delay))
 }

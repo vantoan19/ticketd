@@ -1923,12 +1923,16 @@ fn response_message(response: &HttpResponse) -> Option<String> {
 }
 
 fn retry_after(response: &HttpResponse) -> Option<u64> {
-    if let Some(seconds) = response
+    retry_after_header(response).max(primary_reset_after(response))
+}
+
+fn retry_after_header(response: &HttpResponse) -> Option<u64> {
+    response
         .header("retry-after")
         .and_then(|v| v.trim().parse().ok())
-    {
-        return Some(seconds);
-    }
+}
+
+fn primary_reset_after(response: &HttpResponse) -> Option<u64> {
     // Secondary limits can apply while the primary quota is still available.
     if response.header("x-ratelimit-remaining") != Some("0") {
         return None;
