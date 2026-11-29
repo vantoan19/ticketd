@@ -80,9 +80,11 @@ mod graph;
 mod hierarchy;
 pub use graph::{DependencyGraph, GraphEdge, GraphNode};
 mod managed_worktrees;
+mod worktree_storage;
 pub use managed_worktrees::{
     ManagedWorktree, NewManagedWorktree, WorktreeAvailability, WorktreeBranchChoices,
 };
+pub use worktree_storage::WorktreeStorageMeasurement;
 mod project_remote;
 mod projects;
 mod relationships;

@@ -1,0 +1,309 @@
+//! Visit a checkout's own entries without descending through filesystem boundaries.
+
+use std::{io, path::Path};
+
+pub(crate) enum Entry {
+    Directory,
+    File {
+        bytes: u64,
+        modified: Option<(i64, u32)>,
+    },
+    Symlink,
+    #[cfg(windows)]
+    ReparsePoint,
+    Mount,
+    Special,
+    Unreadable,
+}
+
+#[cfg(unix)]
+mod native {
+    use super::*;
+    use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags};
+    use std::{
+        ffi::{CStr, OsStr},
+        os::unix::ffi::OsStrExt,
+    };
+
+    fn scan(
+        dir: &std::fs::File,
+        relative: &Path,
+        boundary: &Mount,
+        include: &impl Fn(&Path) -> bool,
+        visit: &mut impl FnMut(&Path, Entry),
+    ) -> io::Result<()> {
+        for entry in Dir::read_from(dir)? {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(_) => {
+                    visit(relative, Entry::Unreadable);
+                    break;
+                }
+            };
+            let name = entry.file_name();
+            if matches!(name.to_bytes(), b"." | b"..") {
+                continue;
+            }
+            let path = relative.join(OsStr::from_bytes(name.to_bytes()));
+            if !include(&path) {
+                continue;
+            }
+            let kind = classify(dir, name, boundary).unwrap_or(Entry::Unreadable);
+            if matches!(kind, Entry::Directory) {
+                match child_directory(dir, name, boundary) {
+                    Ok(Some(child)) => {
+                        visit(&path, kind);
+                        if scan(&child, &path, boundary, include, visit).is_err() {
+                            visit(&path, Entry::Unreadable);
+                        }
+                    }
+                    Ok(None) => visit(&path, Entry::Mount),
+                    Err(_) => visit(&path, Entry::Unreadable),
+                }
+            } else {
+                visit(&path, kind);
+            }
+        }
+        Ok(())
+    }
+
+    const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
+        .union(OFlags::DIRECTORY)
+        .union(OFlags::NOFOLLOW)
+        .union(OFlags::CLOEXEC);
+
+    pub(super) fn walk(
+        root: &Path,
+        include: impl Fn(&Path) -> bool,
+        mut visit: impl FnMut(&Path, Entry),
+    ) -> io::Result<()> {
+        let dir = std::fs::File::from(fs::open(root, DIRECTORY_FLAGS, Mode::empty())?);
+        let mount = root_mount(&dir)?;
+        scan(&dir, Path::new(""), &mount, &include, &mut visit)
+    }
+
+    #[cfg(target_os = "linux")]
+    type Mount = u64;
+
+    #[cfg(target_os = "linux")]
+    fn mount_id(stat: &fs::Statx) -> io::Result<Mount> {
+        if stat.stx_mask & fs::StatxFlags::MNT_ID.bits() == 0 {
+            return Err(io::Error::other(
+                "the filesystem mount could not be identified",
+            ));
+        }
+        Ok(stat.stx_mnt_id)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn root_mount(dir: &std::fs::File) -> io::Result<Mount> {
+        mount_id(&fs::statx(
+            dir,
+            c"",
+            AtFlags::EMPTY_PATH,
+            fs::StatxFlags::MNT_ID,
+        )?)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn classify(dir: &std::fs::File, name: &CStr, mount: &Mount) -> io::Result<Entry> {
+        use fs::StatxFlags as Flags;
+        let wanted = Flags::MNT_ID | Flags::TYPE | Flags::SIZE | Flags::MTIME;
+        let stat = fs::statx(dir, name, AtFlags::SYMLINK_NOFOLLOW, wanted)?;
+        if mount_id(&stat)? != *mount {
+            return Ok(Entry::Mount);
+        }
+        if stat.stx_mask & Flags::TYPE.bits() == 0 {
+            return Ok(Entry::Unreadable);
+        }
+        Ok(match FileType::from_raw_mode(stat.stx_mode.into()) {
+            FileType::RegularFile if stat.stx_mask & Flags::SIZE.bits() != 0 => Entry::File {
+                bytes: stat.stx_size,
+                modified: (stat.stx_mask & Flags::MTIME.bits() != 0)
+                    .then_some((stat.stx_mtime.tv_sec, stat.stx_mtime.tv_nsec)),
+            },
+            FileType::RegularFile => Entry::Unreadable,
+            FileType::Directory => Entry::Directory,
+            FileType::Symlink => Entry::Symlink,
+            _ => Entry::Special,
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    fn child_directory(
+        dir: &std::fs::File,
+        name: &CStr,
+        _mount: &Mount,
+    ) -> io::Result<Option<std::fs::File>> {
+        // Recheck on open in case the entry was replaced after statx.
+        match fs::openat2(
+            dir,
+            name,
+            DIRECTORY_FLAGS,
+            Mode::empty(),
+            fs::ResolveFlags::NO_XDEV | fs::ResolveFlags::NO_SYMLINKS,
+        ) {
+            Ok(child) => Ok(Some(child.into())),
+            Err(rustix::io::Errno::XDEV) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    type Mount = nix::sys::statfs::Statfs;
+
+    #[cfg(target_os = "macos")]
+    fn root_mount(dir: &std::fs::File) -> io::Result<Mount> {
+        Ok(nix::sys::statfs::fstatfs(dir)?)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn classify(dir: &std::fs::File, name: &CStr, _mount: &Mount) -> io::Result<Entry> {
+        let stat = fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        Ok(match FileType::from_raw_mode(stat.st_mode) {
+            FileType::RegularFile => Entry::File {
+                bytes: u64::try_from(stat.st_size).map_err(io::Error::other)?,
+                modified: u32::try_from(stat.st_mtime_nsec)
+                    .ok()
+                    .map(|nanos| (stat.st_mtime, nanos)),
+            },
+            FileType::Directory => Entry::Directory,
+            FileType::Symlink => Entry::Symlink,
+            _ => Entry::Special,
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn child_directory(
+        dir: &std::fs::File,
+        name: &CStr,
+        mount: &Mount,
+    ) -> io::Result<Option<std::fs::File>> {
+        let child = std::fs::File::from(fs::openat(dir, name, DIRECTORY_FLAGS, Mode::empty())?);
+        let child_mount = root_mount(&child)?;
+        Ok((child_mount.filesystem_id() == mount.filesystem_id()).then_some(child))
+    }
+}
+
+#[cfg(windows)]
+mod native {
+    use super::*;
+    use std::{
+        fs::{self, File, Metadata},
+        os::windows::fs::{MetadataExt, OpenOptionsExt},
+        time::UNIX_EPOCH,
+    };
+
+    const REPARSE_POINT: u32 = 0x400;
+
+    fn volume(path: &Path) -> io::Result<u64> {
+        match file_id::get_high_res_file_id(path)? {
+            file_id::FileId::HighRes {
+                volume_serial_number,
+                ..
+            } => Ok(volume_serial_number),
+            _ => Err(io::Error::other(
+                "the filesystem volume could not be identified",
+            )),
+        }
+    }
+
+    fn open_directory(path: &Path) -> io::Result<File> {
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const FILE_SHARE_READ: u32 = 1;
+        const FILE_SHARE_WRITE: u32 = 2;
+        // Keep a handle without FILE_SHARE_DELETE while enumerating the path,
+        // so its ancestor cannot be renamed and replaced by a junction.
+        let dir = File::options()
+            .access_mode(0)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        let metadata = dir.metadata()?;
+        if !metadata.is_dir() || metadata.file_attributes() & REPARSE_POINT != 0 {
+            return Err(io::Error::other("expected an ordinary directory"));
+        }
+        Ok(dir)
+    }
+
+    fn classify(metadata: &Metadata) -> Entry {
+        if metadata.file_type().is_symlink() {
+            Entry::Symlink
+        } else if metadata.file_attributes() & REPARSE_POINT != 0 {
+            Entry::ReparsePoint
+        } else if metadata.is_dir() {
+            Entry::Directory
+        } else if metadata.is_file() {
+            Entry::File {
+                bytes: metadata.len(),
+                modified: metadata.modified().ok().and_then(|time| {
+                    let duration = time.duration_since(UNIX_EPOCH).ok()?;
+                    Some((
+                        i64::try_from(duration.as_secs()).ok()?,
+                        duration.subsec_nanos(),
+                    ))
+                }),
+            }
+        } else {
+            Entry::Special
+        }
+    }
+
+    fn scan(
+        root: &Path,
+        relative: &Path,
+        mounted_volume: u64,
+        include: &impl Fn(&Path) -> bool,
+        visit: &mut impl FnMut(&Path, Entry),
+    ) -> io::Result<()> {
+        let path = root.join(relative);
+        let _dir = open_directory(&path)?;
+        if volume(&path)? != mounted_volume {
+            visit(relative, Entry::Mount);
+            return Ok(());
+        }
+        for entry in fs::read_dir(&path)? {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(_) => {
+                    visit(relative, Entry::Unreadable);
+                    continue;
+                }
+            };
+            let child = relative.join(entry.file_name());
+            if !include(&child) {
+                continue;
+            }
+            match fs::symlink_metadata(entry.path()).as_ref().map(classify) {
+                Ok(Entry::Directory) => {
+                    visit(&child, Entry::Directory);
+                    if scan(root, &child, mounted_volume, include, visit).is_err() {
+                        visit(&child, Entry::Unreadable);
+                    }
+                }
+                Ok(kind) => visit(&child, kind),
+                Err(_) => visit(&child, Entry::Unreadable),
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn walk(
+        root: &Path,
+        include: impl Fn(&Path) -> bool,
+        mut visit: impl FnMut(&Path, Entry),
+    ) -> io::Result<()> {
+        let _dir = open_directory(root)?;
+        let mounted_volume = volume(root)?;
+        scan(root, Path::new(""), mounted_volume, &include, &mut visit)
+    }
+}
+
+pub(crate) fn walk(
+    root: &Path,
+    include: impl Fn(&Path) -> bool,
+    visit: impl FnMut(&Path, Entry),
+) -> io::Result<()> {
+    native::walk(root, include, visit)
+}

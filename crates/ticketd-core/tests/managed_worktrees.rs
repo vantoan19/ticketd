@@ -275,3 +275,90 @@ fn interruption_after_git_registered_the_checkout_reconciles_on_retry() {
     );
     assert_eq!(workspace.managed_worktrees().unwrap(), [retried]);
 }
+
+#[test]
+fn storage_counts_ignored_output_without_treating_it_as_a_file_edit() {
+    use std::{
+        fs,
+        time::{Duration, UNIX_EPOCH},
+    };
+
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    repository(&source);
+    fs::write(source.join(".gitignore"), "build/\n").unwrap();
+    git(&source, &["add", ".gitignore"]);
+    git(
+        &source,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--no-gpg-sign",
+            "-m",
+            "ignore build output",
+        ],
+    );
+
+    let mut workspace = Workspace::open(temp.path().join("workspace.sqlite3")).unwrap();
+    let project = workspace
+        .create_project("Example", source.to_str().unwrap())
+        .unwrap();
+    let checkout = |branch: &str| {
+        workspace
+            .create_managed_worktree(
+                Uuid::new_v4(),
+                &source,
+                None,
+                &NewManagedWorktree {
+                    base_ref: "main".to_owned(),
+                    branch: branch.to_owned(),
+                },
+            )
+            .unwrap()
+    };
+    let first = checkout("experiment-one");
+    let second = checkout("experiment-two");
+    let edit = |path: &Path, seconds: u64| {
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+            .unwrap();
+    };
+    for checkout in [&first, &second] {
+        edit(&checkout.path.join("tracked.txt"), 1_700_000_000);
+        edit(&checkout.path.join(".gitignore"), 1_700_000_100);
+    }
+    fs::write(first.path.join("new.txt"), "new").unwrap();
+    edit(&first.path.join("new.txt"), 1_700_000_200);
+    fs::create_dir(first.path.join("build")).unwrap();
+    fs::write(first.path.join("build/output"), [0; 1024]).unwrap();
+    edit(&first.path.join("build/output"), 1_700_000_300);
+    edit(&second.path.join("tracked.txt"), 1_700_000_250);
+    workspace.set_project_archived(&project.id, true).unwrap();
+
+    for (id, bytes, edited_at) in [
+        (first.id, 1039, 1_700_000_200),
+        (second.id, 12, 1_700_000_250),
+    ] {
+        let measurement = workspace.measure_managed_worktree(id).unwrap().unwrap();
+        assert_eq!(measurement.size_bytes, Some(bytes));
+        assert!(measurement.size_complete);
+        assert_eq!(
+            measurement.last_file_edit.map(|date| date.timestamp()),
+            Some(edited_at)
+        );
+        assert!(measurement.edit_complete);
+    }
+    assert!(
+        workspace
+            .managed_worktrees()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.id == first.id)
+    );
+}

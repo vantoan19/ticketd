@@ -5335,6 +5335,7 @@ dependencies = [
  "file-id",
  "fs2",
  "keyring",
+ "nix 0.31.3",
  "percent-encoding",
  "png",
  "process-wrap",
