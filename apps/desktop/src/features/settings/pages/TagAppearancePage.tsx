@@ -25,7 +25,11 @@ import {
   readTagIcon,
   tagIconFileTypes,
 } from "@/features/settings/tags/tag-icon-import";
-import { useWrote } from "@/lib/workspace-reads";
+import {
+  ticketTagVocabularyRead,
+  updateRead,
+  useWrote,
+} from "@/lib/workspace-reads";
 
 const glyphNames = {
   bug: "Bug",
@@ -91,7 +95,16 @@ export function TagAppearancePage({
         }
       }
       await ticketTagGroupsClient.updateIcon(tag.id, selected);
-      await wrote();
+      await wrote({
+        fills: [
+          updateRead(ticketTagVocabularyRead, null, (vocabulary) => ({
+            ...vocabulary,
+            tags: vocabulary.tags.map((current) =>
+              current.id === tag.id ? { ...current, icon: selected } : current,
+            ),
+          })),
+        ],
+      });
     } catch (reason) {
       setIconError(
         failureText(

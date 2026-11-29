@@ -625,3 +625,45 @@ test("tag Appearance preserves uploaded artwork on cancellation or rejection, th
     await screen.findByRole("radio", { name: "No icon", checked: true }),
   ).toBeTruthy();
 });
+
+test("tag Appearance shows the saved icon while the vocabulary reload is pending", async () => {
+  const tag = { id: "tag-1", name: "bug", group_id: "group-1" };
+  const vocabulary = {
+    ...empty,
+    groups: [{ id: "group-1", name: "Type" }],
+    tags: [tag],
+  };
+  let saved = false;
+  let finishReload: ((value: unknown) => void) | undefined;
+  invoke.mockImplementation((command) => {
+    if (command === "ticket_tag_vocabulary") {
+      if (!saved) return Promise.resolve(vocabulary);
+      return new Promise((resolve) => {
+        finishReload = resolve;
+      });
+    }
+    if (command === "update_ticket_tag_icon") {
+      saved = true;
+      return Promise.resolve();
+    }
+    throw new Error(`Unexpected command ${command}`);
+  });
+  render(
+    <TestReads>
+      <TagsPage />
+    </TestReads>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "Open bug" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Bug" }));
+  try {
+    expect(
+      await screen.findByRole("radio", { name: "Bug", checked: true }),
+    ).toBeTruthy();
+  } finally {
+    finishReload?.({
+      ...vocabulary,
+      tags: [{ ...tag, icon: { kind: "builtin", glyph: "bug" } }],
+    });
+  }
+});
