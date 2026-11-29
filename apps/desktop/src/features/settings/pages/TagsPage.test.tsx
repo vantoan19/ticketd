@@ -117,32 +117,34 @@ test("Tags reviews a move, lets each ticket override a common choice and retries
       },
     ],
   };
-  let readyToSave = false;
-  let submitted: unknown;
+  const apply = vi.fn(() => ({
+    destination_name: "Type",
+    affected_tickets: 3,
+    changed_tickets: 2,
+  }));
+  let committed:
+    { request: unknown; result: ReturnType<typeof apply> } | undefined;
   invoke.mockImplementation((command, args) => {
     if (command === "ticket_tag_vocabulary")
       return Promise.resolve({
         ...empty,
         groups: [group],
-        tags: [readyToSave ? { ...bug, group_id: group.id } : bug, design],
+        tags: [committed ? { ...bug, group_id: group.id } : bug, design],
       });
     if (command === "preview_ticket_tag_move") return Promise.resolve(preview);
     if (command === "apply_ticket_tag_move") {
-      if (!submitted) {
-        submitted = args;
-        return Promise.reject(new Error("Response lost"));
-      }
-      expect(args).toEqual(submitted);
+      expect(args.requestId).toEqual(expect.any(String));
+      expect(args.requestId).not.toBe("");
       expect(args.choices).toEqual([
         { reference: "T-1", tag_id: bug.id },
         { reference: "T-2", tag_id: design.id },
       ]);
-      readyToSave = true;
-      return Promise.resolve({
-        destination_name: "Type",
-        affected_tickets: 3,
-        changed_tickets: 2,
-      });
+      if (!committed) {
+        committed = { request: args, result: apply() };
+        return Promise.reject(new Error("Response lost"));
+      }
+      expect(args).toEqual(committed.request);
+      return Promise.resolve(committed.result);
     }
     throw new Error(`Unexpected command ${command}`);
   });
@@ -174,9 +176,11 @@ test("Tags reviews a move, lets each ticket override a common choice and retries
   expect(move.hasAttribute("disabled")).toBe(false);
   fireEvent.click(move);
   expect(await within(dialog).findByRole("alert")).toBeTruthy();
+  expect(apply).toHaveBeenCalledTimes(1);
   fireEvent.click(within(dialog).getByRole("button", { name: "Retry move" }));
   const section = await screen.findByRole("region", { name: "Type" });
   expect(await within(section).findByText("bug")).toBeTruthy();
+  expect(apply).toHaveBeenCalledTimes(1);
 });
 
 test("New group previews distinct tickets and refreshes only the changed choices", async () => {
@@ -655,11 +659,20 @@ test("tag Appearance shows the saved icon while the vocabulary reload is pending
   );
 
   fireEvent.click(await screen.findByRole("button", { name: "Open bug" }));
-  fireEvent.click(screen.getByRole("radio", { name: "Bug" }));
+  const glyph = screen.getByRole("radio", { name: "Bug" });
+  glyph.focus();
+  fireEvent.click(glyph);
   try {
+    await vi.waitFor(() => expect(finishReload).toBeTypeOf("function"));
     expect(
       await screen.findByRole("radio", { name: "Bug", checked: true }),
     ).toBeTruthy();
+    expect(document.activeElement).toBe(glyph);
+    expect(
+      screen
+        .getByRole("radiogroup", { name: "Icon" })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
   } finally {
     finishReload?.({
       ...vocabulary,

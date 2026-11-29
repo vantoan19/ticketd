@@ -221,6 +221,7 @@ export function TagAppearancePage({
             <RadioGroup.Root
               aria-label="Icon"
               aria-busy={iconSaving || undefined}
+              aria-disabled={iconSaving || undefined}
               value={iconValue}
               disabled={!!blocked}
               onValueChange={(value) => {
@@ -230,7 +231,7 @@ export function TagAppearancePage({
                 if (glyph) void saveIcon({ kind: "builtin", glyph });
                 else if (value === "none") void saveIcon(null);
               }}
-              className="flex flex-wrap gap-1"
+              className="flex flex-wrap gap-1 aria-disabled:opacity-60"
             >
               <RadioGroup.Item
                 value="none"
@@ -278,6 +279,8 @@ export function TagAppearancePage({
             trailing={
               <RadioGroup.Root
                 aria-label="Color"
+                aria-busy={colorSaving || undefined}
+                aria-disabled={colorSaving || undefined}
                 value={tag.color}
                 disabled={!!blocked}
                 onValueChange={(value) => {
@@ -286,7 +289,7 @@ export function TagAppearancePage({
                   );
                   if (color) void setColor(color);
                 }}
-                className="flex flex-wrap gap-0.5"
+                className="flex flex-wrap gap-0.5 aria-disabled:opacity-60"
               >
                 {ticketTagColors.map((color) => (
                   <RadioGroup.Item
