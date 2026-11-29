@@ -1,7 +1,7 @@
 use std::{sync::Mutex, time::Duration};
 
 use tauri::{AppHandle, Emitter, Manager, State};
-use ticketd_core::{GithubPullRequestRead, GithubPullRequestWatch};
+use ticketd_core::{GithubPullRequest, GithubPullRequestRead, GithubPullRequestWatch};
 
 use crate::{BridgeFailure, open_workspace, wake};
 
@@ -95,6 +95,11 @@ pub(crate) fn set_foreground_pull_request_ticket(
         }
         state.changed.notify();
     }
+}
+
+#[tauri::command]
+pub(crate) fn classify_github_pull_request(value: String) -> Option<GithubPullRequest> {
+    GithubPullRequest::from_url(&value)
 }
 
 #[tauri::command]

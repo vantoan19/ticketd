@@ -35,7 +35,8 @@ pub struct GithubPullRequest {
 }
 
 impl GithubPullRequest {
-    pub(crate) fn from_url(value: &str) -> Option<Self> {
+    /// Identifies a GitHub pull request supported by the watch cache.
+    pub fn from_url(value: &str) -> Option<Self> {
         let url = Url::parse(value).ok()?;
         if !matches!(url.scheme(), "http" | "https")
             || url.host_str() != Some(PULL_REQUEST_HOST)

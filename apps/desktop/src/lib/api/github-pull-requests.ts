@@ -97,6 +97,12 @@ export type GithubPullRequestReview = z.infer<typeof reviewSchema>;
 export type GithubPullRequestChecks = z.infer<typeof checksSchema>;
 export type GithubPullRequestRead = "cached" | "if_stale" | "refresh";
 
+export async function classifyGithubPullRequest(value: string) {
+  return githubPullRequestSchema
+    .nullable()
+    .parse(await structured(invoke("classify_github_pull_request", { value })));
+}
+
 export async function readTicketPullRequests(
   reference: string,
   mode: GithubPullRequestRead,

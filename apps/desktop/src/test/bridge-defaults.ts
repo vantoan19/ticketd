@@ -49,6 +49,7 @@ export function bridgeDefault(
       return 0;
     case "latest_update":
     case "get_activity":
+    case "classify_github_pull_request":
       return null;
     case "document_context_links":
       return [[], []];

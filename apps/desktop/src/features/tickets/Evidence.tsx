@@ -43,6 +43,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { writeClipboard } from "@/lib/clipboard";
+import {
+  classifyGithubPullRequest,
+  type GithubPullRequestKey,
+} from "@/lib/api/github-pull-requests";
 import { workspaceClient } from "@/lib/api/workspace";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { toFailure } from "@/lib/api/bridge-failure";
@@ -173,6 +177,39 @@ export function Evidence({
   const [composing, setComposing] = useState(false);
   const [draft, setDraft] = useState<EvidenceInput>(blank);
   const [editing, setEditing] = useState<EvidenceRecord | null>(null);
+  const [githubDraft, setGithubDraft] = useState<{
+    value: string;
+    pullRequest: GithubPullRequestKey | null;
+  } | null>(null);
+  const suggestForValue = useRef<string | null>(null);
+  const draftValue = draft.value;
+  const githubCandidate = composing && isGithubLink(draftValue);
+  useEffect(() => {
+    if (trashed || !githubCandidate) return;
+    let current = true;
+    void classifyGithubPullRequest(draftValue.trim())
+      .catch(() => null)
+      .then((pullRequest) => {
+        if (!current) return;
+        setGithubDraft({ value: draftValue, pullRequest });
+        if (suggestForValue.current !== draftValue) return;
+        suggestForValue.current = null;
+        if (pullRequest) {
+          setDraft((draft) =>
+            draft.value === draftValue
+              ? {
+                  ...draft,
+                  kind: "pull_request",
+                  name: draft.name || `PR #${pullRequest.number}`,
+                }
+              : draft,
+          );
+        }
+      });
+    return () => {
+      current = false;
+    };
+  }, [draftValue, githubCandidate, trashed]);
   // The section's own failures (delete, open) and the dialog's own save
   // failure are kept apart, so neither shows up in the other's place. A
   // failure to read comes from the read and stays until a read succeeds.
@@ -268,6 +305,7 @@ export function Evidence({
     returnFocus.current = addTrigger ?? null;
     setDialogError(null);
     if (editing) {
+      suggestForValue.current = null;
       setEditing(null);
       setDraft(blank);
     }
@@ -281,9 +319,13 @@ export function Evidence({
     startAdding();
   });
   const empty = loaded && total === 0;
-  const draftPullRequest =
-    draft.kind === "pull_request"
-      ? pullRequest(draft.value.trim(), sources)
+  const draftGithubPullRequest =
+    draft.kind === "pull_request" && githubDraft?.value === draftValue
+      ? githubDraft.pullRequest
+      : null;
+  const draftConnectorPullRequest =
+    draft.kind === "pull_request" && !githubCandidate
+      ? presentPullRequest(draftValue.trim(), sources)
       : null;
   const hiddenCount = (read.value?.ordinaryTotal ?? 0) - 3;
   const hiddenNames = items
@@ -294,6 +336,7 @@ export function Evidence({
   function startEditing(item: EvidenceRecord, trigger: string) {
     // The menu closes as the dialog opens, so name the control focus returns to.
     returnFocus.current = menuTriggers.current.get(trigger) ?? null;
+    suggestForValue.current = null;
     setDialogError(null);
     setComposing(true);
     setEditing(item);
@@ -513,6 +556,7 @@ export function Evidence({
         // Escape and an outside click keep the draft; Cancel or a save clears it.
         onOpenChange={setComposing}
         onCancel={() => {
+          suggestForValue.current = null;
           setDraft(blank);
           setEditing(null);
           setDialogError(null);
@@ -531,13 +575,15 @@ export function Evidence({
               ? "Add the evidence to continue."
               : pending
                 ? "Saving…"
-                : null
+                : githubCandidate && githubDraft?.value !== draftValue
+                  ? "Checking the GitHub link…"
+                  : null
         }
         footerNote={
-          draftPullRequest &&
-          (draftPullRequest.host === "github.com"
+          draftGithubPullRequest
             ? "After saving, Ticketd checks this pull request with your GitHub CLI login."
-            : "Live status is available for github.com pull requests.")
+            : draftConnectorPullRequest &&
+              "Live status is available for github.com pull requests."
         }
         onSubmit={() => void save()}
         returnFocus={returnFocus}
@@ -565,8 +611,10 @@ export function Evidence({
                     value === "branch" ||
                     value === "worktree" ||
                     value === "verification"
-                  )
-                    setDraft({ ...draft, kind: value });
+                  ) {
+                    suggestForValue.current = null;
+                    setDraft((draft) => ({ ...draft, kind: value }));
+                  }
                 }}
               >
                 <SelectTrigger id={`${formId}-type`} className="w-full">
@@ -590,9 +638,10 @@ export function Evidence({
                 required
                 placeholder="e.g. Fix board jump"
                 value={draft.name}
-                onChange={(event) =>
-                  setDraft({ ...draft, name: event.target.value })
-                }
+                onChange={(event) => {
+                  const name = event.target.value;
+                  setDraft((draft) => ({ ...draft, name }));
+                }}
               />
             </Field>
             <Field>
@@ -609,14 +658,19 @@ export function Evidence({
                 onChange={(event) => {
                   const value = event.target.value;
                   // A pasted pull request link fills the type and a name (S11).
-                  const pr = pullRequest(value.trim(), sources);
-                  setDraft(
-                    pr && !editing
+                  const onGithub = isGithubLink(value);
+                  suggestForValue.current = !editing && onGithub ? value : null;
+                  const connector =
+                    !editing && !onGithub
+                      ? presentPullRequest(value.trim(), sources)
+                      : null;
+                  setDraft((draft) =>
+                    connector
                       ? {
                           ...draft,
                           value,
                           kind: "pull_request",
-                          name: draft.name || `PR #${pr.number}`,
+                          name: draft.name || `PR #${connector.number}`,
                         }
                       : { ...draft, value },
                   );
@@ -630,7 +684,15 @@ export function Evidence({
   );
 }
 
-function pullRequest(value: string, sources: readonly SourceEntry[]) {
+function isGithubLink(value: string) {
+  try {
+    return new URL(value).hostname === "github.com";
+  } catch {
+    return false;
+  }
+}
+
+function presentPullRequest(value: string, sources: readonly SourceEntry[]) {
   let url: URL;
   try {
     url = new URL(value);
@@ -638,7 +700,7 @@ function pullRequest(value: string, sources: readonly SourceEntry[]) {
     return null;
   }
   if (
-    (url.protocol !== "https:" && url.protocol !== "http:") ||
+    url.protocol !== "https:" ||
     url.username ||
     url.password ||
     url.search ||
@@ -658,15 +720,14 @@ function pullRequest(value: string, sources: readonly SourceEntry[]) {
     return null;
   const recognized =
     (url.host === "github.com" && segment === "pull") ||
-    (url.protocol === "https:" &&
-      sources.some(({ connector }) => {
-        const link = connector.presentation?.pull_request_link;
-        return (
-          link &&
-          link.host === url.host &&
-          link.segment === segment?.toLowerCase()
-        );
-      }));
+    sources.some(({ connector }) => {
+      const link = connector.presentation?.pull_request_link;
+      return (
+        link &&
+        link.host === url.host &&
+        link.segment === segment?.toLowerCase()
+      );
+    });
   return recognized
     ? { repository: `${owner}/${project}`, number, host: url.host }
     : null;
@@ -687,7 +748,7 @@ function EvidenceValue({
   onOpenFailed: () => void;
 }) {
   if (/^https:\/\/\S+$/.test(item.value)) {
-    const pr = pullRequest(item.value, sources);
+    const pr = presentPullRequest(item.value, sources);
     return (
       <span className="evidence-item-value">
         <Tooltip content={item.value}>
