@@ -1186,22 +1186,20 @@ export function Documents({
         <EmptyState
           icon={<SearchX />}
           title="No matching Documents"
-          description={
-            searching && !includeSupport && hiddenMatches
-              ? "Update details are hidden, and some match."
-              : undefined
-          }
-          action={
-            searching && !includeSupport && hiddenMatches ? (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => chooseSupport(true)}
-              >
-                Show update details
-              </Button>
-            ) : undefined
-          }
+          {...(searching &&
+            !includeSupport &&
+            hiddenMatches && {
+              description: "Update details are hidden, and some match.",
+              action: (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => chooseSupport(true)}
+                >
+                  Show update details
+                </Button>
+              ),
+            })}
         />
       )}
       {tagSections.groups.map(({ key, label, tag, items }) => (

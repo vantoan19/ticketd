@@ -571,9 +571,9 @@ test("a filtered Plan stack opens and walks the same files, then returns focus t
   expect(screen.queryByRole("button", { name: "Release notes" })).toBeNull();
   expect(stack.getAttribute("aria-expanded")).toBe("true");
   expect(document.activeElement).toBe(
-    within(
-      screen.getByRole("region", { name: "Files", exact: true }),
-    ).getByRole("button", { name: "Before dark" }),
+    within(screen.getByRole("region", { name: "Files" })).getByRole("button", {
+      name: "Before dark",
+    }),
   );
 });
 
