@@ -31,6 +31,9 @@ pub(crate) const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 const MAX_TOMBSTONES: usize = 64;
 /// Includes deferred work and replies waiting for the input pipe.
 const MAX_PENDING_RESPONSES: usize = 16;
+/// A busy supervisor can catch up without growing the queue. Bound the wait because
+/// this same reader is also responsible for RPC replies.
+const EVENT_BUFFER_GRACE: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RpcError {
@@ -479,34 +482,47 @@ impl<P: Peer> Connection<P> {
         let response_slots = Arc::new(Semaphore::new(MAX_PENDING_RESPONSES));
         let (was_open, tail, saturation) = loop {
             let frame = read_frame(&mut stdout, MAX_FRAME_BYTES).await;
-            let response = {
+            let (blocked_batch, response) = {
                 let mut state = self.state();
                 let Ok(Some(frame)) = frame else {
                     let mut tail = Vec::new();
                     break (state.lose_connection(&mut tail), tail, None);
                 };
                 let (kinds, response) = state.apply(frame);
-                // Reserve the entire batch without waiting. On saturation the
-                // runtime stops here, keeping its final observed frame intact.
-                match events.try_reserve_many(kinds.len()) {
+                let blocked_batch = match events.try_reserve_many(kinds.len()) {
                     Ok(permits) => {
                         for (permit, kind) in permits.zip(kinds) {
                             permit.send(RuntimeEvent { generation, kind });
                         }
+                        None
                     }
-                    Err(mpsc::error::TrySendError::Full(())) if !events.is_closed() => {
-                        let mut tail = kinds;
+                    Err(mpsc::error::TrySendError::Full(())) => Some(kinds),
+                    // Some callers intentionally discard events while using RPC.
+                    Err(mpsc::error::TrySendError::Closed(())) => None,
+                };
+                (blocked_batch, response)
+            };
+            if let Some(mut kinds) = blocked_batch {
+                // Backpressure holds at most one parsed frame here. Release the
+                // state lock so writes and explicit closure can still proceed.
+                match timeout(EVENT_BUFFER_GRACE, events.reserve_many(kinds.len())).await {
+                    Ok(Ok(permits)) => {
+                        for (permit, kind) in permits.zip(kinds) {
+                            permit.send(RuntimeEvent { generation, kind });
+                        }
+                    }
+                    Ok(Err(_)) if events.is_closed() => {}
+                    // A stalled consumer or a batch bigger than the channel.
+                    // Keep the last observed frame intact for the loss report.
+                    _ => {
                         break (
-                            state.lose_connection(&mut tail),
-                            tail,
+                            self.state().lose_connection(&mut kinds),
+                            kinds,
                             Some("the harness event buffer filled"),
                         );
                     }
-                    // Some callers intentionally discard events while using RPC.
-                    Err(_) => {}
                 }
-                response
-            };
+            }
             if let Some(response) = response {
                 // A full input pipe or a slow answer must leave the reader free.
                 let Ok(slot) = Arc::clone(&response_slots).try_acquire_owned() else {
@@ -679,7 +695,7 @@ mod tests {
             Options {
                 harness: &ticketd_core::harnesses::CODEX,
                 include_version: false,
-                reply_timeout: Duration::from_secs(1),
+                reply_timeout: EVENT_BUFFER_GRACE + Duration::from_secs(1),
             },
         );
         let call = |method| {
