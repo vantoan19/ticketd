@@ -1459,6 +1459,7 @@ A future server may call the same core workflow interface. Personal sync between
 - [Workspace sync through Google Drive](adr/0011-markdown-file-sync-through-google-drive.md)
 - [S3 sync storage, signed in through the AWS CLI](adr/0018-s3-sync-storage-signed-in-through-the-aws-cli.md)
 - [Grouped ticket tag choices use sync fields](adr/0034-grouped-ticket-tag-choices-use-sync-fields.md)
+- [Sync scoped tag choices and managed Attachment tags](adr/0035-sync-scoped-tag-choices-and-managed-attachment-tags.md)
 - [Sync file format](sync-file-format.md)
 
 A caller that needs retries uses the core `write` workflow with a typed write request and optional request ID. The CLI exposes the same workflow as `ticketd write --request-id ID FILE` (use `-` for standard input). For example, `{"operation":"create_ticket","title":"Investigate","project_id":null}` creates a ticket, and `{"operation":"batch","operations":[...]}` applies a batch. Results contain a `kind` and `value` (the delete result has no value). Existing individual commands remain available without retry IDs.
