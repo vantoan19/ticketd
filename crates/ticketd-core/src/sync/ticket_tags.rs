@@ -732,15 +732,20 @@ pub(super) fn needs_confirmed_layout(
     let previous_names = assignment_names(previous_remote, &BTreeMap::new());
     let local_names = assignment_names(local, &BTreeMap::new());
     for (group, tag) in encoded_group_values(&remote.fields) {
+        let field = group_field(group);
         if previous_names.contains(tag) {
             // Until the layout arrives, a move can look like a new choice in
-            // the destination group and resurrect a tag this device cleared.
-            if ticket_tag_groups::group_of(connection, tag)?.as_deref() != Some(group) {
+            // an empty destination and resurrect a tag this device cleared.
+            // A prior choice in the destination makes this a replacement,
+            // which a waiting layout may need the ticket file to settle.
+            if !previous_remote.fields.contains_key(&field)
+                && !base.fields.contains_key(&field)
+                && ticket_tag_groups::group_of(connection, tag)?.as_deref() != Some(group)
+            {
                 return Ok(true);
             }
             continue;
         }
-        let field = group_field(group);
         if base.fields.get(&field) == local.fields.get(&field) || local_names.contains(tag) {
             continue;
         }
