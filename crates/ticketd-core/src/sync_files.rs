@@ -1293,11 +1293,18 @@ impl SyncRecord {
                     }
                     let block = Block::Record(kind);
                     let (id, mut fields) = typed(block, format, entries, body)?;
-                    if kind == SyncKind::TicketTagLayout
-                        && format < FILE_FORMAT_WITH_SCOPED_TAGS
-                        && ticket_tags::has_scopes(text(&fields, "body"))
-                    {
-                        return Err(bad("tag group scopes require sync file format 8"));
+                    if kind == SyncKind::TicketTagLayout {
+                        let scoped_format = format >= FILE_FORMAT_WITH_SCOPED_TAGS;
+                        let scopes = ticket_tags::has_scopes(text(&fields, "body"));
+                        match (scoped_format, scopes) {
+                            (true, false) => {
+                                return Err(bad("sync file format 8 requires tag group scopes"));
+                            }
+                            (false, true) => {
+                                return Err(bad("tag group scopes require sync file format 8"));
+                            }
+                            _ => {}
+                        }
                     }
                     if kind == SyncKind::Project && format < FILE_FORMAT_WITH_PROJECT_ARCHIVE {
                         // The merge base must agree with the Active value stored in the Workspace.

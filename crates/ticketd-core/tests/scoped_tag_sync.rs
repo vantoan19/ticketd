@@ -420,6 +420,64 @@ fn losing_ticket_scope_protects_affected_records_and_keeps_unaffected_tickets_at
 }
 
 #[test]
+fn a_scoped_layout_keeps_format_eight_when_its_scope_or_groups_are_removed() {
+    use ticketd_core::SyncRecord;
+
+    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    let layout = "93833a4b-73e3-4fb3-833c-7a3363538cab";
+    let studio = &mut devices.workspaces[0];
+    let group = studio.create_ticket_tag_group("Phase", &[]).unwrap();
+    scope(studio, &group.id, &[TagCollection::Files]);
+    devices.sync(0);
+    devices.sync(1);
+
+    let laptop = &mut devices.workspaces[1];
+    scope(laptop, &group.id, &[TagCollection::Tickets]);
+    let tickets_only = laptop
+        .export_sync_record(SyncKind::TicketTagLayout, layout)
+        .unwrap()
+        .to_markdown();
+    assert!(tickets_only.contains("format: 8\n"));
+
+    laptop.remove_ticket_tag_group(&group.id).unwrap();
+    devices.sync(1);
+    devices.sync(0);
+    for workspace in &devices.workspaces {
+        let empty = workspace
+            .export_sync_record(SyncKind::TicketTagLayout, layout)
+            .unwrap();
+        let text = empty.to_markdown();
+        assert!(text.contains("format: 8\n"));
+        assert!(text.contains("\"scopes\": {}"));
+        assert_eq!(SyncRecord::parse(&text).unwrap(), empty);
+    }
+}
+
+#[test]
+fn layout_format_requires_the_matching_scope_map() {
+    use ticketd_core::SyncRecord;
+
+    let layout = |format: u8, groups: &str, scopes: &str| {
+        format!(
+            "---\nkind: ticket_tag_layout\nformat: {format}\nid: 93833a4b-73e3-4fb3-833c-7a3363538cab\n---\n{{\"groups\": {groups}, \"membership\": {{}}, \"other_look\": \"dot\"{scopes}}}\n"
+        )
+    };
+    assert!(SyncRecord::parse(&layout(1, "[]", "")).is_ok());
+    assert!(SyncRecord::parse(&layout(8, "[]", r#", "scopes": {}"#)).is_ok());
+    assert!(SyncRecord::parse(&layout(8, "[]", "")).is_err());
+    assert!(SyncRecord::parse(&layout(8, "[]", r#", "scopes": null"#)).is_err());
+    assert!(SyncRecord::parse(&layout(1, "[]", r#", "scopes": {}"#)).is_err());
+    assert!(
+        SyncRecord::parse(&layout(
+            8,
+            r#"[{"id":"430a9921-62e2-44e2-9ec7-b71f088fd2c0","name":"Phase","look":"dot"}]"#,
+            r#", "scopes": {}"#,
+        ))
+        .is_err()
+    );
+}
+
+#[test]
 fn attachment_backup_restores_scoped_document_and_file_tags_and_exports_rows() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("source.sqlite3")).unwrap();
