@@ -308,10 +308,19 @@ async function openLibrary(browser, name) {
   );
 }
 
-async function searchLibrary(browser, name, query) {
-  const input = `input[aria-label="Search ${name}"]`;
+async function makeRoomForSplitView(browser, narrowSelector) {
+  const narrow = await browser.$(narrowSelector);
+  if (!(await narrow.isExisting())) return;
+  // On the scaled Windows display, collapsing the sidebar lets us exercise
+  // browsing while the same reader or preview stays open beside the list.
+  await click(browser, 'button[aria-label="Collapse sidebar"]');
+  await narrow.waitForExist({ timeout, reverse: true });
+}
+
+async function searchLibrary(browser, navigator, name, query) {
+  const input = `${navigator} input[aria-label="Search ${name}"]`;
   if (!(await (await browser.$(input)).isDisplayed()))
-    await click(browser, `button[aria-label="Search ${name}"]`);
+    await click(browser, `${navigator} button[aria-label="Search ${name}"]`);
   await (await visible(browser, input)).setValue(query);
 }
 
@@ -355,12 +364,16 @@ async function expectGroupedRows(browser, library, total, row, count) {
 }
 
 async function checkDocumentBrowsing(browser) {
+  await makeRoomForSplitView(
+    browser,
+    `[data-width~="max-879"] ${documentNavigator}`,
+  );
   run("document", "tag", fixture.document, replacement);
   assert.deepEqual(
     run("document", "tags", fixture.document).sort(),
     revisedTags,
   );
-  await searchLibrary(browser, "Documents", "Tag QA");
+  await searchLibrary(browser, documentNavigator, "Documents", "Tag QA");
   await selectFilters(browser, documentNavigator, [
     [stage, replacement, "No qa stage"],
   ]);
@@ -417,13 +430,10 @@ async function checkFileBrowsing(browser) {
   await openLibrary(browser, "Files");
   const stack = `button[aria-label="${ticketTitle}, 5 files"]`;
   await visible(browser, stack);
-  // The Windows runner's display scaling leaves room for both panes once the
-  // sidebar is collapsed. Grouping should preserve an already-open preview.
-  const narrow = '.attachment-workspace[data-narrow="true"]';
-  if (await (await browser.$(narrow)).isExisting()) {
-    await click(browser, 'button[aria-label="Collapse sidebar"]');
-    await visible(browser, narrow, false);
-  }
+  await makeRoomForSplitView(
+    browser,
+    '.attachment-workspace[data-narrow="true"]',
+  );
   await selectFilters(browser, fileNavigator, [[stage, replacement]]);
   await visible(browser, fileRow(linkedImage));
   await visible(browser, fileRow("tag-qa-notes-1.txt"));
@@ -441,7 +451,7 @@ async function checkFileBrowsing(browser) {
     2,
   );
   await expectImage(browser, linkedImage);
-  await searchLibrary(browser, "files", "notes");
+  await searchLibrary(browser, fileNavigator, "files", "notes");
   await expectGroupedRows(
     browser,
     "Files",
@@ -449,7 +459,7 @@ async function checkFileBrowsing(browser) {
     fileRowButton(linkedImage),
     0,
   );
-  await searchLibrary(browser, "files", "diagram");
+  await searchLibrary(browser, fileNavigator, "files", "diagram");
   await expectGroupedRows(
     browser,
     "Files",
@@ -509,7 +519,7 @@ async function expectImage(browser, name) {
 
 async function openFileDetails(browser) {
   await openLibrary(browser, "Files");
-  await searchLibrary(browser, "files", unusedImage);
+  await searchLibrary(browser, fileNavigator, "files", unusedImage);
   await click(browser, fileRow());
   await expectImage(browser, unusedImage);
   if (!(await (await browser.$(details)).isDisplayed()))
