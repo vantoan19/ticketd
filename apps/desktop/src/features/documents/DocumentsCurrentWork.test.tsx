@@ -2,7 +2,7 @@
 import {
   cleanup,
   fireEvent,
-  render,
+  render as rtlRender,
   screen,
   waitFor,
   within,
@@ -10,6 +10,11 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Documents } from "./Documents";
 import { documents, type CurrentWork, type DocumentSummary } from "./api";
+
+import type { ReactElement } from "react";
+import { TestReads } from "@/lib/workspace-reads/testing";
+
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: TestReads });
 
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),

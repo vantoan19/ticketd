@@ -10,6 +10,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { DocumentEditor } from "@/features/documents/DocumentEditor";
 import { syncApi, type SyncStatus } from "@/lib/sync-api";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { SyncStatusProvider } from "./SyncStatusProvider";
 import { notConnected, syncStatus } from "./sync-fixtures";
 
@@ -51,6 +52,7 @@ async function bar(status: SyncStatus) {
     <SyncStatusProvider>
       <DocumentEditor initial={spec} onClose={() => {}} />
     </SyncStatusProvider>,
+    { wrapper: TestReads },
   );
   await waitFor(() => expect(syncApi.status).toHaveBeenCalled());
   // Sync remains in the metadata row while local save feedback floats.

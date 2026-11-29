@@ -2,13 +2,20 @@
 import {
   cleanup,
   fireEvent,
-  render,
+  render as rtlRender,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Documents } from "./Documents";
 import { documents } from "./api";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
+
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: TestReads });
 
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
@@ -60,6 +67,7 @@ const openTrash = async () => {
 };
 afterEach(() => {
   cleanup();
+  clearMocks();
   vi.clearAllMocks();
 });
 it("moves a Document to Trash and restores it from Trash navigation", async () => {
@@ -436,7 +444,7 @@ it("joins an update detail's origin to the rest of the meta line with the same d
     [
       ...((await screen.findByRole("button", { name: title }))
         .closest("li")
-        ?.querySelector(".document-list-meta")?.children ?? []),
+        ?.querySelector(".document-list-context")?.children ?? []),
     ].map((part) => part.textContent);
   // time, dot, context, dot, "Update details", dot, ticket: one dot between each pair.
   const full = await parts("Update");
@@ -510,4 +518,78 @@ it("removes the dot from a row once its Document is opened", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Fresh" }));
   await screen.findByText("text");
   expect(screen.queryByRole("img", { name: "Not opened yet" })).toBeNull();
+});
+
+it("reaches full hidden Document tag names without adding row Tab stops or closing search", async () => {
+  const names = ["design", "qa", "reader", "review-ready", "accessibility"];
+  mockIPC((command) =>
+    command === "ticket_tag_vocabulary"
+      ? {
+          groups: [],
+          read_only: false,
+          tags: names.map((name) => ({
+            id: name,
+            name,
+            group_id: null,
+            color: "teal",
+            ...(name === "design" && {
+              icon: { kind: "builtin", glyph: "pen_tool" },
+            }),
+          })),
+        }
+      : undefined,
+  );
+  vi.mocked(documents.recent).mockResolvedValue([
+    {
+      id: "d1",
+      heading: "Reader layout",
+      tags: names,
+      updated_at: new Date().toISOString(),
+    },
+  ]);
+  const user = userEvent.setup();
+  render(
+    <Documents
+      active
+      capture={false}
+      onCaptureClose={vi.fn()}
+      currentTicket={null}
+      onOpenTicket={vi.fn()}
+      onOpenPlan={vi.fn()}
+      target={null}
+    />,
+  );
+  const row = await screen.findByRole("button", { name: "Reader layout" });
+  const item = screen.getByRole("listitem");
+  const icon = await within(item).findByRole("button", { name: "design" });
+  const more = within(item).getByRole("button", { name: "Show 2 more tags" });
+  expect(
+    within(item)
+      .getAllByRole("button")
+      .filter((button) => button.tabIndex === 0),
+  ).toEqual([row]);
+  const search = screen.getByRole("button", { name: "Search Documents" });
+  await user.click(search);
+  row.focus();
+  await user.keyboard("{ArrowRight}");
+  expect(document.activeElement?.tagName).toBe("TIME");
+  await user.keyboard("{ArrowRight}");
+  expect(document.activeElement).toBe(icon);
+  await user.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}");
+  expect(document.activeElement).toBe(more);
+  const overflow = screen.getByRole("dialog", { name: "More tags" });
+  expect(within(overflow).getByText("review-ready")).toBeTruthy();
+  expect(within(overflow).getByText("accessibility")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog", { name: "More tags" })).toBeNull();
+  expect(document.activeElement).toBe(more);
+  expect(
+    screen.getByRole("searchbox", { name: "Search Documents" }),
+  ).toBeTruthy();
+  await user.keyboard(
+    "{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}",
+  );
+  expect(document.activeElement).toBe(row);
+  await user.click(more);
+  expect(screen.getByRole("dialog", { name: "More tags" })).toBeTruthy();
 });

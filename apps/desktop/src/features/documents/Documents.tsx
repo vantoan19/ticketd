@@ -35,7 +35,13 @@ import {
   matchesShortcut,
   shortcutLabel,
 } from "@/lib/shortcuts";
-import { Badge, FilterChip } from "@/components/ui/badge";
+import { FilterChip } from "@/components/ui/badge";
+import {
+  handleLibraryRowTagNavigation,
+  isLibraryRowTagEscape,
+  useLibraryTagDisplay,
+} from "@/features/tags/library-tags";
+import { LibraryRowTags } from "@/features/tags/LibraryRowTags";
 import { ContextGraphNavigation } from "./navigation";
 import {
   useCallback,
@@ -167,6 +173,7 @@ export function Documents({
       pendingBrowse.current = null;
     }
   };
+  const tagDisplay = useLibraryTagDisplay("documents", active);
   const [recent, setRecent] = useState<DocumentSummary[]>([]);
   const [pins, setPins] = useState<DocumentSummary[]>([]);
   const [trash, setTrash] = useState<DocumentSummary[]>([]);
@@ -761,6 +768,7 @@ export function Documents({
         // A row with a passage hides its meta line; the button describes itself with it instead,
         // and the unread dot moves in front of the passage.
         const metaId = snippet ? `document-meta-${doc.id}` : undefined;
+        const tags = tagDisplay.tagsFor(doc.tags ?? []);
         const dot = unread && (
           <span role="img" aria-label="Not opened yet">
             <StatusDot tone="unread" size={6} />
@@ -773,6 +781,9 @@ export function Documents({
             <li
               data-open={selected?.id === doc.id || undefined}
               data-pinned={pinned || undefined}
+              data-library-tag-row
+              data-has-tag-preview={(tags.length > 0 && !snippet) || undefined}
+              onKeyDown={handleLibraryRowTagNavigation}
             >
               <div className="document-list-content">
                 <button
@@ -781,8 +792,12 @@ export function Documents({
                   aria-current={selected?.id === doc.id || undefined}
                   aria-describedby={metaId}
                   data-document-row={doc.id}
+                  data-library-row-start
                   {...row}
-                  aria-keyshortcuts={row["aria-keyshortcuts"] + " Enter"}
+                  aria-keyshortcuts={
+                    row["aria-keyshortcuts"] +
+                    (snippet ? " Enter" : " ArrowRight Enter")
+                  }
                   onKeyDown={(event) => {
                     row.onKeyDown(event);
                     if (event.defaultPrevented) return;
@@ -792,14 +807,6 @@ export function Documents({
                         `${pinned ? "unpin" : "pin"} ${doc.heading}`,
                         () => documents.pin(doc.id, !pinned).then(refresh),
                       );
-                    } else if (matchesShortcut(event, "documents-time")) {
-                      event.preventDefault();
-                      // A row with a passage keeps its time out of sight: nothing to focus.
-                      if (!snippet)
-                        event.currentTarget
-                          .closest("li")
-                          ?.querySelector<HTMLElement>("time")
-                          ?.focus();
                     } else if (event.key === "Enter") {
                       event.preventDefault();
                       open(doc.id);
@@ -812,60 +819,49 @@ export function Documents({
                   </span>
                 </button>
                 <p className="document-list-meta" id={metaId}>
-                  {!snippet && dot}
-                  {date && doc.updated_at && (
-                    <Tooltip content={formatDateTime(doc.updated_at)}>
-                      <time
-                        className="document-list-date"
-                        dateTime={doc.updated_at}
-                        tabIndex={-1}
-                        onKeyDown={(event) => {
-                          if (
-                            event.key === "Escape" ||
-                            event.key === "ArrowLeft"
-                          ) {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            event.currentTarget
-                              .closest("li")
-                              ?.querySelector<HTMLButtonElement>(
-                                "[data-document-row]",
-                              )
-                              ?.focus();
-                          }
-                        }}
-                      >
-                        {date}
-                      </time>
-                    </Tooltip>
+                  <span className="document-list-context">
+                    {!snippet && dot}
+                    {date && doc.updated_at && (
+                      <Tooltip content={formatDateTime(doc.updated_at)}>
+                        <time
+                          className="document-list-date"
+                          dateTime={doc.updated_at}
+                          {...(!snippet && {
+                            tabIndex: -1,
+                            "data-library-row-time": "",
+                          })}
+                        >
+                          {date}
+                        </time>
+                      </Tooltip>
+                    )}
+                    {date && context && separator}
+                    {context && <span className="truncate">{context}</span>}
+                    {doc.origin_ticket && (
+                      <>
+                        {(date || context) && separator}
+                        <span className="document-origin">Update details</span>
+                        {separator}
+                        <span className="document-origin">
+                          {doc.origin_ticket}
+                        </span>
+                      </>
+                    )}
+                  </span>
+                  {snippet ? (
+                    tags.length > 0 && (
+                      <span>{tags.map((tag) => tag.name).join(", ")}</span>
+                    )
+                  ) : (
+                    <LibraryRowTags
+                      tags={tags}
+                      tagActionLabel={(name) => `Show Documents tagged ${name}`}
+                      onTagClick={(name) => {
+                        setFilter(name);
+                        setOffset(0);
+                      }}
+                    />
                   )}
-                  {date && context && separator}
-                  {context && <span className="truncate">{context}</span>}
-                  {doc.origin_ticket && (
-                    <>
-                      {(date || context) && separator}
-                      <span className="document-origin">Update details</span>
-                      {separator}
-                      <span className="document-origin">
-                        {doc.origin_ticket}
-                      </span>
-                    </>
-                  )}
-                  {doc.tags?.map((tag) => (
-                    <Badge key={tag} size="sm" asChild>
-                      <button
-                        type="button"
-                        tabIndex={-1}
-                        aria-label={`Show Documents tagged ${tag}`}
-                        onClick={() => {
-                          setFilter(tag);
-                          setOffset(0);
-                        }}
-                      >
-                        {tag}
-                      </button>
-                    </Badge>
-                  ))}
                 </p>
                 {snippet && (
                   <p className="document-snippet">
@@ -1138,7 +1134,11 @@ export function Documents({
           }
         }}
         onKeyDownCapture={(event) => {
-          if (event.key === "Escape" && searchOpen) {
+          if (
+            event.key === "Escape" &&
+            searchOpen &&
+            !isLibraryRowTagEscape(event.target)
+          ) {
             event.preventDefault();
             event.stopPropagation();
             setSearchOpen(false);

@@ -9,10 +9,13 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { ReactElement } from "react";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DocumentEditor } from "./DocumentEditor";
 import { documents } from "./api";
 import { TickingChanges } from "@/test/ticking-changes";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { syncReview } from "@/lib/sync-review-api";
 
 window.ResizeObserver ??= class {
@@ -48,6 +51,7 @@ vi.mock("./api", () => ({
     links: vi.fn().mockResolvedValue([[], []]),
     row: vi.fn(),
     tag: vi.fn(),
+    setTagGroupValue: vi.fn(),
     createTicket: vi.fn(),
     linkMarkdown: vi.fn(),
     recent: vi.fn(),
@@ -91,6 +95,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   cleanup();
+  clearMocks();
   vi.resetAllMocks();
 });
 it("lets an empty Capture close without creating a Document", async () => {
@@ -1314,7 +1319,9 @@ it("shows the restored text at once after a History restore", async () => {
   });
   vi.mocked(syncReview.restore).mockResolvedValue();
   // No workspace change is reported: the restore itself must refresh the editor.
-  render(<DocumentEditor initial={stored} onClose={vi.fn()} />);
+  render(<DocumentEditor initial={stored} onClose={vi.fn()} />, {
+    wrapper: TestReads,
+  });
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   fireEvent.pointerDown(
     screen.getByRole("button", { name: "Document actions" }),
@@ -1452,4 +1459,93 @@ it("keeps showing the summary of a Document in Trash", () => {
     />,
   );
   expect(screen.getByText("Ship the reader on Friday.")).toBeTruthy();
+});
+
+it("changes and clears one saved Document group while keeping out-of-scope tags", async () => {
+  const initial = {
+    id: "d1",
+    title: "Reader layout",
+    body: "Notes on the reading column.",
+    created_at: "now",
+    updated_at: "now",
+    trashed: false,
+  };
+  vi.mocked(documents.version).mockResolvedValue(["now", false]);
+  let names = ["spec", "bug", "proposal"];
+  const vocabulary = {
+    groups: [
+      { id: "kind", name: "Document kind", scope: ["documents"] },
+      { id: "type", name: "Ticket type", scope: ["tickets"] },
+    ],
+    tags: [
+      { id: "spec", name: "spec", group_id: "kind" },
+      { id: "note", name: "note", group_id: "kind" },
+      { id: "bug", name: "bug", group_id: "type" },
+      { id: "proposal", name: "proposal", group_id: "type" },
+    ],
+    read_only: false,
+  };
+  mockIPC((command) =>
+    command === "ticket_tag_vocabulary" ? vocabulary : undefined,
+  );
+  vi.mocked(documents.row).mockImplementation(async () => ({
+    ...emptyRow,
+    tags: names,
+  }));
+  vi.mocked(documents.setTagGroupValue).mockImplementation(
+    async (_id, _group, previous, next) => {
+      names = names.filter((name) => name !== previous);
+      if (next) names.push(next);
+      return names;
+    },
+  );
+  const user = userEvent.setup();
+  renderEditor(<DocumentEditor initial={initial} onClose={vi.fn()} />);
+  await screen.findByRole("button", { name: "Remove tag spec" });
+  const edit = screen.getByRole("button", { name: "Edit tags" });
+  await user.click(edit);
+  const search = screen.getByRole("combobox", { name: "Tag choices" });
+  expect(document.activeElement).toBe(search);
+  expect(screen.queryByText("Ticket type")).toBeNull();
+  expect(
+    (await screen.findByRole("option", { name: "bug" })).getAttribute(
+      "aria-checked",
+    ),
+  ).toBe("true");
+  expect(
+    screen
+      .getByRole("option", { name: "proposal" })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+  await user.type(search, "note");
+  await user.keyboard("{ArrowDown}{Enter}");
+  await screen.findByRole("button", { name: "Remove tag note" });
+  expect(documents.setTagGroupValue).toHaveBeenLastCalledWith(
+    "d1",
+    "kind",
+    "spec",
+    "note",
+  );
+  expect(screen.queryByRole("button", { name: "Remove tag spec" })).toBeNull();
+  await user.clear(search);
+  await user.click(
+    await screen.findByRole("option", { name: "No document kind" }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Remove tag note" }),
+    ).toBeNull(),
+  );
+  expect(documents.setTagGroupValue).toHaveBeenLastCalledWith(
+    "d1",
+    "kind",
+    "note",
+    null,
+  );
+  expect(screen.getByRole("button", { name: "Remove tag bug" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Remove tag proposal" }),
+  ).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(edit));
 });
