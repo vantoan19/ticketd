@@ -180,7 +180,7 @@ fn a_filtered_files_page_carries_a_whole_stack_and_keeps_the_base_page_offset() 
             &filter,
         )
         .unwrap();
-    assert_eq!(later.next_offset, Some(2));
+    assert_eq!(later.next_offset, None);
     assert_eq!(
         later
             .rows
@@ -203,5 +203,82 @@ fn a_filtered_files_page_carries_a_whole_stack_and_keeps_the_base_page_offset() 
         .attachment_stack_page(AttachmentStackScope::Finished, file_type, 2, 0, &filter)
         .unwrap();
     assert_eq!(finished.rows.len(), 4);
-    assert_eq!(finished.next_offset, Some(2));
+    assert_eq!(finished.next_offset, None);
+}
+
+#[test]
+fn stack_pages_keep_later_interleaved_matches_without_repeating_the_stack() {
+    use ticketd_core::{AttachmentBrowseType, AttachmentStackScope, Status, TicketPatch};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let mut finished_ticket = |title| {
+        let ticket = workspace.create_ticket(title).unwrap();
+        workspace
+            .change_ticket(
+                &ticket.reference,
+                TicketPatch {
+                    status: Some(Status::Done),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        ticket.reference
+    };
+    let stack = finished_ticket("Stack");
+    let other = finished_ticket("Other files");
+    let mut flagged_file = |number, home: &str| {
+        let name = format!("file-{number}.png");
+        let file = workspace
+            .import_attachment_bytes(&name, &name, name.as_bytes(), |_, _| true)
+            .unwrap();
+        workspace
+            .set_ticket_attachment(home, &file.id, true)
+            .unwrap();
+        workspace
+            .set_attachment_tag(&file.id, "review", true)
+            .unwrap();
+        file.id
+    };
+
+    let oldest = flagged_file(0, &other);
+    let mut members = (1..4).map(|i| flagged_file(i, &stack)).collect::<Vec<_>>();
+    let between = flagged_file(4, &other);
+    members.extend((5..9).map(|i| flagged_file(i, &stack)));
+    let newest = flagged_file(9, &other);
+
+    let filter = LibraryTagFilter {
+        tags: vec!["review".into()],
+        ..Default::default()
+    };
+    for scope in [AttachmentStackScope::Recent, AttachmentStackScope::Finished] {
+        let read = |offset| {
+            workspace
+                .attachment_stack_page(scope, AttachmentBrowseType::Pictures, 2, offset, &filter)
+                .unwrap()
+        };
+        let first = read(0);
+        assert_eq!(first.next_offset, Some(2));
+        let first_ids = first
+            .rows
+            .into_iter()
+            .map(|row| row.attachment.id)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            first_ids,
+            std::iter::once(newest.clone())
+                .chain(members.iter().rev().cloned())
+                .collect::<Vec<_>>()
+        );
+        let second = read(first.next_offset.unwrap());
+        assert_eq!(
+            second
+                .rows
+                .into_iter()
+                .map(|row| row.attachment.id)
+                .collect::<Vec<_>>(),
+            [between.clone(), oldest.clone()]
+        );
+        assert_eq!(second.next_offset, None);
+    }
 }

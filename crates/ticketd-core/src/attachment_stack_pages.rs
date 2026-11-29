@@ -23,8 +23,8 @@ pub struct AttachmentStackPage {
 }
 
 impl Workspace {
-    /// Read the sorted page together with any other matching members of its stacks.
-    /// The continuation counts the base rows so an expanded stack cannot skip results.
+    /// Page by files and stack representatives, then return every matching
+    /// member of the stacks on the page.
     pub fn attachment_stack_page(
         &self,
         scope: AttachmentStackScope,
@@ -67,10 +67,17 @@ impl Workspace {
         let mut statement = self.connection.prepare(&format!(
             "WITH {sources}, eligible AS (
                 SELECT w.*, {day} AS stack_day, a.added_at, a.rowid AS added_order,
-                       count(*) OVER (PARTITION BY w.ticket_id, w.document_id, {day}) AS stack_size
+                       count(*) OVER (PARTITION BY w.ticket_id, w.document_id, {day}) AS stack_size,
+                       row_number() OVER (
+                           PARTITION BY w.ticket_id, w.document_id, {day}
+                           ORDER BY a.added_at DESC, a.rowid DESC
+                       ) AS stack_position
                 FROM ({eligible}) w JOIN attachments a ON a.id = w.attachment_id
              ), candidates AS (
-                SELECT * FROM eligible ORDER BY added_at DESC, added_order DESC LIMIT ?2 + 1 OFFSET ?3
+                SELECT * FROM eligible
+                WHERE stack_position = 1 OR stack_size < 4
+                   OR (ticket_id IS NULL AND document_id IS NULL)
+                ORDER BY added_at DESC, added_order DESC LIMIT ?2 + 1 OFFSET ?3
              ), page AS (
                 SELECT * FROM candidates ORDER BY added_at DESC, added_order DESC LIMIT ?2
              ), stack_keys AS (
