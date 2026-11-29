@@ -4,22 +4,15 @@ use serde::Deserialize;
 use crate::{GithubPullRequest, GithubPullRequestObservation, GithubPullRequestState};
 
 use super::{
-    Api, ConnectionInfo, Connector, DEFAULT_API_URL, GithubConnector, SourceError,
-    explicit_api_url, response_json, transport,
+    Api, ConnectionInfo, Connector, DEFAULT_API_URL, GithubConnector, SourceError, response_json,
 };
 
 pub(crate) const HOST: &str = "github.com";
 
 impl GithubConnector {
     pub(crate) fn for_pull_requests() -> Self {
-        // The linked URL selects github.com, regardless of GH_HOST. Debug
-        // builds also support the existing loopback API fixture.
-        let api_url = explicit_api_url()
-            .filter(|url| url::Url::parse(url).is_ok_and(|url| transport::is_debug_loopback(&url)))
-            .unwrap_or_else(|| DEFAULT_API_URL.into());
-        let mut connector = Self::using_api(api_url, Api::system());
-        connector.web_site = Some(HOST.into());
-        connector
+        // The linked URL selects the public API, regardless of GH_HOST.
+        Self::using_api(DEFAULT_API_URL.into(), Api::system())
     }
 
     pub(crate) fn pull_request_credential(
@@ -35,9 +28,7 @@ impl GithubConnector {
         let fingerprint = api
             .credential_fingerprint()
             .ok_or_else(super::missing_credential)?;
-        let mut scoped = Self::using_api(self.api_url.clone(), api);
-        scoped.web_site = Some(HOST.into());
-        Ok((scoped, fingerprint))
+        Ok((Self::using_api(self.api_url.clone(), api), fingerprint))
     }
 
     pub(crate) fn verify_pull_request_account(

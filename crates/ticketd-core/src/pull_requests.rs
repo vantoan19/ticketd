@@ -220,13 +220,12 @@ impl Workspace {
         // A ticket can move Projects or the GitHub CLI can switch accounts
         // while HTTPS is in flight. Re-read the ticket's current selection
         // before returning anything read with the former credential.
+        let still_selected = !refreshed
+            || github
+                .pull_request_credential(pin)
+                .is_ok_and(|(_, current)| current == fingerprint);
         let current_pin = self.read(|_| self.pull_request_login(&ticket_id))?;
-        if current_pin.as_deref() != pin
-            || (refreshed
-                && !github
-                    .pull_request_credential(pin)
-                    .is_ok_and(|(_, current)| current == fingerprint))
-        {
+        if !still_selected || current_pin.as_deref() != pin {
             return Ok(with_problem(
                 watches.into_iter().map(|(key, _)| key),
                 current_pin.as_deref(),
