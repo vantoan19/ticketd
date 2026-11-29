@@ -1136,14 +1136,18 @@ pub(super) fn needs_confirmed_layout(
     for (group, tag) in encoded_group_values(&remote.fields) {
         let field = group_field(group);
         if previous_names.contains(tag) {
-            // Until the layout arrives, a move can look like a new choice in
-            // an empty destination and resurrect a tag this device cleared.
             // A prior choice in the destination makes this a replacement,
-            // which a waiting layout may need the ticket file to settle.
-            if !local_names.contains(tag)
-                && !previous_remote.fields.contains_key(&field)
-                && !base.fields.contains_key(&field)
-                && scoped_tags::group_of(connection, collection, tag)?.as_deref() != Some(group)
+            // which a waiting layout may need the assignment record to settle.
+            if previous_remote.fields.contains_key(&field) || base.fields.contains_key(&field) {
+                continue;
+            }
+            let current_group = scoped_tags::group_of(connection, collection, tag)?;
+            // A moved choice still in its old group could disappear while
+            // waiting for the layout. A cleared choice could reappear.
+            // A retained ordinary tag can survive the new encoding and
+            // let a reviewed scope expansion finish applying.
+            if current_group.as_deref() != Some(group)
+                && (current_group.is_some() || !local_names.contains(tag))
             {
                 return Ok(true);
             }

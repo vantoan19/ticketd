@@ -142,13 +142,14 @@ fn an_expired_access_token_is_renewed_once_and_a_withdrawn_grant_asks_to_reconne
     assert_eq!(remote.list(FOLDER).unwrap().len(), 1);
     assert_eq!(sim.count("POST", "/token"), 2);
 
+    let before = sim.items();
     sim.revoke();
     assert_eq!(remote.list(FOLDER), Err(RemoteError::Unauthorized));
     assert_eq!(
         put(&remote, &key("b"), None, b"b"),
         Err(RemoteError::Unauthorized)
     );
-    assert_eq!(sim.items().len(), 12, "nothing was written or removed");
+    assert_eq!(sim.items(), before, "nothing was written or removed");
 }
 
 #[test]
