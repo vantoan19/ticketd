@@ -193,10 +193,10 @@ export function AttachmentRow({
               {unread && <FileUnreadDot />}
               {time && (
                 <span className="sr-only">
-                  {time}
-                  {(facts || context) && " · "}
+                  {`${time}${facts || context ? " ·" : ""}`}
                 </span>
               )}
+              {time && (facts || context) ? " " : null}
               {facts && <span className="attachment-mrow-facts">{facts}</span>}
               {context && facts ? " " : null}
               {context && (
