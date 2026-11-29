@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { useContext, type ReactNode } from "react";
 import { FileText, Ticket } from "lucide-react";
 import { RecordLink } from "@/components/ui/record-link";
 import { Time } from "@/components/ui/time";
@@ -24,9 +24,11 @@ const usageKinds: Record<string, string> = {
 export function PreviewFacts({
   preview,
   onNavigate,
+  tags,
 }: {
   preview: Preview;
   onNavigate?: (() => void) | undefined;
+  tags?: ReactNode;
 }) {
   const { file, info, external, uploadedCopy, attempt, pictureSize } = preview;
   const openDocument = useContext(DocumentNavigation);
@@ -34,93 +36,101 @@ export function PreviewFacts({
   if (!file) return null;
   const type = fileType(file.original_filename, info?.media_type);
   const usage = info?.usage;
+  const facts = (
+    <dl className="attachment-facts">
+      <dt>Added</dt>
+      <dd>
+        {file.added_at ? (
+          <Time value={file.added_at} />
+        ) : (
+          <span className="attachment-facts-muted">Not recorded</span>
+        )}
+      </dd>
+      {external ? (
+        <DriveReferenceDetails
+          id={file.id}
+          revision={attempt}
+          uploadedCopy={uploadedCopy}
+        />
+      ) : (
+        <>
+          <dt>Size</dt>
+          <dd>
+            {file.size_bytes != null
+              ? formatSize(file.size_bytes)
+              : "Not recorded"}
+          </dd>
+          <dt>Type</dt>
+          <dd>
+            {type.word}
+            {pictureSize &&
+              ` · ${pictureSize.width} × ${pictureSize.height} px`}
+          </dd>
+          <dt>Stored</dt>
+          <dd>{storageWord(preview.stored)}</dd>
+        </>
+      )}
+      <dt>Original name</dt>
+      <dd className="attachment-facts-name">{file.original_filename}</dd>
+      {info?.html && (
+        <>
+          <dt>Preview</dt>
+          <dd>Read-only, offline · Scripts and network are off</dd>
+        </>
+      )}
+    </dl>
+  );
+  const uses = (
+    <section className="attachment-preview-usage">
+      <h3>{usage?.total ? `Used in ${usage.total}` : "Used in"}</h3>
+      {!usage ? (
+        <span className="attachment-facts-muted">…</span>
+      ) : usage.total === 0 ? (
+        <span>
+          {usage.legacy_drafts_pending ? "Kept for recovery" : "Unused"}
+        </span>
+      ) : (
+        <ul className="attachment-uses" aria-label="Attachment usage">
+          {usage.entries.map((entry) => {
+            const Icon = entry.target?.kind === "ticket" ? Ticket : FileText;
+            return (
+              <li key={`${entry.kind}:${entry.owner}`}>
+                <Icon aria-hidden="true" />
+                <div>
+                  {(entry.target?.kind === "ticket" && openTicket) ||
+                  (entry.target?.kind === "document" && openDocument) ? (
+                    <RecordLink
+                      onClick={() => {
+                        onNavigate?.();
+                        if (entry.target?.kind === "ticket")
+                          openTicket?.(entry.target.id);
+                        else if (entry.target?.kind === "document")
+                          openDocument?.(entry.target.id);
+                      }}
+                    >
+                      {entry.label}
+                    </RecordLink>
+                  ) : (
+                    <span>{entry.label}</span>
+                  )}
+                  <small>
+                    {usageKinds[entry.kind] ?? entry.kind}
+                    {entry.trashed ? " · In Trash" : ""}
+                  </small>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
   return (
     <div className="attachment-preview-facts">
-      <dl className="attachment-facts">
-        <dt>Added</dt>
-        <dd>
-          {file.added_at ? (
-            <Time value={file.added_at} />
-          ) : (
-            <span className="attachment-facts-muted">Not recorded</span>
-          )}
-        </dd>
-        {external ? (
-          <DriveReferenceDetails
-            id={file.id}
-            revision={attempt}
-            uploadedCopy={uploadedCopy}
-          />
-        ) : (
-          <>
-            <dt>Size</dt>
-            <dd>
-              {file.size_bytes != null
-                ? formatSize(file.size_bytes)
-                : "Not recorded"}
-            </dd>
-            <dt>Type</dt>
-            <dd>
-              {type.word}
-              {pictureSize &&
-                ` · ${pictureSize.width} × ${pictureSize.height} px`}
-            </dd>
-            <dt>Stored</dt>
-            <dd>{storageWord(preview.stored)}</dd>
-          </>
-        )}
-        <dt>Original name</dt>
-        <dd className="attachment-facts-name">{file.original_filename}</dd>
-        {info?.html && (
-          <>
-            <dt>Preview</dt>
-            <dd>Read-only, offline · Scripts and network are off</dd>
-          </>
-        )}
-      </dl>
-      <section className="attachment-preview-usage">
-        <h3>{usage?.total ? `Used in ${usage.total}` : "Used in"}</h3>
-        {!usage ? (
-          <span className="attachment-facts-muted">…</span>
-        ) : usage.total === 0 ? (
-          <span>
-            {usage.legacy_drafts_pending ? "Kept for recovery" : "Unused"}
-          </span>
-        ) : (
-          <ul className="attachment-uses" aria-label="Attachment usage">
-            {usage.entries.map((entry) => {
-              const Icon = entry.target?.kind === "ticket" ? Ticket : FileText;
-              return (
-                <li key={`${entry.kind}:${entry.owner}`}>
-                  <Icon aria-hidden="true" />
-                  <div>
-                    {(entry.target?.kind === "ticket" && openTicket) ||
-                    (entry.target?.kind === "document" && openDocument) ? (
-                      <RecordLink
-                        onClick={() => {
-                          onNavigate?.();
-                          if (entry.target?.kind === "ticket")
-                            openTicket?.(entry.target.id);
-                          else if (entry.target?.kind === "document")
-                            openDocument?.(entry.target.id);
-                        }}
-                      >
-                        {entry.label}
-                      </RecordLink>
-                    ) : (
-                      <span>{entry.label}</span>
-                    )}
-                    <small>
-                      {usageKinds[entry.kind] ?? entry.kind}
-                      {entry.trashed ? " · In Trash" : ""}
-                    </small>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
+      {!tags && facts}
+      {uses}
+      {tags}
+      {tags && facts}
     </div>
   );
 }

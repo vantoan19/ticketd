@@ -3,6 +3,7 @@ import { ChoiceList } from "@/components/ui/choice-list";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import {
   Popover,
+  PopoverAnchor,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
@@ -29,6 +30,7 @@ export function SavedItemTagPicker({
   onGroupChange,
   children,
   side = "bottom",
+  anchor,
   open: controlledOpen,
   onOpenChange,
 }: {
@@ -42,6 +44,7 @@ export function SavedItemTagPicker({
   ) => Promise<void>;
   children: ReactElement;
   side?: "top" | "right" | "bottom" | "left";
+  anchor?: ReactElement;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
@@ -106,6 +109,7 @@ export function SavedItemTagPicker({
         if (!next) setError(null);
       }}
     >
+      {anchor && <PopoverAnchor asChild>{anchor}</PopoverAnchor>}
       <PopoverTrigger asChild>{children}</PopoverTrigger>
       <PopoverContent
         ref={popover}

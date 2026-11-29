@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Ellipsis } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +15,9 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Tooltip } from "@/components/ui/tooltip";
 import { preserveNewerFocus } from "@/components/ui/use-focus-return";
+import { LibraryRowTags } from "@/features/tags/LibraryRowTags";
+import { handleLibraryRowTagNavigation } from "@/features/tags/library-tags";
+import type { TicketTagDisplay } from "@/features/tickets/ticket-tag-display";
 import type { GroupedListItemProps } from "@/components/ui/use-grouped-list";
 import type {
   AttachmentBrowseRow,
@@ -53,6 +56,8 @@ export function AttachmentRow({
   onRename,
   menu,
   query = "",
+  tags,
+  sectionTag,
 }: {
   row: AttachmentSearchResult | AttachmentBrowseRow;
   homeInSet: boolean;
@@ -65,6 +70,8 @@ export function AttachmentRow({
   onRename: () => void;
   menu: ReactNode;
   query?: string;
+  tags: readonly TicketTagDisplay[];
+  sectionTag?: string;
 }) {
   const file = row.attachment;
   const primary = useRef<HTMLButtonElement>(null);
@@ -108,7 +115,7 @@ export function AttachmentRow({
     .filter(Boolean)
     .join(" · ");
   const ticketHome = "home" in row && row.home?.kind === "ticket";
-  const captionId = `attachment-row-${file.id}`;
+  const captionId = useId();
   const unread = !row.opened;
   function openFromMenu(event: Event, openPreview: () => void) {
     event.preventDefault();
@@ -121,6 +128,8 @@ export function AttachmentRow({
       <li
         className="attachment-mrow"
         data-open={open || undefined}
+        data-library-tag-row
+        onKeyDown={handleLibraryRowTagNavigation}
         onContextMenu={(event) => {
           event.preventDefault();
           primary.current?.focus();
@@ -131,6 +140,7 @@ export function AttachmentRow({
           ref={primary}
           type="button"
           data-slot="attachment-row"
+          data-library-row-start
           data-id={file.id}
           className="attachment-mrow-main"
           aria-label={file.display_name}
@@ -139,7 +149,8 @@ export function AttachmentRow({
           {...roving}
           onClick={onOpen}
           aria-keyshortcuts={
-            roving["aria-keyshortcuts"] + " Enter Shift+F10 ContextMenu"
+            roving["aria-keyshortcuts"] +
+            " ArrowRight Enter Shift+F10 ContextMenu"
           }
           onKeyDown={(event) => {
             if (event.key === "Enter") {
@@ -180,28 +191,43 @@ export function AttachmentRow({
                 />
               )}
               {unread && <FileUnreadDot />}
-              <span className="attachment-mrow-facts">
-                {addedAt && time && (
-                  <Tooltip content={formatDateTime(addedAt)}>
-                    <time dateTime={addedAt}>{time}</time>
-                  </Tooltip>
-                )}
-                {time && facts && " · "}
-                {facts}
-              </span>
-              {context && (time || facts) ? " " : null}
+              {time && (
+                <span className="sr-only">
+                  {time}
+                  {(facts || context) && " · "}
+                </span>
+              )}
+              {facts && <span className="attachment-mrow-facts">{facts}</span>}
+              {context && facts ? " " : null}
               {context && (
                 <span
                   className={homeInSet ? "sr-only" : "attachment-mrow-home"}
                   data-reference={ticketHome || undefined}
                 >
-                  {(time || facts) && "· "}
+                  {facts && "· "}
                   {context}
                 </span>
               )}
             </span>
           </span>
         </button>
+        {addedAt && time && (
+          <Tooltip content={formatDateTime(addedAt)}>
+            <time
+              className="attachment-mrow-time"
+              data-library-row-time
+              dateTime={addedAt}
+              tabIndex={-1}
+            >
+              {time}
+            </time>
+          </Tooltip>
+        )}
+        {tags.some((tag) => tag.name !== sectionTag) && (
+          <span className="attachment-mrow-tag-lane">
+            <LibraryRowTags tags={tags} {...(sectionTag && { sectionTag })} />
+          </span>
+        )}
         <span className="attachment-mrow-actions">
           <DropdownMenu open={actionsOpen} onOpenChange={setActionsOpen}>
             <DropdownMenuTrigger asChild>
