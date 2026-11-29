@@ -1178,7 +1178,7 @@ export function Documents({
       aria-label={showTrash ? "Trash" : "Documents grouped by tag"}
       ref={showTrash ? trashList : undefined}
     >
-      <p className="documents-count" role="status">
+      <p className="px-4 py-2 text-xs text-muted-foreground" role="status">
         {tagSections.total} {tagSections.total === 1 ? "Document" : "Documents"}
         {tagTotalPartial ? " shown" : ""}
       </p>
@@ -1544,7 +1544,10 @@ export function Documents({
           ) : searching ? (
             <section aria-label="Search results">
               {searchKey !== desiredSearchKey ? (
-                <p role="status" className="documents-count">
+                <p
+                  role="status"
+                  className="px-4 py-2 text-xs text-muted-foreground"
+                >
                   Searching Documents…
                 </p>
               ) : results.length === 0 ? (

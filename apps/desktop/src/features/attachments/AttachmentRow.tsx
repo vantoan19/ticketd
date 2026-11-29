@@ -144,6 +144,7 @@ export function AttachmentRow({
           data-slot="attachment-row"
           data-library-row-start
           data-id={occurrenceId ?? file.id}
+          data-attachment-id={file.id}
           className="attachment-mrow-main"
           aria-label={file.display_name}
           aria-describedby={captionId}

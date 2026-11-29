@@ -269,7 +269,10 @@ function Library({
     const row = target
       .map((id) => id && rows.find((row) => row.dataset.id === id))
       .find(Boolean);
-    (row || search || searchTrigger.current)?.focus();
+    const matchingFile = rows.find((row) =>
+      target.includes(row.dataset.attachmentId),
+    );
+    (row || matchingFile || search || searchTrigger.current)?.focus();
   }, [selection, searchInput]);
   const closeSearch = () => {
     setSearch("");
@@ -485,9 +488,9 @@ function Library({
     : null;
   const tagOccurrences = tagSections?.groups.flatMap(({ key, items }) =>
     current.folds.isOpen(key)
-      ? items.map((item) => ({
-          file: item.attachment,
-          id: tagOccurrence(key, item.attachment.id),
+      ? items.map((row) => ({
+          row,
+          id: tagOccurrence(key, row.attachment.id),
         }))
       : [],
   );
@@ -496,7 +499,7 @@ function Library({
     : tagOccurrences
       ? [
           ...new Map(
-            visibleFiles.map((row) => [row.attachment.id, row]),
+            tagOccurrences.map(({ row }) => [row.attachment.id, row]),
           ).values(),
         ]
       : currentSet.value;
@@ -540,7 +543,7 @@ function Library({
     visibleIds,
     "attachments-move",
     tagOccurrences
-      ? tagOccurrences.find(({ file }) => file.id === selected?.id)?.id
+      ? tagOccurrences.find(({ row }) => row.attachment.id === selected?.id)?.id
       : (selected?.id ?? sheet?.stackId),
   );
   function restore(file: Attachment) {
