@@ -28,9 +28,6 @@ impl LibraryTagFilter {
         let mut sql = String::new();
         for tag in &self.tags {
             let name = tag.trim().to_lowercase();
-            if name.is_empty() {
-                return Err(Error::EmptyTag);
-            }
             values.push(name.into());
             let parameter = values.len();
             sql.push_str(&format!(
