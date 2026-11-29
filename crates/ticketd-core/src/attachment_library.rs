@@ -1,9 +1,9 @@
-use rusqlite::params;
+use rusqlite::{Row, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Attachment, AttachmentBrowseType, AttachmentUsage, Error, Workspace, attachment_retention,
-    attachments, relationships,
+    Attachment, AttachmentBrowseType, AttachmentUsage, Error, LibraryTagFilter, TagCollection,
+    Workspace, attachment_retention, attachments, relationships,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +42,8 @@ impl Default for AttachmentQuery {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttachmentSearchResult {
     pub attachment: Attachment,
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub usage: AttachmentUsage,
     pub related: bool,
     /// The last visit recorded on this computer.
@@ -49,6 +51,20 @@ pub struct AttachmentSearchResult {
     /// A kept local file whose stored copy is gone or cut short on this computer.
     #[serde(default)]
     pub missing: bool,
+}
+
+// Project only assignments on the file being read. The attachment_tags primary key
+// supplies the identity lookup and name order on every browse and search path.
+pub(crate) const ATTACHMENT_TAGS_COLUMN: &str =
+    "(SELECT json_group_array(tag_name) FROM (SELECT tag_name FROM attachment_tags
+         WHERE attachment_id = a.id ORDER BY tag_name)) AS tags_json";
+
+pub(crate) fn attachment_tags_from_row(row: &Row<'_>) -> rusqlite::Result<Vec<String>> {
+    let index = row.as_ref().column_index("tags_json")?;
+    let json: String = row.get(index)?;
+    serde_json::from_str(&json).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(index, rusqlite::types::Type::Text, error.into())
+    })
 }
 
 pub(crate) const USED_ATTACHMENTS: &str = "used AS (
@@ -84,6 +100,15 @@ impl Workspace {
         query: &AttachmentQuery,
         file_type: AttachmentBrowseType,
     ) -> Result<Vec<AttachmentSearchResult>, Error> {
+        self.search_attachments_filtered(query, file_type, &LibraryTagFilter::default())
+    }
+
+    pub fn search_attachments_filtered(
+        &self,
+        query: &AttachmentQuery,
+        file_type: AttachmentBrowseType,
+        filter: &LibraryTagFilter,
+    ) -> Result<Vec<AttachmentSearchResult>, Error> {
         self.recover_uploads()?;
         let tx = self.connection.unchecked_transaction()?;
         let ticket = query
@@ -91,6 +116,21 @@ impl Workspace {
             .as_deref()
             .map(|reference| relationships::id(&tx, reference))
             .transpose()?;
+        let mut values: Vec<Value> = vec![
+            ticket.into(),
+            query.search.trim().to_owned().into(),
+            match query.state {
+                AttachmentState::All => 0,
+                AttachmentState::InUse => 1,
+                AttachmentState::Unused => 2,
+                AttachmentState::Quarantined => 3,
+            }
+            .into(),
+            query.limit.min(1000).into(),
+            query.offset.into(),
+            file_type.key().to_owned().into(),
+        ];
+        let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
         let mut statement = tx.prepare(
             &format!("WITH {USED_ATTACHMENTS}, related_sources AS (
                 SELECT ?1 AS id WHERE ?1 IS NOT NULL
@@ -103,7 +143,7 @@ impl Workspace {
                 UNION SELECT attachment_id FROM embedded_attachments WHERE source_id IN (SELECT id FROM related_sources)
              )
              SELECT a.id, a.id IN (SELECT attachment_id FROM related WHERE attachment_id IS NOT NULL) AS is_related,
-                    o.last_opened_at
+                    o.last_opened_at, {ATTACHMENT_TAGS_COLUMN}
              FROM attachments a LEFT JOIN attachment_opens o ON o.attachment_id = a.id
              WHERE (instr(lower(a.display_name), lower(?2)) > 0 OR instr(lower(a.original_filename), lower(?2)) > 0
                 OR instr(lower(a.kind), lower(?2)) > 0 OR instr(lower(a.id), lower(?2)) > 0
@@ -113,42 +153,29 @@ impl Workspace {
                         OR instr(lower(json_extract(d.metadata, '$.name')), lower(?2)) > 0
                         OR instr(lower(json_extract(d.metadata, '$.mime_type')), lower(?2)) > 0)))
              AND (?3=0 OR (?3=1 AND a.id IN used) OR (?3=2 AND a.id NOT IN used AND a.quarantined=0) OR (?3=3 AND a.quarantined=1 AND a.purge_state<>'purged'))
-             AND (?6 = 'all' OR attachment_browse_type(a.original_filename) = ?6)
+             AND (?6 = 'all' OR attachment_browse_type(a.original_filename) = ?6){tags}
              ORDER BY is_related DESC, a.rowid DESC LIMIT ?4 OFFSET ?5"),
         )?;
         let ids = statement
-            .query_map(
-                params![
-                    ticket,
-                    query.search.trim(),
-                    match query.state {
-                        AttachmentState::All => 0,
-                        AttachmentState::InUse => 1,
-                        AttachmentState::Unused => 2,
-                        AttachmentState::Quarantined => 3,
-                    },
-                    query.limit.min(1000),
-                    query.offset,
-                    file_type.key(),
-                ],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, bool>(1)?,
-                        row.get("last_opened_at")?,
-                    ))
-                },
-            )?
+            .query_map(params_from_iter(values), |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get("last_opened_at")?,
+                    attachment_tags_from_row(row)?,
+                ))
+            })?
             .collect::<Result<Vec<_>, _>>()?;
         drop(statement);
         let results = ids
             .into_iter()
-            .map(|(id, related, last_opened_at)| {
+            .map(|(id, related, last_opened_at, tags)| {
                 let attachment = attachments::read_attachment(&tx, &id)?;
                 Ok(AttachmentSearchResult {
                     missing: self.snapshot_missing(&attachment),
                     usage: attachment_retention::read_usage(&tx, &id)?,
                     attachment,
+                    tags,
                     related,
                     last_opened_at,
                 })

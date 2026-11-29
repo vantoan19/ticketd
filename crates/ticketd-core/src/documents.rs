@@ -1,5 +1,5 @@
-use crate::{DocumentRole, Error, Workspace};
-use rusqlite::{OptionalExtension, params};
+use crate::{DocumentRole, Error, LibraryTagFilter, TagCollection, Workspace};
+use rusqlite::{OptionalExtension, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -481,15 +481,25 @@ impl Workspace {
         offset: u32,
         include_support: bool,
     ) -> Result<Vec<DocumentSummary>, Error> {
+        self.recent_documents_filtered(limit, offset, include_support, &LibraryTagFilter::default())
+    }
+
+    pub fn recent_documents_filtered(
+        &self,
+        limit: u32,
+        offset: u32,
+        include_support: bool,
+        filter: &LibraryTagFilter,
+    ) -> Result<Vec<DocumentSummary>, Error> {
         let columns = summary_columns();
+        let mut values = vec![limit.min(100).into(), offset.into(), include_support.into()];
+        let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
         let sql = format!(
-            "SELECT {columns} FROM documents d LEFT JOIN document_opens o ON d.id = o.document_id WHERE d.trashed = 0 AND (o.document_id IS NOT NULL OR d.kept = 1 OR (?3 AND d.originating_activity_id IS NOT NULL)) AND (?3 OR d.originating_activity_id IS NULL OR d.kept = 1) ORDER BY o.sequence DESC, d.created_at DESC, d.id LIMIT ?1 OFFSET ?2"
+            "SELECT {columns} FROM documents d LEFT JOIN document_opens o ON d.id = o.document_id WHERE d.trashed = 0 AND (o.document_id IS NOT NULL OR d.kept = 1 OR (?3 AND d.originating_activity_id IS NOT NULL)) AND (?3 OR d.originating_activity_id IS NULL OR d.kept = 1){tags} ORDER BY o.sequence DESC, d.created_at DESC, d.id LIMIT ?1 OFFSET ?2"
         );
         let mut statement = self.connection.prepare(&sql)?;
         Ok(statement
-            .query_map(params![limit.min(100), offset, include_support], |row| {
-                summary_from_row(row, None)
-            })?
+            .query_map(params_from_iter(values), |row| summary_from_row(row, None))?
             .collect::<Result<_, _>>()?)
     }
 
@@ -544,26 +554,46 @@ impl Workspace {
         offset: u32,
         include_support: bool,
     ) -> Result<Vec<DocumentSearchResult>, Error> {
+        if tag.is_some_and(|tag| tag.trim().is_empty()) {
+            return Ok(Vec::new());
+        }
+        self.search_documents_filtered(
+            query,
+            limit,
+            offset,
+            include_support,
+            &LibraryTagFilter {
+                tags: tag.map(str::to_owned).into_iter().collect(),
+                ..Default::default()
+            },
+        )
+    }
+
+    pub fn search_documents_filtered(
+        &self,
+        query: &str,
+        limit: u32,
+        offset: u32,
+        include_support: bool,
+        filter: &LibraryTagFilter,
+    ) -> Result<Vec<DocumentSearchResult>, Error> {
         let query = query.trim();
+        let columns = summary_columns();
+        let mut values: Vec<Value> =
+            vec![limit.min(100).into(), offset.into(), include_support.into()];
+        let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
         if query.is_empty() {
-            let Some(tag) = tag else {
+            if tags.is_empty() {
                 return Ok(Vec::new());
-            };
-            let columns = summary_columns();
+            }
             let sql = format!(
-                "SELECT {columns} FROM document_tags t JOIN documents d ON d.id = t.document_id WHERE t.tag_name = ?1 AND d.trashed = 0 AND (?4 OR d.originating_activity_id IS NULL OR d.kept = 1) ORDER BY d.id LIMIT ?2 OFFSET ?3"
+                "SELECT {columns} FROM documents d WHERE d.trashed = 0 AND (?3 OR d.originating_activity_id IS NULL OR d.kept = 1){tags} ORDER BY d.id LIMIT ?1 OFFSET ?2"
             );
             let mut statement = self.connection.prepare(&sql)?;
             return Ok(statement
-                .query_map(
-                    params![
-                        tag.trim().to_lowercase(),
-                        limit.min(100),
-                        offset,
-                        include_support
-                    ],
-                    |row| summary_from_row(row, None).map(Into::into),
-                )?
+                .query_map(params_from_iter(values), |row| {
+                    summary_from_row(row, None).map(Into::into)
+                })?
                 .collect::<Result<_, _>>()?);
         }
         // Every word is a quoted prefix term, so partial words match as the user types.
@@ -572,32 +602,30 @@ impl Workspace {
             .map(|word| format!("\"{}\"*", word.replace('"', "\"\"")))
             .collect::<Vec<_>>()
             .join(" ");
-        let tag = tag.map(|value| value.trim().to_lowercase());
-        let columns = summary_columns();
+        values.push(expression.into());
+        let expression = values.len();
         // An Activity-details Document is shown under its originating Activity's brief, which is
         // not in the full-text index; match every word against that displayed heading too.
-        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-        let heading_match: String = (0..words.len())
-            .map(|i| format!(" AND instr(lower({HEADING}), ?{})", i + 6))
-            .collect();
+        let mut heading_match = String::new();
+        for word in query.split_whitespace() {
+            use std::fmt::Write as _;
+            values.push(word.to_lowercase().into());
+            let _ = write!(
+                heading_match,
+                " AND instr(lower({HEADING}), ?{})",
+                values.len()
+            );
+        }
         let sql = format!(
             "SELECT * FROM (
-                SELECT {columns}, 0 AS source, rank AS score FROM document_fts JOIN documents d ON d.rowid = document_fts.rowid WHERE d.trashed = 0 AND (?5 OR d.originating_activity_id IS NULL OR d.kept = 1) AND document_fts MATCH ?1 AND (?2 IS NULL OR EXISTS (SELECT 1 FROM document_tags t WHERE t.document_id = d.id AND t.tag_name = ?2))
+                SELECT {columns}, 0 AS source, rank AS score FROM document_fts JOIN documents d ON d.rowid = document_fts.rowid WHERE d.trashed = 0 AND (?3 OR d.originating_activity_id IS NULL OR d.kept = 1) AND document_fts MATCH ?{expression}{tags}
                 UNION ALL
-                SELECT {columns}, 1, 0 FROM documents d WHERE d.trashed = 0 AND d.originating_activity_id IS NOT NULL AND (?5 OR d.kept = 1) AND d.rowid NOT IN (SELECT rowid FROM document_fts WHERE document_fts MATCH ?1) AND (?2 IS NULL OR EXISTS (SELECT 1 FROM document_tags t WHERE t.document_id = d.id AND t.tag_name = ?2)){heading_match}
-            ) ORDER BY source, score, 1 LIMIT ?3 OFFSET ?4"
+                SELECT {columns}, 1, 0 FROM documents d WHERE d.trashed = 0 AND d.originating_activity_id IS NOT NULL AND (?3 OR d.kept = 1) AND d.rowid NOT IN (SELECT rowid FROM document_fts WHERE document_fts MATCH ?{expression}){tags}{heading_match}
+            ) ORDER BY source, score, 1 LIMIT ?1 OFFSET ?2"
         );
         let mut statement = self.connection.prepare(&sql)?;
-        let mut values: Vec<rusqlite::types::Value> = vec![
-            expression.into(),
-            tag.into(),
-            i64::from(limit.min(100)).into(),
-            i64::from(offset).into(),
-            include_support.into(),
-        ];
-        values.extend(words.into_iter().map(rusqlite::types::Value::from));
         Ok(statement
-            .query_map(rusqlite::params_from_iter(values), |row| {
+            .query_map(params_from_iter(values), |row| {
                 summary_from_row(row, Some(query)).map(Into::into)
             })?
             .collect::<Result<_, _>>()?)

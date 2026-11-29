@@ -78,6 +78,7 @@ const attachmentSearchResultSchema = lazySchema(() =>
   z
     .object({
       attachment: attachmentSchema,
+      tags: z.array(z.string()).optional(),
       usage: attachmentUsageSchema,
       related: z.boolean(),
       /** A kept local file whose stored copy is no longer on this computer. */
@@ -106,6 +107,7 @@ export type AttachmentFamily = z.infer<typeof attachmentFamilySchema>;
 const attachmentBrowseRowSchema = lazySchema(() =>
   z.object({
     attachment: attachmentSchema,
+    tags: z.array(z.string()).optional(),
     family: attachmentFamilySchema,
     pdf_pages: z.number().int().positive().nullable(),
     missing: z.boolean(),
