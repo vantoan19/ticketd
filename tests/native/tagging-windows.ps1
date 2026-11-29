@@ -1,11 +1,14 @@
 $ErrorActionPreference = "Stop"
 
-$data = Join-Path $env:RUNNER_TEMP ("tagging-" + [guid]::NewGuid())
-New-Item -ItemType Directory $data | Out-Null
+$account = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+if ($account.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw "Run this test without administrator privileges so WebView2 accepts EdgeDriver's startup flags."
+}
+$data = (Resolve-Path -LiteralPath $env:TICKETD_SMOKE_DATA).Path
 $env:TICKETD_TEST_WORKSPACE = Join-Path $data "workspace.sqlite3"
 $env:TICKETD_SMOKE_CLI = (Resolve-Path "target/debug/ticketd.exe").Path
 $env:TICKETD_SMOKE_DESKTOP = (Resolve-Path "target/debug/ticketd-desktop.exe").Path
-$env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $data "webview2"
+$env:TICKETD_SMOKE_WEBVIEW_PROFILE = Join-Path $data "webview2"
 $env:MSEDGEDRIVER_TELEMETRY_OPTOUT = "1"
 
 # Read the installed WebView2 Runtime version, which can differ from Edge.
