@@ -17,8 +17,8 @@ use crate::{
 };
 
 use super::{
-    Api, ConnectionInfo, Connector, DEFAULT_API_URL, GithubConnector, SourceError, api::Operation,
-    classify, response_json,
+    Api, ConnectionInfo, DEFAULT_API_URL, GithubConnector, RequestError, SourceError,
+    api::Operation, classify, response_json,
 };
 
 pub(crate) const HOST: &str = "github.com";
@@ -129,7 +129,7 @@ impl PullRequestRead {
     pub(crate) fn complete(
         mut self,
         github: &GithubConnector,
-    ) -> Result<GithubPullRequestObservation, SourceError> {
+    ) -> Result<GithubPullRequestObservation, RequestError> {
         if let Some(pages) = self.pages
             && let Some(checks) = self.observation.checks.as_mut()
         {
@@ -211,15 +211,15 @@ impl GithubConnector {
     pub(crate) fn verify_pull_request_account(
         &self,
         login: Option<&str>,
-    ) -> Result<ConnectionInfo, SourceError> {
+    ) -> Result<ConnectionInfo, RequestError> {
         let config = super::super::github_integration::host_configuration(HOST, login);
-        Ok(self.check_connection(&config)?.connection)
+        self.user_connection(&config)
     }
 
     pub(crate) fn read_pull_request(
         &self,
         key: &GithubPullRequest,
-    ) -> Result<PullRequestRead, SourceError> {
+    ) -> Result<PullRequestRead, RequestError> {
         let (owner, name) = key.repository.split_once('/').ok_or_else(incomplete_pr)?;
         let deadline = Instant::now() + READ_DEADLINE;
         let response = self.pull_request_graphql(
@@ -233,15 +233,16 @@ impl GithubConnector {
             _ if errors.iter().any(|error| error["type"] == "FORBIDDEN") => {
                 return Err(SourceError::Forbidden(
                     "GitHub denied access to the pull request".into(),
-                ));
+                )
+                .into());
             }
-            Some(Value::Null) => return Err(pull_request_not_found()),
+            Some(Value::Null) => return Err(pull_request_not_found().into()),
             _ if response.pointer("/data/repository") == Some(&Value::Null)
                 || errors.iter().any(|error| error["type"] == "NOT_FOUND") =>
             {
-                return Err(pull_request_not_found());
+                return Err(pull_request_not_found().into());
             }
-            _ => return Err(incomplete_pr()),
+            _ => return Err(incomplete_pr().into()),
         };
         let lifecycle = PullRequestResponse::deserialize(pr).map_err(|_| incomplete_pr())?;
         let (state, ended_at) = match lifecycle.state {
@@ -275,7 +276,7 @@ impl GithubConnector {
         query: &str,
         variables: Value,
         deadline: Instant,
-    ) -> Result<Value, SourceError> {
+    ) -> Result<Value, RequestError> {
         let body = json!({ "query": format!("{query}{CHECK_FIELDS}"), "variables": variables })
             .to_string();
         let response = self.raw_request(
@@ -284,14 +285,14 @@ impl GithubConnector {
             Some(body.as_bytes()),
             Some(deadline),
         )?;
-        response_json(&classify(response, "the pull request")?)
+        Ok(response_json(&classify(response, "the pull request")?)?)
     }
 
     fn complete_check_items(
         &self,
         rollup: CheckRollup,
         deadline: Instant,
-    ) -> Result<Option<Vec<GithubPullRequestCheck>>, SourceError> {
+    ) -> Result<Option<Vec<GithubPullRequestCheck>>, RequestError> {
         let mut page = rollup.contexts;
         let total = page.total_count;
         let mut seen = HashSet::new();
@@ -323,7 +324,10 @@ impl GithubConnector {
                 Ok(response) => response,
                 // Provider-wide failures must reach the refresh coordinator so
                 // it can preserve or revoke the last observation and back off.
-                Err(error) if error.failure_code().interrupts_source() => return Err(error),
+                Err(error @ RequestError::SharedRateLimit(_)) => return Err(error),
+                Err(RequestError::Source(error)) if error.failure_code().interrupts_source() => {
+                    return Err(error.into());
+                }
                 Err(_) => return Ok(None),
             };
             if !graphql_errors(&response).is_empty() {

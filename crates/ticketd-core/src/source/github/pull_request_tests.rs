@@ -1156,6 +1156,79 @@ fn a_manual_refresh_joins_the_scheduled_read_of_the_same_linked_pull_request() {
 }
 
 #[test]
+fn a_shared_rate_limit_is_not_saved_under_another_credential() {
+    use std::sync::{Arc, atomic::AtomicBool};
+
+    use chrono::Utc;
+
+    use crate::{GithubPullRequestProblem, pull_requests::GithubPullRequestRefresher};
+
+    for limited_endpoint in ["/user", "/graphql"] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+        let ticket = linked_ticket(&mut workspace);
+        let now = Utc::now();
+        let refresher = GithubPullRequestRefresher::new(move || now);
+        let other = Arc::new(AtomicBool::new(false));
+        let active = other.clone();
+        let connector = GithubConnector::using_api(
+            DEFAULT_API_URL.into(),
+            Api::new(
+                move |_, _, _| {
+                    Ok(Secret::new(if active.load(Ordering::Relaxed) {
+                        "second-fixture-token"
+                    } else {
+                        "first-fixture-token"
+                    }))
+                },
+                move |request: &HttpRequest| {
+                    if request.url.ends_with(limited_endpoint) {
+                        return Ok(HttpResponse {
+                            status: 429,
+                            headers: [("retry-after".into(), "30".into())].into(),
+                            ..Default::default()
+                        });
+                    }
+                    Ok(json_response(json!({"login": "reader", "id": 41})))
+                },
+            ),
+        );
+        let read = |refresher: &GithubPullRequestRefresher, mode, github| {
+            refresher
+                .read_ticket(&workspace, &ticket.reference, mode, github)
+                .unwrap()
+                .remove(0)
+        };
+        assert!(matches!(
+            read(&refresher, GithubPullRequestRead::Refresh, &connector).problem,
+            Some(GithubPullRequestProblem::RateLimited { .. })
+        ));
+
+        other.store(true, Ordering::Relaxed);
+        assert!(matches!(
+            read(&refresher, GithubPullRequestRead::Refresh, &connector).problem,
+            Some(GithubPullRequestProblem::RateLimited { .. })
+        ));
+        assert!(
+            read(&refresher, GithubPullRequestRead::Cached, &connector)
+                .problem
+                .is_none()
+        );
+
+        let restarted = GithubPullRequestRefresher::new(move || now);
+        let online = github("second-fixture-token", |request: &HttpRequest| {
+            if request.url.ends_with("/user") {
+                return Ok(json_response(json!({"login": "other", "id": 42})));
+            }
+            Ok(pull_request_response(Value::Null))
+        });
+        let recovered = read(&restarted, GithubPullRequestRead::Refresh, &online);
+        assert!(recovered.problem.is_none());
+        assert!(recovered.observation.is_some());
+    }
+}
+
+#[test]
 fn a_new_revision_is_pending_before_later_pages_and_stays_pending_during_backoff() {
     use std::sync::Arc;
 

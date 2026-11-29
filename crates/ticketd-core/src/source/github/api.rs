@@ -47,9 +47,38 @@ impl Operation {
 
 #[derive(Default)]
 struct Shared {
-    limits: HashMap<(String, &'static str), Instant>,
+    limits: HashMap<(String, &'static str), RateLimits>,
     entries: VecDeque<(CacheKey, CacheEntry)>,
     bytes: usize,
+}
+
+#[derive(Default)]
+struct RateLimits {
+    primary: HashMap<[u8; 32], Instant>,
+    shared: Option<Instant>,
+}
+
+#[derive(Debug)]
+pub(crate) enum RequestError {
+    Source(SourceError),
+    SharedRateLimit(u64),
+}
+
+impl From<SourceError> for RequestError {
+    fn from(error: SourceError) -> Self {
+        Self::Source(error)
+    }
+}
+
+impl From<RequestError> for SourceError {
+    fn from(error: RequestError) -> Self {
+        match error {
+            RequestError::Source(error) => error,
+            RequestError::SharedRateLimit(seconds) => Self::RateLimited {
+                retry_after_secs: Some(seconds),
+            },
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -234,11 +263,11 @@ impl Api {
         operation: Operation,
         body: Option<&[u8]>,
         deadline: Option<Instant>,
-    ) -> Result<HttpResponse, SourceError> {
+    ) -> Result<HttpResponse, RequestError> {
         let now = Instant::now();
         let stop = deadline.map_or(now + TIMEOUT, |deadline| (now + TIMEOUT).min(deadline));
         let bucket = (host.to_owned(), operation.bucket(endpoint));
-        self.check_rate_limit(&bucket)?;
+        self.check_rate_limit(&bucket, self.credential_fingerprint().as_ref())?;
         let (token, fingerprint) = self.credential(host, request_timeout(stop, operation)?)?;
         let cache_key =
             (operation == Operation::Read && !endpoint.ends_with("/user")).then(|| CacheKey {
@@ -274,10 +303,10 @@ impl Api {
 
         let mut backoffs = [Duration::from_millis(250), Duration::from_secs(1)].into_iter();
         loop {
-            self.check_rate_limit(&bucket)?;
+            self.check_rate_limit(&bucket, Some(&fingerprint))?;
             if let Some(budget) = &self.request_budget {
                 budget(stop)?;
-                self.check_rate_limit(&bucket)?;
+                self.check_rate_limit(&bucket, Some(&fingerprint))?;
             }
             let timeout = request_timeout(stop, operation)?;
             let result = self.transport.send(&request, timeout);
@@ -309,15 +338,24 @@ impl Api {
                 if let Ok(mut state) = self.state.lock()
                     && let Some(reset) = Instant::now().checked_add(Duration::from_secs(seconds))
                 {
-                    state
-                        .limits
-                        .entry(bucket)
-                        .and_modify(|until| *until = (*until).max(reset))
-                        .or_insert(reset);
+                    let limits = state.limits.entry(bucket).or_default();
+                    if response.header("x-ratelimit-remaining") == Some("0") {
+                        limits
+                            .primary
+                            .entry(fingerprint)
+                            .and_modify(|until| *until = (*until).max(reset))
+                            .or_insert(reset);
+                    } else {
+                        // GitHub can apply secondary limits across credentials.
+                        // Keep the bucket pause locally without attributing it to
+                        // each credential that later encounters it.
+                        limits.shared = limits.shared.max(Some(reset));
+                    }
                 }
                 return Err(SourceError::RateLimited {
                     retry_after_secs: Some(seconds),
-                });
+                }
+                .into());
             }
             if response.status == 304 {
                 let cached = cached.as_ref().ok_or_else(|| {
@@ -345,14 +383,30 @@ impl Api {
         }
     }
 
-    fn check_rate_limit(&self, bucket: &(String, &'static str)) -> Result<(), SourceError> {
+    fn check_rate_limit(
+        &self,
+        bucket: &(String, &'static str),
+        fingerprint: Option<&[u8; 32]>,
+    ) -> Result<(), RequestError> {
         if let Ok(mut state) = self.state.lock() {
             let now = Instant::now();
-            state.limits.retain(|_, until| *until > now);
-            if let Some(until) = state.limits.get(bucket) {
-                return Err(SourceError::RateLimited {
-                    retry_after_secs: Some(until.duration_since(now).as_secs().max(1)),
-                });
+            state.limits.retain(|_, limits| {
+                limits.primary.retain(|_, until| *until > now);
+                limits.shared = limits.shared.filter(|until| *until > now);
+                !limits.primary.is_empty() || limits.shared.is_some()
+            });
+            if let Some(limits) = state.limits.get(bucket) {
+                let primary = fingerprint.and_then(|key| limits.primary.get(key).copied());
+                let seconds = |until: Instant| until.duration_since(now).as_secs().max(1);
+                if let Some(until) = primary.filter(|until| Some(*until) >= limits.shared) {
+                    return Err(SourceError::RateLimited {
+                        retry_after_secs: Some(seconds(until)),
+                    }
+                    .into());
+                }
+                if let Some(until) = limits.shared {
+                    return Err(RequestError::SharedRateLimit(seconds(until)));
+                }
             }
         }
         Ok(())
@@ -556,9 +610,9 @@ mod tests {
         );
         assert!(matches!(
             result,
-            Err(SourceError::RateLimited {
+            Err(RequestError::Source(SourceError::RateLimited {
                 retry_after_secs: Some(RATE_LIMIT_FALLBACK)
-            })
+            }))
         ));
     }
 
@@ -588,9 +642,9 @@ mod tests {
             |host, endpoint, operation| api.request(host, endpoint, operation, None, None);
         assert!(matches!(
             request("github.com", "https://api.github.com/user", Operation::Read),
-            Err(SourceError::RateLimited {
+            Err(RequestError::Source(SourceError::RateLimited {
                 retry_after_secs: Some(30)
-            })
+            }))
         ));
         assert!(matches!(
             request(
@@ -598,7 +652,7 @@ mod tests {
                 "https://api.github.com/repos/o/r/issues",
                 Operation::Write
             ),
-            Err(SourceError::RateLimited { .. })
+            Err(RequestError::Source(SourceError::RateLimited { .. }))
         ));
         assert_eq!(calls.load(Ordering::Relaxed), 1);
         assert!(
@@ -618,5 +672,60 @@ mod tests {
             .is_ok()
         );
         assert_eq!(calls.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn a_primary_limit_pauses_only_the_selected_credential() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let api = Api::new(
+            |_, account, _| {
+                Ok(Secret::new(match account {
+                    Some("other") => "second-fixture-token",
+                    _ => "first-fixture-token",
+                }))
+            },
+            move |_: &HttpRequest| {
+                Ok(if counted.fetch_add(1, Ordering::Relaxed) == 0 {
+                    HttpResponse {
+                        status: 200,
+                        headers: [
+                            ("x-ratelimit-remaining".into(), "0".into()),
+                            ("retry-after".into(), "30".into()),
+                        ]
+                        .into(),
+                        body: br#"{"errors":[{"type":"RATE_LIMITED"}]}"#.to_vec(),
+                    }
+                } else {
+                    HttpResponse {
+                        status: 200,
+                        ..Default::default()
+                    }
+                })
+            },
+        );
+        let request = |account| {
+            api.for_account(account)
+                .for_workflow("github.com")
+                .unwrap()
+                .request(
+                    "github.com",
+                    "https://api.github.com/graphql",
+                    Operation::GraphQl,
+                    Some(b"{}"),
+                    None,
+                )
+        };
+
+        assert!(matches!(
+            request(Some("first")),
+            Err(RequestError::Source(SourceError::RateLimited { .. }))
+        ));
+        assert!(request(Some("other")).is_ok());
+        assert!(matches!(
+            request(None),
+            Err(RequestError::Source(SourceError::RateLimited { .. }))
+        ));
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
     }
 }
