@@ -440,8 +440,9 @@ function RecoveredDocumentEditor({
   const [tagPickerOpen, setTagPickerOpen] = useState(false);
   const [tagRemovalError, setTagRemovalError] = useState<{
     failure: FailureDescription;
-    name: string;
+    retryName?: string;
   } | null>(null);
+  const tagRemovalRetry = tagRemovalError?.retryName;
   const [suggestion, setSuggestion] = useState(
     recovered ? recovered.draft.suggestion : (currentTicket ?? null),
   );
@@ -1465,10 +1466,17 @@ function RecoveredDocumentEditor({
         });
       else await changeTag(name, false);
     } catch (error) {
-      setTagRemovalError({
-        failure: describeFailure(error, `remove the tag ${name}`),
-        name,
-      });
+      const failure = describeFailure(error, `remove the tag ${name}`);
+      setTagRemovalError(
+        group
+          ? {
+              failure: {
+                ...failure,
+                sentence: `${failure.sentence} Review the current tags and choose again.`,
+              },
+            }
+          : { failure, retryName: name },
+      );
     }
   };
   const panelContent = initial && panel && (
@@ -2088,7 +2096,9 @@ function RecoveredDocumentEditor({
               <FailureAlert
                 size="compact"
                 failure={tagRemovalError.failure}
-                onRetry={() => void removeTag(tagRemovalError.name)}
+                {...(tagRemovalRetry !== undefined && {
+                  onRetry: () => void removeTag(tagRemovalRetry),
+                })}
               />
             )}
           </>

@@ -1622,3 +1622,73 @@ it("changes and clears one saved Document group while keeping out-of-scope tags"
     "note",
   );
 });
+
+it("requires a fresh choice when an inline group removal loses a race", async () => {
+  mockIPC((command) =>
+    command === "ticket_tag_vocabulary"
+      ? {
+          groups: [{ id: "kind", name: "Kind", scope: ["documents"] }],
+          tags: [
+            { id: "spec", name: "spec", group_id: "kind" },
+            { id: "note", name: "note", group_id: "kind" },
+          ],
+          read_only: false,
+        }
+      : undefined,
+  );
+  vi.mocked(documents.version).mockResolvedValue([doc.updated_at, false]);
+  let tags = ["spec"];
+  vi.mocked(documents.row).mockImplementation(async () => ({
+    ...emptyRow,
+    tags,
+  }));
+  vi.mocked(documents.setTagGroupValue)
+    .mockRejectedValueOnce(new Error("Could not confirm the clear"))
+    .mockImplementation(async (_id, _group, _previous, next) => {
+      tags = next ? [next] : [];
+      return tags;
+    });
+  const user = userEvent.setup();
+  renderEditor(
+    <StatusLineRegion>
+      <DocumentEditor initial={doc} onClose={vi.fn()} />
+    </StatusLineRegion>,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Edit tags" }));
+  await screen.findByRole("option", { name: "spec" });
+  await user.keyboard("{Escape}");
+  const removeSpec = await screen.findByRole("button", {
+    name: "Remove tag spec",
+  });
+  tags = ["note"];
+  await user.click(removeSpec);
+
+  await screen.findByText(/result couldn't be confirmed/i);
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(
+    screen.getByText(/review the current tags and choose again/i),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Remove tag spec" })).toBeNull();
+  expect(documents.setTagGroupValue).toHaveBeenCalledExactlyOnceWith(
+    "d1",
+    "kind",
+    "spec",
+    null,
+  );
+
+  await user.click(screen.getByRole("button", { name: "Remove tag note" }));
+  expect(documents.setTagGroupValue).toHaveBeenLastCalledWith(
+    "d1",
+    "kind",
+    "note",
+    null,
+  );
+  await user.click(await screen.findByRole("button", { name: "Undo" }));
+  expect(documents.setTagGroupValue).toHaveBeenLastCalledWith(
+    "d1",
+    "kind",
+    null,
+    "note",
+  );
+});
