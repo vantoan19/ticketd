@@ -589,7 +589,8 @@ impl Workspace {
             Ok((context, pull_request_scope))
         })?;
         // Resolving the local credential may invoke gh. Release the Workspace's
-        // snapshot before doing so, then verify the ticket's pin before returning.
+        // snapshot before doing so. The cache read rechecks the login and its
+        // credential before returning GitHub observations.
         if let Some(mut scope) = pull_request_scope {
             let next_offset = (scope.keys.len() > PAGE).then(|| options.offset + PAGE as u32);
             scope.keys.truncate(PAGE);

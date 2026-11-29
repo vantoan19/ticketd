@@ -1,7 +1,7 @@
 use std::{ffi::OsString, fs::OpenOptions, path::PathBuf, time::Duration};
 
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 
 use super::{CachedWatch, GithubPullRequest, GithubPullRequestProblem, sign_in_problem};
@@ -26,7 +26,9 @@ pub(super) fn open_existing(workspace: &Connection) -> Result<Option<Connection>
     }
     let cache = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     cache.busy_timeout(Duration::from_secs(5))?;
-    Ok(Some(cache))
+    // The first writer can create the file before its schema is visible. Both
+    // original tables are required, including for caches that predate holds.
+    Ok(schema_initialized(&cache, false)?.then_some(cache))
 }
 
 pub(super) fn open(workspace: &Connection) -> Result<Connection, Error> {
@@ -39,10 +41,12 @@ pub(super) fn open(workspace: &Connection) -> Result<Connection, Error> {
         options.mode(0o600);
     }
     options.open(&path)?;
-    let cache = Connection::open(path)?;
+    let mut cache = Connection::open(path)?;
     cache.busy_timeout(Duration::from_secs(5))?;
-    cache.execute_batch(
-        "CREATE TABLE IF NOT EXISTS pull_request_observations (
+    if !schema_initialized(&cache, true)? {
+        let transaction = cache.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
+            "CREATE TABLE IF NOT EXISTS pull_request_observations (
             credential BLOB NOT NULL, repository TEXT NOT NULL, number INTEGER NOT NULL,
             attempt_started INTEGER NOT NULL, observation TEXT NOT NULL,
             PRIMARY KEY (credential, repository, number)
@@ -54,8 +58,22 @@ pub(super) fn open(workspace: &Connection) -> Result<Connection, Error> {
             credential BLOB PRIMARY KEY NOT NULL, verified_at INTEGER,
             retry_at INTEGER, verification_retry_at INTEGER
          );",
-    )?;
+        )?;
+        transaction.commit()?;
+    }
     Ok(cache)
+}
+
+fn schema_initialized(cache: &Connection, require_credential_state: bool) -> Result<bool, Error> {
+    Ok(cache.query_row(
+        "SELECT COUNT(*) = 2 AND (NOT ?1 OR EXISTS (
+            SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'pull_request_credential_state'
+         ))
+         FROM sqlite_schema WHERE type = 'table'
+           AND name IN ('pull_request_observations', 'pull_request_revocations')",
+        [require_credential_state],
+        |row| row.get(0),
+    )?)
 }
 
 #[derive(Default)]

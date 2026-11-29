@@ -366,20 +366,41 @@ impl Workspace {
             Some(account) => account.read(&keys, pin.as_deref(), now)?,
             None => keys.iter().map(|_| CachedWatch::default()).collect(),
         };
-        let current_pin = self.read(|_| self.pull_request_login(&ticket_id))?;
-        if current_pin != pin {
+        self.present_pull_request_watches(
+            &ticket_id,
+            pin.as_deref(),
+            github,
+            fingerprint,
+            keys.into_iter().zip(watches),
+        )
+    }
+
+    fn present_pull_request_watches(
+        &self,
+        ticket_id: &str,
+        pin: Option<&str>,
+        github: &GithubConnector,
+        fingerprint: [u8; 32],
+        watches: impl IntoIterator<Item = (GithubPullRequest, CachedWatch)>,
+    ) -> Result<Vec<GithubPullRequestWatch>, Error> {
+        // The GitHub CLI can switch credentials and the ticket can move Projects
+        // during either a cache read or a refresh. Check the pin after the local
+        // credential lookup, which can take longer than the Workspace read.
+        let still_selected = github.matches_pull_request_credential(pin, fingerprint);
+        let current_pin = self.read(|_| self.pull_request_login(ticket_id))?;
+        if !still_selected || current_pin.as_deref() != pin {
             return Ok(with_problem(
-                keys,
+                watches.into_iter().map(|(key, _)| key),
                 current_pin.as_deref(),
                 GithubPullRequestProblem::LoginChanged,
             ));
         }
-        Ok(keys
+        Ok(watches
             .into_iter()
-            .zip(watches)
-            .map(|(key, cached)| cached.present(key, pin.as_deref()))
+            .map(|(key, cached)| cached.present(key, pin))
             .collect())
     }
+
     pub fn linked_pull_requests(
         &self,
         reference: &str,
