@@ -11,11 +11,14 @@ use super::{
     CachedWatch, FOREGROUND_INTERVAL, GithubPullRequest, GithubPullRequestProblem,
     GithubPullRequestRead, GithubPullRequestState, GithubPullRequestWatch,
     PULL_REQUEST_BACKGROUND_INTERVAL, PULL_REQUEST_HOST, account_problem, cache, hides_observation,
-    pull_request_problem, revoke_account, sign_in_problem, with_problem,
+    pull_request_problem, rate_limited, revoke_account, sign_in_problem, with_problem,
 };
 use crate::{
     Error, Status, Workspace, embedded_attachments, relationships,
-    source::{SourceError, github::GithubConnector},
+    source::{
+        SourceError,
+        github::{GithubConnector, RequestError},
+    },
 };
 
 // Pace PR reads across tickets, while allowing a small burst when a ticket opens.
@@ -434,7 +437,7 @@ impl GithubPullRequestRefresher {
                 return Ok(false);
             }
             if matches!(problem, GithubPullRequestProblem::GithubUnavailable) {
-                report_verification_problem(watches, needed, problem);
+                report_transient_problem(watches, needed, problem);
                 return Ok(false);
             }
             needed.retain(|&index| {
@@ -468,7 +471,21 @@ impl GithubPullRequestRefresher {
         plan.commit()?;
         let account = match scope.github.verify_pull_request_account(scope.pin) {
             Ok(account) => account,
-            Err(error) => {
+            Err(RequestError::SharedRateLimit(seconds)) => {
+                if state.revoked_at.is_some() {
+                    for (_, cached) in watches {
+                        cached.problem = Some(sign_in_problem(scope.pin));
+                    }
+                } else {
+                    report_transient_problem(
+                        watches,
+                        needed,
+                        rate_limited(Some(seconds), self.now()),
+                    );
+                }
+                return Ok(false);
+            }
+            Err(RequestError::Source(error)) => {
                 let now = self.now();
                 let problem = account_problem(&error, scope.pin, now);
                 if hides_observation(&problem) {
@@ -486,7 +503,7 @@ impl GithubPullRequestRefresher {
                     return Ok(false);
                 }
                 if retry.is_none() {
-                    return Ok(report_verification_problem(watches, needed, problem));
+                    return Ok(report_transient_problem(watches, needed, problem));
                 }
                 let mut changed = false;
                 for index in needed {
@@ -510,24 +527,21 @@ impl GithubPullRequestRefresher {
         }
         let mut changed = false;
         let mut rate_limit: Option<GithubPullRequestProblem> = None;
-        for index in needed {
+        for (position, &index) in needed.iter().enumerate() {
             let (key, cached) = &mut watches[index];
             let staged = match &rate_limit {
-                Some(problem) => Err(problem.clone()),
+                Some(_) => Ok(None),
                 None if matches!(trigger, Trigger::Scheduled)
                     && !self.has_budget(scope.fingerprint, 1) =>
                 {
                     break;
                 }
-                None => scope
-                    .github
-                    .read_pull_request(key)
-                    .map_err(|error| pull_request_problem(&error, scope.pin, self.now())),
+                None => scope.github.read_pull_request(key).map(Some),
             };
             cached.login = Some(account.account.clone());
             cached.account_id = account.account_id.clone();
             let result = match staged {
-                Ok(mut staged) => {
+                Ok(Some(mut staged)) => {
                     if staged.needs_check_pages() && revision_changed(cached, &staged.observation) {
                         staged.observation.last_checked_at = self.now();
                         cached.observation = Some(staged.observation.clone());
@@ -540,26 +554,37 @@ impl GithubPullRequestRefresher {
                         changed = true;
                         (scope.on_progress)();
                     }
-                    staged
-                        .complete(scope.github)
-                        .map_err(|error| pull_request_problem(&error, scope.pin, self.now()))
+                    staged.complete(scope.github).map(Some)
                 }
-                Err(problem) => Err(problem),
+                Ok(None) => Ok(None),
+                Err(error) => Err(error),
             };
-            cached.awaiting_check_pages = false;
             match result {
-                Ok(mut observed) => {
+                Ok(Some(mut observed)) => {
                     observed.last_checked_at = self.now();
                     cached.observation = Some(observed);
                     cached.problem = None;
                 }
-                Err(
-                    problem @ (GithubPullRequestProblem::GithubSignIn
-                    | GithubPullRequestProblem::ProjectLoginUnavailable),
-                ) => {
-                    return Ok(revoke_account(&scope.cache, watches, problem, attempt)? || changed);
+                Ok(None) => cached.problem.clone_from(&rate_limit),
+                Err(RequestError::SharedRateLimit(seconds)) => {
+                    report_transient_problem(
+                        watches,
+                        needed[position..].iter().copied(),
+                        rate_limited(Some(seconds), self.now()),
+                    );
+                    break;
                 }
-                Err(problem) => {
+                Err(RequestError::Source(error)) => {
+                    let problem = pull_request_problem(&error, scope.pin, self.now());
+                    if matches!(
+                        problem,
+                        GithubPullRequestProblem::GithubSignIn
+                            | GithubPullRequestProblem::ProjectLoginUnavailable
+                    ) {
+                        return Ok(
+                            revoke_account(&scope.cache, watches, problem, attempt)? || changed
+                        );
+                    }
                     if hides_observation(&problem) {
                         cached.observation = None;
                     }
@@ -570,6 +595,7 @@ impl GithubPullRequestRefresher {
                     cached.problem = Some(problem);
                 }
             }
+            cached.awaiting_check_pages = false;
             changed |= scope.cache.put(key, cached, attempt)?;
             *cached = scope.cache.get(key, scope.pin)?;
         }
@@ -577,13 +603,12 @@ impl GithubPullRequestRefresher {
     }
 }
 
-fn report_verification_problem(
+fn report_transient_problem(
     watches: &mut [(GithubPullRequest, CachedWatch)],
-    needed: Vec<usize>,
+    needed: impl IntoIterator<Item = usize>,
     problem: GithubPullRequestProblem,
 ) -> bool {
-    // The credential hold is saved separately. Preserve each PR's last
-    // attempt so watches that are already due can run as soon as it expires.
+    // Preserve each PR's last attempt so due watches can run when the hold ends.
     let mut changed = false;
     for index in needed {
         let (_, cached) = &mut watches[index];

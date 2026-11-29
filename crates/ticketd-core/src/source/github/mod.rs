@@ -11,6 +11,7 @@ mod pull_requests;
 pub(crate) use pull_requests::HOST as PULL_REQUEST_HOST;
 mod transport;
 
+pub(crate) use api::RequestError;
 use api::{Api, Operation};
 #[cfg(test)]
 use credentials::CredentialSource;
@@ -146,7 +147,7 @@ impl GithubConnector {
         url: &str,
         body: Option<&[u8]>,
         deadline: Option<std::time::Instant>,
-    ) -> Result<HttpResponse, SourceError> {
+    ) -> Result<HttpResponse, RequestError> {
         let url = self.validate_api_endpoint(url)?;
         if let Some(api) = &self.api {
             return api.request(self.gh_host()?, url.as_str(), operation, body, deadline);
@@ -166,7 +167,7 @@ impl GithubConnector {
             };
             check_publication_deadline(deadline)?;
             return transport.send(&request, std::time::Duration::from_secs(30)).map_err(|error| {
-                if operation == Operation::Write && error.before_send {
+                let error = if operation == Operation::Write && error.before_send {
                     SourceError::NotSent(format!("could not reach GitHub, so nothing was sent: {error}"))
                 } else if operation == Operation::Write {
                     SourceError::Unavailable(format!(
@@ -174,12 +175,11 @@ impl GithubConnector {
                     ))
                 } else {
                     SourceError::Unavailable(format!("could not reach GitHub: {error}"))
-                }
+                };
+                error.into()
             });
         }
-        Err(SourceError::Protocol(
-            "the GitHub transport is unavailable".into(),
-        ))
+        Err(SourceError::Protocol("the GitHub transport is unavailable".into()).into())
     }
 
     fn site(&self) -> String {
@@ -293,6 +293,7 @@ impl GithubConnector {
     fn get(&self, url: &str, subject: &str) -> Result<HttpResponse, SourceError> {
         self.send(Method::Get, url, None, subject)
             .map(|(response, _)| response)
+            .map_err(SourceError::from)
     }
 
     fn send(
@@ -301,7 +302,7 @@ impl GithubConnector {
         url: &str,
         body: Option<Vec<u8>>,
         subject: &str,
-    ) -> Result<(HttpResponse, Option<String>), SourceError> {
+    ) -> Result<(HttpResponse, Option<String>), RequestError> {
         let mut url = url.to_owned();
         let mut permanent_issue_redirect =
             method == Method::Get && self.issue_api_locator(&url).is_some();
@@ -330,7 +331,51 @@ impl GithubConnector {
                 .then_some(url);
             return Ok((classify(response, subject)?, target));
         }
-        Err(SourceError::Protocol("too many redirects".into()))
+        Err(SourceError::Protocol("too many redirects".into()).into())
+    }
+
+    fn user_connection(&self, config: &ConfigValues) -> Result<ConnectionInfo, RequestError> {
+        let (response, _) = self.send(
+            Method::Get,
+            &format!("{}/user", self.api_url),
+            None,
+            "the signed-in GitHub user",
+        )?;
+        let user = response_json(&response)?;
+        let tracker_time = response
+            .header("date")
+            .and_then(|value| chrono::DateTime::parse_from_rfc2822(value).ok())
+            .map(|time| {
+                time.to_utc()
+                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            });
+        let account = user
+            .get("login")
+            .and_then(Value::as_str)
+            .ok_or_else(|| SourceError::Protocol("the user has no login".into()))?;
+        if config
+            .get("account")
+            .and_then(Value::as_str)
+            .is_some_and(|expected| {
+                !expected.trim().is_empty() && !expected.trim().eq_ignore_ascii_case(account)
+            })
+        {
+            return Err(SourceError::Unauthenticated(
+                "the GitHub credential belongs to a different account".into(),
+            )
+            .into());
+        }
+        Ok(ConnectionInfo {
+            account: account.to_owned(),
+            account_id: Some(format!(
+                "id:{}",
+                user_database_id(&user)
+                    .ok_or_else(|| SourceError::Protocol("the user has no valid ID".into()))?
+            )),
+            site: self.site(),
+            tracker_time,
+            publication_requires_tracker_time: false,
+        })
     }
 
     /// Creates an issue. A POST is never repeated or redirected: whether the
@@ -725,49 +770,14 @@ impl Connector for GithubConnector {
                 .for_workflow(self.gh_host()?)?;
             return Self::using_api(self.api_url.clone(), scoped).check_connection(config);
         }
-        let response = self.get(
-            &format!("{}/user", self.api_url),
-            "the signed-in GitHub user",
-        )?;
-        let user = response_json(&response)?;
-        let tracker_time = response
-            .header("date")
-            .and_then(|value| chrono::DateTime::parse_from_rfc2822(value).ok())
-            .map(|time| {
-                time.to_utc()
-                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-            });
-        let account = user
-            .get("login")
-            .and_then(Value::as_str)
-            .ok_or_else(|| SourceError::Protocol("the user has no login".into()))?;
-        if config
-            .get("account")
-            .and_then(Value::as_str)
-            .is_some_and(|expected| {
-                !expected.trim().is_empty() && !expected.trim().eq_ignore_ascii_case(account)
-            })
-        {
-            return Err(SourceError::Unauthenticated(
-                "the GitHub credential belongs to a different account".into(),
-            ));
-        }
+        let connection = self.user_connection(config)?;
+        let derived = Self::derived_configuration(
+            &super::github_integration::resolve_assignee(PROVIDER, config, &connection.account),
+            self.web_site.as_deref(),
+        );
         Ok(ConnectionCheck {
-            connection: ConnectionInfo {
-                account: account.to_owned(),
-                account_id: Some(format!(
-                    "id:{}",
-                    user_database_id(&user)
-                        .ok_or_else(|| SourceError::Protocol("the user has no valid ID".into()))?
-                )),
-                site: self.site(),
-                tracker_time,
-                publication_requires_tracker_time: false,
-            },
-            derived: Self::derived_configuration(
-                &super::github_integration::resolve_assignee(PROVIDER, config, account),
-                self.web_site.as_deref(),
-            ),
+            connection,
+            derived,
         })
     }
 

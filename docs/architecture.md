@@ -1194,7 +1194,8 @@ The code lives in `ticketd_core::source`, from the inside out:
   client follows validated same-origin redirects for GET requests. It shares a
   bounded conditional REST cache scoped to the verified credential, batches
   issue conversation probes with GraphQL, and pauses a rate-limited host and
-  API bucket until reset. Issue publication is dispatched once and returns the
+  API bucket until reset. Primary pauses also scope to the credential's
+  in-memory fingerprint. Issue publication is dispatched once and returns the
   original response to the publication workflow.
   [ADR 0028](adr/0028-github-goes-through-the-github-cli.md) explains the transport
   and account selection. Linear implements the
