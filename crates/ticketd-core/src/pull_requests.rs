@@ -270,7 +270,7 @@ impl Workspace {
         )
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-schema"))]
     pub(crate) fn read_linked_pull_requests(
         &self,
         reference: &str,
@@ -375,8 +375,9 @@ fn pull_request_problem(
 
 fn rate_limited(retry_after: Option<u64>, now: DateTime<Utc>) -> GithubPullRequestProblem {
     GithubPullRequestProblem::RateLimited {
-        retry_at: retry_after.or(Some(60)).and_then(|secs| {
-            now.checked_add_signed(TimeDelta::try_seconds(secs.try_into().ok()?)?)
-        }),
+        retry_at: i64::try_from(retry_after.unwrap_or(60))
+            .ok()
+            .and_then(TimeDelta::try_seconds)
+            .and_then(|delay| now.checked_add_signed(delay)),
     }
 }
