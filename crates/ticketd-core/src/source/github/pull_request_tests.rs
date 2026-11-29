@@ -919,15 +919,15 @@ fn a_new_revision_is_pending_before_later_pages_and_stays_pending_during_backoff
             Ok(pull_request_response(Value::Null))
         })
     };
-    let read = |mode, connector: &GithubConnector| {
+    let read = |workspace: &Workspace, mode, connector: &GithubConnector| {
         refresher
-            .read_ticket(&workspace, &ticket.reference, mode, connector)
+            .read_ticket(workspace, &ticket.reference, mode, connector)
             .unwrap()
             .remove(0)
     };
 
     assert!(refresher.tick(&workspace, None, &online()).unwrap());
-    let previous = read(GithubPullRequestRead::Cached, &online())
+    let previous = read(&workspace, GithubPullRequestRead::Cached, &online())
         .observation
         .unwrap();
     elapsed.store(60, Ordering::Relaxed);
@@ -978,7 +978,7 @@ fn a_new_revision_is_pending_before_later_pages_and_stays_pending_during_backoff
         waiting_for_page
             .recv_timeout(Duration::from_secs(5))
             .unwrap();
-        let pending = read(GithubPullRequestRead::Cached, &online());
+        let pending = read(&workspace, GithubPullRequestRead::Cached, &online());
         release_page.send(()).unwrap();
         (pending, refresh.join().unwrap())
     });
@@ -1001,7 +1001,7 @@ fn a_new_revision_is_pending_before_later_pages_and_stays_pending_during_backoff
     let paused = github("rate-fixture", |request: &HttpRequest| {
         panic!("requested {} during the provider hold", request.url);
     });
-    let blocked = read(GithubPullRequestRead::Refresh, &paused);
+    let blocked = read(&workspace, GithubPullRequestRead::Refresh, &paused);
     assert_eq!(blocked.observation, Some(pending));
     let other = workspace.create_ticket("another PR").unwrap();
     workspace
@@ -1032,7 +1032,7 @@ fn a_new_revision_is_pending_before_later_pages_and_stays_pending_during_backoff
 
     elapsed.store(90, Ordering::Relaxed);
     assert!(refresher.tick(&workspace, None, &online()).unwrap());
-    let recovered = read(GithubPullRequestRead::Cached, &online());
+    let recovered = read(&workspace, GithubPullRequestRead::Cached, &online());
     assert_eq!(recovered.observation.unwrap().last_checked_at, retry_at);
     assert!(recovered.problem.is_none());
 }
