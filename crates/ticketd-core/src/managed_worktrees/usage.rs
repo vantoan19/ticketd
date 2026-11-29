@@ -269,7 +269,9 @@ fn process_is_gone(pid: u32) -> bool {
     }
     let current = Pid::from_u32(std::process::id());
     let target = Pid::from_u32(pid);
-    let mut processes = System::new();
+    let Ok(mut processes) = System::new() else {
+        return false;
+    };
     processes.refresh_processes_specifics(
         ProcessesToUpdate::Some(&[current, target]),
         true,

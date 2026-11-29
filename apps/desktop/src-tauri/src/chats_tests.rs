@@ -5660,7 +5660,10 @@ async fn reuse_keeps_the_worktree_and_chat_history_through_folder_recovery() {
             },
         )
         .unwrap();
-    assert_eq!(f.chats.worktree_folders().unwrap(), [worktree.clone()]);
+    assert_eq!(
+        f.chats.worktree_folders().unwrap(),
+        std::slice::from_ref(&worktree)
+    );
     let input: NewChatInput = serde_json::from_value(json!({
         "command_id": uuid::Uuid::new_v4(),
         "harness_id": f.fake.harness().key.as_str(),
@@ -5675,7 +5678,10 @@ async fn reuse_keeps_the_worktree_and_chat_history_through_folder_recovery() {
     assert_eq!(f.chats.create(input).await.unwrap(), created);
     let id = &created.chat_id;
     assert_eq!(workspace.chat_worktree_id(id).unwrap(), Some(worktree.id));
-    assert_eq!(workspace.managed_worktrees().unwrap(), [worktree.clone()]);
+    assert_eq!(
+        workspace.managed_worktrees().unwrap(),
+        std::slice::from_ref(&worktree)
+    );
     assert_eq!(
         f.fake.opens().last().unwrap().working_directory,
         worktree.path
