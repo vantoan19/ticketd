@@ -261,11 +261,14 @@ async function settings(page, section) {
 
 async function instructionsLayout(page, guideRowHeight) {
   if (width !== 1280) return;
-  const header = await box(page.locator(".settings-page-header"));
   const scroller = page.locator(".settings-page");
+  const instructions = scroller
+    .locator(".settings-shell")
+    .filter({ has: heading(page, "Instructions") });
+  const header = await box(instructions.locator(".settings-page-header"));
   const contentWidth = await scroller.evaluate((node) => node.clientWidth);
-  const guide = named(page, "region", "Workflow guide");
-  const topics = named(page, "region", "For specific work");
+  const guide = named(instructions, "region", "Workflow guide");
+  const topics = named(instructions, "region", "For specific work");
   const guideBounds = await box(guide);
   const topicBounds = await box(topics);
   pixels(header.width, 640, "Settings content measure");
@@ -274,7 +277,7 @@ async function instructionsLayout(page, guideRowHeight) {
     (await box(scroller)).x + contentWidth / 2,
     "Settings column centre in the scroll area",
   );
-  const panelBar = await box(page.locator(".settings-panel-bar"));
+  const panelBar = await box(instructions.locator(".settings-panel-bar"));
   pixels(header.y - panelBar.y - panelBar.height, 36, "Settings top padding");
   pixels(guideBounds.y - header.y - header.height, 32, "Guide section gap");
   pixels(
