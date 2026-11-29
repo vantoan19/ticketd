@@ -67,7 +67,9 @@ export function InboxAttentionProvider({
       return saved?.scope === scope ? saved.read : emptyInbox;
     };
 
-    async function read(canPublish: () => boolean): Promise<InboxRead> {
+    async function read(
+      canPruneRestorations: () => boolean,
+    ): Promise<InboxRead> {
       const entries: Entry[] = [];
       for (let offset = 0; ; offset += 100) {
         const page = await inboxClient.list({
@@ -157,7 +159,11 @@ export function InboxAttentionProvider({
           )
         );
       });
-      if (canPublish() && workspaceId && current.length !== saved.length)
+      if (
+        canPruneRestorations() &&
+        workspaceId &&
+        current.length !== saved.length
+      )
         writeReviewRestorations(workspaceId, current);
       const summaries = chatRead.summaries ?? previous().chats;
       return {
@@ -195,7 +201,7 @@ export function InboxAttentionProvider({
         setSnapshot(next);
       };
       try {
-        const next = await read(canPublish);
+        const next = await read(() => request === latest && canPublish());
         publish(next);
         return next;
       } catch (reason) {
