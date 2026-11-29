@@ -1164,7 +1164,6 @@ function RecoveredDocumentEditor({
           kind: "document_content",
           id: reader.id,
           body,
-          summary: storedSummary(summary) || null,
         }
       : { kind: "markdown", body },
     actionsTrigger,

@@ -141,7 +141,6 @@ it("exports the saved Document identity with the current reader draft", async ()
       kind: "document_content",
       id: "d1",
       body: "Draft body.",
-      summary: "Draft summary.",
     },
     output: "/sharing",
   });

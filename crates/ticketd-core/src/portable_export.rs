@@ -22,7 +22,6 @@ pub enum MarkdownExportSource {
     DocumentContent {
         id: String,
         body: String,
-        summary: Option<String>,
     },
     Ticket {
         reference: String,
@@ -146,9 +145,7 @@ impl Workspace {
             | MarkdownExportSource::DocumentContent { ref id, .. } => {
                 let document = self.show_document(id)?;
                 let body = match source {
-                    MarkdownExportSource::DocumentContent { body, summary, .. } => {
-                        with_summary(&body, summary.as_deref())
-                    }
+                    MarkdownExportSource::DocumentContent { body, .. } => body,
                     _ => with_summary(&document.body, document.summary.as_deref()),
                 };
                 (

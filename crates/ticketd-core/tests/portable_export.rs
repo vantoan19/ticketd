@@ -657,7 +657,7 @@ fn a_documents_summary_leads_its_markdown_export_after_the_heading() {
 }
 
 #[test]
-fn reader_content_carries_saved_tags_and_exports_its_draft_summary_and_body() {
+fn reader_content_carries_saved_tags_with_its_unmodified_draft_body() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     let document = workspace
@@ -670,7 +670,6 @@ fn reader_content_carries_saved_tags_and_exports_its_draft_summary_and_body() {
         "kind": "document_content",
         "id": document.id,
         "body": "# Draft\n\nDraft body.",
-        "summary": "Draft summary.",
     }))
     .unwrap();
     let bundle = workspace
@@ -683,7 +682,7 @@ fn reader_content_carries_saved_tags_and_exports_its_draft_summary_and_body() {
     assert_eq!(manifest["document_tags"], serde_json::json!(["release"]));
     assert_eq!(
         std::fs::read_to_string(bundle.directory.join(&bundle.markdown_path)).unwrap(),
-        "# Draft\n\nDraft summary.\n\nDraft body."
+        "# Draft\n\nDraft body."
     );
     let saved = workspace.show_document(&document.id).unwrap();
     assert_eq!(saved.body, "Saved body.");

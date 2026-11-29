@@ -9,7 +9,6 @@ export type MarkdownExportSource =
       kind: "document_content";
       id: string;
       body: string;
-      summary: string | null;
     }
   | { kind: "ticket"; reference: string }
   | { kind: "markdown"; body: string }
