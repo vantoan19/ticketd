@@ -38,9 +38,23 @@ export function GithubSignInRow({
   const recovery = useRef<HTMLButtonElement>(null);
   const status = useRef<HTMLSpanElement>(null);
   const startedWithFocus = useRef(false);
+  const focusedRecovery = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    if (focusRecovery) (recovery.current ?? status.current)?.focus();
-  }, [focusRecovery]);
+    if (!focusRecovery) {
+      focusedRecovery.current = null;
+      return;
+    }
+    const previous = focusedRecovery.current;
+    if (
+      previous &&
+      document.activeElement !== previous &&
+      document.activeElement !== document.body
+    )
+      return;
+    const control = recovery.current ?? status.current;
+    control?.focus();
+    focusedRecovery.current = control;
+  }, [focusRecovery, host.state]);
   useLayoutEffect(() => {
     if (!startedWithFocus.current) return;
     if (document.activeElement === document.body)

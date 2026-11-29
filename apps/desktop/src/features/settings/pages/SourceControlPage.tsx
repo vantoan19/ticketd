@@ -1,3 +1,4 @@
+import { useEffect, useEffectEvent } from "react";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import {
@@ -33,6 +34,19 @@ export function SourceControlPage({
   onCheck: () => void;
   onChanged: () => void;
 }) {
+  const hostChecked = useEffectEvent(onCheck);
+  useEffect(() => {
+    if (hidden || !target || target.projectId) return;
+    let current = true;
+    const reread = () => {
+      if (current) hostChecked();
+    };
+    // Evidence can detect a changed CLI login before the Settings catalog does.
+    void getGithubHostReadiness(target.githubHost).then(reread, reread);
+    return () => {
+      current = false;
+    };
+  }, [hidden, target]);
   const hosts = integration?.hosts ?? [];
   const projectSites = projectLoginSites(integration);
   const requestedHost = target?.githubHost.toLowerCase();
