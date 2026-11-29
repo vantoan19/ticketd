@@ -11,12 +11,12 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { SectionHeader } from "@/components/ui/section-header";
 import { Skeleton } from "@/components/ui/skeleton";
-import { StatusLabel } from "@/components/ui/status-label";
 import { Time } from "@/components/ui/time";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { LinkedPullRequest } from "@/lib/api/client";
 import type { GithubPullRequestWatch } from "@/lib/api/github-pull-requests";
 import { SettingsNavigation } from "@/lib/settings-navigation";
+import { PullRequestChecks, PullRequestReview } from "./PullRequestOutcomes";
 import {
   pullRequestId,
   useLinkedPullRequests,
@@ -25,10 +25,10 @@ import {
 const githubHost = "github.com";
 
 const states = {
-  open: { label: "Open", icon: GitPullRequest, tone: "positive" },
-  draft: { label: "Draft", icon: GitPullRequestDraft, tone: "neutral" },
-  merged: { label: "Merged", icon: GitMerge, tone: "positive" },
-  closed: { label: "Closed", icon: GitPullRequestClosed, tone: "neutral" },
+  open: { label: "Open", icon: GitPullRequest },
+  draft: { label: "Draft", icon: GitPullRequestDraft },
+  merged: { label: "Merged", icon: GitMerge },
+  closed: { label: "Closed", icon: GitPullRequestClosed },
 } as const;
 
 export function LinkedPullRequests({
@@ -101,6 +101,9 @@ export function LinkedPullRequests({
             const problem = watch?.problem;
             const stale = Boolean(observation && problem);
             const loading = checking && !observation && !problem;
+            const open =
+              observation?.state === "open" || observation?.state === "draft";
+            const githubUrl = `https://${githubHost}/${link.key.repository}/pull/${link.key.number}`;
             return (
               <li key={rowId} className="pull-request-row" aria-busy={loading}>
                 {problem && (
@@ -156,16 +159,26 @@ export function LinkedPullRequests({
                   ) : observation && state ? (
                     <>
                       <span className="pull-request-state">
-                        <StatusLabel
-                          size="caption"
-                          tone={stale ? "neutral" : state.tone}
-                        >
-                          {state.label}
-                        </StatusLabel>
+                        {state.label}
                         {observation.ended_at && (
                           <Time value={observation.ended_at} />
                         )}
                       </span>
+                      {open && (
+                        <>
+                          <PullRequestReview
+                            review={observation.review ?? null}
+                            stale={stale}
+                            openLink={openLink}
+                          />
+                          <PullRequestChecks
+                            checks={observation.checks ?? null}
+                            stale={stale}
+                            githubUrl={`${githubUrl}/checks`}
+                            openLink={openLink}
+                          />
+                        </>
+                      )}
                       {stale && <span>Stale</span>}
                       <span className="pull-request-time">
                         {stale ? "Last checked" : "Checked"}{" "}

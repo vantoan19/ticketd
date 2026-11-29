@@ -486,8 +486,15 @@ Canceled blockers never satisfy their dependents. CLI: `mark-duplicate`,
 
 People and agents attach named evidence to a ticket: pull request URLs, commits,
 branches, worktree paths, and verification results. CLI: `ticketd evidence add`,
-`edit`, `delete`, and `list`; `context --evidence`. Evidence is explicit; ticketd does
-not synchronize with branches, worktrees, or CI.
+`edit`, `delete`, and `list`; `context --evidence`.
+
+The **Pull requests** group in Evidence shows the status of linked github.com
+pull requests readable by the selected GitHub CLI account. Open and draft
+pull requests show GitHub’s review decision and the checks for the current
+revision. GitHub uses the test merge commit when it reports checks and the PR
+head otherwise. Open a check or review in GitHub for details or to take action.
+The authored evidence link follows the ticket in Workspace sync. Each device
+reads and keeps its own observations.
 
 ### Local attachments
 

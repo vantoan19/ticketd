@@ -1,6 +1,13 @@
-use std::time::Duration;
+use std::{
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
+    time::Duration,
+};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{
     DEFAULT_API_URL, GithubConnector, HttpRequest, HttpResponse,
@@ -9,30 +16,391 @@ use super::{
     transport::{HttpTransport, TransportError},
 };
 use crate::{
-    EvidenceInput, EvidenceKind, GithubPullRequestRead, GithubPullRequestState, SyncKind, Workspace,
+    EvidenceInput, EvidenceKind, GithubPullRequestCheckSource, GithubPullRequestCheckStatus,
+    GithubPullRequestRead, GithubPullRequestState, SyncKind, Ticket, Workspace,
 };
+
+#[test]
+fn watch_uses_reported_merge_commit_checks_and_keeps_review_independent() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+
+    let connector = github("fixture", |request: &HttpRequest| {
+        if request.url.ends_with("/user") {
+            return Ok(json_response(json!({"login": "reader", "id": 41})));
+        }
+        assert_eq!(request.url, "https://api.github.com/graphql");
+        let body: serde_json::Value =
+            serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+        assert_eq!(
+            body["variables"],
+            json!({"owner": "upstream", "name": "repo", "number": 5})
+        );
+        Ok(pull_request_response(json!({
+            "oid": MERGE_SHA,
+            "statusCheckRollup": rollup(&[json!({
+                "__typename": "CheckRun", "id": "merge-failure", "name": "Merge build",
+                "status": "COMPLETED", "conclusion": "FAILURE",
+                "permalink": "https://github.com/upstream/repo/runs/91"
+            })])
+        })))
+    });
+    let watches = workspace
+        .read_linked_pull_requests(
+            &ticket.reference,
+            GithubPullRequestRead::Refresh,
+            &connector,
+        )
+        .unwrap();
+    let snapshot = serde_json::to_value(watches[0].observation.as_ref().unwrap()).unwrap();
+    assert_eq!(snapshot["review"]["decision"], "approved");
+    assert_eq!(snapshot["review"]["reviewer"], "maintainer");
+    assert_eq!(snapshot["checks"]["status"], "failed");
+    assert_eq!(
+        snapshot["checks"]["revision"],
+        json!({"sha": MERGE_SHA, "source": "test_merge"})
+    );
+    assert_eq!(snapshot["checks"]["items"][0]["name"], "Merge build");
+}
+
+const HEAD_SHA: &str = "a111111111111111111111111111111111111111";
+const MERGE_SHA: &str = "b222222222222222222222222222222222222222";
+const NEXT_SHA: &str = "c333333333333333333333333333333333333333";
+
+fn linked_ticket(workspace: &mut Workspace) -> Ticket {
+    let ticket = workspace.create_ticket("Work").unwrap();
+    workspace
+        .add_evidence(
+            &ticket.reference,
+            EvidenceInput {
+                kind: EvidenceKind::PullRequest,
+                name: "Fork PR".into(),
+                value: "https://github.com/Upstream/Repo/pull/5".into(),
+                editing_agent: None,
+            },
+        )
+        .unwrap();
+    ticket
+}
+
+fn json_response(body: serde_json::Value) -> HttpResponse {
+    HttpResponse {
+        status: 200,
+        body: serde_json::to_vec(&body).unwrap(),
+        ..Default::default()
+    }
+}
+
+fn rollup(checks: &[serde_json::Value]) -> serde_json::Value {
+    json!({"id": "rollup", "contexts": {
+        "totalCount": checks.len(), "nodes": checks,
+        "pageInfo": {"hasNextPage": false, "endCursor": null}
+    }})
+}
+
+fn pull_request_response(merge: serde_json::Value) -> HttpResponse {
+    json_response(pull_request_body(merge))
+}
+
+fn pull_request_body(merge: Value) -> Value {
+    json!({"data": {"repository": {"pullRequest": {
+        "title": "Provider-only private title", "state": "OPEN", "isDraft": true,
+        "mergedAt": null, "closedAt": null, "mergeable": "MERGEABLE",
+        "reviewDecision": "APPROVED", "latestOpinionatedReviews": {"nodes": [{
+            "state": "APPROVED", "submittedAt": "2026-11-29T09:00:00Z",
+            "url": "https://github.com/upstream/repo/pull/5#pullrequestreview-31",
+            "author": {"login": "maintainer"}
+        }]},
+        "headRefOid": HEAD_SHA,
+        "commits": {"nodes": [{"commit": {
+            "oid": HEAD_SHA,
+            "statusCheckRollup": rollup(&[json!({
+                "__typename": "StatusContext", "id": "head-success", "context": "Head build",
+                "state": "SUCCESS", "targetUrl": null
+            })])
+        }}]},
+        "potentialMergeCommit": merge
+    }}}})
+}
+
+#[test]
+fn watch_replaces_merge_checks_and_reruns_and_requires_a_complete_empty_read() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let reads = AtomicUsize::new(0);
+    let connector = github("fixture", move |request: &HttpRequest| {
+        if request.url.ends_with("/user") {
+            return Ok(json_response(json!({"login": "reader", "id": 41})));
+        }
+        let mut response = pull_request_body(json!({"oid": MERGE_SHA, "statusCheckRollup": null}));
+        let pr = response
+            .pointer_mut("/data/repository/pullRequest")
+            .unwrap();
+        let read = reads.fetch_add(1, Ordering::Relaxed);
+        if read < 3 {
+            let sha = if read == 0 { MERGE_SHA } else { NEXT_SHA };
+            let run = match read {
+                0 => json!({"status": "COMPLETED", "conclusion": "FAILURE"}),
+                1 => json!({"status": "QUEUED", "conclusion": null}),
+                _ => json!({"status": "COMPLETED", "conclusion": "SUCCESS"}),
+            };
+            pr["potentialMergeCommit"] = json!({
+                "oid": sha,
+                "statusCheckRollup": rollup(&[json!({
+                    "__typename": "CheckRun", "id": format!("run-{sha}"), "name": "Build",
+                    "status": run["status"], "conclusion": run["conclusion"],
+                    "permalink": null,
+                })])
+            });
+        } else {
+            let head = pr.pointer_mut("/commits/nodes/0/commit").unwrap();
+            head["statusCheckRollup"] = Value::Null;
+            if read == 4 {
+                response["errors"] = json!([{
+                    "type": "FORBIDDEN",
+                    "path": ["repository", "pullRequest", "commits", "nodes", 0, "commit", "statusCheckRollup"]
+                }]);
+            }
+        }
+        Ok(json_response(response))
+    });
+    use GithubPullRequestCheckSource::{Head, TestMerge};
+    use GithubPullRequestCheckStatus::*;
+    for (status, revision) in [
+        (Failed, Some((MERGE_SHA, TestMerge))),
+        (Pending, Some((NEXT_SHA, TestMerge))),
+        (Passed, Some((NEXT_SHA, TestMerge))),
+        (NoChecks, Some((HEAD_SHA, Head))),
+        (Unavailable, None),
+    ] {
+        let watches = workspace
+            .read_linked_pull_requests(
+                &ticket.reference,
+                GithubPullRequestRead::Refresh,
+                &connector,
+            )
+            .unwrap();
+        let observation = watches[0].observation.as_ref().unwrap();
+        let checks = observation.checks.as_ref().unwrap();
+        assert_eq!(checks.status, status);
+        assert_eq!(
+            checks
+                .revision
+                .as_ref()
+                .map(|rev| (rev.sha.as_str(), rev.source)),
+            revision
+        );
+        assert_eq!(
+            checks.items.len(),
+            usize::from(matches!(status, Failed | Pending | Passed))
+        );
+        assert_eq!(
+            observation.review.as_ref().unwrap().reviewer.as_deref(),
+            Some("maintainer")
+        );
+    }
+}
+
+#[test]
+fn watch_reads_later_checks_from_the_selected_commit_rollup() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let connector = github("fixture", |request: &HttpRequest| {
+        if request.url.ends_with("/user") {
+            return Ok(json_response(json!({"login": "reader", "id": 41})));
+        }
+        let body: Value = serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+        if body["variables"].get("cursor").is_some() {
+            assert_eq!(
+                body["variables"],
+                json!({"id": "rollup", "cursor": "first-page"})
+            );
+            let mut second = rollup(&[json!({
+                "__typename": "StatusContext", "id": "late-test", "context": "Runner tests",
+                "state": "FAILURE", "targetUrl": null
+            })]);
+            second["contexts"]["totalCount"] = json!(2);
+            return Ok(json_response(json!({"data": {"node": second}})));
+        }
+        let mut first = rollup(&[json!({
+            "__typename": "StatusContext", "id": "early-test", "context": "Runner lint",
+            "state": "SUCCESS", "targetUrl": null
+        })]);
+        first["contexts"]["totalCount"] = json!(2);
+        first["contexts"]["pageInfo"] = json!({"hasNextPage": true, "endCursor": "first-page"});
+        Ok(pull_request_response(json!({
+            "oid": MERGE_SHA, "statusCheckRollup": first
+        })))
+    });
+
+    let watches = workspace
+        .read_linked_pull_requests(
+            &ticket.reference,
+            GithubPullRequestRead::Refresh,
+            &connector,
+        )
+        .unwrap();
+    let checks = watches[0]
+        .observation
+        .as_ref()
+        .unwrap()
+        .checks
+        .as_ref()
+        .unwrap();
+    assert_eq!(checks.status, GithubPullRequestCheckStatus::Failed);
+    assert_eq!(
+        checks
+            .items
+            .iter()
+            .map(|check| check.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Runner lint", "Runner tests"]
+    );
+}
+
+#[test]
+fn a_rerun_supersedes_its_old_failure_without_hiding_same_named_checks() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let connector = github("fixture", |request: &HttpRequest| {
+        if request.url.ends_with("/user") {
+            return Ok(json_response(json!({"login": "reader", "id": 41})));
+        }
+        let run = |id, workflow, event, attempt, started, status, conclusion| {
+            json!({
+                "__typename": "CheckRun", "id": id, "name": "Build",
+                "status": status, "conclusion": conclusion, "permalink": null,
+                "startedAt": started,
+                "checkSuite": {
+                    "app": {"id": "actions"}, "createdAt": "2026-11-29T09:00:00Z",
+                    "updatedAt": "2026-11-29T10:00:00Z",
+                    "workflowRun": {
+                        "event": event, "workflow": {"id": workflow},
+                        "runNumber": 14, "runAttempt": attempt
+                    }
+                }
+            })
+        };
+        Ok(pull_request_response(json!({
+            "oid": MERGE_SHA,
+            "statusCheckRollup": rollup(&[
+                run("old-attempt", "ci", "pull_request", 2, Some("2026-11-29T09:05:00Z"), "COMPLETED", Some("FAILURE")),
+                run("new-attempt", "ci", "pull_request", 2, None, "QUEUED", None),
+                run("other-workflow", "release", "pull_request", 1, Some("2026-11-29T09:10:00Z"), "COMPLETED", Some("SUCCESS")),
+                run("other-event", "ci", "push", 1, Some("2026-11-29T09:15:00Z"), "COMPLETED", Some("SUCCESS")),
+            ])
+        })))
+    });
+    let watches = workspace
+        .read_linked_pull_requests(
+            &ticket.reference,
+            GithubPullRequestRead::Refresh,
+            &connector,
+        )
+        .unwrap();
+    let checks = watches[0]
+        .observation
+        .as_ref()
+        .unwrap()
+        .checks
+        .as_ref()
+        .unwrap();
+    assert_eq!(checks.status, GithubPullRequestCheckStatus::Pending);
+    let mut visible = checks
+        .items
+        .iter()
+        .map(|check| check.id.as_str())
+        .collect::<Vec<_>>();
+    visible.sort_unstable();
+    assert_eq!(visible, ["new-attempt", "other-event", "other-workflow"]);
+}
+
+#[test]
+fn a_delayed_read_cannot_replace_the_newer_head_or_its_cached_check_results() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("work.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let (in_flight, started) = mpsc::channel();
+    let (release, respond) = mpsc::channel();
+    let respond = Mutex::new(respond);
+    let old = github("fixture", move |request: &HttpRequest| {
+        if request.url.ends_with("/user") {
+            return Ok(json_response(json!({"login": "reader", "id": 41})));
+        }
+        in_flight.send(()).unwrap();
+        respond
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        Ok(pull_request_response(Value::Null))
+    });
+    let new = github("fixture", |request: &HttpRequest| {
+        if request.url.ends_with("/user") {
+            return Ok(json_response(json!({"login": "reader", "id": 41})));
+        }
+        let mut response = pull_request_body(Value::Null);
+        let pr = response
+            .pointer_mut("/data/repository/pullRequest")
+            .unwrap();
+        pr["headRefOid"] = json!(NEXT_SHA);
+        pr["commits"]["nodes"][0]["commit"] = json!({"oid": NEXT_SHA, "statusCheckRollup": rollup(&[
+            json!({"__typename": "StatusContext", "id": "new-run", "context": "Next build",
+                "state": "PENDING", "targetUrl": null})
+        ])});
+        Ok(json_response(response))
+    });
+    std::thread::scope(|scope| {
+        let delayed = scope.spawn(|| {
+            Workspace::open(&path)
+                .unwrap()
+                .read_linked_pull_requests(&ticket.reference, GithubPullRequestRead::Refresh, &old)
+                .unwrap()
+        });
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        let latest = workspace
+            .read_linked_pull_requests(&ticket.reference, GithubPullRequestRead::Refresh, &new)
+            .unwrap();
+        release.send(()).unwrap();
+        let cached = workspace
+            .read_linked_pull_requests(
+                &ticket.reference,
+                GithubPullRequestRead::Cached,
+                &github("fixture", Offline),
+            )
+            .unwrap();
+        let delayed = delayed.join().unwrap();
+        let expected = latest[0]
+            .observation
+            .as_ref()
+            .unwrap()
+            .checks
+            .as_ref()
+            .unwrap();
+        assert_eq!(expected.head_sha, NEXT_SHA);
+        assert_eq!(expected.status, GithubPullRequestCheckStatus::Pending);
+        for observed in [&delayed[0], &cached[0]] {
+            assert_eq!(
+                observed.observation.as_ref().unwrap().checks.as_ref(),
+                Some(expected)
+            );
+        }
+    });
+}
 
 struct PrivatePullRequest;
 
 impl HttpTransport for PrivatePullRequest {
     fn send(&self, request: &HttpRequest, _: Duration) -> Result<HttpResponse, TransportError> {
-        let body = match request.url.strip_prefix(DEFAULT_API_URL).unwrap() {
-            "/user" => json!({"login": "reader", "id": 41}),
-            "/repos/upstream/repo/pulls/5" => json!({
-                "title": "Provider-only private title",
-                "state": "open",
-                "draft": true,
-                "merged": false,
-                "merged_at": null,
-                "closed_at": null,
-                "head": {"repo": {"full_name": "contributor/fork"}}
-            }),
+        Ok(match request.url.strip_prefix(DEFAULT_API_URL).unwrap() {
+            "/user" => json_response(json!({"login": "reader", "id": 41})),
+            "/graphql" => pull_request_response(serde_json::Value::Null),
             _ => panic!("unexpected request {}", request.url),
-        };
-        Ok(HttpResponse {
-            status: 200,
-            body: serde_json::to_vec(&body).unwrap(),
-            ..Default::default()
         })
     }
 }
@@ -148,7 +516,7 @@ fn moving_a_ticket_to_a_different_project_login_hides_an_in_flight_observation()
             }))
         },
         move |request: &HttpRequest| {
-            if request.url.ends_with("/pulls/5") {
+            if request.url.ends_with("/graphql") {
                 Workspace::open(&path)
                     .unwrap()
                     .change_ticket(

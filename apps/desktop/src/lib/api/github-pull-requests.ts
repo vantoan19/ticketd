@@ -24,6 +24,55 @@ const problemSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
+const reviewSchema = z.object({
+  decision: z.enum(["approved", "changes_requested", "required"]),
+  reviewer: z.string().nullable(),
+  submitted_at: z.iso.datetime().nullable(),
+  url: z.string().nullable(),
+});
+
+const checksSchema = z.object({
+  status: z.enum([
+    "pending",
+    "running",
+    "failed",
+    "passed",
+    "no_checks",
+    "unavailable",
+  ]),
+  head_sha: z.string(),
+  revision: z
+    .object({
+      sha: z.string(),
+      source: z.enum(["head", "test_merge"]),
+    })
+    .nullable(),
+  items: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      state: z.enum([
+        "pending",
+        "queued",
+        "running",
+        "waiting",
+        "passed",
+        "failed",
+        "neutral",
+        "skipped",
+        "cancelled",
+        "timed_out",
+        "action_required",
+        "stale",
+        "startup_failure",
+        "error",
+        "unknown",
+      ]),
+      url: z.string().nullable(),
+    }),
+  ),
+});
+
 const watchSchema = z.object({
   key: githubPullRequestSchema,
   observation: z
@@ -32,6 +81,8 @@ const watchSchema = z.object({
       state: z.enum(["open", "draft", "merged", "closed"]),
       ended_at: z.iso.datetime().nullable(),
       last_checked_at: z.iso.datetime(),
+      review: reviewSchema.nullish(),
+      checks: checksSchema.nullish(),
     })
     .nullable(),
   login: z.string().nullable(),
@@ -40,6 +91,8 @@ const watchSchema = z.object({
 
 export type GithubPullRequestKey = z.infer<typeof githubPullRequestSchema>;
 export type GithubPullRequestWatch = z.infer<typeof watchSchema>;
+export type GithubPullRequestReview = z.infer<typeof reviewSchema>;
+export type GithubPullRequestChecks = z.infer<typeof checksSchema>;
 export type GithubPullRequestRead = "cached" | "if_stale" | "refresh";
 
 export async function readTicketPullRequests(
