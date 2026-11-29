@@ -111,9 +111,11 @@ export function LinkedPullRequests({
                     onOpenGithub={() => openLink(item.value)}
                     onOpenSettings={
                       navigateSettings
-                        ? () => {
-                            // The Source Control route is wired together with its Settings page.
-                            navigateSettings("source-github");
+                        ? (changeLogin) => {
+                            navigateSettings("source-control", {
+                              githubHost,
+                              ...(changeLogin && projectId && { projectId }),
+                            });
                           }
                         : null
                     }

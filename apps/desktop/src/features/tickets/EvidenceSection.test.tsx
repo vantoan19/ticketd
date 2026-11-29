@@ -1,6 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { SettingsNavigation } from "@/lib/settings-navigation";
 import { OpenEvidence } from "./evidence-test-support";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -92,6 +99,9 @@ test("keeps authored PR evidence usable when GitHub access is lost on refresh", 
     problem: null,
     login: "reader",
   };
+  let nextProblem = "access_denied";
+  let current: unknown = watch;
+  const openSettings = vi.fn();
   bridge.invoke.mockImplementation((command, args) => {
     if (command === "ticket_evidence_page") {
       return Promise.resolve({
@@ -102,22 +112,23 @@ test("keeps authored PR evidence usable when GitHub access is lost on refresh", 
       });
     }
     if (command === "ticket_pull_requests") {
-      return Promise.resolve(
-        args.mode === "refresh"
-          ? [
-              {
-                ...watch,
-                observation: null,
-                problem: { kind: "access_denied" },
-              },
-            ]
-          : [watch],
-      );
+      if (args.mode === "refresh") {
+        current = {
+          ...watch,
+          observation: null,
+          problem: { kind: nextProblem },
+        };
+      }
+      return Promise.resolve([current]);
     }
     return Promise.resolve(null);
   });
 
-  render(<OpenEvidence reference="T-KQ9" />);
+  render(
+    <SettingsNavigation value={openSettings}>
+      <OpenEvidence reference="T-KQ9" projectId="project-1" />
+    </SettingsNavigation>,
+  );
   expect(
     await screen.findByRole("heading", { name: "Evidence 3" }),
   ).toBeTruthy();
@@ -145,4 +156,12 @@ test("keeps authored PR evidence usable when GitHub access is lost on refresh", 
   expect(screen.getByText(/reader.*can’t read this pull request/)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Open on GitHub" })).toBeTruthy();
   expect(document.activeElement).toBe(refresh);
+
+  nextProblem = "project_login_unavailable";
+  act(() => window.dispatchEvent(new Event("ticketd:recheck-pull-requests")));
+  fireEvent.click(await screen.findByRole("button", { name: "Change login" }));
+  expect(openSettings).toHaveBeenCalledWith("source-control", {
+    githubHost: "github.com",
+    projectId: "project-1",
+  });
 });
