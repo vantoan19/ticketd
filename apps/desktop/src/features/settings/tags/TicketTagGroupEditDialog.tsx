@@ -37,6 +37,14 @@ type PreviewRead =
 
 const updatedReview =
   "The move changed. Review the updated tickets before applying.";
+const reservedGroupNames = new Set([
+  "status",
+  "availability",
+  "plan",
+  "project",
+  "tags",
+  "parent",
+]);
 
 function describe(reason: unknown, action: string) {
   const failure = describeFailure(reason, action, { readable: true });
@@ -119,6 +127,7 @@ export function TicketTagGroupEditDialog({
   const [choices, setChoices] = useState<Record<string, string>>({});
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [needsRefresh, setNeedsRefresh] = useState(false);
+  const [moveNeedsAttention, setMoveNeedsAttention] = useState(false);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const status = useStatusLine();
@@ -126,14 +135,20 @@ export function TicketTagGroupEditDialog({
   const moving = edit.kind === "move";
   const tagName = moving ? edit.tag.name : undefined;
   const trimmedName = name.trim();
+  const reservedName = reservedGroupNames.has(trimmedName.toLowerCase());
   const duplicateName = vocabulary.groups.some(
     (group) => group.name.toLowerCase() === trimmedName.toLowerCase(),
   );
+  const nameError = reservedName
+    ? `${trimmedName} is already a filter. Choose another name.`
+    : duplicateName
+      ? `There's already a group named ${trimmedName}.`
+      : null;
   const change = useMemo<TicketTagMove | null>(() => {
     if (edit.kind === "move") {
       return { destination: edit.destination, tags: [tagMembership(edit.tag)] };
     }
-    if (!trimmedName || duplicateName) return null;
+    if (!trimmedName || nameError) return null;
     const tags = [];
     const newTags = [];
     for (const item of names) {
@@ -145,7 +160,7 @@ export function TicketTagGroupEditDialog({
       destination: { kind: "new_group", name: trimmedName, new_tags: newTags },
       tags,
     };
-  }, [edit, trimmedName, duplicateName, names, vocabulary.tags]);
+  }, [edit, trimmedName, nameError, names, vocabulary.tags]);
   const readyRead = read?.change === change ? read : null;
   const formReview =
     readyRead && "review" in readyRead ? readyRead.review : null;
@@ -233,10 +248,17 @@ export function TicketTagGroupEditDialog({
         onSaved();
       } catch (reason) {
         const failure = toFailure(reason);
+        if (!creating) setMoveNeedsAttention(true);
         if (failure.code === "review_changed") {
           setAttempt(null);
           await refreshReview(review);
         } else {
+          if (creating && failure.kind === "conflict") {
+            setAttempt(null);
+            setReview(null);
+            setRead(null);
+            setChoices({});
+          }
           setError(
             describe(
               reason,
@@ -262,6 +284,7 @@ export function TicketTagGroupEditDialog({
           return;
         }
         if (review.change !== change) {
+          setMoveNeedsAttention(true);
           setReview(review);
           setError(updatedReview);
         } else if (review.preview.conflicts.length) {
@@ -324,7 +347,7 @@ export function TicketTagGroupEditDialog({
       ? `Each ticket keeps one ${destination?.toLowerCase()}`
       : "New group";
   const primary =
-    attempt && !pending
+    attempt && (!pending || moveNeedsAttention)
       ? creating
         ? "Retry creation"
         : "Retry move"
@@ -344,13 +367,13 @@ export function TicketTagGroupEditDialog({
         ? "Reviewing ticket assignments…"
         : reviewing && !attempt && !needsRefresh && missing
           ? `Choose for ${affectedTickets(missing)}.`
-          : creating && !reviewing && duplicateName
-            ? `There's already a group named ${trimmedName}.`
+          : creating && !reviewing && nameError
+            ? nameError
             : creating && !trimmedName
               ? "Name the group to create it."
               : null);
   const footerNote =
-    moving && reviewing && remaining
+    moving && reviewing
       ? `The other ${affectedTickets(remaining)} with ${tagName} just ${remaining === 1 ? "moves" : "move"}.`
       : !reviewing && formPreview && names.length
         ? `${affectedTickets(formPreview.affected_tickets)} ${formPreview.affected_tickets === 1 ? "gets" : "get"} a ${formPreview.destination_name}.`
@@ -359,11 +382,12 @@ export function TicketTagGroupEditDialog({
     ? `${affectedTickets(conflicts)} ${conflicts === 1 ? "has" : "have"} more than one of these tags.`
     : `${affectedTickets(conflicts)} already ${conflicts === 1 ? "has" : "have"} another ${destination?.toLowerCase()}.`;
 
-  // Only show a move dialog when a choice, a retry, or a refreshed preview needs attention.
+  // The first conflict-free move can apply in the background. Keep its dialog
+  // mounted once it needs attention, including while retrying the apply.
   if (
     moving &&
     !conflicts &&
-    !error &&
+    !moveNeedsAttention &&
     !previewError &&
     !blocked &&
     readAttempt === 0
@@ -404,13 +428,14 @@ export function TicketTagGroupEditDialog({
         />
       ) : !moving ? (
         <FieldGroup>
-          <Field>
+          <Field data-invalid={!!nameError || undefined}>
             <FieldLabel htmlFor="ticket-tag-group-name">Name</FieldLabel>
             <Input
               id="ticket-tag-group-name"
               value={name}
               maxLength={100}
               placeholder="Type"
+              aria-invalid={!!nameError || undefined}
               disabled={pending || !!blocked || reviewing}
               onChange={(event) => {
                 setName(event.target.value);

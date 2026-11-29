@@ -1,5 +1,11 @@
 import { useRef, useState } from "react";
 import { Plus } from "lucide-react";
+import {
+  Alert,
+  AlertActions,
+  AlertDescription,
+  AlertTitle,
+} from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ChoiceList } from "@/components/ui/choice-list";
 import {
@@ -8,7 +14,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { useStatusLine } from "@/components/ui/use-status-line";
-import { describeFailure } from "@/lib/api/describe-failure";
+import { describeFailure, sentence } from "@/lib/api/describe-failure";
 import {
   ticketTagGroupsClient,
   type TicketTag,
@@ -32,32 +38,40 @@ export function AddTagPopover({
   onMove: (tag: TicketTag, trigger: HTMLButtonElement | null) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
+  const [failure, setFailure] = useState<{
+    name: string;
+    requestId: string;
+    description: ReturnType<typeof describeFailure>;
+  } | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const status = useStatusLine();
   const wrote = useWrote();
   const unavailable = disabled || busy || creating;
   const eligible = vocabulary.tags.filter((tag) => tag.group_id !== group.id);
+  const search = query.trim().toLowerCase();
+  const alreadyInGroup = vocabulary.tags.some(
+    (tag) => tag.group_id === group.id && tag.name === search,
+  );
 
   async function create(name: string) {
     if (unavailable) return;
-    setOpen(false);
+    const requestId =
+      failure?.name === name ? failure.requestId : crypto.randomUUID();
     setCreating(true);
     try {
-      const tag = await ticketTagGroupsClient.addTag(group.id, name);
+      const tag = await ticketTagGroupsClient.addTag(group.id, name, requestId);
+      setOpen(false);
+      setQuery("");
+      setFailure(null);
       void wrote();
       status.show({ message: `Added ${tag.name} to ${group.name}` });
     } catch (reason) {
-      const failure = describeFailure(reason, "add the tag", {
-        readable: true,
-      });
-      status.show({
-        message: `${failure.title}. ${failure.sentence}`,
-        tone: "error",
-        details: failure.details,
-        ...(failure.action === "retry" && {
-          action: { label: "Retry", run: () => create(name) },
-        }),
+      setFailure({
+        name,
+        requestId,
+        description: describeFailure(reason, "add the tag", { readable: true }),
       });
     } finally {
       setCreating(false);
@@ -68,7 +82,9 @@ export function AddTagPopover({
     <Popover
       open={open}
       onOpenChange={(value) => {
-        if (!value || !unavailable) setOpen(value);
+        if (creating || (value && unavailable)) return;
+        setOpen(value);
+        if (!value && !failure) setQuery("");
       }}
     >
       <PopoverTrigger asChild>
@@ -83,31 +99,81 @@ export function AddTagPopover({
           Add tag
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" variant="list" aria-label="Tags to add">
+      <PopoverContent
+        align="end"
+        variant="list"
+        aria-label="Tags to add"
+        onInteractOutside={(event) => {
+          if (creating) event.preventDefault();
+        }}
+      >
         <ChoiceList
           label={`Add a tag to ${group.name}`}
           searchPlaceholder="Search or create a tag"
-          groups={eligible.map((tag) => {
-            const source = vocabulary.groups.find(
-              ({ id }) => id === tag.group_id,
-            );
-            return {
-              value: tag.id,
-              label: tag.name,
-              meta: source
-                ? `In ${source.name}`
-                : plural(tag.usage_count, "ticket"),
-            };
-          })}
+          query={query}
+          onQueryChange={(value) => {
+            if (creating) return;
+            setQuery(value);
+            if (value.trim() !== failure?.name) setFailure(null);
+          }}
+          groups={eligible
+            .filter((tag) => tag.name.includes(search))
+            .map((tag) => {
+              const source = vocabulary.groups.find(
+                ({ id }) => id === tag.group_id,
+              );
+              return {
+                value: tag.id,
+                label: tag.name,
+                disabled: unavailable,
+                meta: source
+                  ? `In ${source.name}`
+                  : plural(tag.usage_count, "ticket"),
+              };
+            })}
           onSelect={(id) => {
             const tag = eligible.find((tag) => tag.id === id);
             if (unavailable || !tag) return;
             setOpen(false);
+            setQuery("");
+            setFailure(null);
             onMove(tag, trigger.current);
           }}
           create={(name) => void create(name)}
-          empty="No other tags"
+          canCreate={() => !unavailable && !alreadyInGroup && !failure}
+          empty={
+            creating || failure
+              ? null
+              : alreadyInGroup
+                ? `Already in ${group.name}`
+                : "No other tags"
+          }
+          notice={creating && !failure && <span role="status">Creating…</span>}
         />
+        {failure && (
+          <Alert tone="error" flat>
+            <AlertTitle>{failure.description.title}</AlertTitle>
+            <AlertDescription>
+              {failure.description.code === "conflict"
+                ? sentence(failure.description.details)
+                : failure.description.sentence}
+            </AlertDescription>
+            {failure.description.action === "retry" && (
+              <AlertActions>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="compact"
+                  busy={creating}
+                  disabled={disabled || busy}
+                  onClick={() => void create(failure.name)}
+                >
+                  Retry
+                </Button>
+              </AlertActions>
+            )}
+          </Alert>
+        )}
       </PopoverContent>
     </Popover>
   );

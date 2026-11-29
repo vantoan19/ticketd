@@ -1345,10 +1345,25 @@ fn create_ticket_tag_group(
 fn add_ticket_tag_to_group(
     group_id: String,
     name: String,
+    request_id: String,
 ) -> Result<ticketd_core::TicketTag, BridgeFailure> {
-    open_workspace()
-        .and_then(|mut workspace| workspace.add_ticket_tag_to_group(&group_id, &name))
-        .map_err(BridgeFailure::from)
+    let result = open_workspace()
+        .and_then(|mut workspace| {
+            workspace.write(
+                Some(&request_id),
+                WriteRequest::AddTicketTagToGroup { group_id, name },
+            )
+        })
+        .map_err(|error| match error {
+            ticketd_core::Error::TicketTagNameTaken(_) => {
+                BridgeFailure::coded("conflict", error.to_string())
+            }
+            other => BridgeFailure::from(other),
+        })?;
+    match result {
+        WriteResult::TicketTag(tag) => Ok(tag),
+        _ => Err(BridgeFailure::plain("Unexpected write result")),
+    }
 }
 
 #[tauri::command(async)]
@@ -1420,7 +1435,13 @@ fn apply_ticket_tag_move(
                 },
             )
         })
-        .map_err(BridgeFailure::from)?;
+        .map_err(|error| match error {
+            ticketd_core::Error::TicketTagGroupNameTaken(_)
+            | ticketd_core::Error::TicketTagNameTaken(_) => {
+                BridgeFailure::coded("conflict", error.to_string())
+            }
+            other => BridgeFailure::from(other),
+        })?;
     match result {
         WriteResult::TicketTagMove(move_outcome) => Ok(move_outcome),
         _ => Err(BridgeFailure::plain("Unexpected write result")),

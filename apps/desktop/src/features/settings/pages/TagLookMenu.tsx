@@ -1,5 +1,6 @@
 import { Ellipsis } from "lucide-react";
 import { useState } from "react";
+import { cn } from "cn";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -54,6 +55,7 @@ export function TagLookMenuItems({ groupId, look, example, disabled }: Props) {
   const [saving, setSaving] = useState(false);
   const wrote = useWrote();
   const statusLine = useStatusLine();
+  const sampleColor = example?.color ?? "neutral";
   async function setLook(value: string) {
     const next = ticketTagLooks.find((option) => option === value);
     if (!next || next === look || saving || disabled) return;
@@ -83,22 +85,30 @@ export function TagLookMenuItems({ groupId, look, example, disabled }: Props) {
         >
           {ticketTagLooks.map((appearance) => (
             <DropdownMenuRadioItem key={appearance} value={appearance}>
-              <span>
-                {appearance.charAt(0).toUpperCase() + appearance.slice(1)}
-              </span>
-              <span aria-hidden className="ml-auto">
-                <TicketTagPill
-                  tag={{
-                    name: example?.name ?? "Tag",
-                    color: example?.color ?? "teal",
-                    description: null,
-                    icon: null,
-                    group: null,
-                    look: appearance,
-                    primary: false,
-                  }}
-                  disclosure="none"
-                />
+              <span className="flex min-w-0 flex-1 items-center gap-3">
+                <span className="min-w-14 flex-1">
+                  {appearance.charAt(0).toUpperCase() + appearance.slice(1)}
+                </span>
+                <span
+                  aria-hidden
+                  className={cn(
+                    "flex min-w-0 [&_[data-artwork]:has(>svg)]:size-3!",
+                    appearance !== "dot" && "[&_[data-artwork]]:text-inherit!",
+                  )}
+                >
+                  <TicketTagPill
+                    tag={{
+                      name: example?.name ?? "tag",
+                      color: sampleColor === "neutral" ? "red" : sampleColor,
+                      description: null,
+                      icon: example?.icon ?? null,
+                      group: null,
+                      look: appearance,
+                      primary: false,
+                    }}
+                    disclosure="none"
+                  />
+                </span>
               </span>
             </DropdownMenuRadioItem>
           ))}

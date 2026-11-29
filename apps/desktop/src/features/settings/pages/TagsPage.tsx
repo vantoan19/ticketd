@@ -246,7 +246,7 @@ export function TagsPage() {
                           groupId={group.id}
                           label={group.name}
                           look={group.look}
-                          example={tags.find((tag) => tag.color !== "neutral")}
+                          example={tags[0]}
                           disabled={!!actionsBlocked || organizing}
                         />
                       }
@@ -266,7 +266,9 @@ export function TagsPage() {
                 groupId={null}
                 label="Other tags"
                 look={vocabulary.other_look}
-                example={other.find((tag) => tag.color !== "neutral")}
+                example={
+                  other.find((tag) => tag.color !== "neutral") ?? other[0]
+                }
                 disabled={!!actionsBlocked || organizing}
               />
             }

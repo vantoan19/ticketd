@@ -87,6 +87,7 @@ export function ChoiceList({
   query: controlledQuery,
   onQueryChange,
   create,
+  canCreate,
   empty = "No matches",
   notice,
   size = "default",
@@ -105,6 +106,8 @@ export function ChoiceList({
   onQueryChange?: (query: string) => void;
   /** Offers "Create “x”" as the last row while the query matches no label. */
   create?: (query: string) => void;
+  /** Suppress creation for a name that is unavailable outside the shown choices. */
+  canCreate?: (query: string) => boolean;
   /** The empty row's words or a function of the query. Null hides the row. */
   empty?: ReactNode | ((query: string) => ReactNode);
   /** A row-sized line above the rows (a search failure, "Searching…"). */
@@ -220,7 +223,7 @@ export function ChoiceList({
             </Fragment>
           ),
         )}
-        {create && typed && !exists && (
+        {create && typed && !exists && (canCreate?.(typed) ?? true) && (
           <CommandGroup forceMount>
             <CommandItem
               forceMount

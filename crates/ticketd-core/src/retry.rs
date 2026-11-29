@@ -158,6 +158,10 @@ pub enum WriteRequest {
         reference: String,
         send_request_id: String,
     },
+    AddTicketTagToGroup {
+        group_id: String,
+        name: String,
+    },
     ApplyTicketTagMove {
         change: crate::TicketTagMove,
         basis: String,
@@ -347,6 +351,7 @@ pub enum WriteResult {
     Tickets(Vec<Ticket>),
     PlanTicketMove(PlanTicketMove),
     SendBack(crate::SendBackOutcome),
+    TicketTag(crate::TicketTag),
     TicketTagMove(crate::AppliedTicketTagMove),
     Activity(Activity),
     Evidence(Evidence),
@@ -612,6 +617,7 @@ impl Workspace {
             | WriteRequest::DeleteActivity { .. }
             | WriteRequest::AddTag { .. }
             | WriteRequest::RemoveTag { .. }
+            | WriteRequest::AddTicketTagToGroup { .. }
             | WriteRequest::ApplyTicketTagMove { .. }
             | WriteRequest::UndoTicketTagMove { .. }
             | WriteRequest::MarkDuplicate { .. }
@@ -817,6 +823,9 @@ impl Workspace {
             }
             WriteRequest::TicketChange { reference, change } => {
                 WriteResult::Ticket(self.apply_ticket_change(&reference, change)?)
+            }
+            WriteRequest::AddTicketTagToGroup { group_id, name } => {
+                WriteResult::TicketTag(self.add_ticket_tag_to_group(&group_id, &name)?)
             }
             WriteRequest::ApplyTicketTagMove {
                 change,

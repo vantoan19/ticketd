@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import {
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -9,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { TagsPage } from "./TagsPage";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { StatusLineRegion } from "@/components/ui/status-line";
 
@@ -25,7 +25,6 @@ window.ResizeObserver = class {
 Element.prototype.scrollIntoView = () => {};
 
 afterEach(() => {
-  cleanup();
   invoke.mockReset();
 });
 
@@ -51,6 +50,60 @@ test("Tags offers Retry before the first successful read and explains read-only 
     screen.getByRole("button", { name: "New group" }).hasAttribute("disabled"),
   ).toBe(true);
 });
+
+test.each([
+  { menu: "Type", otherColors: [], sample: "bug", color: "red" },
+  {
+    menu: "Other tags",
+    otherColors: ["neutral", "green"],
+    sample: "release",
+    color: "green",
+  },
+  {
+    menu: "Other tags",
+    otherColors: ["neutral"],
+    sample: "weekend",
+    color: "red",
+  },
+  { menu: "Other tags", otherColors: [], sample: "tag", color: "red" },
+])(
+  "$menu Look previews the styles using $sample",
+  async ({ menu, otherColors, sample, color }) => {
+    invoke.mockResolvedValue({
+      ...empty,
+      groups: [{ id: "group-1", name: "Type", look: "tint" }],
+      tags: [
+        { id: "bug", name: "bug", group_id: "group-1", color: "neutral" },
+        { id: "design", name: "design", group_id: "group-1", color: "purple" },
+        ...otherColors.map((color, index) => ({
+          id: index === 0 ? "weekend" : "release",
+          name: index === 0 ? "weekend" : "release",
+          group_id: null,
+          color,
+        })),
+      ],
+    });
+    render(
+      <TestReads>
+        <TagsPage />
+      </TestReads>,
+    );
+
+    fireEvent.keyDown(
+      await screen.findByRole("button", { name: `${menu} actions` }),
+      {
+        key: "Enter",
+      },
+    );
+    fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Look" }), {
+      key: "ArrowRight",
+    });
+    const solid = await screen.findByRole("menuitemradio", { name: "Solid" });
+    expect(
+      within(solid).getByText(sample).closest("[data-tag-color]"),
+    ).toHaveProperty("dataset.tagColor", color);
+  },
+);
 
 test.each([{ names: [] }, { names: ["bug"] }])(
   "Tags can undo a group created with tags $names",
@@ -302,7 +355,8 @@ test("New group previews distinct tickets and refreshes only the changed choices
   expect(
     within(ticketTwo).queryByRole("radio", { name: "research" }),
   ).toBeNull();
-  fireEvent.click(within(review).getByRole("button", { name: "Keep bug" }));
+  fireEvent.click(within(ticketOne).getByRole("radio", { name: "bug" }));
+  fireEvent.click(within(ticketTwo).getByRole("radio", { name: "bug" }));
   const create = within(review).getByRole("button", { name: "Create group" });
   fireEvent.click(create);
   expect(
@@ -409,7 +463,7 @@ test("Add tag reuses a free tag and offers Undo without a conflict review", asyn
   const group = { id: "group-1", name: "Type" };
   const bug = { id: "tag-1", name: "bug", group_id: null, usage_count: 1 };
   let applied: string | null = null;
-  const preview = Promise.withResolvers<{
+  const preview = deferred<{
     destination_name: string;
     affected_tickets: number;
     basis: string;
@@ -532,20 +586,30 @@ test("Add tag shows the member's current group and returns focus after canceling
   ).toBe(false);
 });
 
-test("Add tag creates a new choice directly from the search", async () => {
+test("Add tag preserves the search through a lost reply and retries the same request", async () => {
   const type = { id: "kind", name: "Type" };
   const tag = { id: "new", name: "bug", group_id: type.id };
-  let saved = false;
+  const design = { id: "existing", name: "design", group_id: type.id };
+  const first = deferred<typeof tag>();
+  let request: unknown;
   invoke.mockImplementation((command, args) => {
     if (command === "ticket_tag_vocabulary")
       return Promise.resolve({
         ...empty,
         groups: [type],
-        tags: saved ? [tag] : [],
+        tags: request ? [design, tag] : [design],
       });
     if (command === "add_ticket_tag_to_group") {
-      expect(args).toEqual({ groupId: type.id, name: "bug" });
-      saved = true;
+      if (!request) {
+        expect(args).toEqual({
+          groupId: type.id,
+          name: "bug",
+          requestId: expect.any(String),
+        });
+        request = args;
+        return first.promise;
+      }
+      expect(args).toEqual(request);
       return Promise.resolve(tag);
     }
     throw new Error(`Unexpected command ${command}`);
@@ -559,12 +623,162 @@ test("Add tag creates a new choice directly from the search", async () => {
   );
   const group = await screen.findByRole("region", { name: "Type" });
   fireEvent.click(within(group).getByRole("button", { name: "Add tag" }));
-  const search = await screen.findByPlaceholderText("Search or create a tag");
+  const picker = await screen.findByRole("dialog", { name: "Tags to add" });
+  const search = within(picker).getByLabelText<HTMLInputElement>(
+    "Search or create a tag",
+  );
+  fireEvent.change(search, { target: { value: " DESIGN " } });
+  expect(within(picker).queryByRole("option", { name: /Create/ })).toBeNull();
   fireEvent.change(search, { target: { value: "bug" } });
-  fireEvent.click(await screen.findByRole("option", { name: "Create “bug”" }));
+  fireEvent.click(within(picker).getByRole("option", { name: "Create “bug”" }));
+  fireEvent.keyDown(search, { key: "Escape" });
+  expect(screen.getByRole("dialog", { name: "Tags to add" })).toBe(picker);
+  expect(search.value).toBe("bug");
+  first.reject(new Error("Response lost"));
+  expect(await within(picker).findByRole("alert")).toBeTruthy();
+  expect(search.value).toBe("bug");
+  fireEvent.click(within(picker).getByRole("button", { name: "Retry" }));
   expect(await within(group).findByText("bug")).toBeTruthy();
   expect(screen.getByText("Added bug to Type")).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("a conflict-free move keeps its review and focus while retrying an interrupted apply", async () => {
+  const group = { id: "group-1", name: "Type" };
+  const bug = { id: "tag-1", name: "bug", group_id: null };
+  const preview = {
+    destination_name: "Type",
+    affected_tickets: 0,
+    basis: "preview-1",
+    conflicts: [],
+  };
+  const result = { ...preview, changed_tickets: 0 };
+  const retry = deferred<typeof result>();
+  let request: unknown;
+  let applied = false;
+  invoke.mockImplementation((command, args) => {
+    if (command === "ticket_tag_vocabulary")
+      return Promise.resolve({
+        ...empty,
+        groups: [group],
+        tags: [applied ? { ...bug, group_id: group.id } : bug],
+      });
+    if (command === "preview_ticket_tag_move") return Promise.resolve(preview);
+    if (command === "apply_ticket_tag_move") {
+      if (!request) {
+        request = args;
+        return Promise.reject(new Error("Response lost"));
+      }
+      expect(args).toEqual(request);
+      return retry.promise;
+    }
+    throw new Error(`Unexpected command ${command}`);
+  });
+  render(
+    <TestReads>
+      <TagsPage />
+    </TestReads>,
+  );
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "bug actions" }),
+    { key: "Enter" },
+  );
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "Type" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Move bug to Type?",
+  });
+  expect(
+    within(dialog).getByText("The other 0 tickets with bug just move."),
+  ).toBeTruthy();
+  const button = within(dialog).getByRole("button", { name: "Retry move" });
+  button.focus();
+  fireEvent.click(button);
+  expect(screen.getByRole("dialog", { name: "Move bug to Type?" })).toBe(
+    dialog,
+  );
+  expect(document.activeElement).toBe(button);
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  applied = true;
+  retry.resolve(result);
+  const destination = await screen.findByRole("region", { name: "Type" });
+  expect(await within(destination).findByText("bug")).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("New group skips preview for filter names and unlocks the draft after a definitive refusal", async () => {
+  const apply = vi
+    .fn<(name: string, requestId: string) => Promise<unknown>>()
+    .mockRejectedValueOnce({
+      code: "conflict",
+      message: "The name Type is already in use",
+    })
+    .mockResolvedValue({
+      destination_name: "Category",
+      affected_tickets: 0,
+      changed_tickets: 0,
+    });
+  invoke.mockImplementation((command, args) => {
+    if (command === "ticket_tag_vocabulary") return Promise.resolve(empty);
+    if (command === "preview_ticket_tag_move") {
+      return Promise.resolve({
+        destination_name: args.change.destination.name,
+        affected_tickets: 0,
+        basis: "preview-1",
+        conflicts: [],
+      });
+    }
+    if (command === "apply_ticket_tag_move")
+      return apply(args.change.destination.name, args.requestId);
+    throw new Error(`Unexpected command ${command}`);
+  });
+  render(
+    <TestReads>
+      <TagsPage />
+    </TestReads>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "New group" }));
+  const dialog = await screen.findByRole("dialog", { name: "New group" });
+  const name = within(dialog).getByLabelText<HTMLInputElement>("Name");
+  const create = within(dialog).getByRole("button", { name: "Create group" });
+  for (const filter of [
+    "sTaTuS",
+    "Availability",
+    "Plan",
+    "Project",
+    "Tags",
+    "Parent",
+  ]) {
+    fireEvent.change(name, { target: { value: ` ${filter} ` } });
+    expect(create).toHaveProperty("disabled", true);
+    expect(
+      within(dialog).getByText(
+        `${filter} is already a filter. Choose another name.`,
+      ),
+    ).toBeTruthy();
+  }
+  expect(
+    invoke.mock.calls.some(
+      ([command]) => command === "preview_ticket_tag_move",
+    ),
+  ).toBe(false);
+  fireEvent.change(name, { target: { value: "Type" } });
+  await waitFor(() => expect(create).toHaveProperty("disabled", false));
+  fireEvent.click(create);
+  expect(await within(dialog).findByRole("alert")).toBeTruthy();
+  expect(name.value).toBe("Type");
+  expect(name.disabled).toBe(false);
+  expect(
+    within(dialog).queryByRole("button", { name: "Retry creation" }),
+  ).toBeNull();
+  fireEvent.change(name, { target: { value: "Category" } });
+  await waitFor(() => expect(create).toHaveProperty("disabled", false));
+  fireEvent.click(create);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(apply.mock.calls).toEqual([
+    ["Type", expect.any(String)],
+    ["Category", expect.any(String)],
+  ]);
+  expect(apply.mock.calls[0]?.[1]).not.toBe(apply.mock.calls[1]?.[1]);
 });
 
 test("a tag opens its Appearance page and Escape restores focus to the row", async () => {

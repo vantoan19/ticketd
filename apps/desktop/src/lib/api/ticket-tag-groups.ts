@@ -102,9 +102,9 @@ export const ticketTagGroupsClient = {
       await invoke("create_ticket_tag_group", { name, tags }),
     );
   },
-  async addTag(groupId: string, name: string) {
+  async addTag(groupId: string, name: string, requestId: string) {
     return tagSchema.parse(
-      await invoke("add_ticket_tag_to_group", { groupId, name }),
+      await invoke("add_ticket_tag_to_group", { groupId, name, requestId }),
     );
   },
 };

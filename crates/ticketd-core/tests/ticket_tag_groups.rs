@@ -1,11 +1,45 @@
 use tempfile::tempdir;
 use ticketd_core::{
     BatchOperation, Error, FailureKind, TicketChange, TicketTagGroupSelection, Workspace,
-    WriteRequest,
+    WriteRequest, WriteResult,
 };
 
 #[path = "support/old_workspace.rs"]
 mod old_workspace;
+
+#[test]
+fn adding_a_tag_to_a_group_replays_the_original_result_after_reopening() {
+    let root = tempdir().unwrap();
+    let path = root.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let group = workspace.create_ticket_tag_group("Type", &[]).unwrap();
+    let request = |name: &str| WriteRequest::AddTicketTagToGroup {
+        group_id: group.id.clone(),
+        name: name.into(),
+    };
+    let result = workspace.write(Some("add-tag"), request(" Bug ")).unwrap();
+    drop(workspace);
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    assert_eq!(
+        workspace.write(Some("add-tag"), request(" Bug ")).unwrap(),
+        result
+    );
+    assert!(matches!(
+        workspace.write(Some("add-tag"), request("bug")),
+        Err(Error::RequestConflict(_))
+    ));
+    assert!(matches!(
+        workspace.write(Some("other-add"), request("bug")),
+        Err(Error::TicketTagNameTaken(_))
+    ));
+    let WriteResult::TicketTag(tag) = result else {
+        panic!("expected the added ticket tag");
+    };
+    assert_eq!(tag.name, "bug");
+    assert_eq!(tag.group_id.as_deref(), Some(group.id.as_str()));
+    assert_eq!(workspace.ticket_tag_vocabulary().unwrap().tags, [tag]);
+}
 
 #[test]
 fn bulk_classification_replaces_and_records_the_value_on_each_ticket() {
