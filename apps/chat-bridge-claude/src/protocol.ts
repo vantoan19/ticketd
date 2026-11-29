@@ -68,6 +68,7 @@ export const commandSchema = z.discriminatedUnion("cmd", [
     generation,
     cwd: absolutePath,
     claude_executable: absolutePath,
+    managed_process_markers: z.array(absolutePath).min(1).optional(),
     resume_session_id: z.string().min(1).optional(),
     // New Chat's picks; without one Claude Code's own setting applies.
     model: z.string().min(1).optional(),
@@ -228,6 +229,7 @@ type EventBody =
       event: "hello";
       id: string;
       protocol: number;
+      managed_process_markers: true;
       sdk_version: string;
       sdk_claude_code_version: string;
     }

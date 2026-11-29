@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type {
@@ -232,6 +233,7 @@ describe("hello and inspect", () => {
         event: "hello",
         id: "c1",
         protocol: 1,
+        managed_process_markers: true,
         sdk_version: "0.3.322",
         sdk_claude_code_version: "2.1.322",
       },
@@ -493,6 +495,7 @@ describe("open", () => {
     // Left to Claude Code's own configuration, never overridden by the bridge.
     for (const untouched of [
       "permissionMode",
+      "spawnClaudeCodeProcess",
       "mcpServers",
       "strictMcpConfig",
       "hooks",
@@ -515,6 +518,43 @@ describe("open", () => {
       generation: 1,
       claude_code_version: "2.1.322",
     });
+  });
+
+  it("publishes the managed native PID before the SDK takes the child", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "ticketd-claude-"));
+    const marker = join(directory, "child-fixture");
+    writeFileSync(marker, "");
+    try {
+      const fake = await harness().open(1, {
+        cwd: directory,
+        claude_executable: process.execPath,
+        managed_process_markers: [marker],
+      });
+      const spawn = fake.options.spawnClaudeCodeProcess;
+      expect(spawn).toBeTypeOf("function");
+      if (!spawn) throw new Error("missing managed spawn hook");
+      const child = spawn({
+        command: process.execPath,
+        args: ["-e", "process.stdin.resume();"],
+        cwd: directory,
+        env: process.env,
+        signal: new AbortController().signal,
+      });
+      try {
+        expect(readFileSync(marker).readUInt32LE()).toBe(
+          "pid" in child ? child.pid : undefined,
+        );
+      } finally {
+        const exited = new Promise<void>((resolve) =>
+          child.once("exit", () => resolve()),
+        );
+        child.kill("SIGKILL");
+        await exited;
+      }
+      expect(() => readFileSync(marker)).toThrow(/ENOENT/);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("keeps the person's own CLAUDE_CODE_ARTIFACT", async () => {
