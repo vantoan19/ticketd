@@ -1286,7 +1286,7 @@ fn a_shared_rate_limit_visible_on_cache_reads_does_not_survive_restart() {
             DEFAULT_API_URL.into(),
             Api::new(
                 move |_, _, _| {
-                    if delay.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| {
+                    if delay.try_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| {
                         remaining.checked_sub(1)
                     }) == Ok(1)
                     {
