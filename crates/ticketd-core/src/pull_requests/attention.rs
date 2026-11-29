@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use super::{
     GithubPullRequest, GithubPullRequestCheckStatus, GithubPullRequestReviewDecision,
-    GithubPullRequestState, cache,
+    GithubPullRequestState, PULL_REQUEST_BACKGROUND_INTERVAL, cache,
 };
 use crate::{
     Error, Workspace, embedded_attachments,
@@ -13,7 +13,6 @@ use crate::{
 };
 
 type Candidates = HashMap<Option<String>, HashMap<GithubPullRequest, HashSet<String>>>;
-const ATTENTION_FRESHNESS: TimeDelta = TimeDelta::minutes(5);
 
 /// Each deadline represents one distinct PR that needs attention for the reason.
 #[derive(Debug, Serialize)]
@@ -72,7 +71,7 @@ impl Workspace {
                 let Some(observation) = cached.observation else {
                     continue;
                 };
-                let deadline = observation.last_checked_at + ATTENTION_FRESHNESS;
+                let deadline = observation.last_checked_at + PULL_REQUEST_BACKGROUND_INTERVAL;
                 if cached.problem.is_some()
                     || cached.account_id.is_none()
                     || deadline <= now

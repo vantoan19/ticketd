@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { listen } from "@tauri-apps/api/event";
 import { invoke, structured } from "./bridge-failure";
 
 export const githubPullRequestSchema = z.object({
@@ -104,4 +105,21 @@ export async function readTicketPullRequests(
     .parse(
       await structured(invoke("ticket_pull_requests", { reference, mode })),
     );
+}
+
+export function setForegroundPullRequestTicket(
+  reference: string,
+  foreground: boolean,
+) {
+  return invoke<void>("set_foreground_pull_request_ticket", {
+    reference,
+    foreground,
+  });
+}
+
+export async function listenForPullRequestObservations(
+  onChanged: () => void,
+): Promise<() => void> {
+  if (!("__TAURI_INTERNALS__" in window)) return () => {};
+  return listen("pull-request-observations-changed", onChanged);
 }

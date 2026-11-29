@@ -77,20 +77,24 @@ impl Account {
         pr: &GithubPullRequest,
         login: Option<&str>,
     ) -> Result<CachedWatch, Error> {
-        let snapshot: Option<String> = self
+        let snapshot: Option<(String, i64)> = self
             .cache
             .query_row(
-                "SELECT observation FROM pull_request_observations
+                "SELECT observation, attempt_started FROM pull_request_observations
               WHERE credential = ?1 AND repository = ?2 AND number = ?3
                 AND attempt_started > COALESCE(
                   (SELECT attempt_started FROM pull_request_revocations WHERE credential = ?1), 0
                 )",
                 params![self.key, pr.repository, pr.number],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
         Ok(snapshot
-            .and_then(|text| serde_json::from_str::<CachedWatch>(&text).ok())
+            .and_then(|(text, attempted)| {
+                let mut cached = serde_json::from_str::<CachedWatch>(&text).ok()?;
+                cached.attempted_at = DateTime::from_timestamp_micros(attempted);
+                Some(cached)
+            })
             .filter(|cached| {
                 login.is_none_or(|login| {
                     cached
@@ -129,7 +133,7 @@ impl Account {
         Ok(())
     }
 
-    pub(super) fn revoke(&self, started: DateTime<Utc>) -> Result<(), Error> {
+    pub(super) fn revoke(&self, started: DateTime<Utc>) -> Result<bool, Error> {
         let transaction = self.cache.unchecked_transaction()?;
         transaction.execute(
             "INSERT INTO pull_request_revocations VALUES (?1, ?2)
@@ -137,12 +141,12 @@ impl Account {
                WHERE excluded.attempt_started > pull_request_revocations.attempt_started",
             params![self.key, started.timestamp_micros()],
         )?;
-        transaction.execute(
+        let removed = transaction.execute(
             "DELETE FROM pull_request_observations
                WHERE credential = ?1 AND attempt_started <= ?2",
             params![self.key, started.timestamp_micros()],
         )?;
         transaction.commit()?;
-        Ok(())
+        Ok(removed > 0)
     }
 }

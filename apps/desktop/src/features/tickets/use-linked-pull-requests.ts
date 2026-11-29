@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import type { LinkedPullRequest } from "@/lib/api/client";
 import {
+  listenForPullRequestObservations,
   readTicketPullRequests,
+  setForegroundPullRequestTicket,
   type GithubPullRequestKey,
   type GithubPullRequestWatch,
 } from "@/lib/api/github-pull-requests";
@@ -46,13 +48,22 @@ export function useLinkedPullRequests(
   const force = request.reason !== "open";
 
   useEffect(() => {
-    if (identity === null) return;
+    if (!visible || identity === null) return;
+    function reportForeground(foreground: boolean) {
+      void setForegroundPullRequestTicket(reference, foreground).catch(
+        () => {},
+      );
+    }
     function onFocus() {
+      reportForeground(true);
       setRequest((current) => ({
         ...current,
         generation: current.generation + 1,
         reason: "open",
       }));
+    }
+    function onBlur() {
+      reportForeground(false);
     }
     function onSourceControlReturn() {
       setRequest((current) => ({
@@ -61,19 +72,23 @@ export function useLinkedPullRequests(
         reason: "recovery",
       }));
     }
+    reportForeground(document.hasFocus());
     window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
     window.addEventListener(
       "ticketd:recheck-pull-requests",
       onSourceControlReturn,
     );
     return () => {
+      reportForeground(false);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
       window.removeEventListener(
         "ticketd:recheck-pull-requests",
         onSourceControlReturn,
       );
     };
-  }, [identity]);
+  }, [identity, reference, visible]);
 
   useEffect(() => {
     if (!visible || activeKey === null || identity === null) return;
@@ -115,6 +130,41 @@ export function useLinkedPullRequests(
       canceled = true;
     };
   }, [activeKey, force, identity, reference, visible]);
+
+  useEffect(() => {
+    if (!visible || activeKey === null) return;
+    let canceled = false;
+    let stop: (() => void) | undefined;
+    let reads = 0;
+    void listenForPullRequestObservations(() => {
+      const sequence = ++reads;
+      void readTicketPullRequests(reference, "cached")
+        .then((watches) => {
+          if (canceled || sequence !== reads) return;
+          setResult((current) => {
+            if (current?.key !== activeKey || current.phase === "refreshing")
+              return current;
+            return {
+              ...current,
+              phase: "ready",
+              watches: new Map(
+                watches.map((watch) => [pullRequestId(watch.key), watch]),
+              ),
+            };
+          });
+        })
+        .catch(() => {});
+    })
+      .then((unlisten) => {
+        if (canceled) unlisten();
+        else stop = unlisten;
+      })
+      .catch(() => {});
+    return () => {
+      canceled = true;
+      stop?.();
+    };
+  }, [activeKey, reference, visible]);
 
   const current = visible && result?.key === activeKey ? result : null;
   // Preserve the visible result as a manual refresh begins. Returning from

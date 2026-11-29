@@ -667,3 +667,360 @@ fn moving_a_ticket_to_a_different_project_login_hides_an_in_flight_observation()
         Some(GithubPullRequestProblem::LoginChanged)
     );
 }
+
+#[test]
+fn scheduled_watches_use_the_foreground_interval_only_while_checks_are_active() {
+    use std::sync::Arc;
+
+    use chrono::{DateTime, TimeDelta, Utc};
+
+    use crate::pull_requests::GithubPullRequestRefresher;
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let started = DateTime::parse_from_rfc3339("2026-11-29T10:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let elapsed = Arc::new(AtomicUsize::new(0));
+    let clock = Arc::clone(&elapsed);
+    let refresher = GithubPullRequestRefresher::new(move || {
+        started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
+    });
+    let connector = github("cadence", |request: &HttpRequest| {
+        if request.url.ends_with("/user") {
+            return Ok(json_response(json!({"login": "reader", "id": 41})));
+        }
+        Ok(pull_request_response(json!({
+            "oid": MERGE_SHA,
+            "statusCheckRollup": rollup(&[
+                json!({
+                    "__typename": "CheckRun", "id": "fail", "name": "Build",
+                    "status": "COMPLETED", "conclusion": "FAILURE", "permalink": null
+                }),
+                json!({
+                    "__typename": "CheckRun", "id": "wait", "name": "Smoke",
+                    "status": "QUEUED", "conclusion": null, "permalink": null
+                })
+            ])
+        })))
+    });
+    let foreground = Some(ticket.reference.as_str());
+    let cases = [
+        (0, None, true),
+        (59, foreground, false),
+        (60, foreground, true),
+        (120, None, false),
+        (359, None, false),
+        (360, None, true),
+    ];
+    for (seconds, visible, updated) in cases {
+        elapsed.store(seconds, Ordering::Relaxed);
+        assert_eq!(
+            refresher.tick(&workspace, visible, &connector).unwrap(),
+            updated,
+            "at {seconds} seconds with foreground {visible:?}"
+        );
+    }
+    let cached = workspace
+        .read_linked_pull_requests(&ticket.reference, GithubPullRequestRead::Cached, &connector)
+        .unwrap();
+    let observation = cached[0].observation.as_ref().unwrap();
+    assert_eq!(observation.last_checked_at, started + TimeDelta::minutes(6));
+    assert_eq!(
+        observation.checks.as_ref().unwrap().status,
+        GithubPullRequestCheckStatus::Failed
+    );
+}
+
+#[test]
+fn a_manual_refresh_joins_the_scheduled_read_of_the_same_linked_pull_request() {
+    use std::sync::Arc;
+
+    use crate::pull_requests::GithubPullRequestRefresher;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("work.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    linked_ticket(&mut workspace);
+    let second = linked_ticket(&mut workspace);
+    let (credentials, selections) = mpsc::channel();
+    let (reads, started) = mpsc::channel();
+    let (release, waiting) = mpsc::channel();
+    let waiting = Mutex::new(waiting);
+    let calls = AtomicUsize::new(0);
+    let api = Api::new(
+        move |_, _, _| {
+            let _ = credentials.send(());
+            Ok(Secret::new("shared-credential"))
+        },
+        move |request: &HttpRequest| {
+            if request.url.ends_with("/user") {
+                return Ok(json_response(json!({"login": "reader", "id": 41})));
+            }
+            reads.send(()).unwrap();
+            if calls.fetch_add(1, Ordering::Relaxed) == 0 {
+                waiting.lock().unwrap().recv().unwrap();
+            }
+            Ok(pull_request_response(Value::Null))
+        },
+    );
+    let refresher = Arc::new(GithubPullRequestRefresher::new(chrono::Utc::now));
+    let scheduled = {
+        let api = api.clone();
+        let refresher = Arc::clone(&refresher);
+        let path = path.clone();
+        std::thread::spawn(move || {
+            let workspace = Workspace::open(path).unwrap();
+            let connector = GithubConnector::using_api(DEFAULT_API_URL.into(), api);
+            refresher.tick(&workspace, None, &connector).unwrap()
+        })
+    };
+    selections.recv_timeout(Duration::from_secs(2)).unwrap();
+    started.recv_timeout(Duration::from_secs(2)).unwrap();
+    let manual = std::thread::spawn(move || {
+        let workspace = Workspace::open(path).unwrap();
+        let connector = GithubConnector::using_api(DEFAULT_API_URL.into(), api);
+        refresher
+            .read_ticket(
+                &workspace,
+                &second.reference,
+                GithubPullRequestRead::Refresh,
+                &connector,
+            )
+            .unwrap()
+    });
+    selections.recv_timeout(Duration::from_secs(2)).unwrap();
+    let duplicate = started.recv_timeout(Duration::from_millis(200)).is_ok();
+    release.send(()).unwrap();
+    assert!(scheduled.join().unwrap());
+    let result = manual.join().unwrap();
+    assert!(result[0].observation.is_some());
+    assert!(!duplicate, "the manual refresh read the in-flight PR again");
+    assert!(started.try_recv().is_err());
+}
+
+#[test]
+fn a_rate_limit_on_a_later_check_page_preserves_the_observation_until_retry() {
+    use std::sync::Arc;
+
+    use chrono::{TimeDelta, Utc};
+
+    use crate::{GithubPullRequestProblem, pull_requests::GithubPullRequestRefresher};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let started = Utc::now();
+    let elapsed = Arc::new(AtomicUsize::new(0));
+    let clock = Arc::clone(&elapsed);
+    let refresher = GithubPullRequestRefresher::new(move || {
+        started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
+    });
+    let online = || {
+        github("rate-fixture", |request: &HttpRequest| {
+            if request.url.ends_with("/user") {
+                return Ok(json_response(json!({"login": "reader", "id": 41})));
+            }
+            Ok(pull_request_response(Value::Null))
+        })
+    };
+    let read = |mode, connector: &GithubConnector| {
+        refresher
+            .read_ticket(&workspace, &ticket.reference, mode, connector)
+            .unwrap()
+            .remove(0)
+    };
+
+    assert!(refresher.tick(&workspace, None, &online()).unwrap());
+    let previous = read(GithubPullRequestRead::Cached, &online())
+        .observation
+        .unwrap();
+    elapsed.store(60, Ordering::Relaxed);
+    let limited = github("rate-fixture", |request: &HttpRequest| {
+        if request.url.ends_with("/user") {
+            return Ok(json_response(json!({"login": "reader", "id": 41})));
+        }
+        let body: Value = serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+        if body["variables"].get("cursor").is_none() {
+            let mut first = rollup(&[json!({
+                "__typename": "StatusContext", "id": "new-test", "context": "Next build",
+                "state": "PENDING", "targetUrl": null
+            })]);
+            first["contexts"]["totalCount"] = json!(2);
+            first["contexts"]["pageInfo"] = json!({"hasNextPage": true, "endCursor": "first-page"});
+            return Ok(pull_request_response(json!({
+                "oid": NEXT_SHA, "statusCheckRollup": first
+            })));
+        }
+        Ok(HttpResponse {
+            status: 429,
+            headers: [("retry-after".into(), "30".into())].into(),
+            ..Default::default()
+        })
+    });
+    let failure = read(GithubPullRequestRead::Refresh, &limited);
+    assert_eq!(failure.observation, Some(previous.clone()));
+    let retry_at = started + TimeDelta::seconds(90);
+    assert_eq!(
+        failure.problem,
+        Some(GithubPullRequestProblem::RateLimited {
+            retry_at: Some(retry_at),
+        })
+    );
+
+    elapsed.store(89, Ordering::Relaxed);
+    let paused = github("rate-fixture", |request: &HttpRequest| {
+        panic!("requested {} during the provider hold", request.url);
+    });
+    let blocked = read(GithubPullRequestRead::Refresh, &paused);
+    assert_eq!(blocked.observation, Some(previous));
+    assert_eq!(blocked.problem, failure.problem);
+    assert!(!refresher.tick(&workspace, None, &paused).unwrap());
+
+    elapsed.store(90, Ordering::Relaxed);
+    assert!(refresher.tick(&workspace, None, &online()).unwrap());
+    let recovered = read(GithubPullRequestRead::Cached, &online());
+    assert_eq!(recovered.observation.unwrap().last_checked_at, retry_at);
+    assert!(recovered.problem.is_none());
+}
+
+#[test]
+fn a_closed_pull_request_on_a_finished_ticket_can_be_rediscovered_without_workspace_changes() {
+    use std::sync::Arc;
+
+    use chrono::{TimeDelta, Utc};
+
+    use crate::{Status, TicketPatch, pull_requests::GithubPullRequestRefresher};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let started = Utc::now();
+    let elapsed = Arc::new(AtomicUsize::new(0));
+    let clock = Arc::clone(&elapsed);
+    let refresher = GithubPullRequestRefresher::new(move || {
+        started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
+    });
+    let calls = AtomicUsize::new(0);
+    let connector = github("terminal-fixture", move |request: &HttpRequest| {
+        if request.url.ends_with("/user") {
+            return Ok(json_response(json!({"login": "reader", "id": 41})));
+        }
+        let mut response = pull_request_body(Value::Null);
+        let pull_request = response
+            .pointer_mut("/data/repository/pullRequest")
+            .unwrap();
+        if calls.fetch_add(1, Ordering::Relaxed) == 0 {
+            pull_request["state"] = json!("CLOSED");
+            pull_request["closedAt"] = json!("2026-11-29T09:59:00Z");
+        }
+        Ok(json_response(response))
+    });
+    let read = |mode, workspace: &Workspace| {
+        refresher
+            .read_ticket(workspace, &ticket.reference, mode, &connector)
+            .unwrap()
+            .remove(0)
+            .observation
+            .unwrap()
+            .state
+    };
+
+    assert!(refresher.tick(&workspace, None, &connector).unwrap());
+    assert_eq!(
+        read(GithubPullRequestRead::Cached, &workspace),
+        GithubPullRequestState::Closed
+    );
+    elapsed.store(300, Ordering::Relaxed);
+    assert!(
+        !refresher
+            .tick(&workspace, Some(&ticket.reference), &connector)
+            .unwrap()
+    );
+
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                status: Some(Status::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let change_token = workspace.change_token().unwrap();
+    assert_eq!(
+        read(GithubPullRequestRead::IfStale, &workspace),
+        GithubPullRequestState::Draft
+    );
+    elapsed.store(600, Ordering::Relaxed);
+    assert!(
+        !refresher
+            .tick(&workspace, Some(&ticket.reference), &connector)
+            .unwrap()
+    );
+    assert_eq!(workspace.change_token().unwrap(), change_token);
+}
+
+#[test]
+fn cold_watches_back_off_when_github_cannot_verify_the_shared_credential() {
+    use std::sync::Arc;
+
+    use chrono::{TimeDelta, Utc};
+
+    use crate::{GithubPullRequestProblem, pull_requests::GithubPullRequestRefresher};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    linked_ticket(&mut workspace);
+    let started = Utc::now();
+    let elapsed = Arc::new(AtomicUsize::new(0));
+    let clock = Arc::clone(&elapsed);
+    let refresher = GithubPullRequestRefresher::new(move || {
+        started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
+    });
+    let account_requests = Arc::new(AtomicUsize::new(0));
+    let requests = Arc::clone(&account_requests);
+    let unavailable = github("cold-verification", move |request: &HttpRequest| {
+        assert!(request.url.ends_with("/user"));
+        requests.fetch_add(1, Ordering::Relaxed);
+        Ok(HttpResponse {
+            status: 503,
+            ..Default::default()
+        })
+    });
+    assert!(!refresher.tick(&workspace, None, &unavailable).unwrap());
+    let after_first_attempt = account_requests.load(Ordering::Relaxed);
+    assert!(after_first_attempt > 0);
+
+    elapsed.store(5, Ordering::Relaxed);
+    assert!(!refresher.tick(&workspace, None, &unavailable).unwrap());
+    let manual = refresher
+        .read_ticket(
+            &workspace,
+            &ticket.reference,
+            GithubPullRequestRead::Refresh,
+            &unavailable,
+        )
+        .unwrap();
+    assert_eq!(
+        manual[0].problem,
+        Some(GithubPullRequestProblem::GithubUnavailable)
+    );
+    elapsed.store(59, Ordering::Relaxed);
+    assert!(!refresher.tick(&workspace, None, &unavailable).unwrap());
+    assert_eq!(
+        account_requests.load(Ordering::Relaxed),
+        after_first_attempt
+    );
+
+    elapsed.store(60, Ordering::Relaxed);
+    let online = github("cold-verification", |request: &HttpRequest| {
+        if request.url.ends_with("/user") {
+            return Ok(json_response(json!({"login": "reader", "id": 41})));
+        }
+        Ok(pull_request_response(Value::Null))
+    });
+    assert!(refresher.tick(&workspace, None, &online).unwrap());
+}

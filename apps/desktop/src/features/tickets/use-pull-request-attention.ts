@@ -1,6 +1,6 @@
-import { listen } from "@tauri-apps/api/event";
 import { useEffect, useMemo, useState } from "react";
 import type { Ticket } from "@/lib/api/client";
+import { listenForPullRequestObservations } from "@/lib/api/github-pull-requests";
 import { readTicketPullRequestAttention } from "@/lib/api/github-pull-request-attention";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useVisible } from "@/lib/workspace-reads";
@@ -48,7 +48,7 @@ export function usePullRequestAttention(tickets: readonly Ticket[]) {
     if (!active) return;
     let stopped = false;
     let unlisten: (() => void) | undefined;
-    void listen("pull-request-observations-changed", () => {
+    void listenForPullRequestObservations(() => {
       if (!stopped) setCacheVersion((current) => current + 1);
     })
       .then((unsubscribe) => {
