@@ -494,9 +494,12 @@ impl GithubPullRequestRefresher {
             return Ok(changed);
         }
 
-        // The next scheduled pass can use the verification and first PR slots
-        // together. Spending the only available slot on verification can starve PRs.
-        if matches!(trigger, Trigger::Scheduled) && !self.has_budget(scope.fingerprint, 2) {
+        // A scheduled check needs both verification and a PR read. Wait for
+        // enough budget for both and for any shared transport pause to end.
+        if matches!(trigger, Trigger::Scheduled)
+            && (scope.github.pull_request_shared_retry_until().is_some()
+                || !self.has_budget(scope.fingerprint, 2))
+        {
             return Ok(false);
         }
         let attempt = scope.cache.reserve_attempt(started)?;
@@ -513,14 +516,14 @@ impl GithubPullRequestRefresher {
                     return scope.revoke(watches, attempt, now);
                 }
                 let retry = retry_at(Some(&problem));
-                scope.cache.remember_hold(
+                let mut changed = scope.cache.remember_hold(
                     retry,
                     retry.is_none().then_some(now + VERIFICATION_RETRY_INTERVAL),
                 )?;
                 if retry.is_none() {
-                    return Ok(report_transient_problem(watches, needed, problem));
+                    changed |= report_transient_problem(watches, needed, problem);
+                    return Ok(changed);
                 }
-                let mut changed = false;
                 for index in needed {
                     let (key, cached) = &mut watches[index];
                     changed |= save_problem(scope, key, cached, problem.clone(), attempt)?;
@@ -596,6 +599,7 @@ impl GithubPullRequestRefresher {
                         cached.observation = None;
                     }
                     if let Some(retry) = retry_at(Some(&problem)) {
+                        // The watch readback below also announces the new hold.
                         scope.cache.remember_hold(Some(retry), None)?;
                         rate_limit = Some(problem.clone());
                     }

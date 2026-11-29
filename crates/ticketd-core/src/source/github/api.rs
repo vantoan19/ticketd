@@ -284,7 +284,7 @@ impl Api {
         let now = Instant::now();
         let stop = deadline.map_or(now + TIMEOUT, |deadline| (now + TIMEOUT).min(deadline));
         let bucket = (host.to_owned(), operation.bucket(endpoint));
-        self.check_rate_limit(&bucket, self.credential_fingerprint().as_ref())?;
+        // Resolve the token first so a shared pause can't mask its primary reset.
         let (token, fingerprint) = self.credential(host, request_timeout(stop, operation)?)?;
         let cache_key =
             (operation == Operation::Read && !endpoint.ends_with("/user")).then(|| CacheKey {
@@ -320,10 +320,10 @@ impl Api {
 
         let mut backoffs = [Duration::from_millis(250), Duration::from_secs(1)].into_iter();
         loop {
-            self.check_rate_limit(&bucket, Some(&fingerprint))?;
+            self.check_rate_limit(&bucket, &fingerprint)?;
             if let Some(budget) = &self.request_budget {
                 budget(stop)?;
-                self.check_rate_limit(&bucket, Some(&fingerprint))?;
+                self.check_rate_limit(&bucket, &fingerprint)?;
             }
             let timeout = request_timeout(stop, operation)?;
             let result = self.transport.send(&request, timeout);
@@ -411,23 +411,26 @@ impl Api {
         }
     }
 
-    pub(super) fn shared_retry_until(
+    pub(super) fn retry_until(
         &self,
         host: &str,
         endpoint: &str,
         operation: Operation,
+        fingerprint: Option<&[u8; 32]>,
     ) -> Option<Instant> {
         let state = self.state.lock().ok()?;
-        state
+        let limits = state
             .limits
-            .get(&(host.to_owned(), operation.bucket(endpoint)))?
+            .get(&(host.to_owned(), operation.bucket(endpoint)))?;
+        limits
             .shared
+            .max(fingerprint.and_then(|key| limits.primary.get(key).copied()))
     }
 
     fn check_rate_limit(
         &self,
         bucket: &(String, &'static str),
-        fingerprint: Option<&[u8; 32]>,
+        fingerprint: &[u8; 32],
     ) -> Result<(), RequestError> {
         if let Ok(mut state) = self.state.lock() {
             let now = Instant::now();
@@ -438,9 +441,7 @@ impl Api {
             });
             if let Some(limits) = state.limits.get(bucket) {
                 let seconds = |until: Instant| retry_seconds(until.duration_since(now));
-                let primary = fingerprint
-                    .and_then(|key| limits.primary.get(key).copied())
-                    .map(seconds);
+                let primary = limits.primary.get(fingerprint).copied().map(seconds);
                 return rate_limit_result(primary, limits.shared.map(seconds));
             }
         }
@@ -781,6 +782,22 @@ mod tests {
             request(None).map_err(SourceError::from),
             Err(SourceError::RateLimited {
                 retry_after_secs: Some(599..=600),
+            })
+        ));
+        let unbound = api
+            .clone()
+            .with_request_budget(|_| panic!("a paused request must not spend its budget"));
+        assert!(matches!(
+            unbound.request(
+                "github.com",
+                "https://api.github.com/graphql",
+                Operation::GraphQl,
+                Some(b"{}"),
+                None,
+            ),
+            Err(RequestError::CombinedRateLimit {
+                primary: 599..=600,
+                shared: 29..=30,
             })
         ));
         assert!(matches!(

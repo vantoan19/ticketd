@@ -192,10 +192,22 @@ impl GithubConnector {
     }
 
     pub(crate) fn pull_request_shared_retry_until(&self) -> Option<Instant> {
+        self.pull_request_retry_until(None)
+    }
+
+    pub(crate) fn pull_request_retry_until(
+        &self,
+        fingerprint: Option<&[u8; 32]>,
+    ) -> Option<Instant> {
         let api = self.api.as_ref()?;
-        api.shared_retry_until(HOST, &format!("{}/user", self.api_url), Operation::Read)
-            .max(api.shared_retry_until(HOST, &self.graphql_url(), Operation::GraphQl))
-            .filter(|until| *until > Instant::now())
+        api.retry_until(
+            HOST,
+            &format!("{}/user", self.api_url),
+            Operation::Read,
+            fingerprint,
+        )
+        .max(api.retry_until(HOST, &self.graphql_url(), Operation::GraphQl, fingerprint))
+        .filter(|until| *until > Instant::now())
     }
 
     pub(crate) fn matches_pull_request_credential(

@@ -594,9 +594,10 @@ impl Workspace {
         if let Some(mut scope) = pull_request_scope {
             let next_offset = (scope.keys.len() > PAGE).then(|| options.offset + PAGE as u32);
             scope.keys.truncate(PAGE);
+            let watches =
+                self.cached_pull_requests(scope, &GithubConnector::for_pull_requests(), &Utc::now)?;
             let now = Utc::now();
-            let items = self
-                .cached_pull_requests(scope, &GithubConnector::for_pull_requests(), &Utc::now)?
+            let items = watches
                 .into_iter()
                 .map(|watch| ContextPullRequest::from_watch(watch, now))
                 .collect();

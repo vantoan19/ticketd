@@ -229,10 +229,12 @@ function PullRequestNotice({
           <span>
             {" "}
             Retry at{" "}
-            <time dateTime={problem.retry_at}>
-              {formatDateTime(problem.retry_at, "medium")}
-            </time>
-            .
+            <span className="inline-block max-w-full">
+              <time dateTime={problem.retry_at}>
+                {formatDateTime(problem.retry_at, "medium")}
+              </time>
+              .
+            </span>
           </span>
         )}
       </AlertDescription>

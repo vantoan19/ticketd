@@ -16,6 +16,7 @@ export function pullRequestId(key: GithubPullRequestKey) {
 type Watches = Map<string, GithubPullRequestWatch>;
 
 const empty: Watches = new Map();
+const MAX_TIMEOUT_DELAY = 2_147_483_647;
 
 function indexWatches(watches: GithubPullRequestWatch[]): Watches {
   return new Map(watches.map((watch) => [pullRequestId(watch.key), watch]));
@@ -30,7 +31,15 @@ function checkedLater(first: string, second: string) {
   return fraction(first) > fraction(second);
 }
 
+function retryDeadline(watch: GithubPullRequestWatch | undefined) {
+  const problem = watch?.problem;
+  return problem?.kind === "rate_limited" && problem.retry_at
+    ? Date.parse(problem.retry_at)
+    : Infinity;
+}
+
 function mergeConcurrentWatches(cached: Watches, refreshed: Watches) {
+  const now = Date.now();
   const watches: Watches = new Map();
   let recheck = false;
   for (const id of new Set([...cached.keys(), ...refreshed.keys()])) {
@@ -40,6 +49,13 @@ function mergeConcurrentWatches(cached: Watches, refreshed: Watches) {
     // that orders the invalidation. Hide the disputed result until a cache
     // read begun after both responses can verify it.
     if (!fromCache?.observation || !fromRefresh?.observation) {
+      const refreshRetry = retryDeadline(fromRefresh);
+      if (refreshRetry < now && refreshRetry !== retryDeadline(fromCache)) {
+        // A slow refresh can return the pause that prompted our later cache read.
+        if (fromCache && !fromCache.observation) watches.set(id, fromCache);
+        recheck = true;
+        continue;
+      }
       const unavailable = fromCache?.observation
         ? fromRefresh
         : fromRefresh?.observation || fromCache?.problem
@@ -156,18 +172,41 @@ export function useLinkedPullRequests(
     let checking = true;
     let duringCheck: Watches | "pending" | "failed" | undefined;
     let refreshed: Watches | undefined;
+    let retryTimer: number | undefined;
+    const checkedRetryDeadlines = new Set<number>();
+
+    function scheduleRetryRead(watches: Watches, now: number) {
+      window.clearTimeout(retryTimer);
+      let retryAt = Infinity;
+      for (const watch of watches.values()) {
+        const deadline = retryDeadline(watch);
+        if (deadline < retryAt && !checkedRetryDeadlines.has(deadline)) {
+          retryAt = deadline;
+        }
+      }
+      if (!Number.isFinite(retryAt)) return;
+      // A short transport pause can begin and end between scheduler ticks.
+      // Wait through this millisecond because the bridge can send finer timestamps.
+      const wait = Math.min(Math.max(0, retryAt + 1 - now), MAX_TIMEOUT_DELAY);
+      retryTimer = window.setTimeout(() => {
+        const currentTime = Date.now();
+        if (currentTime <= retryAt) {
+          scheduleRetryRead(watches, currentTime);
+          return;
+        }
+        checkedRetryDeadlines.add(retryAt);
+        void readCache(true);
+      }, wait);
+    }
+
     function report(
       watches: Watches,
       phase: "refreshing" | "ready" | "failed",
     ) {
-      if (!canceled)
-        setResult({
-          key,
-          identity: scope,
-          phase,
-          now: Date.now(),
-          watches,
-        });
+      if (canceled) return;
+      const now = Date.now();
+      setResult({ key, identity: scope, phase, now, watches });
+      scheduleRetryRead(watches, now);
     }
     function reportCheck(refreshed: Watches) {
       if (duringCheck === "pending") {
@@ -188,10 +227,10 @@ export function useLinkedPullRequests(
         if (recheck) void readCache();
       }
     }
-    async function readCache(fromEvent = false) {
+    async function readCache(revalidate = false) {
       if (canceled) return;
       const sequence = ++cacheReads;
-      const concurrent = fromEvent && (checking || duringCheck === "pending");
+      const concurrent = revalidate && (checking || duringCheck === "pending");
       if (concurrent) duringCheck = "pending";
       try {
         const watches = indexWatches(
@@ -243,6 +282,7 @@ export function useLinkedPullRequests(
     void check();
     return () => {
       canceled = true;
+      window.clearTimeout(retryTimer);
       stop?.();
     };
   }, [activeKey, force, identity, reference, visible]);
@@ -265,7 +305,10 @@ export function useLinkedPullRequests(
   useEffect(() => {
     if (!Number.isFinite(nextExpiry)) return;
     const scheduledAt = Date.now();
-    const wait = Math.min(Math.max(0, nextExpiry - scheduledAt), 2_147_483_647);
+    const wait = Math.min(
+      Math.max(0, nextExpiry - scheduledAt),
+      MAX_TIMEOUT_DELAY,
+    );
     const timer = window.setTimeout(() => {
       setResult((latest) =>
         latest === result && latest

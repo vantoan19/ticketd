@@ -260,6 +260,7 @@ test("discloses check details for the current revision while the review stays in
         { ...build, id: "run-2", name: "Tests", state: "running" },
         build,
         { ...build, id: "run-3", name: "Lint", state: "neutral" },
+        { ...build, id: "run-6", name: "Deploy", state: "queued" },
       ],
     },
     {
@@ -359,7 +360,14 @@ test("discloses check details for the current revision while the review stays in
   );
   expect(
     reported.getAllByRole("listitem").map((item) => item.textContent),
-  ).toEqual(["BuildFailed", "TestsRunning"]);
+  ).toEqual(["BuildFailed", "TestsRunning", "DeployQueued"]);
+  for (const check of reported.getAllByRole("button")) {
+    expect(
+      check
+        .querySelector('[data-icon="inline-start"]')
+        ?.getAttribute("aria-hidden"),
+    ).toBe("true");
+  }
   const firstCheck = reported.getByRole("button", { name: /Build/ });
   firstCheck.focus();
   await user.keyboard("[Escape]");
@@ -626,7 +634,9 @@ test("a foreground ticket rereads the cache when scheduled observations change",
   act(() => observationsChanged?.());
   const retryTime = await screen.findByText(formatDateTime(retryAt, "medium"));
   expect(retryTime.getAttribute("datetime")).toBe(retryAt);
-  expect(retryTime.parentElement?.textContent).toContain("Retry at");
+  expect(retryTime.closest('[role="status"]')?.textContent).toContain(
+    "Retry at",
+  );
 
   revalidationFailed = true;
   act(() => observationsChanged?.());
@@ -641,6 +651,123 @@ test("a foreground ticket rereads the cache when scheduled observations change",
     { reference, foreground: false },
   );
 });
+
+test.each([
+  { scenario: "transport pause", stillPaused: false, delayRefresh: false },
+  { scenario: "persisted pause", stillPaused: true, delayRefresh: false },
+  { scenario: "delayed cold refresh", stillPaused: false, delayRefresh: true },
+])(
+  "rereads the cache at a retry deadline for a $scenario",
+  async ({ stillPaused, delayRefresh }) => {
+    vi.useFakeTimers();
+    const time = "2026-11-29T10:00:00Z";
+    vi.setSystemTime(new Date(time));
+    const retryAt = "2026-11-29T10:00:01Z";
+    const reference = "T-KQ9";
+    const key = { repository: "upstream/repo", number: 5 };
+    let wasPaused = false;
+    let finishRefresh: (() => void) | undefined;
+    bridge.invoke.mockImplementation((command, args) => {
+      if (command === "ticket_evidence_page") {
+        return Promise.resolve({
+          total: 1,
+          ordinary_total: 0,
+          items: [],
+          pull_requests: [
+            {
+              key,
+              evidence: [
+                {
+                  id: "a",
+                  kind: "pull_request",
+                  name: "Saved pull request",
+                  value: "https://github.com/upstream/repo/pull/5",
+                  editing_agent: null,
+                  created_at: time,
+                  updated_at: time,
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (command === "ticket_pull_requests") {
+        wasPaused ||= args.mode === "refresh";
+        const paused =
+          wasPaused && (stillPaused || Date.now() <= Date.parse(retryAt));
+        const watches = [
+          {
+            key,
+            observation: delayRefresh
+              ? null
+              : {
+                  title: "Cached pull request",
+                  state: "open",
+                  ended_at: null,
+                  last_checked_at: time,
+                },
+            problem: paused
+              ? { kind: "rate_limited", retry_at: retryAt }
+              : null,
+            login: "reader",
+          },
+        ];
+        if (delayRefresh && args.mode === "refresh") {
+          return new Promise((resolve) => {
+            finishRefresh = () => resolve(watches);
+          });
+        }
+        return Promise.resolve(watches);
+      }
+      return Promise.resolve(null);
+    });
+
+    await act(async () => {
+      render(<OpenEvidence reference={reference} />);
+    });
+    if (delayRefresh) wasPaused = true;
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Refresh pull requests" }),
+      );
+    });
+    expect(screen.getByText("GitHub has paused requests.")).toBeTruthy();
+
+    bridge.invoke.mockClear();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(bridge.invoke).not.toHaveBeenCalledWith(
+      "ticket_pull_requests",
+      expect.anything(),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(Boolean(screen.queryByText("GitHub has paused requests."))).toBe(
+      stillPaused,
+    );
+    const title = delayRefresh ? "Saved pull request" : "Cached pull request";
+    expect(
+      screen.getByRole("button", { name: `Open ${title} on GitHub` }),
+    ).toBeTruthy();
+    if (delayRefresh) {
+      expect(finishRefresh).toBeDefined();
+      await act(async () => finishRefresh?.());
+      expect(screen.queryByText("GitHub has paused requests.")).toBeNull();
+    }
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    const cachedRead = ["ticket_pull_requests", { reference, mode: "cached" }];
+    expect(
+      bridge.invoke.mock.calls.filter(
+        ([command]) => command === "ticket_pull_requests",
+      ),
+    ).toEqual(delayRefresh ? [cachedRead, cachedRead] : [cachedRead]);
+  },
+);
 
 test("an open pull request becomes historical when its cached observation expires", async () => {
   vi.useFakeTimers();

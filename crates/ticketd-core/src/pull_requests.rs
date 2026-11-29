@@ -409,26 +409,18 @@ impl Workspace {
         }
         // Project the in-memory deadline onto UTC after the credential checks,
         // sampling the monotonic and wall clocks together.
-        let shared_retry = github.pull_request_shared_retry_until().and_then(|until| {
-            let remaining = until.checked_duration_since(Instant::now())?;
-            clock().checked_add_signed(TimeDelta::from_std(remaining).ok()?)
-        });
+        let retry = github
+            .pull_request_retry_until(Some(&fingerprint))
+            .and_then(|until| {
+                let remaining = until.checked_duration_since(Instant::now())?;
+                clock().checked_add_signed(TimeDelta::from_std(remaining).ok()?)
+            });
         Ok(watches
             .into_iter()
             .map(|(key, cached)| {
                 let mut watch = cached.present(key, pin);
-                if let Some(retry) = shared_retry {
-                    match &mut watch.problem {
-                        Some(GithubPullRequestProblem::RateLimited { retry_at }) => {
-                            *retry_at = (*retry_at).max(Some(retry));
-                        }
-                        Some(problem) if hides_observation(problem) => {}
-                        _ => {
-                            watch.problem = Some(GithubPullRequestProblem::RateLimited {
-                                retry_at: Some(retry),
-                            });
-                        }
-                    }
+                if let Some(retry) = retry {
+                    apply_rate_limit(&mut watch.problem, retry);
                 }
                 watch
             })
@@ -528,6 +520,20 @@ fn hides_observation(problem: &GithubPullRequestProblem) -> bool {
             | GithubPullRequestProblem::ProjectLoginUnavailable
             | GithubPullRequestProblem::LoginChanged
     )
+}
+
+fn apply_rate_limit(problem: &mut Option<GithubPullRequestProblem>, retry: DateTime<Utc>) {
+    match problem {
+        Some(GithubPullRequestProblem::RateLimited { retry_at }) => {
+            *retry_at = (*retry_at).max(Some(retry));
+        }
+        Some(problem) if hides_observation(problem) => {}
+        _ => {
+            *problem = Some(GithubPullRequestProblem::RateLimited {
+                retry_at: Some(retry),
+            });
+        }
+    }
 }
 
 fn sign_in_problem(pin: Option<&str>) -> GithubPullRequestProblem {

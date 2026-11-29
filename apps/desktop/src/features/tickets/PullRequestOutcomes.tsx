@@ -133,6 +133,13 @@ const checkStates = {
   unknown: { group: "other", label: "Unknown" },
 } as const;
 
+const checkRowIcons = {
+  failure: CircleX,
+  running: LoaderCircle,
+  pending: CircleDashed,
+  other: null,
+};
+
 const checkLabels = {
   pending: "Checks pending",
   running: "Checks running",
@@ -301,6 +308,7 @@ function CheckRow({
     [restoreFocus],
   );
   const { group, label } = checkStates[check.state];
+  const CheckIcon = checkRowIcons[group];
   return (
     <li className="pull-request-check-row">
       <Button
@@ -311,10 +319,11 @@ function CheckRow({
         className="w-fit min-w-0 max-w-full justify-start"
         onClick={() => openLink(url)}
       >
-        {group === "failure" && (
-          <CircleX
+        {CheckIcon && (
+          <CheckIcon
             aria-hidden="true"
             data-icon="inline-start"
+            data-check-group={group}
             className="pull-request-check-icon"
             data-stale={stale ? "" : undefined}
           />

@@ -55,7 +55,15 @@
   border-block-start: 1px solid var(--border);
 }
 
+.pull-request-check-icon {
+  color: var(--muted-foreground);
+}
+
 .pull-request-check-failure:not([data-stale]),
-.pull-request-check-icon:not([data-stale]) {
+.pull-request-check-icon[data-check-group="failure"]:not([data-stale]) {
   color: var(--error-foreground);
+}
+
+.pull-request-check-icon[data-check-group="running"]:not([data-stale]) {
+  animation: var(--animate-spin);
 }

@@ -1202,7 +1202,12 @@ fn scheduled_watches_announce_a_shared_rate_limit_once() {
         let limited = limit.clone();
         let limited_calls = Arc::new(AtomicUsize::new(0));
         let counted = limited_calls.clone();
+        let account_calls = Arc::new(AtomicUsize::new(0));
+        let accounts = Arc::clone(&account_calls);
         let connector = github("scheduled-pause", move |request: &HttpRequest| {
+            if request.url.ends_with("/user") {
+                accounts.fetch_add(1, Ordering::Relaxed);
+            }
             if limited.load(Ordering::Relaxed) && request.url.ends_with(limited_endpoint) {
                 counted.fetch_add(1, Ordering::Relaxed);
                 return Ok(HttpResponse {
@@ -1233,7 +1238,29 @@ fn scheduled_watches_announce_a_shared_rate_limit_once() {
         assert_eq!(cached.observation.is_some(), warm);
         elapsed.store(305, Ordering::Relaxed);
         assert!(!refresher.tick(&workspace, foreground, &connector).unwrap());
+        let initial_account_calls = if warm { 2 } else { 1 };
+        assert_eq!(
+            account_calls.load(Ordering::Relaxed),
+            initial_account_calls,
+            "scheduled verification must wait during a shared pause"
+        );
+
+        let manual = refresher
+            .read_ticket(
+                &workspace,
+                &ticket.reference,
+                GithubPullRequestRead::Refresh,
+                &connector,
+            )
+            .unwrap()
+            .remove(0);
+        assert_shared_retry(&manual, started + TimeDelta::seconds(305), 30);
         assert_eq!(limited_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            account_calls.load(Ordering::Relaxed),
+            initial_account_calls + usize::from(warm),
+            "manual refresh can still verify access during a GraphQL pause"
+        );
     }
 }
 
@@ -1253,6 +1280,93 @@ fn assert_shared_retry(
         "expected a deadline within {retry_after}s of {now}, got {retry}"
     );
     retry
+}
+
+#[test]
+fn a_scheduled_primary_pause_updates_a_finished_tickets_cached_watch() {
+    use std::sync::Arc;
+
+    use chrono::{TimeDelta, Utc};
+
+    use crate::{
+        GithubPullRequestProblem, Status, TicketPatch, pull_requests::GithubPullRequestRefresher,
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let finished = linked_ticket(&mut workspace);
+    let started = Utc::now();
+    let elapsed = Arc::new(AtomicUsize::new(0));
+    let clock = Arc::clone(&elapsed);
+    let refresher = GithubPullRequestRefresher::new(move || {
+        started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
+    });
+    let online = github("scheduled-primary-pause", PrivatePullRequest);
+    assert!(refresher.tick(&workspace, None, &online).unwrap());
+    workspace
+        .change_ticket(
+            &finished.reference,
+            TicketPatch {
+                status: Some(Status::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let active = workspace.create_ticket("Active PR").unwrap();
+    workspace
+        .add_evidence(
+            &active.reference,
+            EvidenceInput {
+                kind: EvidenceKind::PullRequest,
+                name: "Active PR".into(),
+                value: "https://github.com/upstream/repo/pull/6".into(),
+                editing_agent: None,
+            },
+        )
+        .unwrap();
+
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&requests);
+    let limited = github("scheduled-primary-pause", move |request: &HttpRequest| {
+        assert!(request.url.ends_with("/user"));
+        counted.fetch_add(1, Ordering::Relaxed);
+        Ok(HttpResponse {
+            status: 403,
+            headers: [("x-ratelimit-remaining".into(), "0".into())].into(),
+            ..Default::default()
+        })
+    });
+    let cached = || {
+        refresher
+            .read_ticket(
+                &workspace,
+                &finished.reference,
+                GithubPullRequestRead::Cached,
+                &limited,
+            )
+            .unwrap()
+            .remove(0)
+    };
+    let original = cached();
+    assert!(original.observation.is_some());
+    assert!(original.problem.is_none());
+
+    elapsed.store(5, Ordering::Relaxed);
+    let foreground = Some(finished.reference.as_str());
+    let changed = refresher.tick(&workspace, foreground, &limited).unwrap();
+    let paused = cached();
+    assert_eq!(paused.observation, original.observation);
+    assert_eq!(paused.attempt_order, original.attempt_order);
+    assert!(matches!(
+        paused.problem,
+        Some(GithubPullRequestProblem::RateLimited { retry_at: Some(_) })
+    ));
+    assert!(changed, "the new credential pause must notify Evidence");
+
+    elapsed.store(10, Ordering::Relaxed);
+    assert!(!refresher.tick(&workspace, foreground, &limited).unwrap());
+    assert_eq!(cached().problem, paused.problem);
+    assert_eq!(requests.load(Ordering::Relaxed), 1);
 }
 
 #[test]
@@ -1360,6 +1474,116 @@ fn a_shared_rate_limit_visible_on_cache_reads_does_not_survive_restart() {
             assert!(recovered.problem.is_none());
             assert!(recovered.observation.is_some());
         }
+    }
+}
+
+#[test]
+fn cached_watches_use_the_selected_credentials_primary_rate_limit() {
+    use std::sync::{Arc, atomic::AtomicBool};
+
+    use chrono::{TimeDelta, Utc};
+
+    use super::api::{Operation, RequestError};
+    use crate::{GithubPullRequestProblem, pull_requests::GithubPullRequestRefresher};
+
+    for (endpoint, operation) in [("/user", Operation::Read), ("/graphql", Operation::GraphQl)] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+        let ticket = linked_ticket(&mut workspace);
+        let now = Utc::now();
+        let refresher = GithubPullRequestRefresher::new(move || now);
+        let read = |mode, github: &GithubConnector| {
+            refresher
+                .read_ticket(&workspace, &ticket.reference, mode, github)
+                .unwrap()
+                .remove(0)
+        };
+        // Establish a shorter, durable retry for the selected token.
+        let initial = github("first-fixture-token", |request: &HttpRequest| {
+            if request.url.ends_with("/user") {
+                return Ok(json_response(json!({"login": "reader", "id": 41})));
+            }
+            Ok(pull_request_response(Value::Null))
+        });
+        let warm = read(GithubPullRequestRead::Refresh, &initial);
+        assert!(warm.observation.is_some());
+        let durable = github("first-fixture-token", |_: &HttpRequest| {
+            Ok(HttpResponse {
+                status: 403,
+                headers: [("x-ratelimit-remaining".into(), "0".into())].into(),
+                ..Default::default()
+            })
+        });
+        let stored = read(GithubPullRequestRead::Refresh, &durable);
+        assert_eq!(
+            stored.problem,
+            Some(GithubPullRequestProblem::RateLimited {
+                retry_at: Some(now + TimeDelta::minutes(1)),
+            })
+        );
+        let switched = Arc::new(AtomicBool::new(false));
+        let active = switched.clone();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let api = Api::new(
+            move |_, _, _| {
+                Ok(Secret::new(if active.load(Ordering::Relaxed) {
+                    "second-fixture-token"
+                } else {
+                    "first-fixture-token"
+                }))
+            },
+            move |_: &HttpRequest| {
+                counted.fetch_add(1, Ordering::Relaxed);
+                Ok(HttpResponse {
+                    status: 429,
+                    headers: [
+                        ("x-ratelimit-remaining".into(), "0".into()),
+                        (
+                            "x-ratelimit-reset".into(),
+                            (Utc::now().timestamp() + 120).to_string(),
+                        ),
+                        ("retry-after".into(), "30".into()),
+                    ]
+                    .into(),
+                    ..Default::default()
+                })
+            },
+        );
+        // A different workflow recorded both limits in the shared transport.
+        assert!(matches!(
+            api.request(
+                "github.com",
+                &format!("{DEFAULT_API_URL}{endpoint}"),
+                operation,
+                None,
+                None
+            ),
+            Err(RequestError::CombinedRateLimit { .. })
+        ));
+        let connector = GithubConnector::using_api(DEFAULT_API_URL.into(), api);
+        let selected = read(GithubPullRequestRead::Cached, &connector);
+        let Some(GithubPullRequestProblem::RateLimited {
+            retry_at: Some(retry),
+        }) = selected.problem
+        else {
+            panic!("expected a credential retry deadline");
+        };
+        assert!(retry > now + TimeDelta::seconds(90));
+        assert!(retry <= now + TimeDelta::minutes(2));
+        assert_eq!(selected.observation, stored.observation);
+        assert_eq!(selected.attempt_order, stored.attempt_order);
+
+        switched.store(true, Ordering::Relaxed);
+        let other = read(GithubPullRequestRead::Cached, &connector);
+        assert_shared_retry(&other, now, 30);
+        assert!(other.observation.is_none());
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+        let offline = github("first-fixture-token", Offline);
+        let saved = read(GithubPullRequestRead::Cached, &offline);
+        assert_eq!(saved.problem, stored.problem);
+        assert_eq!(saved.attempt_order, stored.attempt_order);
     }
 }
 
@@ -1627,7 +1851,7 @@ fn cold_watches_back_off_when_github_cannot_verify_the_shared_credential() {
             ..Default::default()
         })
     });
-    assert!(!refresher.tick(&workspace, None, &unavailable).unwrap());
+    assert!(refresher.tick(&workspace, None, &unavailable).unwrap());
     let after_first_attempt = account_requests.load(Ordering::Relaxed);
     assert!(after_first_attempt > 0);
 

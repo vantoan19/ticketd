@@ -6,7 +6,9 @@ use rusqlite::{
 };
 use sha2::{Digest, Sha256};
 
-use super::{CachedWatch, GithubPullRequest, GithubPullRequestProblem, sign_in_problem};
+use super::{
+    CachedWatch, GithubPullRequest, GithubPullRequestProblem, apply_rate_limit, sign_in_problem,
+};
 use crate::Error;
 
 fn path(workspace: &Connection) -> Result<PathBuf, Error> {
@@ -234,8 +236,12 @@ impl Account {
                         return Ok(revoked_watch(login));
                     }
                     let mut cached = self.get(key, login)?;
-                    if cached.problem.is_none() {
-                        cached.problem = hold.clone();
+                    match &hold {
+                        Some(GithubPullRequestProblem::RateLimited {
+                            retry_at: Some(retry),
+                        }) => apply_rate_limit(&mut cached.problem, *retry),
+                        _ if cached.problem.is_none() => cached.problem.clone_from(&hold),
+                        _ => {}
                     }
                     Ok(cached)
                 })
@@ -292,21 +298,24 @@ impl Account {
         &self,
         retry: Option<DateTime<Utc>>,
         verification_retry: Option<DateTime<Utc>>,
-    ) -> Result<(), Error> {
-        self.cache.execute(
+    ) -> Result<bool, Error> {
+        let rows = self.cache.execute(
             "INSERT INTO pull_request_credential_state (credential, retry_at, verification_retry_at)
              VALUES (?1, ?2, ?3)
              ON CONFLICT(credential) DO UPDATE SET
-               retry_at = CASE WHEN ?2 IS NULL THEN retry_at ELSE MAX(COALESCE(retry_at, 0), ?2) END,
+               retry_at = CASE WHEN ?2 IS NULL THEN retry_at
+                 ELSE MAX(COALESCE(retry_at, ?2), ?2) END,
                verification_retry_at = CASE WHEN ?3 IS NULL THEN verification_retry_at
-                 ELSE MAX(COALESCE(verification_retry_at, 0), ?3) END",
+                 ELSE MAX(COALESCE(verification_retry_at, ?3), ?3) END
+             WHERE (?2 IS NOT NULL AND (retry_at IS NULL OR ?2 > retry_at))
+                OR (?3 IS NOT NULL AND (verification_retry_at IS NULL OR ?3 > verification_retry_at))",
             params![
                 self.key,
                 retry.map(|time| time.timestamp_micros()),
                 verification_retry.map(|time| time.timestamp_micros()),
             ],
         )?;
-        Ok(())
+        Ok(rows != 0)
     }
 
     pub(super) fn remember_verification(&self, attempt: Attempt) -> Result<bool, Error> {
