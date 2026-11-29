@@ -33,6 +33,7 @@ import {
   type LinkedRecord,
   type NewWorktree,
   type WorktreeBranchChoices,
+  type WorktreeFolder,
   type Suggestion,
   type ProjectRef,
 } from "@/features/chats/client";
@@ -180,9 +181,16 @@ export function NewChat({
   const [suggestedBranch] = useState(() =>
     suggestBranch(start && "ticket" in start ? start.ticket.reference : ""),
   );
-  const chooseFolder = (path: string | null) => {
+  const [pickedWorktree, setPickedWorktree] = useState<WorktreeFolder | null>(
+    null,
+  );
+  const chooseFolder = (
+    path: string | null,
+    worktree: WorktreeFolder | null = null,
+  ) => {
     rememberFolderChoice(path);
     setFolder(path);
+    setPickedWorktree(worktree);
     setFolderMissing(false);
   };
   const [links, setLinks] = useState<LinkedRecord[]>(() =>
@@ -278,6 +286,23 @@ export function NewChat({
     };
   }, [client, probe]);
   const workspaceChange = useWorkspaceChange();
+  const [worktreeFolders, setWorktreeFolders] = useState<WorktreeFolder[]>([]);
+  useEffect(() => {
+    let current = true;
+    void client.worktreeFolders().then(
+      (folders) => current && setWorktreeFolders(folders),
+      () => current && setWorktreeFolders([]),
+    );
+    return () => {
+      current = false;
+    };
+  }, [client, seenFocus, workspaceChange]);
+  const selectedWorktree = folder
+    ? (pickedWorktree ??
+      worktreeFolders.find(
+        ({ path }) => withoutVerbatim(path) === withoutVerbatim(folder),
+      ))
+    : null;
   // The folder's Project, for its icon on the folder button.
   const [projectOf, setProjectOf] = useState<{
     folder: string;
@@ -311,7 +336,9 @@ export function NewChat({
     };
   }, [client, folder, seenFocus, workspaceChange]);
   const branchChoices =
-    worktreeChoices?.folder === folder ? worktreeChoices.choices : null;
+    !selectedWorktree && worktreeChoices?.folder === folder
+      ? worktreeChoices.choices
+      : null;
   const configured = worktreeDraft?.folder === folder ? worktreeDraft : null;
   const worktreeOptions =
     configured?.options ??
@@ -319,7 +346,7 @@ export function NewChat({
       base_ref: branchChoices.default_ref,
       branch: suggestedBranch,
     });
-  const worktreeEnabled = configured?.enabled ?? false;
+  const worktreeEnabled = !selectedWorktree && (configured?.enabled ?? false);
   const creatingWorktree =
     saving && Boolean(pendingCreate?.request.new_worktree);
   // A folder restored from context or preferences may have moved since then.
@@ -399,7 +426,8 @@ export function NewChat({
     setPicks((known) => ({ ...known, [harness.id]: next }));
     rememberPick(harness.id, next);
   };
-  const folderName = folder?.split(/[\\/]/).filter(Boolean).at(-1);
+  const folderName =
+    selectedWorktree?.branch ?? folder?.split(/[\\/]/).filter(Boolean).at(-1);
   const codex = harness?.id === "codex";
   const canListSkills = codex && ready;
   const { commands, openers } = useCodexCommands(
@@ -482,7 +510,7 @@ export function NewChat({
       draft.setPendingCreate({
         ...pending,
         failure: describeFailure(reason, "start the Chat", {
-          readable: Boolean(request.new_worktree),
+          readable: Boolean(request.new_worktree || request.worktree_id),
         }),
       });
       throw reason;
@@ -612,7 +640,10 @@ export function NewChat({
                   const chosen = links.map(({ kind, id }) => ({ kind, id }));
                   const requestInput = {
                     harness_id: harness.id,
-                    folder,
+                    folder: selectedWorktree?.path ?? folder,
+                    ...(selectedWorktree && {
+                      worktree_id: selectedWorktree.id,
+                    }),
                     ...(worktreeEnabled &&
                       worktreeOptions && {
                         new_worktree: {
@@ -728,6 +759,12 @@ export function NewChat({
                         folder,
                         recent,
                         onScratch: () => chooseFolder(null),
+                        worktrees: worktreeFolders,
+                        tickets: currentLinks.filter(
+                          (record) => record.kind === "ticket",
+                        ),
+                        onWorktree: (worktree) =>
+                          chooseFolder(worktree.path, worktree),
                       }}
                       onPick={chooseFolder}
                       onBrowseError={(reason) =>

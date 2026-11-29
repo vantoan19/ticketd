@@ -24,6 +24,7 @@ import {
   type LinkedRecord,
   projectRefSchema,
   worktreeBranchChoicesSchema,
+  worktreeFolderSchema,
 } from "@/features/chats/client";
 import { projectSchema } from "@/lib/api/client";
 import { typedReference } from "@/features/tickets/ticket-references";
@@ -245,6 +246,8 @@ export function createHostChatClient(
       worktreeBranchChoicesSchema
         .nullable()
         .parse(await call("chat_worktree_branch_choices", { path })),
+    worktreeFolders: async () =>
+      z.array(worktreeFolderSchema).parse(await call("chat_worktree_folders")),
     folderUse: async (path) =>
       z
         .number()

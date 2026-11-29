@@ -1191,6 +1191,7 @@ export function createMockChatClient(
     listProjectFolders: async () => client.projectCheckouts,
     folderProject: async (path) => client.folderProjects.get(path) ?? null,
     worktreeBranchChoices: async () => null,
+    worktreeFolders: async () => [],
     projectFolder: async (id) => client.projectFolders.get(id) ?? null,
     folderUse: async (path) =>
       [...chats.values()].filter((entry) => entry.chat.folder.path === path)

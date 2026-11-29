@@ -149,6 +149,7 @@ impl Fixture {
             harness_id: self.fake.harness().key.as_str().to_owned(),
             folder: Some(self.dir.path().to_string_lossy().into_owned()),
             new_worktree: None,
+            worktree_id: None,
             links: Vec::new(),
             message: message.to_owned(),
             attachments: Vec::new(),
@@ -5609,4 +5610,124 @@ async fn first_send_retries_a_failed_launch_in_the_same_owned_worktree() {
         f.core().list_chats(ChatListFilter::Active).unwrap().len(),
         1
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn reuse_keeps_the_worktree_and_chat_history_through_folder_recovery() {
+    let f = Fixture::new().await;
+    let mut workspace = f.core();
+    let source = f.dir.path().join("source");
+    std::fs::create_dir(&source).unwrap();
+    for args in [
+        &["init", "-b", "main"][..],
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--allow-empty",
+            "--no-gpg-sign",
+            "-m",
+            "first",
+        ],
+    ] {
+        let result = std::process::Command::new("git")
+            .current_dir(&source)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    let project = workspace
+        .create_project("Project", source.to_str().unwrap())
+        .unwrap();
+    let ticket = workspace
+        .create_ticket_in_project("Search index", Some(&project.id))
+        .unwrap();
+    let worktree = workspace
+        .create_managed_worktree(
+            uuid::Uuid::new_v4(),
+            &source,
+            Some(&ticket.id),
+            &NewManagedWorktree {
+                base_ref: "main".into(),
+                branch: "search-index".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(f.chats.worktree_folders().unwrap(), [worktree.clone()]);
+    let input: NewChatInput = serde_json::from_value(json!({
+        "command_id": uuid::Uuid::new_v4(),
+        "harness_id": f.fake.harness().key.as_str(),
+        "folder": worktree.path,
+        "worktree_id": worktree.id,
+        "links": [{"kind": "ticket", "id": ticket.id}],
+        "message": "A shared first message"
+    }))
+    .unwrap();
+    let created = f.chats.create(input.clone()).await.unwrap();
+    settle().await;
+    assert_eq!(f.chats.create(input).await.unwrap(), created);
+    let id = &created.chat_id;
+    assert_eq!(workspace.chat_worktree_id(id).unwrap(), Some(worktree.id));
+    assert_eq!(workspace.managed_worktrees().unwrap(), [worktree.clone()]);
+    assert_eq!(
+        f.fake.opens().last().unwrap().working_directory,
+        worktree.path
+    );
+    f.fake.lose_process().await;
+    settle().await;
+
+    f.chats
+        .host()
+        .unwrap()
+        .resume(id, ResumeMode::Native)
+        .await
+        .unwrap();
+    assert_eq!(
+        f.fake.opens().last().unwrap().working_directory,
+        worktree.path
+    );
+    f.fake.lose_process().await;
+    settle().await;
+
+    let moved = f.dir.path().join("moved");
+    std::fs::rename(&worktree.path, moved).unwrap();
+    std::fs::create_dir(&worktree.path).unwrap();
+    f.chats.recheck_folders().await.unwrap();
+    let (opened, _) = f.open(id).await;
+    assert_eq!(
+        opened.snapshot.chat.problem.unwrap().kind,
+        ChatProblemKind::FolderMissing
+    );
+    assert!(
+        opened.snapshot.items.iter().any(
+            |item| matches!(item, Item::User { text, .. } if text == "A shared first message")
+        )
+    );
+    assert!(
+        f.chats
+            .host()
+            .unwrap()
+            .resume(id, ResumeMode::Native)
+            .await
+            .is_err()
+    );
+    f.chats
+        .set_folder(id, source.to_str().unwrap())
+        .await
+        .unwrap();
+    f.chats
+        .host()
+        .unwrap()
+        .resume(id, ResumeMode::Native)
+        .await
+        .unwrap();
+    assert_eq!(f.fake.opens().last().unwrap().working_directory, source);
+    assert_eq!(workspace.chat_worktree_id(id).unwrap(), Some(worktree.id));
 }

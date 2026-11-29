@@ -468,6 +468,38 @@ impl Workspace {
             .map(Option::flatten)
     }
 
+    /// Validates the worktree and the path shown in New Chat for a reuse request.
+    pub fn reuse_managed_worktree(&self, id: Uuid, path: &Path) -> Result<ManagedWorktree, Error> {
+        let checkout = self
+            .managed_worktree(id)?
+            .ok_or_else(|| error("choose a worktree recorded in this Workspace"))?;
+        if path != checkout.path {
+            return Err(error(
+                "the selected folder does not match the saved worktree. Pick it again",
+            ));
+        }
+        checkout.require_available()?;
+        Ok(checkout)
+    }
+
+    /// An attached Chat can recover to another folder without losing its original
+    /// worktree attribution. The original path still needs the recorded identity.
+    pub fn chat_execution_folder_available(&self, chat: &Chat) -> Result<bool, Error> {
+        let folder = Path::new(&chat.execution_folder);
+        if !folder.is_dir() {
+            return Ok(false);
+        }
+        if let Some(id) = self.chat_worktree_id(&chat.id)?
+            && let Some(stored) = self.stored_worktree(id)?
+            && stored.worktree.path == folder
+        {
+            return Ok(self
+                .reconcile_worktree(stored)?
+                .is_some_and(|checkout| checkout.availability == WorktreeAvailability::Available));
+        }
+        Ok(true)
+    }
+
     /// The stable checkout identity attached to a Chat when it was created.
     pub fn chat_worktree_id(&self, chat_id: &str) -> Result<Option<Uuid>, Error> {
         chat_worktree_id(&self.connection, chat_id)

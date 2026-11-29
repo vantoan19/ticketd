@@ -151,6 +151,13 @@ export type ChatStatus = z.infer<typeof chatStatusSchema>;
 export const projectRefSchema = z.object({ id: z.string(), title: z.string() });
 export type ProjectRef = z.infer<typeof projectRefSchema>;
 export type ProjectFolder = { project: ProjectRef; path: string };
+export const worktreeFolderSchema = z.object({
+  id: z.string(),
+  ticket_id: z.string().nullable(),
+  path: z.string(),
+  branch: z.string(),
+});
+export type WorktreeFolder = z.infer<typeof worktreeFolderSchema>;
 export const worktreeBranchChoicesSchema = z.object({
   default_ref: z.string(),
   local_branches: z.array(z.string()),
@@ -1083,6 +1090,7 @@ export interface ChatClient {
   folderProject(path: string): Promise<ProjectRef | null>;
   /** Locally available refs for a registered Git checkout. */
   worktreeBranchChoices(path: string): Promise<WorktreeBranchChoices | null>;
+  worktreeFolders(): Promise<WorktreeFolder[]>;
   /** A Project's folder on this computer, for New Chat when it is linked; null without one. */
   projectFolder(projectId: string): Promise<string | null>;
   /**
@@ -1095,6 +1103,7 @@ export interface ChatClient {
     harness_id: string;
     folder: string | null;
     new_worktree?: NewWorktree;
+    worktree_id?: string;
     links: LinkRef[];
     message: string;
     attachments?: ChatAttachmentInput[];

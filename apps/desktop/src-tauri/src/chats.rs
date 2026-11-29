@@ -22,8 +22,8 @@ use ticketd_core::{
     BackupCheck, Chat, ChatAgentChange, ChatAttachmentContent, ChatCreationReplay, ChatDelivery,
     ChatInputStanding, ChatItem, ChatLink, ChatLinkKind, ChatListFilter, ChatMessage, ChatOwner,
     ChatQueueEdit, ChatRecord, ChatRole, ChatStartPicks, ChatSubmissionIntent, ChatTurnState,
-    MAX_BACKUP_FILE_BYTES, NewChat, NewManagedWorktree, Project, ReviewHandoff, Workspace,
-    WorkspaceGuard, WorktreeBranchChoices,
+    MAX_BACKUP_FILE_BYTES, ManagedWorktree, NewChat, NewManagedWorktree, Project, ReviewHandoff,
+    Workspace, WorkspaceGuard, WorktreeAvailability, WorktreeBranchChoices,
 };
 use tokio::sync::{oneshot, watch};
 
@@ -216,6 +216,9 @@ pub struct NewChatInput {
     pub folder: Option<String>,
     #[serde(default)]
     pub new_worktree: Option<NewManagedWorktree>,
+    /// The stable ID of an existing managed worktree selected in Folder.
+    #[serde(default)]
+    pub worktree_id: Option<uuid::Uuid>,
     pub links: Vec<LinkRef>,
     pub message: String,
     #[serde(default)]
@@ -791,7 +794,7 @@ fn surroundings(
     live: &ChatLive,
     missing_folders: &Mutex<HashSet<String>>,
 ) -> Result<Surroundings, ticketd_core::Error> {
-    let folder_missing = !Path::new(&chat.execution_folder).is_dir();
+    let folder_missing = !workspace.chat_execution_folder_available(chat)?;
     note_folder(missing_folders, &chat.id, folder_missing);
     let shared_with = folder_users
         .iter()
@@ -1726,6 +1729,15 @@ impl Chats {
         Ok(self.workspace()?.worktree_branch_choices(Path::new(path))?)
     }
 
+    pub fn worktree_folders(&self) -> Outcome<Vec<ManagedWorktree>> {
+        Ok(self
+            .workspace()?
+            .managed_worktrees()?
+            .into_iter()
+            .filter(|checkout| checkout.availability == WorktreeAvailability::Available)
+            .collect())
+    }
+
     /// How many Chats outside the trash already use the folder.
     pub fn folder_use(&self, path: &str) -> Outcome<usize> {
         let workspace = self.workspace()?;
@@ -1770,6 +1782,13 @@ impl Chats {
             }
             (_, None) => None,
         };
+        let reuse = input.worktree_id;
+        if reuse.is_some() && (new_worktree.is_some() || input.folder.is_none()) {
+            return Err(failed(
+                "Choose either an existing worktree or a folder to create a new one.",
+            ));
+        }
+        let worktree_id = new_worktree.as_ref().map(|_| request_id).or(reuse);
         let (new_chat, attachments, legacy_saved) = {
             let workspace = self.workspace()?;
             let has_receipt = workspace.has_chat_creation_receipt(&create)?;
@@ -1841,9 +1860,7 @@ impl Chats {
                     ChatCreationReplay::Exact(chat) => (chat, true),
                     ChatCreationReplay::Legacy(chat) => (chat, false),
                 };
-                if workspace.chat_worktree_id(&chat.id)?
-                    != new_worktree.as_ref().map(|_| request_id)
-                {
+                if workspace.chat_worktree_id(&chat.id)? != worktree_id {
                     return Err(ticketd_core::Error::RequestConflict(create.clone()).into());
                 }
                 if workspace
@@ -1876,7 +1893,7 @@ impl Chats {
                     return Err(ticketd_core::Error::UploadLimit { limit }.into());
                 }
             }
-            if legacy_saved.is_none() && !new_chat.folder_managed && new_worktree.is_none() {
+            if legacy_saved.is_none() && !new_chat.folder_managed && worktree_id.is_none() {
                 folder_argument(&new_chat.execution_folder)?;
             }
             (new_chat, attachments, legacy_saved)
@@ -1902,8 +1919,8 @@ impl Chats {
                 )));
             }
         }
-        let in_worktree = new_worktree.is_some();
-        let (chat, attachments, message) = if let Some((source, options)) = new_worktree {
+        let in_worktree = worktree_id.is_some();
+        let (chat, attachments, message) = if let Some(worktree_id) = worktree_id {
             let chats = Arc::clone(self);
             let settings = picks.clone();
             tokio::task::spawn_blocking(move || -> Outcome<_> {
@@ -1914,16 +1931,23 @@ impl Chats {
                 if input.message.trim().is_empty() && attachments.is_empty() {
                     return Err(failed("Enter a message or attach a file before sending."));
                 }
-                let ticket = new_chat
-                    .links
-                    .iter()
-                    .find(|link| link.kind == ChatLinkKind::Ticket);
-                let checkout = workspace.create_managed_worktree(
-                    request_id,
-                    &source,
-                    ticket.map(|link| link.id.as_str()),
-                    &options,
-                )?;
+                let checkout = if let Some((source, options)) = new_worktree {
+                    let ticket = new_chat
+                        .links
+                        .iter()
+                        .find(|link| link.kind == ChatLinkKind::Ticket);
+                    workspace.create_managed_worktree(
+                        request_id,
+                        &source,
+                        ticket.map(|link| link.id.as_str()),
+                        &options,
+                    )?
+                } else {
+                    workspace.reuse_managed_worktree(
+                        worktree_id,
+                        Path::new(&new_chat.execution_folder),
+                    )?
+                };
                 new_chat.execution_folder = checkout.path.to_string_lossy().into_owned();
                 let chat = workspace.create_chat_for_first_message_in_worktree(
                     &create,
@@ -2819,7 +2843,7 @@ impl Chats {
         let mut workspace = self.workspace()?;
         let mut changed = Vec::new();
         for chat in folder_users(&workspace)? {
-            let missing = !Path::new(&chat.execution_folder).is_dir();
+            let missing = !workspace.chat_execution_folder_available(&chat)?;
             if note_folder(&self.missing_folders, &chat.id, missing) {
                 workspace.mark_chat_changed(&chat.id)?;
                 changed.push(chat.id);
@@ -2846,8 +2870,8 @@ impl Chats {
         self.recheck_folders().await?;
         let workspace = self.workspace()?;
         let chat = workspace.chat(chat_id)?;
-        if !Path::new(&chat.execution_folder).is_dir() {
-            return Err(failed("The folder is still missing.".to_owned()));
+        if !workspace.chat_execution_folder_available(&chat)? {
+            return Err(failed("The folder is still unavailable.".to_owned()));
         }
         let items = workspace.chat_snapshot(chat_id, SUMMARY_ITEMS)?.items;
         // The row reads the last turn on its own too, so this must see what the row sees.
@@ -2895,8 +2919,17 @@ impl Chats {
     pub async fn set_folder(&self, chat_id: &str, path: &str) -> Outcome<()> {
         let host = self.host()?;
         let folder = folder_argument(path)?;
-        self.workspace()?
-            .set_chat_execution_folder(chat_id, &folder, false)?;
+        {
+            let mut workspace = self.workspace()?;
+            let mut chat = workspace.chat(chat_id)?;
+            chat.execution_folder.clone_from(&folder);
+            if !workspace.chat_execution_folder_available(&chat)? {
+                return Err(failed(
+                    "Restore the original worktree, or choose another folder.",
+                ));
+            }
+            workspace.set_chat_execution_folder(chat_id, &folder, false)?;
+        }
         Ok(host.notify_changed(chat_id).await?)
     }
 
