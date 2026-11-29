@@ -1,3 +1,4 @@
+import type { LibraryTagFilter } from "@/lib/api/library-tag-filter";
 import {
   attachments,
   type AttachmentBrowseRow,
@@ -6,7 +7,6 @@ import {
   type AttachmentContactSheetSource,
 } from "@/lib/api/attachments";
 import {
-  byOffset,
   pagedRead,
   read,
   skip,
@@ -18,13 +18,25 @@ import { ATTACHMENT_PAGE } from "./use-attachment-search";
 
 const currentWork = read({
   key: "files-current-work",
-  call: (type: AttachmentBrowseType) => attachments.currentWork(type),
+  call: ({
+    fileType,
+    tagFilter,
+  }: {
+    fileType: AttachmentBrowseType;
+    tagFilter: LibraryTagFilter | undefined;
+  }) => attachments.currentWork(fileType, tagFilter),
   failure: "load Current work",
 });
 
 const counts = read({
   key: "file-type-counts",
-  call: (quarantined: boolean) => attachments.browseCounts(quarantined),
+  call: ({
+    quarantined,
+    tagFilter,
+  }: {
+    quarantined: boolean;
+    tagFilter: LibraryTagFilter | undefined;
+  }) => attachments.browseCounts(quarantined, tagFilter),
   failure: "load file type counts",
 });
 
@@ -36,24 +48,59 @@ const homeSet = read({
 
 const contactSheet = read({
   key: "file-contact-sheet",
-  call: (source: AttachmentContactSheetSource) =>
-    attachments.contactSheet(source),
-  failure: ({ kind }) =>
-    kind === "plan" ? "load the Plan's files" : "load the file set",
+  call: ({
+    source,
+    members,
+  }: {
+    source: AttachmentContactSheetSource;
+    members: readonly string[] | undefined;
+  }) => attachments.contactSheet(source, members),
+  failure: ({ source }) =>
+    source.kind === "plan" ? "load the Plan's files" : "load the file set",
 });
 
 type Browse = {
   fileType: AttachmentBrowseType;
   sort: AttachmentBrowseSort;
   quarantined: boolean;
+  tagFilter: LibraryTagFilter | undefined;
 };
+
+type FilePage = { rows: AttachmentBrowseRow[]; next_offset: number | null };
+
+async function filePageAt(
+  read: Promise<AttachmentBrowseRow[]>,
+  offset: number,
+): Promise<FilePage> {
+  const rows = await read;
+  return {
+    rows,
+    next_offset:
+      rows.length === ATTACHMENT_PAGE ? offset + ATTACHMENT_PAGE : null,
+  };
+}
+
+function joinFilePages(pages: readonly FilePage[]) {
+  return [
+    ...new Map(
+      pages.flatMap(({ rows }) =>
+        rows.map((row) => [row.attachment.id, row] as const),
+      ),
+    ).values(),
+  ];
+}
 
 const browse = pagedRead({
   key: "browse-files",
-  call: ({ fileType, sort, quarantined }: Browse, offset) =>
-    attachments.browse(fileType, sort, quarantined, offset),
-  next: byOffset<AttachmentBrowseRow>(ATTACHMENT_PAGE),
-  join: (pages: readonly AttachmentBrowseRow[][]) => pages.flat(),
+  call: ({ fileType, sort, quarantined, tagFilter }: Browse, offset) =>
+    !quarantined && sort === "added" && (tagFilter || fileType !== "all")
+      ? attachments.stackPage("recent", fileType, offset, tagFilter)
+      : filePageAt(
+          attachments.browse(fileType, sort, quarantined, offset, tagFilter),
+          offset,
+        ),
+  next: (page: FilePage) => page.next_offset,
+  join: joinFilePages,
   failure: ({ quarantined }) =>
     quarantined ? "load Quarantine" : "load Recent files",
   more: "load more files",
@@ -62,16 +109,17 @@ const browse = pagedRead({
 type WorkGroup = {
   fileType: AttachmentBrowseType;
   group: "finished" | "unused";
+  tagFilter: LibraryTagFilter | undefined;
 };
 
 const workGroup = pagedRead({
   key: "files-work-group",
-  call: ({ fileType, group }: WorkGroup, offset) =>
-    group === "finished"
-      ? attachments.finished(offset, fileType)
-      : attachments.unused(offset, fileType),
-  next: byOffset<AttachmentBrowseRow>(ATTACHMENT_PAGE),
-  join: (pages: readonly AttachmentBrowseRow[][]) => pages.flat(),
+  call: ({ fileType, group, tagFilter }: WorkGroup, offset) =>
+    group === "finished" && (tagFilter || fileType !== "all")
+      ? attachments.stackPage("finished", fileType, offset, tagFilter)
+      : filePageAt(attachments[group](offset, fileType, tagFilter), offset),
+  next: (page: FilePage) => page.next_offset,
+  join: joinFilePages,
   failure: ({ group }) =>
     group === "finished" ? "load Finished work" : "load Unused files",
   more: "load more files",
@@ -81,16 +129,18 @@ export function useFilesCurrentWork(
   fileType: AttachmentBrowseType,
   active: boolean,
   defer: boolean,
+  tagFilter: LibraryTagFilter | undefined,
 ) {
-  return useRead(currentWork, fileType, { active, defer });
+  return useRead(currentWork, { fileType, tagFilter }, { active, defer });
 }
 
 export function useFileTypeCounts(
   quarantined: boolean,
   active: boolean,
   defer: boolean,
+  tagFilter: LibraryTagFilter | undefined,
 ) {
-  return useRead(counts, quarantined, { active, defer });
+  return useRead(counts, { quarantined, tagFilter }, { active, defer });
 }
 
 export function useAttachmentHomeSet(anchor: string | null) {
@@ -99,10 +149,11 @@ export function useAttachmentHomeSet(anchor: string | null) {
 
 export function useAttachmentContactSheet(
   source: AttachmentContactSheetSource | null,
+  members?: readonly string[],
 ) {
   return useRead(
     contactSheet,
-    source ? { kind: source.kind, id: source.id } : skip,
+    source ? { source: { kind: source.kind, id: source.id }, members } : skip,
   );
 }
 

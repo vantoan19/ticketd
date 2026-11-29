@@ -511,28 +511,47 @@ impl Workspace {
         offset: u32,
         include_support: bool,
     ) -> Result<Vec<DocumentSummary>, Error> {
+        self.all_documents_filtered(limit, offset, include_support, &LibraryTagFilter::default())
+    }
+
+    pub fn all_documents_filtered(
+        &self,
+        limit: u32,
+        offset: u32,
+        include_support: bool,
+        filter: &LibraryTagFilter,
+    ) -> Result<Vec<DocumentSummary>, Error> {
+        let mut values = vec![limit.min(100).into(), offset.into(), include_support.into()];
+        let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
         let columns = summary_columns();
         let sql = format!(
-            "SELECT {columns} FROM documents d WHERE d.trashed = 0 AND (?3 OR d.originating_activity_id IS NULL OR d.kept = 1) ORDER BY d.updated_at DESC, d.id LIMIT ?1 OFFSET ?2"
+            "SELECT {columns} FROM documents d WHERE d.trashed = 0 AND (?3 OR d.originating_activity_id IS NULL OR d.kept = 1){tags} ORDER BY d.updated_at DESC, d.id LIMIT ?1 OFFSET ?2"
         );
         let mut statement = self.connection.prepare(&sql)?;
         Ok(statement
-            .query_map(params![limit.min(100), offset, include_support], |row| {
-                summary_from_row(row, None)
-            })?
+            .query_map(params_from_iter(values), |row| summary_from_row(row, None))?
             .collect::<Result<_, _>>()?)
     }
 
     pub fn pinned_documents(&self, limit: u32, offset: u32) -> Result<Vec<DocumentSummary>, Error> {
+        self.pinned_documents_filtered(limit, offset, &LibraryTagFilter::default())
+    }
+
+    pub fn pinned_documents_filtered(
+        &self,
+        limit: u32,
+        offset: u32,
+        filter: &LibraryTagFilter,
+    ) -> Result<Vec<DocumentSummary>, Error> {
+        let mut values = vec![limit.min(100).into(), offset.into()];
+        let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
         let columns = summary_columns();
         let sql = format!(
-            "SELECT {columns} FROM document_pins p JOIN documents d ON d.id = p.document_id WHERE d.trashed = 0 ORDER BY d.id LIMIT ?1 OFFSET ?2"
+            "SELECT {columns} FROM document_pins p JOIN documents d ON d.id = p.document_id WHERE d.trashed = 0{tags} ORDER BY d.id LIMIT ?1 OFFSET ?2"
         );
         let mut statement = self.connection.prepare(&sql)?;
         Ok(statement
-            .query_map(params![limit.min(100), offset], |row| {
-                summary_from_row(row, None)
-            })?
+            .query_map(params_from_iter(values), |row| summary_from_row(row, None))?
             .collect::<Result<_, _>>()?)
     }
 
@@ -554,9 +573,6 @@ impl Workspace {
         offset: u32,
         include_support: bool,
     ) -> Result<Vec<DocumentSearchResult>, Error> {
-        if tag.is_some_and(|tag| tag.trim().is_empty()) {
-            return Ok(Vec::new());
-        }
         self.search_documents_filtered(
             query,
             limit,
@@ -722,15 +738,24 @@ impl Workspace {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<DocumentSummary>, Error> {
+        self.trashed_documents_filtered(limit, offset, &LibraryTagFilter::default())
+    }
+
+    pub fn trashed_documents_filtered(
+        &self,
+        limit: u32,
+        offset: u32,
+        filter: &LibraryTagFilter,
+    ) -> Result<Vec<DocumentSummary>, Error> {
+        let mut values = vec![limit.min(100).into(), offset.into()];
+        let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
         let columns = summary_columns();
         let sql = format!(
-            "SELECT {columns} FROM documents d WHERE d.trashed = 1 ORDER BY d.updated_at DESC, d.id LIMIT ?1 OFFSET ?2"
+            "SELECT {columns} FROM documents d WHERE d.trashed = 1{tags} ORDER BY d.updated_at DESC, d.id LIMIT ?1 OFFSET ?2"
         );
         let mut statement = self.connection.prepare(&sql)?;
         Ok(statement
-            .query_map(params![limit.min(100), offset], |row| {
-                summary_from_row(row, None)
-            })?
+            .query_map(params_from_iter(values), |row| summary_from_row(row, None))?
             .collect::<Result<_, _>>()?)
     }
 

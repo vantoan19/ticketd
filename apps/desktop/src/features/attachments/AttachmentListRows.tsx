@@ -36,7 +36,11 @@ export function AttachmentListRows({
   label: string;
   folds: ReturnType<typeof useGroupFolds>;
   item: (id: string) => GroupedListItemProps;
-  renderRow: (row: AttachmentBrowseRow, homeInSet?: boolean) => ReactNode;
+  renderRow: (
+    row: AttachmentBrowseRow,
+    homeInSet?: boolean,
+    stack?: AttachmentStack,
+  ) => ReactNode;
   isThumbnailAvailable: (id: string) => boolean;
   onSelectStack?: (stack: AttachmentStack) => void;
   selectedStackId?: string | undefined;
@@ -82,7 +86,11 @@ function AttachmentStackRow({
   selected: boolean;
   onOpenChange: (open: boolean) => void;
   roving: GroupedListItemProps;
-  renderRow: (row: AttachmentBrowseRow, homeInSet?: boolean) => ReactNode;
+  renderRow: (
+    row: AttachmentBrowseRow,
+    homeInSet?: boolean,
+    stack?: AttachmentStack,
+  ) => ReactNode;
   isThumbnailAvailable: (id: string) => boolean;
   onSelect: ((stack: AttachmentStack) => void) | undefined;
   query: string;
@@ -198,6 +206,7 @@ function AttachmentStackRow({
             renderRow(
               row,
               source.kind === row.home?.kind && source.id === row.home.id,
+              stack,
             ),
           )}
         </ul>

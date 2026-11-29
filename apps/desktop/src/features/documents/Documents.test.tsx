@@ -59,10 +59,13 @@ beforeEach(() => {
   });
 });
 const openTrash = async () => {
-  fireEvent.pointerDown(await screen.findByRole("button", { name: "More" }), {
-    button: 0,
-    ctrlKey: false,
-  });
+  fireEvent.pointerDown(
+    await screen.findByRole("button", { name: "Display" }),
+    {
+      button: 0,
+      ctrlKey: false,
+    },
+  );
   fireEvent.click(await screen.findByRole("menuitem", { name: /^Trash/ }));
 };
 afterEach(() => {
@@ -431,10 +434,13 @@ it("joins an update detail's origin to the rest of the meta line with the same d
       : [],
   );
   renderDocuments();
-  fireEvent.pointerDown(await screen.findByRole("button", { name: "More" }), {
-    button: 0,
-    ctrlKey: false,
-  });
+  fireEvent.pointerDown(
+    await screen.findByRole("button", { name: "Display" }),
+    {
+      button: 0,
+      ctrlKey: false,
+    },
+  );
   fireEvent.click(
     await screen.findByRole("menuitemcheckbox", {
       name: "Show update details",

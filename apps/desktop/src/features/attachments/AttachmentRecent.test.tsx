@@ -124,7 +124,7 @@ test("Recent puts same-day files from one home in a stack under local day headin
 
 async function filesMenu() {
   const trigger = await screen.findByRole("button", {
-    name: "More library actions",
+    name: "Display",
   });
   fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
   return screen.findByRole("menu");

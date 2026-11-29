@@ -28,7 +28,7 @@ async function choose(row: string, item: string) {
 }
 async function openQuarantine() {
   fireEvent.pointerDown(
-    await screen.findByRole("button", { name: "More library actions" }),
+    await screen.findByRole("button", { name: "Display" }),
     { button: 0, ctrlKey: false },
   );
   fireEvent.click(await screen.findByRole("menuitem", { name: /^Quarantine/ }));

@@ -63,10 +63,13 @@ beforeEach(() => {
   });
 });
 const openTrash = async () => {
-  fireEvent.pointerDown(await screen.findByRole("button", { name: "More" }), {
-    button: 0,
-    ctrlKey: false,
-  });
+  fireEvent.pointerDown(
+    await screen.findByRole("button", { name: "Display" }),
+    {
+      button: 0,
+      ctrlKey: false,
+    },
+  );
   fireEvent.click(await screen.findByRole("menuitem", { name: /^Trash/ }));
 };
 afterEach(() => {
@@ -162,10 +165,13 @@ it("includes Activity details on request and keeps a selected detail", async () 
       target={null}
     />,
   );
-  fireEvent.pointerDown(await screen.findByRole("button", { name: "More" }), {
-    button: 0,
-    ctrlKey: false,
-  });
+  fireEvent.pointerDown(
+    await screen.findByRole("button", { name: "Display" }),
+    {
+      button: 0,
+      ctrlKey: false,
+    },
+  );
   fireEvent.click(
     await screen.findByRole("menuitemcheckbox", {
       name: "Show update details",
