@@ -29,7 +29,11 @@ use crate::{
     },
 };
 
-const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+macro_rules! sql_now {
+    () => {
+        "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
+    };
+}
 /// The header comment naming the desktop that wrote a file.
 const DEVICE_LINE: &str = "# synced from: ";
 const COMMAND_MODE: [&str; 3] = ["harness", "run_commands", "any_command"];
@@ -113,12 +117,16 @@ fn apply_command_policy(fields: &mut Fields, value: Option<&SyncValue>) -> Resul
 }
 
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(&format!(
+    connection.execute_batch(concat!(
         "-- The last-synced copy of each file. `wanted` and `applied` are set while a
          -- relationship of the record waits for a record that has not arrived.
          CREATE TABLE IF NOT EXISTS sync_files (kind TEXT NOT NULL, id TEXT NOT NULL, version TEXT, content TEXT, wanted TEXT, applied TEXT, PRIMARY KEY(kind, id));
-         CREATE TABLE IF NOT EXISTS sync_conflicts (kind TEXT NOT NULL, id TEXT NOT NULL, field TEXT NOT NULL, base TEXT, remote TEXT, remote_device TEXT, detected_at TEXT NOT NULL DEFAULT ({NOW}), read INTEGER NOT NULL DEFAULT 0, remote_changed_at TEXT, PRIMARY KEY(kind, id, field));
-         CREATE TABLE IF NOT EXISTS sync_notices (id TEXT PRIMARY KEY, timestamp TEXT NOT NULL DEFAULT ({NOW}), read INTEGER NOT NULL DEFAULT 0, notice TEXT NOT NULL, cause TEXT NOT NULL UNIQUE);"
+         CREATE TABLE IF NOT EXISTS sync_conflicts (kind TEXT NOT NULL, id TEXT NOT NULL, field TEXT NOT NULL, base TEXT, remote TEXT, remote_device TEXT, detected_at TEXT NOT NULL DEFAULT (",
+        sql_now!(),
+        "), read INTEGER NOT NULL DEFAULT 0, remote_changed_at TEXT, PRIMARY KEY(kind, id, field));
+         CREATE TABLE IF NOT EXISTS sync_notices (id TEXT PRIMARY KEY, timestamp TEXT NOT NULL DEFAULT (",
+        sql_now!(),
+        "), read INTEGER NOT NULL DEFAULT 0, notice TEXT NOT NULL, cause TEXT NOT NULL UNIQUE);"
     ))?;
     // `remote_changed_at` is here for a Workspace that made the table before it had one.
     for (table, column) in [
@@ -136,9 +144,11 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     }
     // The time orders dependencies the same way on every device. An applied
     // file sets it from the file; one made here gets this device's clock.
-    connection.execute_batch(&format!(
+    connection.execute_batch(concat!(
         "CREATE TRIGGER IF NOT EXISTS sync_dependency_time AFTER INSERT ON dependencies WHEN NEW.created_at IS NULL BEGIN
-            UPDATE dependencies SET created_at = {NOW} WHERE blocker_id = NEW.blocker_id AND dependent_id = NEW.dependent_id;
+            UPDATE dependencies SET created_at = ",
+        sql_now!(),
+        " WHERE blocker_id = NEW.blocker_id AND dependent_id = NEW.dependent_id;
          END;"
     ))?;
     Ok(())
@@ -397,9 +407,11 @@ fn record_conflicts(
 ) -> Result<(), Error> {
     for conflict in conflicts {
         connection.execute(
-            &format!(
+            concat!(
                 "INSERT INTO sync_conflicts (kind, id, field, base, remote, remote_device) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                 ON CONFLICT(kind, id, field) DO UPDATE SET base = excluded.base, remote = excluded.remote, remote_device = excluded.remote_device, remote_changed_at = NULL, detected_at = {NOW}, read = 0"
+                 ON CONFLICT(kind, id, field) DO UPDATE SET base = excluded.base, remote = excluded.remote, remote_device = excluded.remote_device, remote_changed_at = NULL, detected_at = ",
+                sql_now!(),
+                ", read = 0"
             ),
             params![
                 name(kind),
@@ -1362,6 +1374,29 @@ fn replaced_revision(
     }
 }
 
+/// Read the exact layout version that won a conditional write. Its membership
+/// can be compared without applying the file or advancing the merge base.
+fn winning_layout(
+    remote: &dyn RemoteStorage,
+    folder: &str,
+    key: &RemoteKey,
+    file: &RemoteFile,
+) -> Option<SyncRecord> {
+    if file.key != *key || file.size > MAX_FILE_BYTES {
+        return None;
+    }
+    let mut bytes = vec![0; usize::try_from(file.size).ok()?];
+    let mut output = Cursor::new(bytes.as_mut_slice());
+    remote
+        .download(folder, key, &file.version, &mut output)
+        .ok()?;
+    if output.position() != file.size {
+        return None;
+    }
+    let record = SyncRecord::parse(std::str::from_utf8(&bytes).ok()?).ok()?;
+    (record.kind == SyncKind::TicketTagLayout && record.id == key.id).then_some(record)
+}
+
 /// Progress through the fixed cohort of changed records a pass checks for
 /// upload. A processed record may have been written, already match the remote,
 /// or need another pass. Attachment and download phases are indeterminate.
@@ -1374,7 +1409,26 @@ pub struct SyncUploadProgress {
 enum RecordUpload {
     Written,
     Skipped,
-    LayoutNeedsRetry,
+}
+
+enum MembershipHold {
+    Changed(BTreeSet<String>),
+    Unconfirmed,
+}
+
+impl MembershipHold {
+    fn holds(&self, record: &SyncRecord) -> bool {
+        match self {
+            Self::Changed(tags) => ticket_tags::uses_membership(record, tags),
+            Self::Unconfirmed => {
+                matches!(record.fields.get("tags"), Some(SyncValue::Set(tags)) if !tags.is_empty())
+                    || record
+                        .fields
+                        .keys()
+                        .any(|field| ticket_tags::group_id(field).is_some())
+            }
+        }
+    }
 }
 
 impl Workspace {
@@ -1912,8 +1966,10 @@ impl Workspace {
             };
             let json = serde_json::to_string(&notice)?;
             let changed = self.connection.execute(
-                &format!(
-                    "UPDATE sync_notices SET notice = ?2, read = 0, timestamp = {NOW}
+                concat!(
+                    "UPDATE sync_notices SET notice = ?2, read = 0, timestamp = ",
+                    sql_now!(),
+                    "
                            WHERE cause = ?1 AND notice <> ?2"
                 ),
                 params![cause, json],
@@ -2051,15 +2107,17 @@ impl Workspace {
             SyncKind::TicketTagAppearance => 1,
             _ => 2,
         });
-        let mut held_membership = BTreeSet::new();
+        let mut held_membership = MembershipHold::Changed(BTreeSet::new());
         if cohort.iter().any(|(kind, _)| *kind == SyncKind::Ticket) {
             let kind = SyncKind::TicketTagLayout;
             let id = ticket_tags::LAYOUT_ID;
             let layout = stored(&self.connection, kind, id)?;
             if layout.newer || layout.wanted.is_some() || is_colliding(&self.connection, kind, id)?
             {
-                held_membership =
-                    ticket_tags::unpublished_membership(&self.connection, layout.base.as_ref())?;
+                held_membership = MembershipHold::Changed(ticket_tags::unpublished_membership(
+                    &self.connection,
+                    layout.base.as_ref(),
+                )?);
             }
         }
         observe(Some(SyncUploadProgress { done: 0, total }));
@@ -2075,7 +2133,6 @@ impl Workspace {
                 match upload {
                     RecordUpload::Written => uploaded += 1,
                     RecordUpload::Skipped => {}
-                    RecordUpload::LayoutNeedsRetry => break,
                 }
             }
             Ok(uploaded)
@@ -2091,7 +2148,7 @@ impl Workspace {
         device: &str,
         kind: SyncKind,
         dirty: &DirtyRecord,
-        held_membership: &mut BTreeSet<String>,
+        held_membership: &mut MembershipHold,
     ) -> Result<RecordUpload, Error> {
         let mut stored = stored(&self.connection, kind, &dirty.id)?;
         if stored.newer
@@ -2106,11 +2163,11 @@ impl Workspace {
             return Ok(RecordUpload::Skipped);
         };
         if kind == SyncKind::Ticket
-            && (ticket_tags::uses_membership(&local, held_membership)
+            && (held_membership.holds(&local)
                 || stored
                     .base
                     .as_ref()
-                    .is_some_and(|base| ticket_tags::uses_membership(base, held_membership)))
+                    .is_some_and(|base| held_membership.holds(base)))
         {
             return Ok(RecordUpload::Skipped);
         }
@@ -2153,8 +2210,10 @@ impl Workspace {
                     ),
                 },
             )?;
-            if kind == SyncKind::TicketTagLayout {
-                held_membership.extend(ticket_tags::unpublished_membership(
+            if kind == SyncKind::TicketTagLayout
+                && let MembershipHold::Changed(held) = held_membership
+            {
+                held.extend(ticket_tags::unpublished_membership(
                     &self.connection,
                     stored.base.as_ref(),
                 )?);
@@ -2227,9 +2286,22 @@ impl Workspace {
                 Ok(RecordUpload::Written)
             }
             // Changed elsewhere since the download: the next run merges it first.
-            Err(RemoteError::PreconditionFailed { .. }) if kind == SyncKind::TicketTagLayout => {
-                // The tickets may contain assignment changes from this layout.
-                Ok(RecordUpload::LayoutNeedsRetry)
+            Err(RemoteError::PreconditionFailed { current })
+                if kind == SyncKind::TicketTagLayout =>
+            {
+                *held_membership = if let Some(layout) = current
+                    .as_deref()
+                    .and_then(|file| winning_layout(remote, folder, &key, file))
+                {
+                    MembershipHold::Changed(ticket_tags::unpublished_membership(
+                        &self.connection,
+                        Some(&layout),
+                    )?)
+                } else {
+                    // The layout could have changed the membership of any tag.
+                    MembershipHold::Unconfirmed
+                };
+                Ok(RecordUpload::Skipped)
             }
             Err(RemoteError::PreconditionFailed { .. }) => Ok(RecordUpload::Skipped),
             Err(error) => Err(error.into()),

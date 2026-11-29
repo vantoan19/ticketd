@@ -27,7 +27,12 @@ fn group_field(id: &str) -> String {
     format!("{GROUP_FIELD}{id}")
 }
 
-pub(crate) const LAYOUT_ID: &str = "93833a4b-73e3-4fb3-833c-7a3363538cab";
+macro_rules! layout_id {
+    () => {
+        "93833a4b-73e3-4fb3-833c-7a3363538cab"
+    };
+}
+pub(crate) const LAYOUT_ID: &str = layout_id!();
 
 /// Review offers only values the Workspace can apply under its current layout.
 macro_rules! applicable_conflict {
@@ -92,6 +97,32 @@ pub(crate) fn is_vocabulary(kind: SyncKind) -> bool {
     )
 }
 
+// Each trigger advances the mark once, including when it marks several records.
+macro_rules! capture {
+    ($table:literal, $event:literal) => {
+        capture!($table, $event, $event, "", layout, "")
+    };
+    ($table:literal, $name:literal, $event:literal, $condition:literal, $key:ident, $extra:literal) => {
+        concat!(
+            "CREATE TRIGGER sync_capture_", $table, "_", $name, " AFTER ", $event, " ON ", $table,
+            "
+         WHEN (SELECT applying FROM sync_capture) = 0", $condition, " BEGIN
+             UPDATE sync_capture SET marks = marks + 1;
+             INSERT INTO sync_dirty (kind, id, mark)
+             VALUES (", capture!(@key $key), ", (SELECT marks FROM sync_capture))
+             ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;
+             ", $extra, "
+         END;"
+        )
+    };
+    (@key layout) => {
+        concat!("'ticket_tag_layout', '", layout_id!(), "'")
+    };
+    (@key appearance) => {
+        "'ticket_tag_appearance', NEW.id"
+    };
+}
+
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(
         "CREATE TABLE ticket_tag_sync_format (
@@ -134,23 +165,18 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
              ON CONFLICT(ticket_id) DO NOTHING;
          END;",
     )?;
-    let layout = format!("'ticket_tag_layout', '{LAYOUT_ID}'");
-    let appearance = "'ticket_tag_appearance', NEW.id";
-    for (table, events) in [
-        ("ticket_tag_groups", &["INSERT", "UPDATE", "DELETE"][..]),
-        ("ticket_tag_appearance", &["INSERT", "UPDATE"][..]),
-    ] {
-        for event in events {
-            capture(connection, table, event, "", &layout, "")?;
-        }
-    }
-    capture(
-        connection,
-        "ticket_tag_definitions",
-        "UPDATE OF group_id",
-        " AND NEW.group_id IS NOT OLD.group_id",
-        &layout,
-        &format!(
+    connection.execute_batch(concat!(
+        capture!("ticket_tag_groups", "INSERT"),
+        capture!("ticket_tag_groups", "UPDATE"),
+        capture!("ticket_tag_groups", "DELETE"),
+        capture!("ticket_tag_appearance", "INSERT"),
+        capture!("ticket_tag_appearance", "UPDATE"),
+        capture!(
+            "ticket_tag_definitions",
+            "UPDATE_OF_group_id",
+            "UPDATE OF group_id",
+            " AND NEW.group_id IS NOT OLD.group_id",
+            layout,
             "INSERT INTO ticket_tag_sync_format (ticket_id)
              SELECT ticket_id FROM ticket_tags WHERE tag_name = NEW.tag_name
              ON CONFLICT(ticket_id) DO NOTHING;
@@ -159,44 +185,17 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
              FROM ticket_tags WHERE tag_name = NEW.tag_name
              ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;
              INSERT INTO sync_dirty (kind, id, mark)
-             VALUES ({appearance}, (SELECT marks FROM sync_capture))
+             VALUES ('ticket_tag_appearance', NEW.id, (SELECT marks FROM sync_capture))
              ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;"
         ),
-    )?;
-    capture(
-        connection,
-        "ticket_tag_definitions",
-        "UPDATE OF color, description, icon",
-        " AND (NEW.color IS NOT OLD.color OR NEW.description IS NOT OLD.description OR NEW.icon IS NOT OLD.icon)",
-        appearance,
-        "",
-    )?;
-    Ok(())
-}
-
-fn capture(
-    connection: &Connection,
-    table: &str,
-    event: &str,
-    condition: &str,
-    dirty_key: &str,
-    extra: &str,
-) -> Result<(), Error> {
-    let name = event
-        .split_whitespace()
-        .take(3)
-        .map(|word| word.trim_end_matches(','))
-        .collect::<Vec<_>>()
-        .join("_");
-    connection.execute_batch(&format!(
-        "CREATE TRIGGER sync_capture_{table}_{name} AFTER {event} ON {table}
-         WHEN (SELECT applying FROM sync_capture) = 0{condition} BEGIN
-             UPDATE sync_capture SET marks = marks + 1;
-             INSERT INTO sync_dirty (kind, id, mark)
-             VALUES ({dirty_key}, (SELECT marks FROM sync_capture))
-             ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;
-             {extra}
-         END;"
+        capture!(
+            "ticket_tag_definitions",
+            "UPDATE_OF_color",
+            "UPDATE OF color, description, icon",
+            " AND (NEW.color IS NOT OLD.color OR NEW.description IS NOT OLD.description OR NEW.icon IS NOT OLD.icon)",
+            appearance,
+            ""
+        )
     ))?;
     Ok(())
 }

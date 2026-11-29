@@ -904,6 +904,160 @@ fn a_held_layout_blocks_only_ticket_uploads_that_depend_on_its_membership() {
 }
 
 #[test]
+fn a_refused_layout_upload_holds_only_tickets_affected_by_the_winning_layout() {
+    race_a_layout_upload(true);
+}
+
+#[test]
+fn an_unreadable_winning_layout_holds_tagged_tickets_but_allows_independent_records() {
+    race_a_layout_upload(false);
+}
+
+fn race_a_layout_upload(readable_winner: bool) {
+    use std::io::Cursor;
+    use ticketd_core::{
+        SyncKind, TicketTagLook, TicketTagMove, TicketTagMoveDestination, TicketTagMoveTag,
+        WriteRequest,
+        sync::{
+            SyncChoice, SyncResolution,
+            remote::{RemoteCapabilities, RemoteKey, RemoteKind, RemoteStorage},
+        },
+    };
+
+    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    devices.remote.set_capabilities(RemoteCapabilities {
+        conditional_writes: true,
+        keeps_revisions: true,
+    });
+    let studio = &mut devices.workspaces[0];
+    let area = studio.create_ticket_tag_group("Area", &[]).unwrap();
+    let cleared = studio
+        .create_ticket("Existing assignment to clear")
+        .unwrap();
+    studio.add_tag(&cleared.reference, "design").unwrap();
+    devices.sync(0);
+    devices.sync(1);
+
+    let layout = devices
+        .versions()
+        .into_keys()
+        .find(|key| key.kind == RemoteKind::TicketTagLayout)
+        .unwrap();
+    let cleared_key = RemoteKey::new(RemoteKind::Ticket, &cleared.id);
+    let (cleared_before, _) = devices.desks.file(&cleared_key);
+    let (listed_version, _) = devices.desks.file(&layout);
+    let studio = &mut devices.workspaces[0];
+    let design = studio.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    let change = TicketTagMove {
+        destination: TicketTagMoveDestination::Group { id: area.id },
+        tags: vec![TicketTagMoveTag {
+            id: design.id,
+            group_id: None,
+        }],
+    };
+    let preview = studio.preview_ticket_tag_move(&change).unwrap();
+    studio
+        .write(
+            Some("move-design-after-listing"),
+            WriteRequest::ApplyTicketTagMove {
+                change,
+                basis: preview.basis,
+                choices: Vec::new(),
+            },
+        )
+        .unwrap();
+    let winner = studio
+        .export_sync_record(SyncKind::TicketTagLayout, &layout.id)
+        .unwrap();
+    let winner_bytes = studio.sync_file_text(&winner).unwrap();
+
+    let laptop = &mut devices.workspaces[1];
+    laptop
+        .update_ticket_tag_look(None, TicketTagLook::Outline)
+        .unwrap();
+    laptop.remove_tag(&cleared.reference, "design").unwrap();
+    let dependent = laptop.create_ticket("New design ticket").unwrap();
+    laptop.add_tag(&dependent.reference, "design").unwrap();
+    let ordinary = laptop.create_ticket("Independent ordinary tag").unwrap();
+    laptop.add_tag(&ordinary.reference, "urgent").unwrap();
+    let untagged = laptop.create_ticket("Independent untagged ticket").unwrap();
+    let document = laptop
+        .create_document(Some("Independent Document"), "")
+        .unwrap();
+
+    let mut winner_file = None;
+    let status = laptop
+        .sync_now_with_upload_progress(&devices.remote, &mut |progress| {
+            if progress.is_some_and(|progress| progress.done == 0) {
+                let bytes = if readable_winner {
+                    winner_bytes.as_bytes()
+                } else {
+                    b"\xff"
+                };
+                winner_file = Some(
+                    devices
+                        .remote
+                        .write(
+                            &devices.folder,
+                            &layout,
+                            "Ticket tag groups.md",
+                            Some(&listed_version),
+                            &mut Cursor::new(bytes),
+                        )
+                        .unwrap(),
+                );
+            }
+        })
+        .unwrap();
+    assert_eq!(status.recovery, None);
+    let winner_file = winner_file.unwrap();
+    let versions = devices.versions();
+    assert_eq!(versions[&layout], winner_file.version);
+    assert_eq!(versions[&cleared_key], cleared_before);
+    let dependent_key = RemoteKey::new(RemoteKind::Ticket, &dependent.id);
+    assert!(!versions.contains_key(&dependent_key));
+    let ordinary_key = RemoteKey::new(RemoteKind::Ticket, &ordinary.id);
+    assert_eq!(versions.contains_key(&ordinary_key), readable_winner);
+    assert!(versions.contains_key(&RemoteKey::new(RemoteKind::Ticket, &untagged.id)));
+    assert!(versions.contains_key(&RemoteKey::new(RemoteKind::Document, &document.id)));
+
+    if !readable_winner {
+        devices
+            .remote
+            .write(
+                &devices.folder,
+                &layout,
+                "Ticket tag groups.md",
+                Some(&winner_file.version),
+                &mut Cursor::new(winner_bytes),
+            )
+            .unwrap();
+    }
+    devices.sync(1);
+    let laptop = &mut devices.workspaces[1];
+    let review = laptop
+        .sync_conflict(SyncKind::TicketTagLayout, &layout.id)
+        .unwrap();
+    let field = &review.fields[0];
+    laptop
+        .resolve_sync_conflict(
+            SyncKind::TicketTagLayout,
+            &layout.id,
+            &[SyncResolution {
+                field: field.field.clone(),
+                detected_at: field.detected_at.clone(),
+                choice: SyncChoice::Remote,
+            }],
+        )
+        .unwrap();
+    devices.sync(1);
+    let versions = devices.versions();
+    assert!(versions.contains_key(&dependent_key));
+    assert!(versions.contains_key(&ordinary_key));
+    assert_ne!(versions[&cleared_key], cleared_before);
+}
+
+#[test]
 fn a_new_desktop_gets_the_assignment_after_its_tag_moves_between_groups() {
     use ticketd_core::{
         TicketTagMove, TicketTagMoveDestination, TicketTagMoveTag, WriteRequest,
