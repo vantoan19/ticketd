@@ -39,7 +39,7 @@ const glyphNames = {
 } satisfies Record<TicketTagGlyph, string>;
 
 const iconButtonClass =
-  "grid size-7 shrink-0 place-items-center rounded-(--radius-segment) text-secondary-foreground [&_.ticket-tag-marker]:text-inherit data-[state=checked]:bg-(--recessed) data-[state=checked]:shadow-[inset_0_0_0_1px_var(--control-boundary)] focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60";
+  "grid size-7 shrink-0 place-items-center rounded-(--radius-segment) text-secondary-foreground [&_.ticket-tag-marker]:text-inherit data-[state=checked]:bg-(--recessed) data-[state=checked]:inset-ring-1 data-[state=checked]:inset-ring-(--control-boundary) focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60";
 
 function tagColorName(color: TicketTagColor) {
   return color.charAt(0).toUpperCase() + color.slice(1);
@@ -293,7 +293,7 @@ export function TagAppearancePage({
                     value={color}
                     aria-label={tagColorName(color)}
                     title={tagColorName(color)}
-                    className="grid size-7 shrink-0 place-items-center rounded-full data-[state=checked]:shadow-[inset_0_0_0_2px_var(--foreground)] focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
+                    className="grid size-7 shrink-0 place-items-center rounded-full data-[state=checked]:inset-ring-2 data-[state=checked]:inset-ring-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
                   >
                     <TagChoiceIcon color={color} size="swatch" />
                   </RadioGroup.Item>

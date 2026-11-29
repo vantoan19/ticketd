@@ -1,7 +1,9 @@
 import { Button } from "@/components/ui/button";
 import { Reference } from "@/components/ui/reference";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { Tooltip } from "@/components/ui/tooltip";
 import type { TicketTagMovePreview } from "@/lib/api/ticket-tag-moves";
+import "./ticket-tag-move.css";
 
 export function TicketTagMoveChoices({
   preview,
@@ -17,12 +19,11 @@ export function TicketTagMoveChoices({
   onChange: (choices: Record<string, string>) => void;
 }) {
   const { conflicts, destination_name: destination } = preview;
-  const common =
-    conflicts[0]?.candidates.filter((candidate) =>
-      conflicts.every((ticket) =>
-        ticket.candidates.some((tag) => tag.id === candidate.id),
-      ),
-    ) ?? [];
+  const keepMoving =
+    movingTag &&
+    conflicts.every(({ candidates }) =>
+      candidates.some(({ id }) => id === movingTag.id),
+    );
   const keepCurrent =
     movingTag &&
     conflicts.every(
@@ -36,41 +37,35 @@ export function TicketTagMoveChoices({
   }
   return (
     <div className="flex flex-col gap-2">
-      {conflicts.length > 1 && (common.length > 0 || keepCurrent) && (
+      {movingTag && (keepMoving || keepCurrent) && (
         <div className="flex flex-wrap items-center justify-end gap-1">
-          <span className="text-xs text-muted-foreground">
+          <span className="text-xs leading-5 text-muted-foreground">
             For all {conflicts.length}
           </span>
-          {common
-            .filter(
-              (candidate) => !keepCurrent || candidate.id === movingTag.id,
-            )
-            .map((candidate) => (
-              <Button
-                key={candidate.id}
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={disabled}
-                onClick={() =>
-                  onChange(
-                    Object.fromEntries(
-                      conflicts.map(({ reference }) => [
-                        reference,
-                        candidate.id,
-                      ]),
-                    ),
-                  )
-                }
-              >
-                Keep {candidate.name}
-              </Button>
-            ))}
+          {keepMoving && (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              className="min-w-0 max-w-full"
+              disabled={disabled}
+              onClick={() =>
+                onChange(
+                  Object.fromEntries(
+                    conflicts.map(({ reference }) => [reference, movingTag.id]),
+                  ),
+                )
+              }
+            >
+              <span className="truncate">Keep {movingTag.name}</span>
+            </Button>
+          )}
           {keepCurrent && (
             <Button
               type="button"
-              size="sm"
+              size="xs"
               variant="ghost"
+              className="min-w-0 max-w-full"
               disabled={disabled}
               onClick={() =>
                 onChange(
@@ -84,7 +79,9 @@ export function TicketTagMoveChoices({
                 )
               }
             >
-              Keep their current {destination.toLowerCase()}
+              <span className="truncate">
+                Keep their current {destination.toLowerCase()}
+              </span>
             </Button>
           )}
         </div>
@@ -100,13 +97,15 @@ export function TicketTagMoveChoices({
           return (
             <li
               key={reference}
-              className="grid min-h-12 grid-cols-[4rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-4 py-2 shadow-[inset_0_1px_0_var(--group-hairline)] first:shadow-none sm:grid-cols-[4rem_minmax(0,1fr)_15rem]"
+              className="ticket-tag-review-row grid min-h-12 items-center gap-x-3 gap-y-2 px-4 py-2"
             >
-              <Reference className="truncate">{reference}</Reference>
+              <span className="truncate">
+                <Reference>{reference}</Reference>
+              </span>
               <div className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate text-sm" title={title}>
-                  {title}
-                </span>
+                <Tooltip content={title} overflowOnly>
+                  <span className="truncate text-sm">{title}</span>
+                </Tooltip>
                 {trashed && (
                   <span className="shrink-0 text-xs text-muted-foreground">
                     In Trash
