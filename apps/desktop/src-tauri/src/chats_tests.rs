@@ -5478,3 +5478,29 @@ async fn uncertain_review_handoff_cannot_be_resent_to_a_fresh_session() {
         Some(ReviewHandoff::Uncertain { chat_id }) if chat_id == id
     ));
 }
+
+#[tokio::test(start_paused = true)]
+async fn review_handoff_does_not_dispatch_before_a_fresh_runtime_identifies_itself() {
+    let f = Fixture::new().await;
+    let id = review_chat(&f).await;
+    let ticket = reviewed_by(&f, Some(&id));
+    f.end_turn().await;
+    f.chats.resume(&id, HistorySelection::None).await.unwrap();
+    assert_eq!(f.fake.opens().len(), 2);
+    let stored = f.core().chat(&id).unwrap();
+    assert!(!stored.queue_paused);
+    assert_eq!(
+        stored.native_session_id.as_deref(),
+        Some("review-session"),
+        "the new runtime has not yet reported its own ID"
+    );
+
+    return_review(&f, &ticket).await;
+    settle().await;
+    assert_eq!(f.submitted(), ["first"]);
+    assert!(f.core().chat(&id).unwrap().queue_paused);
+    assert!(matches!(
+        f.core().review_handoff_status(&ticket.reference, "return-review").unwrap(),
+        Some(ReviewHandoff::Queued { chat_id }) if chat_id == id
+    ));
+}

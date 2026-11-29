@@ -39,6 +39,8 @@ struct Target {
 }
 
 const KEY_PREFIX: &str = "review-handoff:";
+const ORIGINAL_SESSION_UNAVAILABLE: &str =
+    "the original session for this review feedback is unavailable";
 
 fn key(activity_id: &str) -> String {
     format!("{KEY_PREFIX}{activity_id}")
@@ -118,9 +120,7 @@ pub(super) fn require_original_session(
             || chat.native_session_id.as_deref() != Some(&target.native_session_id)
             || unavailable(connection, chat)?.is_some())
     {
-        return Err(invalid(
-            "the original session for this review feedback is unavailable",
-        ));
+        return Err(invalid(ORIGINAL_SESSION_UNAVAILABLE));
     }
     Ok(())
 }
@@ -202,6 +202,21 @@ impl Workspace {
     /// Queue opening must preserve native history for this input.
     pub fn is_review_handoff(&self, message_id: &str) -> Result<bool, Error> {
         Ok(target(&self.connection, message_id)?.is_some())
+    }
+
+    /// The running session can differ from the last session saved on the Chat.
+    pub fn require_review_handoff_runtime(
+        &self,
+        message_id: &str,
+        native_session_id: Option<&str>,
+    ) -> Result<(), Error> {
+        if let Some(target) = target(&self.connection, message_id)?
+            && Some(target.native_session_id.as_str()) != native_session_id
+            && read_message(&self.connection, message_id)?.is_some()
+        {
+            return Err(invalid(ORIGINAL_SESSION_UNAVAILABLE));
+        }
+        Ok(())
     }
 
     /// Whether a native resume must keep its original session for queued feedback.

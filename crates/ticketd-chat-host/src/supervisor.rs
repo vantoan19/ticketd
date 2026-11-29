@@ -205,6 +205,7 @@ struct Runtime {
     events: mpsc::Receiver<RuntimeEvent>,
     capabilities: Capabilities,
     origin: ChatSessionOrigin,
+    native_session: Option<NativeSessionId>,
     turns: HashSet<String>,
     tools: HashSet<String>,
     /// The shell Steps whose write window is open, by tool id.
@@ -232,6 +233,7 @@ enum QueueStart {
 struct Opening {
     generation: RuntimeGeneration,
     origin: ChatSessionOrigin,
+    native_session: Option<NativeSessionId>,
     preamble: Option<String>,
     reply: Option<Reply<()>>,
     context_changed: Option<ContextRefreshScope>,
@@ -2570,6 +2572,10 @@ impl Supervisor {
             && self
                 .core(|core| core.chat_ran_an_automation_agent(&chat.id))
                 .unwrap_or(true);
+        let native_session = match &session {
+            SessionStart::Resume(id) => Some(id.clone()),
+            SessionStart::New => None,
+        };
         let mut request = OpenRequest {
             generation,
             chat_id: chat.id.clone(),
@@ -2632,6 +2638,7 @@ impl Supervisor {
         self.opening = Some(Opening {
             generation,
             origin,
+            native_session,
             preamble,
             reply,
             context_changed: None,
@@ -3183,11 +3190,16 @@ impl Supervisor {
             && (self.session_context.is_some() || self.pending_link_context().is_some());
         // The frozen guide can go on its own while link context is refreshing.
         let needs_guide = starts_turn && (carries_context || !runtime.workflow_guide_given);
+        let native_session = runtime.native_session.clone();
         let attempt = Uuid::new_v4().to_string();
         let chat = self.chat_id.clone();
         let unattended = self.unattended.clone();
         let mut image_needs_new_turn = false;
         let recorded = self.write(|core| {
+            core.require_review_handoff_runtime(
+                message_id,
+                native_session.as_ref().map(|id| id.0.as_str()),
+            )?;
             let attachments = core.chat_message_attachment_contents(&chat, message_id)?;
             if !starts_turn
                 && handle.supports_steer_image_input() == Some(false)
@@ -3597,6 +3609,7 @@ impl Supervisor {
                     events: opened.events,
                     capabilities: opened.capabilities,
                     origin: opening.origin,
+                    native_session: opening.native_session,
                     turns: HashSet::new(),
                     tools: HashSet::new(),
                     shell_windows: HashSet::new(),
@@ -3981,6 +3994,9 @@ impl Supervisor {
                 let chat = self.chat_id.clone();
                 let _ =
                     self.write(|core| core.record_chat_session(&chat, &native_session.0, origin));
+                if let Some(runtime) = &mut self.runtime {
+                    runtime.native_session = Some(native_session);
+                }
             }
             EventKind::SubmissionEvidence {
                 submission,
