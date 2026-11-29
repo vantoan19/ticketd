@@ -160,7 +160,14 @@ beforeEach(() => {
         status: "In progress",
         status_history_number: (ticket.status_history_number ?? 0) + 1,
       };
-      return ticket;
+      return {
+        ...ticket,
+        review_delivery: {
+          status: { kind: "unavailable", reason: "no_credit" },
+          problem: null,
+          can_retry: false,
+        },
+      };
     }
     if (command === "undo_send_back") {
       latest = update("Implemented the rail.");
@@ -1001,9 +1008,7 @@ test("Send back keeps its draft after Escape and reopening, then sends and offer
     name: "What needs to change?",
   });
   expect(document.activeElement).toBe(field);
-  expect(field.getAttribute("placeholder")).toBe(
-    "What needs to change? codex reads this next.",
-  );
+  expect(field.getAttribute("placeholder")).toBe("What needs to change?");
   expect(screen.getByText("Moves the ticket to In progress")).toBeTruthy();
   fireEvent.change(field, { target: { value: "Handle a narrow window." } });
   fireEvent.keyDown(field, { key: "Escape" });
@@ -1024,7 +1029,9 @@ test("Send back keeps its draft after Escape and reopening, then sends and offer
     [isMacPlatform() ? "metaKey" : "ctrlKey"]: true,
   });
   const sent = await screen.findByRole("region", { name: "Sent back" });
-  expect(within(sent).getByText("Sent back · waiting for codex")).toBeTruthy();
+  expect(
+    within(sent).getByText("This review has no credited Chat."),
+  ).toBeTruthy();
   expect(within(sent).getByText("Handle a narrow window.")).toBeTruthy();
   expect(document.activeElement).toBe(
     within(sent).getByRole("link", { name: "Next to review" }),
@@ -1354,3 +1361,112 @@ test.each(["add menu", "blockers popover"])(
     ).toBeNull();
   },
 );
+
+test("Send back retries a failed Chat handoff without writing the review again", async () => {
+  const invoke = bridge.invoke.getMockImplementation()!;
+  const statusRead = vi
+    .fn()
+    .mockRejectedValueOnce({
+      code: "busy",
+      message: "Status read interrupted.",
+    })
+    .mockResolvedValue({
+      status: { kind: "sent", chat_id: "review-chat" },
+      problem: null,
+      can_retry: false,
+    });
+  bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+    if (command === "retry_review_handoff")
+      return {
+        status: { kind: "queued", chat_id: "review-chat" },
+        problem: null,
+        can_retry: false,
+      };
+    if (command === "review_handoff_status") return statusRead();
+    const response = await invoke(command, args);
+    if (command === "undo_send_back")
+      return { ...response, notified_chat_id: "review-chat" };
+    if (command === "send_back")
+      return {
+        ...response,
+        review_delivery: {
+          status: null,
+          problem: "The Chat host was unavailable.",
+          can_retry: true,
+        },
+      };
+    return response;
+  });
+
+  open(vi.fn());
+  fireEvent.click(await screen.findByRole("button", { name: "Send back" }));
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "What needs to change?" }),
+    {
+      target: { value: "Handle a narrow window." },
+    },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Send back" }));
+
+  const card = within(await screen.findByRole("region", { name: "Sent back" }));
+  expect(card.getByRole("alert").textContent).toContain("Chat needs attention");
+  expect(card.getByText("Handle a narrow window.")).toBeTruthy();
+  const retry = card.getByRole("button", { name: "Retry Chat handoff" });
+  retry.focus();
+  fireEvent.click(retry);
+
+  expect(await card.findByText("Feedback queued for Chat")).toBeTruthy();
+  expect(document.activeElement).toBe(
+    card.getByRole("button", { name: "Open Chat" }),
+  );
+  expect(await card.findByText("Feedback delivered to Chat")).toBeTruthy();
+  expect(statusRead).toHaveBeenCalledTimes(2);
+  const writes = bridge.invoke.mock.calls.filter(
+    ([command]) => command === "send_back",
+  );
+  expect(writes).toHaveLength(1);
+  expect(
+    bridge.invoke.mock.calls.filter(
+      ([command]) => command === "retry_review_handoff",
+    ),
+  ).toEqual([
+    [
+      "retry_review_handoff",
+      { reference: "T-KQ1", sendRequestId: writes[0]?.[1].requestId },
+    ],
+  ]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  const restored = await screen.findByText(
+    "Restored T-KQ1 to In review. The Chat may already have received the feedback.",
+  );
+  const confirmation = within(restored.closest('[role="status"]')!);
+  expect(confirmation.getByRole("button", { name: "Open Chat" })).toBeTruthy();
+});
+
+test("Undo restores the review when Chat delivery cannot be confirmed", async () => {
+  const invoke = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+    const response = await invoke(command, args);
+    return command === "undo_send_back"
+      ? { ...response, delivery_unconfirmed: true }
+      : response;
+  });
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Send back" }));
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "What needs to change?" }),
+    { target: { value: "Handle a narrow window." } },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Send back" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+
+  expect(
+    await screen.findByRole("region", { name: "Ready for review" }),
+  ).toBeTruthy();
+  expect(
+    await screen.findByText(
+      "Restored T-KQ1 to In review. Chat delivery could not be confirmed.",
+    ),
+  ).toBeTruthy();
+});

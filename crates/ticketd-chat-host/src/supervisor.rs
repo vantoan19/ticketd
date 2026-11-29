@@ -113,6 +113,7 @@ pub(crate) enum Command {
     },
     RecoverStorage(Reply<()>),
     ResumeQueue(Reply<()>),
+    ScheduleReviewHandoff(Reply<()>),
     /// The person asked for one queued input to go out now, ahead of the queue.
     SendQueuedNow {
         message_id: String,
@@ -204,6 +205,7 @@ struct Runtime {
     events: mpsc::Receiver<RuntimeEvent>,
     capabilities: Capabilities,
     origin: ChatSessionOrigin,
+    native_session: Option<NativeSessionId>,
     turns: HashSet<String>,
     tools: HashSet<String>,
     /// The shell Steps whose write window is open, by tool id.
@@ -222,9 +224,16 @@ struct Runtime {
     commands: Vec<HarnessCommand>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QueueStart {
+    Person,
+    ReviewHandoff,
+}
+
 struct Opening {
     generation: RuntimeGeneration,
     origin: ChatSessionOrigin,
+    native_session: Option<NativeSessionId>,
     preamble: Option<String>,
     reply: Option<Reply<()>>,
     context_changed: Option<ContextRefreshScope>,
@@ -484,9 +493,9 @@ pub(crate) struct Supervisor {
     /// Why ticketd is shutting the Chat down, kept on a turn the harness reports
     /// interrupted meanwhile, so it does not read as the person's stop.
     shut_down_for: Option<StopReason>,
-    /// The person resumed the queue or sent into it, so it may open a session. Without
-    /// that, queued input waits for a live runtime: viewing a Chat starts nothing.
-    queue_started: bool,
+    /// What allowed the queue to open a session. Review handoffs only resume native
+    /// history. Without a start request, queued input waits for a live runtime.
+    queue_start: Option<QueueStart>,
     /// A saved takeover reply which still needs its place in the queue decided.
     saved_reply: Option<String>,
     /// Wake to retry reading the queue without saving an input or recording an attempt again.
@@ -640,7 +649,7 @@ impl Supervisor {
             wakes: 0,
             shutting_down: false,
             shut_down_for: None,
-            queue_started: false,
+            queue_start: None,
             saved_reply: None,
             queue_read_retry_at: None,
             closing: false,
@@ -675,7 +684,7 @@ impl Supervisor {
                         {
                             // Keep recovery state for when Chat is enabled again.
                             self.subscribers.clear();
-                            self.queue_started = false;
+                            self.queue_start = None;
                             let _ = reply.send(unconfirmed);
                             continue;
                         }
@@ -1027,12 +1036,19 @@ impl Supervisor {
             Command::RecoverStorage(reply) => {
                 if self.storage_failed.is_some() {
                     // A check must not restart a queue that was running before the failure.
-                    self.queue_started = false;
+                    self.queue_start = None;
                 }
                 let _ = reply.send(self.recover_storage());
             }
             Command::ResumeQueue(reply) => {
                 let _ = reply.send(self.resume_queue().await);
+            }
+            Command::ScheduleReviewHandoff(reply) => {
+                // Unlike a person's immediate send, a review handoff joins the
+                // normal queue, including when it has to open a dormant session.
+                self.queue_start.get_or_insert(QueueStart::ReviewHandoff);
+                self.last_live = None;
+                let _ = reply.send(Ok(()));
             }
             Command::SendQueuedNow { message_id, reply } => {
                 let _ = reply.send(self.send_queued_now(message_id).await);
@@ -1516,7 +1532,7 @@ impl Supervisor {
             if self.active.is_none() && self.older_input_waits(&message.id) {
                 // Older input waits in a queue that is not paused: this goes after
                 // it, and the queue runs.
-                self.queue_started = true;
+                self.queue_start = Some(QueueStart::Person);
             } else {
                 let input = self.pending_input(message);
                 self.direct.push_back((input, DirectSend::Auto));
@@ -1550,7 +1566,7 @@ impl Supervisor {
                             .find(|row| !row.editing)
                             .is_some_and(|first| first.id != message.id)
                     {
-                        self.queue_started = true;
+                        self.queue_start = Some(QueueStart::Person);
                     } else {
                         self.direct.push_front((input, DirectSend::Auto));
                     }
@@ -1634,7 +1650,7 @@ impl Supervisor {
         self.write(|core| core.set_chat_queue_paused(&chat, false))?;
         self.prepared_queue_edits.clear();
         // The person asked for the queue to run: it opens a session when none is live.
-        self.queue_started = true;
+        self.queue_start = Some(QueueStart::Person);
         if matches!(self.problem, Some(ChatProblem::DispatchRefused { .. })) {
             self.problem = None;
         }
@@ -2556,6 +2572,10 @@ impl Supervisor {
             && self
                 .core(|core| core.chat_ran_an_automation_agent(&chat.id))
                 .unwrap_or(true);
+        let native_session = match &session {
+            SessionStart::Resume(id) => Some(id.clone()),
+            SessionStart::New => None,
+        };
         let mut request = OpenRequest {
             generation,
             chat_id: chat.id.clone(),
@@ -2618,6 +2638,7 @@ impl Supervisor {
         self.opening = Some(Opening {
             generation,
             origin,
+            native_session,
             preamble,
             reply,
             context_changed: None,
@@ -2962,7 +2983,7 @@ impl Supervisor {
             Err(error) => {
                 if !is_refusal(&error)
                     && (!self.direct.is_empty()
-                        || self.queue_started
+                        || self.queue_start.is_some()
                         || self.resend.is_some()
                         || (idle && self.runtime.is_some() && self.unattended.is_none()))
                 {
@@ -3013,7 +3034,7 @@ impl Supervisor {
             } else if idle
                 && self.unattended.is_none()
                 && !chat.queue_paused
-                && (self.runtime.is_some() || self.queue_started)
+                && (self.runtime.is_some() || self.queue_start.is_some())
             {
                 match self.core(|core| core.chat_queue(&chat_id)) {
                     Ok(queue) => {
@@ -3021,13 +3042,24 @@ impl Supervisor {
                             .retain(|id| queue.iter().any(|message| &message.id == id));
                         let Some(message) = queue.into_iter().find(|message| !message.editing)
                         else {
-                            self.queue_started = false;
+                            self.queue_start = None;
                             // Nothing of the person's to send: tell the main agent what finished.
                             self.wake_if_due(&chat);
                             return;
                         };
                         if self.prepared_queue_edits.contains(&message.id) {
                             return;
+                        }
+                        if !self.sub_agents.is_empty() || !self.interactions.is_empty() {
+                            match self.core(|core| core.is_review_handoff(&message.id)) {
+                                Ok(true) => return,
+                                Ok(false) => {}
+                                Err(_) => {
+                                    self.queue_read_retry_at =
+                                        Some(Instant::now() + QUEUE_READ_RETRY);
+                                    return;
+                                }
+                            }
                         }
                         self.pending_input(&message)
                     }
@@ -3040,7 +3072,7 @@ impl Supervisor {
                 }
             } else {
                 if chat.queue_paused {
-                    self.queue_started = false;
+                    self.queue_start = None;
                 }
                 self.wake_if_due(&chat);
                 return;
@@ -3072,7 +3104,32 @@ impl Supervisor {
                         }
                     }
                 }
+                let review_started_queue = self.queue_start == Some(QueueStart::ReviewHandoff)
+                    && direct_index.is_none()
+                    && resend.is_none();
+                let require_native_history = review_started_queue
+                    || match self.core(|core| core.is_review_handoff(&input.id)) {
+                        Ok(value) => value,
+                        Err(_) => {
+                            self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
+                            return;
+                        }
+                    };
                 let (session, origin, preamble) = native_session(&chat);
+                if require_native_history && origin != ChatSessionOrigin::NativeResume {
+                    self.pause(ChatProblem::OpenFailed {
+                        problem: Problem {
+                            kind: crate::ProblemKind::NativeHistoryUnavailable,
+                            message:
+                                "The original session for this review feedback is unavailable."
+                                    .to_owned(),
+                            detail: None,
+                            resets_at: None,
+                        },
+                        native_resume: true,
+                    });
+                    return;
+                }
                 self.open(&chat, session, origin, preamble, None);
                 return;
             }
@@ -3133,11 +3190,16 @@ impl Supervisor {
             && (self.session_context.is_some() || self.pending_link_context().is_some());
         // The frozen guide can go on its own while link context is refreshing.
         let needs_guide = starts_turn && (carries_context || !runtime.workflow_guide_given);
+        let native_session = runtime.native_session.clone();
         let attempt = Uuid::new_v4().to_string();
         let chat = self.chat_id.clone();
         let unattended = self.unattended.clone();
         let mut image_needs_new_turn = false;
         let recorded = self.write(|core| {
+            core.require_review_handoff_runtime(
+                message_id,
+                native_session.as_ref().map(|id| id.0.as_str()),
+            )?;
             let attachments = core.chat_message_attachment_contents(&chat, message_id)?;
             if !starts_turn
                 && handle.supports_steer_image_input() == Some(false)
@@ -3160,7 +3222,12 @@ impl Supervisor {
             } else if resend {
                 core.record_chat_resubmission(&chat, message_id, &attempt)?
             } else if from_queue {
-                core.record_chat_queue_submission(&chat, message_id, &attempt, intent)?
+                let Some(message) =
+                    core.try_record_chat_queue_submission(&chat, message_id, &attempt, intent)?
+                else {
+                    return Ok(None);
+                };
+                message
             } else {
                 core.record_chat_submission(&chat, message_id, &attempt, intent)?
             };
@@ -3179,8 +3246,17 @@ impl Supervisor {
                 // Storage failure is reported by `write`; a refusal is said here.
                 // The queue is paused so the same refusal is not met again unasked.
                 if is_refusal(&error) {
-                    self.notice(format!("A message was not sent: {error}"));
-                    let _ = self.write(|core| core.set_chat_queue_paused(&chat, true));
+                    if self
+                        .core(|core| core.is_review_handoff(message_id))
+                        .unwrap_or(false)
+                    {
+                        self.pause(ChatProblem::DispatchRefused {
+                            detail: error.to_string(),
+                        });
+                    } else {
+                        self.notice(format!("A message was not sent: {error}"));
+                        let _ = self.write(|core| core.set_chat_queue_paused(&chat, true));
+                    }
                 }
                 return DispatchProgress::Finished;
             }
@@ -3533,6 +3609,7 @@ impl Supervisor {
                     events: opened.events,
                     capabilities: opened.capabilities,
                     origin: opening.origin,
+                    native_session: opening.native_session,
                     turns: HashSet::new(),
                     tools: HashSet::new(),
                     shell_windows: HashSet::new(),
@@ -3572,9 +3649,22 @@ impl Supervisor {
                 Ok(())
             }
             Err(problem) => {
+                // A handoff can arrive during the open, remain queued across retries,
+                // or be explicitly resent after uncertain delivery.
                 let can_open_fresh = problem.kind == crate::ProblemKind::NativeHistoryUnavailable
                     && opening.origin == ChatSessionOrigin::NativeResume
-                    && !self.permission_restart_pending;
+                    && !self.permission_restart_pending
+                    && matches!(
+                        self.core(|core| {
+                            if let Some(input) = &self.resend
+                                && core.is_review_handoff(&input.id)?
+                            {
+                                return Ok(true);
+                            }
+                            core.has_queued_review_handoff(&self.chat_id)
+                        }),
+                        Ok(false)
+                    );
                 if can_open_fresh
                     && self.native_history_only()
                     && let Ok(chat) = self.core(|core| core.chat(&self.chat_id))
@@ -3904,6 +3994,9 @@ impl Supervisor {
                 let chat = self.chat_id.clone();
                 let _ =
                     self.write(|core| core.record_chat_session(&chat, &native_session.0, origin));
+                if let Some(runtime) = &mut self.runtime {
+                    runtime.native_session = Some(native_session);
+                }
             }
             EventKind::SubmissionEvidence {
                 submission,

@@ -8,7 +8,7 @@ work whether or not the ticketd app is open.
 ## Before starting
 
 The Chat's context message names the executable to use and the linked projects,
-tickets, and Documents, each with the command that returns it.
+tickets, Documents, and Plans, each with the command that returns it.
 
 Read the linked records before starting: run each listed command and read the
 result. Names in the message are labels from when it was sent; the commands

@@ -288,7 +288,7 @@ fn fallback_directories(app_executable: Option<&Path>) -> Vec<PathBuf> {
 }
 
 /// The directories of these PATH values, in order, without repeats.
-fn path_directories(paths: &[&OsStr]) -> Vec<PathBuf> {
+pub(crate) fn path_directories<'a>(paths: impl IntoIterator<Item = &'a OsStr>) -> Vec<PathBuf> {
     let mut directories: Vec<PathBuf> = Vec::new();
     for path in paths {
         for directory in std::env::split_paths(path) {
@@ -310,7 +310,7 @@ fn remember_terminal_path(path: &str) {
 }
 
 #[cfg(not(windows))]
-fn cached_terminal_path() -> Option<String> {
+pub(crate) fn cached_terminal_path() -> Option<String> {
     TERMINAL_PATH
         .lock()
         .ok()
@@ -329,7 +329,7 @@ fn read_terminal_path() -> Option<String> {
 }
 
 #[cfg(windows)]
-fn cached_terminal_path() -> Option<String> {
+pub(crate) fn cached_terminal_path() -> Option<String> {
     TERMINAL_PATH.lock().ok()?.clone()
 }
 
@@ -367,7 +367,7 @@ fn terminal_search_path(
     } else {
         cached()
     };
-    path_directories(&[terminal_path.as_deref().map_or(process_path, OsStr::new)])
+    path_directories([terminal_path.as_deref().map_or(process_path, OsStr::new)])
 }
 
 /// The directories a new terminal searches: the terminal PATH (the last one read,

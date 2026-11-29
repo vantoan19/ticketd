@@ -1,11 +1,20 @@
 use tempfile::tempdir;
-use ticketd_core::Workspace;
+use ticketd_core::{ChatLinkKind, Workspace};
 
 #[test]
 fn upgrading_a_ticket_only_group_preserves_both_document_assignments() {
+    check_upgrade_to_scoped_tags(115);
+}
+
+#[test]
+fn upgrading_a_workspace_with_a_plan_chat_keeps_the_link_and_tag_assignments() {
+    check_upgrade_to_scoped_tags(116);
+}
+
+fn check_upgrade_to_scoped_tags(version: i64) {
     let directory = tempdir().unwrap();
     let path = directory.path().join("workspace.sqlite3");
-    ticketd_core::create_workspace_at_format_version(&path, 115).unwrap();
+    ticketd_core::create_workspace_at_format_version(&path, version).unwrap();
     let legacy = rusqlite::Connection::open(&path).unwrap();
     legacy
         .execute_batch(
@@ -21,9 +30,27 @@ fn upgrading_a_ticket_only_group_preserves_both_document_assignments() {
                  VALUES ('legacy-doc', 'bug'), ('legacy-doc', 'design');",
         )
         .unwrap();
+    if version == 116 {
+        legacy
+            .execute_batch(
+                "INSERT INTO plans (id, name) VALUES ('plan-id', 'Release');
+                 INSERT INTO chats (id, harness, execution_folder)
+                     VALUES ('chat-id', 'codex', '');
+                 INSERT INTO chat_links (chat_id, kind, target_id)
+                     VALUES ('chat-id', 'plan', 'plan-id');",
+            )
+            .unwrap();
+    }
     drop(legacy);
 
     let workspace = Workspace::open(&path).unwrap();
+    if version == 116 {
+        let records = workspace.chat_linked_records("chat-id").unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].kind, ChatLinkKind::Plan);
+        assert_eq!(records[0].id, "plan-id");
+        assert_eq!(records[0].title, "Release");
+    }
     let vocabulary = serde_json::to_value(workspace.ticket_tag_vocabulary().unwrap()).unwrap();
     assert_eq!(
         vocabulary["groups"][0]["scope"],

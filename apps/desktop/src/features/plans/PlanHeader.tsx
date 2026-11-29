@@ -166,7 +166,7 @@ export function PlanHeader({
       kind: "new",
       start: {
         intent: "discuss",
-        planName: current.name,
+        plan: { kind: "plan", id: plan.id, title: current.name },
         spec: spec
           ? { kind: "document", id: spec.id, title: spec.heading }
           : null,

@@ -1425,6 +1425,9 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + trigger ticket_tag_sync_known_membership
 
 ## 116
+(no table, column, trigger or unique index changes)
+
+## 117
 + table attachment_tags
 + table scoped_tag_move_guards
 + column attachment_tags.attachment_id
@@ -1446,7 +1449,7 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + trigger workspace_change_attachment_tags_INSERT
 + trigger workspace_change_attachment_tags_UPDATE
 
-## 117
+## 118
 + table document_tag_sync_format
 + column document_tag_sync_format.document_id
 + column sync_capture.scoped_tag_layout

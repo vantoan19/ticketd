@@ -343,7 +343,7 @@ fn progress_cannot_extend_discovery_past_its_hard_limit() {
     let host = Arc::new(Host::with_limits(Limits {
         request: Duration::from_millis(350),
         hard: Duration::from_millis(650),
-        grace: Duration::from_millis(400),
+        // Keep the normal grace for the child to read and answer the cancel.
         ..Limits::default()
     }));
     let connector = fixture_connector(host, "first");
@@ -370,21 +370,22 @@ fn progress_cannot_extend_discovery_past_its_hard_limit() {
 
 #[tokio::test]
 async fn a_canceled_discovery_keeps_a_cooperating_process() {
-    let (before, after) = cancel_discovery("cooperative").await;
+    let (before, after) = cancel_discovery("cooperative", Limits::default()).await;
     assert_eq!(before, after);
 }
 
 #[tokio::test]
 async fn a_canceled_discovery_restarts_a_process_that_ignores_cancel() {
-    let (before, after) = cancel_discovery("ignore_cancel").await;
+    let limits = Limits {
+        grace: Duration::from_millis(350),
+        ..Limits::default()
+    };
+    let (before, after) = cancel_discovery("ignore_cancel", limits).await;
     assert_ne!(before, after);
 }
 
-async fn cancel_discovery(mode: &'static str) -> (String, String) {
-    let host = Arc::new(Host::with_limits(Limits {
-        grace: Duration::from_millis(350),
-        ..Limits::default()
-    }));
+async fn cancel_discovery(mode: &'static str, limits: Limits) -> (String, String) {
+    let host = Arc::new(Host::with_limits(limits));
     let connector = fixture_connector(host, "first");
     let process = || {
         connector

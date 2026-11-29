@@ -12,7 +12,7 @@ Which shape of Workspace file a ticketd can read. It rises with each change to w
 _Avoid_: schema version
 
 **Chat**:
-A standalone conversation in a workspace, linked to a harness session. It can have optional links to multiple projects, tickets, and Documents without belonging to any one of them.
+A standalone conversation in a workspace, linked to a harness session. It can have optional links to projects, tickets, Documents, and Plans without belonging to any one of them.
 
 **Chat attachment**:
 A local snapshot of an image or file attached to a draft, queued, or sent message in a Chat. The snapshot belongs to that Chat.
@@ -173,7 +173,7 @@ The recorded state of a ticket: Todo, In progress, In review, Done, Canceled, or
 A ticket status indicating that implementation is finished but review is pending. An In review ticket remains an unresolved blocker for its dependents.
 
 **Send back**:
-A review decision that returns a ticket from In review to In progress and posts the reviewer's reason as an update on the ticket.
+A review decision that returns a ticket from In review to In progress and posts the reviewer's reason as an update on the ticket. On desktop, Send back queues a prompt for the eligible Chat credited with that review to read the saved update.
 
 **Done**:
 A ticket status indicating that its work is complete and no further review is required.

@@ -660,7 +660,7 @@ fn undo_move(connection: &Connection, mut saved: AppliedTicketTagMove) -> Result
         return undo_scope(connection, group_id, change, &saved.assignments);
     }
     if saved.group_scopes.is_empty() {
-        // Before format 116, the move only reviewed Tickets even if other
+        // Before format 117, the move only reviewed Tickets even if other
         // collections carried both values. Protect its former groups from Undo
         // reopening that overlap after someone expands their scope.
         let groups = saved.group_id.iter().chain(

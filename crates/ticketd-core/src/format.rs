@@ -29,7 +29,7 @@ use crate::{
 
 /// The workspace format version this application reads and writes. The next
 /// format change bumps this and adds one step to [`LADDER`]; nothing else holds the number.
-pub const FORMAT_VERSION: i64 = 117;
+pub const FORMAT_VERSION: i64 = 118;
 
 /// One change to what a Workspace stores. The second argument is the format version
 /// the run started from, `0` for a new Workspace.
@@ -211,11 +211,13 @@ const LADDER: [(i64, Step); FORMAT_VERSION as usize] = [
         crate::ticket_tag_group_organizing::migrate_removal_receipts(tx)?;
         crate::ticket_tag_moves::migrate_undo_receipts(tx)
     }),
-    (116, |tx, _| {
+    // Chat links can now store the Plan kind. The version guards older readers.
+    (116, |_, _| Ok(())),
+    (117, |tx, _| {
         crate::scoped_tags::migrate(tx)?;
         crate::ticket_tag_moves::migrate_scoped_undo_guards(tx)
     }),
-    (117, |tx, _| sync::ticket_tags::migrate_scoped(tx)),
+    (118, |tx, _| sync::ticket_tags::migrate_scoped(tx)),
 ];
 
 /// Takes a Workspace at format version `from` to the current one, or creates it when

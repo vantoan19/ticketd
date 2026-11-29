@@ -7,6 +7,7 @@ mod steps;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -32,27 +33,31 @@ pub(crate) fn make_adapter(_: &crate::HostResources) -> Result<Arc<dyn HarnessAd
 
 struct Antigravity;
 
-pub(crate) fn executable() -> Option<PathBuf> {
+fn executable() -> Option<PathBuf> {
     let environment = LaunchEnvironment::current();
-    let names: &[&str] = if Os::current() == Os::Windows {
-        &["agy.exe"]
-    } else {
-        &["agy"]
-    };
-    let installed = environment
-        .home
-        .as_ref()
-        .map(|home| home.join(".local/bin"));
-    environment
-        .candidates(names, vec![installed])
+    let os = Os::current();
+    let name = if os == Os::Windows { "agy.exe" } else { "agy" };
+    let terminal_path = (os != Os::Windows)
+        .then(crate::cli::cached_terminal_path)
+        .flatten();
+    let mut directories = crate::cli::path_directories(
+        [
+            terminal_path.as_deref().map(OsStr::new),
+            environment.path.as_deref(),
+        ]
         .into_iter()
-        .find_map(|path| {
-            if is_executable(&path) {
-                std::path::absolute(path).ok()
-            } else {
-                None
-            }
-        })
+        .flatten(),
+    );
+    directories.extend(environment.home.map(|home| home.join(".local/bin")));
+    if os == Os::Mac {
+        // Finder launches can lack the shell profile and both Homebrew prefixes.
+        directories.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+    }
+    directories
+        .into_iter()
+        .map(|directory| directory.join(name))
+        .filter(|candidate| is_executable(candidate))
+        .find_map(|candidate| std::path::absolute(candidate).ok())
 }
 
 fn capabilities() -> Capabilities {
@@ -97,8 +102,15 @@ impl HarnessAdapter for Antigravity {
     }
 
     async fn inspect(&self) -> Inspection {
-        let Some(executable) = executable() else {
-            return Inspection::NotInstalled;
+        // The first lookup can wait for the login shell.
+        let executable = match tokio::task::spawn_blocking(executable).await {
+            Ok(Some(executable)) => executable,
+            Ok(None) => return Inspection::NotInstalled,
+            Err(error) => {
+                return Inspection::ProbeFailed {
+                    reason: format!("Could not search for Antigravity: {error}"),
+                };
+            }
         };
         let version =
             match version_output(&executable, &[("AGY_CLI_DISABLE_AUTO_UPDATE", "1")]).await {
