@@ -5267,6 +5267,59 @@ test.each(["All tickets", "Plan"])(
   },
 );
 
+test("a compact ticket row reports both PR reasons and opens from the keyboard", async () => {
+  ticketListWidth = 480;
+  const tickets = [
+    bulkTicket(1, { title: "Failed and reviewed", tags: ["backend"] }),
+    bulkTicket(2, { title: "No PR attention" }),
+  ];
+  const expires = new Date(Date.now() + 60_000).toISOString();
+  const reason =
+    "Checks failed on 1 pull request. Changes requested on 2 pull requests.";
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "find_tickets") return tickets;
+    if (command === "show_ticket") return tickets[0];
+    if (command === "ticket_pull_request_attention") {
+      expect(args).toEqual({ references: ["T-KQ1", "T-KQ2"] });
+      return [
+        {
+          reference: "T-KQ1",
+          checks_failed_until: [expires],
+          changes_requested_until: [expires, expires],
+        },
+      ];
+    }
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  const affected = await screen.findByRole("button", {
+    name: /Failed and reviewed/,
+    description: reason,
+  });
+  const clear = screen.getByRole("button", { name: /No PR attention/ });
+  expect(affected.closest("li")?.getAttribute("data-variant")).toBe("ledger");
+  expect(within(affected).getByText("Checks failed")).toBeTruthy();
+  expect(within(affected).queryByText("Changes requested")).toBeNull();
+  expect(within(clear).queryByText("Checks failed")).toBeNull();
+  affected.focus();
+  fireEvent.keyDown(affected, { key: "j" });
+  expect(document.activeElement).toBe(clear);
+  fireEvent.keyDown(clear, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(affected);
+  fireEvent.keyDown(affected, { key: "Enter" });
+  await screen.findByRole("textbox", { name: "Title" });
+  expect(affected.closest("li")?.getAttribute("data-variant")).toBe(
+    "navigator",
+  );
+  expect(
+    screen.getByRole("button", {
+      name: /Failed and reviewed/,
+      description: reason,
+      pressed: true,
+    }),
+  ).toBe(affected);
+});
+
 test("a property drill-in highlights its current clearing value instead of the first project", async () => {
   const current = bulkTicket(1, {
     reference: "T-FV1",

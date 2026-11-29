@@ -101,6 +101,7 @@ export function bridgeDefault(
     case "pinned_documents":
     case "activity_feed":
     case "ticket_history":
+    case "ticket_pull_request_attention":
     case "list_evidence":
     case "ticket_attachments":
     case "plan_activity":

@@ -421,6 +421,105 @@ fn github(token: &'static str, transport: impl HttpTransport + 'static) -> Githu
 }
 
 #[test]
+fn ticket_attention_counts_distinct_current_prs_with_one_cached_credential_read() {
+    use chrono::{TimeDelta, Utc};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    let first = linked_ticket(&mut workspace);
+    let second = linked_ticket(&mut workspace);
+    let empty = workspace.create_ticket("No linked PR").unwrap();
+    for number in [5, 6, 7] {
+        workspace
+            .add_evidence(
+                &first.reference,
+                EvidenceInput {
+                    kind: EvidenceKind::PullRequest,
+                    name: format!("PR {number}"),
+                    value: format!("https://github.com/upstream/repo/pull/{number}/files"),
+                    editing_agent: None,
+                },
+            )
+            .unwrap();
+    }
+    let seeded = github("reader-token", |request: &HttpRequest| {
+        if request.url.ends_with("/user") {
+            return Ok(json_response(json!({"login": "reader", "id": 41})));
+        }
+        let body: Value = serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+        let number = body["variables"]["number"].as_u64().unwrap();
+        let mut snapshot = pull_request_body(json!({
+            "oid": MERGE_SHA,
+            "statusCheckRollup": rollup(&[json!({
+                "__typename": "StatusContext", "id": "check", "context": "Build",
+                "state": if number == 6 { "PENDING" } else { "FAILURE" }, "targetUrl": null
+            })])
+        }));
+        let pr = snapshot
+            .pointer_mut("/data/repository/pullRequest")
+            .unwrap();
+        pr["reviewDecision"] = json!("CHANGES_REQUESTED");
+        pr["state"] = json!(if number == 7 { "CLOSED" } else { "OPEN" });
+        Ok(json_response(snapshot))
+    });
+    workspace
+        .read_linked_pull_requests(&first.reference, GithubPullRequestRead::Refresh, &seeded)
+        .unwrap();
+
+    let credential_reads = std::sync::Arc::new(AtomicUsize::new(0));
+    let counted = credential_reads.clone();
+    let cached = GithubConnector::using_api(
+        DEFAULT_API_URL.into(),
+        Api::new(
+            move |_, _, _| {
+                counted.fetch_add(1, Ordering::Relaxed);
+                Ok(Secret::new("reader-token"))
+            },
+            Offline,
+        ),
+    );
+    let now = Utc::now();
+    let scope = [
+        first.reference.clone(),
+        second.reference.clone(),
+        empty.reference,
+    ];
+    let rows = workspace
+        .read_ticket_pull_request_attention(&scope, now, &cached)
+        .unwrap();
+    assert_eq!(credential_reads.load(Ordering::Relaxed), 1);
+    let counts = rows
+        .iter()
+        .map(|row| {
+            (
+                row.reference.as_str(),
+                row.checks_failed_until.len(),
+                row.changes_requested_until.len(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        counts,
+        [
+            (first.reference.as_str(), 1, 2),
+            (second.reference.as_str(), 1, 1)
+        ]
+    );
+    assert!(
+        workspace
+            .read_ticket_pull_request_attention(&scope, now + TimeDelta::minutes(5), &cached)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        workspace
+            .read_ticket_pull_request_attention(&scope, now, &github("other-token", Offline))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn saved_links_observe_a_private_fork_pr_and_reopen_only_for_the_verified_credential() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workspace.sqlite3");

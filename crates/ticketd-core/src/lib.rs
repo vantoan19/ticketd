@@ -48,11 +48,11 @@ pub use instructions::{DocumentRole, InstructionTopic, TopicInstructions, Worksp
 mod evidence;
 mod pull_requests;
 pub use pull_requests::{
-    GithubPullRequest, GithubPullRequestCheck, GithubPullRequestCheckSource,
-    GithubPullRequestCheckState, GithubPullRequestCheckStatus, GithubPullRequestChecks,
-    GithubPullRequestObservation, GithubPullRequestProblem, GithubPullRequestRead,
-    GithubPullRequestReview, GithubPullRequestReviewDecision, GithubPullRequestRevision,
-    GithubPullRequestState, GithubPullRequestWatch, LinkedPullRequest,
+    GithubPullRequest, GithubPullRequestAttention, GithubPullRequestCheck,
+    GithubPullRequestCheckSource, GithubPullRequestCheckState, GithubPullRequestCheckStatus,
+    GithubPullRequestChecks, GithubPullRequestObservation, GithubPullRequestProblem,
+    GithubPullRequestRead, GithubPullRequestReview, GithubPullRequestReviewDecision,
+    GithubPullRequestRevision, GithubPullRequestState, GithubPullRequestWatch, LinkedPullRequest,
 };
 mod failure;
 pub use failure::FailureKind;
