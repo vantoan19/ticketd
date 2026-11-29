@@ -1396,6 +1396,7 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + table ticket_tag_sync_format
 + table ticket_tag_sync_known_groups
 + table ticket_tag_sync_known_memberships
++ column sync_files.displaced_tag_assignments
 + column ticket_tag_group_removals.group_id
 + column ticket_tag_group_removals.receipt
 + column ticket_tag_move_guards.expected_value

@@ -19,7 +19,7 @@ use super::{
     capture::mark_dirty,
     merge::{BlockedBy, Conflict, Fields, Merged, loop_edges, merge},
     remote::{RemoteError, RemoteFile, RemoteKey, RemoteKind, RemoteStorage},
-    ticket_tags,
+    ticket_tags::{self, LayoutStatus},
 };
 use crate::{
     Error, SyncKind, SyncPart, SyncRecord, SyncValue, TicketTagColor, Workspace,
@@ -314,12 +314,26 @@ struct Stored {
     /// The file in the storage is one only a newer ticketd reads: it is not
     /// replaced from here.
     newer: bool,
+    /// Raw choices and their ancestor from a revision this upload displaced.
+    displaced_tags: Option<DisplacedTagAssignments>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct DisplacedTagAssignments {
+    base: SyncRecord,
+    incoming: SyncRecord,
+    device: Option<String>,
+}
+
+fn decode_displaced_tags(text: &str) -> Result<DisplacedTagAssignments, Error> {
+    serde_json::from_str(text).map_err(|error| Error::SyncFile(error.to_string()))
 }
 
 fn stored(connection: &Connection, kind: SyncKind, id: &str) -> Result<Stored, Error> {
-    let row: Option<([Option<String>; 6], bool)> = connection
+    let row: Option<([Option<String>; 7], bool)> = connection
         .query_row(
-            "SELECT version, content, wanted, applied, file, file_created, newer FROM sync_files WHERE kind = ?1 AND id = ?2",
+            "SELECT version, content, wanted, applied, file, file_created, newer, displaced_tag_assignments
+             FROM sync_files WHERE kind = ?1 AND id = ?2",
             params![name(kind), id],
             |row| {
                 Ok((
@@ -330,13 +344,26 @@ fn stored(connection: &Connection, kind: SyncKind, id: &str) -> Result<Stored, E
                         row.get(3)?,
                         row.get(4)?,
                         row.get(5)?,
+                        row.get(7)?,
                     ],
                     row.get(6)?,
                 ))
             },
         )
         .optional()?;
-    let Some(([version, base, wanted, applied, file, file_created], newer)) = row else {
+    let Some((
+        [
+            version,
+            base,
+            wanted,
+            applied,
+            file,
+            file_created,
+            displaced,
+        ],
+        newer,
+    )) = row
+    else {
         return Ok(Stored::default());
     };
     // A copy this version cannot read is no copy: the record is then merged as
@@ -351,15 +378,29 @@ fn stored(connection: &Connection, kind: SyncKind, id: &str) -> Result<Stored, E
         wanted: parse(wanted),
         applied: parse(applied),
         newer,
+        displaced_tags: displaced
+            .as_deref()
+            .map(decode_displaced_tags)
+            .transpose()?,
     })
 }
 
 fn store(connection: &Connection, kind: SyncKind, id: &str, stored: &Stored) -> Result<(), Error> {
     let text = |record: &Option<SyncRecord>| record.as_ref().map(SyncRecord::to_markdown);
+    let displaced = stored
+        .displaced_tags
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|error| Error::SyncFile(error.to_string()))?;
     connection.execute(
-        "INSERT INTO sync_files (kind, id, version, content, wanted, applied, newer, file, file_created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-         ON CONFLICT(kind, id) DO UPDATE SET version = excluded.version, content = excluded.content, wanted = excluded.wanted, applied = excluded.applied, newer = excluded.newer, file = excluded.file, file_created = excluded.file_created",
-        params![name(kind), id, stored.version, text(&stored.base), text(&stored.wanted), text(&stored.applied), stored.newer, stored.file, stored.file_created],
+        "INSERT INTO sync_files (kind, id, version, content, wanted, applied, newer, file, file_created, displaced_tag_assignments)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT(kind, id) DO UPDATE SET version = excluded.version, content = excluded.content,
+             wanted = excluded.wanted, applied = excluded.applied, newer = excluded.newer,
+             file = excluded.file, file_created = excluded.file_created, displaced_tag_assignments = excluded.displaced_tag_assignments",
+        params![name(kind), id, stored.version, text(&stored.base), text(&stored.wanted), text(&stored.applied),
+            stored.newer, stored.file, stored.file_created, displaced],
     )?;
     Ok(())
 }
@@ -1209,6 +1250,19 @@ fn projected_copy(connection: &Connection, record: &SyncRecord) -> Result<SyncRe
     Ok(projected)
 }
 
+fn unapplied_record(
+    connection: &Connection,
+    record: &SyncRecord,
+    fully_applied: bool,
+) -> Result<(Option<SyncRecord>, Option<SyncRecord>), Error> {
+    if fully_applied {
+        return Ok((None, None));
+    }
+    let applied = find_record(connection, record.kind, &record.id)?
+        .or_else(|| (record.kind == SyncKind::TicketTagLayout).then(ticket_tags::empty_layout));
+    Ok((Some(record.clone()), applied))
+}
+
 /// The record this device means to hold: what the Workspace holds, plus any
 /// relationship still waiting for its target.
 fn local_view(
@@ -1418,6 +1472,12 @@ enum RecordUpload {
     Skipped,
 }
 
+#[derive(Clone, Copy)]
+enum IncomingRevision<'a> {
+    Listed { layout_confirmed: bool },
+    Displaced { written: &'a SyncRecord },
+}
+
 enum MembershipHold {
     Changed(BTreeSet<String>),
     Unconfirmed,
@@ -1451,12 +1511,26 @@ impl Workspace {
         listing: Vec<RemoteFile>,
         observe: &mut dyn FnMut(Option<SyncUploadProgress>),
     ) -> Result<usize, Error> {
+        let layout_version = listing
+            .iter()
+            .find(|file| {
+                file.key.kind == RemoteKind::TicketTagLayout
+                    && file.key.id == ticket_tags::LAYOUT_ID
+            })
+            .map(|file| file.version.clone());
         let arrived = self.download(remote, folder, listing)?;
         self.withdraw_agreed_conflicts()?;
         self.retry_waiting(&arrived)?;
+        let layout = layout_version
+            .as_deref()
+            .map(|version| ticket_tags::layout_status(&self.connection, version))
+            .transpose()?;
+        if layout == Some(LayoutStatus::Applied) {
+            self.retry_displaced_tag_assignments()?;
+        }
         ticket_tags::withdraw_obsolete_conflicts(&self.connection)?;
         self.drop_loops()?;
-        self.upload(remote, folder, device, observe)
+        self.upload(remote, folder, device, layout, observe)
     }
 
     fn download(
@@ -1480,8 +1554,8 @@ impl Workspace {
             let is_layout = kind == SyncKind::TicketTagLayout && id == ticket_tags::LAYOUT_ID;
             if !needs_download(&self.connection, kind, &file)? {
                 if is_layout {
-                    layout_confirmed =
-                        ticket_tags::layout_is_confirmed(&self.connection, &file.version)?;
+                    layout_confirmed = ticket_tags::layout_status(&self.connection, &file.version)?
+                        == LayoutStatus::Applied;
                 }
                 continue;
             }
@@ -1509,7 +1583,7 @@ impl Workspace {
                     text,
                     &mut arrived,
                     &mut collision,
-                    !layout_confirmed,
+                    IncomingRevision::Listed { layout_confirmed },
                 ),
                 Err(_) => Err(Error::SyncFile("the file is not UTF-8 text".into())),
             };
@@ -1517,7 +1591,8 @@ impl Workspace {
                 Ok(conflicts) => {
                     if is_layout {
                         layout_confirmed =
-                            ticket_tags::layout_is_confirmed(&self.connection, &file.version)?;
+                            ticket_tags::layout_status(&self.connection, &file.version)?
+                                == LayoutStatus::Applied;
                     }
                     if conflicts > 0 {
                         self.time_conflicts(remote, folder, kind, &file)?;
@@ -1677,7 +1752,7 @@ impl Workspace {
         file: &str,
         arrived: &mut BTreeSet<String>,
         collision: &mut Option<CollisionHolder>,
-        layout_unconfirmed: bool,
+        revision: IncomingRevision<'_>,
     ) -> Result<usize, Error> {
         let id = from.key.id.as_str();
         let (mut remote, legacy_github_id) = SyncRecord::parse_with_legacy_github_id(file)?;
@@ -1720,15 +1795,18 @@ impl Workspace {
             if let (Some(local), Some((incoming, Some(base))), Some(previous_remote)) =
                 (&mut local, &mut projected, &stored.base)
             {
-                if layout_unconfirmed
-                    && ticket_tags::needs_confirmed_layout(
-                        &workspace.connection,
-                        &remote,
-                        previous_remote,
-                        base,
-                        local,
-                    )?
-                {
+                if !matches!(
+                    revision,
+                    IncomingRevision::Listed {
+                        layout_confirmed: true
+                    }
+                ) && ticket_tags::needs_confirmed_layout(
+                    &workspace.connection,
+                    &remote,
+                    previous_remote,
+                    base,
+                    local,
+                )? {
                     // Merge the other fields now, leaving the local assignments in place.
                     ticket_tags::copy_assignments(incoming, base);
                     deferred_assignment_base = Some(previous_remote);
@@ -1812,14 +1890,8 @@ impl Workspace {
             // A removal that came with a record new to this desktop is old news
             // here: it is recorded as read.
             let noted = note_removals(connection, &merged, arrived.contains(id))?;
-            (stored.wanted, stored.applied) = if missing.is_empty() && noted {
-                (None, None)
-            } else {
-                let applied = find_record(connection, kind, id)?.or_else(|| {
-                    (kind == SyncKind::TicketTagLayout).then(ticket_tags::empty_layout)
-                });
-                (Some(merged.clone()), applied)
-            };
+            (stored.wanted, stored.applied) =
+                unapplied_record(connection, &merged, missing.is_empty() && noted)?;
             // A field already in review is settled when the other side changed it
             // again without a new conflict, or when it now holds the other value.
             let mut waiting = connection
@@ -1855,20 +1927,39 @@ impl Workspace {
                     withdrawn = true;
                 }
             }
-            if let Some(previous_remote) = deferred_assignment_base {
-                // Keep the older assignment basis and file version. The next run
-                // downloads this revision again and an upload cannot replace it.
-                ticket_tags::copy_assignments(&mut remote, previous_remote);
-            } else {
+            let published = match revision {
+                IncomingRevision::Listed { .. } => {
+                    if let Some(previous_remote) = deferred_assignment_base {
+                        // The next pass can read this revision from the listing.
+                        ticket_tags::copy_assignments(&mut remote, previous_remote);
+                    }
+                    remote
+                }
+                IncomingRevision::Displaced { written } => {
+                    if let Some(previous_remote) = deferred_assignment_base {
+                        // The listing now holds our write. Keep the displaced
+                        // assignments and their original basis in the same transaction.
+                        stored.displaced_tags = Some(DisplacedTagAssignments {
+                            base: ticket_tags::assignment_snapshot(previous_remote),
+                            incoming: ticket_tags::assignment_snapshot(&remote),
+                            device: device.clone(),
+                        });
+                    }
+                    written.clone()
+                }
+            };
+            if deferred_assignment_base.is_none()
+                || matches!(revision, IncomingRevision::Displaced { .. })
+            {
                 stored.version = Some(from.version.clone());
                 stored.file = Some(from.file_id.clone());
                 stored.file_created = Some(from.created.clone());
             }
             // What local changes remain shows as a difference from the remote copy.
-            if merged != remote {
+            if merged != published || matches!(revision, IncomingRevision::Displaced { .. }) {
                 mark_dirty(connection, dirty_kind(kind), id)?;
             }
-            stored.base = Some(remote);
+            stored.base = Some(published);
             store(connection, kind, id, &stored)?;
             withdraw_unreadable(connection, kind, id)?;
             record_conflicts(connection, kind, id, device.as_deref(), &conflicts)?;
@@ -1942,6 +2033,58 @@ impl Workspace {
             })?;
         }
         self.note_waiting_tag_assignments(&tag_assignments_waiting)
+    }
+
+    /// Reconcile the recovered choices once this pass has applied its layout.
+    /// The actual uploaded version remains the ancestry for later downloads.
+    fn retry_displaced_tag_assignments(&mut self) -> Result<(), Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, displaced_tag_assignments FROM sync_files
+             WHERE kind = 'ticket' AND displaced_tag_assignments IS NOT NULL",
+        )?;
+        let waiting = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(statement);
+        let kind = SyncKind::Ticket;
+        for (id, text) in waiting {
+            let revision = decode_displaced_tags(&text)?;
+            self.applying_incoming(revision.device.as_deref(), |workspace| {
+                let mut saved = stored(&workspace.connection, kind, &id)?;
+                saved.displaced_tags = None;
+                let Some(mut local) = local_view(&workspace.connection, kind, &id, &saved)? else {
+                    return store(&workspace.connection, kind, &id, &saved);
+                };
+                let mut base = projected_copy(&workspace.connection, &revision.base)?;
+                let incoming = projected_copy(&workspace.connection, &revision.incoming)?;
+                let mut choices = ticket_tags::assignment_snapshot(&local);
+                ticket_tags::align_pending_tag_aliases(
+                    &workspace.connection,
+                    &mut base,
+                    &mut choices,
+                    &incoming,
+                )?;
+                let (merged, conflicts) = merge_records(Some(&base), &choices, &incoming);
+                ticket_tags::copy_assignments(&mut local, &merged);
+                let missing = workspace.apply_sync_record(&local)?;
+                let connection = &workspace.connection;
+                let noted = note_removals(connection, &local, false)?;
+                (saved.wanted, saved.applied) =
+                    unapplied_record(connection, &local, missing.is_empty() && noted)?;
+                record_conflicts(
+                    connection,
+                    kind,
+                    &id,
+                    revision.device.as_deref(),
+                    &conflicts,
+                )?;
+                mark_dirty(connection, RecordKind::Ticket, &id)?;
+                store(connection, kind, &id, &saved)
+            })?;
+        }
+        Ok(())
     }
 
     fn note_waiting_tag_assignments(
@@ -2057,6 +2200,7 @@ impl Workspace {
         remote: &dyn RemoteStorage,
         folder: &str,
         device: &str,
+        listed_layout: Option<LayoutStatus>,
         observe: &mut dyn FnMut(Option<SyncUploadProgress>),
     ) -> Result<usize, Error> {
         // A record that never synced uploads even if it predates change capture.
@@ -2116,15 +2260,20 @@ impl Workspace {
         });
         let mut held_membership = MembershipHold::Changed(BTreeSet::new());
         if cohort.iter().any(|(kind, _)| *kind == SyncKind::Ticket) {
-            let kind = SyncKind::TicketTagLayout;
-            let id = ticket_tags::LAYOUT_ID;
-            let layout = stored(&self.connection, kind, id)?;
-            if layout.newer || layout.wanted.is_some() || is_colliding(&self.connection, kind, id)?
-            {
-                held_membership = MembershipHold::Changed(ticket_tags::unpublished_membership(
+            if listed_layout == Some(LayoutStatus::Unreadable) {
+                held_membership = MembershipHold::Unconfirmed;
+            } else {
+                let layout = stored(
                     &self.connection,
-                    layout.base.as_ref(),
-                )?);
+                    SyncKind::TicketTagLayout,
+                    ticket_tags::LAYOUT_ID,
+                )?;
+                if listed_layout == Some(LayoutStatus::Pending) || layout.wanted.is_some() {
+                    held_membership = MembershipHold::Changed(ticket_tags::unpublished_membership(
+                        &self.connection,
+                        layout.base.as_ref(),
+                    )?);
+                }
             }
         }
         observe(Some(SyncUploadProgress { done: 0, total }));
@@ -2159,6 +2308,7 @@ impl Workspace {
     ) -> Result<RecordUpload, Error> {
         let mut stored = stored(&self.connection, kind, &dirty.id)?;
         if stored.newer
+            || stored.displaced_tags.is_some()
             || is_colliding(&self.connection, kind, &dirty.id)?
             || (kind == SyncKind::TicketTagLayout && stored.wanted.is_some())
         {
@@ -2256,40 +2406,40 @@ impl Workspace {
                     }
                     _ => None,
                 };
-                if let Some(text) = replaced {
-                    // Merged against the copy both changes started from, which is
-                    // still the stored one. An unreadable revision is left alone.
-                    // A replaced revision cannot be recovered by the next listing.
+                let recovered = if let Some(text) = &replaced {
                     match self.merge_incoming(
                         kind,
                         &file,
-                        &text,
+                        text,
                         &mut BTreeSet::new(),
                         &mut None,
-                        false,
+                        IncomingRevision::Displaced { written: &local },
                     ) {
-                        Ok(_) => {}
-                        Err(error) if is_file_fault(&error) => {}
+                        Ok(_) => true,
+                        Err(error) if is_file_fault(&error) => false,
                         Err(error) => return Err(error),
                     }
-                    // The storage holds what was just written; whatever the merge
-                    // added differs from it and uploads on the next run.
-                    let mut merged = self::stored(&self.connection, kind, &dirty.id)?;
-                    merged.version = Some(file.version);
-                    merged.file = Some(file.file_id);
-                    merged.file_created = Some(file.created);
-                    merged.base = Some(local);
-                    store(&self.connection, kind, &dirty.id, &merged)?;
-                    mark_dirty(&self.connection, dirty.kind, &dirty.id)?;
-                    return Ok(RecordUpload::Written);
+                } else {
+                    false
+                };
+                if kind == SyncKind::TicketTagLayout {
+                    *held_membership = MembershipHold::Changed(
+                        ticket_tags::unpublished_membership(&self.connection, Some(&local))?,
+                    );
                 }
-                stored.version = Some(file.version);
-                stored.file = Some(file.file_id);
-                stored.file_created = Some(file.created);
-                stored.base = Some(local);
-                store(&self.connection, kind, &dirty.id, &stored)?;
-                // False when the record changed during the upload: it stays pending.
-                self.clear_dirty(dirty)?;
+                if !recovered {
+                    stored.version = Some(file.version);
+                    stored.file = Some(file.file_id);
+                    stored.file_created = Some(file.created);
+                    stored.base = Some(local);
+                    store(&self.connection, kind, &dirty.id, &stored)?;
+                }
+                if replaced.is_some() && !recovered {
+                    mark_dirty(&self.connection, dirty.kind, &dirty.id)?;
+                } else if replaced.is_none() {
+                    // False when the record changed during the upload: it stays pending.
+                    self.clear_dirty(dirty)?;
+                }
                 Ok(RecordUpload::Written)
             }
             // Changed elsewhere since the download: the next run merges it first.

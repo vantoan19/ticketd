@@ -125,7 +125,8 @@ macro_rules! capture {
 
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(
-        "CREATE TABLE ticket_tag_sync_format (
+        "ALTER TABLE sync_files ADD COLUMN displaced_tag_assignments TEXT;
+         CREATE TABLE ticket_tag_sync_format (
              ticket_id TEXT PRIMARY KEY NOT NULL REFERENCES tickets(id) ON DELETE CASCADE
          );
          CREATE TABLE ticket_tag_sync_known_groups (id TEXT PRIMARY KEY NOT NULL);
@@ -683,19 +684,32 @@ pub(super) fn align_pending_tag_aliases(
     Ok(())
 }
 
-/// A listed layout only settles membership when its exact version applied.
-pub(super) fn layout_is_confirmed(connection: &Connection, version: &str) -> Result<bool, Error> {
-    connection.query_row(
-        "SELECT EXISTS (
-            SELECT 1 FROM sync_files
-            WHERE kind = 'ticket_tag_layout' AND id = ?1 AND version = ?2
-              AND content IS NOT NULL AND wanted IS NULL AND NOT newer
-              AND NOT EXISTS (SELECT 1 FROM sync_conflicts WHERE kind = 'ticket_tag_layout' AND id = ?1)
-              AND NOT EXISTS (SELECT 1 FROM sync_notices WHERE cause = 'unreadable:ticket_tag_layout:' || ?1 || ':' || ?2)
-        )",
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LayoutStatus {
+    Unreadable,
+    Pending,
+    Applied,
+}
+
+/// Membership of the exact layout in this pass's listing.
+pub(super) fn layout_status(connection: &Connection, version: &str) -> Result<LayoutStatus, Error> {
+    let applied: Option<bool> = connection.query_row(
+        "SELECT wanted IS NULL AND NOT EXISTS (
+             SELECT 1 FROM sync_conflicts WHERE kind = 'ticket_tag_layout' AND id = ?1
+         )
+         FROM sync_files
+         WHERE kind = 'ticket_tag_layout' AND id = ?1 AND version = ?2
+           AND content IS NOT NULL AND NOT newer
+           AND NOT EXISTS (SELECT 1 FROM sync_notices WHERE cause = 'unreadable:ticket_tag_layout:' || ?1 || ':' || ?2)
+           AND NOT EXISTS (SELECT 1 FROM sync_notices WHERE cause = 'identity-collision:ticket_tag_layout:' || ?1)",
         [LAYOUT_ID, version],
         |row| row.get(0),
-    ).map_err(Error::from)
+    ).optional()?;
+    Ok(match applied {
+        Some(true) => LayoutStatus::Applied,
+        Some(false) => LayoutStatus::Pending,
+        None => LayoutStatus::Unreadable,
+    })
 }
 
 /// A changed historical pair can be a selection made under either an old or
@@ -741,6 +755,22 @@ pub(super) fn copy_assignments(target: &mut SyncRecord, from: &SyncRecord) {
             .filter(|(field, _)| assignment(field))
             .map(|(field, value)| (field.clone(), value.clone())),
     );
+}
+
+pub(super) fn assignment_snapshot(record: &SyncRecord) -> SyncRecord {
+    let mut snapshot = SyncRecord {
+        kind: record.kind,
+        id: record.id.clone(),
+        fields: BTreeMap::new(),
+        parts: Vec::new(),
+    };
+    copy_assignments(&mut snapshot, record);
+    if let Some(group_values) = record.fields.get(GROUP_VALUES) {
+        snapshot
+            .fields
+            .insert(GROUP_VALUES.into(), group_values.clone());
+    }
+    snapshot
 }
 
 fn pending_group_values(
