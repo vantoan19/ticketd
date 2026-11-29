@@ -1065,7 +1065,7 @@ Counts remain unknown until their own read succeeds. Initial failures retain an 
 
 ### Review decisions
 
-After Move to Done the card reads “Done · just now · by you”. After Send back it reads “Sent back” and quotes the submitted update. A separate line reports the Chat handoff, with Open Chat for the credited Chat or Retry Chat handoff when scheduling can be retried. Focus moves to “Next to review”, which follows the current list’s order and wraps. When the queue is empty, focus moves to “Nothing else in review”. If the queue could not be read, the card tells the person and keeps the decision. The pane’s status line offers Undo on “Moved {reference} to Done” or “Sent {reference} back to In progress”. A failed write keeps the draft and offers Retry in the status line. If the ticket left In review elsewhere, the card refreshes to show its current state.
+After Move to Done the card reads “Done · just now · by you”. After Send back it reads “Sent back” and quotes the submitted update. The Chat handoff row puts a compact status dot and delivery text beside Open Chat. Delivery uses the positive tone and recovery uses the attention tone. Failed scheduling offers Retry Chat handoff in the same row. Focus moves to “Next to review”, which follows the current list’s order and wraps. When the queue is empty, focus moves to “Nothing else in review”. If the queue could not be read, the card tells the person and keeps the decision. The pane’s status line offers Undo on “Moved {reference} to Done” or “Sent {reference} back to In progress”. A failed write keeps the draft and offers Retry in the status line. If the ticket left In review elsewhere, the card refreshes to show its current state.
 
 ### Failures and error language
 

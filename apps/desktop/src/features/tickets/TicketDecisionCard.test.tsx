@@ -1030,7 +1030,7 @@ test("Send back keeps its draft after Escape and reopening, then sends and offer
   });
   const sent = await screen.findByRole("region", { name: "Sent back" });
   expect(
-    within(sent).getByText("Feedback saved. This review has no credited Chat."),
+    within(sent).getByText("This review has no credited Chat."),
   ).toBeTruthy();
   expect(within(sent).getByText("Handle a narrow window.")).toBeTruthy();
   expect(document.activeElement).toBe(
@@ -1403,11 +1403,11 @@ test("Send back retries a failed Chat handoff without writing the review again",
   fireEvent.click(screen.getByRole("button", { name: "Send back" }));
 
   const card = within(await screen.findByRole("region", { name: "Sent back" }));
-  expect(card.getByRole("alert").textContent).toContain("Feedback saved.");
+  expect(card.getByRole("alert").textContent).toContain("Chat needs attention");
   expect(card.getByText("Handle a narrow window.")).toBeTruthy();
   fireEvent.click(card.getByRole("button", { name: "Retry Chat handoff" }));
 
-  expect(await card.findByText("The Chat received the handoff.")).toBeTruthy();
+  expect(await card.findByText("Feedback delivered to Chat")).toBeTruthy();
   expect(card.getByRole("button", { name: "Open Chat" })).toBeTruthy();
   const writes = bridge.invoke.mock.calls.filter(
     ([command]) => command === "send_back",

@@ -39,6 +39,7 @@ import { Card } from "@/components/ui/card";
 import { Clamp } from "@/components/ui/disclosure";
 import { FailureState } from "@/components/ui/failure-alert";
 import { Time } from "@/components/ui/time";
+import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
@@ -483,33 +484,66 @@ function ReviewHandoffNote({
   onOpen: (chatId: string) => void;
   onRetry: () => Promise<void>;
 }) {
-  let message = "Feedback saved.";
-  if (problem)
-    message = `Feedback saved. The Chat could not pick it up. ${problem}`;
-  else if (status?.kind === "unavailable")
-    message = `Feedback saved. ${unavailableHandoff[status.reason]}`;
-  else if (status?.kind === "queued") message = "Feedback queued in Chat.";
-  else if (status?.kind === "sending") message = "Sending the handoff to Chat…";
-  else if (status?.kind === "sent") message = "The Chat received the handoff.";
-  else if (status?.kind === "uncertain")
-    message = "Chat delivery is uncertain. Open the Chat to resolve it.";
-  else if (status?.kind === "withdrawn")
-    message = "Feedback saved. The Chat handoff was withdrawn.";
   const chatId = status && "chat_id" in status ? status.chat_id : null;
+  let label = "Feedback saved";
+  let tone: StatusDotTone = "neutral";
+  let detail: string | undefined;
+  if (problem) {
+    label = "Chat needs attention";
+    tone = "attention";
+    detail = canRetry
+      ? "Retry sending the saved feedback."
+      : "Open the Chat to recover delivery.";
+  } else if (status?.kind === "unavailable") {
+    detail = unavailableHandoff[status.reason];
+  } else if (status?.kind === "queued") {
+    label = "Feedback queued for Chat";
+  } else if (status?.kind === "sending") {
+    label = "Delivering feedback to Chat…";
+  } else if (status?.kind === "sent") {
+    label = "Feedback delivered to Chat";
+    tone = "positive";
+  } else if (status?.kind === "uncertain") {
+    label = "Chat delivery unconfirmed";
+    tone = "attention";
+    detail = "Open the Chat to check delivery.";
+  } else if (status?.kind === "withdrawn") {
+    label = "Chat handoff withdrawn";
+  }
   return (
-    <div>
-      <p className="text-muted-foreground" role={problem ? "alert" : "status"}>
-        {message}
-      </p>
-      {chatId && (
-        <Button variant="ghost" size="sm" onClick={() => onOpen(chatId)}>
-          {problem && !canRetry ? "Open Chat to recover" : "Open Chat"}
-        </Button>
-      )}
-      {canRetry && (
-        <Button variant="ghost" size="sm" onClick={() => void onRetry()}>
-          Retry Chat handoff
-        </Button>
+    <div className="ticket-review-handoff">
+      <div role={problem ? "alert" : "status"}>
+        <p className="ticket-decision-line font-medium">
+          <StatusDot tone={tone} />
+          {label}
+        </p>
+        {detail && (
+          <p className="ticket-review-handoff-detail text-muted-foreground">
+            {detail}
+          </p>
+        )}
+      </div>
+      {(chatId || canRetry) && (
+        <div className="ticket-decision-row">
+          {chatId && (
+            <Button
+              variant="outline"
+              size="compact"
+              onClick={() => onOpen(chatId)}
+            >
+              Open Chat
+            </Button>
+          )}
+          {canRetry && (
+            <Button
+              variant="outline"
+              size="compact"
+              onClick={() => void onRetry()}
+            >
+              Retry Chat handoff
+            </Button>
+          )}
+        </div>
       )}
     </div>
   );

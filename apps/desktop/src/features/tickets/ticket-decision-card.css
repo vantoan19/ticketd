@@ -38,6 +38,19 @@
   margin-top: 8px;
 }
 
+.ticket-review-handoff {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding-block: 4px;
+}
+
+.ticket-review-handoff-detail {
+  margin-inline-start: 16px;
+}
+
 .ticket-decision-report {
   overflow-wrap: anywhere;
 }
