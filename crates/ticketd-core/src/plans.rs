@@ -1,4 +1,8 @@
-use crate::{Error, Status, Ticket, TicketPatch, Workspace};
+use std::collections::BTreeMap;
+
+use crate::plan_work::{self, PlanFlow, PlanWork, PlanWorkGroup, PlanWorkSummary};
+use crate::readiness::{self, Readiness};
+use crate::{Error, LatestUpdate, Status, Ticket, TicketFilter, TicketPatch, Workspace};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -35,6 +39,21 @@ pub struct PlanView {
     pub counts: PlanCounts,
     #[serde(default)]
     pub documents: Vec<PlanDocument>,
+    /// Latest updates for the Overview's In progress and In review rows, by reference.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub latest_updates: BTreeMap<String, LatestUpdate>,
+    /// When the Overview's members entered their current status, by reference.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub status_since: BTreeMap<String, String>,
+    /// URL from the newest pull request evidence on the Plan's members.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_request: Option<String>,
+    /// Complete Plan work for the Overview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<PlanWork>,
+    /// Aggregate work for the Plans index, read without hydrating any tickets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_summary: Option<PlanWorkSummary>,
 }
 
 /// What `ticketd plan context` prints. Fields serialize in this order, which is the
@@ -108,6 +127,93 @@ fn plan_counts(connection: &Connection, id: &str) -> Result<PlanCounts, Error> {
     }
     Ok(counts)
 }
+fn work_summary(connection: &Connection, plan: &Plan) -> Result<PlanWorkSummary, Error> {
+    // Return aggregate facts for the Plan instead of loading ticket bodies or
+    // materializing the dependency graph. Even a Plan beyond the Flow window
+    // has complete counts and wrap-up eligibility.
+    let mut summary = PlanWorkSummary {
+        ready: 0,
+        blocked: 0,
+        wrap_up: !plan.archived,
+        updated_at: None,
+        latest_activity_at: crate::plan_activity::latest_activity_at(connection, &plan.id)?,
+    };
+    let mut stmt = connection.prepare(&format!(
+        "SELECT t.status, {} AS indicator, NOT EXISTS (
+            SELECT 1 FROM dependencies d JOIN tickets b ON b.id = d.blocker_id
+            WHERE d.dependent_id = t.id AND {} AND (b.trashed = 1 OR b.plan_id = ?1)
+         ) AS only_outside_blockers, count(*), MAX(t.updated_at)
+         FROM tickets t WHERE t.plan_id = ?1 AND t.trashed = 0
+         GROUP BY t.status, indicator, only_outside_blockers",
+        readiness::indicator_sql("t"),
+        readiness::unresolved_sql("b.status"),
+    ))?;
+    let mut rows = stmt.query([&plan.id])?;
+    let mut has_members = false;
+    while let Some(row) = rows.next()? {
+        has_members = true;
+        let status = row.get::<_, String>(0)?.parse::<Status>()?;
+        let indicator: Option<String> = row.get(1)?;
+        let group = PlanWorkGroup::of(status, Readiness::from_indicator(indicator.as_deref()));
+        let count: u64 = row.get(3)?;
+        match group {
+            PlanWorkGroup::Ready => summary.ready += count,
+            PlanWorkGroup::Blocked => summary.blocked += count,
+            _ => {}
+        }
+        summary.wrap_up &= !status.is_local_progress() || group.can_move(row.get(2)?);
+        summary.updated_at = summary.updated_at.max(row.get(4)?);
+    }
+    summary.wrap_up &= has_members;
+    Ok(summary)
+}
+
+fn member_status_times(
+    connection: &Connection,
+    id: &str,
+) -> Result<BTreeMap<String, String>, Error> {
+    // Creation is recorded for recent tickets. For older ones the oldest
+    // surviving history gives the earliest time we can associate with them.
+    let mut stmt = connection.prepare(
+        "WITH creation AS (
+            SELECT ticket_id, MIN(at) AS created_at
+            FROM workspace_events WHERE type = 'ticket.created'
+            GROUP BY ticket_id
+        )
+        SELECT t.reference, COALESCE(
+            (SELECT timestamp FROM ticket_history
+             WHERE ticket_id = t.id AND kind = 'status' AND to_value = t.status
+             ORDER BY timestamp DESC, number DESC LIMIT 1),
+            creation.created_at,
+            (SELECT timestamp FROM ticket_history WHERE ticket_id = t.id
+             ORDER BY timestamp, number LIMIT 1)
+        )
+        FROM tickets t LEFT JOIN creation ON creation.ticket_id = t.id
+        WHERE t.plan_id = ?1 AND t.trashed = 0",
+    )?;
+    let rows = stmt.query_map([id], |row| {
+        let timestamp = row.get::<_, Option<String>>(1)?;
+        timestamp
+            .map(|timestamp| Ok((row.get(0)?, timestamp)))
+            .transpose()
+    })?;
+    Ok(rows
+        .filter_map(Result::transpose)
+        .collect::<Result<_, _>>()?)
+}
+
+fn latest_pull_request(connection: &Connection, id: &str) -> Result<Option<String>, Error> {
+    Ok(connection
+        .query_row(
+            "SELECT e.value FROM tickets t JOIN evidence e ON e.ticket_id = t.id
+             WHERE t.plan_id = ?1 AND t.trashed = 0 AND e.kind = 'pull_request'
+             ORDER BY e.created_at DESC, e.number DESC LIMIT 1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 pub(crate) fn get(connection: &Connection, id: &str) -> Result<Plan, Error> {
     connection
         .query_row(
@@ -239,6 +345,54 @@ impl Workspace {
     pub fn show_plan(&self, id: &str) -> Result<PlanView, Error> {
         self.show_plan_bounded(id, None, 0, true)
     }
+    /// Read the Desktop Overview's members, update briefs and newest Documents.
+    pub fn show_plan_overview(&self, id: &str) -> Result<PlanView, Error> {
+        let mut view = self.read_plan(id, None, 0, true, true, false)?;
+        view.work = Some(plan_work::overview(
+            view.plan.archived,
+            &view.members,
+            &view.status_since,
+            &view.latest_updates,
+        ));
+        Ok(view)
+    }
+    /// Read a Plans index row from one snapshot, with no member or document payloads.
+    pub fn show_plan_index(&self, id: &str) -> Result<PlanView, Error> {
+        self.read_plan(id, Some(0), 0, false, false, true)
+    }
+    /// Read the bounded Flow membership and work from one snapshot. A partial graph
+    /// cannot establish dependency depth, so omissions return no work projection.
+    pub fn plan_flow(&self, id: &str) -> Result<PlanFlow, Error> {
+        const PAGE: u32 = 50;
+        const LIMIT: u32 = 500;
+        let tickets = self.read(|workspace| {
+            get(&workspace.connection, id)?;
+            let mut tickets = Vec::new();
+            for offset in (0..=LIMIT).step_by(PAGE as usize) {
+                let filter = TicketFilter {
+                    plan: Some(id.into()),
+                    limit: PAGE.min(LIMIT - offset + 1),
+                    offset,
+                    ..TicketFilter::default()
+                };
+                let page = workspace.find_ticket_metadata(&filter, None, true)?;
+                if page.omitted || tickets.len() + page.items.len() > LIMIT as usize {
+                    return Ok(None);
+                }
+                let last = page.items.len() < PAGE as usize;
+                tickets.extend(page.items);
+                if last {
+                    break;
+                }
+            }
+            Ok(Some(tickets))
+        })?;
+        Ok(tickets.map_or_else(PlanFlow::omitted, plan_work::flow))
+    }
+    /// Re-read the current Overview link without hydrating the Plan's members.
+    pub fn plan_pull_request(&self, id: &str) -> Result<Option<String>, Error> {
+        latest_pull_request(&self.connection, id)
+    }
     /// Preserve the Plan view and full counts while bounding member/document reads.
     pub fn show_plan_bounded(
         &self,
@@ -246,6 +400,17 @@ impl Workspace {
         limit: Option<u32>,
         offset: u32,
         include_members: bool,
+    ) -> Result<PlanView, Error> {
+        self.read_plan(id, limit, offset, include_members, false, false)
+    }
+    fn read_plan(
+        &self,
+        id: &str,
+        limit: Option<u32>,
+        offset: u32,
+        include_members: bool,
+        overview: bool,
+        index: bool,
     ) -> Result<PlanView, Error> {
         crate::read_scope::run(&self.connection, |tx| {
             let plan = get(tx, id)?;
@@ -263,8 +428,30 @@ impl Workspace {
                 .into_iter()
                 .map(|reference| self.show_ticket(&reference))
                 .collect::<Result<Vec<_>, _>>()?;
+            let latest_updates = if overview {
+                let reporting = members.iter().filter(|ticket| {
+                    ticket.latest_update.is_some()
+                        && matches!(ticket.status, Status::InProgress | Status::InReview)
+                });
+                let ids =
+                    crate::hydrate::Ids::of(reporting.clone().map(|ticket| ticket.id.as_str()))?;
+                let mut updates = crate::hydrate::latest_updates(tx, &ids)?;
+                reporting
+                    .filter_map(|ticket| {
+                        let latest = updates.remove(&ticket.id)?.pop()?;
+                        Some((ticket.reference.clone(), latest))
+                    })
+                    .collect()
+            } else {
+                BTreeMap::new()
+            };
             let documents = {
-                let mut stmt = tx.prepare(&format!("SELECT d.id, {}, d.trashed FROM plan_documents pd JOIN documents d ON d.id = pd.document_id WHERE pd.plan_id = ?1 ORDER BY d.id LIMIT ?2 OFFSET ?3", crate::documents::HEADING))?;
+                let sort = if overview {
+                    "d.updated_at DESC, d.id"
+                } else {
+                    "d.id"
+                };
+                let mut stmt = tx.prepare(&format!("SELECT d.id, {}, d.trashed FROM plan_documents pd JOIN documents d ON d.id = pd.document_id WHERE pd.plan_id = ?1 ORDER BY {sort} LIMIT ?2 OFFSET ?3", crate::documents::HEADING))?;
                 stmt.query_map(params![id, bound, offset], |row| {
                     Ok(PlanDocument {
                         id: row.get(0)?,
@@ -274,11 +461,22 @@ impl Workspace {
                 })?
                 .collect::<Result<Vec<_>, _>>()?
             };
+            let (status_since, pull_request) = if overview {
+                (member_status_times(tx, id)?, latest_pull_request(tx, id)?)
+            } else {
+                (BTreeMap::new(), None)
+            };
+            let work_summary = index.then(|| work_summary(tx, &plan)).transpose()?;
             Ok(PlanView {
                 plan,
                 members,
                 counts,
                 documents,
+                latest_updates,
+                status_since,
+                pull_request,
+                work: None,
+                work_summary,
             })
         })
     }

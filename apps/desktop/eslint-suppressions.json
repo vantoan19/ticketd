@@ -47,11 +47,6 @@
       "count": 1
     }
   },
-  "src/features/plans/PlanDocuments.tsx": {
-    "shadcn/no-restyle": {
-      "count": 4
-    }
-  },
   "src/features/tickets/Duplicates.tsx": {
     "shadcn/no-restyle": {
       "count": 1

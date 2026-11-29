@@ -1112,6 +1112,8 @@ Record versions are outside the MVP. An editor may send the title, body or Docum
 
 Request IDs prevent repeated execution after a lost response; they do not prevent overwrites by different requests. Successful request outcomes are retained indefinitely in the MVP and included in backups. Replays return original results, not current ticket state.
 
+Plan wrap-up moves require the expected Plan assignment, which can be no Plan. The core checks it in the write transaction. If a move or its retry finds a different assignment, the entire batch rolls back. Retry returns the original outcome for any batch that already committed. Undo restores only tickets whose current assignment matches the move's destination and reports the tickets it skipped.
+
 ## Workspace and persistence
 
 One default workspace lives in the operating system's application-data directory, outside project checkouts. The database holds tickets, project registrations, Plans, Activities, tags, relationships, ticket history, and successful request outcomes. Project checkout paths locate repositories; they do not select a different database. Multiple selectable workspaces are outside the MVP.

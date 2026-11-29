@@ -34,10 +34,10 @@ mod workspace_session;
 use ticketd_core::{
     Activity, ActivityPatch, BackupInspection, BatchOperation, ContextGraph, ContextGraphPage,
     CurrentWork, DependencyGraph, Document, DocumentPatch, DocumentSearchResult, DocumentSummary,
-    Evidence, EvidenceInput, InboxEntry, LatestUpdate, MetadataSelection, Plan, PlanView, Project,
-    ProjectArchiveOutcome, ProjectRemoteChange, SidebarCounts, Status, StatusCounts, Ticket,
-    TicketChange, TicketFilter, TicketPatch, Workspace, WorkspaceGraph, WorkspaceGraphRequest,
-    WorkspaceInfo, WriteRequest, WriteResult,
+    Evidence, EvidenceInput, InboxEntry, LatestUpdate, MetadataSelection, Plan, PlanTicketMove,
+    PlanView, Project, ProjectArchiveOutcome, ProjectRemoteChange, SidebarCounts, Status,
+    StatusCounts, Ticket, TicketChange, TicketFilter, TicketPatch, Workspace, WorkspaceGraph,
+    WorkspaceGraphRequest, WorkspaceInfo, WriteRequest, WriteResult,
     source::{ExtensionRegistry, RefreshControl, RefreshProgress},
 };
 
@@ -770,7 +770,7 @@ fn find_tickets_with_updates(
 ) -> Result<TicketPage, BridgeFailure> {
     if projection
         .as_deref()
-        .is_some_and(|value| value != "metadata" && value != "flow")
+        .is_some_and(|value| value != "metadata")
     {
         return Err("Unknown Ticket projection".into());
     }
@@ -782,8 +782,8 @@ fn find_tickets_with_updates(
     };
     open_workspace()
         .and_then(|w| match projection.as_deref() {
-            Some(value) => w
-                .find_ticket_metadata(&filter, selection, value == "flow")
+            Some(_) => w
+                .find_ticket_metadata(&filter, selection, false)
                 .map(TicketPage::Metadata),
             None => w.find_tickets_with_updates(&filter).map(TicketPage::Full),
         })
@@ -913,6 +913,33 @@ fn bulk_change(
     {
         WriteResult::Tickets(tickets) => Ok(tickets),
         _ => Err(BridgeFailure::plain("Unexpected batch result")),
+    }
+}
+
+#[tauri::command(async)]
+fn move_plan_tickets(
+    references: Vec<String>,
+    from_plan_id: Option<String>,
+    to_plan_id: Option<String>,
+    skip_conflicts: bool,
+    request_id: String,
+) -> Result<PlanTicketMove, BridgeFailure> {
+    match open_workspace()
+        .and_then(|mut workspace| {
+            workspace.write(
+                Some(&request_id),
+                WriteRequest::MovePlanTickets {
+                    references,
+                    from_plan_id,
+                    to_plan_id,
+                    skip_conflicts,
+                },
+            )
+        })
+        .map_err(BridgeFailure::from)?
+    {
+        WriteResult::PlanTicketMove(result) => Ok(result),
+        _ => Err(BridgeFailure::plain("Unexpected Plan move result")),
     }
 }
 
@@ -1659,18 +1686,76 @@ fn show_plan(
     limit: Option<u32>,
     offset: Option<u32>,
     include_members: Option<bool>,
+    work_summary: Option<bool>,
 ) -> Result<PlanView, BridgeFailure> {
     open_workspace()
         .and_then(|w| {
-            w.show_plan_bounded(
-                &id,
-                limit.map(|value| value.min(501)),
-                offset.unwrap_or(0),
-                include_members.unwrap_or(true),
-            )
+            let offset = offset.unwrap_or(0);
+            let include_members = include_members.unwrap_or(true);
+            if work_summary.unwrap_or(false) {
+                w.show_plan_index(&id)
+            } else if limit.is_none() && offset == 0 && include_members {
+                w.show_plan_overview(&id)
+            } else {
+                w.show_plan_bounded(
+                    &id,
+                    limit.map(|value| value.min(501)),
+                    offset,
+                    include_members,
+                )
+            }
         })
         .map_err(BridgeFailure::from)
 }
+#[tauri::command(async)]
+fn plan_flow(id: String) -> Result<ticketd_core::PlanFlow, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.plan_flow(&id))
+        .map_err(BridgeFailure::from)
+}
+#[tauri::command(async)]
+fn plan_activity(id: String, limit: u32) -> Result<Vec<ticketd_core::PlanActivity>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.latest_plan_activity(&id, limit))
+        .map_err(BridgeFailure::from)
+}
+#[tauri::command(async)]
+fn plan_files(id: String) -> Result<Vec<ticketd_core::PlanTicketFiles>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.plan_files(&id))
+        .map_err(BridgeFailure::from)
+}
+#[tauri::command(async)]
+fn open_plan_pull_request(
+    app: tauri::AppHandle,
+    id: String,
+    url: String,
+) -> Result<(), BridgeFailure> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let current = open_workspace()
+        .and_then(|workspace| workspace.plan_pull_request(&id))
+        .map_err(BridgeFailure::from)?;
+    if current.as_deref() != Some(url.as_str()) {
+        return Err(
+            "The Plan's pull request changed. Reopen the Plan to see the current link.".into(),
+        );
+    }
+    let parsed: tauri::Url = url
+        .parse()
+        .map_err(|_| BridgeFailure::from("The pull request link is invalid"))?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.has_host()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err("The pull request link is invalid".into());
+    }
+    app.opener()
+        .open_url(parsed.as_str(), None::<&str>)
+        .map_err(|_| "Could not open the pull request in the browser".into())
+}
+
 #[tauri::command(async)]
 fn create_plan(name: String) -> Result<Plan, BridgeFailure> {
     open_workspace()
@@ -2882,6 +2967,10 @@ pub fn run() -> Result<(), tauri::Error> {
             export_workspace,
             list_plans,
             show_plan,
+            plan_flow,
+            plan_activity,
+            plan_files,
+            open_plan_pull_request,
             set_plan_document,
             set_ticket_document,
             set_plan_spec,
@@ -2927,6 +3016,7 @@ pub fn run() -> Result<(), tauri::Error> {
             undo_send_back,
             bulk_status,
             bulk_change,
+            move_plan_tickets,
             ticket_history,
             reminder,
             set_reminder,

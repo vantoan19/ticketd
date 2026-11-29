@@ -29,13 +29,17 @@ import { Badge } from "@/components/ui/badge";
 import { useProjectLifecycle } from "@/features/projects/useProjectLifecycle";
 import { PaneHeader, PaneHeaderButton } from "@/components/ui/list-header";
 import { StatusLineRegion } from "@/components/ui/status-line";
-import { useStatusLineInset } from "@/components/ui/use-status-line";
+import {
+  useStatusLine,
+  useStatusLineInset,
+} from "@/components/ui/use-status-line";
 import { emptyCopy } from "@/lib/empty-copy";
 import { noun, ofTotal } from "@/lib/format";
 import {
   usePlanAction,
   type PlanViewState,
 } from "@/features/plans/usePlanView";
+import { PlanEmptyState } from "@/features/plans/PlanEmptyState";
 import { plansClient } from "@/lib/api/plans";
 import { allowRemoval } from "@/lib/removal-guard";
 import { BulkControls } from "@/features/tickets/BulkControls";
@@ -50,7 +54,7 @@ import { SourceFilter, SourceRefresh } from "@/features/tickets/SourceFilter";
 import { TicketList } from "@/features/tickets/TicketList";
 import { TicketBoard } from "./TicketBoard";
 import { DisplayMenu } from "@/features/tickets/DisplayMenu";
-import { usePreferences } from "@/lib/preferences";
+import { setPlanListDone, usePreferences } from "@/lib/preferences";
 import { TicketRowsSkeleton } from "@/features/tickets/TicketRowsSkeleton";
 import type { BulkEdit } from "@/features/tickets/useBulkEdit";
 import type { Ticket } from "@/lib/api/client";
@@ -94,7 +98,8 @@ function TicketListBody({
   filtersMenu?: FiltersMenuState;
   projectNotice?: ReactNode;
 }) {
-  const { ticketRows } = usePreferences();
+  const { ticketRows, planListDone } = usePreferences();
+  const statusLine = useStatusLine();
   const {
     projects,
     plans,
@@ -142,6 +147,16 @@ function TicketListBody({
         )
       : null;
   const headerTotal = boardTotal ?? total;
+  const boardEmpty =
+    boardTotal === 0 &&
+    !loading &&
+    !queryError &&
+    !refreshFailed &&
+    tickets.length === 0 &&
+    workspace.board.columns.every(
+      (column) =>
+        !column.loading && !column.error && column.tickets.length === 0,
+    );
   // Back from the Board, or in place of the placeholders, the rows fade up top
   // first, once.
   const waiting = loading && tickets.length === 0;
@@ -265,13 +280,19 @@ function TicketListBody({
     if (!pending || shownCount <= pending.from) return;
     arriving.current = null;
     guardUntil.current = Date.now() + 400;
-    const first = visibleTicketsRef.current[pending.from];
-    if (pending.focused && first)
-      listRef.current
-        ?.querySelector<HTMLElement>(
-          `[data-ticket-reference="${first.reference}"]`,
-        )
-        ?.focus();
+    const list = listRef.current;
+    if (!pending.focused || !list) return;
+    // A newly arrived Done ticket may be inside the folded group.
+    for (const { reference } of visibleTicketsRef.current.slice(pending.from)) {
+      const row = list.querySelector<HTMLElement>(
+        `[data-ticket-reference="${reference}"]`,
+      );
+      if (row) {
+        row.focus();
+        return;
+      }
+    }
+    list.focus();
   }, [shownCount, listRef]);
   const { clearSelection } = bulk;
   useEffect(() => {
@@ -523,9 +544,14 @@ function TicketListBody({
                 key="board"
                 workspace={workspace}
                 empty={
-                  !loading && !queryError && tickets.length === 0
-                    ? emptyView
-                    : null
+                  !boardEmpty ? null : planState.view?.members.length === 0 ? (
+                    <PlanEmptyState
+                      view={planState.view}
+                      onAdd={() => planState.setAdding(true)}
+                    />
+                  ) : (
+                    emptyView
+                  )
                 }
                 onOpen={onOpen}
                 {...(!addDisabled &&
@@ -594,6 +620,7 @@ function TicketListBody({
                       cascade={cascade}
                       onCascaded={cascaded}
                       tickets={visibleTickets}
+                      hideSharedContext={Boolean(scopedPlan)}
                       empty={emptyView}
                       scope={{
                         showPlan: !navigation.plan,
@@ -615,6 +642,19 @@ function TicketListBody({
                         counts && {
                           grouping: {
                             counts,
+                            ...(scopedPlan && {
+                              done: {
+                                open: planListDone[scopedPlan.id] ?? false,
+                                onOpenChange: (open: boolean) => {
+                                  if (!setPlanListDone(scopedPlan.id, open))
+                                    statusLine.show({
+                                      tone: "error",
+                                      message:
+                                        "Could not remember the Done group for this Plan. Check local storage and try again.",
+                                    });
+                                },
+                              },
+                            }),
                             ...(!addDisabled && {
                               onAdd: (
                                 status: string,

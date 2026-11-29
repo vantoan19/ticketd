@@ -90,7 +90,7 @@ const ticketSourceSchema = lazySchema(() =>
   }),
 );
 export type TicketSource = z.infer<typeof ticketSourceSchema>;
-const ticketSchema = lazySchema(() =>
+export const ticketSchema = lazySchema(() =>
   z.object({
     id: z.string(),
     /** Core's device-local insertion order; absent in older saved outcomes. */
@@ -444,13 +444,6 @@ const ticketMetadataSchema = lazySchema(() =>
       availability: z.enum(["Ready", "Blocked"]).nullable(),
     }),
 );
-const flowTicketMetadataSchema = lazySchema(() =>
-  ticketMetadataSchema.extend({
-    prerequisites: ticketSchema.shape.prerequisites,
-    updated_at: ticketSchema.shape.updated_at,
-    source: ticketSourceSchema.pick({ unavailable: true }).nullish(),
-  }),
-);
 /** A ticket as a list or board row shows it; the detail pane reads the whole Ticket. */
 const ticketRowSchema = lazySchema(() =>
   ticketMetadataSchema.extend({
@@ -477,7 +470,6 @@ const ticketRowSchema = lazySchema(() =>
 );
 export type TicketMetadata = z.infer<typeof ticketMetadataSchema>;
 export type TicketRow = z.infer<typeof ticketRowSchema>;
-export type FlowTicketMetadata = z.infer<typeof flowTicketMetadataSchema>;
 export type TicketTagGroupFilter = {
   group_id: string;
   tag_ids: string[];
@@ -613,6 +605,27 @@ export const client = {
       .parse(
         await structured(
           invoke("bulk_change", { references, change, requestId }),
+        ),
+      );
+  },
+  async movePlanTickets(
+    references: string[],
+    fromPlanId: string | null,
+    toPlanId: string | null,
+    skipConflicts: boolean,
+    requestId: string,
+  ) {
+    return z
+      .object({ tickets: z.array(ticketSchema), skipped: z.array(z.string()) })
+      .parse(
+        await structured(
+          invoke("move_plan_tickets", {
+            references,
+            fromPlanId,
+            toPlanId,
+            skipConflicts,
+            requestId,
+          }),
         ),
       );
   },
@@ -1078,19 +1091,6 @@ export const client = {
       }),
     );
     return page.items;
-  },
-  async findFlowMetadata(filter: FindFilter) {
-    return z
-      .object({
-        items: z.array(flowTicketMetadataSchema),
-        omitted: z.boolean(),
-      })
-      .parse(
-        await invoke("find_tickets_with_updates", {
-          filter,
-          projection: "flow",
-        }),
-      );
   },
   /** Counts the whole filtered result by status, ignoring its paging. */
   async countTickets(filter: FindFilter) {

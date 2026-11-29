@@ -218,7 +218,7 @@ export function DesktopDisplay({
                 </span>
               </div>
               {planView === "flow" ? (
-                <PlanFlow tickets={tickets} onOpen={open} />
+                <PlanFlow stage={stage} tickets={tickets} onOpen={open} />
               ) : (
                 <Board
                   column={state.boardColumn}
