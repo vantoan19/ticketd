@@ -74,6 +74,35 @@ query PullRequestCheckPage($id: ID!, $cursor: String!) {
   }
 }"#;
 
+#[cfg(feature = "test-schema")]
+impl crate::Workspace {
+    /// Let CLI integration tests populate the cache through an actual refresh.
+    pub fn refresh_pull_requests_with_fixture(
+        &self,
+        reference: &str,
+        credential: &str,
+        reply: impl Fn(&str, Option<&[u8]>) -> (u16, Value) + Send + Sync + 'static,
+    ) -> Result<Vec<crate::GithubPullRequestWatch>, crate::Error> {
+        let credential = super::credentials::Secret::new(credential);
+        let api = Api::new(
+            move |_, _, _| Ok(credential.clone()),
+            move |request: &super::transport::HttpRequest| {
+                let (status, body) = reply(&request.url, request.body.as_deref());
+                Ok(super::HttpResponse {
+                    status,
+                    body: body.to_string().into_bytes(),
+                    ..Default::default()
+                })
+            },
+        );
+        self.read_linked_pull_requests(
+            reference,
+            crate::GithubPullRequestRead::Refresh,
+            &GithubConnector::using_api(DEFAULT_API_URL.into(), api),
+        )
+    }
+}
+
 impl GithubConnector {
     pub(crate) fn for_pull_requests() -> Self {
         // The linked URL selects the public API, regardless of GH_HOST.
