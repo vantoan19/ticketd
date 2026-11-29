@@ -1392,9 +1392,15 @@ impl Workspace {
             .collect();
         // Projects, Documents and Plans first, so most relationships find their target.
         files.sort_by(|a, b| (a.0, &a.1.key.id).cmp(&(b.0, &b.1.key.id)));
+        let mut layout_confirmed = false;
         for (kind, file) in files {
             let id = file.key.id.as_str();
+            let is_layout = kind == SyncKind::TicketTagLayout && id == ticket_tags::LAYOUT_ID;
             if !needs_download(&self.connection, kind, &file)? {
+                if is_layout {
+                    layout_confirmed =
+                        ticket_tags::layout_is_confirmed(&self.connection, &file.version)?;
+                }
                 continue;
             }
             if file.size > MAX_FILE_BYTES {
@@ -1415,13 +1421,22 @@ impl Workspace {
             let text = String::from_utf8(bytes);
             let mut collision = None;
             let merged = match &text {
-                Ok(text) => {
-                    self.merge_incoming(kind, id, &file, text, &mut arrived, &mut collision)
-                }
+                Ok(text) => self.merge_incoming(
+                    kind,
+                    &file,
+                    text,
+                    &mut arrived,
+                    &mut collision,
+                    !layout_confirmed,
+                ),
                 Err(_) => Err(Error::SyncFile("the file is not UTF-8 text".into())),
             };
             match merged {
                 Ok(conflicts) => {
+                    if is_layout {
+                        layout_confirmed =
+                            ticket_tags::layout_is_confirmed(&self.connection, &file.version)?;
+                    }
                     if conflicts > 0 {
                         self.time_conflicts(remote, folder, kind, &file)?;
                     }
@@ -1576,12 +1591,13 @@ impl Workspace {
     fn merge_incoming(
         &mut self,
         kind: SyncKind,
-        id: &str,
         from: &RemoteFile,
         file: &str,
         arrived: &mut BTreeSet<String>,
         collision: &mut Option<CollisionHolder>,
+        layout_unconfirmed: bool,
     ) -> Result<usize, Error> {
+        let id = from.key.id.as_str();
         let (mut remote, legacy_github_id) = SyncRecord::parse_with_legacy_github_id(file)?;
         if remote.kind != kind || remote.id != id {
             return Err(Error::SyncFile(
@@ -1618,13 +1634,30 @@ impl Workspace {
                 None
             };
             let mut local = local_view(&workspace.connection, kind, id, &stored)?;
-            if let (Some(local), Some((incoming, Some(base)))) = (&mut local, &mut projected) {
-                ticket_tags::align_pending_tag_aliases(
-                    &workspace.connection,
-                    base,
-                    local,
-                    incoming,
-                )?;
+            let mut deferred_assignment_base = None;
+            if let (Some(local), Some((incoming, Some(base))), Some(previous_remote)) =
+                (&mut local, &mut projected, &stored.base)
+            {
+                if layout_unconfirmed
+                    && ticket_tags::needs_confirmed_layout(
+                        &workspace.connection,
+                        &remote,
+                        previous_remote,
+                        base,
+                        local,
+                    )?
+                {
+                    // Merge the other fields now, leaving the local assignments in place.
+                    ticket_tags::copy_assignments(incoming, base);
+                    deferred_assignment_base = Some(previous_remote);
+                } else {
+                    ticket_tags::align_pending_tag_aliases(
+                        &workspace.connection,
+                        base,
+                        local,
+                        incoming,
+                    )?;
+                }
             }
             let (incoming, base) = projected
                 .as_ref()
@@ -1704,7 +1737,9 @@ impl Workspace {
                 .collect::<Result<Vec<_>, _>>()?;
             let mut withdrawn = false;
             for (field, other) in waiting {
-                if conflicts.iter().any(|conflict| conflict.field == field) {
+                if (deferred_assignment_base.is_some() && ticket_tags::group_id(&field).is_some())
+                    || conflicts.iter().any(|conflict| conflict.field == field)
+                {
                     continue;
                 }
                 let replaced_by_policy = kind == SyncKind::AutomationAgent
@@ -1726,9 +1761,15 @@ impl Workspace {
                     withdrawn = true;
                 }
             }
-            stored.version = Some(from.version.clone());
-            stored.file = Some(from.file_id.clone());
-            stored.file_created = Some(from.created.clone());
+            if let Some(previous_remote) = deferred_assignment_base {
+                // Keep the older assignment basis and file version. The next run
+                // downloads this revision again and an upload cannot replace it.
+                ticket_tags::copy_assignments(&mut remote, previous_remote);
+            } else {
+                stored.version = Some(from.version.clone());
+                stored.file = Some(from.file_id.clone());
+                stored.file_created = Some(from.created.clone());
+            }
             // What local changes remain shows as a difference from the remote copy.
             if merged != remote {
                 mark_dirty(connection, dirty_kind(kind), id)?;
@@ -2074,13 +2115,14 @@ impl Workspace {
                     if let Some(text) = replaced {
                         // Merged against the copy both changes started from, which is
                         // still the stored one. An unreadable revision is left alone.
+                        // A replaced revision cannot be recovered by the next listing.
                         match self.merge_incoming(
                             kind,
-                            &dirty.id,
                             &file,
                             &text,
                             &mut BTreeSet::new(),
                             &mut None,
+                            false,
                         ) {
                             Ok(_) => {}
                             Err(error) if is_file_fault(&error) => {}

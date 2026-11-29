@@ -673,6 +673,66 @@ pub(super) fn align_pending_tag_aliases(
     Ok(())
 }
 
+/// A listed layout only settles membership when its exact version applied.
+pub(super) fn layout_is_confirmed(connection: &Connection, version: &str) -> Result<bool, Error> {
+    connection.query_row(
+        "SELECT EXISTS (
+            SELECT 1 FROM sync_files
+            WHERE kind = 'ticket_tag_layout' AND id = ?1 AND version = ?2
+              AND content IS NOT NULL AND wanted IS NULL AND NOT newer
+              AND NOT EXISTS (SELECT 1 FROM sync_conflicts WHERE kind = 'ticket_tag_layout' AND id = ?1)
+              AND NOT EXISTS (SELECT 1 FROM sync_notices WHERE cause = 'unreadable:ticket_tag_layout:' || ?1 || ':' || ?2)
+        )",
+        [LAYOUT_ID, version],
+        |row| row.get(0),
+    ).map_err(Error::from)
+}
+
+/// A changed historical pair can be a selection made under either an old or
+/// a returning membership. The two mean different things to a local edit.
+pub(super) fn needs_confirmed_layout(
+    connection: &Connection,
+    remote: &SyncRecord,
+    previous_remote: &SyncRecord,
+    base: &SyncRecord,
+    local: &SyncRecord,
+) -> Result<bool, Error> {
+    let previous_names = assignment_names(previous_remote, &BTreeMap::new());
+    let local_names = assignment_names(local, &BTreeMap::new());
+    for (group, tag) in encoded_group_values(&remote.fields) {
+        let field = group_field(group);
+        if base.fields.get(&field) == local.fields.get(&field)
+            || previous_names.contains(tag)
+            || local_names.contains(tag)
+        {
+            continue;
+        }
+        let historical: bool = connection.prepare_cached(
+            "SELECT EXISTS (
+                SELECT 1 FROM ticket_tag_sync_known_memberships
+                WHERE group_id = ?1 AND tag_name = ?2
+                  AND EXISTS (SELECT 1 FROM ticket_tag_groups WHERE id = ?1)
+                  AND NOT EXISTS (SELECT 1 FROM ticket_tag_definitions WHERE tag_name = ?2 AND group_id = ?1)
+            )",
+        )?.query_row([group, tag], |row| row.get(0))?;
+        if historical {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub(super) fn copy_assignments(target: &mut SyncRecord, from: &SyncRecord) {
+    let assignment = |field: &str| field == "tags" || group_id(field).is_some();
+    target.fields.retain(|field, _| !assignment(field));
+    target.fields.extend(
+        from.fields
+            .iter()
+            .filter(|(field, _)| assignment(field))
+            .map(|(field, value)| (field.clone(), value.clone())),
+    );
+}
+
 fn pending_group_values(
     connection: &Connection,
     record: &SyncRecord,
