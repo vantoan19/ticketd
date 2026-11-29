@@ -11,8 +11,10 @@ use uuid::Uuid;
 
 use crate::{Chat, Error, Project, Workspace};
 
+#[cfg(target_os = "linux")]
+mod linux_mounts;
 mod usage;
-pub use usage::{ManagedWorktreeRemovalClaim, ManagedWorktreeUse};
+pub use usage::{ManagedWorktreeChild, ManagedWorktreeRemovalClaim, ManagedWorktreeUse};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -303,6 +305,22 @@ impl ManagedWorktree {
         }
     }
 
+    // Full reuse checks also consult Git. This inexpensive check is for the
+    // recovery notice, which is rebuilt as the Chat streams its transcript.
+    fn still_at_original_folder(&self, creation: &Creation) -> bool {
+        let Some(admin) = &creation.admin else {
+            return false;
+        };
+        self.path.canonicalize().as_ref().ok() == Some(&self.path)
+            && creation.folder_identity.matches(&self.path)
+            && creation.repository_identity.matches(&creation.repository)
+            && admin.identity.matches(&admin.path)
+            && fs::symlink_metadata(self.path.join(".git")).is_ok_and(|entry| entry.is_file())
+            && admin_target(&admin.path)
+                .and_then(|target| Ok(target.canonicalize()?))
+                .is_ok_and(|target| target == self.path.join(".git"))
+    }
+
     fn require_available(&self) -> Result<(), Error> {
         let reason = match self.availability {
             WorktreeAvailability::Available => return Ok(()),
@@ -493,9 +511,9 @@ impl Workspace {
             && let Some(stored) = self.stored_worktree(id)?
             && stored.worktree.path == folder
         {
-            return Ok(self
-                .reconcile_worktree(stored)?
-                .is_some_and(|checkout| checkout.availability == WorktreeAvailability::Available));
+            return Ok(stored.ready
+                && self.worktree_root_path()?.canonicalize().ok().as_deref() == folder.parent()
+                && stored.worktree.still_at_original_folder(&stored.creation));
         }
         Ok(true)
     }

@@ -338,3 +338,55 @@ fn worktree_use_and_removal_exclude_one_another_across_workspace_handles() {
             .is_some()
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_live_child_outlasts_its_host_claim_and_exits_before_removal() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    repository(&source);
+    let db = temp.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    workspace
+        .create_project("Example", source.to_str().unwrap())
+        .unwrap();
+    let checkout = workspace
+        .create_managed_worktree(
+            Uuid::new_v4(),
+            &source,
+            None,
+            &NewManagedWorktree {
+                base_ref: "main".into(),
+                branch: "ticketd/child".into(),
+            },
+        )
+        .unwrap();
+    let usage = workspace
+        .acquire_managed_worktree_use(&checkout.path)
+        .unwrap()
+        .unwrap();
+    let marker = usage.prepare_child().unwrap();
+    let mut child = Command::new("/bin/cat")
+        .current_dir(&checkout.path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    marker.record_pid(child.id()).unwrap();
+    // An abrupt desktop exit releases its OS claim but leaves the child alive.
+    drop(marker);
+    drop(usage);
+    drop(workspace);
+    let workspace = Workspace::open(&db).unwrap();
+    let protected = workspace.managed_worktree_in_use(checkout.id).unwrap();
+    let blocked = workspace
+        .claim_managed_worktree_removal(checkout.id)
+        .is_err();
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    assert!(protected && blocked);
+    assert!(!workspace.managed_worktree_in_use(checkout.id).unwrap());
+    workspace
+        .claim_managed_worktree_removal(checkout.id)
+        .unwrap();
+}

@@ -15,12 +15,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::AsyncWriteExt;
+use ticketd_core::ManagedWorktreeUse;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Semaphore, TryAcquireError};
 use tokio::time::timeout;
 
 use crate::json_rpc::Response;
-use crate::stdio::{Serving, command};
+use crate::stdio::{Process, Serving, command, opening_worktree_use};
 
 /// The request Codex sends to run a tool the client declared on `thread/start`.
 pub(super) const CALL_METHOD: &str = "item/tool/call";
@@ -78,6 +79,7 @@ pub(super) struct TicketTool {
     cli: PathBuf,
     /// The step's folder.
     working_directory: PathBuf,
+    worktree_use: Option<ManagedWorktreeUse>,
     chat_id: String,
     /// `None` for a Chat the person took over from a run.
     run_id: Option<String>,
@@ -166,6 +168,7 @@ impl TicketTool {
         Self {
             cli,
             working_directory,
+            worktree_use: opening_worktree_use(),
             chat_id,
             run_id,
             slots: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
@@ -229,10 +232,14 @@ impl TicketTool {
             if self.slots.is_closed() {
                 return Err(CLOSED.to_owned());
             }
-            process.spawn()
+            Process::spawn(&mut process, self.worktree_use.as_ref())
         }
         .map_err(|error| format!("could not start the ticketd command line: {error}"))?;
-        let mut stdin = child.stdin.take();
+        let raw_child = child.child().map_err(|error| error.to_string())?;
+        let missing = || "the ticketd command line has no standard streams".to_owned();
+        let mut stdin = raw_child.stdin.take();
+        let mut stdout = raw_child.stdout.take().ok_or_else(missing)?;
+        let mut stderr = raw_child.stderr.take().ok_or_else(missing)?;
         // Written from its own task: a command that prints before it reads cannot
         // stall on a full pipe. Dropping the pipe ends the command's input.
         let input = call.stdin.unwrap_or_default();
@@ -241,23 +248,32 @@ impl TicketTool {
                 let _ = stdin.write_all(input.as_bytes()).await;
             }
         });
-        // The child is killed when this future is dropped at the deadline.
-        let output = timeout(RUN_TIMEOUT, child.wait_with_output())
-            .await
-            .map_err(|_| format!("the command took over {} seconds", RUN_TIMEOUT.as_secs()))?
-            .map_err(|error| format!("the command could not be read: {error}"))?;
-        let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
-        let errors = String::from_utf8_lossy(&output.stderr);
+        let mut stdout_bytes = Vec::new();
+        let mut stderr_bytes = Vec::new();
+        // On the deadline, the child owner requests termination and retains the
+        // worktree protection until exit is observed.
+        let (status, _, _) = timeout(RUN_TIMEOUT, async {
+            tokio::try_join!(
+                child.exit_status(),
+                stdout.read_to_end(&mut stdout_bytes),
+                stderr.read_to_end(&mut stderr_bytes),
+            )
+        })
+        .await
+        .map_err(|_| format!("the command took over {} seconds", RUN_TIMEOUT.as_secs()))?
+        .map_err(|error| format!("the command could not be read: {error}"))?;
+        let mut text = String::from_utf8_lossy(&stdout_bytes).into_owned();
+        let errors = String::from_utf8_lossy(&stderr_bytes);
         if !errors.trim().is_empty() {
             if !text.is_empty() && !text.ends_with('\n') {
                 text.push('\n');
             }
             text.push_str(&errors);
         }
-        if !output.status.success() {
-            text.push_str(&format!("\n[exit {}]", output.status));
+        if !status.success() {
+            text.push_str(&format!("\n[exit {status}]"));
         }
-        Ok(response(output.status.success(), bounded(&text)))
+        Ok(response(status.success(), bounded(&text)))
     }
 }
 

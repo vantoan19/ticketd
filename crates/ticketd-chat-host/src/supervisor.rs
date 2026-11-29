@@ -2596,7 +2596,18 @@ impl Supervisor {
             return;
         };
         let folder = PathBuf::from(&chat.execution_folder);
-        let worktree_use = match self.core(|core| core.acquire_managed_worktree_use(&folder)) {
+        let admission = self.core(|core| {
+            if core.chat_worktree_id(&chat.id)?.is_some()
+                && !core.chat_execution_folder_available(chat)?
+            {
+                return Err(Error::Worktree(
+                    "the Chat's folder is unavailable. Restore it, or pick another folder"
+                        .to_owned(),
+                ));
+            }
+            core.acquire_managed_worktree_use(&folder)
+        });
+        let worktree_use = match admission {
             Ok(usage) => usage,
             Err(error) => {
                 let problem = Problem {

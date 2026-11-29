@@ -89,6 +89,10 @@ impl Fixture {
     }
 
     fn automation_chat(&self) -> (String, Unattended) {
+        self.automation_chat_in(self._dir.path())
+    }
+
+    fn automation_chat_in(&self, folder: &std::path::Path) -> (String, Unattended) {
         let mut core = self.core();
         let tools = AutomationAgentTools {
             read_files: true,
@@ -118,7 +122,7 @@ impl Fixture {
                     id: "triage".into(),
                     action: StepAction::RunAgent {
                         agent_id: Some(agent.id),
-                        execution_folder: Some(self._dir.path().to_string_lossy().into_owned()),
+                        execution_folder: Some(folder.to_string_lossy().into_owned()),
                         on_failure: None,
                     },
                 }],
@@ -6136,46 +6140,7 @@ async fn native_only_recovery_opens_an_empty_session_when_native_history_is_miss
 async fn a_worktree_is_protected_during_startup_idle_and_unconfirmed_exit() {
     let f = Fixture::new(FakeAdapter::codex());
     let mut core = f.core();
-    let source = f._dir.path().join("repo");
-    std::fs::create_dir(&source).unwrap();
-    for args in [
-        &["init", "-b", "main"][..],
-        &[
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.test",
-            "commit",
-            "--allow-empty",
-            "--no-gpg-sign",
-            "-m",
-            "first",
-        ],
-    ] {
-        let output = std::process::Command::new("git")
-            .current_dir(&source)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    core.create_project("Project", source.to_str().unwrap())
-        .unwrap();
-    let checkout = core
-        .create_managed_worktree(
-            "36735a8f-02bc-4ea5-9f9b-f7bde0fb4a85".parse().unwrap(),
-            &source,
-            None,
-            &ticketd_core::NewManagedWorktree {
-                base_ref: "main".into(),
-                branch: "ticketd/live".into(),
-            },
-        )
-        .unwrap();
+    let checkout = managed_checkout(&mut core, f._dir.path());
     core.set_chat_execution_folder(&f.chat.id, checkout.path.to_str().unwrap(), false)
         .unwrap();
 
@@ -6211,7 +6176,76 @@ async fn a_worktree_is_protected_during_startup_idle_and_unconfirmed_exit() {
         .set_close_outcome(CloseOutcome::Confirmed { exit_code: None });
     tokio::time::timeout(Duration::from_secs(10), reaped.changed())
         .await
-        .expect("the host should observe exit after retrying cleanup")
+        .unwrap()
         .unwrap();
+    core.claim_managed_worktree_removal(checkout.id).unwrap();
+}
+
+fn managed_checkout(core: &mut Workspace, root: &std::path::Path) -> ticketd_core::ManagedWorktree {
+    let source = root.join("repo");
+    std::fs::create_dir(&source).unwrap();
+    for args in [
+        &["init", "-b", "main"][..],
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--allow-empty",
+            "--no-gpg-sign",
+            "-m",
+            "first",
+        ],
+    ] {
+        let output = std::process::Command::new("git")
+            .current_dir(&source)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    core.create_project("Project", source.to_str().unwrap())
+        .unwrap();
+    core.create_managed_worktree(
+        "36735a8f-02bc-4ea5-9f9b-f7bde0fb4a85".parse().unwrap(),
+        &source,
+        None,
+        &ticketd_core::NewManagedWorktree {
+            base_ref: "main".into(),
+            branch: "ticketd/live".into(),
+        },
+    )
+    .unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn automation_protects_a_nested_working_folder_until_its_agent_exits() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let mut core = f.core();
+    let checkout = managed_checkout(&mut core, f._dir.path());
+    let nested = checkout.path.join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    let (chat_id, unattended) = f.automation_chat_in(&nested);
+    let host = f.host.clone();
+    let run = tokio::spawn(async move {
+        host.run_unattended(
+            &chat_id,
+            "Run-owned Prompt",
+            unattended,
+            Duration::from_secs(60),
+        )
+        .await
+    });
+    assert_eq!(f.wait_for_submissions(1).await[0].text, "Run-owned Prompt");
+    assert_eq!(f.fake.opens()[0].working_directory, nested);
+    assert!(core.claim_managed_worktree_removal(checkout.id).is_err());
+
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    assert_eq!(run.await.unwrap().unwrap(), TurnEnd::Finished);
     core.claim_managed_worktree_removal(checkout.id).unwrap();
 }

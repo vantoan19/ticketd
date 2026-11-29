@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use ticketd_core::ManagedWorktreeUse;
+use ticketd_core::{ManagedWorktreeChild, ManagedWorktreeUse};
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt,
 };
@@ -331,7 +331,7 @@ pub(crate) fn spawn_configured(
     if let Some(recording) = recording {
         command.current_dir(recording.work());
     }
-    let mut process = Process::new(command.spawn()?, opening_worktree_use());
+    let mut process = Process::spawn(&mut command, opening_worktree_use().as_ref())?;
     let child = process.child()?;
     let missing = || io::Error::other("the process has no standard streams");
     let io = Io {
@@ -471,15 +471,38 @@ fn hide_console(command: &mut Command) {
 
 pub(crate) struct Process {
     child: Option<Child>,
-    worktree_use: Option<ManagedWorktreeUse>,
+    worktree_child: Option<ManagedWorktreeChild>,
 }
 
 impl Process {
-    pub(crate) fn new(child: Child, worktree_use: Option<ManagedWorktreeUse>) -> Self {
-        Self {
+    pub(crate) fn spawn(
+        command: &mut Command,
+        worktree: Option<&ManagedWorktreeUse>,
+    ) -> io::Result<Self> {
+        let worktree_child = worktree
+            .map(ManagedWorktreeUse::prepare_child)
+            .transpose()
+            .map_err(io::Error::other)?;
+        let child = match command.spawn() {
+            Ok(child) => child,
+            Err(cause) => {
+                if let Some(marker) = worktree_child {
+                    marker.confirm_exit();
+                }
+                return Err(cause);
+            }
+        };
+        let id = child.id();
+        let process = Self {
             child: Some(child),
-            worktree_use,
+            worktree_child,
+        };
+        if let Some(marker) = &process.worktree_child {
+            marker
+                .record_pid(id.unwrap_or_default())
+                .map_err(io::Error::other)?;
         }
+        Ok(process)
     }
 
     pub(crate) fn child(&mut self) -> io::Result<&mut Child> {
@@ -490,7 +513,9 @@ impl Process {
 
     pub(crate) async fn exit_status(&mut self) -> io::Result<std::process::ExitStatus> {
         let status = self.child()?.wait().await?;
-        self.worktree_use = None;
+        if let Some(marker) = self.worktree_child.take() {
+            marker.confirm_exit();
+        }
         Ok(status)
     }
 }
@@ -499,16 +524,24 @@ impl Drop for Process {
     fn drop(&mut self) {
         // An adapter can lose contact or fail its open after spawning. Keep the
         // shared claim in the reaper even if nobody still owns its protocol pipes.
-        let (Some(usage), Some(mut child)) = (self.worktree_use.take(), self.child.take()) else {
+        let (Some(marker), Some(mut child)) = (self.worktree_child.take(), self.child.take())
+        else {
             return;
         };
+        if child.try_wait().is_ok_and(|exit| exit.is_some()) {
+            marker.confirm_exit();
+            return;
+        }
         let _ = child.start_kill();
-        tokio::spawn(async move {
-            let _usage = usage;
-            while child.wait().await.is_err() {
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
-        });
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                while child.wait().await.is_err() {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+                marker.confirm_exit();
+            });
+        }
+        // A disappearing desktop leaves the durable marker for the next process.
     }
 }
 
@@ -552,25 +585,30 @@ pub(crate) async fn write_bounded(
 }
 
 /// Closes the process's input, which asks it to exit, and waits up to `bound` for the
-/// exit. Returns the exit code, or `None` after killing a process that did not exit.
+/// exit. Reports wait failure separately from a successful exit without a code.
 /// The bound covers waiting for a write in progress, so a harness that stopped reading
 /// cannot hold this up.
 async fn close_process(
     stdin: &AsyncMutex<Option<Writer>>,
     child: &AsyncMutex<Box<dyn ChildProcess>>,
     bound: Duration,
-) -> Option<Option<i32>> {
+) -> Result<Option<i32>, CloseFailure> {
     let exited = timeout(bound, async {
         *stdin.lock().await = None;
         child.lock().await.wait().await
     });
-    match exited.await {
-        Ok(Ok(exit_code)) => Some(exit_code),
-        Ok(Err(_)) | Err(_) => {
-            child.lock().await.kill().await;
-            None
-        }
-    }
+    let failure = match exited.await {
+        Ok(Ok(exit_code)) => return Ok(exit_code),
+        Ok(Err(cause)) => CloseFailure::Wait(cause),
+        Err(_) => CloseFailure::TimedOut,
+    };
+    child.lock().await.kill().await;
+    Err(failure)
+}
+
+enum CloseFailure {
+    Wait(io::Error),
+    TimedOut,
 }
 
 /// How long a loss waits to learn the exit code before reporting without one.
@@ -588,14 +626,19 @@ pub(crate) async fn close_outcome(
     may_run: &str,
 ) -> CloseOutcome {
     match close_process(stdin, child, bound).await {
-        Some(exit_code) => CloseOutcome::Confirmed { exit_code },
-        None => CloseOutcome::Unconfirmed {
-            reason: format!(
-                "{who} did not exit within {} seconds of its input closing and was \
-                 killed; {may_run}",
-                bound.as_secs()
-            ),
-        },
+        Ok(exit_code) => CloseOutcome::Confirmed { exit_code },
+        Err(failure) => {
+            let detail = match failure {
+                CloseFailure::Wait(cause) => format!("could not confirm {who} exited ({cause})"),
+                CloseFailure::TimedOut => format!(
+                    "{who} did not exit within {} seconds of its input closing",
+                    bound.as_secs()
+                ),
+            };
+            CloseOutcome::Unconfirmed {
+                reason: format!("{detail}. ticketd requested termination. {may_run}"),
+            }
+        }
     }
 }
 
