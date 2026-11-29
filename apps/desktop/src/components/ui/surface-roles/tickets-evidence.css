@@ -34,3 +34,8 @@
 .ticket-add-row .ui-button {
   color: var(--muted-foreground);
 }
+
+.pull-request-row + .pull-request-row,
+.linked-pull-requests + .evidence-list {
+  border-top: 1px solid var(--border);
+}

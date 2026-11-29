@@ -18,7 +18,7 @@ mod credentials;
 mod engine;
 mod extension;
 mod freshness;
-mod github;
+pub(crate) mod github;
 mod github_integration;
 mod presentation;
 mod publication;

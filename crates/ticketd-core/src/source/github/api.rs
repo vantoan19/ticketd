@@ -196,6 +196,12 @@ impl Api {
         Ok(scoped)
     }
 
+    pub(super) fn credential_fingerprint(&self) -> Option<[u8; 32]> {
+        self.credential
+            .as_ref()
+            .map(|(_, fingerprint)| *fingerprint)
+    }
+
     fn credential(
         &self,
         host: &str,

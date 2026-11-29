@@ -1149,9 +1149,19 @@ fn list_evidence(reference: String, offset: u32) -> Result<Vec<Evidence>, Bridge
 fn ticket_evidence_page(
     reference: String,
     offset: u32,
-) -> Result<ticketd_core::EvidencePage, BridgeFailure> {
+) -> Result<ticketd_core::EvidenceViewPage, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.evidence_page(&reference, 50, offset))
+        .and_then(|w| w.evidence_view_page(&reference, 50, offset))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn ticket_pull_requests(
+    reference: String,
+    mode: ticketd_core::GithubPullRequestRead,
+) -> Result<Vec<ticketd_core::GithubPullRequestWatch>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.linked_pull_requests(&reference, mode))
         .map_err(BridgeFailure::from)
 }
 
@@ -3200,6 +3210,7 @@ pub fn run() -> Result<(), tauri::Error> {
             workspace_change_token,
             list_evidence,
             ticket_evidence_page,
+            ticket_pull_requests,
             add_evidence,
             edit_evidence,
             delete_evidence,

@@ -30,8 +30,12 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { writeClipboard } from "@/lib/clipboard";
 import { workspaceClient } from "@/lib/api/workspace";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { toFailure } from "@/lib/api/bridge-failure";
@@ -47,8 +51,10 @@ import {
   client,
   type Evidence as EvidenceRecord,
   type EvidenceInput,
+  type LinkedPullRequest,
 } from "@/lib/api/client";
 import { useOpenTicket } from "@/features/tickets/open-ticket";
+import { LinkedPullRequests } from "./LinkedPullRequests";
 
 const evidenceIcons = {
   pull_request: GitPullRequest,
@@ -59,6 +65,7 @@ const evidenceIcons = {
 };
 
 const noItems: EvidenceRecord[] = [];
+const noPullRequests: LinkedPullRequest[] = [];
 const blank: EvidenceInput = {
   kind: "pull_request",
   name: "",
@@ -136,6 +143,11 @@ export function Evidence({
   const loaded = read.value !== undefined;
   const items = read.value?.items ?? noItems;
   const total = read.value?.total ?? 0;
+  const pullRequests = read.value?.pullRequests ?? noPullRequests;
+  const allLoaded = [
+    ...items,
+    ...pullRequests.flatMap((link) => link.evidence),
+  ];
   const [expanded, setExpanded] = useState(false);
   const section = useRef<HTMLElement>(null);
   const show = useRef(showRequest);
@@ -202,7 +214,7 @@ export function Evidence({
     setPending(true);
     const writeId = requestId(JSON.stringify(["delete", reference, id]));
     try {
-      const removed = items.find((item) => item.id === id);
+      const removed = allLoaded.find((item) => item.id === id);
       await client.deleteEvidence(reference, id, writeId);
       request.current = null;
       setDeleteRetry(null);
@@ -237,7 +249,7 @@ export function Evidence({
       setPending(false);
     }
   }
-  const current = editing && items.find((item) => item.id === editing.id);
+  const current = editing && allLoaded.find((item) => item.id === editing.id);
   const changed =
     editing &&
     (!current ||
@@ -262,12 +274,99 @@ export function Evidence({
     startAdding();
   });
   const empty = loaded && total === 0;
-  const hiddenCount = total - 3;
+  const hiddenCount = (read.value?.ordinaryTotal ?? 0) - 3;
   const hiddenNames = items
     .slice(3, 5)
     .map((item) => item.name)
     .join(", ");
   const remainingNames = hiddenCount > 2 ? ` +${hiddenCount - 2}` : "";
+  function startEditing(item: EvidenceRecord, trigger: string) {
+    // The menu closes as the dialog opens, so name the control focus returns to.
+    returnFocus.current = menuTriggers.current.get(trigger) ?? null;
+    setDialogError(null);
+    setComposing(true);
+    setEditing(item);
+    setDraft({
+      kind: item.kind,
+      name: item.name,
+      value: item.value,
+      editing_agent: item.editing_agent,
+    });
+  }
+  function evidenceMenuItems(item: EvidenceRecord, trigger: string) {
+    return (
+      <>
+        <DropdownMenuItem onSelect={() => startEditing(item, trigger)}>
+          Edit
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          variant="destructive"
+          onSelect={() => void remove(item.id)}
+        >
+          Delete
+        </DropdownMenuItem>
+      </>
+    );
+  }
+  function openFailed() {
+    setDeleteRetry(null);
+    setError(plainFailure("Couldn't open the link", "Copy it instead."));
+  }
+  function pullRequestActions(link: LinkedPullRequest, identity: string) {
+    function itemActions(item: EvidenceRecord) {
+      return (
+        <>
+          <DropdownMenuItem
+            onSelect={() =>
+              void writeClipboard(item.value).then((failure) =>
+                statusLine.show({
+                  message: failure
+                    ? `Couldn't copy the link: ${failure}.`
+                    : "Copied link",
+                }),
+              )
+            }
+          >
+            Copy link
+          </DropdownMenuItem>
+          {!trashed && evidenceMenuItems(item, identity)}
+        </>
+      );
+    }
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <IconButton
+            ref={(element) => {
+              if (element) menuTriggers.current.set(identity, element);
+              else menuTriggers.current.delete(identity);
+            }}
+            label={`Evidence actions for ${identity}`}
+            type="button"
+            disabled={pending}
+            tooltipSide="top"
+          >
+            <MoreHorizontal />
+          </IconButton>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {link.evidence.map((item) =>
+            link.evidence.length === 1 ? (
+              itemActions(item)
+            ) : (
+              <DropdownMenuSub key={item.id}>
+                <DropdownMenuSubTrigger>{item.name}</DropdownMenuSubTrigger>
+                <DropdownMenuSubContent>
+                  {itemActions(item)}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+            ),
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  }
   function evidenceRow(item: EvidenceRecord) {
     const Icon = evidenceIcons[item.kind];
     return (
@@ -283,12 +382,7 @@ export function Evidence({
         <EvidenceValue
           sources={sources}
           item={item}
-          onOpenFailed={() => {
-            setDeleteRetry(null);
-            setError(
-              plainFailure("Couldn't open the link", "Copy it instead."),
-            );
-          }}
+          onOpenFailed={openFailed}
         />
         <span className="evidence-item-meta">
           <Time value={item.created_at} />
@@ -315,32 +409,7 @@ export function Evidence({
                   </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      // The menu closes as the dialog opens, so name the
-                      // control focus should come back to.
-                      returnFocus.current =
-                        menuTriggers.current.get(item.id) ?? null;
-                      setDialogError(null);
-                      setComposing(true);
-                      setEditing(item);
-                      setDraft({
-                        kind: item.kind,
-                        name: item.name,
-                        value: item.value,
-                        editing_agent: item.editing_agent,
-                      });
-                    }}
-                  >
-                    Edit
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onSelect={() => void remove(item.id)}
-                  >
-                    Delete
-                  </DropdownMenuItem>
+                  {evidenceMenuItems(item, item.id)}
                 </DropdownMenuContent>
               </DropdownMenu>
             </span>
@@ -358,6 +427,7 @@ export function Evidence({
     >
       <SectionHeader
         title="Evidence"
+        titleId="ticket-evidence-heading"
         level={2}
         count={total || undefined}
         focusTarget
@@ -401,6 +471,13 @@ export function Evidence({
           }}
         />
       )}
+      <LinkedPullRequests
+        reference={reference}
+        projectId={record.project_id}
+        links={pullRequests}
+        openLink={(url) => void workspaceClient.openLink(url).catch(openFailed)}
+        actions={pullRequestActions}
+      />
       {items.length > 0 && (
         <ol className="evidence-list">{items.slice(0, 3).map(evidenceRow)}</ol>
       )}
@@ -550,12 +627,16 @@ function pullRequest(value: string, sources: readonly SourceEntry[]) {
     rest.length > 0
   )
     return null;
-  const recognized = sources.some(({ connector }) => {
-    const link = connector.presentation?.pull_request_link;
-    return (
-      link && link.host === url.host && link.segment === segment?.toLowerCase()
-    );
-  });
+  const recognized =
+    (url.host === "github.com" && segment === "pull") ||
+    sources.some(({ connector }) => {
+      const link = connector.presentation?.pull_request_link;
+      return (
+        link &&
+        link.host === url.host &&
+        link.segment === segment?.toLowerCase()
+      );
+    });
   return recognized ? { repository: `${owner}/${project}`, number } : null;
 }
 

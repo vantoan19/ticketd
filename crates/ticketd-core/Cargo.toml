@@ -16,7 +16,7 @@ ticketd-source-sdk.workspace = true
 aho-corasick = "1"
 percent-encoding = "2.3"
 # `clock` reads the local time a schedule is evaluated in.
-chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 directories = "6"
 fs2 = "0.4"
 rusqlite = { version = "0.37", features = ["bundled", "backup", "blob", "functions"] }

@@ -46,6 +46,11 @@ pub use duplicates::{
 mod instructions;
 pub use instructions::{DocumentRole, InstructionTopic, TopicInstructions, WorkspaceInstructions};
 mod evidence;
+mod pull_requests;
+pub use pull_requests::{
+    GithubPullRequest, GithubPullRequestObservation, GithubPullRequestProblem,
+    GithubPullRequestRead, GithubPullRequestState, GithubPullRequestWatch, LinkedPullRequest,
+};
 mod failure;
 pub use failure::FailureKind;
 mod export;
@@ -55,7 +60,7 @@ pub use portable_export::{
 };
 mod location;
 pub use context::{ContextOptions, TicketContext};
-pub use evidence::{Evidence, EvidenceInput, EvidenceKind, EvidencePage};
+pub use evidence::{Evidence, EvidenceInput, EvidenceKind, EvidencePage, EvidenceViewPage};
 pub use location::{
     WorkspaceFile, WorkspaceHealth, WorkspaceInfo, default_workspace_file, workspace_file,
     workspace_health,
