@@ -327,10 +327,13 @@ async function createScopedGroup(browser) {
 }
 
 async function openLibrary(browser, name) {
-  await click(
-    browser,
-    `//nav[@aria-label="Context"]//button[normalize-space(.)="${name}"]`,
-  );
+  const selector = `//nav[@aria-label="Context"]//button[normalize-space(.)="${name}"]`;
+  const button = await visible(browser, selector);
+  // Restoring Projects and Plans can move sidebar rows during a desktop launch.
+  await browser.execute((button) => button.focus(), button);
+  await waitForFocus(browser, button, `Could not focus the ${name} navigation`);
+  await browser.keys(["Enter"]);
+  await visible(browser, `${selector}[@aria-current="page"]`);
 }
 
 async function makeRoomForSplitView(browser, narrowSelector) {
