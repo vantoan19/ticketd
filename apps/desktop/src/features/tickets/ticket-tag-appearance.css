@@ -156,6 +156,16 @@ button.ticket-tag-icon-only:focus-visible {
   }
 }
 
+.ui-badge-ticket-tag.ui-badge[data-tag-size="library"] {
+  padding-block: 0;
+}
+.ui-badge-ticket-tag.ui-badge[data-tag-size="reader"] {
+  min-height: 24px;
+  padding-block: 0;
+}
+.ui-badge-ticket-tag.ui-badge[data-tag-size="reader"]:has(button) {
+  padding-inline-end: 0;
+}
 .ticket-row-tags {
   position: relative;
   display: flex;
