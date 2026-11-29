@@ -1,4 +1,4 @@
-import { useCallback, useRef, type ReactNode } from "react";
+import { useCallback, useRef, type ReactNode, type RefObject } from "react";
 import {
   ArrowUpRight,
   CircleDashed,
@@ -30,6 +30,33 @@ function OutcomeLabel({ children }: { children: ReactNode }) {
   );
 }
 
+function useOutcomeFocusFallback(
+  trigger?: RefObject<HTMLButtonElement | null>,
+) {
+  return useCallback(
+    (element: HTMLElement | null) => {
+      if (!element) return;
+      return () => {
+        if (!element.contains(document.activeElement)) return;
+        const title = element
+          .closest("li")
+          ?.querySelector<HTMLButtonElement>("[data-pull-request-title]");
+        if (trigger?.current?.isConnected) {
+          trigger.current.focus({ preventScroll: true });
+        } else if (title) {
+          // The lifecycle can also move the row when these controls disappear.
+          queueMicrotask(() => {
+            if (document.activeElement === document.body && title.isConnected) {
+              title.focus({ preventScroll: true });
+            }
+          });
+        }
+      };
+    },
+    [trigger],
+  );
+}
+
 export function PullRequestReview({
   review,
   stale,
@@ -39,6 +66,9 @@ export function PullRequestReview({
   stale: boolean;
   openLink: (url: string) => void;
 }) {
+  const fallback = useOutcomeFocusFallback();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const focusTrigger = useOutcomeFocusFallback(trigger);
   if (!review) return <OutcomeLabel>No review decision</OutcomeLabel>;
   const { label, tone } = reviewLabels[review.decision];
   const status = tone ? (
@@ -54,15 +84,22 @@ export function PullRequestReview({
   const url = review.url;
   return (
     <Disclosure
+      ref={fallback}
+      triggerRef={trigger}
       label={<OutcomeLabel>{status}</OutcomeLabel>}
       variant="caption"
       closeOnEscape
     >
       <div className="pull-request-outcome-details">
         {review.reviewer && <span>{review.reviewer}</span>}
-        {review.submitted_at && <Time value={review.submitted_at} />}
+        {review.submitted_at && (
+          <span ref={focusTrigger}>
+            <Time value={review.submitted_at} />
+          </span>
+        )}
         {url && (
           <Button
+            ref={focusTrigger}
             type="button"
             variant="link"
             size="inline"
@@ -129,6 +166,8 @@ export function PullRequestChecks({
   openLink: (url: string) => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
+  const fallback = useOutcomeFocusFallback();
+  const focusTrigger = useOutcomeFocusFallback(trigger);
   const restoreFocus = useCallback(() => {
     trigger.current?.focus({ preventScroll: true });
   }, []);
@@ -182,6 +221,7 @@ export function PullRequestChecks({
   const revision = checks?.revision;
   return (
     <Disclosure
+      ref={fallback}
       label={<OutcomeLabel>{status}</OutcomeLabel>}
       variant="caption"
       closeOnEscape
@@ -189,7 +229,7 @@ export function PullRequestChecks({
     >
       <div className="pull-request-outcome-details pull-request-check-header">
         {revision && (
-          <span className="pull-request-check-revision">
+          <span ref={focusTrigger} className="pull-request-check-revision">
             <span>
               {stale ? "Last known · " : ""}
               {revision.source === "test_merge"

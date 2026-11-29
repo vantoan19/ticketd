@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type Ref,
   type RefObject,
 } from "react";
 import { ChevronRight } from "lucide-react";
@@ -30,6 +31,7 @@ export function Disclosure({
   defaultOpen = false,
   closeOnEscape = false,
   triggerRef,
+  ref,
   open: controlled,
   onOpenChange,
   className,
@@ -42,6 +44,7 @@ export function Disclosure({
   defaultOpen?: boolean;
   closeOnEscape?: boolean;
   triggerRef?: RefObject<HTMLButtonElement | null>;
+  ref?: Ref<HTMLDivElement>;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   className?: string;
@@ -58,6 +61,7 @@ export function Disclosure({
   }
   return (
     <div
+      ref={ref}
       data-slot="disclosure"
       data-variant={variant}
       className={className}

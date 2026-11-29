@@ -33,9 +33,9 @@ fragment CheckFields on StatusCheckRollupContextConnection {
   nodes {
     __typename
     ... on CheckRun {
-      id name status conclusion permalink startedAt
+      id name externalId status conclusion permalink startedAt
       checkSuite {
-        app { id }
+        app { id slug }
         createdAt updatedAt
         workflowRun { event runNumber runAttempt workflow { id } }
       }
@@ -103,6 +103,43 @@ impl crate::Workspace {
     }
 }
 
+pub(crate) struct PullRequestRead {
+    pub(crate) observation: GithubPullRequestObservation,
+    pages: Option<CheckRollup>,
+    deadline: Instant,
+}
+
+impl PullRequestRead {
+    pub(crate) fn needs_check_pages(&self) -> bool {
+        self.pages.is_some()
+    }
+
+    pub(crate) fn complete(
+        mut self,
+        github: &GithubConnector,
+    ) -> Result<GithubPullRequestObservation, SourceError> {
+        if let Some(rollup) = self.pages
+            && let Some(checks) = self.observation.checks.as_mut()
+        {
+            apply_check_items(checks, github.complete_check_items(rollup, self.deadline)?);
+        }
+        Ok(self.observation)
+    }
+}
+
+fn apply_check_items(
+    checks: &mut GithubPullRequestChecks,
+    items: Option<Vec<GithubPullRequestCheck>>,
+) {
+    match items {
+        Some(items) => {
+            checks.status = check_status(&items);
+            checks.items = items;
+        }
+        None => checks.status = GithubPullRequestCheckStatus::Unavailable,
+    }
+}
+
 impl GithubConnector {
     pub(crate) fn for_pull_requests() -> Self {
         // The linked URL selects the public API, regardless of GH_HOST.
@@ -125,6 +162,14 @@ impl GithubConnector {
         Ok((Self::using_api(self.api_url.clone(), api), fingerprint))
     }
 
+    pub(crate) fn with_pull_request_budget(
+        mut self,
+        budget: impl Fn(Instant) -> Result<(), SourceError> + Send + Sync + 'static,
+    ) -> Self {
+        self.api = self.api.map(|api| api.with_request_budget(budget));
+        self
+    }
+
     pub(crate) fn verify_pull_request_account(
         &self,
         login: Option<&str>,
@@ -136,7 +181,7 @@ impl GithubConnector {
     pub(crate) fn read_pull_request(
         &self,
         key: &GithubPullRequest,
-    ) -> Result<GithubPullRequestObservation, SourceError> {
+    ) -> Result<PullRequestRead, SourceError> {
         let (owner, name) = key.repository.split_once('/').ok_or_else(incomplete_pr)?;
         let deadline = Instant::now() + READ_DEADLINE;
         let response = self.pull_request_graphql(
@@ -168,17 +213,22 @@ impl GithubConnector {
             PullRequestState::Closed => (GithubPullRequestState::Closed, lifecycle.closed_at),
         };
         let active = lifecycle.state == PullRequestState::Open;
-        Ok(GithubPullRequestObservation {
-            title: lifecycle.title,
-            state,
-            ended_at,
-            review: if active { review(pr) } else { None },
-            checks: if active {
-                self.revision_checks(pr, errors, deadline)?
-            } else {
-                None
+        let (checks, pages) = if active {
+            revision_checks(pr, errors)
+        } else {
+            (None, None)
+        };
+        Ok(PullRequestRead {
+            observation: GithubPullRequestObservation {
+                title: lifecycle.title,
+                state,
+                ended_at,
+                review: if active { review(pr) } else { None },
+                checks,
+                last_checked_at: Utc::now(),
             },
-            last_checked_at: Utc::now(),
+            pages,
+            deadline,
         })
     }
 
@@ -199,47 +249,11 @@ impl GithubConnector {
         response_json(&classify(response, "the pull request")?)
     }
 
-    fn revision_checks(
-        &self,
-        pr: &Value,
-        errors: &[Value],
-        deadline: Instant,
-    ) -> Result<Option<GithubPullRequestChecks>, SourceError> {
-        let Some(head_sha) = git_sha(&pr["headRefOid"]) else {
-            return Ok(None);
-        };
-        let mut checks = GithubPullRequestChecks {
-            head_sha: head_sha.to_owned(),
-            revision: None,
-            status: GithubPullRequestCheckStatus::Unavailable,
-            items: Vec::new(),
-        };
-        let Some((revision, rollup)) = applicable_checks(pr, errors, head_sha) else {
-            return Ok(Some(checks));
-        };
-        // A potential merge commit can be absent while GitHub calculates it.
-        // With no reported head checks yet, this is still pending.
-        if rollup.is_none() && pr["potentialMergeCommit"].is_null() && pr["mergeable"] == "UNKNOWN"
-        {
-            checks.status = GithubPullRequestCheckStatus::Pending;
-            return Ok(Some(checks));
-        }
-        checks.revision = Some(revision);
-        if let Some(items) = self.complete_check_items(rollup, deadline)? {
-            checks.status = check_status(&items);
-            checks.items = items;
-        }
-        Ok(Some(checks))
-    }
-
     fn complete_check_items(
         &self,
-        rollup: Option<CheckRollup>,
+        rollup: CheckRollup,
         deadline: Instant,
     ) -> Result<Option<Vec<GithubPullRequestCheck>>, SourceError> {
-        let Some(rollup) = rollup else {
-            return Ok(Some(Vec::new()));
-        };
         let mut page = rollup.contexts;
         let total = page.total_count;
         let mut seen = HashSet::new();
@@ -370,6 +384,49 @@ fn review(pr: &Value) -> Option<GithubPullRequestReview> {
     })
 }
 
+fn revision_checks(
+    pr: &Value,
+    errors: &[Value],
+) -> (Option<GithubPullRequestChecks>, Option<CheckRollup>) {
+    let Some(head_sha) = git_sha(&pr["headRefOid"]) else {
+        return (None, None);
+    };
+    let mut checks = GithubPullRequestChecks {
+        head_sha: head_sha.to_owned(),
+        revision: None,
+        status: GithubPullRequestCheckStatus::Unavailable,
+        items: Vec::new(),
+    };
+    let Some((revision, rollup)) = applicable_checks(pr, errors, head_sha) else {
+        return (Some(checks), None);
+    };
+    // A potential merge commit can be absent while GitHub calculates it.
+    // With no reported head checks yet, this is still pending.
+    if rollup.is_none() && pr["potentialMergeCommit"].is_null() && pr["mergeable"] == "UNKNOWN" {
+        checks.status = GithubPullRequestCheckStatus::Pending;
+        return (Some(checks), None);
+    }
+    checks.revision = Some(revision);
+    match rollup {
+        Some(rollup) if rollup.contexts.page_info.has_next_page => {
+            checks.status = GithubPullRequestCheckStatus::Pending;
+            (Some(checks), Some(rollup))
+        }
+        Some(rollup) => {
+            let page = rollup.contexts;
+            let mut ids = HashSet::new();
+            let complete = page.nodes.len() == page.total_count
+                && page.nodes.iter().all(|item| ids.insert(item.id()));
+            apply_check_items(&mut checks, complete.then(|| current_checks(page.nodes)));
+            (Some(checks), None)
+        }
+        None => {
+            checks.status = GithubPullRequestCheckStatus::NoChecks;
+            (Some(checks), None)
+        }
+    }
+}
+
 fn applicable_checks(
     pr: &Value,
     errors: &[Value],
@@ -413,11 +470,16 @@ fn rollup(commit: &Value) -> Option<Option<CheckRollup>> {
         Value::Null => Some(None),
         value => {
             let rollup = CheckRollup::deserialize(value).ok()?;
-            if rollup.contexts.total_count > 0 {
-                Some(Some(rollup))
+            let page = &rollup.contexts;
+            if page.total_count == 0 {
+                (page.nodes.is_empty() && !page.page_info.has_next_page).then_some(None)
+            } else if !page.page_info.has_next_page
+                && page.nodes.len() == page.total_count
+                && page.nodes.iter().all(|check| !check.eligible())
+            {
+                Some(None)
             } else {
-                (rollup.contexts.nodes.is_empty() && !rollup.contexts.page_info.has_next_page)
-                    .then_some(None)
+                Some(Some(rollup))
             }
         }
     }
@@ -450,6 +512,7 @@ enum CheckContext {
     CheckRun {
         id: String,
         name: String,
+        external_id: Option<String>,
         status: String,
         conclusion: Option<String>,
         permalink: Option<Value>,
@@ -469,10 +532,16 @@ enum CheckContext {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CheckSuite {
-    app: Option<ProviderNode>,
+    app: Option<CheckApp>,
     created_at: Option<DateTime<Utc>>,
     updated_at: Option<DateTime<Utc>>,
     workflow_run: Option<WorkflowRun>,
+}
+
+#[derive(Deserialize)]
+struct CheckApp {
+    id: String,
+    slug: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -483,20 +552,26 @@ struct ProviderNode {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WorkflowRun {
-    event: String,
+    event: Option<String>,
     run_number: u32,
     run_attempt: u32,
     workflow: ProviderNode,
 }
 
-#[derive(Eq, Hash, PartialEq)]
-enum CheckIdentity {
-    App {
-        app: String,
-        workflow: Option<(String, String)>,
-        name: String,
+#[derive(Clone, Eq, Hash, PartialEq)]
+enum CheckIdentity<'a> {
+    Workflow {
+        app: &'a str,
+        workflow: &'a str,
+        execution: u32,
+        event: Option<&'a str>,
+        name: &'a str,
     },
-    StatusContext(String),
+    App {
+        app: &'a str,
+        external_id: &'a str,
+    },
+    StatusContext(&'a str),
 }
 
 impl CheckContext {
@@ -506,25 +581,83 @@ impl CheckContext {
         }
     }
 
-    fn identity(&self) -> Option<CheckIdentity> {
+    fn identity(&self) -> Option<CheckIdentity<'_>> {
         match self {
             Self::CheckRun {
-                name, check_suite, ..
+                name,
+                external_id,
+                check_suite,
+                ..
             } => {
                 let suite = check_suite.as_ref()?;
-                Some(CheckIdentity::App {
-                    app: suite.app.as_ref()?.id.clone(),
-                    workflow: suite
-                        .workflow_run
-                        .as_ref()
-                        .map(|run| (run.workflow.id.clone(), run.event.clone())),
-                    name: name.clone(),
-                })
+                let app = &suite.app.as_ref()?.id;
+                match &suite.workflow_run {
+                    Some(run) => Some(CheckIdentity::Workflow {
+                        app,
+                        workflow: &run.workflow.id,
+                        execution: run.run_number,
+                        event: run.event.as_deref(),
+                        name,
+                    }),
+                    None => Some(CheckIdentity::App {
+                        app,
+                        external_id: external_id.as_deref().filter(|id| !id.is_empty())?,
+                    }),
+                }
             }
-            Self::StatusContext { context, .. } => {
-                Some(CheckIdentity::StatusContext(context.clone()))
-            }
+            Self::StatusContext { context, .. } => Some(CheckIdentity::StatusContext(context)),
         }
+    }
+
+    fn eligible(&self) -> bool {
+        let Self::CheckRun {
+            check_suite: Some(suite),
+            ..
+        } = self
+        else {
+            return true;
+        };
+        if suite.app.as_ref().and_then(|app| app.slug.as_deref()) != Some("github-actions") {
+            return true;
+        }
+        // GitHub omits these Actions workflow events from pull request outcomes.
+        // Keep unfamiliar events and checks from other apps when their scope is unclear.
+        !matches!(
+            suite
+                .workflow_run
+                .as_ref()
+                .and_then(|run| run.event.as_deref()),
+            Some(
+                "branch_protection_rule"
+                    | "check_run"
+                    | "check_suite"
+                    | "create"
+                    | "delete"
+                    | "discussion"
+                    | "discussion_comment"
+                    | "fork"
+                    | "gollum"
+                    | "issue_comment"
+                    | "issues"
+                    | "label"
+                    | "milestone"
+                    | "page_build"
+                    | "project"
+                    | "project_card"
+                    | "project_column"
+                    | "public"
+                    | "pull_request_review_comment"
+                    | "registry_package"
+                    | "release"
+                    | "repository_dispatch"
+                    | "schedule"
+                    | "status"
+                    | "watch"
+                    | "workflow_call"
+                    | "workflow_dispatch"
+                    | "workflow_run"
+            )
+        )
     }
 
     fn attempt_order(&self) -> (u32, u32, Option<DateTime<Utc>>) {
@@ -610,33 +743,54 @@ impl CheckContext {
 }
 
 fn current_checks(mut items: Vec<CheckContext>) -> Vec<GithubPullRequestCheck> {
-    // The rollup can contain both older and current attempts for a check.
-    // Scope the name to its app, workflow and event so related runs replace
-    // one another while equally named checks from other jobs survive.
+    items.retain(CheckContext::eligible);
     items.sort_by_key(|item| Reverse(item.attempt_order()));
+    let mut attempts = HashSet::new();
+    let mut ambiguous = HashSet::new();
+    for item in &items {
+        if let Some(key @ CheckIdentity::Workflow { .. }) = item.identity()
+            && !attempts.insert((key.clone(), item.attempt_order().1))
+        {
+            ambiguous.insert(key);
+        }
+    }
+
+    // The execution and attempt identify a workflow rerun. A name shared by
+    // multiple jobs in an attempt cannot identify which job an older check ran.
     let mut seen = HashSet::new();
+    let retained = items
+        .iter()
+        .map(|item| {
+            let Some(key) = item.identity() else {
+                return true;
+            };
+            if ambiguous.contains(&key) {
+                return true;
+            }
+            seen.insert(key)
+        })
+        .collect::<Vec<_>>();
     items
         .into_iter()
-        .filter(|item| item.identity().is_none_or(|key| seen.insert(key)))
-        .map(CheckContext::into_check)
+        .zip(retained)
+        .filter(|(_, keep)| *keep)
+        .map(|(item, _)| item.into_check())
         .collect()
 }
 
 fn check_status(items: &[GithubPullRequestCheck]) -> GithubPullRequestCheckStatus {
-    use GithubPullRequestCheckState::*;
     use GithubPullRequestCheckStatus as Status;
-    let priority = |check: &GithubPullRequestCheck| match check.state {
-        Failed | Cancelled | TimedOut | ActionRequired | Stale | StartupFailure | Error => {
-            (0, Status::Failed)
-        }
-        Running => (1, Status::Running),
-        Pending | Queued | Waiting => (2, Status::Pending),
-        Unknown => (3, Status::Unavailable),
-        Passed | Neutral | Skipped => (4, Status::Passed),
+    let priority = |status: &Status| match status {
+        Status::Failed => 0,
+        Status::Running => 1,
+        Status::Pending => 2,
+        Status::Unavailable => 3,
+        Status::Passed => 4,
+        Status::NoChecks => 5,
     };
     items
         .iter()
-        .map(priority)
-        .min_by_key(|(priority, _)| *priority)
-        .map_or(Status::NoChecks, |(_, status)| status)
+        .map(|check| check.state.status())
+        .min_by_key(priority)
+        .unwrap_or(Status::NoChecks)
 }

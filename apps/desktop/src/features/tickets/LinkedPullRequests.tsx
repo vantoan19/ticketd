@@ -45,7 +45,7 @@ export function LinkedPullRequests({
   actions: (link: LinkedPullRequest, identity: string) => ReactNode;
 }) {
   const heading = useId();
-  const { watches, checking, failed, refresh } = useLinkedPullRequests(
+  const { watches, now, checking, failed, refresh } = useLinkedPullRequests(
     reference,
     projectId,
     links,
@@ -99,7 +99,11 @@ export function LinkedPullRequests({
             const state = observation ? states[observation.state] : null;
             const Icon = state?.icon ?? GitPullRequest;
             const problem = watch?.problem;
-            const stale = Boolean(observation && problem);
+            const deadline = watch?.fresh_until;
+            const stale = Boolean(
+              observation &&
+              (problem || (deadline && Date.parse(deadline) <= now)),
+            );
             const loading = checking && !observation && !problem;
             const open =
               observation?.state === "open" || observation?.state === "draft";
@@ -130,6 +134,7 @@ export function LinkedPullRequests({
                   </span>
                   <Tooltip content={title} overflowOnly>
                     <Button
+                      data-pull-request-title
                       type="button"
                       variant="ghost-foreground"
                       size="inline"

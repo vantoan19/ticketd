@@ -136,6 +136,8 @@ fn response_forbids_storage(response: &HttpResponse) -> bool {
 type TokenLookup =
     dyn Fn(&str, Option<&str>, Duration) -> Result<Secret, SourceError> + Send + Sync;
 
+type RequestBudget = dyn Fn(Instant) -> Result<(), SourceError> + Send + Sync;
+
 #[derive(Clone)]
 pub(super) struct Api {
     lookup: Arc<TokenLookup>,
@@ -143,6 +145,7 @@ pub(super) struct Api {
     state: Arc<Mutex<Shared>>,
     credential: Option<(Arc<Secret>, [u8; 32])>,
     account: Option<String>,
+    request_budget: Option<Arc<RequestBudget>>,
 }
 
 impl Api {
@@ -159,6 +162,7 @@ impl Api {
             state: Arc::default(),
             credential: None,
             account: None,
+            request_budget: None,
         }
     }
 
@@ -166,6 +170,14 @@ impl Api {
         static API: OnceLock<Api> = OnceLock::new();
         API.get_or_init(|| Self::new(gh::token, UreqTransport::new()))
             .clone()
+    }
+
+    pub(super) fn with_request_budget(
+        mut self,
+        budget: impl Fn(Instant) -> Result<(), SourceError> + Send + Sync + 'static,
+    ) -> Self {
+        self.request_budget = Some(Arc::new(budget));
+        self
     }
 
     pub(super) fn for_account(&self, account: Option<&str>) -> Self {
@@ -263,6 +275,10 @@ impl Api {
         let mut backoffs = [Duration::from_millis(250), Duration::from_secs(1)].into_iter();
         loop {
             self.check_rate_limit(&bucket)?;
+            if let Some(budget) = &self.request_budget {
+                budget(stop)?;
+                self.check_rate_limit(&bucket)?;
+            }
             let timeout = request_timeout(stop, operation)?;
             let result = self.transport.send(&request, timeout);
             let retry = match &result {

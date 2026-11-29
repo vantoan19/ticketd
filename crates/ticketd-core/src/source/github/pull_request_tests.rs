@@ -276,7 +276,7 @@ fn a_rerun_supersedes_its_old_failure_without_hiding_same_named_checks() {
                 "status": status, "conclusion": conclusion, "permalink": null,
                 "startedAt": started,
                 "checkSuite": {
-                    "app": {"id": "actions"}, "createdAt": "2026-11-29T09:00:00Z",
+                    "app": {"id": "actions", "slug": "github-actions"}, "createdAt": "2026-11-29T09:00:00Z",
                     "updatedAt": "2026-11-29T10:00:00Z",
                     "workflowRun": {
                         "event": event, "workflow": {"id": workflow},
@@ -285,13 +285,38 @@ fn a_rerun_supersedes_its_old_failure_without_hiding_same_named_checks() {
                 }
             })
         };
+        let mut next_execution = run(
+            "next-execution",
+            "ci",
+            "pull_request",
+            1,
+            None,
+            "QUEUED",
+            None,
+        );
+        next_execution["checkSuite"]["workflowRun"]["runNumber"] = json!(15);
+        let mut third_party = run(
+            "third-party",
+            "ci",
+            "workflow_dispatch",
+            1,
+            None,
+            "QUEUED",
+            None,
+        );
+        third_party["checkSuite"]["app"] = json!({"id": "external-app", "slug": "external"});
         Ok(pull_request_response(json!({
             "oid": MERGE_SHA,
             "statusCheckRollup": rollup(&[
-                run("old-attempt", "ci", "pull_request", 2, Some("2026-11-29T09:05:00Z"), "COMPLETED", Some("FAILURE")),
+                run("old-attempt", "ci", "pull_request", 1, Some("2026-11-29T09:05:00Z"), "COMPLETED", Some("FAILURE")),
                 run("new-attempt", "ci", "pull_request", 2, None, "QUEUED", None),
                 run("other-workflow", "release", "pull_request", 1, Some("2026-11-29T09:10:00Z"), "COMPLETED", Some("SUCCESS")),
                 run("other-event", "ci", "push", 1, Some("2026-11-29T09:15:00Z"), "COMPLETED", Some("SUCCESS")),
+                run("parallel-failure", "parallel", "pull_request", 1, None, "COMPLETED", Some("FAILURE")),
+                run("parallel-success", "parallel", "pull_request", 1, Some("2026-11-29T09:15:00Z"), "COMPLETED", Some("SUCCESS")),
+                run("manual-failure", "manual", "workflow_dispatch", 1, None, "COMPLETED", Some("FAILURE")),
+                next_execution,
+                third_party,
             ])
         })))
     });
@@ -309,14 +334,25 @@ fn a_rerun_supersedes_its_old_failure_without_hiding_same_named_checks() {
         .checks
         .as_ref()
         .unwrap();
-    assert_eq!(checks.status, GithubPullRequestCheckStatus::Pending);
+    assert_eq!(checks.status, GithubPullRequestCheckStatus::Failed);
     let mut visible = checks
         .items
         .iter()
         .map(|check| check.id.as_str())
         .collect::<Vec<_>>();
     visible.sort_unstable();
-    assert_eq!(visible, ["new-attempt", "other-event", "other-workflow"]);
+    assert_eq!(
+        visible,
+        [
+            "new-attempt",
+            "next-execution",
+            "other-event",
+            "other-workflow",
+            "parallel-failure",
+            "parallel-success",
+            "third-party"
+        ]
+    );
 }
 
 #[test]
@@ -801,15 +837,19 @@ fn a_manual_refresh_joins_the_scheduled_read_of_the_same_linked_pull_request() {
 }
 
 #[test]
-fn a_rate_limit_on_a_later_check_page_preserves_the_observation_until_retry() {
+fn a_new_revision_is_pending_before_later_pages_and_stays_pending_during_backoff() {
     use std::sync::Arc;
 
     use chrono::{TimeDelta, Utc};
 
-    use crate::{GithubPullRequestProblem, pull_requests::GithubPullRequestRefresher};
+    use crate::{
+        EvidenceInput, EvidenceKind, GithubPullRequestProblem,
+        pull_requests::GithubPullRequestRefresher,
+    };
 
     let directory = tempfile::tempdir().unwrap();
-    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let path = directory.path().join("work.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
     let ticket = linked_ticket(&mut workspace);
     let started = Utc::now();
     let elapsed = Arc::new(AtomicUsize::new(0));
@@ -837,7 +877,10 @@ fn a_rate_limit_on_a_later_check_page_preserves_the_observation_until_retry() {
         .observation
         .unwrap();
     elapsed.store(60, Ordering::Relaxed);
-    let limited = github("rate-fixture", |request: &HttpRequest| {
+    let (page_started, waiting_for_page) = mpsc::channel();
+    let (release_page, may_reply) = mpsc::channel();
+    let may_reply = Mutex::new(may_reply);
+    let limited = github("rate-fixture", move |request: &HttpRequest| {
         if request.url.ends_with("/user") {
             return Ok(json_response(json!({"login": "reader", "id": 41})));
         }
@@ -853,14 +896,45 @@ fn a_rate_limit_on_a_later_check_page_preserves_the_observation_until_retry() {
                 "oid": NEXT_SHA, "statusCheckRollup": first
             })));
         }
+        page_started.send(()).unwrap();
+        may_reply
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
         Ok(HttpResponse {
             status: 429,
             headers: [("retry-after".into(), "30".into())].into(),
             ..Default::default()
         })
     });
-    let failure = read(GithubPullRequestRead::Refresh, &limited);
-    assert_eq!(failure.observation, Some(previous.clone()));
+    let (pending, failure) = std::thread::scope(|threads| {
+        let refresh = threads.spawn(|| {
+            let workspace = Workspace::open(&path).unwrap();
+            refresher
+                .read_ticket(
+                    &workspace,
+                    &ticket.reference,
+                    GithubPullRequestRead::Refresh,
+                    &limited,
+                )
+                .unwrap()
+                .remove(0)
+        });
+        waiting_for_page
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        let pending = read(GithubPullRequestRead::Cached, &online());
+        release_page.send(()).unwrap();
+        (pending, refresh.join().unwrap())
+    });
+    let pending = pending.observation.unwrap();
+    assert_ne!(pending.checks, previous.checks);
+    let checks = pending.checks.as_ref().unwrap();
+    assert_eq!(checks.status, GithubPullRequestCheckStatus::Pending);
+    assert_eq!(checks.revision.as_ref().unwrap().sha, NEXT_SHA);
+    assert!(checks.items.is_empty());
+    assert_eq!(failure.observation, Some(pending.clone()));
     let retry_at = started + TimeDelta::seconds(90);
     assert_eq!(
         failure.problem,
@@ -874,7 +948,31 @@ fn a_rate_limit_on_a_later_check_page_preserves_the_observation_until_retry() {
         panic!("requested {} during the provider hold", request.url);
     });
     let blocked = read(GithubPullRequestRead::Refresh, &paused);
-    assert_eq!(blocked.observation, Some(previous));
+    assert_eq!(blocked.observation, Some(pending));
+    let other = workspace.create_ticket("another PR").unwrap();
+    workspace
+        .add_evidence(
+            &other.reference,
+            EvidenceInput {
+                kind: EvidenceKind::PullRequest,
+                name: "Another PR".into(),
+                value: "https://github.com/upstream/repo/pull/6".into(),
+                editing_agent: None,
+            },
+        )
+        .unwrap();
+    let restarted = GithubPullRequestRefresher::new(move || started + TimeDelta::seconds(89));
+    let other_watch = restarted
+        .read_ticket(
+            &workspace,
+            &other.reference,
+            GithubPullRequestRead::Refresh,
+            &paused,
+        )
+        .unwrap()
+        .remove(0);
+    assert_eq!(other_watch.problem, failure.problem);
+    assert!(other_watch.observation.is_none());
     assert_eq!(blocked.problem, failure.problem);
     assert!(!refresher.tick(&workspace, None, &paused).unwrap());
 
@@ -1023,4 +1121,89 @@ fn cold_watches_back_off_when_github_cannot_verify_the_shared_credential() {
         Ok(pull_request_response(Value::Null))
     });
     assert!(refresher.tick(&workspace, None, &online).unwrap());
+}
+
+#[test]
+fn scheduled_watches_share_the_budget_across_account_verification_and_check_pages() {
+    use std::sync::Arc;
+
+    use chrono::{TimeDelta, Utc};
+
+    use crate::pull_requests::GithubPullRequestRefresher;
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let first = linked_ticket(&mut workspace);
+    let second = workspace.create_ticket("Second pull request").unwrap();
+    workspace
+        .add_evidence(
+            &second.reference,
+            EvidenceInput {
+                kind: EvidenceKind::PullRequest,
+                name: "Second pull request".into(),
+                value: "https://github.com/upstream/repo/pull/6".into(),
+                editing_agent: None,
+            },
+        )
+        .unwrap();
+    let started = Utc::now();
+    let elapsed = Arc::new(AtomicUsize::new(0));
+    let clock = Arc::clone(&elapsed);
+    let refresher = GithubPullRequestRefresher::new(move || {
+        started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
+    });
+    let requests = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::clone(&requests);
+    let provider = github("all-watch-requests-count", move |request: &HttpRequest| {
+        calls.fetch_add(1, Ordering::Relaxed);
+        if request.url.ends_with("/user") {
+            return Ok(json_response(json!({"login": "reader", "id": 41})));
+        }
+        let body: Value = serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+        let (id, before_another_page) = match body["variables"]["cursor"].as_str() {
+            Some("page-2") => ("page-2", Some("page-3")),
+            Some("page-3") => ("page-3", None),
+            _ if body["variables"]["number"] == 5 => ("page-1", Some("page-2")),
+            _ => return Ok(pull_request_response(Value::Null)),
+        };
+        let mut page = rollup(&[json!({
+            "__typename": "StatusContext", "id": id, "context": id, "state": "SUCCESS"
+        })]);
+        page["contexts"]["totalCount"] = json!(3);
+        if let Some(cursor) = before_another_page {
+            page["contexts"]["pageInfo"] = json!({"hasNextPage": true, "endCursor": cursor});
+        }
+        if id == "page-1" {
+            Ok(pull_request_response(
+                json!({"oid": MERGE_SHA, "statusCheckRollup": page}),
+            ))
+        } else {
+            Ok(json_response(json!({"data": {"node": page}})))
+        }
+    });
+
+    assert!(
+        refresher
+            .tick(&workspace, Some(&first.reference), &provider)
+            .unwrap()
+    );
+    assert_eq!(
+        requests.load(Ordering::Relaxed),
+        4,
+        "verification and three pages"
+    );
+    elapsed.store(3, Ordering::Relaxed);
+    assert!(!refresher.tick(&workspace, None, &provider).unwrap());
+    assert_eq!(
+        requests.load(Ordering::Relaxed),
+        4,
+        "avoid spending the only slot on verification"
+    );
+    elapsed.store(6, Ordering::Relaxed);
+    assert!(refresher.tick(&workspace, None, &provider).unwrap());
+    assert_eq!(
+        requests.load(Ordering::Relaxed),
+        6,
+        "verify and fetch the second PR"
+    );
 }

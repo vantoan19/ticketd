@@ -88,12 +88,18 @@ fn pull_request_context_is_opt_in_and_keeps_authored_evidence() {
     assert_eq!(
         scope,
         json!({"items": [{
-            "key": {"repository": "upstream/repo", "number": 5},
+            "key": {"repository": {"text": "upstream/repo", "truncated": false}, "number": 5},
             "freshness": "missing",
             "observation": null,
             "problem": null,
             "login": null
         }], "next_offset": null})
+    );
+    assert!(
+        !path
+            .with_file_name("workspace.sqlite3.pull-requests")
+            .exists(),
+        "reading cached context created a device cache"
     );
 }
 
@@ -135,10 +141,14 @@ fn pull_request_context_matches_the_device_cache_for_the_selected_account() {
             .find(|item| item["key"]["number"] == number)
             .unwrap();
         assert_eq!(cli["freshness"], freshness);
+        let cached = serde_json::to_value(observed.observation.as_ref().unwrap()).unwrap();
         assert_eq!(
-            cli["observation"],
-            serde_json::to_value(&observed.observation).unwrap()
+            cli["observation"]["last_checked_at"],
+            cached["last_checked_at"]
         );
+        assert_eq!(cli["observation"]["title"]["text"], cached["title"]);
+        assert_eq!(cli["login"], json!({"text": "reader", "truncated": false}));
+        assert!(cli["observation"]["checks"].get("items").is_none());
         assert_eq!(cli["observation"]["state"], "open");
         assert_eq!(
             cli["observation"]["review"]["decision"],
@@ -172,6 +182,36 @@ fn pull_request_context_matches_the_device_cache_for_the_selected_account() {
         assert!(item["problem"].is_null());
         assert!(item["login"].is_null());
     }
+}
+
+#[test]
+fn cached_context_reports_a_revoked_credential_after_the_refresh_process_exits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let ticket = workspace.create_ticket("Ship").unwrap();
+    add_pull_request(&mut workspace, &ticket.reference, PR_URL);
+    workspace
+        .refresh_pull_requests_with_fixture(&ticket.reference, FIXTURE_CREDENTIAL, |url, body| {
+            provider_reply(url, body, false)
+        })
+        .unwrap();
+    workspace
+        .refresh_pull_requests_with_fixture(&ticket.reference, FIXTURE_CREDENTIAL, |url, _| {
+            assert_eq!(url, "https://api.github.com/user");
+            (401, json!({"message": "Bad credentials"}))
+        })
+        .unwrap();
+
+    let result = context(
+        &path,
+        FIXTURE_CREDENTIAL,
+        &[&ticket.reference, "--pull-requests"],
+    );
+    let item = &result["pull_requests"]["items"][0];
+    assert_eq!(item["freshness"], "unavailable");
+    assert_eq!(item["problem"]["kind"], "github_sign_in");
+    assert!(item["observation"].is_null());
 }
 
 const HEAD_SHA: &str = "a111111111111111111111111111111111111111";

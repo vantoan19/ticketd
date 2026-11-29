@@ -4,8 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use super::{
-    GithubPullRequest, GithubPullRequestCheckStatus, GithubPullRequestReviewDecision,
-    GithubPullRequestState, PULL_REQUEST_BACKGROUND_INTERVAL, cache,
+    GithubPullRequest, GithubPullRequestCheckStatus, GithubPullRequestReviewDecision, cache,
 };
 use crate::{
     Error, Workspace, embedded_attachments,
@@ -66,20 +65,20 @@ impl Workspace {
                 continue;
             };
             let account = cache::Account::new(cache, workspace_id.clone(), fingerprint);
+            let credential = account.credential_state()?;
+            if credential.revoked_at.is_some() || credential.hold(now).is_some() {
+                continue;
+            }
             for (key, tickets) in pull_requests {
                 let cached = account.get(key, pin)?;
                 let Some(observation) = cached.observation else {
                     continue;
                 };
-                let deadline = observation.last_checked_at + PULL_REQUEST_BACKGROUND_INTERVAL;
-                if cached.problem.is_some()
-                    || cached.account_id.is_none()
-                    || deadline <= now
-                    || !matches!(
-                        observation.state,
-                        GithubPullRequestState::Open | GithubPullRequestState::Draft
-                    )
-                {
+                let Some(deadline) = observation.fresh_until().filter(|deadline| *deadline > now)
+                else {
+                    continue;
+                };
+                if cached.problem.is_some() || cached.account_id.is_none() {
                     continue;
                 }
                 let failed = observation.checks.is_some_and(|checks| {
