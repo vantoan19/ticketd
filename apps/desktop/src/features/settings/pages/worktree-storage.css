@@ -35,11 +35,11 @@
 }
 
 .worktree-storage-table thead th:nth-child(2) {
-  width: clamp(76px, 18%, 112px);
+  width: 112px;
 }
 
 .worktree-storage-table thead th:nth-child(3) {
-  width: clamp(142px, 27%, 168px);
+  width: 168px;
 }
 
 .worktree-storage-table th:nth-child(n + 2),
@@ -58,6 +58,7 @@
 }
 
 .worktree-storage-table thead button {
+  block-size: 24px;
   padding: 0;
   color: inherit;
   font-size: inherit;
@@ -93,4 +94,14 @@
 
 .worktree-storage-scroll + .worktree-storage-caption {
   margin-block-start: 8px;
+}
+
+@media (max-width: 500px) {
+  .worktree-storage-table thead th:nth-child(2) {
+    width: 76px;
+  }
+
+  .worktree-storage-table thead th:nth-child(3) {
+    width: 150px;
+  }
 }
