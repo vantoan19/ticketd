@@ -16,7 +16,9 @@ pub use backup_review::{
     AttachmentBackupContent, BackupCheck, BackupInspection, SafetyBackup, SafetyBackupKind,
     WorkspaceSummary,
 };
-pub use restore_points::{RESTORE_POINTS_KEPT, RestorePoint, RestorePointKind, RestorePointList};
+pub use restore_points::{
+    DailyRestorePointOutcome, RESTORE_POINTS_KEPT, RestorePoint, RestorePointKind, RestorePointList,
+};
 mod context;
 mod context_graph;
 mod device;

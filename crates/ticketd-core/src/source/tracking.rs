@@ -1449,7 +1449,7 @@ impl Workspace {
         options: &RefreshOptions,
         selected: Option<&[String]>,
     ) -> Result<RefreshReport, Error> {
-        self.refresh_selected_with_clock(engine, options, selected, &|| options.now.clone())
+        self.refresh_selected_with_clock(engine, options, selected, &|| options.now.clone(), None)
             .map(|run| run.report)
     }
 
@@ -1459,6 +1459,7 @@ impl Workspace {
         options: &RefreshOptions,
         selected: Option<&[String]>,
         received_at: &(dyn Fn() -> Option<String> + Sync),
+        activity: Option<&super::refresh_activity::RefreshActivity>,
     ) -> Result<RefreshRun, Error> {
         engine.check_refresh_canceled()?;
         let started = super::clock(&self.connection, options.now.as_deref())?;
@@ -1514,6 +1515,8 @@ impl Workspace {
                             .any(|ticket| routed(ticket) == Some(&source.saved.id)))
             })
             .collect();
+        let active = activity
+            .map(|activity| activity.start(jobs.iter().map(|source| source.saved.id.clone())));
         let tracked_by_identity: TrackedIdentities<'_> = tracked
             .iter()
             .map(|ticket| {
@@ -1524,8 +1527,11 @@ impl Workspace {
             })
             .collect();
         let mut discovered = gather_pairs(jobs.iter().copied(), |source| {
+            let observed = active.as_ref().map(|active| {
+                engine.observe_connection(active.progress_for(source.saved.id.clone()))
+            });
             let batch = gather_discovery(
-                engine,
+                observed.as_ref().unwrap_or(engine),
                 options,
                 &tracked_by_identity,
                 &sources,

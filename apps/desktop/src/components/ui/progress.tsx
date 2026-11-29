@@ -10,23 +10,31 @@ function Progress({
   className,
   value,
   max = 100,
+  variant,
   ...props
-}: React.ComponentProps<typeof ProgressPrimitive.Root>) {
+}: React.ComponentProps<typeof ProgressPrimitive.Root> & {
+  variant?: "rounded";
+}) {
   const share = value == null || max <= 0 ? 0 : Math.min(value / max, 1);
 
   return (
     <ProgressPrimitive.Root
+      asChild
       data-slot="progress"
+      data-variant={variant}
       value={value}
       max={max}
       className={cn("ui-progress", className)}
       {...props}
     >
-      <ProgressPrimitive.Indicator
-        data-slot="progress-indicator"
-        className="ui-progress-indicator"
-        style={{ width: `${share * 100}%` }}
-      />
+      <span>
+        <ProgressPrimitive.Indicator asChild data-slot="progress-indicator">
+          <span
+            className="ui-progress-indicator"
+            style={{ width: `${share * 100}%` }}
+          />
+        </ProgressPrimitive.Indicator>
+      </span>
     </ProgressPrimitive.Root>
   );
 }

@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { useSourceConnectionRefresh } from "./useSourceConnectionRefresh";
 import type {
   SourceEntry,
   SourceHealthState,
@@ -15,6 +16,7 @@ export type SourceActivity = {
   refreshing: boolean;
   /** Persisted status of each source with a saved configuration or a past run. */
   sources: SourceStatus[];
+  connectionRefreshes?: ReturnType<typeof useSourceConnectionRefresh>;
   /**
    * The connectors this build offers and what is saved for each, read once by the
    * workspace. `null` where no workspace provides it (a view rendered alone).

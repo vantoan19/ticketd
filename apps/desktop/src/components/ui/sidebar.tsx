@@ -169,11 +169,16 @@ function Sidebar({
           data-slot="sidebar"
           data-mobile="true"
           onClick={(event) => {
+            if (!closeOnAction || !(event.target instanceof Element)) return;
+            const button = event.target.closest("button");
+            // Nested popups can keep the sheet open and opt back in for navigation.
+            const action = button?.closest("[data-sidebar-dismiss]");
             if (
-              closeOnAction &&
-              (event.target as HTMLElement).closest("button")
-            )
+              button &&
+              action?.getAttribute("data-sidebar-dismiss") !== "false"
+            ) {
               setOpenMobile(false);
+            }
           }}
           className={cn(
             "w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden",

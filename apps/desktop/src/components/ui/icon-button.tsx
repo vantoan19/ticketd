@@ -14,6 +14,7 @@ import { Tooltip } from "@/components/ui/tooltip";
  */
 function IconButton({
   label,
+  tooltipLabel = label,
   variant = "ghost",
   size = "icon-sm",
   shortcut,
@@ -21,13 +22,14 @@ function IconButton({
   ...props
 }: Omit<React.ComponentProps<typeof Button>, "aria-label" | "children"> & {
   label: string;
+  tooltipLabel?: string;
   shortcut?: string | string[];
   tooltipSide?: "top" | "right" | "bottom" | "left";
   children: React.ReactNode;
 }) {
   return (
     <Tooltip
-      content={label}
+      content={tooltipLabel}
       // Icon buttons live in headers and toolbars, whose labels open below.
       fallbackSide="bottom"
       {...(shortcut !== undefined && { shortcut })}

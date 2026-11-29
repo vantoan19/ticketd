@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { AgentSkill } from "@/lib/api/agent-skills";
 import type { SettingsPageId } from "@/features/settings/settings-sections";
 import type { SetupState } from "@/features/setup/setup-state";
 
@@ -25,6 +26,7 @@ export interface SettingsState {
   openPage: (page: SettingsPageId) => void;
   /** True when the section needs setup; absent while unknown or unreadable. */
   needsSetup: Partial<Record<IndicatorSection, boolean>>;
+  agentSkills?: readonly AgentSkill[] | null;
   /**
    * Opens a page from a Search result and asks it to highlight the setting
    * called `title` for a moment.
