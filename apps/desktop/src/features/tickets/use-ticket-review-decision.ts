@@ -1,7 +1,8 @@
-import { useContext, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { BridgeFailure } from "@/lib/api/bridge-failure";
-import { client, type Ticket } from "@/lib/api/client";
+import { useChatFeature } from "@/features/chats/use-chats";
+import { client, type ReviewDelivery, type Ticket } from "@/lib/api/client";
 import { describeFailure } from "@/lib/api/describe-failure";
 import {
   DraftRecoveryReadyContext,
@@ -31,7 +32,8 @@ export type NextReview =
   | { kind: "unavailable" };
 
 type ReviewDecision = (
-  { kind: "done" } | { kind: "sent back"; brief: string; agent: string }
+  | { kind: "done" }
+  | { kind: "sent back"; brief: string; delivery: ReviewDelivery | undefined }
 ) & {
   requestId: string;
   nextReview: NextReview;
@@ -84,11 +86,79 @@ export function useTicketReviewDecision(
   const reviewVisible =
     !ticket.trashed && ticket.status === "In review" && !agentShowing;
   const line = useStatusLine();
+  const { revision: chatRevision, requestChat } = useChatFeature();
   const blocked = editingBlockedReason(useWorkspaceState()) !== null;
   const recovery = useDraftRecovery();
   const recoveryReady = useContext(DraftRecoveryReadyContext);
   const [decision, setDecision] = useState<ReviewDecision | null>(null);
   const [draft, setDraft] = useState<SendBackDraft | null>(null);
+  const delivery =
+    decision?.kind === "sent back" ? decision.delivery : undefined;
+  const deliveryKind = delivery?.status?.kind;
+  const watchHandoff =
+    active &&
+    !delivery?.can_retry &&
+    (deliveryKind === "queued" || deliveryKind === "sending")
+      ? decision?.requestId
+      : undefined;
+  useEffect(() => {
+    if (!watchHandoff) return;
+    let current = true;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const requestId = watchHandoff;
+    async function readStatus(mayRetry: boolean) {
+      try {
+        const delivery = await client.reviewHandoffStatus(reference, requestId);
+        if (current)
+          setDecision((prior) =>
+            prior?.kind === "sent back" && prior.requestId === requestId
+              ? { ...prior, delivery }
+              : prior,
+          );
+      } catch {
+        if (current && mayRetry) {
+          retryTimer = setTimeout(() => void readStatus(false), 500);
+        }
+      }
+    }
+    void readStatus(true);
+    return () => {
+      current = false;
+      clearTimeout(retryTimer);
+    };
+  }, [chatRevision, reference, watchHandoff]);
+
+  function openHandoffChat(chatId: string) {
+    requestChat({ kind: "open", chatId, retention: "active", from: reference });
+  }
+
+  async function retryHandoff() {
+    if (decision?.kind !== "sent back" || !decision.delivery?.can_retry) return;
+    const request = decision.requestId;
+    try {
+      const delivery = await client.retryReviewHandoff(reference, request);
+      setDecision((prior) =>
+        prior?.kind === "sent back" && prior.requestId === request
+          ? { ...prior, delivery }
+          : prior,
+      );
+    } catch (reason) {
+      const failure = describeFailure(reason, "notify the Chat");
+      setDecision((prior) =>
+        prior?.kind === "sent back" && prior.requestId === request
+          ? {
+              ...prior,
+              delivery: {
+                status: prior.delivery?.status ?? null,
+                problem: failure.sentence,
+                can_retry: true,
+              },
+            }
+          : prior,
+      );
+    }
+  }
+
   // The status-line action can outlive the form and a failed draft save.
   const latestDraft = useRef<SendBackDraft | null>(null);
   const [pending, setPending] = useState(false);
@@ -164,12 +234,11 @@ export function useTicketReviewDecision(
     ).catch(() => {});
   }
 
-  function sendBack(agent: string) {
+  function sendBack() {
     if (!canSend || moving.current || !draft?.brief.trim()) return;
     void startDecision({
       brief: draft.brief,
       requestId: draft.requestId,
-      agent,
     });
   }
 
@@ -181,7 +250,6 @@ export function useTicketReviewDecision(
   function startDecision(originalSend?: {
     brief: string;
     requestId: string | null;
-    agent: string;
   }) {
     const request = originalSend?.requestId ?? crypto.randomUUID();
     const undoRequest = crypto.randomUUID();
@@ -218,22 +286,25 @@ export function useTicketReviewDecision(
         if (nextReview.kind === "unavailable") queueRead = undefined;
         const mayReplay = submitted;
         submitted = true;
-        let updated = send
+        const sent = send
           ? await client.sendBack(
               reference,
               send.brief.trim(),
               request,
               reviewNumber,
             )
-          : await client.changeTicket(
-              reference,
-              {
-                status: "Done",
-                expected_status: "In review",
-                expected_status_history_number: reviewNumber,
-              },
-              request,
-            );
+          : undefined;
+        let updated =
+          sent?.ticket ??
+          (await client.changeTicket(
+            reference,
+            {
+              status: "Done",
+              expected_status: "In review",
+              expected_status_history_number: reviewNumber,
+            },
+            request,
+          ));
         if (mayReplay) {
           // An identical retry can return an earlier receipt after the ticket
           // moves on. Confirm that receipt before showing it as the outcome.
@@ -272,7 +343,7 @@ export function useTicketReviewDecision(
             ? {
                 kind: "sent back",
                 brief: send.brief.trim(),
-                agent: send.agent,
+                delivery: sent?.delivery,
                 ...receipt,
               }
             : { kind: "done", ...receipt },
@@ -281,8 +352,8 @@ export function useTicketReviewDecision(
           ? () => client.undoSendBack(reference, request, undoRequest)
           : completionNumber === undefined
             ? undefined
-            : () =>
-                client.changeTicket(
+            : async () => ({
+                ticket: await client.changeTicket(
                   reference,
                   {
                     status: "In review",
@@ -290,14 +361,21 @@ export function useTicketReviewDecision(
                     expected_status_history_number: completionNumber,
                   },
                   undoRequest,
-                );
+                ),
+                notifiedChat: undefined,
+                deliveryUnconfirmed: false,
+              });
         line.show({
           message: send
             ? `Sent ${reference} back to In progress`
             : `Moved ${reference} to Done`,
           ...(undo && {
             undo: async () => {
-              const restored = await undo();
+              const {
+                ticket: restored,
+                notifiedChat,
+                deliveryUnconfirmed,
+              } = await undo();
               setDecision((current) =>
                 current?.requestId === request ? null : current,
               );
@@ -309,6 +387,19 @@ export function useTicketReviewDecision(
                 (current?.status_history_number ?? 0) >
                   (restored.status_history_number ?? 0);
               await changed(movedOn ? undefined : restored);
+              if (notifiedChat) {
+                line.show({
+                  message: `Restored ${reference} to In review. The Chat may already have received the feedback.`,
+                  action: {
+                    label: "Open Chat",
+                    run: () => openHandoffChat(notifiedChat),
+                  },
+                });
+              } else if (deliveryUnconfirmed) {
+                line.show({
+                  message: `Restored ${reference} to In review. Chat delivery could not be confirmed.`,
+                });
+              }
             },
           }),
         });
@@ -357,7 +448,6 @@ export function useTicketReviewDecision(
       return startDecision({
         brief: current.brief,
         requestId: current.requestId,
-        agent: originalSend.agent,
       });
     }
 
@@ -379,6 +469,8 @@ export function useTicketReviewDecision(
     sendBack,
     moveToDone,
     replaceNextReview,
+    openHandoffChat,
+    retryHandoff,
     cancelSendBack: () => setDraft(null),
   };
 }

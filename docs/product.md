@@ -161,7 +161,9 @@ tickets. Marking a ticket Duplicate follows [Duplicates](#duplicates).
 
 The Ready for review card shows the latest report, acceptance and blocker counts, and implementation evidence. Choose **Move to Done** to finish a locally owned ticket, or **Send back** to write what needs to change. Send back saves the reason as your update and moves the ticket to In progress together. On a GitHub-owned ticket, the card offers **Open on GitHub** for closure, and the Send back update stays in ticketd.
 
-The card confirms your decision and offers **Next to review** in the current list's order. The ticket stays open until you choose to move on. The pane offers **Undo** for Move to Done and Send back. Undo applies to the status change from that decision. Undoing Send back restores In review and removes the update from that decision.
+When the status change that opened the review is credited to an active, person-driven Chat, the desktop queues a ticketd prompt that points to the saved update. An idle Chat can resume its existing session. A busy Chat takes the prompt in queue order, and a paused queue waits for the person to resume it. The card shows the handoff or recovery action separately from the saved review decision. A Chat in Archive or Trash, a Chat still owned by an Automation, or a Chat without resumable history cannot pick up the feedback automatically.
+
+The card confirms your decision and offers **Next to review** in the current list's order. The ticket stays open until you choose to move on. The pane offers **Undo** for Move to Done and Send back. Undo applies to the status change from that decision. Undoing Send back restores In review and removes the update from that decision. It also withdraws the queued handoff when it can still be canceled. If the Chat already received or may have received the prompt, the reviewer can open the Chat from the Undo confirmation.
 
 ### Trash
 
@@ -208,9 +210,9 @@ opens the graph to understand dependency chains.
   progress and linked Documents. Progress updates in one continuous track with
   proportional status bands. The track opens member tickets beside the Overview
   and shows status counts above 60 counted tickets. Start chat opens an editable
-  draft about the Plan. Work appears
-  under Needs you, In progress, Ready, Blocked, Held by source and Done. Tickets
-  held by their source still count toward progress. Reviews and active work
+  draft with the Plan preselected as a linked record. Work appears under Needs you,
+  In progress, Ready, Blocked, Held by source and Done. Tickets held by their source
+  still count toward progress. Reviews and active work
   show the first sentence of their latest update. A paperclip opens attached
   files. Ready favors tickets that unblock more Plan work and offers Start in
   Chat while Chats are on. Blocked
@@ -408,9 +410,9 @@ the Plan's tickets, when one exists.
 
 An active Plan without tickets shows how to start on Overview, Board, and
 Flow. Add tickets opens the existing ticket picker. With Chat enabled,
-Plan it with an agent opens New Chat with an editable draft that names the
-Plan and mentions its spec Document when available. The person sends the
-message when ready.
+Plan it with an agent opens New Chat with the Plan preselected as a linked
+record and an editable draft that mentions its spec Document when available.
+The person sends the message when ready.
 
 An active Plan with tickets shows Ready to wrap up on the Overview when all
 tickets are closed or the only open tickets are waiting solely on tickets
@@ -879,9 +881,11 @@ keeps prior usage only when the harness confirms the same account. Antigravity
 shows its setup and skill status with usage marked “Not reported.”
 
 - **Identity.** A Chat is a standalone Workspace conversation that can start without a
-  project or ticket and link to several projects, tickets, and Documents without being
-  owned by any. It keeps the harness it was created with and needs an execution folder
-  (an existing one or a persistent managed one). Ticket detail lists a ticket's Chats.
+  project or ticket and link to projects, tickets, Documents, and Plans without being
+  owned by any. A Chat keeps the harness it was created with and needs an execution
+  folder (an existing one or a persistent managed one). Ticket detail lists a ticket's Chats.
+  A Plan link opens the Plan from the Chat. Use the Link picker to attach a Plan to an
+  existing Chat.
   Opening a ticket link from the Chats view shows the ticket at full width.
   Before sending, the person picks the harness and, from what it reports, its model,
   effort, and permission mode. Full access, where the harness edits and runs

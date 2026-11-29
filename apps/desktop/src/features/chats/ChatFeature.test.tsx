@@ -62,9 +62,7 @@ test("the Chat Link picker offers no archived Project and tells how to reactivat
       <LinkPicker linked={[]} onPick={onPick} />
     </ChatClientContext>,
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Link a ticket, Document or Project" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Link a record" }));
   const search = await screen.findByRole("combobox");
   fireEvent.change(search, { target: { value: "obsolete" } });
   expect(

@@ -25,6 +25,8 @@ pub use credit::{
     ChatPlannedWrite, ChatPlannedWriteKind, ChatWriteCredit, TicketWriteCredits, TicketWritingAgent,
 };
 mod receipt;
+pub(crate) mod review_handoff;
+pub use review_handoff::{ReviewHandoff, ReviewHandoffUnavailable};
 pub(crate) mod sub_agents;
 pub use receipt::ChatTurnReceipt;
 pub use sub_agents::{
@@ -256,6 +258,7 @@ pub enum ChatLinkKind {
     Project,
     Ticket,
     Document,
+    Plan,
 }
 
 /// A reference from a Chat to a record by its stable ID. The record does not own the Chat.
@@ -273,7 +276,7 @@ pub struct ChatLinkedRecord {
     pub id: String,
     /// The Ticket reference (`T-KQ43`); only tickets have one.
     pub reference: Option<String>,
-    /// A ticket title, Document heading or project name, cut to 200 characters.
+    /// A ticket title, Document heading, project name, or Plan name, cut to 200 characters.
     pub title: String,
     pub trashed: bool,
 }
@@ -1439,6 +1442,7 @@ fn ensure_link_target(connection: &Connection, link: &ChatLink) -> Result<(), Er
         }
         ChatLinkKind::Ticket => ("tickets", Error::NotFound),
         ChatLinkKind::Document => ("documents", Error::DocumentNotFound),
+        ChatLinkKind::Plan => ("plans", Error::PlanNotFound),
     };
     let exists: bool = connection.query_row(
         &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id = ?1)"),
@@ -2746,6 +2750,9 @@ impl Workspace {
                 ChatLinkKind::Document => {
                     format!("SELECT NULL, {heading}, d.trashed FROM documents d WHERE d.id = ?1")
                 }
+                ChatLinkKind::Plan => {
+                    "SELECT NULL, substr(name, 1, 200), 0 FROM plans WHERE id = ?1".to_owned()
+                }
             };
             let found = self
                 .connection
@@ -3650,8 +3657,19 @@ impl Workspace {
         attempt_id: &str,
         intent: ChatSubmissionIntent,
     ) -> Result<ChatMessage, Error> {
-        self.submit_input(chat_id, message_id, attempt_id, intent, true, None)?
+        self.try_record_chat_queue_submission(chat_id, message_id, attempt_id, intent)?
             .ok_or_else(|| invalid("saved input is missing"))
+    }
+
+    /// While the host selected a review handoff, Undo may have withdrawn it.
+    pub fn try_record_chat_queue_submission(
+        &mut self,
+        chat_id: &str,
+        message_id: &str,
+        attempt_id: &str,
+        intent: ChatSubmissionIntent,
+    ) -> Result<Option<ChatMessage>, Error> {
+        self.submit_input(chat_id, message_id, attempt_id, intent, true, None)
     }
 
     /// Records the run's Prompt only while that run still owns the Chat.
@@ -3693,10 +3711,19 @@ impl Workspace {
                     return Err(invalid("only the Automation Prompt can be submitted"));
                 }
             }
-            if read_chat(connection, chat_id)?.trashed {
+            let chat = read_chat(connection, chat_id)?;
+            if chat.trashed {
                 return Err(Error::ChatTrashed(chat_id.to_owned()));
             }
-            let message = require_input(connection, chat_id, message_id)?;
+            let message = match require_input(connection, chat_id, message_id) {
+                Err(Error::Chat(_))
+                    if from_queue
+                        && review_handoff::was_withdrawn(connection, chat_id, message_id)? =>
+                {
+                    return Ok(None);
+                }
+                other => other?,
+            };
             let recorded: Option<String> = connection
                 .query_row(
                     "SELECT message_id FROM chat_submission_attempts WHERE id = ?1",
@@ -3709,6 +3736,7 @@ impl Workspace {
                 Some(_) => return Err(Error::RequestConflict(attempt_id.to_owned())),
                 None => {}
             }
+            review_handoff::require_original_session(connection, &chat, message_id)?;
             if message.editing {
                 return Err(invalid("this input is held for editing"));
             }
@@ -3755,13 +3783,15 @@ impl Workspace {
         attempt_id: &str,
     ) -> Result<ChatMessage, Error> {
         self.chat_write(|connection| {
-            if read_chat(connection, chat_id)?.trashed {
+            let chat = read_chat(connection, chat_id)?;
+            if chat.trashed {
                 return Err(Error::ChatTrashed(chat_id.to_owned()));
             }
             let message = require_input(connection, chat_id, message_id)?;
             if message.attempts.iter().any(|a| a.id == attempt_id) {
                 return Ok(message);
             }
+            review_handoff::require_original_session(connection, &chat, message_id)?;
             decide(connection, chat_id, &message, ChatDeliveryDecision::Resent)?;
             connection.execute(
                 "INSERT INTO chat_submission_attempts (id, chat_id, message_id, intent, delivery)
