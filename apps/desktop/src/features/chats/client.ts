@@ -79,6 +79,7 @@ export const linkedRecordSchema = z.discriminatedUnion("kind", [
     status: z.string(),
   }),
   z.object({ kind: z.literal("document"), id: z.string(), title: z.string() }),
+  z.object({ kind: z.literal("plan"), id: z.string(), title: z.string() }),
   z.object({
     kind: z.literal("project"),
     id: z.string(),

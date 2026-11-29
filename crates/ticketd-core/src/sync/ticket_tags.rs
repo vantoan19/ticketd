@@ -257,7 +257,7 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-/// Installation at format 117 only. The previous capture ladder remains intact.
+/// Installation at format 118 only. The previous capture ladder remains intact.
 pub(crate) fn migrate_scoped(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(concat!(
         "ALTER TABLE ticket_tag_sync_known_groups ADD COLUMN scope INTEGER NOT NULL DEFAULT 1;

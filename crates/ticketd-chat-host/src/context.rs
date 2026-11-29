@@ -98,6 +98,10 @@ fn append_linked_records(text: &mut String, records: &[ChatLinkedRecord]) {
                 text,
                 "- Document {title:?}{trashed}: `ticketd document show {id}`"
             ),
+            (ChatLinkKind::Plan, _) => writeln!(
+                text,
+                "- Plan {title:?}: `ticketd plan show {id}`; its spec and supporting Documents: `ticketd plan context {id}`"
+            ),
             (ChatLinkKind::Project, _) => writeln!(
                 text,
                 "- Project {title:?}{trashed}: `ticketd project show {id}`; its tickets: `ticketd list --project {id}`"

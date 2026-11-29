@@ -32,7 +32,10 @@ import {
   type HostBridge,
 } from "@/features/chats/host-client";
 import { StatusLineRegion } from "@/components/ui/status-line";
-import { ProjectNavigation } from "@/features/documents/navigation";
+import {
+  PlanNavigation,
+  ProjectNavigation,
+} from "@/features/documents/navigation";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { deferred } from "@/lib/workspace-reads/test-support";
@@ -93,12 +96,16 @@ async function open(
   chats: MockChat[],
   title?: string,
   {
+    openPlan = () => {},
     openProject = () => {},
+    extraRecords = [],
     openSettings = null,
     signal = fakeChangeSignal(),
     wrapClient = (client) => client,
   }: {
+    openPlan?: (id: string) => void;
     openProject?: (id: string) => void;
+    extraRecords?: LinkedRecord[];
     openSettings?: React.ContextType<typeof SettingsNavigation>;
     signal?: ReturnType<typeof fakeChangeSignal>;
     wrapClient?: (client: ChatClient) => ChatClient;
@@ -116,20 +123,23 @@ async function open(
       },
       { kind: "document", id: "d1", title: "Login hardening spec" },
       { kind: "project", id: "p1", title: "Storefront" },
+      ...extraRecords,
     ],
   });
   render(
     <TestReads signal={signal}>
       <SettingsNavigation.Provider value={openSettings}>
-        <ProjectNavigation.Provider value={openProject}>
-          <ChatClientContext value={wrapClient(client)}>
-            <ChatProvider>
-              <StatusLineRegion>
-                <ChatsView />
-              </StatusLineRegion>
-            </ChatProvider>
-          </ChatClientContext>
-        </ProjectNavigation.Provider>
+        <PlanNavigation.Provider value={openPlan}>
+          <ProjectNavigation.Provider value={openProject}>
+            <ChatClientContext value={wrapClient(client)}>
+              <ChatProvider>
+                <StatusLineRegion>
+                  <ChatsView />
+                </StatusLineRegion>
+              </ChatProvider>
+            </ChatClientContext>
+          </ProjectNavigation.Provider>
+        </PlanNavigation.Provider>
       </SettingsNavigation.Provider>
     </TestReads>,
   );
@@ -3773,10 +3783,30 @@ const linkFromMenu = async () => {
   openMenu("Chat actions");
   fireEvent.click(
     await screen.findByRole("menuitem", {
-      name: "Link a ticket, Document or Project…",
+      name: "Link a record…",
     }),
   );
 };
+
+test("the link picker can attach a Plan to an existing Chat and open it", async () => {
+  const openPlan = vi.fn();
+  await open(one({ id: "c1", title: "Limiter" }), undefined, {
+    openPlan,
+    extraRecords: [{ kind: "plan", id: "plan1", title: "Release check" }],
+  });
+  await linkFromMenu();
+  fireEvent.change(
+    await screen.findByLabelText(
+      "Search tickets, Documents, Plans and Projects by title or reference",
+    ),
+    { target: { value: "release check" } },
+  );
+  fireEvent.click(await screen.findByRole("option", { name: "Release check" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open the Plan Release check" }),
+  );
+  expect(openPlan).toHaveBeenCalledWith("plan1");
+});
 
 test("records are linked by title and unlinked from their chip", async () => {
   await open(one({ id: "c1", title: "Limiter" }));
@@ -3784,7 +3814,7 @@ test("records are linked by title and unlinked from their chip", async () => {
   await linkFromMenu();
   fireEvent.change(
     await screen.findByLabelText(
-      "Search tickets, Documents and Projects by title or reference",
+      "Search tickets, Documents, Plans and Projects by title or reference",
     ),
     { target: { value: "wait" } },
   );
@@ -4439,7 +4469,7 @@ test("a linked Project opens its ticket scope and can still be unlinked", async 
   await linkFromMenu();
   fireEvent.change(
     await screen.findByLabelText(
-      "Search tickets, Documents and Projects by title or reference",
+      "Search tickets, Documents, Plans and Projects by title or reference",
     ),
     { target: { value: "store" } },
   );
@@ -4486,7 +4516,7 @@ test("a late Chat link search cannot replace the current archived-only explanati
     });
   await linkFromMenu();
   const field = screen.getByLabelText(
-    "Search tickets, Documents and Projects by title or reference",
+    "Search tickets, Documents, Plans and Projects by title or reference",
   );
   fireEvent.change(field, { target: { value: "store" } });
   await waitFor(() => expect(search).toHaveBeenCalledWith("store"));
@@ -4495,7 +4525,7 @@ test("a late Chat link search cannot replace the current archived-only explanati
     "Old archive is archived. Reactivate it on the Projects page to link it.";
   await screen.findByText(hint);
   expect(
-    screen.queryByText("No ticket, Document or Project has that in its name."),
+    screen.queryByText("No record matches that name or reference."),
   ).toBeNull();
   await act(async () => {
     resolveOlder([{ kind: "project", id: "p1", title: "Storefront" }]);
@@ -4883,7 +4913,7 @@ test("linking a Project with a folder in New Chat starts the Chat there", async 
   client.projectFolders.set("p1", "/work/storefront");
   fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
   expect(button("Scratch folder")).toBeTruthy();
-  fireEvent.click(button("Link a ticket, Document or Project"));
+  fireEvent.click(button("Link a record"));
   // Recent records show before anything is typed.
   expect(await screen.findByRole("group", { name: "Recent" })).toBeTruthy();
   fireEvent.click(await screen.findByRole("option", { name: /Storefront/ }));
@@ -4915,7 +4945,7 @@ test("New Chat keeps its Project link and removes it from mentions when the Proj
   }
   const { rerender } = render(<Draft archived={false} />);
   fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
-  fireEvent.click(button("Link a ticket, Document or Project"));
+  fireEvent.click(button("Link a record"));
   fireEvent.click(await screen.findByRole("option", { name: /Storefront/ }));
   type("", "Describe a task or ask a question");
   fireEvent.change(composer("Describe a task or ask a question"), {
@@ -5340,7 +5370,7 @@ test("CH-12: Expand keeps New Chat's links and harness check, and the list stays
   const client = await open([]);
   client.projectFolders.set("p1", "/work/storefront");
   fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
-  fireEvent.click(button("Link a ticket, Document or Project"));
+  fireEvent.click(button("Link a record"));
   fireEvent.click(await screen.findByRole("option", { name: /Storefront/ }));
   const linked = () =>
     screen.queryByRole("button", {

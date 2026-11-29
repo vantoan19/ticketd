@@ -11,7 +11,6 @@ import {
 export function TicketSendBackForm({
   field,
   brief,
-  agent,
   sourceName,
   pending,
   disabled,
@@ -21,7 +20,6 @@ export function TicketSendBackForm({
 }: {
   field: Ref<HTMLTextAreaElement>;
   brief: string;
-  agent: string;
   sourceName: string | undefined;
   pending: boolean;
   disabled: boolean;
@@ -54,7 +52,7 @@ export function TicketSendBackForm({
         ref={field}
         rows={3}
         aria-label="What needs to change?"
-        placeholder={`What needs to change? ${agent} reads this next.`}
+        placeholder="What needs to change?"
         value={brief}
         readOnly={pending}
         onChange={(event) => onChange(event.target.value)}

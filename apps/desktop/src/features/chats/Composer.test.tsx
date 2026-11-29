@@ -499,7 +499,7 @@ test("CH-46: Enter while the # menu has no row to insert never sends", async () 
   fireEvent.keyDown(box, { key: "Enter" });
   expect(onSend).not.toHaveBeenCalled();
   // Nothing matches.
-  await screen.findByText(/has that in its name/);
+  await screen.findByText("No record matches that name or reference.");
   fireEvent.keyDown(box, { key: "Enter" });
   expect(onSend).not.toHaveBeenCalled();
   expect(box.value).toBe("Look at #zzz");
