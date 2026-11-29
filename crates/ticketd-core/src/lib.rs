@@ -44,7 +44,10 @@ pub use duplicates::{
     ReplacementIssue, ReviewMode, WaitingOutcome, WaitingTicket,
 };
 mod instructions;
-pub use instructions::{DocumentRole, InstructionTopic, TopicInstructions, WorkspaceInstructions};
+pub use instructions::{
+    DocumentRole, InstructionDocument, InstructionTarget, InstructionTopic, TopicInstructions,
+    WorkspaceInstructions,
+};
 mod evidence;
 mod pull_requests;
 pub use pull_requests::{
@@ -278,6 +281,10 @@ pub enum Error {
     FixedInstructionsTitle,
     #[error("manage Workspace instructions in Settings › AI › Instructions")]
     InstructionsRequireDesktop,
+    #[error(
+        "the instruction target is missing or has changed; read the current instructions before retrying"
+    )]
+    InstructionTargetChanged,
     #[error(
         "unknown instructions topic '{0}'; use tickets, updates, documents, files, evidence or plans"
     )]

@@ -359,9 +359,11 @@ change`; an empty value clears it) or by a person in the reader's Edit mode. The
 
 ### Workspace instructions
 
-- Settings › AI › Instructions is where a person writes workflow guides and topic
-  instructions. Both are Markdown Documents with an autosaving editor and an
-  Instructions group in Documents.
+- Settings › AI › Instructions has an autosaving editor for workflow guides and
+  topic instructions. Both are Markdown Documents in the Instructions group in
+  Documents. The CLI reads the exact Markdown and its revision with
+  `ticketd instructions --json` and edits saved Markdown with
+  `ticketd instructions edit`. Edits require the Document ID and saved revision.
 - A Workspace can keep several workflow guides, choose one for new Chats and
   Automation runs, or choose No guide. The first guide is chosen when it is
   created. New guides start with an editable outline for ticket types, the

@@ -1,7 +1,84 @@
 use chrono::{DateTime, Local};
-use ticketd_core::{Document, DocumentRole, Error, InstructionTopic, Workspace};
+use clap::{Args, Subcommand};
+use ticketd_core::{Document, DocumentRole, Error, InstructionTarget, InstructionTopic, Workspace};
 
-pub fn read(workspace: &Workspace, topic: Option<InstructionTopic>) -> Result<String, Error> {
+#[derive(Args)]
+pub struct Arguments {
+    /// Choose tickets, updates, documents, files, evidence or plans
+    topic: Option<InstructionTopic>,
+    /// Return the saved Document and revision as JSON, or null when none is saved
+    #[arg(long)]
+    json: bool,
+    /// Read a particular workflow guide by Document ID
+    #[arg(
+        long,
+        requires = "json",
+        conflicts_with = "topic",
+        value_name = "DOCUMENT_ID"
+    )]
+    guide: Option<String>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Replace the Markdown of the guide in use, a saved guide, or a topic
+    Edit {
+        /// The Document ID from the Instructions JSON read
+        document_id: String,
+        /// Edit an existing topic's instructions
+        #[arg(long, conflicts_with = "guide")]
+        topic: Option<InstructionTopic>,
+        /// Edit a particular workflow guide by Document ID
+        #[arg(long)]
+        guide: bool,
+        /// The revision from the Instructions JSON read
+        #[arg(long)]
+        expected_revision: String,
+        /// Read replacement Markdown from a UTF-8 file (- reads stdin)
+        #[arg(long)]
+        body_file: String,
+    },
+}
+
+fn target(topic: Option<InstructionTopic>, guide_id: Option<&str>) -> InstructionTarget<'_> {
+    match (topic, guide_id) {
+        (Some(topic), _) => InstructionTarget::Topic(topic),
+        (None, Some(id)) => InstructionTarget::WorkflowGuide(id),
+        (None, None) => InstructionTarget::ActiveGuide,
+    }
+}
+
+pub fn run(
+    workspace: &mut Workspace,
+    args: Arguments,
+) -> Result<String, Box<dyn std::error::Error>> {
+    if let Some(Command::Edit {
+        document_id,
+        topic,
+        guide,
+        expected_revision,
+        body_file,
+    }) = args.command
+    {
+        let body = super::read_file_or_stdin(&body_file)?;
+        let saved = workspace.edit_instruction(
+            target(topic, guide.then_some(document_id.as_str())),
+            &document_id,
+            &expected_revision,
+            body,
+        )?;
+        return Ok(serde_json::to_string(&saved)?);
+    }
+    if args.json {
+        let current = workspace.read_instruction(target(args.topic, args.guide.as_deref()))?;
+        return Ok(serde_json::to_string(&current)?);
+    }
+    Ok(read(workspace, args.topic)?)
+}
+
+fn read(workspace: &Workspace, topic: Option<InstructionTopic>) -> Result<String, Error> {
     let Some(topic) = topic else {
         return overview(workspace);
     };
