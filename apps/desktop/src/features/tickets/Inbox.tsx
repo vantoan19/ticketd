@@ -437,6 +437,7 @@ function SyncRow({
  * read in a row without leaving the Inbox.
  */
 export function Inbox(props: {
+  active?: boolean;
   revision: number;
   select: (reference: string | null, noteId?: string) => void;
   onBrowse: () => void;
@@ -455,10 +456,12 @@ export function Inbox(props: {
 }
 
 function InboxContent({
+  active = true,
   revision,
   select,
   selected = null,
 }: {
+  active?: boolean;
   revision: number;
   select: (reference: string | null, noteId?: string) => void;
   /** Opens the ticket list, where tickets can be followed. */
@@ -724,13 +727,14 @@ function InboxContent({
     }
   }
   useEffect(() => {
-    if (!triage) return;
+    if (!triage || !active) return;
     return onInboxAction((action) => {
       if (action === "next") void walk(1);
       else if (action === "previous") void walk(-1);
     });
   });
   useLayoutEffect(() => {
+    if (!active) return;
     triage?.registerWalk(walk);
     const selected = triage?.selection;
     const index = selected
@@ -744,7 +748,7 @@ function InboxContent({
     );
   });
   useEffect(() => {
-    if (!triage) return;
+    if (!triage || !active) return;
     const key = (event: KeyboardEvent) => {
       const target = event.target;
       if (

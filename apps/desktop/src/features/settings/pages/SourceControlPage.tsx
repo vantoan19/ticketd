@@ -113,6 +113,7 @@ export function SourceControlPage({
                 site={site}
                 openEditor={site === requestedProject}
                 hidden={hidden}
+                restoreFocus={!target}
                 onChanged={onChanged}
               />
             ))}

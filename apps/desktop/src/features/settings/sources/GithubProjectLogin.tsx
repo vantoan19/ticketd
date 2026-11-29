@@ -20,17 +20,21 @@ export function GithubProjectLogin({
   onChanged,
   openEditor = false,
   hidden = false,
+  restoreFocus = true,
 }: {
   site: GithubProjectSite;
   onChanged: () => void;
   openEditor?: boolean;
   hidden?: boolean;
+  /** Whether a draft can take focus when the page becomes visible again. */
+  restoreFocus?: boolean;
 }) {
   const [openedByRecovery, setOpenedByRecovery] = useState(openEditor);
   const [editing, setEditing] = useState(openEditor);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState(site.login ?? "");
   const [failure, setFailure] = useState("");
+  const wasEditing = useRef(false);
   const toggle = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const formId = useId();
@@ -46,8 +50,11 @@ export function GithubProjectLogin({
     }
   }
   useEffect(() => {
-    if (editing && !hidden) input.current?.focus();
-  }, [editing, hidden]);
+    const justOpened = editing && !wasEditing.current;
+    wasEditing.current = editing;
+    if (editing && !hidden && (justOpened || openEditor || restoreFocus))
+      input.current?.focus();
+  }, [editing, hidden, openEditor, restoreFocus]);
 
   async function save(login: string | null) {
     if (busy) return;
