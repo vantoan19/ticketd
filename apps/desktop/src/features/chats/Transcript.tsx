@@ -11,13 +11,11 @@ import {
   useMemo,
   useRef,
   useState,
-  type MouseEventHandler,
   type ReactNode,
   type Ref,
 } from "react";
 import {
   ArrowDown,
-  ArrowUp,
   Check,
   ChevronDown,
   ChevronRight,
@@ -42,6 +40,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import type { ChatHistoryRead } from "@/features/chats/use-chats";
 import { RecordLink } from "@/components/ui/record-link";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -116,7 +116,10 @@ import {
   useChunkStarts,
 } from "@/features/chats/use-arrivals";
 import { Presence, Appear, Shimmer } from "@/components/ui/motion";
-import { useReading } from "@/features/chats/use-transcript-scroll";
+import {
+  anchorGroup,
+  useReading,
+} from "@/features/chats/use-transcript-scroll";
 import { useNow } from "@/features/chats/use-now";
 import { SubAgentRow } from "@/features/chats/SubAgentRow";
 import {
@@ -674,6 +677,7 @@ export const StepRow = memo(function StepRow({
   const Icon = call
     ? TICKETD_ICONS[call.verb]
     : STEP_ICONS[step.explored ? "read" : step.kind];
+  const anchor = anchorGroup("step", step.sourceKeys ?? []);
   const line = (
     <RowLine
       line={
@@ -753,7 +757,7 @@ export const StepRow = memo(function StepRow({
     <button
       type="button"
       className="chat-steps"
-      data-anchor=""
+      {...anchor}
       data-running={running ? "" : undefined}
       aria-expanded={open}
       aria-controls={open ? id : undefined}
@@ -774,7 +778,7 @@ export const StepRow = memo(function StepRow({
   ) : (
     <div
       className="chat-steps"
-      data-anchor=""
+      {...anchor}
       data-running={running ? "" : undefined}
       // A row carrying a decision takes focus, so its tooltip shows from the keyboard.
       tabIndex={decision ? 0 : undefined}
@@ -799,7 +803,13 @@ export const StepRow = memo(function StepRow({
 });
 
 /** A record the agent changed, as a step row: verb first, the reference in mono. */
-function RecordStep({ change }: { change: RecordChange }) {
+function RecordStep({
+  change,
+  anchor,
+}: {
+  change: RecordChange;
+  anchor: string;
+}) {
   const openDocument = useContext(DocumentNavigation);
   const openTicket = useContext(TicketNavigation);
   // A reference that opens is a RecordLink; one that is gone is plain (CH-28).
@@ -851,7 +861,7 @@ function RecordStep({ change }: { change: RecordChange }) {
       break;
   }
   return (
-    <div className="chat-steps" data-anchor="">
+    <div className="chat-steps" data-anchor={anchor}>
       <RowLine icon={icon}>{words}</RowLine>
     </div>
   );
@@ -874,7 +884,7 @@ function ReceiptWords({ item }: { item: ItemOf<"request"> }) {
 /** An answered question or an expired request, in regular weight with no fill. */
 function Receipt({ item }: { item: ItemOf<"request"> }) {
   return (
-    <div className="chat-steps chat-receipt" data-anchor="">
+    <div className="chat-steps chat-receipt" data-anchor={`receipt:${item.id}`}>
       <RowLine
         icon={
           item.state === "expired" ? <Clock size={16} /> : <Check size={16} />
@@ -889,7 +899,7 @@ function Receipt({ item }: { item: ItemOf<"request"> }) {
 /** What ticketd says, not the harness: a smaller muted line with a marker. */
 function Note({ item }: { item: ItemOf<"marker"> }) {
   return (
-    <p className="chat-line chat-note" data-anchor="">
+    <p className="chat-line chat-note" data-anchor={`note:${item.id}`}>
       <Info size={14} aria-hidden />
       <span>
         <span className="sr-only">ticketd: </span>
@@ -920,7 +930,10 @@ function Warnings({
       <button
         type="button"
         className="chat-steps chat-warnings"
-        data-anchor=""
+        {...anchorGroup(
+          "warnings",
+          items.map((item) => item.id),
+        )}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         onClick={(event) => {
@@ -982,7 +995,7 @@ function Row({
         </div>
       );
     case "record":
-      return <RecordStep change={row.change} />;
+      return <RecordStep change={row.change} anchor={`record:${row.key}`} />;
     case "receipt":
       return (
         <Arrives id={row.key}>
@@ -1021,7 +1034,7 @@ function Row({
  */
 function StretchView({
   stretch,
-  stretchKey,
+  chatId,
   harness,
   readOnly,
   actions,
@@ -1030,7 +1043,7 @@ function StretchView({
   revealed,
 }: {
   stretch: Stretch;
-  stretchKey: string;
+  chatId: string;
   harness: string;
   readOnly: boolean;
   actions: TranscriptActions;
@@ -1040,7 +1053,12 @@ function StretchView({
   /** Counts the times the turn's records row asked for its changes to be shown. */
   revealed: number;
 }) {
-  const [toggled, setToggled] = useState(() => toggles.get(stretchKey));
+  const prefix = `${chatId}:stretch:`;
+  const stretchKey = prefix + stretch.key;
+  const members = stretch.rows.flatMap((row) =>
+    row.kind === "step" ? (row.step.sourceKeys ?? [row.key]) : [row.key],
+  );
+  const [toggled, setToggled] = useState(() => savedToggle(prefix, members));
   // The records row opened this stretch (it is in `toggles` already): follow it.
   const seen = useRef(revealed);
   useEffect(() => {
@@ -1089,7 +1107,7 @@ function StretchView({
           id={rowId}
           type="button"
           className="chat-fold chat-stretch-row"
-          data-anchor=""
+          {...anchorGroup("stretch", members)}
           aria-expanded={open}
           aria-controls={open ? bodyId : undefined}
           onClick={toggle}
@@ -1167,6 +1185,14 @@ function KeptRows({
 /** Fold toggles the person made, by Chat and turn; they win for the session. */
 const toggles = new Map<string, boolean>();
 
+/** The first loaded row can change when earlier history joins a folded group. */
+function savedToggle(prefix: string, ids: readonly string[]) {
+  for (const id of ids) {
+    const value = toggles.get(prefix + id);
+    if (value !== undefined) return value;
+  }
+}
+
 /**
  * A turn. While it runs its rows show as they come. Once it ends they fold under
  * one muted row, and the final response and end marker stay outside. A turn the
@@ -1189,7 +1215,9 @@ const TurnView = memo(function TurnView({
   live: boolean;
 }) {
   const key = `${chatId}:${turn.key}`;
-  const [toggled, setToggled] = useState(() => toggles.get(key));
+  const [toggled, setToggled] = useState(() =>
+    savedToggle(`${chatId}:`, turn.ids),
+  );
   const reading = useReading();
   const part = useRef<HTMLDivElement>(null);
   const rowButton = useRef<HTMLButtonElement>(null);
@@ -1233,7 +1261,7 @@ const TurnView = memo(function TurnView({
       <StretchView
         key={block.key}
         stretch={block}
-        stretchKey={`${key}:${block.key}`}
+        chatId={chatId}
         harness={harness}
         readOnly={readOnly}
         actions={actions}
@@ -1259,7 +1287,7 @@ const TurnView = memo(function TurnView({
           data-subagents={
             turn.rows.some((each) => each.kind === "sub_agent") ? "" : undefined
           }
-          data-anchor=""
+          {...anchorGroup("turn", turn.ids)}
         >
           {showRow && (
             <div className="chat-foldline">
@@ -1314,7 +1342,7 @@ const TurnView = memo(function TurnView({
         </div>
       )}
       {turn.plan && (
-        <div data-anchor="">
+        <div data-anchor={turn.plan.id}>
           <PlanCard
             item={turn.plan}
             readOnly={readOnly}
@@ -1330,7 +1358,7 @@ const TurnView = memo(function TurnView({
       {/* Below the response, in order: the stop marker, then #367's changed
           files row, then #364's records row. */}
       {turn.marker && (
-        <div data-anchor="">
+        <div data-anchor={turn.marker.id}>
           <StopMarker
             item={turn.marker}
             harness={harness}
@@ -1339,7 +1367,7 @@ const TurnView = memo(function TurnView({
         </div>
       )}
       {turn.files && (
-        <div className="chat-changed" data-anchor="">
+        <div className="chat-changed" data-anchor={turn.files.id}>
           <FilesSummary
             item={turn.files}
             commandEdits={turn.commandEdits ?? false}
@@ -1348,7 +1376,7 @@ const TurnView = memo(function TurnView({
         </div>
       )}
       {!turn.live && turn.changes.length > 0 && (
-        <div className="chat-changed" data-anchor="">
+        <div className="chat-changed" {...anchorGroup("changes", turn.ids)}>
           {/* Never folded; "N more" opens the fold, where each is a step row. */}
           <ReceiptRow
             changes={turn.changes}
@@ -1359,7 +1387,7 @@ const TurnView = memo(function TurnView({
                   block.kind === "stretch" &&
                   block.rows.some((each) => each.kind === "record")
                 )
-                  toggles.set(`${key}:${block.key}`, true);
+                  toggles.set(`${chatId}:stretch:${block.key}`, true);
               setRevealed((count) => count + 1);
               if (!open) toggle();
             }}
@@ -1661,33 +1689,62 @@ function NewMarker({ markerRef }: { markerRef: Ref<HTMLDivElement> }) {
   );
 }
 
-/** Matching controls for the two directions through the transcript. */
-export function TranscriptNavigationButton({
-  direction,
-  busy = false,
-  onClick,
+/** Load the next page as the beginning of the transcript comes into view. */
+export function EarlierMessages({
+  history,
+  loadEarlier,
 }: {
-  direction: "earlier" | "latest";
-  busy?: boolean;
-  onClick: MouseEventHandler<HTMLButtonElement>;
+  history: ChatHistoryRead;
+  loadEarlier: () => void;
 }) {
-  const earlier = direction === "earlier";
-  const Icon = busy ? LoaderCircle : earlier ? ArrowUp : ArrowDown;
+  const edge = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const target = edge.current;
+    const root = target?.closest(".chat-scroll");
+    if (!target || !root || history.loading || history.error) return;
+    if (typeof IntersectionObserver === "undefined") return;
+
+    // A completed read observes the new beginning again, including when a
+    // page leaves a short transcript (such as a sub-agent's) in view.
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) loadEarlier();
+      },
+      { root, rootMargin: "240px 0px 0px" },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [history, loadEarlier]);
+
   return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      busy={busy}
-      onClick={onClick}
-    >
-      <Icon
+    <>
+      <div
+        ref={edge}
+        data-chat-history-edge=""
+        className="pointer-events-none absolute top-0 size-px"
         aria-hidden
-        data-icon="inline-start"
-        className={busy ? "chat-spin" : undefined}
       />
-      {earlier ? "Load earlier messages" : "Jump to latest"}
-    </Button>
+      <div role="status" className="sr-only">
+        {history.loading ? "Loading earlier messages…" : ""}
+      </div>
+      {history.loading && (
+        <div className="chat-history-loading" aria-hidden="true">
+          <LoaderCircle size={20} className="chat-spin text-muted-foreground" />
+        </div>
+      )}
+      {history.error && (
+        <FailureAlert
+          size="compact"
+          failure={history.error}
+          onRetry={() => {
+            edge.current?.closest<HTMLElement>(".chat-scroll")?.focus({
+              preventScroll: true,
+            });
+            loadEarlier();
+          }}
+        />
+      )}
+    </>
   );
 }
 
@@ -1711,11 +1768,16 @@ export function JumpToLatest({
       <Presence initial={false}>
         {shown && (
           <Appear key="jump">
-            <TranscriptNavigationButton
-              direction="latest"
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
               // A click from the keyboard has no pointer position.
               onClick={(event) => onJump(event.detail === 0)}
-            />
+            >
+              <ArrowDown aria-hidden data-icon="inline-start" />
+              Jump to latest
+            </Button>
           </Appear>
         )}
       </Presence>
@@ -1824,7 +1886,7 @@ export function Transcript({
         {items.map(
           (item) =>
             (item.kind === "user" || item.kind === "response") && (
-              <div key={item.id} className="chat-pickrow">
+              <div key={item.id} className="chat-pickrow" data-anchor={item.id}>
                 {canPickHistoryMessage(item) && (
                   <input
                     type="checkbox"
@@ -1897,7 +1959,7 @@ export function Transcript({
                         className="chat-line chat-note chat-run-divider"
                         role="separator"
                         aria-label={part.label}
-                        data-anchor=""
+                        data-anchor={part.key}
                       >
                         <RotateCcw size={16} aria-hidden />
                         <span>{part.label}</span>
@@ -1942,7 +2004,7 @@ export function Transcript({
                       <div
                         className="chat-part"
                         data-kind={part.item.kind}
-                        data-anchor=""
+                        data-anchor={part.item.id}
                         data-seen={part.item.id}
                       >
                         <Item

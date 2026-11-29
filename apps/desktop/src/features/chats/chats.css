@@ -306,13 +306,39 @@
   min-height: 0;
 }
 .chat-scroll {
+  --chat-top-padding: 16px;
   flex: 1;
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 16px var(--chat-gutter) 0;
+  padding: var(--chat-top-padding) var(--chat-gutter) 0;
   overflow-y: scroll;
   overflow-anchor: none;
+}
+/* Reserve the loading space as long as earlier history can be read. */
+.chat-scroll:has([data-chat-history-edge]) {
+  --chat-top-padding: 56px;
+}
+.chat-history-loading {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: var(--chat-top-padding);
+  padding-top: 12px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  pointer-events: none;
+  animation: chat-history-reveal var(--dur-2) var(--ease-out)
+    var(--dur-loading-delay) both;
+}
+@keyframes chat-history-reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 /* Jump to latest: in its own 40px strip between the transcript and the dock,
    so it never covers text. It opens only once the reader scrolled up; its button
@@ -340,6 +366,7 @@
    turns. A turn's reply actions show in the 40px after it, so the column ends
    with that much room too and a finished turn never moves the end. */
 .chat-col {
+  position: relative;
   flex: none;
   display: flex;
   flex-direction: column;
