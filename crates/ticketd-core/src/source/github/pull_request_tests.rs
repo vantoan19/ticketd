@@ -518,6 +518,10 @@ fn an_external_build_reference_does_not_supersede_distinct_checks() {
 
 #[test]
 fn a_delayed_read_cannot_replace_the_newer_head_or_its_cached_check_results() {
+    use chrono::{TimeDelta, Utc};
+
+    use crate::pull_requests::GithubPullRequestRefresher;
+
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("work.sqlite3");
     let mut workspace = Workspace::open(&path).unwrap();
@@ -552,16 +556,29 @@ fn a_delayed_read_cannot_replace_the_newer_head_or_its_cached_check_results() {
         ])});
         Ok(json_response(response))
     });
+    let earlier_attempt_at = Utc::now();
+    let later_attempt_at = earlier_attempt_at - TimeDelta::minutes(1);
+    let earlier = GithubPullRequestRefresher::new(move || earlier_attempt_at);
+    let later = GithubPullRequestRefresher::new(move || later_attempt_at);
     std::thread::scope(|scope| {
         let delayed = scope.spawn(|| {
-            Workspace::open(&path)
-                .unwrap()
-                .read_linked_pull_requests(&ticket.reference, GithubPullRequestRead::Refresh, &old)
+            earlier
+                .read_ticket(
+                    &Workspace::open(&path).unwrap(),
+                    &ticket.reference,
+                    GithubPullRequestRead::Refresh,
+                    &old,
+                )
                 .unwrap()
         });
         started.recv_timeout(Duration::from_secs(10)).unwrap();
-        let latest = workspace
-            .read_linked_pull_requests(&ticket.reference, GithubPullRequestRead::Refresh, &new)
+        let latest = later
+            .read_ticket(
+                &workspace,
+                &ticket.reference,
+                GithubPullRequestRead::Refresh,
+                &new,
+            )
             .unwrap();
         release.send(()).unwrap();
         let cached = workspace
@@ -797,7 +814,7 @@ fn saved_links_observe_a_private_fork_pr_and_reopen_only_for_the_verified_creden
 }
 
 #[test]
-fn cached_read_treats_an_unfinished_sidecar_as_empty() {
+fn cached_read_handles_unfinished_and_legacy_sidecars_without_writing() {
     let directory = tempfile::tempdir().unwrap();
     let cache_path = directory.path().join("workspace.sqlite3.pull-requests");
     let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
@@ -842,9 +859,17 @@ fn cached_read_treats_an_unfinished_sidecar_as_empty() {
 
     let sidecar = rusqlite::Connection::open(&cache_path).unwrap();
     sidecar
-        .execute_batch("DROP TABLE pull_request_credential_state;")
+        .execute_batch(
+            "UPDATE pull_request_observations SET attempt_started = attempted_at;
+             ALTER TABLE pull_request_observations DROP COLUMN attempted_at;
+             ALTER TABLE pull_request_revocations DROP COLUMN attempted_at;
+             DROP TABLE pull_request_attempt_sequence;
+             DROP TABLE pull_request_credential_state;",
+        )
         .unwrap();
+    let legacy = std::fs::read(&cache_path).unwrap();
     assert_eq!(cached().unwrap()[0].observation, refreshed[0].observation);
+    assert_eq!(std::fs::read(&cache_path).unwrap(), legacy);
     sidecar
         .execute_batch("UPDATE pull_request_observations SET observation = '{';")
         .unwrap();
@@ -1504,6 +1529,95 @@ fn a_warm_watch_retries_when_credential_verification_can_resume() {
         started + TimeDelta::minutes(6)
     );
     assert!(recovered.problem.is_none());
+}
+
+#[test]
+fn a_successful_refresh_replaces_a_failed_read_after_the_clock_moves_back() {
+    use chrono::{TimeDelta, Utc};
+
+    use crate::{GithubPullRequestProblem, pull_requests::GithubPullRequestRefresher};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let failed_at = Utc::now();
+    let failed = GithubPullRequestRefresher::new(move || failed_at);
+    let unavailable = github("pr-read-clock-rollback", |request: &HttpRequest| {
+        if request.url.ends_with("/user") {
+            return PrivatePullRequest.send(request, Duration::ZERO);
+        }
+        Ok(HttpResponse {
+            status: 503,
+            ..Default::default()
+        })
+    });
+    let failed_watch = failed
+        .read_ticket(
+            &workspace,
+            &ticket.reference,
+            GithubPullRequestRead::Refresh,
+            &unavailable,
+        )
+        .unwrap()
+        .remove(0);
+    assert_eq!(
+        failed_watch.problem,
+        Some(GithubPullRequestProblem::ReadUnavailable)
+    );
+
+    let recovered_at = failed_at - TimeDelta::minutes(1);
+    let recovered = GithubPullRequestRefresher::new(move || recovered_at);
+    let online = github("pr-read-clock-rollback", PrivatePullRequest);
+    for mode in [
+        GithubPullRequestRead::Refresh,
+        GithubPullRequestRead::Cached,
+    ] {
+        let watch = recovered
+            .read_ticket(&workspace, &ticket.reference, mode, &online)
+            .unwrap()
+            .remove(0);
+        assert_eq!(watch.problem, None);
+        assert_eq!(watch.observation.unwrap().last_checked_at, recovered_at);
+    }
+}
+
+#[test]
+fn a_later_revocation_hides_cached_observations_after_the_clock_moves_back() {
+    use chrono::{TimeDelta, Utc};
+
+    use crate::{GithubPullRequestProblem, pull_requests::GithubPullRequestRefresher};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let observed_at = Utc::now();
+    let online = github("revoked-after-clock-rollback", PrivatePullRequest);
+    let revoked = github("revoked-after-clock-rollback", |request: &HttpRequest| {
+        assert!(request.url.ends_with("/user"));
+        Ok(HttpResponse {
+            status: 401,
+            ..Default::default()
+        })
+    });
+    let read = |time, mode, connector| {
+        GithubPullRequestRefresher::new(move || time)
+            .read_ticket(&workspace, &ticket.reference, mode, connector)
+            .unwrap()
+            .remove(0)
+    };
+
+    let original = read(observed_at, GithubPullRequestRead::Refresh, &online);
+    assert!(original.observation.is_some());
+    let revoked_at = observed_at - TimeDelta::minutes(1);
+    read(revoked_at, GithubPullRequestRead::Refresh, &revoked);
+    let hidden = read(revoked_at, GithubPullRequestRead::Cached, &online);
+    assert!(hidden.observation.is_none());
+    assert_eq!(hidden.problem, Some(GithubPullRequestProblem::GithubSignIn));
+
+    let recovered_at = revoked_at - TimeDelta::minutes(1);
+    let recovered = read(recovered_at, GithubPullRequestRead::Refresh, &online);
+    assert_eq!(recovered.problem, None);
+    assert_eq!(recovered.observation.unwrap().last_checked_at, recovered_at);
 }
 
 #[test]

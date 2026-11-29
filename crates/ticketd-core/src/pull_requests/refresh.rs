@@ -390,6 +390,7 @@ impl GithubPullRequestRefresher {
         needs_check: impl Fn(&CachedWatch) -> bool,
     ) -> Result<bool, Error> {
         let started = self.now();
+        let plan = scope.cache.plan_attempt()?;
         let state = scope.cache.credential_state()?;
         let mut hold = state.retry_at.filter(|retry| *retry > started);
         let mut needed = Vec::new();
@@ -397,7 +398,7 @@ impl GithubPullRequestRefresher {
             let latest = scope.cache.get(key, scope.pin)?;
             // A request queued while this PR was being read shares the completed
             // attempt, even when it asked for a manual refresh.
-            if cached.attempted_at == latest.attempted_at
+            if cached.attempt_order == latest.attempt_order
                 && cached.awaiting_check_pages == latest.awaiting_check_pages
                 && needs_check(&latest)
             {
@@ -436,13 +437,25 @@ impl GithubPullRequestRefresher {
                 report_verification_problem(watches, needed, problem);
                 return Ok(false);
             }
+            needed.retain(|&index| {
+                let (_, cached) = &mut watches[index];
+                if cached.account_id.is_none() {
+                    cached.problem = Some(problem.clone());
+                    false
+                } else {
+                    cached.problem.as_ref() != Some(&problem)
+                }
+            });
+            if needed.is_empty() {
+                return Ok(false);
+            }
+            let attempt = scope.cache.reserve_attempt(started)?;
             let mut changed = false;
             for index in needed {
                 let (key, cached) = &mut watches[index];
-                if cached.problem.as_ref() != Some(&problem) {
-                    changed |= save_problem(scope, key, cached, problem.clone(), started)?;
-                }
+                changed |= save_problem(scope, key, cached, problem.clone(), attempt)?;
             }
+            plan.commit()?;
             return Ok(changed);
         }
 
@@ -451,13 +464,15 @@ impl GithubPullRequestRefresher {
         if matches!(trigger, Trigger::Scheduled) && !self.has_budget(scope.fingerprint, 2) {
             return Ok(false);
         }
+        let attempt = scope.cache.reserve_attempt(started)?;
+        plan.commit()?;
         let account = match scope.github.verify_pull_request_account(scope.pin) {
             Ok(account) => account,
             Err(error) => {
                 let now = self.now();
                 let problem = account_problem(&error, scope.pin, now);
                 if hides_observation(&problem) {
-                    return revoke_account(&scope.cache, watches, problem, started);
+                    return revoke_account(&scope.cache, watches, problem, attempt);
                 }
                 let retry = retry_at(Some(&problem));
                 scope.cache.remember_hold(
@@ -476,14 +491,14 @@ impl GithubPullRequestRefresher {
                 let mut changed = false;
                 for index in needed {
                     let (key, cached) = &mut watches[index];
-                    changed |= save_problem(scope, key, cached, problem.clone(), started)?;
+                    changed |= save_problem(scope, key, cached, problem.clone(), attempt)?;
                 }
                 return Ok(changed);
             }
         };
 
         if state.revoked_at.is_some() {
-            scope.cache.remember_recovery(started)?;
+            scope.cache.remember_recovery(attempt)?;
         }
 
         // Compare both the pin and the verified account. The credential namespace
@@ -518,7 +533,7 @@ impl GithubPullRequestRefresher {
                         cached.observation = Some(staged.observation.clone());
                         cached.problem = None;
                         cached.awaiting_check_pages = true;
-                        if !scope.cache.put(key, cached, started)? {
+                        if !scope.cache.put(key, cached, attempt)? {
                             *cached = scope.cache.get(key, scope.pin)?;
                             continue;
                         }
@@ -542,7 +557,7 @@ impl GithubPullRequestRefresher {
                     problem @ (GithubPullRequestProblem::GithubSignIn
                     | GithubPullRequestProblem::ProjectLoginUnavailable),
                 ) => {
-                    return Ok(revoke_account(&scope.cache, watches, problem, started)? || changed);
+                    return Ok(revoke_account(&scope.cache, watches, problem, attempt)? || changed);
                 }
                 Err(problem) => {
                     if hides_observation(&problem) {
@@ -555,9 +570,8 @@ impl GithubPullRequestRefresher {
                     cached.problem = Some(problem);
                 }
             }
-            scope.cache.put(key, cached, started)?;
+            changed |= scope.cache.put(key, cached, attempt)?;
             *cached = scope.cache.get(key, scope.pin)?;
-            changed = true;
         }
         Ok(changed)
     }
@@ -597,13 +611,13 @@ fn save_problem(
     key: &GithubPullRequest,
     cached: &mut CachedWatch,
     problem: GithubPullRequestProblem,
-    started: DateTime<Utc>,
+    attempt: cache::Attempt,
 ) -> Result<bool, Error> {
     cached.problem = Some(problem);
     if cached.account_id.is_none() {
         return Ok(false);
     }
-    scope.cache.put(key, cached, started)?;
+    let changed = scope.cache.put(key, cached, attempt)?;
     *cached = scope.cache.get(key, scope.pin)?;
-    Ok(true)
+    Ok(changed)
 }

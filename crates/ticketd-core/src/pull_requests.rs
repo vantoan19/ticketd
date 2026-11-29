@@ -259,6 +259,9 @@ pub struct GithubPullRequestWatch {
     pub fresh_until: Option<DateTime<Utc>>,
     pub problem: Option<GithubPullRequestProblem>,
     pub login: Option<String>,
+    /// The sidecar's attempt order as a decimal string for the desktop bridge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempt_order: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -271,6 +274,8 @@ struct CachedWatch {
     awaiting_check_pages: bool,
     #[serde(skip)]
     attempted_at: Option<DateTime<Utc>>,
+    #[serde(skip)]
+    attempt_order: Option<i64>,
 }
 
 impl CachedWatch {
@@ -284,6 +289,7 @@ impl CachedWatch {
             observation: self.observation,
             problem: self.problem,
             login: self.login.or_else(|| pinned_login.map(str::to_owned)),
+            attempt_order: self.attempt_order.map(|order| order.to_string()),
         }
     }
 
@@ -472,9 +478,9 @@ fn revoke_account(
     cache: &cache::Account,
     watches: &mut [(GithubPullRequest, CachedWatch)],
     problem: GithubPullRequestProblem,
-    started: DateTime<Utc>,
+    attempt: cache::Attempt,
 ) -> Result<bool, Error> {
-    let changed = cache.revoke(started)?;
+    let changed = cache.revoke(attempt)?;
     for (_, cached) in watches {
         *cached = CachedWatch {
             problem: Some(problem.clone()),
@@ -496,6 +502,7 @@ fn with_problem(
             fresh_until: None,
             problem: Some(problem.clone()),
             login: pin.map(str::to_owned),
+            attempt_order: None,
         })
         .collect()
 }
