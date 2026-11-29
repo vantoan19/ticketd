@@ -29,10 +29,14 @@ returns `null` when there is no guide in use or the requested topic has no
 instructions. Use `jq -j` to save the body without adding a newline.
 
 ```sh
-ticketd instructions --json > guide.json
-jq -e '.id and .revision' guide.json >/dev/null
-jq -j '.body' guide.json > guide.md
-# Revise guide.md before saving it.
+ticketd instructions --json > guide.json &&
+  jq -e '.id and .revision' guide.json >/dev/null &&
+  jq -j '.body' guide.json > guide.md
+```
+
+Once the export succeeds, edit `guide.md` and save it.
+
+```sh
 ticketd instructions edit "$(jq -r '.id' guide.json)" \
   --expected-revision "$(jq -r '.revision' guide.json)" --body-file guide.md
 ```
