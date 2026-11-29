@@ -59,6 +59,11 @@ import {
 } from "./ticket-tag-display";
 import { StatusIcon } from "./StatusIcon";
 import { SourcePill } from "./TicketList";
+import { PullRequestAttentionFlag } from "./PullRequestAttentionFlag";
+import {
+  usePullRequestAttention,
+  type PullRequestAttention,
+} from "./use-pull-request-attention";
 import {
   readiness,
   readinessLabel,
@@ -110,6 +115,11 @@ export function TicketBoard({
   onAdd?: ((status: string, trigger: HTMLButtonElement) => void) | undefined;
 }) {
   const { statusAction } = workspace;
+  const boardTickets = useMemo(
+    () => workspace.board.columns.flatMap((column) => column.tickets),
+    [workspace.board.columns],
+  );
+  const pullRequestAttention = usePullRequestAttention(boardTickets);
   const tagDisplay = useTicketTagDisplay(
     workspace.board.columns.some((column) =>
       column.tickets.some((ticket) => ticket.tags.length > 0),
@@ -479,6 +489,7 @@ export function TicketBoard({
               selected={workspace.selected === ticket.reference}
               dragging={drag?.ticket.reference === ticket.reference}
               needsReview={needsReview.has(ticket.id)}
+              prAttention={pullRequestAttention.get(ticket.reference)}
               pending={statusAction.pending.has(ticket.reference)}
               failure={statusAction.failures[ticket.reference]}
               actions={cardActions}
@@ -649,6 +660,7 @@ export function TicketBoard({
               selected={false}
               dragging={false}
               needsReview={needsReview.has(drag.ticket.id)}
+              prAttention={pullRequestAttention.get(drag.ticket.reference)}
               pending={false}
               failure={undefined}
               actions={previewActions}
@@ -669,9 +681,9 @@ export function TicketBoard({
         onEntering={enter}
       />
       {flights.map((flight) => {
-        const ticket = workspace.board.columns
-          .flatMap((column) => column.tickets)
-          .find((item) => item.reference === flight.reference);
+        const ticket = boardTickets.find(
+          (item) => item.reference === flight.reference,
+        );
         return (
           ticket && (
             <FlightCard key={flight.serial} flight={flight} onLand={land}>
@@ -684,6 +696,7 @@ export function TicketBoard({
                   selected={false}
                   dragging={false}
                   needsReview={needsReview.has(ticket.id)}
+                  prAttention={pullRequestAttention.get(ticket.reference)}
                   pending={statusAction.pending.has(ticket.reference)}
                   failure={statusAction.failures[ticket.reference]}
                   actions={previewActions}
@@ -748,6 +761,7 @@ const BoardCard = memo(function BoardCard({
   selected,
   dragging,
   needsReview,
+  prAttention,
   pending,
   failure,
   actions,
@@ -763,6 +777,7 @@ const BoardCard = memo(function BoardCard({
   selected: boolean;
   dragging: boolean;
   needsReview: boolean;
+  prAttention: PullRequestAttention | undefined;
   /** Its status change is saving. */
   pending: boolean;
   failure: TicketWorkspace["statusAction"]["failures"][string] | undefined;
@@ -797,21 +812,27 @@ const BoardCard = memo(function BoardCard({
   const editingHarness = useEditingHarness();
   const harness =
     chat?.harness_id ?? editingHarness(ticket.progress_summary?.editing_agent);
+  const source = externalSource(ticket);
+  const pullRequestFlag =
+    !needsReview && !source?.unavailable && !chat ? prAttention : undefined;
   const agentState =
     chat?.status.rank === "approval"
       ? "Approval needed"
       : chat?.status.rank === "working"
         ? `${chat.harness_name} is working`
-        : readyForReview(ticket)
+        : !pullRequestFlag && readyForReview(ticket)
           ? "Ready for review"
           : "";
-  const source = externalSource(ticket);
   const state = readiness(ticket);
   const { tagsFor, primaryHasIcons } = useContext(BoardTagDisplay);
   const tags = useMemo(() => tagsFor(ticket.tags), [tagsFor, ticket.tags]);
   const primary = tags[0]?.primary ? tags[0] : undefined;
   const describedPrimary =
     !copy && primary && !primary.icon && primary.description ? primary : null;
+  const tagDescription =
+    !primary?.icon && primary?.description
+      ? `${ticketTagLabel(primary)}. ${primary.description}`
+      : undefined;
   const footerTags = useMemo(
     () => (primary ? tags.slice(1) : tags),
     [primary, tags],
@@ -854,9 +875,9 @@ const BoardCard = memo(function BoardCard({
           data-board-reference={ticket.reference}
           aria-pressed={selected}
           aria-description={
-            !primary?.icon && primary?.description
-              ? `${ticketTagLabel(primary)}. ${primary.description}`
-              : undefined
+            [tagDescription, pullRequestFlag?.description]
+              .filter(Boolean)
+              .join(" ") || undefined
           }
           onPointerDown={(event) => actions.pointerDown(event, ticket)}
           onDragStart={(event) => event.preventDefault()}
@@ -920,6 +941,13 @@ const BoardCard = memo(function BoardCard({
                 <StatusDot tone="attention" size={10} />
                 Source unavailable
               </span>
+            ) : pullRequestFlag ? (
+              <span className="board-card-state">
+                <PullRequestAttentionFlag
+                  attention={pullRequestFlag}
+                  labelClassName="truncate"
+                />
+              </span>
             ) : (
               // Ready is the column's norm; only Blocked is news (list R-10).
               state.kind === "blocked" && (
@@ -929,7 +957,7 @@ const BoardCard = memo(function BoardCard({
                 </span>
               )
             )}
-            {due && (
+            {due && !pullRequestFlag && (
               <span className="board-card-state">
                 <AlarmClock size={12} aria-hidden="true" />
                 Reminder due
