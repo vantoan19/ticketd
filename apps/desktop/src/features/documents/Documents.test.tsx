@@ -12,6 +12,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Documents } from "./Documents";
 import { documents } from "./api";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import userEvent from "@testing-library/user-event";
@@ -662,7 +663,7 @@ it("keeps the current tag filter when a delayed Document open finishes", async (
         (doc) => !filter || filter.tag_ids?.includes(doc.id),
       ),
   );
-  const opening = Promise.withResolvers<typeof redReader>();
+  const opening = deferred<typeof redReader>();
   vi.mocked(documents.open).mockReturnValue(opening.promise);
   const { container } = renderDocuments();
   await applyTag("red");
@@ -690,7 +691,7 @@ it("keeps the current Trash filter when a delayed Restore finishes", async () =>
         (!filter || filter.tag_ids?.includes(doc.id)),
     ),
   );
-  const restoring = Promise.withResolvers<typeof redReader>();
+  const restoring = deferred<typeof redReader>();
   vi.mocked(documents.setTrashed).mockReturnValue(restoring.promise);
   renderDocuments();
   await openTrash();
@@ -725,7 +726,7 @@ it("holds the order of matching Documents while the filtered navigator has focus
       .getAllByRole("button", { name: /^(Earlier|Newer) draft$/ })
       .map((button) => button.textContent);
   act(() => row.focus());
-  const refresh = Promise.withResolvers<(typeof earlier)[]>();
+  const refresh = deferred<(typeof earlier)[]>();
   read.mockClear().mockReturnValue(refresh.promise);
   act(() => signal.change());
   await waitFor(() =>
