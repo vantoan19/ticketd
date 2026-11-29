@@ -37,7 +37,7 @@ vi.mock("./api", () => ({
     setTrashed: vi.fn(),
     links: vi.fn(),
     row: vi.fn(),
-    tag: vi.fn(),
+    setOrdinaryTag: vi.fn(),
     createTicket: vi.fn(),
     recent: vi.fn(),
     search: vi.fn(),
@@ -96,7 +96,7 @@ const openMenu = () =>
 beforeEach(() => {
   vi.mocked(documents.links).mockResolvedValue([[], []]);
   vi.mocked(documents.row).mockResolvedValue(row());
-  vi.mocked(documents.tag).mockResolvedValue(undefined);
+  vi.mocked(documents.setOrdinaryTag).mockResolvedValue(undefined);
   vi.mocked(documents.recent).mockResolvedValue([]);
   vi.mocked(documents.version).mockResolvedValue([stored.updated_at, false]);
 });
@@ -180,7 +180,11 @@ it("follows the meta line with the tags as chips and removes one", async () => {
   vi.mocked(documents.row).mockResolvedValue(row({ tags: ["design"] }));
   fireEvent.click(screen.getByRole("button", { name: "Remove tag checkout" }));
   await waitFor(() =>
-    expect(documents.tag).toHaveBeenCalledWith("d1", "checkout", false),
+    expect(documents.setOrdinaryTag).toHaveBeenCalledWith(
+      "d1",
+      "checkout",
+      false,
+    ),
   );
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: "Remove tag checkout" })).toBe(
@@ -304,7 +308,7 @@ it("adds a tag from the existing Document actions menu and retries a failed writ
     ...row(),
     tags: names,
   }));
-  vi.mocked(documents.tag)
+  vi.mocked(documents.setOrdinaryTag)
     .mockRejectedValueOnce(new Error("Write unavailable"))
     .mockImplementation(async (_id, name) => {
       names = [name.toLowerCase()];
