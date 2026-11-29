@@ -262,6 +262,60 @@ fn watch_reads_later_checks_from_the_selected_commit_rollup() {
 }
 
 #[test]
+fn actions_checks_excluded_from_pull_requests_do_not_select_the_merge_revision() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    for paginated in [false, true] {
+        let provider = github("excluded-merge-jobs", move |request: &HttpRequest| {
+            if request.url.ends_with("/user") {
+                return Ok(json_response(json!({"login": "reader", "id": 41})));
+            }
+            let query: Value = serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+            let later_page = query["variables"]["cursor"] == "next";
+            let mut page = rollup(&[json!({
+                "__typename": "CheckRun",
+                "id": if later_page { "manual-2" } else { "manual-1" },
+                "name": "Manual",
+                "status": "COMPLETED",
+                "conclusion": "FAILURE",
+                "checkSuite": {
+                    "app": {"id": "actions", "slug": "github-actions"},
+                    "workflowRun": {
+                        "event": "workflow_dispatch",
+                        "workflow": {"id": "manual"},
+                        "runNumber": 1,
+                        "runAttempt": 1
+                    }
+                }
+            })]);
+            if paginated {
+                page["contexts"]["totalCount"] = json!(2);
+                if !later_page {
+                    page["contexts"]["pageInfo"] =
+                        json!({"hasNextPage": true, "endCursor": "next"});
+                }
+            }
+            if later_page {
+                return Ok(json_response(json!({"data": {"node": page}})));
+            }
+            Ok(pull_request_response(
+                json!({"oid": MERGE_SHA, "statusCheckRollup": page}),
+            ))
+        });
+        let watch = workspace
+            .read_linked_pull_requests(&ticket.reference, GithubPullRequestRead::Refresh, &provider)
+            .unwrap()
+            .remove(0);
+        let checks = watch.observation.unwrap().checks.unwrap();
+        let revision = checks.revision.unwrap();
+        assert_eq!(revision.source, GithubPullRequestCheckSource::Head);
+        assert_eq!(revision.sha, HEAD_SHA);
+        assert_eq!(checks.status, GithubPullRequestCheckStatus::Passed);
+    }
+}
+
+#[test]
 fn a_rerun_supersedes_its_old_failure_without_hiding_same_named_checks() {
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();

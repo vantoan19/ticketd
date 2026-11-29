@@ -105,8 +105,20 @@ impl crate::Workspace {
 
 pub(crate) struct PullRequestRead {
     pub(crate) observation: GithubPullRequestObservation,
-    pages: Option<CheckRollup>,
+    pages: Option<CheckPages>,
     deadline: Instant,
+}
+
+struct CheckPages {
+    rollup: CheckRollup,
+    // The test merge can have a raw rollup containing only non-PR workflow
+    // events. In that case GitHub's applicable checks are on the head.
+    head_fallback: Option<CheckSelection>,
+}
+
+struct CheckSelection {
+    revision: GithubPullRequestRevision,
+    rollup: Option<CheckRollup>,
 }
 
 impl PullRequestRead {
@@ -118,10 +130,27 @@ impl PullRequestRead {
         mut self,
         github: &GithubConnector,
     ) -> Result<GithubPullRequestObservation, SourceError> {
-        if let Some(rollup) = self.pages
+        if let Some(pages) = self.pages
             && let Some(checks) = self.observation.checks.as_mut()
         {
-            apply_check_items(checks, github.complete_check_items(rollup, self.deadline)?);
+            let mut items = github.complete_check_items(pages.rollup, self.deadline)?;
+            if items.as_ref().is_some_and(Vec::is_empty)
+                && checks.revision.as_ref().is_some_and(|revision| {
+                    revision.source == GithubPullRequestCheckSource::TestMerge
+                })
+            {
+                if let Some(head) = pages.head_fallback {
+                    checks.revision = Some(head.revision);
+                    items = match head.rollup {
+                        Some(rollup) => github.complete_check_items(rollup, self.deadline)?,
+                        None => Some(Vec::new()),
+                    };
+                } else {
+                    checks.revision = None;
+                    items = None;
+                }
+            }
+            apply_check_items(checks, items);
         }
         Ok(self.observation)
     }
@@ -387,7 +416,7 @@ fn review(pr: &Value) -> Option<GithubPullRequestReview> {
 fn revision_checks(
     pr: &Value,
     errors: &[Value],
-) -> (Option<GithubPullRequestChecks>, Option<CheckRollup>) {
+) -> (Option<GithubPullRequestChecks>, Option<CheckPages>) {
     let Some(head_sha) = git_sha(&pr["headRefOid"]) else {
         return (None, None);
     };
@@ -397,7 +426,9 @@ fn revision_checks(
         status: GithubPullRequestCheckStatus::Unavailable,
         items: Vec::new(),
     };
-    let Some((revision, rollup)) = applicable_checks(pr, errors, head_sha) else {
+    let Some((CheckSelection { revision, rollup }, head_fallback)) =
+        applicable_checks(pr, errors, head_sha)
+    else {
         return (Some(checks), None);
     };
     // A potential merge commit can be absent while GitHub calculates it.
@@ -410,14 +441,20 @@ fn revision_checks(
     match rollup {
         Some(rollup) if rollup.contexts.page_info.has_next_page => {
             checks.status = GithubPullRequestCheckStatus::Pending;
-            (Some(checks), Some(rollup))
+            (
+                Some(checks),
+                Some(CheckPages {
+                    rollup,
+                    head_fallback,
+                }),
+            )
         }
         Some(rollup) => {
             let page = rollup.contexts;
-            let mut ids = HashSet::new();
-            let complete = page.nodes.len() == page.total_count
-                && page.nodes.iter().all(|item| ids.insert(item.id()));
-            apply_check_items(&mut checks, complete.then(|| current_checks(page.nodes)));
+            apply_check_items(
+                &mut checks,
+                page.is_complete().then(|| current_checks(page.nodes)),
+            );
             (Some(checks), None)
         }
         None => {
@@ -431,7 +468,7 @@ fn applicable_checks(
     pr: &Value,
     errors: &[Value],
     head_sha: &str,
-) -> Option<(GithubPullRequestRevision, Option<CheckRollup>)> {
+) -> Option<(CheckSelection, Option<CheckSelection>)> {
     // GitHub uses its current test merge iff it has reported checks. Both
     // candidates are read within the PR snapshot, including for fork heads.
     let merge = pr.get("potentialMergeCommit")?;
@@ -441,14 +478,27 @@ fn applicable_checks(
     if !merge.is_null()
         && let Some(rollup) = rollup(merge)?
     {
+        let head_fallback = rollup
+            .contexts
+            .page_info
+            .has_next_page
+            .then(|| head_checks(pr, errors, head_sha))
+            .flatten();
         return Some((
-            GithubPullRequestRevision {
-                sha: git_sha(&merge["oid"])?.to_owned(),
-                source: GithubPullRequestCheckSource::TestMerge,
+            CheckSelection {
+                revision: GithubPullRequestRevision {
+                    sha: git_sha(&merge["oid"])?.to_owned(),
+                    source: GithubPullRequestCheckSource::TestMerge,
+                },
+                rollup: Some(rollup),
             },
-            Some(rollup),
+            head_fallback,
         ));
     }
+    Some((head_checks(pr, errors, head_sha)?, None))
+}
+
+fn head_checks(pr: &Value, errors: &[Value], head_sha: &str) -> Option<CheckSelection> {
     if check_field_failed(errors, "commits") {
         return None;
     }
@@ -456,13 +506,13 @@ fn applicable_checks(
     if git_sha(&head["oid"])? != head_sha {
         return None;
     }
-    Some((
-        GithubPullRequestRevision {
+    Some(CheckSelection {
+        revision: GithubPullRequestRevision {
             sha: head_sha.to_owned(),
             source: GithubPullRequestCheckSource::Head,
         },
-        rollup(head)?,
-    ))
+        rollup: rollup(head)?,
+    })
 }
 
 fn rollup(commit: &Value) -> Option<Option<CheckRollup>> {
@@ -473,10 +523,7 @@ fn rollup(commit: &Value) -> Option<Option<CheckRollup>> {
             let page = &rollup.contexts;
             if page.total_count == 0 {
                 (page.nodes.is_empty() && !page.page_info.has_next_page).then_some(None)
-            } else if !page.page_info.has_next_page
-                && page.nodes.len() == page.total_count
-                && page.nodes.iter().all(|check| !check.eligible())
-            {
+            } else if page.is_complete() && page.nodes.iter().all(|check| !check.eligible()) {
                 Some(None)
             } else {
                 Some(Some(rollup))
@@ -497,6 +544,15 @@ struct CheckPage {
     total_count: usize,
     nodes: Vec<CheckContext>,
     page_info: PageInfo,
+}
+
+impl CheckPage {
+    fn is_complete(&self) -> bool {
+        let mut ids = HashSet::new();
+        !self.page_info.has_next_page
+            && self.nodes.len() == self.total_count
+            && self.nodes.iter().all(|item| ids.insert(item.id()))
+    }
 }
 
 #[derive(Deserialize)]
