@@ -511,11 +511,8 @@
   min-width: 0;
 }
 .document-meta .document-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 0;
-  margin: 0;
+  /* The list stays accessible while its pills wrap alongside the edit action. */
+  display: contents;
 }
 .document-meta .document-tags li {
   display: inline-flex;

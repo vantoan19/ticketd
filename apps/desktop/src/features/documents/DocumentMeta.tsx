@@ -143,7 +143,7 @@ export function DocumentMeta({
       {(tags.length > 0 || tagEditor) && (
         <div className="document-tag-controls">
           {tags.length > 0 && (
-            <ul className="document-tags" aria-label="Tags">
+            <ul className="document-tags" role="list" aria-label="Tags">
               {tags.map((tag) => (
                 <li key={tag.name}>
                   <TicketTagPill

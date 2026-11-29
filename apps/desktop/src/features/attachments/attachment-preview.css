@@ -74,6 +74,27 @@
   align-items: center;
   gap: 2px;
 }
+/* Keep the file name and home above the full toolbar on narrow previews. */
+.attachment-preview
+  > .ui-pane-header[data-collapsed]:has(.attachment-preview-actions) {
+  flex-wrap: wrap;
+  height: auto;
+  padding-block: 8px;
+}
+.attachment-preview
+  > .ui-pane-header[data-collapsed]:has(.attachment-preview-actions)
+  > .ui-pane-header-actions {
+  flex-basis: 100%;
+  min-width: 0;
+  justify-content: flex-end;
+}
+.attachment-preview
+  > .ui-pane-header[data-collapsed]
+  .attachment-preview-actions {
+  flex-wrap: wrap;
+  max-width: 100%;
+  justify-content: flex-end;
+}
 /* "2 of 6", Previous and Next, set apart from Open by a hairline. */
 .attachment-preview-browse {
   display: flex;
