@@ -150,16 +150,25 @@ mod native {
     }
 
     #[cfg(target_os = "macos")]
-    type Mount = nix::sys::statfs::Statfs;
-
-    #[cfg(target_os = "macos")]
-    fn root_mount(dir: &std::fs::File) -> io::Result<Mount> {
-        Ok(nix::sys::statfs::fstatfs(dir)?)
+    struct Mount {
+        filesystem: nix::sys::statfs::Statfs,
+        device: i32,
     }
 
     #[cfg(target_os = "macos")]
-    fn classify(dir: &std::fs::File, name: &CStr, _mount: &Mount) -> io::Result<Entry> {
+    fn root_mount(dir: &std::fs::File) -> io::Result<Mount> {
+        Ok(Mount {
+            filesystem: nix::sys::statfs::fstatfs(dir)?,
+            device: fs::fstat(dir)?.st_dev,
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn classify(dir: &std::fs::File, name: &CStr, mount: &Mount) -> io::Result<Entry> {
         let stat = fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        if stat.st_dev != mount.device {
+            return Ok(Entry::Mount);
+        }
         Ok(match FileType::from_raw_mode(stat.st_mode) {
             FileType::RegularFile => Entry::File {
                 bytes: u64::try_from(stat.st_size).map_err(io::Error::other)?,
@@ -181,7 +190,10 @@ mod native {
     ) -> io::Result<Option<std::fs::File>> {
         let child = std::fs::File::from(fs::openat(dir, name, DIRECTORY_FLAGS, Mode::empty())?);
         let child_mount = root_mount(&child)?;
-        Ok((child_mount.filesystem_id() == mount.filesystem_id()).then_some(child))
+        Ok(
+            (child_mount.filesystem.filesystem_id() == mount.filesystem.filesystem_id())
+                .then_some(child),
+        )
     }
 }
 
@@ -191,7 +203,6 @@ mod native {
     use std::{
         fs::{self, File, Metadata},
         os::windows::fs::{MetadataExt, OpenOptionsExt},
-        time::UNIX_EPOCH,
     };
 
     const REPARSE_POINT: u32 = 0x400;
@@ -237,12 +248,13 @@ mod native {
         } else if metadata.is_file() {
             Entry::File {
                 bytes: metadata.len(),
-                modified: metadata.modified().ok().and_then(|time| {
-                    let duration = time.duration_since(UNIX_EPOCH).ok()?;
-                    Some((
-                        i64::try_from(duration.as_secs()).ok()?,
-                        duration.subsec_nanos(),
-                    ))
+                modified: metadata.modified().ok().and_then(|_| {
+                    // FILETIME uses 100 ns ticks since 1601, including times before 1970.
+                    const UNIX_EPOCH_SECONDS: i64 = 11_644_473_600;
+                    let ticks = metadata.last_write_time();
+                    let seconds = i64::try_from(ticks / 10_000_000).ok()? - UNIX_EPOCH_SECONDS;
+                    let nanoseconds = u32::try_from((ticks % 10_000_000) * 100).ok()?;
+                    Some((seconds, nanoseconds))
                 }),
             }
         } else {

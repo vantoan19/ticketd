@@ -11,6 +11,7 @@ import {
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
+import { Tooltip } from "@/components/ui/tooltip";
 import { writeClipboard } from "@/lib/clipboard";
 import { formatDateTime } from "@/lib/format";
 import {
@@ -71,15 +72,17 @@ function DateValue({ edit }: { edit: string | null }) {
   if (!edit) return <span className="worktree-storage-muted">—</span>;
   const date = new Date(edit);
   return (
-    <time dateTime={edit} title={formatDateTime(edit)}>
-      {date.toLocaleDateString(undefined, {
-        month: "short",
-        day: "numeric",
-        ...(date.getFullYear() !== new Date().getFullYear() && {
-          year: "numeric",
-        }),
-      })}
-    </time>
+    <Tooltip content={formatDateTime(edit)}>
+      <time dateTime={edit}>
+        {date.toLocaleDateString(undefined, {
+          month: "short",
+          day: "numeric",
+          ...(date.getFullYear() !== new Date().getFullYear() && {
+            year: "numeric",
+          }),
+        })}
+      </time>
+    </Tooltip>
   );
 }
 
@@ -259,33 +262,33 @@ export function WorktreeStorage() {
                 return (
                   <tr key={worktree.id}>
                     <th scope="row">
-                      <div
-                        className="worktree-storage-truncate"
-                        title={worktree.path}
-                      >
-                        {worktree.branch}
-                      </div>
-                      {status && (
-                        <div
-                          className="worktree-storage-truncate worktree-storage-caption"
-                          title={status}
-                        >
-                          {status}
+                      <Tooltip content={worktree.path}>
+                        <div className="worktree-storage-truncate">
+                          {worktree.branch}
                         </div>
+                      </Tooltip>
+                      {status && (
+                        <Tooltip content={status} overflowOnly>
+                          <div className="worktree-storage-truncate worktree-storage-caption">
+                            {status}
+                          </div>
+                        </Tooltip>
                       )}
                     </th>
                     <td>
                       {bytes === null ? (
                         <span className="worktree-storage-muted">—</span>
                       ) : (
-                        <span title={`${bytes.toLocaleString()} bytes`}>
-                          {partial && "≥ "}
-                          {formatBytes(
-                            bytes,
-                            bytes >= 1024 ** 3 ? 2 : undefined,
-                            partial,
-                          )}
-                        </span>
+                        <Tooltip content={`${bytes.toLocaleString()} bytes`}>
+                          <span>
+                            {partial && "≥ "}
+                            {formatBytes(
+                              bytes,
+                              bytes >= 1024 ** 3 ? 2 : undefined,
+                              partial,
+                            )}
+                          </span>
+                        </Tooltip>
                       )}
                     </td>
                     <td>
