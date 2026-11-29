@@ -11,6 +11,7 @@ fn upgrading_a_workspace_with_a_plan_chat_keeps_the_link_and_tag_assignments() {
     check_upgrade_to_scoped_tags(116);
 }
 
+#[allow(clippy::unwrap_used)]
 fn check_upgrade_to_scoped_tags(version: i64) {
     let directory = tempdir().unwrap();
     let path = directory.path().join("workspace.sqlite3");

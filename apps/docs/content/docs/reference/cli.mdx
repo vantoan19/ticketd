@@ -3,7 +3,7 @@ title: CLI reference
 description: Find the command for tickets, relationships, Documents, Plans and workspace operations.
 ---
 
-Most workspace commands print JSON on stdout. `ticketd document link TARGET` prints a Markdown link that you can paste into a Document. `ticketd skills get`, `ticketd instructions` and `ticketd instructions TOPIC` print plain text. Run `ticketd COMMAND --help` for a command's arguments and flags. On failure, check stderr and the nonzero exit code.
+Most workspace commands print JSON on stdout. `ticketd document link TARGET` prints a Markdown link that you can paste into a Document. `ticketd skills get`, `ticketd instructions` and `ticketd instructions TOPIC` print plain text by default. Run `ticketd COMMAND --help` for a command's arguments and flags. On failure, check stderr and the nonzero exit code.
 
 ## Tickets
 
@@ -65,6 +65,9 @@ Most workspace commands print JSON on stdout. `ticketd document link TARGET` pri
 | `skills list`, `skills get`, `skills install` | Read the built-in guides or install the agent discovery skill.                       |
 | `instructions`                                | Read the workflow guide in use and find topic instructions.                          |
 | `instructions TOPIC`                          | Read current instructions for tickets, updates, documents, files, evidence or plans. |
+| `instructions [TOPIC] --json`                 | Read the exact Markdown, Document ID and revision for the guide in use or a topic.   |
+| `instructions --guide DOCUMENT_ID --json`     | Read a particular saved workflow guide by ID.                                        |
+| `instructions edit DOCUMENT_ID`               | Replace saved Markdown from a file or stdin using an expected revision.              |
 | `attachment`                                  | Add and inspect local file snapshots and authorized Drive references.                |
 
 ## Workspace

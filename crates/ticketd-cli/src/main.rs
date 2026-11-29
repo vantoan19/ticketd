@@ -4,8 +4,8 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::io::{Read, Write};
 use ticketd_core::{
     ActivityPatch, Availability, BatchOperation, ContextOptions, DocumentPatch, EvidenceInput,
-    EvidenceKind, InstructionTopic, LibraryTagFilter, ProjectRemoteChange, Status, TagCollection,
-    TicketFilter, TicketPatch, TicketTagGroupFilter, Workspace, WriteRequest, WriteResult,
+    EvidenceKind, LibraryTagFilter, ProjectRemoteChange, Status, TagCollection, TicketFilter,
+    TicketPatch, TicketTagGroupFilter, Workspace, WriteRequest, WriteResult,
 };
 
 mod instructions;
@@ -437,11 +437,9 @@ enum DocumentCommand {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Read the workflow guide in use or the current instructions for one topic
-    Instructions {
-        /// Choose tickets, updates, documents, files, evidence or plans
-        topic: Option<InstructionTopic>,
-    },
+    /// Read or edit workspace instructions
+    #[command(args_conflicts_with_subcommands = true)]
+    Instructions(instructions::Arguments),
     /// Manage workspace file snapshots without the desktop running
     Attachment {
         #[command(subcommand)]
@@ -1493,14 +1491,19 @@ fn read_content(
     file: Option<String>,
 ) -> Result<Option<String>, Box<dyn std::error::Error>> {
     Ok(match file {
-        Some(path) if path == "-" => {
-            let mut text = String::new();
-            std::io::stdin().read_to_string(&mut text)?;
-            Some(text)
-        }
-        Some(path) => Some(read_text_file(&path)?),
+        Some(path) => Some(read_file_or_stdin(&path)?),
         None => content,
     })
+}
+
+fn read_file_or_stdin(path: &str) -> Result<String, Box<dyn std::error::Error>> {
+    if path == "-" {
+        let mut text = String::new();
+        std::io::stdin().read_to_string(&mut text)?;
+        Ok(text)
+    } else {
+        read_text_file(path)
+    }
 }
 /// An Activity brief read from a file or stdin, without the newline that ends the
 /// file, so it matches the same text given with `--brief` or in a write request.
@@ -1854,7 +1857,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         return run_source_connection(&mut workspace, &id, operation, output);
     }
     let text = match command {
-        Command::Instructions { topic } => instructions::read(&workspace, topic)?,
+        Command::Instructions(args) => instructions::run(&mut workspace, args)?,
         Command::Attachment { command } => attachment_command(&mut workspace, command)?,
         Command::Document { command } => match command {
             DocumentCommand::References { id, offset } => {
