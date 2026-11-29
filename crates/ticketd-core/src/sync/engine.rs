@@ -314,26 +314,12 @@ struct Stored {
     /// The file in the storage is one only a newer ticketd reads: it is not
     /// replaced from here.
     newer: bool,
-    /// Raw choices and their ancestor from a revision this upload displaced.
-    displaced_tags: Option<DisplacedTagAssignments>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct DisplacedTagAssignments {
-    base: SyncRecord,
-    incoming: SyncRecord,
-    device: Option<String>,
-}
-
-fn decode_displaced_tags(text: &str) -> Result<DisplacedTagAssignments, Error> {
-    serde_json::from_str(text).map_err(|error| Error::SyncFile(error.to_string()))
 }
 
 fn stored(connection: &Connection, kind: SyncKind, id: &str) -> Result<Stored, Error> {
-    let row: Option<([Option<String>; 7], bool)> = connection
+    let row: Option<([Option<String>; 6], bool)> = connection
         .query_row(
-            "SELECT version, content, wanted, applied, file, file_created, newer, displaced_tag_assignments
-             FROM sync_files WHERE kind = ?1 AND id = ?2",
+            "SELECT version, content, wanted, applied, file, file_created, newer FROM sync_files WHERE kind = ?1 AND id = ?2",
             params![name(kind), id],
             |row| {
                 Ok((
@@ -344,26 +330,13 @@ fn stored(connection: &Connection, kind: SyncKind, id: &str) -> Result<Stored, E
                         row.get(3)?,
                         row.get(4)?,
                         row.get(5)?,
-                        row.get(7)?,
                     ],
                     row.get(6)?,
                 ))
             },
         )
         .optional()?;
-    let Some((
-        [
-            version,
-            base,
-            wanted,
-            applied,
-            file,
-            file_created,
-            displaced,
-        ],
-        newer,
-    )) = row
-    else {
+    let Some(([version, base, wanted, applied, file, file_created], newer)) = row else {
         return Ok(Stored::default());
     };
     // A copy this version cannot read is no copy: the record is then merged as
@@ -378,29 +351,15 @@ fn stored(connection: &Connection, kind: SyncKind, id: &str) -> Result<Stored, E
         wanted: parse(wanted),
         applied: parse(applied),
         newer,
-        displaced_tags: displaced
-            .as_deref()
-            .map(decode_displaced_tags)
-            .transpose()?,
     })
 }
 
 fn store(connection: &Connection, kind: SyncKind, id: &str, stored: &Stored) -> Result<(), Error> {
     let text = |record: &Option<SyncRecord>| record.as_ref().map(SyncRecord::to_markdown);
-    let displaced = stored
-        .displaced_tags
-        .as_ref()
-        .map(serde_json::to_string)
-        .transpose()
-        .map_err(|error| Error::SyncFile(error.to_string()))?;
     connection.execute(
-        "INSERT INTO sync_files (kind, id, version, content, wanted, applied, newer, file, file_created, displaced_tag_assignments)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-         ON CONFLICT(kind, id) DO UPDATE SET version = excluded.version, content = excluded.content,
-             wanted = excluded.wanted, applied = excluded.applied, newer = excluded.newer,
-             file = excluded.file, file_created = excluded.file_created, displaced_tag_assignments = excluded.displaced_tag_assignments",
-        params![name(kind), id, stored.version, text(&stored.base), text(&stored.wanted), text(&stored.applied),
-            stored.newer, stored.file, stored.file_created, displaced],
+        "INSERT INTO sync_files (kind, id, version, content, wanted, applied, newer, file, file_created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT(kind, id) DO UPDATE SET version = excluded.version, content = excluded.content, wanted = excluded.wanted, applied = excluded.applied, newer = excluded.newer, file = excluded.file, file_created = excluded.file_created",
+        params![name(kind), id, stored.version, text(&stored.base), text(&stored.wanted), text(&stored.applied), stored.newer, stored.file, stored.file_created],
     )?;
     Ok(())
 }
@@ -1478,6 +1437,43 @@ enum IncomingRevision<'a> {
     Displaced { written: &'a SyncRecord },
 }
 
+/// Raw choices and their ancestor from a revision this upload displaced.
+#[derive(Serialize, Deserialize)]
+struct DisplacedTagAssignments {
+    base: SyncRecord,
+    incoming: SyncRecord,
+    device: Option<String>,
+}
+
+// Older migrations use the shared file state. Only current sync accesses
+// displaced assignments added in format 115.
+fn store_displaced_tags(
+    connection: &Connection,
+    id: &str,
+    assignments: Option<&DisplacedTagAssignments>,
+) -> Result<(), Error> {
+    let text = assignments
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|error| Error::SyncFile(error.to_string()))?;
+    connection.execute(
+        "UPDATE sync_files SET displaced_tag_assignments = ?2 WHERE kind = 'ticket' AND id = ?1",
+        params![id, text],
+    )?;
+    Ok(())
+}
+
+fn has_displaced_tags(connection: &Connection, id: &str) -> Result<bool, Error> {
+    Ok(connection.query_row(
+        "SELECT EXISTS (
+             SELECT 1 FROM sync_files
+             WHERE kind = 'ticket' AND id = ?1 AND displaced_tag_assignments IS NOT NULL
+         )",
+        [id],
+        |row| row.get(0),
+    )?)
+}
+
 enum MembershipHold {
     Changed(BTreeSet<String>),
     Unconfirmed,
@@ -1939,11 +1935,15 @@ impl Workspace {
                     if let Some(previous_remote) = deferred_assignment_base {
                         // The listing now holds our write. Keep the displaced
                         // assignments and their original basis in the same transaction.
-                        stored.displaced_tags = Some(DisplacedTagAssignments {
-                            base: ticket_tags::assignment_snapshot(previous_remote),
-                            incoming: ticket_tags::assignment_snapshot(&remote),
-                            device: device.clone(),
-                        });
+                        store_displaced_tags(
+                            connection,
+                            id,
+                            Some(&DisplacedTagAssignments {
+                                base: ticket_tags::assignment_snapshot(previous_remote),
+                                incoming: ticket_tags::assignment_snapshot(&remote),
+                                device: device.clone(),
+                            }),
+                        )?;
                     }
                     written.clone()
                 }
@@ -2050,12 +2050,13 @@ impl Workspace {
         drop(statement);
         let kind = SyncKind::Ticket;
         for (id, text) in waiting {
-            let revision = decode_displaced_tags(&text)?;
+            let revision: DisplacedTagAssignments =
+                serde_json::from_str(&text).map_err(|error| Error::SyncFile(error.to_string()))?;
             self.applying_incoming(revision.device.as_deref(), |workspace| {
                 let mut saved = stored(&workspace.connection, kind, &id)?;
-                saved.displaced_tags = None;
+                store_displaced_tags(&workspace.connection, &id, None)?;
                 let Some(mut local) = local_view(&workspace.connection, kind, &id, &saved)? else {
-                    return store(&workspace.connection, kind, &id, &saved);
+                    return Ok(());
                 };
                 let mut base = projected_copy(&workspace.connection, &revision.base)?;
                 let incoming = projected_copy(&workspace.connection, &revision.incoming)?;
@@ -2308,7 +2309,7 @@ impl Workspace {
     ) -> Result<RecordUpload, Error> {
         let mut stored = stored(&self.connection, kind, &dirty.id)?;
         if stored.newer
-            || stored.displaced_tags.is_some()
+            || (kind == SyncKind::Ticket && has_displaced_tags(&self.connection, &dirty.id)?)
             || is_colliding(&self.connection, kind, &dirty.id)?
             || (kind == SyncKind::TicketTagLayout && stored.wanted.is_some())
         {
