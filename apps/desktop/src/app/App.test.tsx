@@ -14936,6 +14936,7 @@ test.each(["old first", "new first", "new focus"])(
 );
 
 test("many Plan filter windows retain bounded reads, full counts and identical Graph and List identities", async () => {
+  graphAvailability.workspaceGraphEnabled = true;
   const plans = Array.from({ length: 12 }, (_, index) => ({
     id: `late-plan-${index}`,
     name: `Late Plan ${index}`,
