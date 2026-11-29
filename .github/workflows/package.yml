@@ -189,8 +189,8 @@ jobs:
         with:
           rust: true
           cache: native-tagging-windows
-      - run: npm run build
-      - run: cargo build --locked -p ticketd-desktop -p ticketd-cli
+      - name: Build the debug app with its embedded frontend
+        run: npm run desktop -- build --debug --no-bundle -- --locked
       - run: cargo install tauri-driver --version 2.1.0 --locked
       - name: Run native tagging against WebView2
         shell: pwsh

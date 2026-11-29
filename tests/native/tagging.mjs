@@ -48,7 +48,7 @@ function seed() {
   // A synthetic 96 × 64 PNG with two color fields.
   writeFileSync(
     image,
-    "iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAIAAABqVuVZAAAAdUlEQVR42u3QMREAMAgEMOQhqUIYGRFaGz/kLgpS9zpKz0YpQYIECRIkSJAgQYIECRIkSJAgQYIECRIkSJAgQYIECRIkSJAgQYIECRIkSJAgQYIECRIkSJAgQYIECRIkSJAgQYIECRIkKC/oA8mhUf96tK/pAAAAAElFTkSuQmCC",
+    "iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAIAAABqVuVZAAAAd0lEQVR42u3Q0RAAMAwFsGoUakZjmkRtRlGN95G7EKT6TpT/TpQSJEiQIEGCBAkSJEiQIEGCBAkSJEiQIEGCBAkSJEiQIEGCBAkSJEiQIEGCBAkSJEiQIEGCBAkSJEiQIEGCBAkSJEiQIEGCBAkSJEiQIEGC8oIWdg/eO5J/3nwAAAAASUVORK5CYII=",
     "base64",
   );
   const project = run("project", "create", "Tag QA", folder, "--no-remote");
@@ -136,6 +136,8 @@ if (seedOnly) process.exit(0);
 
 const { remote } = await import("webdriverio");
 const controls = 'nav[aria-label="Workspace controls"]';
+const documentNavigator = ".documents-list-view";
+const fileNavigator = 'section[aria-label="Files"]';
 // The opening state is a separate article with an accessible label.
 const reader = "article.document-workspace";
 const details = 'aside[aria-label="Details"] section[aria-label="Tags"]';
@@ -147,6 +149,8 @@ const tagSearch = `${picker} input[role="combobox"]`;
 const overflow = '[role="dialog"][aria-label="More tags"]';
 const tagOverflowButton = 'button[aria-label^="Show "][aria-label$=" tags"]';
 const filterDialog = '[role="dialog"][aria-label="Filters"]';
+const filterButton = (label) =>
+  `//*[@role="dialog" and @aria-label="Filters"]//button[normalize-space(.)="${label}"]`;
 const timeout = 15000;
 
 const named = (role, label, dialog) =>
@@ -157,10 +161,10 @@ const settingsPage = (id) =>
 // Scope browse checks to library rows. Previews and ticket stacks can repeat names.
 const documentRow = (id = fixture.document) =>
   `button[data-document-row="${id}"]`;
-const fileRow = (name = unusedImage) =>
-  `section[aria-label="Files"] ${fileRowButton(name)}`;
 const fileRowButton = (name) =>
   `button[data-attachment-id][aria-label="${name}"]`;
+const fileRow = (name = unusedImage) =>
+  `${fileNavigator} ${fileRowButton(name)}`;
 const fileTag = (name) =>
   `//aside[@aria-label="Details"]//section[@aria-label="Tags"]//*[@data-tag-size="property" and normalize-space(.)="${name}"]`;
 
@@ -226,6 +230,10 @@ async function withDesktop(scenario) {
     },
   });
   try {
+    await browser.waitUntil(
+      () => browser.execute(() => innerWidth > 0 && innerHeight > 0),
+      { timeout, timeoutMsg: "The native viewport never opened" },
+    );
     const viewport = await browser.execute(() => [innerWidth, innerHeight]);
     console.log(`Native viewport ${viewport.join(" × ")}`);
     await scenario(browser);
@@ -307,8 +315,8 @@ async function searchLibrary(browser, name, query) {
   await (await visible(browser, input)).setValue(query);
 }
 
-async function selectFilters(browser, dimensions) {
-  await click(browser, 'button[aria-label="Filters"]');
+async function selectFilters(browser, navigator, dimensions) {
+  await click(browser, `${navigator} button[aria-label="Filters"]`);
   await visible(browser, filterDialog);
   for (const [dimension, ...choices] of dimensions) {
     await click(browser, named("option", dimension, "Filters"));
@@ -317,19 +325,19 @@ async function selectFilters(browser, dimensions) {
     if (choices.length)
       await click(browser, `${filterDialog} button[aria-label="All filters"]`);
   }
-  await click(browser, "button=Done");
+  await click(browser, filterButton("Done"));
   await visible(browser, filterDialog, false);
 }
 
-async function clearFilters(browser) {
-  await click(browser, 'button[aria-label="Filters"]');
-  await click(browser, "button=Clear all");
-  await click(browser, "button=Done");
+async function clearFilters(browser, navigator) {
+  await click(browser, `${navigator} button[aria-label="Filters"]`);
+  await click(browser, filterButton("Clear all"));
+  await click(browser, filterButton("Done"));
   await visible(browser, filterDialog, false);
 }
 
-async function groupBy(browser, label) {
-  await click(browser, 'button[aria-label="Display"]');
+async function groupBy(browser, navigator, label) {
+  await click(browser, `${navigator} button[aria-label="Display"]`);
   const option = named("menuitemradio", label);
   await click(browser, option);
   await visible(browser, option, false);
@@ -353,10 +361,12 @@ async function checkDocumentBrowsing(browser) {
     revisedTags,
   );
   await searchLibrary(browser, "Documents", "Tag QA");
-  await selectFilters(browser, [[stage, replacement, "No qa stage"]]);
+  await selectFilters(browser, documentNavigator, [
+    [stage, replacement, "No qa stage"],
+  ]);
   await visible(browser, documentRow());
   await visible(browser, documentRow(fixture.untaggedDocument));
-  await groupBy(browser, "Group by tag");
+  await groupBy(browser, documentNavigator, "Group by tag");
   await expectGroupedRows(
     browser,
     "Documents",
@@ -373,7 +383,9 @@ async function checkDocumentBrowsing(browser) {
     "Tag QA",
   );
 
-  await selectFilters(browser, [["Other tags", "checklist"]]);
+  await selectFilters(browser, documentNavigator, [
+    ["Other tags", "checklist"],
+  ]);
   await expectGroupedRows(
     browser,
     "Documents",
@@ -383,8 +395,8 @@ async function checkDocumentBrowsing(browser) {
   );
   await visible(browser, documentRow(fixture.untaggedDocument), false);
   await browser.saveScreenshot("native-tagging-document-filter-light.png");
-  await clearFilters(browser);
-  await selectFilters(browser, [["Untagged"]]);
+  await clearFilters(browser, documentNavigator);
+  await selectFilters(browser, documentNavigator, [["Untagged"]]);
   await expectGroupedRows(
     browser,
     "Documents",
@@ -405,15 +417,22 @@ async function checkFileBrowsing(browser) {
   await openLibrary(browser, "Files");
   const stack = `button[aria-label="${ticketTitle}, 5 files"]`;
   await visible(browser, stack);
-  await selectFilters(browser, [[stage, replacement]]);
+  // The Windows runner's display scaling leaves room for both panes once the
+  // sidebar is collapsed. Grouping should preserve an already-open preview.
+  const narrow = '.attachment-workspace[data-narrow="true"]';
+  if (await (await browser.$(narrow)).isExisting()) {
+    await click(browser, 'button[aria-label="Collapse sidebar"]');
+    await visible(browser, narrow, false);
+  }
+  await selectFilters(browser, fileNavigator, [[stage, replacement]]);
   await visible(browser, fileRow(linkedImage));
   await visible(browser, fileRow("tag-qa-notes-1.txt"));
   await visible(browser, stack, false);
-  await selectFilters(browser, [["File type", "Pictures"]]);
+  await selectFilters(browser, fileNavigator, [["File type", "Pictures"]]);
   await visible(browser, fileRow("tag-qa-notes-1.txt"), false);
   await click(browser, fileRow(linkedImage));
   await expectImage(browser, linkedImage);
-  await groupBy(browser, "Group by tag");
+  await groupBy(browser, fileNavigator, "Group by tag");
   await expectGroupedRows(
     browser,
     "Files",
@@ -443,8 +462,8 @@ async function checkFileBrowsing(browser) {
     "reference",
     replacement,
   ]);
-  await clearFilters(browser);
-  await groupBy(browser, "Default grouping");
+  await clearFilters(browser, fileNavigator);
+  await groupBy(browser, fileNavigator, "Default grouping");
   console.log(
     "File filters reduced a five-member stack to one file; search, grouping and preview used the same identity",
   );
