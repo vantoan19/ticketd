@@ -172,6 +172,15 @@ enum AttachmentCommand {
     },
     /// Inspect a workspace attachment by stable ID
     Inspect { id: String },
+    /// List a file's tags by Attachment ID
+    Tags { id: String },
+    /// Add a tag by Attachment ID (or remove with --remove)
+    Tag {
+        id: String,
+        tag: String,
+        #[arg(long)]
+        remove: bool,
+    },
     /// Last-known Drive metadata and opaque connection handle; no network needed
     DriveInfo { id: String },
     /// Compare current metadata with uploaded-copy provenance; never downloads bytes
@@ -3369,6 +3378,11 @@ fn attachment_command(
             None => workspace.attachments(limit, offset)?,
         })?,
         AttachmentCommand::Inspect { id } => serde_json::to_string(&workspace.attachment(&id)?)?,
+        AttachmentCommand::Tags { id } => serde_json::to_string(&workspace.attachment_tags(&id)?)?,
+        AttachmentCommand::Tag { id, tag, remove } => {
+            workspace.set_attachment_tag(&id, &tag, !remove)?;
+            ok()
+        }
         AttachmentCommand::DriveInfo { id } => {
             serde_json::to_string(&workspace.drive_reference(&id)?)?
         }
