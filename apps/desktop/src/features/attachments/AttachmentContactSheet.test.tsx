@@ -85,9 +85,12 @@ function serveFiles(home: AttachmentHome = ticket) {
       case "search_attachments":
         return [];
       case "search_files": {
-        const filter = args?.tagFilter as { untagged?: boolean } | undefined;
+        const filter =
+          args && "tagFilter" in args
+            ? (args.tagFilter as { untagged?: boolean })
+            : undefined;
         const matches =
-          args?.search === "release"
+          args && "search" in args && args.search === "release"
             ? homeRows.slice(0, filter?.untagged ? 3 : 4)
             : [];
         return {
