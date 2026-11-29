@@ -97,9 +97,12 @@ fn a_delayed_historical_choice_waits_for_its_layout_without_holding_the_title() 
             );
         } else {
             // Studio sends its choice before Layout Editor publishes the move.
-            // Laptop sees that move but misses the version with Studio's choice.
+            // Both Layout Editor and Laptop miss that choice in their listing.
             select_design(&mut devices.workspaces[0]);
             devices.sync(0);
+            devices
+                .remote
+                .omit_from_next_listing(std::slice::from_ref(&key));
             devices.sync(2);
             devices
                 .remote
@@ -174,7 +177,13 @@ fn a_delayed_historical_choice_waits_for_its_layout_without_holding_the_title() 
         } else {
             assert!(vocabulary_tag(laptop).group_id.is_none());
             assert!(laptop.sync_conflicts().unwrap().is_empty());
-            assert_eq!(devices.desks.file(&key).0, version);
+            let (_, bytes) = devices.desks.file(&key);
+            let stored = SyncRecord::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+            assert!(!stored.fields.contains_key(&field));
+            assert_eq!(
+                stored.fields["tags"],
+                SyncValue::Set(["design".into()].into())
+            );
         }
         assert_eq!(
             laptop.show_ticket(&ticket.reference).unwrap().tags,
@@ -892,6 +901,149 @@ fn a_held_layout_blocks_only_ticket_uploads_that_depend_on_its_membership() {
     let versions = devices.versions();
     assert!(!versions.contains_key(&RemoteKey::new(RemoteKind::Ticket, &classified.id)));
     assert!(versions.contains_key(&RemoteKey::new(RemoteKind::Ticket, &ordinary.id)));
+}
+
+#[test]
+fn a_new_desktop_gets_the_assignment_after_its_tag_moves_between_groups() {
+    use ticketd_core::{
+        TicketTagMove, TicketTagMoveDestination, TicketTagMoveTag, WriteRequest,
+        sync::{
+            AttachmentDownload,
+            remote::{RemoteKey, RemoteKind},
+        },
+    };
+
+    let mut devices = Devices::new(&["Studio"]);
+    let studio = &mut devices.workspaces[0];
+    let kind = studio
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let area = studio.create_ticket_tag_group("Area", &[]).unwrap();
+    let ticket = studio.create_ticket("Classified before the move").unwrap();
+    studio.add_tag(&ticket.reference, "bug").unwrap();
+    devices.sync(0);
+    let key = RemoteKey::new(RemoteKind::Ticket, &ticket.id);
+    let before = devices.desks.file(&key).0;
+
+    let studio = &mut devices.workspaces[0];
+    let bug = studio
+        .ticket_tag_vocabulary()
+        .unwrap()
+        .tags
+        .into_iter()
+        .find(|tag| tag.name == "bug")
+        .unwrap();
+    let change = TicketTagMove {
+        destination: TicketTagMoveDestination::Group {
+            id: area.id.clone(),
+        },
+        tags: vec![TicketTagMoveTag {
+            id: bug.id,
+            group_id: Some(kind.id),
+        }],
+    };
+    let preview = studio.preview_ticket_tag_move(&change).unwrap();
+    studio
+        .write(
+            Some("move-bug-to-area"),
+            WriteRequest::ApplyTicketTagMove {
+                change,
+                basis: preview.basis,
+                choices: Vec::new(),
+            },
+        )
+        .unwrap();
+    devices.sync(0);
+
+    let mut fresh = devices
+        .desks
+        .joined("Fresh desktop", AttachmentDownload::Automatic);
+    fresh.sync_now(&devices.remote).unwrap();
+    let saved = fresh
+        .list_tickets()
+        .unwrap()
+        .into_iter()
+        .find(|saved| saved.id == ticket.id)
+        .unwrap();
+    assert_eq!(saved.tags, ["bug"]);
+    assert_eq!(
+        fresh.ticket_tag_vocabulary().unwrap().tags[0]
+            .group_id
+            .as_deref(),
+        Some(area.id.as_str()),
+    );
+    assert_ne!(devices.desks.file(&key).0, before);
+    assert!(fresh.sync_notices().unwrap().is_empty());
+}
+
+#[test]
+fn an_oversized_layout_holds_membership_changes_but_uploads_independent_records() {
+    use ticketd_core::{
+        SyncKind, SyncValue,
+        sync::{
+            SyncNoticeKind,
+            remote::{RemoteKey, RemoteKind},
+        },
+    };
+
+    let mut devices = Devices::new(&["Studio"]);
+    devices.workspaces[0]
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    devices.sync(0);
+    let layout = devices
+        .versions()
+        .into_keys()
+        .find(|key| key.kind == RemoteKind::TicketTagLayout)
+        .unwrap();
+    let before = devices.desks.file(&layout).0;
+
+    let studio = &mut devices.workspaces[0];
+    let area = studio
+        .create_ticket_tag_group("Area", &["desktop".into()])
+        .unwrap();
+    let mut record = studio
+        .export_sync_record(SyncKind::TicketTagLayout, &layout.id)
+        .unwrap();
+    let SyncValue::Text(body) = &record.fields["body"] else {
+        panic!("tag layout must carry JSON");
+    };
+    let mut vocabulary: serde_json::Value = serde_json::from_str(body).unwrap();
+    // A single legacy name crosses the file limit without creating thousands
+    // of appearance records. Previously stored long names remain valid.
+    vocabulary["membership"]
+        .as_object_mut()
+        .unwrap()
+        .insert("x".repeat(8 * 1024 * 1024), area.id.into());
+    record
+        .fields
+        .insert("body".into(), SyncValue::Text(vocabulary.to_string()));
+    assert!(studio.apply_sync_record(&record).unwrap().is_empty());
+
+    let classified = studio.create_ticket("Waiting for the layout").unwrap();
+    studio.add_tag(&classified.reference, "desktop").unwrap();
+    let ordinary = studio.create_ticket("Independent ticket").unwrap();
+    studio.add_tag(&ordinary.reference, "urgent").unwrap();
+    let document = studio
+        .create_document(Some("Independent Document"), "")
+        .unwrap();
+    devices.sync(0);
+
+    let versions = devices.versions();
+    assert_eq!(versions[&layout], before);
+    assert!(!versions.contains_key(&RemoteKey::new(RemoteKind::Ticket, &classified.id)));
+    assert!(versions.contains_key(&RemoteKey::new(RemoteKind::Ticket, &ordinary.id)));
+    assert!(versions.contains_key(&RemoteKey::new(RemoteKind::Document, &document.id)));
+    assert!(
+        devices.workspaces[0]
+            .sync_notices()
+            .unwrap()
+            .iter()
+            .any(|item| {
+                matches!(&item.notice, SyncNoticeKind::OversizedRecord { path, .. }
+            if path.starts_with("ticket_tag_layouts/"))
+            })
+    );
 }
 
 #[test]

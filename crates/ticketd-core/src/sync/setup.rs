@@ -22,7 +22,7 @@ use super::{
     attachments::{AttachmentDownloads, MANIFEST},
     engine::{HELD_FILE_IDS, dirty_kind, touch},
     remote::{RemoteError, RemoteFile, RemoteFolder, RemoteKey, RemoteKind, RemoteStorage},
-    ticket_tags::APPLICABLE_CONFLICT,
+    ticket_tags::applicable_conflict,
 };
 use crate::{
     Error, SyncKind, Workspace,
@@ -1163,8 +1163,10 @@ impl Workspace {
     /// How many records in review and notices are unread.
     pub fn sync_unread_count(&self) -> Result<usize, Error> {
         Ok(self.connection.query_row(
-            &format!(
-                "SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM sync_conflicts WHERE {APPLICABLE_CONFLICT} GROUP BY kind, id HAVING MIN(read) = 0))
+            concat!(
+                "SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM sync_conflicts WHERE ",
+                applicable_conflict!(),
+                " GROUP BY kind, id HAVING MIN(read) = 0))
                       + (SELECT COUNT(*) FROM sync_notices WHERE read = 0)"
             ),
             [],
@@ -1205,8 +1207,10 @@ impl Workspace {
             let room = PENDING_PAGE - pending_uploads.len();
             pending_uploads.extend(attachments.into_iter().take(room));
         }
-        let mut statement = connection.prepare(&format!(
-            "SELECT kind, id FROM sync_conflicts WHERE {APPLICABLE_CONFLICT} GROUP BY kind, id ORDER BY MAX(detected_at) DESC, id",
+        let mut statement = connection.prepare(concat!(
+            "SELECT kind, id FROM sync_conflicts WHERE ",
+            applicable_conflict!(),
+            " GROUP BY kind, id ORDER BY MAX(detected_at) DESC, id",
         ))?;
         let conflicting = statement
             .query_map([], |row| {

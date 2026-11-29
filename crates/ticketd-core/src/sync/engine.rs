@@ -2041,7 +2041,7 @@ impl Workspace {
             let mut uploaded = 0;
             for (index, (kind, dirty)) in cohort.into_iter().enumerate() {
                 let upload =
-                    self.upload_record(remote, folder, device, kind, &dirty, &held_membership)?;
+                    self.upload_record(remote, folder, device, kind, &dirty, &mut held_membership)?;
                 observe(Some(SyncUploadProgress {
                     done: index + 1,
                     total,
@@ -2065,7 +2065,7 @@ impl Workspace {
         device: &str,
         kind: SyncKind,
         dirty: &DirtyRecord,
-        held_membership: &BTreeSet<String>,
+        held_membership: &mut BTreeSet<String>,
     ) -> Result<RecordUpload, Error> {
         let mut stored = stored(&self.connection, kind, &dirty.id)?;
         if stored.newer
@@ -2095,9 +2095,10 @@ impl Workspace {
                 if kind == SyncKind::Ticket
                     && base.fields.contains_key(ticket_tags::GROUP_VALUES) =>
             {
-                // Membership travels in the layout. A ticket's protected
-                // file may arrive while that layout is temporarily absent.
-                projected_copy(&self.connection, base)? == local
+                // A new Workspace has no historical memberships to project.
+                // Rewrite the stored group fields after a layout move.
+                ticket_tags::same_group_values(base, &local)
+                    && projected_copy(&self.connection, base)? == local
             }
             Some(base) => base == &local,
             None => false,
@@ -2126,11 +2127,13 @@ impl Workspace {
                     ),
                 },
             )?;
-            return Ok(if kind == SyncKind::TicketTagLayout {
-                RecordUpload::LayoutNeedsRetry
-            } else {
-                RecordUpload::Skipped
-            });
+            if kind == SyncKind::TicketTagLayout {
+                held_membership.extend(ticket_tags::unpublished_membership(
+                    &self.connection,
+                    stored.base.as_ref(),
+                )?);
+            }
+            return Ok(RecordUpload::Skipped);
         }
         let key = RemoteKey::new(remote_kind(kind), dirty.id.clone());
         let write = |expected: Option<&str>| {
@@ -2209,9 +2212,10 @@ impl Workspace {
 
     /// The records that need review, most recently detected first.
     pub fn sync_conflicts(&self) -> Result<Vec<SyncConflict>, Error> {
-        let applicable = ticket_tags::APPLICABLE_CONFLICT;
-        let mut statement = self.connection.prepare(&format!(
-            "SELECT kind, id FROM sync_conflicts WHERE {applicable} GROUP BY kind, id ORDER BY MAX(detected_at) DESC, id",
+        let mut statement = self.connection.prepare(concat!(
+            "SELECT kind, id FROM sync_conflicts WHERE ",
+            ticket_tags::applicable_conflict!(),
+            " GROUP BY kind, id ORDER BY MAX(detected_at) DESC, id",
         ))?;
         let records = statement
             .query_map([], |row| {
@@ -2234,9 +2238,10 @@ impl Workspace {
     /// One record's conflicting fields with both values, for the comparison.
     pub fn sync_conflict(&self, kind: SyncKind, id: &str) -> Result<SyncConflict, Error> {
         let record = self.export_sync_record(kind, id)?;
-        let applicable = ticket_tags::APPLICABLE_CONFLICT;
-        let mut statement = self.connection.prepare(&format!(
-            "SELECT field, base, remote, remote_device, detected_at, read, remote_changed_at FROM sync_conflicts WHERE kind = ?1 AND id = ?2 AND {applicable} ORDER BY field",
+        let mut statement = self.connection.prepare(concat!(
+            "SELECT field, base, remote, remote_device, detected_at, read, remote_changed_at FROM sync_conflicts WHERE kind = ?1 AND id = ?2 AND ",
+            ticket_tags::applicable_conflict!(),
+            " ORDER BY field",
         ))?;
         let rows = statement
             .query_map(params![name(kind), id], |row| {
@@ -2449,14 +2454,16 @@ impl Workspace {
     /// Mark notices (by notice id) and records in review (by GUID) read or unread.
     /// Read state stays on this device.
     pub fn set_sync_read(&mut self, ids: &[String], read: bool) -> Result<(), Error> {
-        let applicable = ticket_tags::APPLICABLE_CONFLICT;
         for id in ids {
             self.connection.execute(
                 "UPDATE sync_notices SET read = ?2 WHERE id = ?1",
                 params![id, read],
             )?;
             self.connection.execute(
-                &format!("UPDATE sync_conflicts SET read = ?2 WHERE id = ?1 AND {applicable}"),
+                concat!(
+                    "UPDATE sync_conflicts SET read = ?2 WHERE id = ?1 AND ",
+                    ticket_tags::applicable_conflict!(),
+                ),
                 params![id, read],
             )?;
         }

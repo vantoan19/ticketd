@@ -423,6 +423,7 @@ fn conflict(
                     }
                     let text = match (label, value) {
                         (Some(group), None) => format!("No {}", group.to_lowercase()),
+                        (Some(_), Some(SyncValue::Text(tag))) => tag.clone(),
                         _ => display(workspace, value),
                     };
                     (text, None)
@@ -1566,6 +1567,38 @@ mod tests {
         // Nothing records when a project was last changed here.
         assert_eq!(project.local_changed_at, None);
         assert!(project.remote_changed_at.is_some());
+    }
+
+    #[test]
+    fn a_grouped_tag_named_with_a_project_id_keeps_its_name_in_review() {
+        let mut desks = desks();
+        let folder = desks._directory.path().join("web");
+        std::fs::create_dir(&folder).unwrap();
+        let project = desks
+            .there
+            .create_project("Web", folder.to_str().unwrap())
+            .unwrap();
+        let group = desks
+            .there
+            .create_ticket_tag_group("Type", &["bug".into(), project.id.clone()])
+            .unwrap();
+        let ticket = desks.there.create_ticket("Fix login").unwrap();
+        desks.there.add_tag(&ticket.reference, "bug").unwrap();
+        desks.sync_there();
+        desks.sync_here();
+
+        desks.here.remove_tag(&ticket.reference, "bug").unwrap();
+        desks.there.add_tag(&ticket.reference, &project.id).unwrap();
+        desks.sync_there();
+        desks.sync_here();
+
+        let shown = conflict(&desks.here, SyncKind::Ticket, &ticket.id, None).unwrap();
+        assert_eq!(shown.fields.len(), 1);
+        let choice = &shown.fields[0];
+        assert_eq!(choice.field, format!("tag_group_{}", group.id));
+        assert_eq!(choice.label.as_deref(), Some("Type"));
+        assert_eq!(choice.local, "No type");
+        assert_eq!(choice.remote, project.id);
     }
 
     #[test]

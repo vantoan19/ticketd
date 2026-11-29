@@ -30,7 +30,9 @@ fn group_field(id: &str) -> String {
 pub(crate) const LAYOUT_ID: &str = "93833a4b-73e3-4fb3-833c-7a3363538cab";
 
 /// Review offers only values the Workspace can apply under its current layout.
-pub(super) const APPLICABLE_CONFLICT: &str = "(
+macro_rules! applicable_conflict {
+    () => {
+        "(
     sync_conflicts.kind <> 'ticket' OR sync_conflicts.field NOT GLOB 'tag_group_*' OR EXISTS (
         SELECT 1 FROM ticket_tag_groups AS tag_group
         WHERE tag_group.id = substr(sync_conflicts.field, length('tag_group_') + 1)
@@ -39,14 +41,19 @@ pub(super) const APPLICABLE_CONFLICT: &str = "(
               WHERE group_id = tag_group.id AND tag_name = json_extract(sync_conflicts.remote, '$.text')
           ))
     )
-)";
+)"
+    };
+}
+pub(super) use applicable_conflict;
 
 pub(super) fn withdraw_obsolete_conflicts(connection: &Connection) -> Result<(), Error> {
     // A choice may be waiting for a layout. Remove it once the Workspace has
     // seen that membership (or a removed group) and it no longer applies.
     let count = connection.execute(
-        &format!(
-            "DELETE FROM sync_conflicts WHERE NOT {APPLICABLE_CONFLICT} AND (
+        concat!(
+            "DELETE FROM sync_conflicts WHERE NOT ",
+            applicable_conflict!(),
+            " AND (
             EXISTS (
                 SELECT 1 FROM ticket_tag_sync_known_groups AS seen
                 WHERE seen.id = substr(sync_conflicts.field, length('tag_group_') + 1)
@@ -535,6 +542,10 @@ pub(crate) fn write_values(fields: &BTreeMap<String, SyncValue>) -> BTreeSet<Str
     encoded_group_values(fields)
         .map(|(group, tag)| format!("{group} {tag}"))
         .collect()
+}
+
+pub(super) fn same_group_values(left: &SyncRecord, right: &SyncRecord) -> bool {
+    encoded_group_values(&left.fields).eq(encoded_group_values(&right.fields))
 }
 
 fn encoded_group_values(
