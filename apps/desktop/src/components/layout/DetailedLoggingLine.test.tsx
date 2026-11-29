@@ -1,33 +1,31 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { SourceStatusFooter } from "@/components/layout/SourceStatusFooter";
+import { SidebarSettingsButton } from "@/components/layout/SidebarSettingsButton";
+import { SettingsStateContext } from "@/features/settings/use-settings-state";
 import { setDetailedLogging } from "@/features/settings/detailed-logging";
-import { SettingsNavigation } from "@/lib/settings-navigation";
+import {
+  initialUpdateState,
+  UpdatesContext,
+} from "@/features/updates/update-state";
 
-window.ResizeObserver = class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-};
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
 
-const minutesAgo = (minutes: number) =>
-  new Date(Date.now() - minutes * 60_000).toISOString();
-
-/** The level the app answers with: a report started `startedAt` ago, or none. */
+/** The level the app answers with: a report left open, or none. */
 function appLevel(startedAt: string | null) {
-  bridge.invoke.mockImplementation(async (command: string) => {
-    if (command === "diagnostics_log_level") {
-      return {
-        level: startedAt ? "debug" : "info",
-        debug: startedAt !== null,
-        env_override: null,
-        report_started_at: startedAt,
-      };
-    }
-    return [];
+  bridge.invoke.mockResolvedValue({
+    level: startedAt ? "debug" : "info",
+    debug: startedAt !== null,
+    env_override: null,
+    report_started_at: startedAt,
   });
 }
 
@@ -37,41 +35,88 @@ afterEach(() => {
   bridge.invoke.mockReset();
 });
 
-test("a report left open by the last run puts a line in the sidebar's footer", async () => {
-  appLevel(minutesAgo(2));
+test("the Settings control describes an open report and still opens Settings", async () => {
+  appLevel(new Date().toISOString());
   const open = vi.fn();
-  render(
-    <SettingsNavigation.Provider value={open}>
-      <SourceStatusFooter />
-    </SettingsNavigation.Provider>,
+  render(<SidebarSettingsButton current={false} onClick={open} />);
+  const settings = screen.getByRole("button", { name: "Settings" });
+  await waitFor(() =>
+    expect(settings.getAttribute("aria-description")).toBe(
+      "Detailed logging is on",
+    ),
   );
-  const line = await screen.findByRole("button", {
-    name: /Detailed logging is on/,
-  });
-  expect(line.textContent).toContain("Started 2 min ago");
-
-  fireEvent.click(line);
-  expect(open).toHaveBeenLastCalledWith("diagnostics");
-  fireEvent.click(screen.getByRole("button", { name: "Save report" }));
-  expect(open).toHaveBeenCalledTimes(2);
-  expect(open).toHaveBeenLastCalledWith("diagnostics");
-});
-
-test("with no report open the footer shows nothing", async () => {
-  appLevel(null);
-  const { container } = render(<SourceStatusFooter />);
-  await vi.waitFor(() =>
-    expect(bridge.invoke).toHaveBeenCalledWith("diagnostics_log_level"),
-  );
-  expect(container.textContent).toBe("");
-});
-
-test("the line follows a report as it starts and ends", async () => {
-  appLevel(null);
-  const { container } = render(<SourceStatusFooter />);
-  expect(container.textContent).toBe("");
-  setDetailedLogging(minutesAgo(1));
-  await screen.findByText("Detailed logging is on");
+  fireEvent.click(settings);
+  expect(open).toHaveBeenCalledTimes(1);
   setDetailedLogging(null);
-  await vi.waitFor(() => expect(container.textContent).toBe(""));
+  await waitFor(() =>
+    expect(settings.getAttribute("aria-description")).toBeNull(),
+  );
+});
+
+test("new Settings notices are announced without taking focus or repeating an update", () => {
+  appLevel(null);
+  const controls = (dismissed: boolean) => (
+    <UpdatesContext
+      value={{
+        snapshot: {
+          ...initialUpdateState,
+          dismissed,
+          status: "ready",
+          update: {
+            version: "0.3.0",
+            release_url: "https://example.com/releases/0.3.0",
+            upgrades_workspace: false,
+          },
+        },
+        setAutomatic: async () => {},
+        openRestart: () => {},
+        dismiss: async () => {},
+      }}
+    >
+      <SidebarSettingsButton current={false} onClick={() => {}} />
+      <button type="button">Keep working</button>
+    </UpdatesContext>
+  );
+  const { rerender } = render(controls(false));
+  const working = screen.getByRole("button", { name: "Keep working" });
+  working.focus();
+  const announcement = screen.getByRole("status");
+  expect(announcement.textContent).toBe("");
+
+  act(() => setDetailedLogging("2026-01-01T00:00:00Z"));
+  rerender(controls(true));
+
+  const settings = screen.getByRole("button", { name: "Settings" });
+  expect(settings.getAttribute("aria-description")).toBe(
+    "Detailed logging is on · Update ready",
+  );
+  expect(screen.getByRole("status")).toBe(announcement);
+  expect(announcement.textContent).toBe("Detailed logging is on.");
+  expect(document.activeElement).toBe(working);
+});
+
+test("the Settings control names command and skill setup and keeps its shortcut", async () => {
+  appLevel(null);
+  render(
+    <SettingsStateContext
+      value={{
+        query: "",
+        setQuery: () => {},
+        openPage: () => {},
+        refreshIndicators: () => {},
+        needsSetup: { "command-line": true, "agent-skills": true },
+      }}
+    >
+      <SidebarSettingsButton current onClick={() => {}} />
+    </SettingsStateContext>,
+  );
+  const settings = screen.getByRole("button", { name: "Settings" });
+  expect(settings.getAttribute("aria-description")).toBe(
+    "Command needs setup · Skills need setup",
+  );
+  expect(settings.getAttribute("aria-current")).toBe("page");
+  fireEvent.pointerMove(settings, { pointerType: "mouse" });
+  expect((await screen.findByRole("tooltip")).textContent).toContain(
+    "G then S",
+  );
 });

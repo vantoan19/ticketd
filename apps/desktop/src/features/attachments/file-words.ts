@@ -1,16 +1,24 @@
-import type { Attachment, AttachmentUsage } from "@/lib/api/attachments";
+import type {
+  Attachment,
+  AttachmentBrowseType,
+  AttachmentFamily,
+  AttachmentHome,
+  AttachmentUsage,
+} from "@/lib/api/attachments";
+import { formatSize } from "./format-size";
 
 /** What a file is, for its icon: one glyph per family (shell AT-24). */
-export type FileFamily =
-  | "image"
-  | "audio"
-  | "video"
-  | "text"
-  | "code"
-  | "table"
-  | "pdf"
-  | "archive"
-  | "file";
+export type FileFamily = AttachmentFamily;
+
+export const FILE_TYPE_LABELS = {
+  all: "All types",
+  pictures: "Pictures",
+  pdfs: "PDFs",
+  reports: "Reports (HTML)",
+  text: "Text and logs",
+  archives: "Archives",
+  video: "Video",
+} satisfies Record<AttachmentBrowseType, string>;
 
 const TYPES: Record<string, [string, FileFamily]> = {
   png: ["PNG image", "image"],
@@ -39,6 +47,7 @@ const TYPES: Record<string, [string, FileFamily]> = {
   yml: ["YAML", "code"],
   xml: ["XML", "code"],
   html: ["HTML", "code"],
+  htm: ["HTML", "code"],
   har: ["HAR file", "code"],
   zip: ["ZIP archive", "archive"],
   gz: ["Gzip archive", "archive"],
@@ -96,15 +105,34 @@ export function fileType(
   };
 }
 
+/** Type and page count or size, shared by Files rows and contact sheets. */
+export function fileCaption(file: Attachment, pages: number | null) {
+  const type = fileType(file.original_filename).word.replace(/ archive$/, "");
+  if (pages !== null)
+    return `${type} · ${pages} ${pages === 1 ? "page" : "pages"}`;
+  return file.size_bytes === null
+    ? type
+    : `${type} · ${formatSize(file.size_bytes)}`;
+}
+
+export function fileHomeLabel(home: AttachmentHome | null): string | null {
+  if (!home) return null;
+  if (home.kind === "ticket") return home.reference;
+  return home.spec ? "Spec" : home.title;
+}
+
 /**
  * Where a file is used, in one or two words (P20): "Unused", "Used in 1",
  * "Used in 2", or "Kept for recovery" while older recovery drafts may still
  * hold it.
  */
 export function usageWord(usage: AttachmentUsage) {
-  const count = usage.protections.length;
+  return usageCountWord(usage.protections.length, usage.legacy_drafts_pending);
+}
+
+export function usageCountWord(count: number, recoveryPending: boolean) {
   if (count) return `Used in ${count}`;
-  return usage.legacy_drafts_pending ? "Kept for recovery" : "Unused";
+  return recoveryPending ? "Kept for recovery" : "Unused";
 }
 
 /** A file whose bytes ticketd no longer keeps, or is about to delete. */

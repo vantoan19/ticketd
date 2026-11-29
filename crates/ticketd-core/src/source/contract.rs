@@ -388,6 +388,24 @@ pub trait Connector: Send + Sync {
         SourcePresentation::default()
     }
 
+    /// How a saved connection appears in sync status, using only local metadata.
+    fn connection_presentation(
+        &self,
+        _site: &str,
+        _config: &ConfigValues,
+        target_labels: std::collections::BTreeMap<String, String>,
+    ) -> super::SourceConnectionPresentation {
+        let link = self.presentation().connection_link;
+        let (open_url, open_label) =
+            link.map_or((None, None), |link| (Some(link.url), Some(link.label)));
+        super::SourceConnectionPresentation {
+            target_labels,
+            open_url,
+            open_label,
+            target_plural: None,
+        }
+    }
+
     /// Read the rules aloud in one line. The values can still be a draft, so
     /// this operation does not validate, contact the provider, or save anything.
     fn configuration_summary(&self, _config: &ConfigValues) -> Vec<SummaryPart> {

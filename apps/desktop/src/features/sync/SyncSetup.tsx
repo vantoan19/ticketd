@@ -23,6 +23,7 @@ import { workspaceClient } from "@/lib/api/workspace";
 import {
   syncApi,
   type SyncSetupOptions,
+  type SyncProvider,
   type SyncStatus,
 } from "@/lib/sync-api";
 import { useNow } from "@/lib/use-now";
@@ -62,9 +63,11 @@ const RECONNECT = "reconnect";
 export function SyncSetup({
   intent,
   onIntent,
+  setupProvider,
 }: {
   intent: SetupIntent | null;
   onIntent: (intent: SetupIntent) => void;
+  setupProvider?: SyncProvider | undefined;
 }) {
   // Coming back from step 3 lands on where it syncs: the person already chose.
   const [step, setStep] = useState<1 | 2>(intent ? 2 : 1);
@@ -75,7 +78,7 @@ export function SyncSetup({
       onContinue={() => setStep(2)}
     />
   ) : (
-    <WhereItSyncs onBack={() => setStep(1)} />
+    <WhereItSyncs setupProvider={setupProvider} onBack={() => setStep(1)} />
   );
 }
 
@@ -205,12 +208,18 @@ function StartOrJoin({
   );
 }
 
-type Storage = "google_drive" | "s3";
-
 /** Step 2: Google Drive or S3, and signing in to it. */
-function WhereItSyncs({ onBack }: { onBack: () => void }) {
+function WhereItSyncs({
+  onBack,
+  setupProvider,
+}: {
+  onBack: () => void;
+  setupProvider: SyncProvider | undefined;
+}) {
   const { busy, failure, run } = useCommand();
-  const [storage, setStorage] = useState<Storage>("google_drive");
+  const [storage, setStorage] = useState<SyncProvider>(
+    setupProvider ?? "google_drive",
+  );
   // An S3 connect in flight: its answer would commit S3 under a Drive screen.
   const [s3Busy, setS3Busy] = useState(false);
   // Whether this build has a Google Drive app configuration. Unknown until
@@ -242,7 +251,7 @@ function WhereItSyncs({ onBack }: { onBack: () => void }) {
           aria-label="Where it syncs"
           value={storage}
           disabled={busy || s3Busy}
-          onValueChange={(value) => setStorage(value as Storage)}
+          onValueChange={(value) => setStorage(value as SyncProvider)}
         >
           <ChoiceTile
             value="google_drive"

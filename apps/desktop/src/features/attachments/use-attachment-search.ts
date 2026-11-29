@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import {
   attachments,
+  type AttachmentFilesSearch,
+  type AttachmentBrowseType,
   type AttachmentState,
   type AttachmentSearchResult,
 } from "@/lib/api/attachments";
@@ -39,6 +41,9 @@ export function useAttachmentSearch(
   limit: number = ATTACHMENT_PAGE,
   refresh = 0,
   holdLiveChanges = false,
+  enabled = true,
+  searchWork = false,
+  fileType: AttachmentBrowseType = "all",
 ) {
   const incomingRevision = useWorkspaceChange();
   const [revision, setRevision] = useState(incomingRevision);
@@ -52,56 +57,86 @@ export function useAttachmentSearch(
     const timer = window.setTimeout(() => setQuery(search), SEARCH_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [query, search]);
-  const key = JSON.stringify([query, state, ticket, limit, revision, refresh]);
+  const key = JSON.stringify([
+    query,
+    state,
+    ticket,
+    limit,
+    revision,
+    refresh,
+    searchWork,
+    fileType,
+  ]);
   const [result, setResult] = useState<{
     files: AttachmentSearchResult[];
+    matches: AttachmentFilesSearch | null;
     key: string | null;
     answered: { search: string; state: AttachmentState; limit: number };
     known: boolean;
     error: FailureDescription | null;
   }>({
     files: [],
+    matches: null,
     key: null,
     known: false,
     answered: { search, state, limit },
     error: null,
   });
   useEffect(() => {
+    if (!enabled) return;
     let current = true;
     const answered = { search: query, state, limit };
-    void attachments
-      .search({
-        search: searchTerm(query).trim(),
-        state,
-        ticket,
-        offset: 0,
-        limit,
-      })
-      .then(
-        (files) => {
-          if (current)
-            setResult({ files, key, answered, known: true, error: null });
-        },
-        (reason: unknown) => {
-          if (current)
-            setResult((previous) => ({
-              ...previous,
-              key,
-              error: describeFailure(reason, "load files"),
-            }));
-        },
-      );
+    const term = searchTerm(query).trim();
+    // A pasted link still finds its stable ID and can reach quarantined files.
+    const request =
+      searchWork &&
+      term !== "" &&
+      term === query.trim() &&
+      state !== "quarantined"
+        ? attachments
+            .searchFiles(term, state, limit, fileType)
+            .then((matches) => ({
+              files: [],
+              matches,
+            }))
+        : attachments
+            .search({ search: term, state, ticket, offset: 0, limit }, fileType)
+            .then((files) => ({ files, matches: null }));
+    void request.then(
+      (answer) => {
+        if (current)
+          setResult({ ...answer, key, answered, known: true, error: null });
+      },
+      (reason: unknown) => {
+        if (current)
+          setResult((previous) => ({
+            ...previous,
+            ...(previous.answered.state === state
+              ? {}
+              : { answered, files: [], matches: null, known: false }),
+            key,
+            error: describeFailure(reason, "load files"),
+          }));
+      },
+    );
     return () => {
       current = false;
     };
-  }, [query, state, ticket, limit, key]);
+  }, [query, state, ticket, limit, key, enabled, searchWork, fileType]);
+  const sameState = result.answered.state === state;
+  const matches = searchWork && sameState ? result.matches : null;
   return {
-    files: result.files,
-    known: result.known,
-    error: result.error,
+    files: sameState ? result.files : [],
+    matches,
+    known: sameState && result.known,
+    error: sameState ? result.error : null,
     answered: result.answered,
-    loading: result.key === null,
+    loading: !sameState || result.key === null,
     pending: result.key !== key || query !== search,
-    more: result.files.length >= result.answered.limit,
+    more: matches
+      ? matches.names.length < matches.names_count ||
+        matches.homes.reduce((count, home) => count + home.files.length, 0) <
+          matches.work_count
+      : sameState && result.files.length >= result.answered.limit,
   };
 }

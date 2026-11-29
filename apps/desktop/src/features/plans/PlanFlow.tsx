@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -19,19 +20,48 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
-import type { FlowTicketMetadata } from "@/lib/api/client";
+import { plansClient, type PlanFlowSnapshot } from "@/lib/api/plans";
 import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { matchesShortcut, shortcutLabel } from "@/lib/shortcuts";
 import { useWorkspaceChange } from "@/lib/workspace-change";
-import { flowPlanMembers, PlanMemberWindow } from "./plan-members";
-import { flowLinkPath, planFlow, type FlowBox } from "./flow-model";
+import { flowLinkPath, type FlowBox } from "./flow-model";
 import "./plan-flow.css";
 
-const names = ["Now", "Next", "Later"];
-const captions = ["No open blockers", "Waits on Now", "Waits on Next"];
+type FlowWork = NonNullable<PlanFlowSnapshot["work"]>;
+const emptyFlow: FlowWork = {
+  lanes: [[], [], []],
+  edges: [],
+  undrawn: 0,
+  tickets: {},
+};
+
+function flowReason(ticket: FlowWork["tickets"][string] | undefined) {
+  if (ticket?.waits_on.length) {
+    const blockers = ticket.waits_on.map((blocker) => {
+      const notes = [
+        ...(!blocker.inside_plan ? ["outside this Plan"] : []),
+        ...(blocker.status === "Canceled" || blocker.status === "Duplicate"
+          ? [blocker.status]
+          : []),
+      ];
+      return blocker.reference + (notes.length ? ` (${notes.join(", ")})` : "");
+    });
+    return `Waits on ${blockers.join(", ")}${ticket.cycle ? " (they block each other)" : ""}`;
+  }
+  return ticket?.blocks.length
+    ? `Blocks ${ticket.blocks.join(", ")}`
+    : "No open blockers";
+}
+
+const names = ["Can start", "After one step", "Later"];
+const captions = [
+  "No open blockers",
+  "One layer of blockers",
+  "Longer chains or cycles",
+];
 
 /** Cascade steps between lanes (about 70ms), and from a heading to its first ticket. */
 const LANE_STEPS = 3;
@@ -40,13 +70,15 @@ const FIRST_TICKET_STEPS = 2;
 export function PlanFlow({
   id,
   revision,
+  emptyPlan,
   onOpen,
 }: {
   id: string;
   revision: number;
+  emptyPlan?: ReactNode;
   onOpen: (reference: string) => void;
 }) {
-  const [members, setMembers] = useState<FlowTicketMetadata[] | null>(null);
+  const [snapshot, setSnapshot] = useState<PlanFlowSnapshot | null>(null);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
@@ -60,34 +92,51 @@ export function PlanFlow({
   >([]);
   useEffect(() => {
     let active = true;
-    void flowPlanMembers(id).then(
+    void plansClient.flow(id).then(
       (value) => {
-        if (active) {
-          setMembers(value);
-          setFailure(null);
-        }
+        if (!active) return;
+        setSnapshot(value.omitted ? null : value);
+        setFailure(
+          value.omitted
+            ? {
+                ...describeFailure(
+                  new Error("Flow window exceeded"),
+                  "load this Plan’s Flow",
+                ),
+                sentence:
+                  "This Plan exceeds the complete Flow window (500 tickets or 50 blockers per ticket). Use List to page its members, or open the full graph.",
+              }
+            : null,
+        );
       },
       (reason) => {
-        if (active) {
-          setMembers(null);
-          const failure = describeFailure(reason, "load this Plan’s Flow");
-          setFailure(
-            reason instanceof PlanMemberWindow
-              ? {
-                  ...failure,
-                  sentence:
-                    "This Plan exceeds the complete Flow window (500 tickets or 50 blockers per ticket). Use List to page its members, or open the full graph.",
-                }
-              : failure,
-          );
-        }
+        if (!active) return;
+        setSnapshot(null);
+        setFailure(describeFailure(reason, "load this Plan’s Flow"));
       },
     );
     return () => {
       active = false;
     };
   }, [id, revision, version, attempt]);
-  const flow = useMemo(() => planFlow(members ?? []), [members]);
+  const work = snapshot?.work ?? emptyFlow;
+  const flow = useMemo(() => {
+    const members = new Map(
+      snapshot?.members.map((ticket) => [ticket.reference, ticket]),
+    );
+    return {
+      ...work,
+      lanes: work.lanes.map((lane) =>
+        lane.flatMap((reference) => {
+          const ticket = members.get(reference);
+          return ticket
+            ? [{ ...ticket, reason: flowReason(work.tickets[reference]) }]
+            : [];
+        }),
+      ),
+    };
+  }, [snapshot, work]);
+  const hasLater = Boolean(flow.lanes[2]?.length);
   const ordered = flow.lanes.flat();
   useLayoutEffect(() => {
     const element = frame.current;
@@ -145,14 +194,24 @@ export function PlanFlow({
     observer.observe(element);
     return () => observer.disconnect();
   }, [flow, selected]);
+  if (snapshot?.members.length === 0 && emptyPlan)
+    return (
+      <section aria-label="Plan Flow" className="overflow-auto">
+        {emptyPlan}
+      </section>
+    );
   return (
     <section
       className="plan-flow"
       aria-label="Plan Flow"
-      aria-busy={!members && !failure}
+      aria-busy={!snapshot && !failure}
     >
       <div className="plan-flow-scroll">
-        <div className="plan-flow-lanes" ref={frame}>
+        <div
+          className="plan-flow-lanes"
+          data-has-later={hasLater || undefined}
+          ref={frame}
+        >
           <svg
             className="plan-flow-edges ui-graph-flow-edges"
             aria-hidden="true"
@@ -189,14 +248,14 @@ export function PlanFlow({
               />
             ))}
           </svg>
-          {flow.lanes.map((lane, index) => (
+          {flow.lanes.slice(0, hasLater ? 3 : 2).map((lane, index) => (
             <GraphFlowLane
               key={names[index]}
               index={index * LANE_STEPS}
               title={names[index]!}
-              caption={`${captions[index]} · ${members ? lane.length : "…"}`}
+              caption={`${captions[index]} · ${snapshot ? lane.length : "…"}`}
             >
-              {!members && !failure && (
+              {!snapshot && !failure && (
                 <div className="plan-flow-placeholder">
                   <Skeleton className="h-full w-full" />
                 </div>
@@ -208,7 +267,7 @@ export function PlanFlow({
                   onAnimationComplete={() => remeasure.current()}
                 >
                   <Tooltip
-                    content={`${ticket.reference}: ${ticket.title}. ${flow.reason(ticket)}. Enter to open.`}
+                    content={`${ticket.reference}: ${ticket.title}. ${ticket.reason}. Enter to open.`}
                     shortcut={shortcutLabel("flow-open")}
                   >
                     <GraphNodeCard
@@ -225,8 +284,8 @@ export function PlanFlow({
                       trailing={
                         <AvailabilityMark availability={ticket.availability} />
                       }
-                      aria-description={flow.reason(ticket)}
-                      reason={flow.reason(ticket)}
+                      aria-description={ticket.reason}
+                      reason={ticket.reason}
                       selected={selected === ticket.reference}
                       onClick={() => setSelected(ticket.reference)}
                       onKeyDown={(event) => {
@@ -275,7 +334,7 @@ export function PlanFlow({
               ))}
             </GraphFlowLane>
           ))}
-          {!members && !failure && (
+          {!snapshot && !failure && (
             <span role="status" className="sr-only">
               Loading Flow…
             </span>
@@ -288,7 +347,7 @@ export function PlanFlow({
               />
             </div>
           )}
-          {members && !ordered.length && !failure && (
+          {snapshot && !ordered.length && !failure && (
             <div className="plan-flow-notice">
               <EmptyState
                 title="No open tickets in this Plan"

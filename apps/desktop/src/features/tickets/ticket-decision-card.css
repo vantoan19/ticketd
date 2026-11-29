@@ -67,8 +67,18 @@
 
 .detail-scroll:has(
   > .detail-content:not([hidden], [data-leaving])
-    .ticket-decision-content[data-resizing]
-) {
+    :is(
+      .ticket-decision-content[data-resizing],
+      .activity[data-preserving-scroll]
+    )
+),
+.detail-content[data-rail]:not([hidden], [data-leaving])
+  > .detail-document:has(
+    :is(
+      .ticket-decision-content[data-resizing],
+      .activity[data-preserving-scroll]
+    )
+  ) {
   overflow-anchor: none;
 }
 

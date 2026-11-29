@@ -58,6 +58,13 @@ pub struct TicketChange {
     pub remove_blockers: Vec<String>,
 }
 
+/// Tickets moved and references that could not be restored during Undo.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanTicketMove {
+    pub tickets: Vec<Ticket>,
+    pub skipped: Vec<String>,
+}
+
 /// Whether a change is made on its own or as one of many in a batch.
 ///
 /// Leaving Duplicate would drop which ticket the ticket duplicates. A change made on its
@@ -241,28 +248,12 @@ pub(crate) fn edit(
         patch.status.unwrap_or(ticket.status),
     )?;
     if let Some(ref plan_id) = patch.plan_id {
-        if let Some(id) = plan_id {
-            if *plan_id == ticket.plan_id {
-                plans::get(scope, id)?;
-            } else {
-                // Moving a ticket out of an archived Plan stays allowed; moving in is not.
-                plans::ensure_active(scope, id)?;
-            }
-        }
-        if *plan_id != ticket.plan_id {
-            scope.execute(
-                "UPDATE tickets SET plan_id = ?1 WHERE id = ?2",
-                params![plan_id, ticket.id],
-            )?;
-            history::record(
-                scope,
-                &ticket.id,
-                "plan",
-                ticket.plan_id.as_deref().unwrap_or(""),
-                plan_id.as_deref().unwrap_or(""),
-                patch.editing_agent.as_deref(),
-            )?;
-        }
+        set_plan(
+            scope,
+            &ticket,
+            plan_id.as_deref(),
+            patch.editing_agent.as_deref(),
+        )?;
     }
     if let Some(ref project_id) = patch.project_id {
         set_project(
@@ -301,6 +292,75 @@ pub(crate) fn edit(
         )?;
     }
     Ok(())
+}
+
+fn set_plan(
+    scope: &WriteScope<'_>,
+    ticket: &Ticket,
+    plan_id: Option<&str>,
+    editing_agent: Option<&str>,
+) -> Result<(), Error> {
+    let previous = ticket.plan_id.as_deref();
+    if let Some(id) = plan_id {
+        if plan_id == previous {
+            plans::get(scope, id)?;
+        } else {
+            // Moving a ticket out of an archived Plan stays allowed; moving in is not.
+            plans::ensure_active(scope, id)?;
+        }
+    }
+    if plan_id != previous {
+        scope.execute(
+            "UPDATE tickets SET plan_id = ?1 WHERE id = ?2",
+            params![plan_id, ticket.id],
+        )?;
+        history::record(
+            scope,
+            &ticket.id,
+            "plan",
+            previous.unwrap_or(""),
+            plan_id.unwrap_or(""),
+            editing_agent,
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn move_plan_tickets(
+    connection: &Connection,
+    references: Vec<String>,
+    from_plan_id: Option<&str>,
+    to_plan_id: Option<&str>,
+    skip_conflicts: bool,
+) -> Result<PlanTicketMove, Error> {
+    if references.is_empty()
+        || references.len() > 100
+        || serde_json::to_vec(&(&references, from_plan_id, to_plan_id))?.len() > 1_048_576
+    {
+        return Err(Error::InvalidBatch(
+            "supply 1 to 100 operations totaling at most 1 MiB".into(),
+        ));
+    }
+    write_scope::run(connection, |scope| {
+        let deadline = Deadline::from_now();
+        let mut tickets = Vec::new();
+        let mut skipped = Vec::new();
+        for reference in references {
+            deadline.check()?;
+            let ticket = match scope.editable_ticket(&reference) {
+                Ok(ticket) if ticket.plan_id.as_deref() == from_plan_id => ticket,
+                Ok(_) | Err(Error::Trashed(_) | Error::NotFound(_)) if skip_conflicts => {
+                    skipped.push(reference);
+                    continue;
+                }
+                Ok(_) => return Err(Error::TicketChanged(reference)),
+                Err(error) => return Err(error),
+            };
+            set_plan(scope, &ticket, to_plan_id, None)?;
+            tickets.push(read_ticket(scope, &reference)?);
+        }
+        Ok(PlanTicketMove { tickets, skipped })
+    })
 }
 
 /// Validates a new project assignment and records the membership change.

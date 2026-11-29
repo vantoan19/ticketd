@@ -14,6 +14,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import {
   ChatClientContext,
+  type ChatClient,
   type ChatSnapshot,
   type HarnessSetting,
   type LinkedRecord,
@@ -26,6 +27,10 @@ import { resetNotificationPermission } from "@/lib/notification-permission";
 import { setPreference } from "@/lib/preferences";
 import { addQuote, clearQuotes } from "@/features/chats/quotes";
 import { ChatsView } from "@/features/chats/ChatsView";
+import {
+  createHostChatClient,
+  type HostBridge,
+} from "@/features/chats/host-client";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { ProjectNavigation } from "@/features/documents/navigation";
 import { SettingsNavigation } from "@/lib/settings-navigation";
@@ -50,6 +55,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.mocked(invoke).mockReset();
+  vi.unstubAllGlobals();
   resetNotificationPermission();
   localStorage.clear();
 });
@@ -90,10 +96,12 @@ async function open(
     openProject = () => {},
     openSettings = null,
     signal = fakeChangeSignal(),
+    wrapClient = (client) => client,
   }: {
     openProject?: (id: string) => void;
     openSettings?: React.ContextType<typeof SettingsNavigation>;
     signal?: ReturnType<typeof fakeChangeSignal>;
+    wrapClient?: (client: ChatClient) => ChatClient;
   } = {},
 ) {
   const client = createMockChatClient({
@@ -114,7 +122,7 @@ async function open(
     <TestReads signal={signal}>
       <SettingsNavigation.Provider value={openSettings}>
         <ProjectNavigation.Provider value={openProject}>
-          <ChatClientContext value={client}>
+          <ChatClientContext value={wrapClient(client)}>
             <ChatProvider>
               <StatusLineRegion>
                 <ChatsView />
@@ -151,11 +159,43 @@ const working = () => document.querySelector(".chat-working")?.textContent;
 const openMenu = (name: string) =>
   fireEvent.keyDown(button(name), { key: "Enter" });
 
-test("older replies can be loaded from the top of a long Chat", async () => {
-  await open(
+/** Report whether the transcript's beginning is within the browser's preload area. */
+function observeEarlierHistory() {
+  const observers = new Map<Element, IntersectionObserverCallback>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      private target?: Element;
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        if (!target.hasAttribute("data-chat-history-edge")) return;
+        this.target = target;
+        observers.set(target, this.callback);
+      }
+      disconnect() {
+        if (this.target) observers.delete(this.target);
+      }
+    },
+  );
+  return (isIntersecting = true) => {
+    const active = [...observers.values()];
+    act(() => {
+      for (const callback of active)
+        callback(
+          [{ isIntersecting } as IntersectionObserverEntry],
+          {} as IntersectionObserver,
+        );
+    });
+    return active.length;
+  };
+}
+
+test("scrolling near the beginning loads successive pages of older replies", async () => {
+  const approachTop = observeEarlierHistory();
+  const client = await open(
     one({ id: "c1", title: "Long Chat" }, [
       reply("earliest", "An older reply"),
-      ...Array.from({ length: 200 }, (_, index) => ({
+      ...Array.from({ length: 400 }, (_, index) => ({
         id: `recent-${index}`,
         at,
         kind: "user" as const,
@@ -164,18 +204,132 @@ test("older replies can be loaded from the top of a long Chat", async () => {
       })),
     ]),
   );
+  const openChat = vi.spyOn(client, "openChat");
+  expect(approachTop(false)).toBe(1);
+  expect(openChat).not.toHaveBeenCalled();
   expect(conversation().queryByText("An older reply")).toBeNull();
 
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Load earlier messages" }),
-  );
+  expect(approachTop()).toBe(1);
+  expect(approachTop()).toBe(0);
+  expect(await conversation().findByText("Recent message 0")).toBeTruthy();
+  expect(conversation().queryByText("An older reply")).toBeNull();
 
+  expect(approachTop()).toBe(1);
   expect(await conversation().findByText("An older reply")).toBeTruthy();
+  expect(approachTop()).toBe(0);
+  expect(openChat).toHaveBeenCalledTimes(2);
   expect(conversation().getAllByText("Recent message 0")).toHaveLength(1);
-  noButton("Load earlier messages");
 });
 
-test("a feed that gaps during a failed history load reconnects to the same history", async () => {
+test.each(["mock client", "desktop client"])(
+  "a page that starts partway through a turn keeps the visible note in place (%s)",
+  async (source) => {
+    const approachTop = observeEarlierHistory();
+    const note = (id: string, message: string): TranscriptItem => ({
+      id,
+      at,
+      kind: "marker",
+      reason: "note",
+      message,
+      turn_id: "long-turn",
+    });
+    const desktopOpen = vi.fn<HostBridge["invoke"]>();
+    await open(
+      one({ id: "split-turn", title: "Long turn" }, [
+        note("earlier", "Earlier part of the turn"),
+        note("visible", "Visible note"),
+        ...Array.from({ length: 199 }, (_, index) => ({
+          id: `step-${index}`,
+          at,
+          kind: "steps" as const,
+          steps: [{ kind: "run" as const, target: "npm test" }],
+          turn_id: "long-turn",
+        })),
+      ]),
+      undefined,
+      {
+        wrapClient: (mock) => {
+          if (source === "mock client") return mock;
+          let subscription = 0;
+          desktopOpen.mockImplementation(async (command, args) => {
+            if (command === "chat_close") return;
+            if (command !== "chat_open")
+              throw new Error(`Unexpected ${command}`);
+            const snapshot = await mock.openChat(
+              String(args?.chatId),
+              undefined,
+              typeof args?.historyStart === "number"
+                ? {
+                    start: args.historyStart,
+                    loadEarlier: args.loadEarlier === true,
+                  }
+                : undefined,
+            );
+            return { subscription: ++subscription, snapshot };
+          });
+          const host = createHostChatClient({
+            invoke: desktopOpen,
+            listen: async () => () => {},
+            channel: (feed) => feed,
+            pickFolder: async () => null,
+            saveFile: async () => null,
+          });
+          return {
+            ...mock,
+            openChat: host.openChat,
+            subscribe: host.subscribe,
+          };
+        },
+      },
+    );
+    const visible = await conversation().findByText("Visible note");
+    const box = visible.closest<HTMLElement>(".chat-scroll")!;
+    const rect = (top: number, height: number) =>
+      new DOMRect(0, top, 600, height);
+    Object.defineProperties(box, {
+      clientHeight: { value: 200 },
+      scrollHeight: { value: 1200 },
+    });
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this === box) return rect(0, 200);
+        const earlierLoaded = box.textContent?.includes(
+          "Earlier part of the turn",
+        );
+        const noteTop = earlierLoaded ? 156 : 56;
+        if (
+          this.matches(".chat-note") &&
+          this.textContent?.includes("Visible note")
+        )
+          return rect(noteTop - box.scrollTop, 32);
+        if (this.matches(".chat-turnpart"))
+          return rect(56 - box.scrollTop, noteTop + 32 - 56);
+        return rect(0, 0);
+      },
+    );
+
+    box.scrollTop = 1000;
+    fireEvent.wheel(box, { deltaY: -960 });
+    box.scrollTop = 40;
+    fireEvent.scroll(box);
+    expect(visible.closest(".chat-note")!.getBoundingClientRect().top).toBe(16);
+
+    expect(approachTop()).toBe(1);
+    await conversation().findByText("Earlier part of the turn");
+    const rebuilt = conversation()
+      .getByText("Visible note")
+      .closest(".chat-note")!;
+    expect(rebuilt.getBoundingClientRect().top).toBe(16);
+    if (source === "desktop client")
+      expect(desktopOpen).toHaveBeenCalledWith(
+        "chat_open",
+        expect.objectContaining({ historyStart: 2, loadEarlier: true }),
+      );
+  },
+);
+
+test("a failed history load pauses automatic paging even if the feed reconnects", async () => {
+  const approachTop = observeEarlierHistory();
   const message = (id: string, text: string): TranscriptItem => ({
     id,
     at,
@@ -195,9 +349,7 @@ test("a feed that gaps during a failed history load reconnects to the same histo
   const openChat = vi
     .spyOn(client, "openChat")
     .mockReturnValueOnce(page.promise);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Load earlier messages" }),
-  );
+  expect(approachTop()).toBe(1);
   const loadingSignal = openChat.mock.calls[0]?.[1];
 
   act(() => client.push("c1", message("live", "An update while loading")));
@@ -218,8 +370,11 @@ test("a feed that gaps during a failed history load reconnects to the same histo
   expect(loadingSignal?.aborted).toBe(true);
   expect(openChat.mock.calls[1]?.[1]).not.toBe(loadingSignal);
 
-  fireEvent.click(button("Load earlier messages"));
+  expect(approachTop()).toBe(0);
+  expect(openChat).toHaveBeenCalledTimes(2);
+  fireEvent.click(button("Retry"));
   expect(await conversation().findByText("An older reply")).toBeTruthy();
+  expect(document.activeElement).toBe(document.querySelector(".chat-scroll"));
 });
 
 test("an idle Chat sends what was typed and shows the turn as working, not done", async () => {
@@ -2625,6 +2780,7 @@ test("a reconnect keeps the first prompt of a Chat that opened empty", async () 
 });
 
 test("a large transcript keeps up with many small streamed updates", async () => {
+  const approachTop = observeEarlierHistory();
   const history: TranscriptItem[] = Array.from({ length: 300 }, (_, index) =>
     index % 2
       ? reply(`r${index}`, `Reply ${index}`)
@@ -2642,9 +2798,7 @@ test("a large transcript keeps up with many small streamed updates", async () =>
       { id: "live", at, kind: "response", text: "", state: "streaming" },
     ]),
   );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Load earlier messages" }),
-  );
+  expect(approachTop()).toBe(1);
   expect(await conversation().findByText("Message 0")).toBeTruthy();
   // Deltas arrive in separate ticks, as coalesced host updates do.
   for (let batch = 0; batch < 20; batch += 1)
@@ -3832,6 +3986,8 @@ test("the context popover opens the other Chats here and the Project's tickets",
 });
 
 test("the context popover holds the harness, folder, branch and the other Chats sharing the folder", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const user = userEvent.setup();
   const client = await open(
     one({
       id: "c1",
@@ -3870,8 +4026,19 @@ test("the context popover holds the harness, folder, branch and the other Chats 
   expect(popover.textContent).toContain("Web App");
   // The harness's own settings sentence is #367's, not this popover's (#307).
   expect(popover.textContent).not.toContain("Uses your Codex settings.");
-  fireEvent.click(within(popover).getByRole("button", { name: /^Open in / }));
+  await user.tab();
+  expect(document.activeElement).toBe(
+    within(popover).getByRole("button", { name: "Copy path" }),
+  );
+  await user.tab();
+  expect(document.activeElement).toBe(
+    within(popover).getByRole("button", { name: "Open in Finder" }),
+  );
+  await user.keyboard("{Enter}");
   await waitFor(() => expect(client.openedFiles).toEqual(["~/code/web-app"]));
+  expect(document.activeElement).toBe(
+    within(popover).getByRole("button", { name: "Open in Finder" }),
+  );
 });
 
 test("after reopening the window the view says it is catching up while work continues", async () => {

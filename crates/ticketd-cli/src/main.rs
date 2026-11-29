@@ -2983,20 +2983,27 @@ fn attachment_command(
             related_ticket,
             limit,
             offset,
-        } => serde_json::to_string(&workspace.search_attachments(
-            &ticketd_core::AttachmentQuery {
-                search,
-                state: match state {
-                    AttachmentStateArg::All => ticketd_core::AttachmentState::All,
-                    AttachmentStateArg::InUse => ticketd_core::AttachmentState::InUse,
-                    AttachmentStateArg::Unused => ticketd_core::AttachmentState::Unused,
-                    AttachmentStateArg::Quarantined => ticketd_core::AttachmentState::Quarantined,
-                },
-                ticket: related_ticket,
-                limit,
-                offset,
-            },
-        )?)?,
+        } => {
+            let rows: Vec<_> = workspace
+                .search_attachments(&ticketd_core::AttachmentQuery {
+                    search,
+                    state: match state {
+                        AttachmentStateArg::All => ticketd_core::AttachmentState::All,
+                        AttachmentStateArg::InUse => ticketd_core::AttachmentState::InUse,
+                        AttachmentStateArg::Unused => ticketd_core::AttachmentState::Unused,
+                        AttachmentStateArg::Quarantined => {
+                            ticketd_core::AttachmentState::Quarantined
+                        }
+                    },
+                    ticket: related_ticket,
+                    limit,
+                    offset,
+                })?
+                .into_iter()
+                .map(output::AttachmentSearchRow::from)
+                .collect();
+            serde_json::to_string(&rows)?
+        }
         AttachmentCommand::Rename {
             id,
             display_name,

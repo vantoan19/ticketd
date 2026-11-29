@@ -107,6 +107,10 @@
       "add": "Add a team"
     },
     "discovery_note": "Sync issues from selected Linear teams, optionally filtered by assignee, labels, or project.",
+    "connection_link": {
+      "label": "Open in Linear",
+      "url": "https://linear.app/"
+    },
     "hosts": ["api.linear.app"]
   }
 }

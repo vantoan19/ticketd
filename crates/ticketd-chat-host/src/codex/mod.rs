@@ -21,16 +21,18 @@ pub(crate) mod steps;
 #[cfg(test)]
 pub(crate) mod tests;
 mod ticket_tool;
+mod usage;
 
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
-use crate::stdio::{Serving, spawn, version_output};
+use crate::stdio::{Serving, spawn, spawn_configured, version_output};
 use crate::{
-    Harness, HarnessAdapter, HarnessOptions, HarnessSkill, Inspection, OpenRequest, OpenedRuntime,
-    Problem, ProblemKind, ProviderDetail, Refusal, Setting, Unattended,
+    Harness, HarnessAdapter, HarnessOptions, HarnessSkill, HarnessUsage, Inspection, OpenRequest,
+    OpenedRuntime, Problem, ProblemKind, ProviderDetail, Refusal, Setting, Unattended, UsageState,
 };
 use ticketd_core::{AutomationAgentTools, ChatAttachmentContent};
 
@@ -252,6 +254,27 @@ impl HarnessAdapter for CodexAdapter {
             executable,
             version,
             login,
+        }
+    }
+
+    async fn read_usage(&self) -> HarnessUsage {
+        let Some(executable) = self.executable() else {
+            return HarnessUsage::empty(UsageState::Unavailable);
+        };
+        // Readiness already checks the version. This probe discards stderr because
+        // the harness may write account details to it.
+        match spawn_configured(
+            &executable,
+            ARGUMENTS,
+            Serving::Nothing,
+            self.harness(),
+            None,
+            |command| {
+                command.stderr(Stdio::null());
+            },
+        ) {
+            Ok(io) => runtime::probe_usage(io, Options::default()).await,
+            Err(_) => HarnessUsage::empty(UsageState::Unavailable),
         }
     }
 

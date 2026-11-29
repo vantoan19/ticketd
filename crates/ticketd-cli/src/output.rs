@@ -6,7 +6,9 @@
 
 use serde::{Deserialize, Serialize, Serializer, de};
 use serde_json::value::RawValue;
-use ticketd_core::{TicketWithUpdate, WriteResult};
+use ticketd_core::{
+    Attachment, AttachmentSearchResult, AttachmentUsage, TicketWithUpdate, WriteResult,
+};
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -24,6 +26,7 @@ pub fn bare(result: WriteResult) -> Result<String, Failure> {
         WriteResult::Document(value) => serde_json::to_string(&value)?,
         WriteResult::Ticket(value) => serde_json::to_string(&value)?,
         WriteResult::Tickets(value) => serde_json::to_string(&value)?,
+        WriteResult::PlanTicketMove(value) => serde_json::to_string(&value)?,
         WriteResult::SendBack(value) => serde_json::to_string(&value)?,
         WriteResult::Activity(value) => serde_json::to_string(&value)?,
         WriteResult::Evidence(value) => serde_json::to_string(&value)?,
@@ -132,6 +135,26 @@ pub struct DocumentSlice<'a> {
     pub next_offset: Option<usize>,
     pub truncated: bool,
     pub fetch: Option<String>,
+}
+
+/// One result of `ticketd attachment search`. Device-local visits serve the Files UI.
+#[derive(Serialize)]
+pub struct AttachmentSearchRow {
+    attachment: Attachment,
+    usage: AttachmentUsage,
+    related: bool,
+    missing: bool,
+}
+
+impl From<AttachmentSearchResult> for AttachmentSearchRow {
+    fn from(row: AttachmentSearchResult) -> Self {
+        Self {
+            attachment: row.attachment,
+            usage: row.usage,
+            related: row.related,
+            missing: row.missing,
+        }
+    }
 }
 
 /// `ticketd attachment limit`.

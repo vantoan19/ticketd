@@ -24,7 +24,15 @@ export function SyncStatusProvider({ children }: { children: ReactNode }) {
   // The same status again keeps the old object, so nothing re-renders.
   const show = useMemo(
     () => (next: SyncStatus) =>
-      setStatus((previous) => (unchanged(previous, next) ? previous : next)),
+      setStatus((previous) => {
+        // Status reads and events carry the desktop scheduler state. A sync command
+        // that just changed a binding or completed a pass carries the core status.
+        const status =
+          next.syncing === undefined && previous?.syncing !== undefined
+            ? { ...next, syncing: previous.syncing }
+            : next;
+        return unchanged(previous, status) ? previous : status;
+      }),
     [],
   );
   const actions = useMemo(() => {
@@ -39,7 +47,9 @@ export function SyncStatusProvider({ children }: { children: ReactNode }) {
         apply(next);
         return next;
       },
-      openSettings: () => navigation.current?.openSettings(),
+      openSettings: (
+        provider?: Parameters<SyncNavigation["openSettings"]>[0],
+      ) => navigation.current?.openSettings(provider),
       openReview: () => navigation.current?.openReview(),
     };
   }, [show]);

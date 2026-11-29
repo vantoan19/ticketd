@@ -327,8 +327,10 @@ Put presentation in `description.presentation`. Use a monochrome SVG icon
 (up to 16 KiB), an `issue_name.separator` for splitting the displayed locator
 into place and number, `sign_in` hints for desktop and terminal,
 `discovery_note` to describe the scope and `target` to identify the primary
-discovery field. ticketd renders settings, sign-in and issue details with its
-own components. It displays the hosts from the manifest.
+discovery field. An optional `connection_link` supplies the `label` and HTTPS
+`url` for the connector's website in a saved connection's sync status card.
+ticketd renders settings, sign-in and issue details with its own components.
+It displays the hosts from the manifest.
 
 ## Supplying credentials
 

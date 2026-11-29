@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -220,6 +221,42 @@ it("keeps a Tab stop on a shown item when a fold's refresh fails under the focus
     .getAllByRole("button")
     .filter((button) => button.getAttribute("tabindex") === "0");
   expect(stops).toHaveLength(1);
+});
+
+it("keeps one Tab stop when a focused Document also enters Finished work", async () => {
+  preferences({ documentGroups: { finished: true } });
+  const moving = row("moving", "Release notes");
+  const shipped = row("shipped", "Shipped notes");
+  vi.mocked(documents.currentWork).mockResolvedValueOnce({
+    ...emptyWork,
+    groups: [{ plan: null, documents: [moving] }],
+    finished: 1,
+  });
+  vi.mocked(documents.finished).mockResolvedValueOnce([shipped]);
+  const { rerender } = renderDocuments();
+  await screen.findByRole("button", { name: shipped.heading });
+  const currentRow = screen.getByRole("button", { name: moving.heading });
+  act(() => currentRow.focus());
+
+  vi.mocked(documents.currentWork).mockResolvedValue({
+    ...emptyWork,
+    finished: 2,
+  });
+  vi.mocked(documents.finished).mockResolvedValue([moving, shipped]);
+  rerender(page(1));
+
+  const movingRows = () =>
+    screen.getAllByRole("button", { name: moving.heading });
+  await waitFor(() => expect(movingRows()).toHaveLength(2));
+  const copies = movingRows();
+  expect(copies.map((copy) => copy.tabIndex)).toEqual([0, -1]);
+
+  fireEvent.keyDown(currentRow, { key: "ArrowDown" });
+  const finished = screen.getByRole("button", { name: /^Finished work/ });
+  expect(document.activeElement).toBe(finished);
+  fireEvent.keyDown(finished, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(copies[1]);
+  expect(copies.map((copy) => copy.tabIndex)).toEqual([0, -1]);
 });
 
 it("applies Show update details at once while the pointer rests on the list", async () => {

@@ -45,7 +45,7 @@ pub fn add_ticket(path: &Path, id: &str, title: &str) {
 }
 
 /// Remove the Instructions schema from a current test fixture being shaped
-/// into a backup or sync Workspace from before format 107.
+/// into a backup or sync Workspace from before format 109.
 pub fn remove_workspace_instructions(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch(
         "DROP TRIGGER documents_clear_unavailable_guide;

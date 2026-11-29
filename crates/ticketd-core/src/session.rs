@@ -31,6 +31,7 @@ use crate::{Error, OPEN_WORKSPACES_WAIT, Workspace, backup, document_links};
 /// opens, and the raw ones that read or write backups and snapshots.
 pub(crate) fn configure(connection: &Connection) -> Result<(), Error> {
     document_links::register_heading_function(connection)?;
+    crate::attachment_browse::register_attachment_type(connection)?;
     connection.busy_timeout(Duration::from_secs(10))?;
     // Room for every statement hydrating a ticket at once (the default is 16),
     // so a list does not evict and re-prepare them per ticket.

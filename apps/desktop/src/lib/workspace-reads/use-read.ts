@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { readKey, skip, words, type ReadSpec, type Skip } from "./catalog";
 import {
@@ -5,6 +6,7 @@ import {
   useFailure,
   useLatest,
   withCurrent,
+  type ReadOptions,
   type ReadState,
 } from "./read-state";
 import { useReads } from "./reads-context";
@@ -21,10 +23,11 @@ import { useVisible } from "./visibility-context";
 export function useRead<A, V>(
   spec: ReadSpec<A, V>,
   args: A | Skip,
+  { active = true, defer = false }: ReadOptions = {},
 ): ReadState<V> {
   const reads = useReads("useRead");
   const visible = useVisible();
-  const enabled = args !== skip && visible;
+  const enabled = args !== skip && visible && active;
   // Properties are tracked: a view re-renders only for the ones it reads here.
   const queryKey = readKey(spec, args);
   const query = useQuery(
@@ -32,7 +35,7 @@ export function useRead<A, V>(
       queryKey,
       queryFn: () => spec.call(args as A),
       enabled: (entry) => enabled && reads.mayRead(entry),
-      meta: { visible: enabled },
+      meta: { visible: enabled, defer },
     },
     reads.client,
   );
@@ -41,6 +44,10 @@ export function useRead<A, V>(
     JSON.stringify(queryKey),
     args === skip ? "" : words(spec.failure, args),
   );
+  const resume = useLatest(() => {
+    if (enabled && !defer) reads.resume(queryKey);
+  });
+  useEffect(resume, [enabled, defer, resume]);
   const refetch = query.refetch;
   // Retry reads only what is read now: a leftover button (for a Ticket that has
   // closed, or a hidden view) must not call the read or touch the entry. It

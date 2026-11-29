@@ -11,7 +11,11 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { workspaceClient } from "@/lib/api/workspace";
 import { s3Api } from "@/lib/s3-api";
-import { syncApi, type SyncSetupOptions } from "@/lib/sync-api";
+import {
+  syncApi,
+  type SyncProvider,
+  type SyncSetupOptions,
+} from "@/lib/sync-api";
 import { revealFailureDetails } from "@/test/failure-details";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { SyncSettings } from "./SyncSettings";
@@ -87,11 +91,11 @@ const emptyStorage: SyncSetupOptions = {
   existing: [],
 };
 
-function show(onReplaced = async () => {}) {
+function show(onReplaced = async () => {}, setupProvider?: SyncProvider) {
   return render(
     <TestReads>
       <SyncStatusProvider>
-        <SyncSettings onReplaced={onReplaced} />
+        <SyncSettings onReplaced={onReplaced} setupProvider={setupProvider} />
       </SyncStatusProvider>
     </TestReads>,
   );
@@ -225,6 +229,16 @@ test("Continue goes on to where it syncs, and Back returns with the choice kept"
   expect(
     (await radio(/Join from another computer/)).getAttribute("aria-checked"),
   ).toBe("true");
+});
+
+test("the S3 setup shortcut preselects S3 after Start or join", async () => {
+  show(undefined, "s3");
+  expect(
+    (await radio(/Start with this Workspace/)).getAttribute("aria-checked"),
+  ).toBe("true");
+  await next();
+  expect((await radio(/^S3/)).getAttribute("aria-checked")).toBe("true");
+  expect(vi.mocked(s3Api.profiles)).toHaveBeenCalled();
 });
 
 test("choosing S3 shows its rows with Back, and no AWS profile is read for Drive", async () => {

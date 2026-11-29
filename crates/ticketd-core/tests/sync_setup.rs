@@ -245,6 +245,7 @@ fn a_saved_change_is_pending_until_the_next_run_uploads_it() {
                 item.id.as_str(),
                 item.reference.as_deref(),
                 item.title.as_str(),
+                item.size_bytes,
             )
         })
         .collect();
@@ -255,9 +256,16 @@ fn a_saved_change_is_pending_until_the_next_run_uploads_it() {
                 RecordKind::Ticket,
                 id.as_str(),
                 Some(reference.as_str()),
-                "Sign in"
+                "Sign in",
+                None,
             ),
-            (RecordKind::Attachment, extra.as_str(), None, "more.txt"),
+            (
+                RecordKind::Attachment,
+                extra.as_str(),
+                None,
+                "more.txt",
+                Some(4)
+            ),
         ]
     );
 
@@ -2334,6 +2342,8 @@ fn a_format_97_workspace_with_a_drive_binding_becomes_a_google_drive_binding_and
             "{columns}
              DROP TRIGGER backlink_passages_activity_delete;
              DROP TABLE backlink_passages;
+             DROP TABLE attachment_pdf_pages;
+             DROP TABLE attachment_opens;
              ALTER TABLE projects DROP COLUMN archived;
              ALTER TABLE projects DROP COLUMN archive_change;
              PRAGMA user_version = 97;"
@@ -2379,6 +2389,8 @@ fn a_format_98_s3_binding_has_no_endpoint_recorded_until_the_desktop_records_one
         .execute_batch(
             "DROP TRIGGER backlink_passages_activity_delete;
              DROP TABLE backlink_passages;
+             DROP TABLE attachment_pdf_pages;
+             DROP TABLE attachment_opens;
              ALTER TABLE sync_state DROP COLUMN s3_endpoint;
              ALTER TABLE projects DROP COLUMN archived;
              ALTER TABLE projects DROP COLUMN archive_change;

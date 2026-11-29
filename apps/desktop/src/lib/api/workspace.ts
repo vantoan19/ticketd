@@ -1,4 +1,5 @@
 import { invoke } from "@/lib/api/bridge-failure";
+import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { lazySchema } from "@/lib/api/lazy-schema";
@@ -106,6 +107,17 @@ const restorePointListSchema = lazySchema(() =>
 );
 export type RestorePointList = z.infer<typeof restorePointListSchema>;
 
+const dailyRestorePointStatusSchema = lazySchema(() =>
+  z.object({
+    revision: z.number().int().nonnegative(),
+    running: z.boolean(),
+    failure: z.object({ code: z.string(), message: z.string() }).nullable(),
+  }),
+);
+export type DailyRestorePointStatus = z.infer<
+  typeof dailyRestorePointStatusSchema
+>;
+
 export const workspaceClient = {
   async info() {
     return workspaceInfoSchema.parse(await invoke("workspace_info"));
@@ -161,6 +173,17 @@ export const workspaceClient = {
    */
   async restorePoints() {
     return restorePointListSchema.parse(await invoke("restore_points"));
+  },
+  async dailyRestorePointStatus() {
+    return dailyRestorePointStatusSchema.parse(
+      await invoke("daily_restore_point_status"),
+    );
+  },
+  listenDailyRestorePoint(changed: (status: DailyRestorePointStatus) => void) {
+    return listen("restore-points-daily-status", ({ payload }) => {
+      const status = dailyRestorePointStatusSchema.safeParse(payload);
+      if (status.success) changed(status.data);
+    });
   },
   /** Back up now: one more restore point, saved at once with no file to choose. */
   async saveRestorePoint() {

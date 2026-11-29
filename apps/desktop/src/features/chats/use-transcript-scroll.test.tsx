@@ -2,7 +2,10 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, test } from "vitest";
-import { useTranscriptScroll } from "@/features/chats/use-transcript-scroll";
+import {
+  anchorGroup,
+  useTranscriptScroll,
+} from "@/features/chats/use-transcript-scroll";
 
 /** A ResizeObserver the test triggers, with what each one watches. */
 const observers: { callback: ResizeObserverCallback; watched: Element[] }[] =
@@ -35,13 +38,19 @@ afterEach(() => {
 });
 
 let chatCount = 0;
-function Reading({ chatId }: { chatId?: string }) {
+function Reading({
+  chatId,
+  columnKey,
+}: {
+  chatId?: string;
+  columnKey?: string;
+}) {
   const [id] = useState(() => chatId ?? `c${++chatCount}`);
   const { root, content, following, onScroll } = useTranscriptScroll(id);
   return (
     <>
       <div ref={root} data-testid="box" onScroll={onScroll}>
-        <div ref={content} />
+        <div key={columnKey} ref={content} />
       </div>
       <p data-testid="state">{following ? "following" : "stopped"}</p>
     </>
@@ -94,6 +103,18 @@ test("content that grows before the scroll event lands keeps following", () => {
   fireEvent.scroll(box);
   expect(state()).toBe("following");
   resized(column);
+  expect(box.scrollTop).toBe(1000);
+});
+
+test("scroll anchoring keeps watching when the picker replaces the column", () => {
+  const { box, view } = setup();
+  size(box, 200, 1000);
+  resized(box.firstElementChild!);
+  expect(box.scrollTop).toBe(800);
+
+  view.rerender(<Reading columnKey="picker" />);
+  size(box, 200, 1200);
+  resized(box.firstElementChild!);
   expect(box.scrollTop).toBe(1000);
 });
 
@@ -280,6 +301,96 @@ test("a reader in the answer keeps their place when the turn folds", () => {
     size(box, 200, 950);
     resized(box.firstElementChild!);
     expect(box.scrollTop).toBe(250);
+  } finally {
+    Element.prototype.getBoundingClientRect = own;
+  }
+});
+
+function Paging({ earlier, group }: { earlier: boolean; group: boolean }) {
+  const { root, content, onScroll } = useTranscriptScroll(`paging:${group}`, {
+    historyStart: earlier ? 1 : 201,
+  });
+  return (
+    <div ref={root} data-testid="box" onScroll={onScroll}>
+      <div ref={content}>
+        {earlier && <div data-anchor="earlier" data-testid="earlier" />}
+        <div
+          key={String(earlier)}
+          {...(group
+            ? anchorGroup(
+                "work",
+                earlier ? ["first", "reply", "last"] : ["reply"],
+              )
+            : { "data-anchor": "reply" })}
+          data-testid="reply"
+        />
+      </div>
+    </div>
+  );
+}
+
+test.each([false, true])(
+  "a prepended page restores a rebuilt reading anchor before resize is delivered (group: %s)",
+  (group) => {
+    let replyTop = 16;
+    const rect = (top: number, height: number) =>
+      ({ top, bottom: top + height }) as DOMRect;
+    const own = Element.prototype.getBoundingClientRect;
+    const view = render(<Paging earlier={false} group={group} />);
+    const box = view.getByTestId("box");
+    Element.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this === box) return rect(0, 200);
+      if (this.dataset.testid === "reply")
+        return rect(replyTop - box.scrollTop, 500);
+      return rect(16 - box.scrollTop, replyTop - 16);
+    };
+    try {
+      size(box, 200, 1000);
+      resized(box.firstElementChild!);
+      wheelUp(box, 165);
+
+      replyTop += 3500;
+      size(box, 200, 4500);
+      view.rerender(<Paging earlier group={group} />);
+      expect(box.scrollTop).toBe(3665);
+
+      resized(box.firstElementChild!);
+      expect(box.scrollTop).toBe(3665);
+    } finally {
+      Element.prototype.getBoundingClientRect = own;
+    }
+  },
+);
+
+test("history keeps its reading anchor while the rebuilt turn has no scroll range", () => {
+  const rect = (top: number, height: number) =>
+    new DOMRect(0, top, 600, height);
+  const view = render(<Paging earlier={false} group />);
+  const box = view.getByTestId("box");
+  const column = box.firstElementChild!;
+  let replyTop = 16;
+  const own = Element.prototype.getBoundingClientRect;
+  Element.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    if (this === box) return rect(0, 200);
+    if (this.dataset.testid === "reply")
+      return rect(replyTop - box.scrollTop, 500);
+    return rect(16 - box.scrollTop, replyTop - 16);
+  };
+  try {
+    size(box, 200, 1000);
+    resized(column);
+    wheelUp(box, 165);
+
+    // WebKit lays out the rebuilt anchor before it accounts for the turn's
+    // height in the scroller. Its clamp event must leave the anchor intact.
+    replyTop += 3500;
+    size(box, 200, 200);
+    view.rerender(<Paging earlier group />);
+    fireEvent.scroll(box);
+    size(box, 200, 4500);
+    resized(column);
+
+    expect(box.scrollTop).toBe(3665);
   } finally {
     Element.prototype.getBoundingClientRect = own;
   }

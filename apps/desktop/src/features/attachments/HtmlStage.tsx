@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { Info } from "lucide-react";
 import { FailureState } from "@/components/ui/failure-alert";
 import { attachments, type Attachment } from "@/lib/api/attachments";
@@ -7,8 +13,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { prepareReport, type PreparedReport } from "./html-report";
-import { extensionLabel } from "./file-words";
-import { PreviewLoading, PreviewState } from "./PreviewState";
+import { PreviewLoading } from "./PreviewState";
 
 type Loaded =
   | { key: string; report: PreparedReport }
@@ -62,12 +67,14 @@ export function HtmlStage({
   file,
   attempt,
   onRetry,
+  renderUnusable,
 }: {
   workspace: string;
   file: Attachment;
   /** Bumped by Retry: the report is read again. */
   attempt: number;
   onRetry: () => void;
+  renderUnusable: (reason: string) => ReactNode;
 }) {
   const key = `${workspace}/${file.id}/${attempt}`;
   const frame = useRef<HTMLIFrameElement>(null);
@@ -97,13 +104,10 @@ export function HtmlStage({
     return <FailureState failure={current.failure} onRetry={onRetry} />;
   const { report } = current;
   if (report.unusable)
-    return (
-      <PreviewState
-        family="text"
-        label={extensionLabel(file.original_filename)}
-        title="This report can’t show here"
-        sentence="It needs scripts or files that aren’t part of the attachment. Open it in your browser."
-      />
+    return renderUnusable(
+      report.scripts || report.external
+        ? "This report needs scripts or files outside the preview."
+        : "This report has no content ticketd can display.",
     );
   return (
     <div className="attachment-report">

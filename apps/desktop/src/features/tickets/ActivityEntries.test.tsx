@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import type { ComponentProps } from "react";
@@ -48,6 +49,7 @@ afterEach(() => {
   cleanup();
   localStorage.removeItem("ticketd:activity-view");
   bridge.invoke.mockReset();
+  vi.restoreAllMocks();
 });
 
 /** Activity as a section of the open Ticket, as on the page. */
@@ -472,6 +474,131 @@ test("keeps a note draft when the ticket is left and revisited, until it is disc
   render(<Activity {...props} reference="T-KQ21" />);
   expect(screen.getByRole("button", { name: "Write an update…" })).toBeTruthy();
 });
+
+test.each([false, true])(
+  "keeps the visible Activity item at the same position when the report stub changes (earlier updates open: %s)",
+  async (expanded) => {
+    const updates = [6, 5, 4, 3, 2, 1].map((index) => {
+      const time = `2026-10-31T1${index}:00:00Z`;
+      return {
+        ...note,
+        id: String(index),
+        brief: `Update ${index}`,
+        reported_at: time,
+        updated_at: time,
+      };
+    });
+    const newest = updates[0]!;
+    const report = {
+      activity_id: newest.id,
+      brief: { text: newest.brief, truncated: false },
+      reported_at: newest.reported_at,
+      updated_at: newest.updated_at,
+      editing_agent: newest.editing_agent,
+      supporting_document_id: null,
+    };
+    bridge.invoke.mockImplementation(async (command: string) =>
+      command === "activity_feed"
+        ? updates.map((activity) => ({ type: "authored", activity }))
+        : [],
+    );
+    const screenAt = (stub: boolean) => (
+      <div style={{ overflowY: "auto" }}>
+        <Activity
+          {...props}
+          reference="T-KQ51"
+          representedUpdate={stub ? report : null}
+        />
+      </div>
+    );
+    const page = render(screenAt(true));
+    await screen.findByText(/is shown above/);
+    if (expanded) {
+      fireEvent.click(
+        await screen.findByRole("button", { name: "2 earlier updates" }),
+      );
+      await screen.findByText("Update 1");
+    }
+
+    const scroller = page.container.firstElementChild as HTMLDivElement;
+    const activity = screen.getByRole("region", { name: "Activity" });
+    const viewport = expanded ? 200 : 210;
+    const sectionStart = 600;
+    let rowHeight = 80;
+    let offset = 0;
+    const rows = () => within(activity).queryAllByRole("article");
+    const headerHeight = () =>
+      screen.queryByText(/is shown above/) ? 136 : 96;
+    const activityHeight = () =>
+      headerHeight() +
+      rows().length * rowHeight +
+      (parseFloat(activity.style.paddingBlockEnd) || 0);
+    const end = () => sectionStart + activityHeight() - viewport;
+    // jsdom does not lay out the articles. Mirror the report taking a place
+    // in the timeline and the browser clamping a shorter Activity at its end.
+    Object.defineProperties(scroller, {
+      clientHeight: { value: viewport },
+      scrollHeight: { get: () => sectionStart + activityHeight() },
+      scrollTop: {
+        get: () => (offset = Math.min(offset, end())),
+        set: (top: number) => {
+          offset = Math.min(top, end());
+        },
+      },
+      getBoundingClientRect: {
+        value: () => new DOMRect(0, 0, 600, viewport),
+      },
+    });
+    activity.getBoundingClientRect = () =>
+      new DOMRect(0, sectionStart - scroller.scrollTop, 600, activityHeight());
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const article = this.querySelector(":scope > article");
+        const index = rows().findIndex((row) => row === article);
+        return index >= 0
+          ? new DOMRect(
+              0,
+              sectionStart +
+                headerHeight() +
+                index * rowHeight -
+                scroller.scrollTop,
+              600,
+              rowHeight,
+            )
+          : new DOMRect();
+      },
+    );
+    const landmarkTop = () =>
+      screen
+        .getByText(expanded ? "Update 3" : "Update 5")
+        .closest("li")!
+        .getBoundingClientRect().top;
+    scroller.scrollTop = end();
+    const top = landmarkTop();
+    expect(top).toBeGreaterThan(-rowHeight);
+    expect(top).toBeLessThan(viewport);
+
+    page.rerender(screenAt(false));
+    expect(landmarkTop()).toBe(top);
+    expect(screen.queryByText(/is shown above/)).toBeNull();
+
+    fireEvent.wheel(scroller, { deltaY: -100 });
+    scroller.scrollTop -= 100;
+    fireEvent.scroll(scroller);
+    expect(landmarkTop()).toBe(top + 100);
+    expect(activityHeight()).toBe(96 + rows().length * rowHeight);
+
+    // The correction leaves Activity free to lose height when its rows fold.
+    page.rerender(screenAt(true));
+    scroller.scrollTop = end();
+    page.rerender(screenAt(false));
+    const beforeCollapse = activityHeight();
+    if (!expanded)
+      expect(beforeCollapse).toBeGreaterThan(96 + rows().length * rowHeight);
+    rowHeight -= 20;
+    expect(activityHeight()).toBe(beforeCollapse - rows().length * 20);
+  },
+);
 
 test("Activity puts the composer before labelled notes and quiet relative history", async () => {
   const recent = new Date(Date.now() - 2 * 60 * 60_000).toISOString();

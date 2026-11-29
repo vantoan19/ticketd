@@ -6,14 +6,49 @@
 .attachment-mrow-main {
   text-align: start;
 }
-.attachment-mrow-name {
+.attachment-list-scroll .ui-item-navigator[data-open] {
+  background: var(--accent);
+}
+.attachment-list-pane > [data-slot="pane-header"] .ui-segmented {
+  box-shadow: var(--shadow-border-base);
+}
+.attachment-list-pane > [data-slot="pane-header"] .ui-segmented [role="radio"] {
+  font-size: var(--text-ui);
+}
+.attachment-list-scroll .ui-group-toggle {
+  border-radius: var(--radius);
+}
+.attachment-list-scroll .ui-group-name,
+.attachment-set-title,
+.attachment-mrow-caption {
   white-space: nowrap;
 }
-.attachment-mrow-caption-text {
-  white-space: nowrap;
+.attachment-list-scroll .ui-group-name {
+  text-overflow: ellipsis;
 }
-.attachment-mrow-time {
-  text-align: end;
+.attachment-finished-group .ui-group-header::before {
+  background: var(--group-hairline);
+}
+.attachment-stack-header.ui-item[data-expanded],
+.attachment-stack-header[data-expanded] .attachment-mrow-main {
+  border-radius: var(--radius);
+}
+.attachment-stack-header[data-expanded] .attachment-mrow-main {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.attachment-stack-header[data-expanded]
+  .attachment-stack-source
+  [data-slot="reference"] {
+  color: var(--foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.attachment-stack-stills .file-thumb {
+  box-shadow:
+    var(--shadow-border-base),
+    0 0 0 2px var(--surface);
 }
 .attachment-cleanup-files {
   list-style: none;
@@ -21,4 +56,11 @@
 .attachment-cleanup-files input:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 3px;
+}
+
+.attachment-list-heading {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
 }

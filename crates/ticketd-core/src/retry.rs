@@ -1,7 +1,7 @@
 use crate::{
     Activity, ActivityPatch, BatchOperation, Document, DocumentPatch, Error, Evidence,
-    EvidenceInput, InstructionTopic, Plan, Project, RelationshipKind, Status, Ticket, TicketChange,
-    TicketPatch, Workspace,
+    EvidenceInput, InstructionTopic, Plan, PlanTicketMove, Project, RelationshipKind, Status,
+    Ticket, TicketChange, TicketPatch, Workspace,
 };
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -160,6 +160,14 @@ pub enum WriteRequest {
     },
     Batch {
         operations: Vec<BatchOperation>,
+    },
+    /// Move tickets from the expected Plan assignment, including no Plan.
+    MovePlanTickets {
+        references: Vec<String>,
+        from_plan_id: Option<String>,
+        to_plan_id: Option<String>,
+        /// Undo skips tickets whose current placement cannot be reversed safely.
+        skip_conflicts: bool,
     },
     SetTrashed {
         reference: String,
@@ -329,6 +337,7 @@ pub enum WriteResult {
     },
     Ticket(Ticket),
     Tickets(Vec<Ticket>),
+    PlanTicketMove(PlanTicketMove),
     SendBack(crate::SendBackOutcome),
     Activity(Activity),
     Evidence(Evidence),
@@ -608,6 +617,7 @@ impl Workspace {
             | WriteRequest::RemoveCheckout { .. }
             | WriteRequest::CreatePlan { .. }
             | WriteRequest::ChangePlan { .. }
+            | WriteRequest::MovePlanTickets { .. }
             | WriteRequest::SetPlanDocument { .. }
             | WriteRequest::SetPlanSpec { .. }
             | WriteRequest::SetPlanPurpose { .. }
@@ -830,6 +840,18 @@ impl Workspace {
             WriteRequest::Batch { operations } => {
                 WriteResult::Tickets(self.apply_batch(operations)?)
             }
+            WriteRequest::MovePlanTickets {
+                references,
+                from_plan_id,
+                to_plan_id,
+                skip_conflicts,
+            } => WriteResult::PlanTicketMove(crate::ticket_change::move_plan_tickets(
+                &self.connection,
+                references,
+                from_plan_id.as_deref(),
+                to_plan_id.as_deref(),
+                skip_conflicts,
+            )?),
             WriteRequest::SetTrashed {
                 reference,
                 trashed,

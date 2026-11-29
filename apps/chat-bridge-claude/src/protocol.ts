@@ -95,6 +95,11 @@ export const commandSchema = z.discriminatedUnion("cmd", [
     cmd: z.literal("options"),
     claude_executable: absolutePath,
   }),
+  z.strictObject({
+    id,
+    cmd: z.literal("usage"),
+    claude_executable: absolutePath,
+  }),
   z
     .strictObject({
       id,
@@ -205,6 +210,19 @@ export type ContentBlock =
   | { type: "tool_use"; id: string; name: string; input: unknown }
   | { type: "other"; block_type: string | null };
 
+export type UsageWindow = {
+  label: string;
+  used_percent: number;
+  resets_at: number | null;
+};
+
+export type UsageReport = {
+  state: "reported" | "not_reported" | "unavailable";
+  account: string | null;
+  plan: string | null;
+  windows: UsageWindow[];
+};
+
 type EventBody =
   | {
       event: "hello";
@@ -236,6 +254,7 @@ type EventBody =
       } | null;
       error: string | null;
     }
+  | ({ event: "usage"; id: string } & UsageReport)
   | {
       event: "command_rejected";
       id: string | null;

@@ -69,6 +69,16 @@ test("a shared condition is said once, in its group's caption", () => {
   expect(screen.getByText("In the update composer.")).toBeTruthy();
 });
 
+test("the Lists shortcuts name the Files view", () => {
+  render(<KeyboardShortcutsPage />);
+  const lists = screen.getByRole("region", { name: "Lists" });
+  expect(within(lists).getByText("Move between files")).toBeTruthy();
+  expect(within(lists).getByText("Back to Files")).toBeTruthy();
+  expect(
+    within(lists).getByText(/In ticket lists and boards, the Inbox, Files/),
+  ).toBeTruthy();
+});
+
 test("the First run group is gone, and so are its two guide keys", () => {
   render(<KeyboardShortcutsPage />);
   expect(screen.queryByRole("region", { name: "First run" })).toBeNull();
@@ -112,6 +122,7 @@ test("keys use platform glyphs and are read as words", () => {
     screen.getAllByRole("img", { name: "Up arrow or Down arrow or J or K" })
       .length,
   ).toBe(1);
+  fireEvent.change(filter(), { target: { value: "group or stack" } });
   expect(
     screen.getByRole("img", { name: "Left arrow or Right arrow" }),
   ).toBeTruthy();

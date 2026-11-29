@@ -16,7 +16,9 @@ pub use backup_review::{
     AttachmentBackupContent, BackupCheck, BackupInspection, SafetyBackup, SafetyBackupKind,
     WorkspaceSummary,
 };
-pub use restore_points::{RESTORE_POINTS_KEPT, RestorePoint, RestorePointKind, RestorePointList};
+pub use restore_points::{
+    DailyRestorePointOutcome, RESTORE_POINTS_KEPT, RestorePoint, RestorePointKind, RestorePointList,
+};
 mod context;
 mod context_graph;
 mod device;
@@ -59,7 +61,14 @@ pub use location::{
     workspace_health,
 };
 
+mod plan_activity;
+mod plan_work;
 mod plans;
+pub use plan_activity::{PlanActivity, PlanActivityChange};
+pub use plan_work::{
+    PlanFlow, PlanFlowEdge, PlanFlowMember, PlanFlowTicket, PlanFlowWork, PlanWork,
+    PlanWorkBlocker, PlanWorkGroup, PlanWorkMember, PlanWorkSummary,
+};
 mod retry;
 pub mod source;
 pub mod sync;
@@ -106,7 +115,16 @@ pub use counts::{SidebarCounts, StatusCounts, TicketPeekCounts};
 mod inbox;
 pub use inbox::{AttentionEntry, InboxAttention, InboxEntry, ReminderState, ReviewState};
 mod activities;
+mod attachment_browse;
+pub use attachment_browse::{AttachmentBrowseCounts, AttachmentBrowseSort, AttachmentBrowseType};
 mod attachment_cleanup;
+mod attachment_current_work;
+pub use attachment_current_work::{
+    AttachmentBrowseRow, AttachmentContactSheetSource, AttachmentCurrentWork,
+    AttachmentFilesSearch, AttachmentSearchSource, AttachmentSearchStack, AttachmentWorkGroup,
+};
+mod attachment_home;
+pub use attachment_home::{AttachmentHome, AttachmentHomePlan};
 mod attachment_library;
 pub use attachment_cleanup::AttachmentCleanupReview;
 pub use attachment_cleanup::RemoteAttachmentRemoval;
@@ -128,8 +146,8 @@ mod embedded_attachments;
 pub mod s3;
 pub use attachment_retention::{AttachmentProtection, AttachmentUsage, DraftRetention};
 pub use attachments::{
-    Attachment, AttachmentKind, AttachmentOpenTarget, AttachmentPurgeState,
-    DEFAULT_ATTACHMENT_LIMIT, DISPLAY_NAME_LIMIT, MAX_BACKUP_FILE_BYTES,
+    Attachment, AttachmentFamily, AttachmentKind, AttachmentOpenTarget, AttachmentPurgeState,
+    DEFAULT_ATTACHMENT_LIMIT, DISPLAY_NAME_LIMIT, MAX_BACKUP_FILE_BYTES, PlanTicketFiles,
 };
 mod automation_advance;
 mod automation_agents;
@@ -1077,7 +1095,7 @@ fn ticket_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Ticket> {
 mod batch;
 pub use batch::BatchOperation;
 mod ticket_change;
-pub use ticket_change::{SendBackOutcome, TicketChange};
+pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
 
 /// Where the default workspace lives, without creating anything.
 fn default_path_unchecked() -> Result<std::path::PathBuf, Error> {

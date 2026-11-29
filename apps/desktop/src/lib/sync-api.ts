@@ -27,6 +27,8 @@ const pendingItemSchema = z.object({
   reference: z.string().nullable(),
   /** The record's title, or the Attachment's file name. */
   title: z.string(),
+  /** Known size of a pending managed Attachment. */
+  size_bytes: z.number().int().nonnegative().optional(),
 });
 export type SyncPendingItem = z.infer<typeof pendingItemSchema>;
 
@@ -105,6 +107,16 @@ const statusSchema = z.object({
   /** The Workspace's Drive folder, once connected. */
   folder: z.object({ id: z.string().optional(), name: z.string() }).nullable(),
   state: z.enum(syncStates),
+  /** True while the desktop scheduler is running a sync pass. */
+  syncing: z.boolean().optional(),
+  /** A fixed cohort of records examined during this pass's upload phase. */
+  upload_progress: z
+    .object({
+      done: z.number().int().nonnegative(),
+      total: z.number().int().positive(),
+    })
+    .refine(({ done, total }) => done <= total)
+    .nullish(),
   /** RFC 3339 time of the last completed sync with Drive. */
   last_synced_at: z.string().nullable(),
   /**

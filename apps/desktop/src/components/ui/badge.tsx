@@ -9,6 +9,7 @@ const badgeVariants = cva("ui-badge", {
   variants: {
     variant: {
       tag: "",
+      filled: "ui-badge-filled",
       experimental: "ui-badge-experimental",
       source: "ui-badge-source",
       linked: "ui-badge-linked",
@@ -38,8 +39,8 @@ const badgeVariants = cva("ui-badge", {
 
 /**
  * The one look for a tag-like label: a ticket or Document tag (`tag`), an
- * external source reference such as #98 (`source`), a Document chip (`doc`,
- * 28px), a record chip (`record`, 28px, at most 280px: icon or Reference and
+ * external source reference such as #98 (`source`), a label like Spec (`filled`),
+ * a Document chip (`doc`, 28px), a record chip (`record`, 28px, at most 280px: icon or Reference and
  * a truncating title; a remove × overlays its end on hover) or a filter chip
  * (`filter`, see FilterChip). `sm` fits inside ticket rows. A badge names
  * something; `asChild` lends the look to the link or button that opens it.

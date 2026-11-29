@@ -1,3 +1,5 @@
+import type { AttachmentFamily } from "@/lib/api/attachments";
+
 const emptyPage = { items: [], next_offset: null };
 
 /**
@@ -51,6 +53,12 @@ export function bridgeDefault(
       };
     case "chat_overview":
       return { needs_you: 0, unread: 0, app_icon: 0, working: 0 };
+    case "plan_flow":
+      return {
+        members: [],
+        work: { lanes: [[], [], []], edges: [], undrawn: 0, tickets: {} },
+        omitted: false,
+      };
     case "ticket_peek_counts":
       return { linked: 0, files: 0 };
     case "ticket_mention_passages":
@@ -86,8 +94,15 @@ export function bridgeDefault(
     case "ticket_history":
     case "list_evidence":
     case "ticket_attachments":
+    case "plan_activity":
+    case "plan_files":
     case "list_attachments":
     case "search_attachments":
+    case "finished_attachments":
+    case "unused_attachments":
+    case "attachment_home_set":
+    case "attachment_contact_sheet":
+    case "browse_attachments":
     case "inbox":
     case "search_tags":
     case "source_conversation":
@@ -101,6 +116,29 @@ export function bridgeDefault(
     case "source_configuration_summary":
     case "list_sources": // no built-in connector unless a test supplies one
       return [];
+    case "search_files":
+      return { names: [], homes: [], names_count: 0, work_count: 0 };
+    case "record_attachment_open":
+      return "2026-11-28T00:00:00.000Z";
+    case "attachment_browse_counts":
+      return {
+        all: 0,
+        pictures: 0,
+        pdfs: 0,
+        reports: 0,
+        text: 0,
+        archives: 0,
+        video: 0,
+        quarantined: 0,
+      };
+    case "current_work_attachments":
+      return {
+        groups: [],
+        current: 0,
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
     case "count_tickets":
       return {
         total: 0,
@@ -127,6 +165,8 @@ export function bridgeDefault(
         recovery: null,
         first_sync: null,
       };
+    case "source_refresh_activity":
+      return { generation: 0, finished: 0, connections: {} };
     case "source_health":
       return { refreshing: false, sources: [] };
     case "preview_publication":
@@ -160,6 +200,8 @@ export function bridgeDefault(
       return null;
     case "restore_points":
       return { points: [], total_bytes: 0 };
+    case "daily_restore_point_status":
+      return { revision: 0, running: false, failure: null };
     case "current_work_documents":
       return { groups: [], finished: 0, unlinked: 0, trashed: 0 };
     case "workspace_info":
@@ -232,4 +274,23 @@ export function bridgeDefault(
       unknownCommands.push(command);
       throw new Error(`unexpected ${command}`);
   }
+}
+
+export function attachmentBrowseFixture(
+  attachment: object,
+  family: AttachmentFamily,
+  details: { used_in?: number; legacy_drafts_pending?: boolean } = {},
+) {
+  return {
+    attachment,
+    family,
+    home: null,
+    used_in: 0,
+    legacy_drafts_pending: false,
+    pdf_pages: null,
+    missing: false,
+    opened: false,
+    last_opened_at: null,
+    ...details,
+  };
 }

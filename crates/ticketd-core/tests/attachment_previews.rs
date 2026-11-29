@@ -1,4 +1,4 @@
-use ticketd_core::{PreviewStatus, Workspace};
+use ticketd_core::{AttachmentHome, PreviewStatus, Status, Workspace};
 
 const PNG: &[u8] =
     b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89";
@@ -40,6 +40,16 @@ fn preview_names_shared_usage_without_flattening_documents_drafts_or_trash() {
     let preview = workspace
         .attachment_preview(&workspace.attachment_workspace_id().unwrap(), &file.id)
         .unwrap();
+    assert_eq!(
+        preview.home,
+        Some(AttachmentHome::Ticket {
+            id: ticket.id,
+            reference: ticket.reference.clone(),
+            title: "Investigate screenshot".into(),
+            status: Status::Todo,
+            plan: None,
+        })
+    );
     assert_eq!(preview.usage.total, 4);
     let usage = serde_json::to_value(&preview.usage).unwrap();
     assert!(usage["entries"].as_array().unwrap().iter().any(
@@ -71,6 +81,45 @@ fn preview_names_shared_usage_without_flattening_documents_drafts_or_trash() {
         workspace.ticket_attachments(&ticket.reference).unwrap(),
         [file]
     );
+}
+
+#[test]
+fn preview_lists_every_place_with_saved_links_in_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let file = workspace
+        .import_attachment_bytes("image", "image.png", PNG, |_, _| true)
+        .unwrap();
+    let uri = workspace.attachment_uri(&file.id).unwrap();
+    let document = workspace
+        .create_document(Some("Analysis"), &format!("[Evidence]({uri})"))
+        .unwrap();
+    let mut last_ticket = None;
+    for number in 1..=24 {
+        let ticket = workspace
+            .create_ticket(&format!("Finding {number}"))
+            .unwrap();
+        workspace
+            .set_ticket_attachment(&ticket.reference, &file.id, true)
+            .unwrap();
+        last_ticket = Some(ticket.reference);
+    }
+
+    let preview = workspace
+        .attachment_preview(&workspace.attachment_workspace_id().unwrap(), &file.id)
+        .unwrap();
+    assert_eq!(preview.usage.total, 25);
+    assert_eq!(preview.usage.entries.len(), 25);
+    let entries = serde_json::to_value(&preview.usage.entries).unwrap();
+    assert!(entries.as_array().unwrap().iter().any(|entry| {
+        entry["label"] == "Analysis"
+            && entry["target"] == serde_json::json!({"kind":"document", "id":document.id})
+    }));
+    let last_ticket = last_ticket.unwrap();
+    assert!(entries.as_array().unwrap().iter().any(|entry| {
+        entry["label"] == format!("{last_ticket} · Finding 24")
+            && entry["target"] == serde_json::json!({"kind":"ticket", "id":last_ticket})
+    }));
 }
 
 #[test]

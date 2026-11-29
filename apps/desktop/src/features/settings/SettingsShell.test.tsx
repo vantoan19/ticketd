@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
 import { SettingsView } from "@/features/settings/SettingsView";
 import { SettingsNav } from "@/features/settings/SettingsNav";
 import { SettingsStateProvider } from "@/features/settings/settings-state";
@@ -125,18 +126,20 @@ function Settings({ initial = "appearance" }: { initial?: SettingsPageId }) {
   const [selected, setSelected] = useState<SettingsPageId>(initial);
   return (
     <TestReads>
-      <SettingsStateProvider onOpenPage={setSelected}>
-        <SettingsNav
-          selected={selected}
-          onSelect={setSelected}
-          onBack={() => {}}
-        />
-        <SettingsView
-          selected={selected}
-          onSelect={setSelected}
-          onRestore={async () => {}}
-        />
-      </SettingsStateProvider>
+      <RestorePointsProvider>
+        <SettingsStateProvider onOpenPage={setSelected}>
+          <SettingsNav
+            selected={selected}
+            onSelect={setSelected}
+            onBack={() => {}}
+          />
+          <SettingsView
+            selected={selected}
+            onSelect={setSelected}
+            onRestore={async () => {}}
+          />
+        </SettingsStateProvider>
+      </RestorePointsProvider>
     </TestReads>
   );
 }

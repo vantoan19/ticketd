@@ -1,4 +1,5 @@
 import { Channel } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { z } from "zod";
 import { BridgeFailure, invoke, structured, toFailure } from "./bridge-failure";
@@ -181,6 +182,14 @@ const sourceEntrySchema = lazySchema(() =>
   z.object({
     connector: connectorSchema,
     saved: savedSourceSchema.nullable(),
+    connection_presentation: z
+      .object({
+        target_labels: z.record(z.string(), z.string()),
+        open_url: z.string().nullable(),
+        open_label: z.string().optional(),
+        target_plural: z.string().optional(),
+      })
+      .optional(),
     next_id: z.string().optional(),
     development: z.boolean().optional(),
     unavailable: z.boolean().optional(),
@@ -312,7 +321,33 @@ const refreshEventSchema = lazySchema(() =>
     }),
   ]),
 );
+const refreshProgressSchema = lazySchema(() =>
+  z.object({
+    completed: z.number().int().nonnegative(),
+    total: z.number().int().nonnegative().nullish(),
+  }),
+);
+export type SourceRefreshProgress = z.infer<typeof refreshProgressSchema>;
+
+const refreshActivitySchema = lazySchema(() =>
+  z.object({
+    generation: z.number().int().nonnegative(),
+    finished: z.number().int().nonnegative(),
+    connections: z.record(z.string(), refreshProgressSchema.nullable()),
+  }),
+);
+export type SourceRefreshActivity = z.infer<typeof refreshActivitySchema>;
 type RefreshEvent = z.infer<typeof refreshEventSchema>;
+
+export async function onSourceRefreshActivity(
+  handler: (status: SourceRefreshActivity) => void,
+): Promise<() => void> {
+  if (!("__TAURI_INTERNALS__" in window)) return () => {};
+  return listen<unknown>("source-refresh-activity", (event) => {
+    const activity = refreshActivitySchema.safeParse(event.payload);
+    if (activity.success) handler(activity.data);
+  });
+}
 
 /** How a source is doing, as the core decides it. Clients only word it. */
 export const sourceHealthValues = [
@@ -447,6 +482,11 @@ export const sourcesClient = {
           ...(control && { refreshId: control.id, updates }),
         }),
       ),
+    );
+  },
+  async refreshActivity() {
+    return refreshActivitySchema.parse(
+      await structured(invoke("source_refresh_activity")),
     );
   },
   async cancelRefresh(refreshId: string) {

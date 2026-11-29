@@ -13,7 +13,7 @@ import {
   SettingsRow,
 } from "@/features/settings/layout/SettingsList";
 import type { FailureDescription } from "@/lib/api/describe-failure";
-import { type SyncStatus } from "@/lib/sync-api";
+import type { SyncProvider, SyncStatus } from "@/lib/sync-api";
 import { syncReview } from "@/lib/sync-review-api";
 import { SyncFailure as Failure } from "./SyncFailure";
 import { SyncConnected } from "./SyncConnected";
@@ -80,7 +80,9 @@ function StatusSkeleton() {
 /** Settings › Workspace sync, for Google Drive: setup until this Workspace syncs, then its settings. The page shell supplies the title. */
 export function SyncSettings({
   onReplaced,
+  setupProvider,
 }: {
+  setupProvider?: SyncProvider | undefined;
   /** Called after a download replaced this Workspace, to drop what described the old one. */
   onReplaced: () => Promise<void>;
 }) {
@@ -107,7 +109,12 @@ export function SyncSettings({
       {!status && <StatusSkeleton />}
       {status &&
         (status.connection === "not_connected" ? (
-          <SyncSetup intent={intent} onIntent={setIntent} />
+          <SyncSetup
+            key={setupProvider}
+            intent={intent}
+            onIntent={setIntent}
+            setupProvider={setupProvider}
+          />
         ) : status.connection === "choosing" ? (
           <Choose
             // Another account has other storage: nothing read, chosen or confirmed for the old one stays.
