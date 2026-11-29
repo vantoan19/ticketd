@@ -1720,6 +1720,300 @@ fn a_later_revocation_hides_cached_observations_after_the_clock_moves_back() {
     assert_eq!(recovered.observation.unwrap().last_checked_at, recovered_at);
 }
 
+fn pause_response(
+    endpoint: &'static str,
+    transport: impl HttpTransport,
+) -> (impl HttpTransport, mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let (in_flight, started) = mpsc::channel();
+    let (release, may_reply) = mpsc::channel();
+    let may_reply = Mutex::new(may_reply);
+    let blocked = move |request: &HttpRequest| {
+        if request.url.ends_with(endpoint) {
+            in_flight.send(()).unwrap();
+            may_reply
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+        }
+        transport.send(request, Duration::ZERO)
+    };
+    (blocked, started, release)
+}
+
+#[test]
+fn a_delayed_401_returns_the_newer_verified_observation() {
+    use chrono::{TimeDelta, Utc};
+
+    use crate::pull_requests::GithubPullRequestRefresher;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("work.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let (transport, started, respond) = pause_response("/graphql", |request: &HttpRequest| {
+        if request.url.ends_with("/user") {
+            return PrivatePullRequest.send(request, Duration::ZERO);
+        }
+        assert!(request.url.ends_with("/graphql"));
+        Ok(HttpResponse {
+            status: 401,
+            ..Default::default()
+        })
+    });
+    let old = github("delayed-pr-401", transport);
+    let new = github("delayed-pr-401", PrivatePullRequest);
+    let start = Utc::now();
+    let read = |time, workspace: &Workspace, mode, connector| {
+        GithubPullRequestRefresher::new(move || time)
+            .read_ticket(workspace, &ticket.reference, mode, connector)
+            .unwrap()
+            .remove(0)
+    };
+    std::thread::scope(|scope| {
+        let delayed = scope.spawn(|| {
+            read(
+                start,
+                &Workspace::open(&path).unwrap(),
+                GithubPullRequestRead::Refresh,
+                &old,
+            )
+        });
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        let newer = start - TimeDelta::minutes(1);
+        let observed = read(newer, &workspace, GithubPullRequestRead::Refresh, &new);
+        assert_eq!(
+            observed.observation.as_ref().unwrap().last_checked_at,
+            newer
+        );
+        respond.send(()).unwrap();
+        let delayed = delayed.join().unwrap();
+        let cached = read(newer, &workspace, GithubPullRequestRead::Cached, &new);
+        for watch in [delayed, cached] {
+            assert_eq!(watch.problem, None);
+            assert_eq!(watch.observation, observed.observation);
+            assert_eq!(watch.attempt_order, observed.attempt_order);
+        }
+    });
+}
+
+#[test]
+fn newer_verification_supersedes_an_older_401_even_when_the_pr_read_is_paused() {
+    use chrono::Utc;
+
+    use crate::{GithubPullRequestProblem, pull_requests::GithubPullRequestRefresher};
+
+    for revoke_before_verification in [true, false] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("work.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let ticket = linked_ticket(&mut workspace);
+        let (old_transport, old_started, respond_old) =
+            pause_response("/user", |request: &HttpRequest| {
+                assert!(request.url.ends_with("/user"));
+                Ok(HttpResponse {
+                    status: 401,
+                    ..Default::default()
+                })
+            });
+        let old = github("verification-order", old_transport);
+
+        let (new_transport, new_started, respond_new) =
+            pause_response("/user", |request: &HttpRequest| {
+                if request.url.ends_with("/user") {
+                    return PrivatePullRequest.send(request, Duration::ZERO);
+                }
+                assert!(request.url.ends_with("/graphql"));
+                assert!(request.headers.iter().any(|(name, value)| {
+                    name.eq_ignore_ascii_case("authorization") && value == "Bearer other"
+                }));
+                Ok(HttpResponse {
+                    status: 429,
+                    headers: [("retry-after".into(), "30".into())].into(),
+                    ..Default::default()
+                })
+            });
+        let new = GithubConnector::using_api(
+            DEFAULT_API_URL.into(),
+            Api::new(
+                |_, login, _| Ok(Secret::new(login.unwrap_or("verification-order"))),
+                new_transport,
+            ),
+        );
+        let (other, _) = new.pull_request_credential(Some("other")).unwrap();
+        assert!(
+            other
+                .read_pull_request(&crate::GithubPullRequest {
+                    repository: "upstream/repo".into(),
+                    number: 5,
+                })
+                .is_err()
+        );
+
+        let time = Utc::now();
+        let read = |workspace: &Workspace, mode, connector| {
+            GithubPullRequestRefresher::new(move || time)
+                .read_ticket(workspace, &ticket.reference, mode, connector)
+                .unwrap()
+                .remove(0)
+        };
+        let warm = github("verification-order", PrivatePullRequest);
+        let original = read(&workspace, GithubPullRequestRead::Refresh, &warm);
+        assert!(original.observation.is_some());
+        std::thread::scope(|scope| {
+            let oldest = scope.spawn(|| {
+                read(
+                    &Workspace::open(&path).unwrap(),
+                    GithubPullRequestRead::Refresh,
+                    &old,
+                )
+            });
+            old_started.recv_timeout(Duration::from_secs(10)).unwrap();
+            let newest = scope.spawn(|| {
+                read(
+                    &Workspace::open(&path).unwrap(),
+                    GithubPullRequestRead::Refresh,
+                    &new,
+                )
+            });
+            new_started.recv_timeout(Duration::from_secs(10)).unwrap();
+            if revoke_before_verification {
+                respond_old.send(()).unwrap();
+                let revoked = oldest.join().unwrap();
+                assert_eq!(
+                    revoked.problem,
+                    Some(GithubPullRequestProblem::GithubSignIn)
+                );
+                assert!(revoked.observation.is_none());
+                respond_new.send(()).unwrap();
+                let verified = newest.join().unwrap();
+                assert!(matches!(
+                    verified.problem,
+                    Some(GithubPullRequestProblem::RateLimited { .. })
+                ));
+                assert_eq!(
+                    read(&workspace, GithubPullRequestRead::Cached, &warm).problem,
+                    None
+                );
+                assert!(
+                    verified.observation.is_none(),
+                    "the revocation invalidated the original read"
+                );
+            } else {
+                respond_new.send(()).unwrap();
+                let verified = newest.join().unwrap();
+                assert!(matches!(
+                    verified.problem,
+                    Some(GithubPullRequestProblem::RateLimited { .. })
+                ));
+                assert_eq!(verified.observation, original.observation);
+                respond_old.send(()).unwrap();
+                let superseded = oldest.join().unwrap();
+                assert_eq!(superseded.problem, None);
+                assert_eq!(superseded.observation, original.observation);
+            }
+        });
+        let cached = read(&workspace, GithubPullRequestRead::Cached, &warm);
+        assert_eq!(cached.problem, None);
+        assert_eq!(
+            cached.observation,
+            if revoke_before_verification {
+                None
+            } else {
+                original.observation
+            }
+        );
+    }
+}
+
+#[test]
+fn an_in_flight_read_cannot_restore_a_revoked_observation() {
+    use chrono::Utc;
+
+    use crate::{GithubPullRequestProblem, pull_requests::GithubPullRequestRefresher};
+
+    for recover_before_read_finishes in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("work.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let ticket = linked_ticket(&mut workspace);
+        let other = workspace.create_ticket("Other pull request").unwrap();
+        workspace
+            .add_evidence(
+                &other.reference,
+                EvidenceInput {
+                    kind: EvidenceKind::PullRequest,
+                    name: "Other link".into(),
+                    value: "https://github.com/upstream/repo/pull/6".into(),
+                    editing_agent: None,
+                },
+            )
+            .unwrap();
+
+        let (transport, started, respond) = pause_response("/graphql", PrivatePullRequest);
+        let old = github("revoking-pr-read", transport);
+        let revoked = github("revoking-pr-read", |request: &HttpRequest| {
+            assert!(request.url.ends_with("/user"));
+            Ok(HttpResponse {
+                status: 401,
+                ..Default::default()
+            })
+        });
+        let online = github("revoking-pr-read", PrivatePullRequest);
+        let time = Utc::now();
+        let read = |workspace: &Workspace, reference: &str, mode, connector| {
+            GithubPullRequestRefresher::new(move || time)
+                .read_ticket(workspace, reference, mode, connector)
+                .unwrap()
+                .remove(0)
+        };
+        std::thread::scope(|scope| {
+            let old_read = scope.spawn(|| {
+                read(
+                    &Workspace::open(&path).unwrap(),
+                    &ticket.reference,
+                    GithubPullRequestRead::Refresh,
+                    &old,
+                )
+            });
+            started.recv_timeout(Duration::from_secs(10)).unwrap();
+            let revocation = read(
+                &workspace,
+                &ticket.reference,
+                GithubPullRequestRead::Refresh,
+                &revoked,
+            );
+            assert_eq!(
+                revocation.problem,
+                Some(GithubPullRequestProblem::GithubSignIn)
+            );
+            if recover_before_read_finishes {
+                let recovered = read(
+                    &workspace,
+                    &other.reference,
+                    GithubPullRequestRead::Refresh,
+                    &online,
+                );
+                assert!(recovered.observation.is_some());
+            }
+            respond.send(()).unwrap();
+            let old_result = old_read.join().unwrap();
+            let cached = read(
+                &workspace,
+                &ticket.reference,
+                GithubPullRequestRead::Cached,
+                &online,
+            );
+            let problem =
+                (!recover_before_read_finishes).then_some(GithubPullRequestProblem::GithubSignIn);
+            for watch in [old_result, cached] {
+                assert!(watch.observation.is_none());
+                assert_eq!(watch.problem, problem);
+            }
+        });
+    }
+}
+
 #[test]
 fn a_failed_pull_request_read_waits_for_the_normal_background_interval() {
     use std::sync::Arc;
