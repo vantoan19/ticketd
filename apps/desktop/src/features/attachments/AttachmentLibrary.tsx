@@ -269,8 +269,9 @@ function Library({
     const row = target
       .map((id) => id && rows.find((row) => row.dataset.id === id))
       .find(Boolean);
-    const matchingFile = rows.find((row) =>
-      target.includes(row.dataset.attachmentId),
+    const matchingFile = rows.find(
+      (row) =>
+        row.dataset.attachmentId && target.includes(row.dataset.attachmentId),
     );
     (row || matchingFile || search || searchTrigger.current)?.focus();
   }, [selection, searchInput]);
