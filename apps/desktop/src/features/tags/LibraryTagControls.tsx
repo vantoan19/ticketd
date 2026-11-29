@@ -11,6 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ChoiceList, type Choice } from "@/components/ui/choice-list";
 import { FilterChip } from "@/components/ui/badge";
+import { FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   DropdownMenuLabel,
@@ -88,19 +89,18 @@ type FileTypes = {
 export function LibraryTagFilterMenu({
   collection,
   filter,
-  vocabulary: knownVocabulary,
   onChange,
   fileTypes,
 }: {
   collection: TagCollection;
   filter: LibraryTagFilter | undefined;
-  vocabulary: TicketTagVocabulary | undefined;
   onChange: (filter: LibraryTagFilter | undefined) => void;
   fileTypes?: FileTypes;
 }) {
   const [open, setOpen] = useState(false);
-  const read = useLibraryTagDisplay(collection, open && !knownVocabulary);
-  const vocabulary = knownVocabulary ?? read.vocabulary;
+  const read = useLibraryTagDisplay(collection, open);
+  const { vocabulary } = read;
+  const loadingTags = !vocabulary && !read.failure;
   const [dimension, setDimension] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const groups = vocabulary?.groups ?? [];
@@ -269,9 +269,26 @@ export function LibraryTagFilterMenu({
             selected={selected}
             onSelect={choose}
             autoFocus={!dimension}
-            empty="No tags"
+            empty={types ? "No file types" : vocabulary ? "No tags" : null}
             {...(ordinary && { searchPlaceholder: "Search tags…" })}
+            notice={
+              loadingTags && !types ? (
+                <span role="status">Loading tags…</span>
+              ) : undefined
+            }
           />
+          {read.failure && !types && (
+            <FailureState
+              size="inline"
+              className="px-2 py-1"
+              failure={{ ...read.failure, action: "retry" }}
+              onRetry={() => void read.retry()}
+              detailsVariant="popover"
+              {...(vocabulary && {
+                label: "Can’t refresh. Showing the last list.",
+              })}
+            />
+          )}
         </div>
         <div className="flex items-center justify-between border-t p-1">
           <Button

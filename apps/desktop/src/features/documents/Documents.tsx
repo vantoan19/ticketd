@@ -1431,7 +1431,6 @@ export function Documents({
                 <LibraryTagFilterMenu
                   collection="documents"
                   filter={filter}
-                  vocabulary={tagDisplay.vocabulary}
                   onChange={chooseFilter}
                 />
                 {optionsMenu}

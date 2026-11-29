@@ -726,7 +726,6 @@ function Library({
             <LibraryTagFilterMenu
               collection="files"
               filter={tagFilter}
-              vocabulary={tagDisplay.vocabulary}
               onChange={chooseTagFilter}
               fileTypes={{
                 options: Object.entries(FILE_TYPE_LABELS).map(

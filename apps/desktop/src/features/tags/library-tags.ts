@@ -11,11 +11,15 @@ export function useLibraryTagDisplay(
   collection: TagCollection,
   enabled = true,
 ) {
-  const { value } = useRead(ticketTagVocabularyRead, enabled ? null : skip);
-  return useMemo(() => {
+  const { value, failure, retry } = useRead(
+    ticketTagVocabularyRead,
+    enabled ? null : skip,
+  );
+  const display = useMemo(() => {
     const vocabulary = tagVocabularyForCollection(value, collection);
     return { ...ticketTagDisplay(vocabulary), vocabulary };
   }, [collection, value]);
+  return { ...display, failure, retry };
 }
 
 /** Let an accessory or a layer opened from it handle Escape before the library. */
