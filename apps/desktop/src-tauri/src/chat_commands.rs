@@ -547,6 +547,14 @@ pub fn chat_folder_project(
     bridge.chats.folder_project(&path)
 }
 
+#[tauri::command(async)]
+pub fn chat_worktree_branch_choices(
+    bridge: State<'_, ChatBridge>,
+    path: String,
+) -> Outcome<Option<ticketd_core::WorktreeBranchChoices>> {
+    bridge.chats.worktree_branch_choices(&path)
+}
+
 #[tauri::command]
 pub async fn chat_create(bridge: State<'_, ChatBridge>, input: NewChatInput) -> Outcome<Created> {
     bridge.chats.create(input).await

@@ -161,6 +161,7 @@ impl Error {
             | Self::ChatTrashed(_)
             | Self::ChatSubmissionUnresolved(_)
             | Self::Chat(_)
+            | Self::Worktree(_)
             | Self::Backup(_)
             | Self::LegacyEffortWorkspace
             | Self::Serialization(_)

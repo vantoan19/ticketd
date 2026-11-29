@@ -1203,6 +1203,20 @@ impl ChatHost {
             .map_err(|_| HostError::Quitting)
     }
 
+    /// Waits for a viable first session before the caller saves its first input.
+    /// A retry can use a session that already started.
+    pub async fn prepare_first_send(
+        &self,
+        chat_id: &str,
+        settings: StartSettings,
+    ) -> Result<(), HostError> {
+        self.ask(chat_id, |reply| Command::PrepareFirstSend {
+            settings,
+            reply,
+        })
+        .await
+    }
+
     /// What the harness offers before any session: models, efforts, permissions.
     pub async fn options(
         &self,

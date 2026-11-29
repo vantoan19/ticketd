@@ -1426,3 +1426,16 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 
 ## 116
 (no table, column, trigger or unique index changes)
+
+## 117
++ table chat_worktrees
++ table managed_worktrees
++ column chat_worktrees.chat_id
++ column chat_worktrees.worktree_id
++ column managed_worktrees.branch
++ column managed_worktrees.creation
++ column managed_worktrees.id
++ column managed_worktrees.path
++ column managed_worktrees.project_id
++ column managed_worktrees.ready
++ column managed_worktrees.ticket_id

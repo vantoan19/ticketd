@@ -143,6 +143,9 @@ A Todo ticket that is not in the trash and has unresolved blocking dependencies.
 A repository associated with tickets, with an explicit identity preserved across repository moves and renames. Multiple local checkouts of the same repository represent the same project. A Project remote can identify its hosted repository.
 _Avoid_: Work grouping
 
+**Managed worktree**:
+A linked Git checkout created by ticketd for a Project on this device. It has a stable identity tied to its specific local Git repository and can be linked to a ticket.
+
 **Archived Project**:
 A Project set aside from active use that can be restored to Active. It keeps its identity and existing links.
 

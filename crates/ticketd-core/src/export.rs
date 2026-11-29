@@ -240,6 +240,10 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
         "chat_step_windows",
         "bookkeeping for crediting CLI writes to the sub-agent whose shell Step was running",
     ),
+    (
+        "chat_worktrees",
+        "Chat associations with checkouts owned by this device",
+    ),
     ("device", "this installation's device code and counter"),
     ("document_fts", "a search index derived from Documents"),
     (
@@ -364,6 +368,10 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
     (
         "workspace_events",
         "the device-local event log Automations read; kept 90 days",
+    ),
+    (
+        "managed_worktrees",
+        "device-local Git checkout paths and ownership evidence",
     ),
 ];
 

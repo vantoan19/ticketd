@@ -912,6 +912,11 @@ shows its setup and skill status with usage marked “Not reported.”
   folder is missing, New Chat opens on Scratch. If an existing Chat's folder
   goes missing, it can continue in another Project checkout or a folder chosen
   through the system chooser.
+- **New worktree.** In New Chat, opt in beside a registered Git folder to
+  create a linked checkout from the Project's default branch or another local
+  branch or commit. The branch name is editable. First Send creates the checkout
+  and starts the agent there. If creation or launch fails, the prompt stays in
+  the draft. Retry uses the checkout already created for that send.
 - **Workflow guide.** The guide in use goes with the first message of a new Chat,
   including a Chat with no linked records or a Chat started by an Automation.
   The Chat keeps that copy for later context sends. The context Step names the

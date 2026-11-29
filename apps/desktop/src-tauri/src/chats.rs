@@ -22,7 +22,8 @@ use ticketd_core::{
     BackupCheck, Chat, ChatAgentChange, ChatAttachmentContent, ChatCreationReplay, ChatDelivery,
     ChatInputStanding, ChatItem, ChatLink, ChatLinkKind, ChatListFilter, ChatMessage, ChatOwner,
     ChatQueueEdit, ChatRecord, ChatRole, ChatStartPicks, ChatSubmissionIntent, ChatTurnState,
-    MAX_BACKUP_FILE_BYTES, NewChat, Project, ReviewHandoff, Workspace, WorkspaceGuard,
+    MAX_BACKUP_FILE_BYTES, NewChat, NewManagedWorktree, Project, ReviewHandoff, Workspace,
+    WorkspaceGuard, WorktreeBranchChoices,
 };
 use tokio::sync::{oneshot, watch};
 
@@ -213,6 +214,8 @@ pub struct NewChatInput {
     pub harness_id: String,
     /// `None` asks for a managed folder.
     pub folder: Option<String>,
+    #[serde(default)]
+    pub new_worktree: Option<NewManagedWorktree>,
     pub links: Vec<LinkRef>,
     pub message: String,
     #[serde(default)]
@@ -1719,6 +1722,10 @@ impl Chats {
             }))
     }
 
+    pub fn worktree_branch_choices(&self, path: &str) -> Outcome<Option<WorktreeBranchChoices>> {
+        Ok(self.workspace()?.worktree_branch_choices(Path::new(path))?)
+    }
+
     /// How many Chats outside the trash already use the folder.
     pub fn folder_use(&self, path: &str) -> Outcome<usize> {
         let workspace = self.workspace()?;
@@ -1735,12 +1742,12 @@ impl Chats {
 
     /// Creates a Chat and sends its first message. Repeating `command_id` finds the Chat
     /// and the message an earlier try saved instead of making them again.
-    pub async fn create(&self, input: NewChatInput) -> Outcome<Created> {
+    pub async fn create(self: &Arc<Self>, input: NewChatInput) -> Outcome<Created> {
         let generation = lock(&self.restore_state).generation;
         let host = self.host()?;
-        let command_id = uuid::Uuid::parse_str(&input.command_id)
-            .map_err(|_| failed("the request id must be a UUID"))?
-            .to_string();
+        let request_id = uuid::Uuid::parse_str(&input.command_id)
+            .map_err(|_| failed("the request id must be a UUID"))?;
+        let command_id = request_id.to_string();
         let create = format!("{command_id}:chat");
         let first = format!("{command_id}:first");
         let picks = StartSettings {
@@ -1754,18 +1761,36 @@ impl Chats {
             effort: picks.effort.as_deref(),
             permission: picks.permission.as_deref(),
         };
+        let new_worktree = match (&input.folder, input.new_worktree) {
+            (Some(source), Some(options)) => Some((PathBuf::from(source), options)),
+            (None, Some(_)) => {
+                return Err(failed(
+                    "Choose a registered Git Project folder to create a worktree.",
+                ));
+            }
+            (_, None) => None,
+        };
         let (new_chat, attachments, legacy_saved) = {
             let workspace = self.workspace()?;
+            let has_receipt = workspace.has_chat_creation_receipt(&create)?;
             // Beside the Workspace, one folder per Chat, named by the request.
-            let execution_folder = match &input.folder {
-                Some(path) => path.clone(),
-                None => managed_chat_folders(&workspace)?
+            let worktree_path = if has_receipt && let Some((source, options)) = &new_worktree {
+                let path = workspace
+                    .replay_managed_worktree_path(request_id, source, options)?
+                    .ok_or_else(|| ticketd_core::Error::RequestConflict(create.clone()))?;
+                Some(path.to_string_lossy().into_owned())
+            } else {
+                None
+            };
+            let execution_folder = match (&input.folder, worktree_path) {
+                (_, Some(path)) => path,
+                (Some(path), None) => path.clone(),
+                (None, None) => managed_chat_folders(&workspace)?
                     .join(&command_id)
                     .to_string_lossy()
                     .into_owned(),
             };
             let attachment_title = input.attachments.first().map(|file| file.name.clone());
-            let has_receipt = workspace.has_chat_creation_receipt(&create)?;
             let new_limit = (!has_receipt && !input.attachments.is_empty())
                 .then(|| workspace.attachment_upload_limit())
                 .transpose()?;
@@ -1816,6 +1841,11 @@ impl Chats {
                     ChatCreationReplay::Exact(chat) => (chat, true),
                     ChatCreationReplay::Legacy(chat) => (chat, false),
                 };
+                if workspace.chat_worktree_id(&chat.id)?
+                    != new_worktree.as_ref().map(|_| request_id)
+                {
+                    return Err(ticketd_core::Error::RequestConflict(create.clone()).into());
+                }
                 if workspace
                     .replay_chat_input_replacing(
                         &first,
@@ -1846,7 +1876,7 @@ impl Chats {
                     return Err(ticketd_core::Error::UploadLimit { limit }.into());
                 }
             }
-            if legacy_saved.is_none() && !new_chat.folder_managed {
+            if legacy_saved.is_none() && !new_chat.folder_managed && new_worktree.is_none() {
                 folder_argument(&new_chat.execution_folder)?;
             }
             (new_chat, attachments, legacy_saved)
@@ -1872,19 +1902,59 @@ impl Chats {
                 )));
             }
         }
-        let chat = {
+        let in_worktree = new_worktree.is_some();
+        let (chat, attachments, message) = if let Some((source, options)) = new_worktree {
+            let chats = Arc::clone(self);
+            let settings = picks.clone();
+            tokio::task::spawn_blocking(move || -> Outcome<_> {
+                let _fence = chats.new_chat_save_fence(generation)?;
+                let mut workspace = chats.workspace()?;
+                let mut new_chat = new_chat;
+                workspace.validate_chat_links(&new_chat.links)?;
+                if input.message.trim().is_empty() && attachments.is_empty() {
+                    return Err(failed("Enter a message or attach a file before sending."));
+                }
+                let ticket = new_chat
+                    .links
+                    .iter()
+                    .find(|link| link.kind == ChatLinkKind::Ticket);
+                let checkout = workspace.create_managed_worktree(
+                    request_id,
+                    &source,
+                    ticket.map(|link| link.id.as_str()),
+                    &options,
+                )?;
+                new_chat.execution_folder = checkout.path.to_string_lossy().into_owned();
+                let chat = workspace.create_chat_for_first_message_in_worktree(
+                    &create,
+                    new_chat,
+                    ChatStartPicks {
+                        model: settings.model.as_deref(),
+                        effort: settings.effort.as_deref(),
+                        permission: settings.permission.as_deref(),
+                    },
+                    &input.message,
+                    &attachments,
+                    checkout.id,
+                )?;
+                Ok((chat, attachments, input.message))
+            })
+            .await
+            .map_err(|_| failed("Preparing the worktree stopped. Try again."))??
+        } else {
             let _fence = self.new_chat_save_fence(generation)?;
             if let Some(created) = legacy_saved {
                 return Ok(created);
             }
-            // The Chat is stored first: a request the core refuses leaves no folder behind.
-            self.workspace()?.create_chat_for_first_message(
+            // The Chat is stored first: a request the core refuses leaves no scratch folder behind.
+            let chat = self.workspace()?.create_chat_for_first_message(
                 &create,
                 new_chat,
                 requested,
                 &input.message,
                 &attachments,
-            )?
+            )?;
+            (chat, attachments, input.message)
         };
         let created = |send_error| Created {
             chat_id: chat.id.clone(),
@@ -1899,22 +1969,35 @@ impl Chats {
                 chat.execution_folder
             ))));
         }
-        if !picks.is_empty() {
+        if in_worktree {
+            host.prepare_first_send(&chat.id, picks)
+                .await
+                .map_err(|error| {
+                    failed(format!(
+                        "The agent couldn’t start in {}. {error}",
+                        chat.execution_folder
+                    ))
+                })?;
+        } else if !picks.is_empty() {
             host.start_with(&chat.id, picks)
                 .await
                 .map_err(ChatFailure::from)?;
         }
-        let sent = host.send_with_attachments(
-            &chat.id,
-            Some(&first),
-            &input.message,
-            SendMode::Auto,
-            attachments,
-        );
+        let sent = host
+            .send_with_attachments(
+                &chat.id,
+                Some(&first),
+                &message,
+                SendMode::Auto,
+                attachments,
+            )
+            .await;
+        if in_worktree {
+            sent.map_err(ChatFailure::from)?;
+            return Ok(created(None));
+        }
         Ok(created(
-            sent.await
-                .err()
-                .map(|error| ChatFailure::from(error).message),
+            sent.err().map(|error| ChatFailure::from(error).message),
         ))
     }
 

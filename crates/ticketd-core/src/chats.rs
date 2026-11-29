@@ -2679,11 +2679,47 @@ impl Workspace {
         text: &str,
         files: &[ChatAttachmentContent],
     ) -> Result<Chat, Error> {
+        self.create_chat_for_first_message_at(command_id, chat, picks, text, files, None)
+    }
+
+    /// Creates the Chat and attaches the stable checkout ID in the same transaction.
+    pub fn create_chat_for_first_message_in_worktree(
+        &mut self,
+        command_id: &str,
+        chat: NewChat,
+        picks: ChatStartPicks<'_>,
+        text: &str,
+        files: &[ChatAttachmentContent],
+        worktree_id: Uuid,
+    ) -> Result<Chat, Error> {
+        self.create_chat_for_first_message_at(
+            command_id,
+            chat,
+            picks,
+            text,
+            files,
+            Some(worktree_id),
+        )
+    }
+
+    fn create_chat_for_first_message_at(
+        &mut self,
+        command_id: &str,
+        chat: NewChat,
+        picks: ChatStartPicks<'_>,
+        text: &str,
+        files: &[ChatAttachmentContent],
+        worktree_id: Option<Uuid>,
+    ) -> Result<Chat, Error> {
         let (request, settings_only, legacy) = creation_requests(&chat, picks, text, files);
         self.chat_write(|connection| {
             if let Some(ChatCreationReplay::Exact(chat) | ChatCreationReplay::Legacy(chat)) =
                 replay_chat_creation(connection, command_id, &request, &settings_only, &legacy)?
             {
+                if crate::managed_worktrees::chat_worktree_id(connection, &chat.id)? != worktree_id
+                {
+                    return Err(Error::RequestConflict(command_id.to_owned()));
+                }
                 return Ok(chat);
             }
             if text.trim().is_empty() && files.is_empty() {
@@ -2695,8 +2731,20 @@ impl Workspace {
                     file.ensure_fits(limit)?;
                 }
             }
-            create_chat_with_request(connection, Some(command_id), chat, request)
+            let created = create_chat_with_request(connection, Some(command_id), chat, request)?;
+            if let Some(id) = worktree_id {
+                crate::managed_worktrees::attach_chat(connection, &created, id)?;
+            }
+            Ok(created)
         })
+    }
+
+    /// Preflight before allocating an external resource for a first send.
+    pub fn validate_chat_links(&self, links: &[ChatLink]) -> Result<(), Error> {
+        for link in links {
+            ensure_link_target(&self.connection, link)?;
+        }
+        Ok(())
     }
 
     pub fn chat(&self, id: &str) -> Result<Chat, Error> {

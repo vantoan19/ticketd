@@ -33,6 +33,7 @@ const hostPrefixes = [
   /^sync:\s*/i,
   /^backup or restore failed:\s*/i,
   /^invalid chat record:\s*/i,
+  /^worktree:\s*/i,
   /^invalid batch:\s*/i,
   /^batch operation \d+:\s*/i,
 ];

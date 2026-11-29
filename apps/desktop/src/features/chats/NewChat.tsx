@@ -31,6 +31,8 @@ import {
   type HarnessOptions,
   type HarnessStatus,
   type LinkedRecord,
+  type NewWorktree,
+  type WorktreeBranchChoices,
   type Suggestion,
   type ProjectRef,
 } from "@/features/chats/client";
@@ -59,6 +61,7 @@ import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
 import { suggestionFill } from "@/features/chats/suggestion-fill";
 import { Suggestions } from "@/features/chats/Suggestions";
 import { NewChatGuide } from "@/features/chats/NewChatGuide";
+import { WorktreeControls } from "@/features/chats/WorktreeControls";
 import { NewChatControls } from "@/features/chats/ComposerControls";
 import {
   NO_PICK,
@@ -78,6 +81,11 @@ import type { Project } from "@/lib/api/client";
 import { askForNotifications } from "@/lib/notification-permission";
 import { withoutVerbatim } from "@/lib/paths";
 import { loadPreferences } from "@/lib/preferences";
+
+function suggestBranch(reference: string) {
+  const suffix = crypto.randomUUID().slice(0, 8);
+  return `ticketd/${reference ? `${reference.toLowerCase()}-` : ""}chat-${suffix}`;
+}
 
 const pickParameters = ({ model, effort, permission }: Pick) => ({
   ...(model && { model }),
@@ -156,6 +164,22 @@ export function NewChat({
   }));
   /** null is the managed folder ticketd keeps for the Chat. */
   const [folder, setFolder] = useState(initialFolder.path);
+  const [worktreeDraft, setWorktreeDraft] = useState<{
+    folder: string;
+    enabled: boolean;
+    options: NewWorktree;
+  } | null>(() =>
+    pendingCreate?.request.folder && pendingCreate.request.new_worktree
+      ? {
+          folder: pendingCreate.request.folder,
+          enabled: true,
+          options: pendingCreate.request.new_worktree,
+        }
+      : null,
+  );
+  const [suggestedBranch] = useState(() =>
+    suggestBranch(start && "ticket" in start ? start.ticket.reference : ""),
+  );
   const chooseFolder = (path: string | null) => {
     rememberFolderChoice(path);
     setFolder(path);
@@ -271,6 +295,33 @@ export function NewChat({
     };
   }, [client, folder, workspaceChange]);
   const project = projectOf?.folder === folder ? projectOf.project : null;
+  const [worktreeChoices, setWorktreeChoices] = useState<{
+    folder: string;
+    choices: WorktreeBranchChoices | null;
+  } | null>(null);
+  useEffect(() => {
+    if (!folder) return;
+    let current = true;
+    void client.worktreeBranchChoices(folder).then(
+      (choices) => current && setWorktreeChoices({ folder, choices }),
+      () => current && setWorktreeChoices({ folder, choices: null }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [client, folder, seenFocus, workspaceChange]);
+  const branchChoices =
+    worktreeChoices?.folder === folder ? worktreeChoices.choices : null;
+  const configured = worktreeDraft?.folder === folder ? worktreeDraft : null;
+  const worktreeOptions =
+    configured?.options ??
+    (branchChoices && {
+      base_ref: branchChoices.default_ref,
+      branch: suggestedBranch,
+    });
+  const worktreeEnabled = configured?.enabled ?? false;
+  const creatingWorktree =
+    saving && Boolean(pendingCreate?.request.new_worktree);
   // A folder restored from context or preferences may have moved since then.
   useEffect(() => {
     if (!folder || folder !== initialFolder.path || !initialFolder.check)
@@ -430,7 +481,9 @@ export function NewChat({
     } catch (reason) {
       draft.setPendingCreate({
         ...pending,
-        failure: describeFailure(reason, "start the Chat"),
+        failure: describeFailure(reason, "start the Chat", {
+          readable: Boolean(request.new_worktree),
+        }),
       });
       throw reason;
     }
@@ -517,7 +570,11 @@ export function NewChat({
                 }
                 controls={(text, hasAttachments) => ({
                   send: "send",
-                  enabled: ready && (text.trim() !== "" || hasAttachments),
+                  enabled:
+                    ready &&
+                    (!worktreeEnabled ||
+                      Boolean(worktreeOptions?.branch.trim())) &&
+                    (text.trim() !== "" || hasAttachments),
                 })}
                 leading={
                   <NewChatControls
@@ -556,6 +613,13 @@ export function NewChat({
                   const requestInput = {
                     harness_id: harness.id,
                     folder,
+                    ...(worktreeEnabled &&
+                      worktreeOptions && {
+                        new_worktree: {
+                          base_ref: worktreeOptions.base_ref,
+                          branch: worktreeOptions.branch.trim(),
+                        },
+                      }),
                     // Mentioned and quoted records link with the first message (21.4).
                     links: [
                       ...chosen,
@@ -614,59 +678,83 @@ export function NewChat({
               />
             </div>
             <div className="chat-chips">
-              <DropdownMenu>
-                <Tooltip
-                  content={
-                    folder
-                      ? project
-                        ? `${project.title} · ${withoutVerbatim(folder)}`
-                        : withoutVerbatim(folder)
-                      : "A new empty folder kept by ticketd"
-                  }
-                >
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      aria-label={
-                        folder
-                          ? `Folder: ${withoutVerbatim(folder)}`
-                          : SCRATCH_FOLDER
-                      }
-                    >
-                      {project ? (
-                        <ProjectIcon project={project} />
-                      ) : (
-                        <Folder aria-hidden />
-                      )}
-                      <span className="chat-folder-label">
-                        {folderName ? (
-                          <>
-                            <span className="chat-folder-prefix">Folder:</span>{" "}
-                            {folderName}
-                          </>
+              <div className="flex min-w-0 items-center gap-1">
+                <DropdownMenu>
+                  <Tooltip
+                    content={
+                      folder
+                        ? project
+                          ? `${project.title} · ${withoutVerbatim(folder)}`
+                          : withoutVerbatim(folder)
+                        : "A new empty folder kept by ticketd"
+                    }
+                  >
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        className="min-w-0 shrink"
+                        disabled={saving}
+                        aria-label={
+                          folder
+                            ? `Folder: ${withoutVerbatim(folder)}`
+                            : SCRATCH_FOLDER
+                        }
+                      >
+                        {project ? (
+                          <ProjectIcon project={project} />
                         ) : (
-                          SCRATCH_FOLDER
+                          <Folder aria-hidden />
                         )}
-                      </span>
-                      <ChevronDown aria-hidden />
-                    </Button>
-                  </DropdownMenuTrigger>
-                </Tooltip>
-                <DropdownMenuContent align="start" className="w-72">
-                  <ChatFolderChoices
-                    draft={{
-                      folder,
-                      recent,
-                      onScratch: () => chooseFolder(null),
-                    }}
-                    onPick={chooseFolder}
-                    onBrowseError={(reason) =>
-                      setFailure(chatFailure(reason, "choose the folder"))
+                        <span className="chat-folder-label truncate">
+                          {folderName ? (
+                            <>
+                              <span className="chat-folder-prefix">
+                                Folder:
+                              </span>{" "}
+                              {folderName}
+                            </>
+                          ) : (
+                            SCRATCH_FOLDER
+                          )}
+                        </span>
+                        <ChevronDown aria-hidden />
+                      </Button>
+                    </DropdownMenuTrigger>
+                  </Tooltip>
+                  <DropdownMenuContent align="start" className="w-72">
+                    <ChatFolderChoices
+                      draft={{
+                        folder,
+                        recent,
+                        onScratch: () => chooseFolder(null),
+                      }}
+                      onPick={chooseFolder}
+                      onBrowseError={(reason) =>
+                        setFailure(chatFailure(reason, "choose the folder"))
+                      }
+                    />
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                {folder && branchChoices && worktreeOptions && (
+                  <WorktreeControls
+                    choices={branchChoices}
+                    options={worktreeOptions}
+                    enabled={worktreeEnabled}
+                    disabled={saving}
+                    onToggle={(enabled) =>
+                      setWorktreeDraft({
+                        folder,
+                        enabled,
+                        options: worktreeOptions,
+                      })
+                    }
+                    onOptions={(options) =>
+                      setWorktreeDraft({ folder, enabled: true, options })
                     }
                   />
-                </DropdownMenuContent>
-              </DropdownMenu>
+                )}
+              </div>
               {currentLinks.map((record) => (
                 <RecordChip
                   key={`${record.kind}:${record.id}`}
@@ -752,6 +840,11 @@ export function NewChat({
                 harness={harness.name}
                 onAction={() => setProbe((count) => count + 1)}
               />
+            )}
+            {creatingWorktree && (
+              <p className="chat-fine" role="status">
+                Preparing worktree and starting the agent…
+              </p>
             )}
             {shownFailure && (
               <FailureAlert

@@ -79,6 +79,10 @@ pub use retry::{WriteRequest, WriteResult};
 mod graph;
 mod hierarchy;
 pub use graph::{DependencyGraph, GraphEdge, GraphNode};
+mod managed_worktrees;
+pub use managed_worktrees::{
+    ManagedWorktree, NewManagedWorktree, WorktreeAvailability, WorktreeBranchChoices,
+};
 mod project_remote;
 mod projects;
 mod relationships;
@@ -289,6 +293,8 @@ pub enum Error {
         "input '{0}' already has a submission that may have been delivered; it is not submitted again"
     )]
     ChatSubmissionUnresolved(String),
+    #[error("worktree: {0}")]
+    Worktree(String),
     #[error("invalid Chat record: {0}")]
     Chat(String),
     #[error("backup or restore failed: {0}")]

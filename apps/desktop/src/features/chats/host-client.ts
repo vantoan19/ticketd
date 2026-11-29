@@ -23,6 +23,7 @@ import {
   type ChatClient,
   type LinkedRecord,
   projectRefSchema,
+  worktreeBranchChoicesSchema,
 } from "@/features/chats/client";
 import { projectSchema } from "@/lib/api/client";
 import { typedReference } from "@/features/tickets/ticket-references";
@@ -240,6 +241,10 @@ export function createHostChatClient(
       projectRefSchema
         .nullable()
         .parse(await call("chat_folder_project", { path })),
+    worktreeBranchChoices: async (path) =>
+      worktreeBranchChoicesSchema
+        .nullable()
+        .parse(await call("chat_worktree_branch_choices", { path })),
     folderUse: async (path) =>
       z
         .number()

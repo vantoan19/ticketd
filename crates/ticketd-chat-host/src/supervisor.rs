@@ -150,6 +150,10 @@ pub(crate) enum Command {
     },
     /// The person's New Chat picks, for the next new session this Chat opens.
     StartWith(StartSettings),
+    PrepareFirstSend {
+        settings: StartSettings,
+        reply: Reply<()>,
+    },
     Changed,
     /// The Chat's links were changed; the session is given the new context.
     LinksChanged,
@@ -1092,6 +1096,9 @@ impl Supervisor {
                 let _ = reply.send(Ok(self.change_setting(setting, value)));
             }
             Command::StartWith(settings) => self.start_settings = settings,
+            Command::PrepareFirstSend { settings, reply } => {
+                self.prepare_first_send(settings, reply).await;
+            }
             Command::LinksChanged => self.refresh_context(ContextRefreshScope::NextTurn),
             // Views read the Chat again even when no record changed: what they show
             // can depend on the folder too, such as its branch.
@@ -2346,6 +2353,33 @@ impl Supervisor {
                 reply,
             });
         });
+    }
+
+    async fn prepare_first_send(&mut self, settings: StartSettings, reply: Reply<()>) {
+        if self.runtime.is_some() {
+            let _ = reply.send(Ok(()));
+            return;
+        }
+        if self.opening.is_some() {
+            let _ = reply.send(Err(HostError::Busy));
+            return;
+        }
+        let ready = async {
+            self.recover_storage()?;
+            self.confirm_permission_restart_cleanup().await?;
+            self.chat_for_resume().map_err(HostError::from)
+        }
+        .await;
+        let chat = match ready {
+            Ok(chat) => chat,
+            Err(error) => {
+                let _ = reply.send(Err(error));
+                return;
+            }
+        };
+        self.start_settings = settings;
+        let (session, origin, preamble) = native_session(&chat);
+        self.open(&chat, session, origin, preamble, Some(reply));
     }
 
     async fn resume(&mut self, mode: ResumeMode, reply: Reply<()>) {

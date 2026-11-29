@@ -1,0 +1,277 @@
+#![allow(clippy::unwrap_used)] // Integration fixture setup and assertions.
+
+use std::{path::Path, process::Command};
+
+use tempfile::TempDir;
+use ticketd_core::{NewManagedWorktree, Workspace};
+use uuid::Uuid;
+
+fn git(path: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+#[test]
+fn a_first_send_creates_the_chosen_ref_once_and_ownership_survives_reopening() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    std::fs::create_dir(&source).unwrap();
+    git(&source, &["init", "-b", "main"]);
+    git(
+        &source,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--allow-empty",
+            "--no-gpg-sign",
+            "-m",
+            "main",
+        ],
+    );
+    git(&source, &["branch", "another"]);
+    git(
+        &source,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--allow-empty",
+            "--no-gpg-sign",
+            "-m",
+            "second",
+        ],
+    );
+    let selected_commit = git(&source, &["rev-parse", "another"]);
+    let db = temp.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    let project = workspace
+        .create_project("Example", source.to_str().unwrap())
+        .unwrap();
+    let choices = workspace.worktree_branch_choices(&source).unwrap().unwrap();
+    assert_eq!(choices.default_ref, "refs/heads/main");
+    assert!(
+        choices
+            .local_branches
+            .iter()
+            .any(|branch| branch == "another")
+    );
+    let id = Uuid::new_v4();
+    let options = NewManagedWorktree {
+        base_ref: "refs/heads/another".to_owned(),
+        branch: "ticketd/experiment".to_owned(),
+    };
+
+    let checkout = workspace
+        .create_managed_worktree(id, &source, None, &options)
+        .unwrap();
+    assert_eq!(checkout.project_id, project.id);
+    assert_eq!(git(&checkout.path, &["rev-parse", "HEAD"]), selected_commit);
+    assert_eq!(
+        git(&checkout.path, &["branch", "--show-current"]),
+        "ticketd/experiment"
+    );
+    drop(workspace);
+
+    let workspace = Workspace::open(&db).unwrap();
+    let retried = workspace
+        .create_managed_worktree(id, &source, None, &options)
+        .unwrap();
+    assert_eq!(retried, checkout);
+    assert_eq!(workspace.managed_worktrees().unwrap(), [checkout]);
+    assert_eq!(
+        git(&source, &["worktree", "list", "--porcelain"])
+            .lines()
+            .filter(|line| line.starts_with("worktree "))
+            .count(),
+        2
+    );
+}
+
+fn repository(path: &Path) {
+    std::fs::create_dir(path).unwrap();
+    git(path, &["init", "-b", "main"]);
+    std::fs::write(path.join("tracked.txt"), "first").unwrap();
+    git(path, &["add", "tracked.txt"]);
+    git(
+        path,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--no-gpg-sign",
+            "-m",
+            "first",
+        ],
+    );
+}
+
+#[test]
+fn parallel_attempts_use_their_registered_clones_and_stay_in_the_archived_inventory() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    repository(&source);
+    let another = temp.path().join("clone");
+    git(temp.path(), &["clone", "--no-hardlinks", "source", "clone"]);
+    git(&another, &["branch", "release"]);
+    let db = temp.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    let project = workspace
+        .create_project("Example", source.to_str().unwrap())
+        .unwrap();
+    workspace
+        .register_checkout(&project.id, another.to_str().unwrap())
+        .unwrap();
+    assert!(
+        workspace
+            .worktree_branch_choices(temp.path())
+            .unwrap()
+            .is_none()
+    );
+    let (one, two) = std::thread::scope(|scope| {
+        let attempt = |source: &Path, reference: &str, branch: &str| {
+            Workspace::open(&db)
+                .unwrap()
+                .create_managed_worktree(
+                    Uuid::new_v4(),
+                    source,
+                    None,
+                    &NewManagedWorktree {
+                        base_ref: reference.to_owned(),
+                        branch: branch.to_owned(),
+                    },
+                )
+                .unwrap()
+        };
+        let source = &source;
+        let another = &another;
+        let one = scope.spawn(move || attempt(source, "main", "ticketd/one"));
+        let two = scope.spawn(move || attempt(another, "release", "ticketd/two"));
+        (one.join().unwrap(), two.join().unwrap())
+    });
+    assert_ne!(one.id, two.id);
+    assert_ne!(one.path, two.path);
+    assert_eq!(git(&source, &["branch", "--list", "ticketd/two"]), "");
+    assert_eq!(git(&another, &["branch", "--list", "ticketd/one"]), "");
+    workspace.set_project_archived(&project.id, true).unwrap();
+    let inventory = workspace.managed_worktrees().unwrap();
+    assert_eq!(inventory.len(), 2);
+    assert!(inventory.contains(&one) && inventory.contains(&two));
+}
+
+#[test]
+fn a_moved_or_replaced_worktree_cannot_be_reused_by_a_first_send_retry() {
+    use ticketd_core::WorktreeAvailability::{Missing, Moved, Unverified};
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    repository(&source);
+    let db = temp.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    workspace
+        .create_project("Example", source.to_str().unwrap())
+        .unwrap();
+    let id = Uuid::new_v4();
+    let options = NewManagedWorktree {
+        base_ref: "main".to_owned(),
+        branch: "ticketd/moving".to_owned(),
+    };
+    let created = workspace
+        .create_managed_worktree(id, &source, None, &options)
+        .unwrap();
+    let status = || {
+        workspace
+            .managed_worktree(id)
+            .unwrap()
+            .unwrap()
+            .availability
+    };
+
+    let moved = temp.path().join("moved");
+    std::fs::rename(&created.path, &moved).unwrap();
+    assert_eq!(status(), Missing);
+    std::fs::create_dir(&created.path).unwrap();
+    std::fs::copy(moved.join(".git"), created.path.join(".git")).unwrap();
+    assert_eq!(
+        git(&created.path, &["branch", "--show-current"]),
+        "ticketd/moving"
+    );
+    assert_eq!(status(), Unverified);
+    assert!(
+        workspace
+            .create_managed_worktree(id, &source, None, &options)
+            .is_err()
+    );
+    std::fs::remove_dir_all(&created.path).unwrap();
+
+    git(&source, &["worktree", "repair", moved.to_str().unwrap()]);
+    assert_eq!(status(), Moved);
+}
+
+#[cfg(unix)]
+#[test]
+fn interruption_after_git_registered_the_checkout_reconciles_on_retry() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    repository(&source);
+    let hooks = source.join(".git/hooks");
+    let failing_hook = hooks.join("post-checkout");
+    std::fs::write(&failing_hook, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&failing_hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(
+        &source,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+    let db = temp.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    workspace
+        .create_project("Example", source.to_str().unwrap())
+        .unwrap();
+    let options = NewManagedWorktree {
+        base_ref: "main".to_owned(),
+        branch: "ticketd/interrupted".to_owned(),
+    };
+    let id = Uuid::new_v4();
+    let error = workspace
+        .create_managed_worktree(id, &source, None, &options)
+        .unwrap_err();
+    assert!(error.to_string().contains("retry"));
+    let registrations = git(&source, &["worktree", "list", "--porcelain"]);
+    assert!(registrations.contains("branch refs/heads/ticketd/interrupted"));
+    drop(workspace);
+
+    std::fs::remove_file(failing_hook).unwrap();
+    let workspace = Workspace::open(&db).unwrap();
+    let inventory = workspace.managed_worktrees().unwrap();
+    assert_eq!(
+        inventory.len(),
+        1,
+        "reopening reconciles the checkout before a retry"
+    );
+    assert_eq!(inventory[0].id, id);
+    let retried = workspace
+        .create_managed_worktree(id, &source, None, &options)
+        .unwrap();
+    assert_eq!(
+        git(&source, &["worktree", "list", "--porcelain"]),
+        registrations
+    );
+    assert_eq!(workspace.managed_worktrees().unwrap(), [retried]);
+}

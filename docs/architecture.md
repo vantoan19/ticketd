@@ -783,6 +783,16 @@ The [plug-in design](#harness-registration-and-step-readers) puts Step
 classification in the host's readers, beside the shared shell classifier
 (`step_kind`).
 
+The core keeps managed worktree ownership beside the Workspace's other local
+records. A first-send request reserves the selected local Git repository and
+starting commit before creating its branch and linked checkout. The same
+request ID reconciles a finished checkout after interruption. Ownership
+verification checks the linked Git registration and physical identity of the
+checkout folder, its administration directory, and the shared repository
+directory. The Chat saves its worktree ID alongside the existing execution
+folder. The desktop waits for the harness to open in that folder before
+saving the first prompt.
+
 List rows and counts follow the `chat-overview` event, which comes from the host and
 not from the workspace poll. Each wake rebuilds only the rows of Chats written
 since the last one or whose live state moved. The desktop starts observing Chat

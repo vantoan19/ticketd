@@ -1,0 +1,830 @@
+//! The device-local record of which linked checkouts ticketd created.
+use std::{
+    fs::{self, File},
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{Chat, Error, Project, Workspace};
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewManagedWorktree {
+    pub base_ref: String,
+    pub branch: String,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct WorktreeBranchChoices {
+    pub default_ref: String,
+    pub local_branches: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorktreeAvailability {
+    Available,
+    Missing,
+    Moved,
+    Unverified,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ManagedWorktree {
+    pub id: Uuid,
+    pub project_id: String,
+    pub ticket_id: Option<String>,
+    pub path: PathBuf,
+    pub branch: String,
+    pub availability: WorktreeAvailability,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Creation {
+    source: PathBuf,
+    base_ref: String,
+    commit: String,
+    repository: PathBuf,
+    repository_identity: FileIdentity,
+    folder_identity: FileIdentity,
+    admin: Option<AdminIdentity>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct AdminIdentity {
+    path: PathBuf,
+    identity: FileIdentity,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+struct FileIdentity {
+    created: Option<std::time::SystemTime>,
+    physical: PhysicalId,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+enum PhysicalId {
+    Unix { inode: u64, device: u64 },
+    Windows { volume: u64, file_id: [u8; 16] },
+}
+
+impl FileIdentity {
+    fn read(path: &Path) -> std::io::Result<Self> {
+        let metadata = fs::symlink_metadata(path)?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err(std::io::Error::other("expected a directory"));
+        }
+        #[cfg(unix)]
+        let physical = {
+            use std::os::unix::fs::MetadataExt;
+            PhysicalId::Unix {
+                inode: metadata.ino(),
+                device: metadata.dev(),
+            }
+        };
+        #[cfg(windows)]
+        let physical = {
+            use std::os::windows::fs::MetadataExt;
+            const REPARSE_POINT: u32 = 0x400;
+            if metadata.file_attributes() & REPARSE_POINT != 0 {
+                return Err(std::io::Error::other(
+                    "the folder is a Windows reparse point",
+                ));
+            }
+            match file_id::get_high_res_file_id(path)? {
+                file_id::FileId::HighRes {
+                    volume_serial_number,
+                    file_id,
+                } => PhysicalId::Windows {
+                    volume: volume_serial_number,
+                    file_id: file_id.to_be_bytes(),
+                },
+                _ => return Err(std::io::Error::other("the volume has no full file ID")),
+            }
+        };
+        Ok(Self {
+            created: metadata.created().ok(),
+            physical,
+        })
+    }
+
+    fn matches(&self, path: &Path) -> bool {
+        Self::read(path).is_ok_and(|identity| identity == *self)
+    }
+}
+
+pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS managed_worktrees (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL,
+            ticket_id TEXT,
+            path TEXT NOT NULL,
+            branch TEXT NOT NULL,
+            creation TEXT NOT NULL,
+            ready INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS chat_worktrees (
+            chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+            worktree_id TEXT NOT NULL REFERENCES managed_worktrees(id)
+        );",
+    )?;
+    Ok(())
+}
+
+fn error(message: impl Into<String>) -> Error {
+    Error::Worktree(message.into())
+}
+
+fn path_text(path: &Path) -> Result<&str, Error> {
+    path.to_str()
+        .ok_or_else(|| error("choose a folder whose path is valid Unicode"))
+}
+
+fn git(path: &Path, arguments: &[&str]) -> Result<Output, Error> {
+    let mut command = Command::new("git");
+    command
+        .current_dir(path)
+        .args(arguments)
+        .env("GIT_TERMINAL_PROMPT", "0");
+    // These repository-local Git variables can be inherited when ticketd is
+    // launched from a hook. The selected checkout always supplies Git context.
+    for name in [
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_CONFIG",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_GRAFT_FILE",
+        "GIT_INDEX_FILE",
+        "GIT_NO_REPLACE_OBJECTS",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_PREFIX",
+        "GIT_SHALLOW_FILE",
+        "GIT_COMMON_DIR",
+    ] {
+        command.env_remove(name);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    command.output().map_err(|cause| {
+        error(format!(
+            "could not run Git in {}. Install Git or make the folder available, then retry: {cause}",
+            path.display()
+        ))
+    })
+}
+
+fn output(output: &Output) -> Result<&str, Error> {
+    std::str::from_utf8(&output.stdout)
+        .map(|value| value.trim_end_matches(['\r', '\n']))
+        .map_err(|_| error("Git returned a path or ref that is not valid Unicode"))
+}
+
+fn checked_git(path: &Path, arguments: &[&str], action: &str) -> Result<Output, Error> {
+    let result = git(path, arguments)?;
+    if result.status.success() {
+        Ok(result)
+    } else {
+        Err(error(format!(
+            "{action}: {}",
+            String::from_utf8_lossy(&result.stderr).trim()
+        )))
+    }
+}
+
+fn git_path(path: &Path, argument: &str) -> Result<PathBuf, Error> {
+    let git_path = checked_git(
+        path,
+        &["rev-parse", "--path-format=absolute", argument],
+        "choose an available Git checkout",
+    )?;
+    let value = Path::new(output(&git_path)?);
+    value.canonicalize().map_err(|cause| {
+        error(format!(
+            "could not find Git metadata at {}: {cause}",
+            value.display()
+        ))
+    })
+}
+
+fn current_ref(source: &Path, name: &str) -> Result<Option<String>, Error> {
+    let result = git(source, &["symbolic-ref", "--quiet", name])?;
+    if result.status.success() {
+        Ok(Some(output(&result)?.to_owned()))
+    } else {
+        Ok(None)
+    }
+}
+
+fn resolve_commit(source: &Path, reference: &str) -> Result<String, Error> {
+    let expression = format!("{reference}^{{commit}}");
+    let resolved = checked_git(
+        source,
+        &["rev-parse", "--verify", "--end-of-options", &expression],
+        "choose a branch or commit available in this checkout",
+    )?;
+    Ok(output(&resolved)?.to_owned())
+}
+
+fn linked_admin(path: &Path, repository: &Path) -> Result<AdminIdentity, Error> {
+    let admin = git_path(path, "--git-dir")?;
+    if git_path(path, "--show-toplevel")? != path
+        || admin.parent() != Some(repository.join("worktrees").as_path())
+        || git_path(path, "--git-common-dir")? != repository
+        || !fs::symlink_metadata(path.join(".git")).is_ok_and(|entry| entry.is_file())
+        || admin_target(&admin)?.canonicalize()? != path.join(".git").canonicalize()?
+    {
+        return Err(error(
+            "Git's linked checkout registration does not match this folder",
+        ));
+    }
+    Ok(AdminIdentity {
+        identity: FileIdentity::read(&admin)?,
+        path: admin,
+    })
+}
+
+fn admin_target(admin: &Path) -> Result<PathBuf, Error> {
+    let target = fs::read_to_string(admin.join("gitdir"))?;
+    Ok(admin.join(target.trim_end_matches(['\r', '\n'])))
+}
+
+impl ManagedWorktree {
+    fn verify(&mut self, creation: &Creation) {
+        self.availability = self.availability(creation);
+    }
+
+    fn availability(&self, creation: &Creation) -> WorktreeAvailability {
+        use WorktreeAvailability::{Available, Missing, Moved, Unverified};
+        let Some(admin) = &creation.admin else {
+            return Unverified;
+        };
+        if creation.repository_identity.matches(&creation.repository)
+            && admin.identity.matches(&admin.path)
+            && let Ok(target) = admin_target(&admin.path)
+            && let Some(folder) = target.parent()
+            && let Ok(folder) = folder.canonicalize()
+            && folder != self.path
+            && creation.folder_identity.matches(&folder)
+            && linked_admin(&folder, &creation.repository).is_ok()
+        {
+            return Moved;
+        }
+        match fs::symlink_metadata(&self.path) {
+            Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Missing,
+            Err(_) => return Unverified,
+            Ok(_) => {}
+        }
+        if self.path.canonicalize().as_ref().ok() != Some(&self.path)
+            || !creation.repository_identity.matches(&creation.repository)
+            || !creation.folder_identity.matches(&self.path)
+        {
+            return Unverified;
+        }
+        match linked_admin(&self.path, &creation.repository) {
+            Ok(actual) if actual.path == admin.path && actual.identity == admin.identity => {
+                Available
+            }
+            _ => Unverified,
+        }
+    }
+
+    fn require_available(&self) -> Result<(), Error> {
+        let reason = match self.availability {
+            WorktreeAvailability::Available => return Ok(()),
+            WorktreeAvailability::Missing => "is missing",
+            WorktreeAvailability::Moved => "was moved",
+            WorktreeAvailability::Unverified => "could not be verified",
+        };
+        Err(error(format!(
+            "the worktree at {} {reason}. Restore its original folder, or choose another folder to start a new attempt",
+            self.path.display()
+        )))
+    }
+}
+
+struct StoredWorktree {
+    worktree: ManagedWorktree,
+    creation: Creation,
+    ready: bool,
+}
+
+type WorktreeRow = (String, String, Option<String>, String, String, String, bool);
+
+impl StoredWorktree {
+    fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorktreeRow> {
+        Ok((
+            row.get(0)?,
+            row.get(1)?,
+            row.get(2)?,
+            row.get(3)?,
+            row.get(4)?,
+            row.get(5)?,
+            row.get(6)?,
+        ))
+    }
+
+    fn decode(row: WorktreeRow) -> Result<Self, Error> {
+        let (id, project_id, ticket_id, path, branch, creation, ready) = row;
+        Ok(Self {
+            worktree: ManagedWorktree {
+                id: Uuid::parse_str(&id).map_err(|_| error("the saved worktree ID is invalid"))?,
+                project_id,
+                ticket_id,
+                path: PathBuf::from(path),
+                branch,
+                availability: WorktreeAvailability::Unverified,
+            },
+            creation: serde_json::from_str(&creation)?,
+            ready,
+        })
+    }
+
+    fn match_request(&self, source: &Path, options: &NewManagedWorktree) -> Result<(), Error> {
+        if self.creation.source != source
+            && source.canonicalize().ok().as_ref() != Some(&self.creation.source)
+            || self.creation.base_ref != options.base_ref
+            || self.worktree.branch != options.branch
+        {
+            return Err(Error::RequestConflict(self.worktree.id.to_string()));
+        }
+        Ok(())
+    }
+}
+
+const RECORDS: &str =
+    "SELECT id, project_id, ticket_id, path, branch, creation, ready FROM managed_worktrees";
+
+impl Workspace {
+    fn registered_worktree_source(&self, path: &Path) -> Result<Option<(Project, PathBuf)>, Error> {
+        let Ok(source) = path.canonicalize() else {
+            return Ok(None);
+        };
+        let Some(project) = self.project_for_folder(&source)? else {
+            return Ok(None);
+        };
+        Ok(project
+            .paths
+            .iter()
+            .any(|path| Path::new(path) == source)
+            .then_some((project, source)))
+    }
+
+    /// The refs this registered checkout can provide without fetching.
+    pub fn worktree_branch_choices(
+        &self,
+        path: &Path,
+    ) -> Result<Option<WorktreeBranchChoices>, Error> {
+        let Some((_, source)) = self.registered_worktree_source(path)? else {
+            return Ok(None);
+        };
+        let Ok(result) = git(
+            &source,
+            &["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"],
+        ) else {
+            return Ok(None);
+        };
+        if !result.status.success() {
+            return Ok(None);
+        }
+        if git_path(&source, "--show-toplevel").is_err() {
+            return Ok(None);
+        }
+        let local_branches: Vec<_> = output(&result)?.lines().map(str::to_owned).collect();
+        let mut candidates = Vec::new();
+        for name in ["refs/remotes/upstream/HEAD", "refs/remotes/origin/HEAD"] {
+            if let Some(reference) = current_ref(&source, name)? {
+                let local = reference.splitn(4, '/').nth(3).unwrap_or_default();
+                candidates.push(format!("refs/heads/{local}"));
+                candidates.push(reference);
+            }
+        }
+        let initial = git(&source, &["config", "--get", "init.defaultBranch"])?;
+        if initial.status.success() {
+            candidates.push(format!("refs/heads/{}", output(&initial)?));
+        }
+        candidates.extend(["main", "master", "trunk"].map(|branch| format!("refs/heads/{branch}")));
+        candidates.push("HEAD".to_owned());
+        let Some(default_ref) = candidates
+            .into_iter()
+            .find(|reference| resolve_commit(&source, reference).is_ok())
+        else {
+            return Ok(None);
+        };
+        Ok(Some(WorktreeBranchChoices {
+            default_ref: if default_ref == "HEAD" {
+                current_ref(&source, "HEAD")?.unwrap_or(resolve_commit(&source, "HEAD")?)
+            } else {
+                default_ref
+            },
+            local_branches,
+        }))
+    }
+
+    fn stored_worktree(&self, id: Uuid) -> Result<Option<StoredWorktree>, Error> {
+        self.connection
+            .query_row(
+                &format!("{RECORDS} WHERE id = ?1"),
+                [id.to_string()],
+                StoredWorktree::read,
+            )
+            .optional()?
+            .map(StoredWorktree::decode)
+            .transpose()
+    }
+
+    /// The saved checkout path lets the first-send receipt replay even after removal.
+    pub fn replay_managed_worktree_path(
+        &self,
+        id: Uuid,
+        source: &Path,
+        options: &NewManagedWorktree,
+    ) -> Result<Option<PathBuf>, Error> {
+        let Some(stored) = self.stored_worktree(id)? else {
+            return Ok(None);
+        };
+        stored.match_request(source, options)?;
+        Ok(stored.ready.then_some(stored.worktree.path))
+    }
+
+    pub fn managed_worktree(&self, id: Uuid) -> Result<Option<ManagedWorktree>, Error> {
+        self.stored_worktree(id)?
+            .map(|stored| self.reconcile_worktree(stored))
+            .transpose()
+            .map(Option::flatten)
+    }
+
+    /// The stable checkout identity attached to a Chat when it was created.
+    pub fn chat_worktree_id(&self, chat_id: &str) -> Result<Option<Uuid>, Error> {
+        chat_worktree_id(&self.connection, chat_id)
+    }
+
+    /// Includes archived Projects and checkouts whose ownership can no longer be verified.
+    pub fn managed_worktrees(&self) -> Result<Vec<ManagedWorktree>, Error> {
+        let mut query = self.connection.prepare(&format!("{RECORDS} ORDER BY id"))?;
+        let rows = query
+            .query_map([], StoredWorktree::read)?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut worktrees = Vec::new();
+        for row in rows {
+            if let Some(worktree) = self.reconcile_worktree(StoredWorktree::decode(row)?)? {
+                worktrees.push(worktree);
+            }
+        }
+        Ok(worktrees)
+    }
+
+    fn reconcile_worktree(
+        &self,
+        mut stored: StoredWorktree,
+    ) -> Result<Option<ManagedWorktree>, Error> {
+        let root = self.worktree_root_path()?.canonicalize().ok();
+        if stored
+            .worktree
+            .path
+            .parent()
+            .is_none_or(|parent| root.as_deref() != Some(parent))
+        {
+            // A backup opened as another Workspace carries the historical
+            // attribution but cannot manage this Workspace's checkouts.
+            return Ok(stored.ready.then_some(stored.worktree));
+        }
+        if stored.ready {
+            stored.worktree.verify(&stored.creation);
+            return Ok(Some(stored.worktree));
+        }
+        // A completed checkout may have reached disk before the creating process
+        // could save its receipt. Do not race an active creation or run Git writes.
+        if !stored.worktree.path.join(".git").is_file() {
+            return Ok(None);
+        }
+        let Some(root) = stored.worktree.path.parent() else {
+            return Ok(None);
+        };
+        let Ok(lock) = File::options()
+            .read(true)
+            .write(true)
+            .open(root.join(".creation.lock"))
+        else {
+            return Ok(None);
+        };
+        if fs2::FileExt::try_lock_exclusive(&lock).is_err() {
+            return Ok(None);
+        }
+        let Ok(admin) = verify_pending(&stored.worktree, &stored.creation) else {
+            return Ok(None);
+        };
+        self.finish_worktree(&mut stored, admin).map(Some)
+    }
+
+    fn finish_worktree(
+        &self,
+        stored: &mut StoredWorktree,
+        admin: AdminIdentity,
+    ) -> Result<ManagedWorktree, Error> {
+        stored.creation.admin = Some(admin);
+        self.connection.execute(
+            "UPDATE managed_worktrees SET ready = 1, creation = ?2 WHERE id = ?1",
+            params![
+                stored.worktree.id.to_string(),
+                serde_json::to_string(&stored.creation)?
+            ],
+        )?;
+        stored.worktree.availability = WorktreeAvailability::Available;
+        Ok(stored.worktree.clone())
+    }
+
+    fn worktree_root_path(&self) -> Result<PathBuf, Error> {
+        let workspace = self
+            .connection
+            .path()
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| error("open a local Workspace to create a worktree"))?;
+        Ok(PathBuf::from(format!("{workspace}.worktrees")))
+    }
+
+    fn worktree_root(&self) -> Result<PathBuf, Error> {
+        let root = self.worktree_root_path()?;
+        fs::create_dir_all(&root)?;
+        if !fs::symlink_metadata(&root)?.is_dir() {
+            return Err(error(
+                "the Workspace worktrees folder is no longer a regular folder",
+            ));
+        }
+        Ok(root.canonicalize()?)
+    }
+
+    /// Ensure the checkout for this first-send request exists. The durable reservation
+    /// precedes Git changes, so a process that loses the response can reconcile by ID.
+    pub fn create_managed_worktree(
+        &self,
+        id: Uuid,
+        source: &Path,
+        ticket_id: Option<&str>,
+        options: &NewManagedWorktree,
+    ) -> Result<ManagedWorktree, Error> {
+        let root = self.worktree_root()?;
+        let lock = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(root.join(".creation.lock"))?;
+        fs2::FileExt::lock_exclusive(&lock)?;
+        let mut stored = match self.stored_worktree(id)? {
+            Some(stored) => {
+                stored.match_request(source, options)?;
+                stored
+            }
+            None => self.reserve_worktree(&root, id, source, ticket_id, options)?,
+        };
+        let worktree = &mut stored.worktree;
+        if worktree.path.parent() != Some(root.as_path()) {
+            return Err(error(
+                "this checkout belongs to a different Workspace folder",
+            ));
+        }
+        let creation = &mut stored.creation;
+        if stored.ready {
+            worktree.verify(creation);
+            worktree.require_available()?;
+            return Ok(stored.worktree);
+        }
+        validate_reservation(worktree, creation)?;
+        if git_path(&creation.source, "--git-common-dir")? != creation.repository {
+            return Err(error(
+                "choose the original registered Git checkout and retry",
+            ));
+        }
+        if !worktree.path.join(".git").exists() {
+            if fs::read_dir(&worktree.path)?.next().is_some() {
+                return Err(error(
+                    "the reserved worktree folder is no longer empty. Choose another folder",
+                ));
+            }
+            ensure_branch(worktree, creation)?;
+            let git_destination = crate::restore::reported_path(worktree.path.clone());
+            checked_git(
+                &creation.source,
+                &[
+                    "worktree",
+                    "add",
+                    "--no-guess-remote",
+                    "--",
+                    path_text(&git_destination)?,
+                    &worktree.branch,
+                ],
+                "could not create the worktree; check that the checkout folder is writable and the branch is free, then retry",
+            )?;
+        }
+        let admin = verify_pending(worktree, creation)?;
+        self.finish_worktree(&mut stored, admin)
+    }
+
+    fn reserve_worktree(
+        &self,
+        root: &Path,
+        id: Uuid,
+        path: &Path,
+        ticket_id: Option<&str>,
+        options: &NewManagedWorktree,
+    ) -> Result<StoredWorktree, Error> {
+        let Some((project, source)) = self.registered_worktree_source(path)? else {
+            return Err(error("choose an available registered Project checkout"));
+        };
+        if options.branch.starts_with('-')
+            || options.branch == "HEAD"
+            || options.base_ref.is_empty()
+        {
+            return Err(error(
+                "enter a valid new branch name and choose a starting branch or commit",
+            ));
+        }
+        let full_branch = format!("refs/heads/{}", options.branch);
+        checked_git(
+            &source,
+            &["check-ref-format", &full_branch],
+            "enter a valid new branch name",
+        )?;
+        let commit = resolve_commit(&source, &options.base_ref)?;
+        git_path(&source, "--show-toplevel")?;
+        let repository = git_path(&source, "--git-common-dir")?;
+        let leaf = options.branch.rsplit('/').next().unwrap_or("worktree");
+        let leaf: String = leaf
+            .chars()
+            .take(35)
+            .map(|ch| {
+                if ch.is_ascii_alphanumeric() || ch == '-' {
+                    ch
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let folder = tempfile::Builder::new()
+            .prefix(&format!("{leaf}-"))
+            .tempdir_in(root)?;
+        let creation = Creation {
+            source,
+            base_ref: options.base_ref.clone(),
+            commit,
+            repository_identity: FileIdentity::read(&repository)?,
+            repository,
+            folder_identity: FileIdentity::read(folder.path())?,
+            admin: None,
+        };
+        let ticket_id = ticket_id
+            .map(|id| {
+                self.connection
+                    .query_row(
+                        "SELECT id FROM tickets WHERE id = ?1 AND project_id = ?2 AND trashed = 0",
+                        params![id, project.id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()
+            })
+            .transpose()?
+            .flatten();
+        self.connection.execute(
+            "INSERT INTO managed_worktrees (id, project_id, ticket_id, path, branch, creation)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                id.to_string(),
+                project.id,
+                ticket_id,
+                path_text(folder.path())?,
+                options.branch,
+                serde_json::to_string(&creation)?
+            ],
+        )?;
+        Ok(StoredWorktree {
+            worktree: ManagedWorktree {
+                id,
+                project_id: project.id,
+                ticket_id,
+                path: folder.keep(),
+                branch: options.branch.clone(),
+                availability: WorktreeAvailability::Unverified,
+            },
+            creation,
+            ready: false,
+        })
+    }
+}
+
+pub(crate) fn chat_worktree_id(
+    connection: &Connection,
+    chat_id: &str,
+) -> Result<Option<Uuid>, Error> {
+    let id: Option<String> = connection
+        .query_row(
+            "SELECT worktree_id FROM chat_worktrees WHERE chat_id = ?1",
+            [chat_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    id.map(|id| Uuid::parse_str(&id).map_err(|_| error("the saved worktree ID is invalid")))
+        .transpose()
+}
+
+pub(crate) fn attach_chat(connection: &Connection, chat: &Chat, id: Uuid) -> Result<(), Error> {
+    let inserted = connection.execute(
+        "INSERT INTO chat_worktrees (chat_id, worktree_id)
+         SELECT ?1, id FROM managed_worktrees WHERE id = ?2 AND path = ?3 AND ready = 1",
+        params![chat.id, id.to_string(), chat.execution_folder],
+    )?;
+    if inserted == 0 {
+        return Err(error("the Chat folder does not match the saved worktree"));
+    }
+    Ok(())
+}
+
+fn validate_reservation(worktree: &ManagedWorktree, creation: &Creation) -> Result<(), Error> {
+    if !creation.folder_identity.matches(&worktree.path)
+        || !creation.repository_identity.matches(&creation.repository)
+        || worktree.path.canonicalize().as_ref().ok() != Some(&worktree.path)
+    {
+        return Err(error(
+            "the source or destination folder changed. Restore the original folders or choose another folder",
+        ));
+    }
+    Ok(())
+}
+
+fn verify_pending(worktree: &ManagedWorktree, creation: &Creation) -> Result<AdminIdentity, Error> {
+    validate_reservation(worktree, creation)?;
+    let admin = linked_admin(&worktree.path, &creation.repository)?;
+    let full_branch = format!("refs/heads/{}", worktree.branch);
+    if current_ref(&worktree.path, "HEAD")?.as_deref() != Some(&full_branch)
+        || !owns_branch(&worktree.path, worktree, creation, &full_branch)?
+        || !output(&checked_git(
+            &worktree.path,
+            &["status", "--porcelain", "--untracked-files=no"],
+            "could not verify the new checkout",
+        )?)?
+        .is_empty()
+    {
+        return Err(error(
+            "the checkout at the reserved folder is incomplete or has changed. Check its Git status before retrying",
+        ));
+    }
+    Ok(admin)
+}
+
+fn branch_marker(id: Uuid) -> String {
+    format!("ticketd worktree {id}")
+}
+
+fn owns_branch(
+    folder: &Path,
+    worktree: &ManagedWorktree,
+    creation: &Creation,
+    reference: &str,
+) -> Result<bool, Error> {
+    let log = git(folder, &["reflog", "show", "-1", "--format=%gs", reference])?;
+    Ok(log.status.success()
+        && output(&log)? == branch_marker(worktree.id)
+        && resolve_commit(folder, reference)? == creation.commit)
+}
+
+fn ensure_branch(worktree: &ManagedWorktree, creation: &Creation) -> Result<(), Error> {
+    let reference = format!("refs/heads/{}", worktree.branch);
+    let marker = branch_marker(worktree.id);
+    let zeros = "0".repeat(creation.commit.len());
+    // Compare-and-create refuses an existing branch. The reflog marker lets a retry
+    // recognize the same branch after interruption without adopting another branch.
+    let created = git(
+        &creation.source,
+        &[
+            "update-ref",
+            "--create-reflog",
+            "-m",
+            &marker,
+            &reference,
+            &creation.commit,
+            &zeros,
+        ],
+    )?;
+    if created.status.success() {
+        return Ok(());
+    }
+    if owns_branch(&creation.source, worktree, creation, &reference)? {
+        return Ok(());
+    }
+    Err(error(format!(
+        "could not create branch {}. Choose a new branch name or make the repository writable, then retry: {}",
+        worktree.branch,
+        String::from_utf8_lossy(&created.stderr).trim()
+    )))
+}

@@ -148,6 +148,7 @@ impl Fixture {
             command_id: uuid::Uuid::new_v4().to_string(),
             harness_id: self.fake.harness().key.as_str().to_owned(),
             folder: Some(self.dir.path().to_string_lossy().into_owned()),
+            new_worktree: None,
             links: Vec::new(),
             message: message.to_owned(),
             attachments: Vec::new(),
@@ -5526,4 +5527,86 @@ async fn review_handoff_does_not_dispatch_before_a_fresh_runtime_identifies_itse
         f.core().review_handoff_status(&ticket.reference, "return-review").unwrap(),
         Some(ReviewHandoff::Queued { chat_id }) if chat_id == id
     ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn first_send_retries_a_failed_launch_in_the_same_owned_worktree() {
+    let f = Fixture::new().await;
+    let source = f.dir.path().join("project");
+    std::fs::create_dir(&source).unwrap();
+    for args in [
+        &["init", "-b", "main"][..],
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--allow-empty",
+            "--no-gpg-sign",
+            "-m",
+            "first",
+        ],
+    ] {
+        let output = std::process::Command::new("git")
+            .current_dir(&source)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    f.core()
+        .create_project("Project", source.to_str().unwrap())
+        .unwrap();
+    let mut input = f.input("Keep this prompt");
+    input.folder = Some(source.to_string_lossy().into_owned());
+    input.new_worktree = Some(ticketd_core::NewManagedWorktree {
+        base_ref: "refs/heads/main".into(),
+        branch: "ticketd/try".into(),
+    });
+    let choices = f
+        .chats
+        .worktree_branch_choices(source.to_str().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(choices.default_ref, "refs/heads/main");
+
+    f.fake.fail_next_open(Problem {
+        kind: ProblemKind::Other,
+        message: "Install the missing harness dependency".to_owned(),
+        detail: None,
+        resets_at: None,
+    });
+    let refused = f.chats.create(input.clone()).await.unwrap_err();
+    assert!(
+        refused
+            .message
+            .contains("Install the missing harness dependency")
+    );
+    let owned = f.core().managed_worktrees().unwrap();
+    assert_eq!(owned.len(), 1);
+    assert!(f.submitted().is_empty());
+
+    let retried = f.chats.create(input.clone()).await.unwrap();
+    assert_eq!(retried.send_error, None);
+    settle().await;
+    assert_eq!(f.submitted(), ["Keep this prompt"]);
+    assert_eq!(
+        f.fake.opens().last().unwrap().working_directory,
+        owned[0].path
+    );
+    assert_eq!(
+        f.core().chat_worktree_id(&retried.chat_id).unwrap(),
+        Some(owned[0].id)
+    );
+    assert_eq!(f.chats.create(input).await.unwrap(), retried);
+    assert_eq!(f.core().managed_worktrees().unwrap(), owned);
+    assert_eq!(
+        f.core().list_chats(ChatListFilter::Active).unwrap().len(),
+        1
+    );
 }

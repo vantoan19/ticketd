@@ -47,6 +47,7 @@ import {
 } from "@/features/chats/mock-client";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+Element.prototype.scrollIntoView ??= () => {};
 window.ResizeObserver = class {
   observe() {}
   unobserve() {}
@@ -1165,6 +1166,59 @@ test("New Chat keeps a pending first message and its retry identity across navig
   fireEvent.click(button("New Chat"));
   expect(box()).toHaveProperty("value", "");
   noButton("Remove first.txt");
+});
+
+test("New Chat sends a selected worktree ref and keeps the prompt and checkout request for Retry", async () => {
+  const client = await open(one({ id: "c1", title: "Limiter" }));
+  client.projectCheckouts = [
+    { project: { id: "p1", title: "Storefront" }, path: "/work/storefront" },
+  ];
+  vi.spyOn(client, "worktreeBranchChoices").mockResolvedValue({
+    default_ref: "refs/heads/main",
+    local_branches: ["main", "release"],
+  });
+  const create = vi
+    .spyOn(client, "createChat")
+    .mockRejectedValueOnce(new Error("Install the missing harness dependency"));
+
+  fireEvent.click(button("New Chat"));
+  expect(screen.queryByRole("checkbox", { name: "New worktree" })).toBeNull();
+  fireEvent.keyDown(button("Scratch folder"), { key: "Enter" });
+  fireEvent.click(
+    await screen.findByRole("menuitem", {
+      name: "Storefront /work/storefront",
+    }),
+  );
+  const checkbox = await screen.findByRole("checkbox", {
+    name: "New worktree",
+  });
+  expect(checkbox).toHaveProperty("checked", false);
+  fireEvent.click(checkbox);
+  fireEvent.click(button("Worktree options"));
+  expect(button("Branch from").textContent).toBe("main");
+  fireEvent.click(button("Branch from"));
+  fireEvent.click(await screen.findByRole("option", { name: "release" }));
+  fireEvent.change(screen.getByLabelText("Branch name"), {
+    target: { value: "ticketd/experiment" },
+  });
+  fireEvent.keyDown(screen.getByLabelText("Branch name"), { key: "Escape" });
+
+  const description = "Describe a task or ask a question";
+  type("First prompt stays", description);
+  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
+  fireEvent.click(button("Send"));
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(
+    screen.getByText("Install the missing harness dependency."),
+  ).toBeTruthy();
+  expect(composer(description)).toHaveProperty("value", "First prompt stays");
+  expect(create.mock.calls[0]?.[0].new_worktree).toEqual({
+    base_ref: "refs/heads/release",
+    branch: "ticketd/experiment",
+  });
+  fireEvent.click(retry);
+  await screen.findByRole("heading", { name: "First prompt stays" });
+  expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
 });
 
 test("an edited New Chat uses current harness picks after reopening the draft", async () => {
