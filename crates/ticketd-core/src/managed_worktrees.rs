@@ -11,6 +11,9 @@ use uuid::Uuid;
 
 use crate::{Chat, Error, Project, Workspace};
 
+mod usage;
+pub use usage::{ManagedWorktreeRemovalClaim, ManagedWorktreeUse};
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewManagedWorktree {

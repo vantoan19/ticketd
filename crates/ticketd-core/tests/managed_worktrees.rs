@@ -275,3 +275,66 @@ fn interruption_after_git_registered_the_checkout_reconciles_on_retry() {
     );
     assert_eq!(workspace.managed_worktrees().unwrap(), [retried]);
 }
+
+#[test]
+fn worktree_use_and_removal_exclude_one_another_across_workspace_handles() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    repository(&source);
+    let db = temp.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    workspace
+        .create_project("Example", source.to_str().unwrap())
+        .unwrap();
+    let checkout = workspace
+        .create_managed_worktree(
+            Uuid::new_v4(),
+            &source,
+            None,
+            &NewManagedWorktree {
+                base_ref: "main".to_owned(),
+                branch: "ticketd/shared".to_owned(),
+            },
+        )
+        .unwrap();
+    let nested = checkout.path.join("nested");
+    repository(&nested);
+    #[cfg(unix)]
+    let nested = {
+        let alias = temp.path().join("alias");
+        std::os::unix::fs::symlink(&nested, &alias).unwrap();
+        alias
+    };
+    let other = Workspace::open(&db).unwrap();
+    assert!(!other.managed_worktree_in_use(checkout.id).unwrap());
+
+    let usage = workspace
+        .acquire_managed_worktree_use(&nested)
+        .unwrap()
+        .unwrap();
+    let sharing = other
+        .acquire_managed_worktree_use(&checkout.path)
+        .unwrap()
+        .unwrap();
+    assert!(other.managed_worktree_in_use(checkout.id).unwrap());
+    assert!(other.claim_managed_worktree_removal(checkout.id).is_err());
+    drop(usage);
+    assert!(other.claim_managed_worktree_removal(checkout.id).is_err());
+    drop(sharing);
+
+    let removal = other.claim_managed_worktree_removal(checkout.id).unwrap();
+    assert!(workspace.acquire_managed_worktree_use(&nested).is_err());
+    assert!(
+        workspace
+            .claim_managed_worktree_removal(checkout.id)
+            .is_err()
+    );
+    drop(removal);
+    assert!(!workspace.managed_worktree_in_use(checkout.id).unwrap());
+    assert!(
+        workspace
+            .acquire_managed_worktree_use(&checkout.path)
+            .unwrap()
+            .is_some()
+    );
+}

@@ -81,7 +81,8 @@ mod hierarchy;
 pub use graph::{DependencyGraph, GraphEdge, GraphNode};
 mod managed_worktrees;
 pub use managed_worktrees::{
-    ManagedWorktree, NewManagedWorktree, WorktreeAvailability, WorktreeBranchChoices,
+    ManagedWorktree, ManagedWorktreeRemovalClaim, ManagedWorktreeUse, NewManagedWorktree,
+    WorktreeAvailability, WorktreeBranchChoices,
 };
 mod project_remote;
 mod projects;
