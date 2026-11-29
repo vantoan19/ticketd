@@ -15,6 +15,7 @@ import { Time } from "@/components/ui/time";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { LinkedPullRequest } from "@/lib/api/client";
 import type { GithubPullRequestWatch } from "@/lib/api/github-pull-requests";
+import { formatDateTime } from "@/lib/format";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { PullRequestChecks, PullRequestReview } from "./PullRequestOutcomes";
 import {
@@ -227,7 +228,11 @@ function PullRequestNotice({
         {problem.kind === "rate_limited" && problem.retry_at && (
           <span>
             {" "}
-            Retry available <Time value={problem.retry_at} />.
+            Retry at{" "}
+            <time dateTime={problem.retry_at}>
+              {formatDateTime(problem.retry_at)}
+            </time>
+            .
           </span>
         )}
       </AlertDescription>

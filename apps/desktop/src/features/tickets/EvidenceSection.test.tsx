@@ -12,6 +12,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import type { GithubPullRequestWatch } from "@/lib/api/github-pull-requests";
+import { formatDateTime } from "@/lib/format";
 import { OpenEvidence } from "./evidence-test-support";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
@@ -549,6 +550,7 @@ test("a foreground ticket rereads the cache when scheduled observations change",
   let title = "Cached pull request";
   let revalidationFailed = false;
   let reviewAvailable = true;
+  let retryAt: string | null = null;
   bridge.invoke.mockImplementation((command) => {
     if (command === "ticket_evidence_page") {
       return Promise.resolve({
@@ -583,7 +585,7 @@ test("a foreground ticket rereads the cache when scheduled observations change",
                   url: null,
                 },
           },
-          problem: null,
+          problem: retryAt ? { kind: "rate_limited", retry_at: retryAt } : null,
           login: "reader",
         },
       ]);
@@ -619,6 +621,12 @@ test("a foreground ticket rereads the cache when scheduled observations change",
     reference,
     mode: "if_stale",
   });
+
+  retryAt = new Date(Date.now() + 120_000).toISOString();
+  act(() => observationsChanged?.());
+  const retryTime = await screen.findByText(formatDateTime(retryAt));
+  expect(retryTime.getAttribute("datetime")).toBe(retryAt);
+  expect(retryTime.parentElement?.textContent).toContain("Retry at");
 
   revalidationFailed = true;
   act(() => observationsChanged?.());
