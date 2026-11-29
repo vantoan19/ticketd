@@ -991,3 +991,16 @@ fn only_the_workspace_setting_guid_can_carry_the_guide_choice() {
         [fixed_id]
     );
 }
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn managed_attachment_tags_normalize_names_like_other_sync_records() {
+    let record = SyncRecord::parse(
+        "---\nkind: attachment_tags\nformat: 1\nid: \"3f2c9a1e-5b7d-4c1a-9e2f-0a1b2c3d4e5f\"\ntags:\n  - \"  Review  \"\ngroup_values: []\n---\n",
+    ).unwrap();
+    assert_eq!(record.kind, SyncKind::AttachmentTags);
+    assert_eq!(
+        record.fields["tags"],
+        SyncValue::Set(["review".to_owned()].into_iter().collect())
+    );
+}
