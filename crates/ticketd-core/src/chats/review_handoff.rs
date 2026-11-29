@@ -5,8 +5,8 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Chat, ChatInputStanding, credit, delete_queued_input, invalid, log, read_chat, read_message,
-    request_outcome, save_outcome, trim,
+    Chat, ChatInputStanding, QUEUED_CHAT_INPUT, credit, delete_queued_input, invalid, log,
+    read_chat, read_message, request_outcome, save_outcome, trim,
 };
 use crate::{Error, SendBackOutcome, Workspace, ticket_change, write_scope::WriteScope};
 
@@ -38,8 +38,10 @@ struct Target {
     native_session_id: String,
 }
 
+const KEY_PREFIX: &str = "review-handoff:";
+
 fn key(activity_id: &str) -> String {
-    format!("review-handoff:{activity_id}")
+    format!("{KEY_PREFIX}{activity_id}")
 }
 
 fn target(connection: &Connection, activity_id: &str) -> Result<Option<Target>, Error> {
@@ -200,5 +202,20 @@ impl Workspace {
     /// Queue opening must preserve native history for this input.
     pub fn is_review_handoff(&self, message_id: &str) -> Result<bool, Error> {
         Ok(target(&self.connection, message_id)?.is_some())
+    }
+
+    /// Whether a native resume must keep its original session for queued feedback.
+    pub fn has_queued_review_handoff(&self, chat_id: &str) -> Result<bool, Error> {
+        Ok(self.connection.query_row(
+            &format!(
+                "SELECT EXISTS (
+                    SELECT 1 FROM chat_messages m
+                    JOIN request_outcomes r ON r.id = ?2 || m.id
+                    WHERE m.chat_id = ?1 AND {QUEUED_CHAT_INPUT}
+                )"
+            ),
+            params![chat_id, KEY_PREFIX],
+            |row| row.get(0),
+        )?)
     }
 }

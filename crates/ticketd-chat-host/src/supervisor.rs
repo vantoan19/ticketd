@@ -235,7 +235,6 @@ struct Opening {
     preamble: Option<String>,
     reply: Option<Reply<()>>,
     context_changed: Option<ContextRefreshScope>,
-    require_native_history: bool,
     start_claimed: Arc<AtomicBool>,
     worker: JoinHandle<()>,
 }
@@ -1046,11 +1045,6 @@ impl Supervisor {
                 // Unlike a person's immediate send, a review handoff joins the
                 // normal queue, including when it has to open a dormant session.
                 self.queue_start.get_or_insert(QueueStart::ReviewHandoff);
-                if let Some(opening) = &mut self.opening
-                    && opening.origin == ChatSessionOrigin::NativeResume
-                {
-                    opening.require_native_history = true;
-                }
                 self.last_live = None;
                 let _ = reply.send(Ok(()));
             }
@@ -2641,7 +2635,6 @@ impl Supervisor {
             preamble,
             reply,
             context_changed: None,
-            require_native_history: false,
             start_claimed,
             worker,
         });
@@ -3131,9 +3124,6 @@ impl Supervisor {
                     return;
                 }
                 self.open(&chat, session, origin, preamble, None);
-                if let Some(opening) = &mut self.opening {
-                    opening.require_native_history = require_native_history;
-                }
                 return;
             }
             if self.refreshing.is_some() && input.requires_link_context {
@@ -3646,10 +3636,15 @@ impl Supervisor {
                 Ok(())
             }
             Err(problem) => {
+                // A handoff can arrive during the open or remain queued across
+                // retries. Fall back only when the saved queue is free of handoffs.
                 let can_open_fresh = problem.kind == crate::ProblemKind::NativeHistoryUnavailable
                     && opening.origin == ChatSessionOrigin::NativeResume
                     && !self.permission_restart_pending
-                    && !opening.require_native_history;
+                    && matches!(
+                        self.core(|core| core.has_queued_review_handoff(&self.chat_id)),
+                        Ok(false)
+                    );
                 if can_open_fresh
                     && self.native_history_only()
                     && let Ok(chat) = self.core(|core| core.chat(&self.chat_id))

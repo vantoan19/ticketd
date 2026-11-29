@@ -5357,6 +5357,35 @@ async fn review_handoff_does_not_start_fresh_even_with_earlier_input_queued() {
     )
     .unwrap();
     assert_eq!(delivery["problem"], "The saved history is gone.");
+
+    adapter.fail_next_open(failure(ProblemKind::NativeHistoryUnavailable));
+    assert!(restarted.check_again(&id).await.is_err());
+    assert!(
+        adapter.opens().is_empty(),
+        "Check again must preserve history"
+    );
+    assert!(adapter.written().is_empty());
+    assert_eq!(f.core().chat_queue(&id).unwrap().len(), 2);
+
+    crate::undo_send_back_in_chat(
+        &restarted,
+        &ticket.reference,
+        "return-review",
+        "undo-review",
+    )
+    .await
+    .unwrap();
+    adapter.fail_next_open(failure(ProblemKind::NativeHistoryUnavailable));
+    restarted.check_again(&id).await.unwrap();
+    let opens = adapter.opens();
+    let [opened] = opens.as_slice() else {
+        panic!("expected the normal fallback after Undo: {opens:?}");
+    };
+    assert!(matches!(
+        &opened.session,
+        ticketd_chat_host::SessionStart::New
+    ));
+    assert!(adapter.written().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
