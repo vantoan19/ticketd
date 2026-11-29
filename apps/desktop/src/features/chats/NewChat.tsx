@@ -181,9 +181,11 @@ export function NewChat({
   const [suggestedBranch] = useState(() =>
     suggestBranch(start && "ticket" in start ? start.ticket.reference : ""),
   );
-  const [pickedWorktree, setPickedWorktree] = useState<
-    (Pick<WorktreeFolder, "id" | "path"> & { branch?: string }) | null
-  >(() => {
+  const [pickedWorktree, setPickedWorktree] = useState<{
+    id: string;
+    path: string;
+    branch?: string;
+  } | null>(() => {
     const request = pendingCreate?.request;
     return request?.worktree_id && request.folder
       ? { id: request.worktree_id, path: request.folder }
