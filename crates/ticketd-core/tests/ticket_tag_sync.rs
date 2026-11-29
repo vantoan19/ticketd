@@ -8,6 +8,182 @@ mod sync_desks;
 use sync_desks::Devices;
 
 #[test]
+fn a_delayed_historical_choice_waits_for_its_layout_without_holding_the_title() {
+    use ticketd_core::{
+        SyncKind, SyncRecord, SyncValue, TicketPatch, TicketTagMove, TicketTagMoveDestination,
+        TicketTagMoveTag, WriteRequest,
+        sync::{
+            SyncChoice, SyncResolution,
+            remote::{RemoteKey, RemoteKind},
+        },
+    };
+
+    for reenter in [false, true] {
+        let mut devices = Devices::new(&["Studio", "Laptop", "Layout Editor"]);
+        let studio = &mut devices.workspaces[0];
+        let group = studio
+            .create_ticket_tag_group("Type", &["bug".into(), "design".into()])
+            .unwrap();
+        let ticket = studio.create_ticket("Classified").unwrap();
+        studio.add_tag(&ticket.reference, "bug").unwrap();
+        devices.sync(0);
+        devices.sync(1);
+        devices.sync(2);
+
+        let vocabulary_tag = |workspace: &Workspace| {
+            workspace
+                .ticket_tag_vocabulary()
+                .unwrap()
+                .tags
+                .into_iter()
+                .find(|tag| tag.name == "design")
+                .unwrap()
+        };
+        let move_design = |workspace: &mut Workspace, destination, request_id| {
+            let tag = vocabulary_tag(workspace);
+            let change = TicketTagMove {
+                destination,
+                tags: vec![TicketTagMoveTag {
+                    id: tag.id,
+                    group_id: tag.group_id,
+                }],
+            };
+            let preview = workspace.preview_ticket_tag_move(&change).unwrap();
+            assert!(preview.conflicts.is_empty());
+            workspace
+                .write(
+                    Some(request_id),
+                    WriteRequest::ApplyTicketTagMove {
+                        change,
+                        basis: preview.basis,
+                        choices: vec![],
+                    },
+                )
+                .unwrap();
+        };
+        let select_design = |studio: &mut Workspace| {
+            studio.add_tag(&ticket.reference, "design").unwrap();
+            studio
+                .change_ticket(
+                    &ticket.reference,
+                    TicketPatch {
+                        title: Some("Updated elsewhere".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        };
+        let layout = devices
+            .versions()
+            .into_keys()
+            .find(|key| key.kind == RemoteKind::TicketTagLayout)
+            .unwrap();
+        let key = RemoteKey::new(RemoteKind::Ticket, &ticket.id);
+        move_design(
+            &mut devices.workspaces[2],
+            TicketTagMoveDestination::OtherTags,
+            "out",
+        );
+        if reenter {
+            devices.sync(2);
+            devices.sync(1);
+            devices.sync(0);
+            move_design(
+                &mut devices.workspaces[0],
+                TicketTagMoveDestination::Group {
+                    id: group.id.clone(),
+                },
+                "back",
+            );
+        } else {
+            // Studio sends its choice before Layout Editor publishes the move.
+            // Laptop sees that move but misses the version with Studio's choice.
+            select_design(&mut devices.workspaces[0]);
+            devices.sync(0);
+            devices.sync(2);
+            devices
+                .remote
+                .omit_from_next_listing(std::slice::from_ref(&key));
+            devices.sync(1);
+        }
+        let laptop = &mut devices.workspaces[1];
+        assert_eq!(laptop.show_ticket(&ticket.reference).unwrap().tags, ["bug"]);
+        assert!(vocabulary_tag(laptop).group_id.is_none());
+        laptop.remove_tag(&ticket.reference, "bug").unwrap();
+        if reenter {
+            select_design(&mut devices.workspaces[0]);
+            devices.sync(0);
+        }
+        let (version, bytes) = devices.desks.file(&key);
+        let encoded = SyncRecord::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+        let field = format!("tag_group_{}", group.id);
+        assert_eq!(
+            encoded.fields.get(&field),
+            Some(&SyncValue::Text("design".into()))
+        );
+        assert!(!encoded.fields.contains_key("tags"));
+
+        for reopened in [false, true] {
+            if reopened {
+                devices.workspaces[1] = devices.desks.launched_again("Laptop");
+            }
+            devices
+                .remote
+                .omit_from_next_listing(std::slice::from_ref(&layout));
+            devices.sync(1);
+            let laptop = &devices.workspaces[1];
+            let saved = laptop.show_ticket(&ticket.reference).unwrap();
+            assert_eq!(saved.title, "Updated elsewhere");
+            assert!(saved.tags.is_empty());
+            assert!(vocabulary_tag(laptop).group_id.is_none());
+            assert!(laptop.sync_conflicts().unwrap().is_empty());
+            assert_eq!(devices.desks.file(&key).0, version);
+        }
+
+        devices.sync(1);
+        let laptop = &mut devices.workspaces[1];
+        if reenter {
+            assert_eq!(
+                vocabulary_tag(laptop).group_id.as_deref(),
+                Some(group.id.as_str())
+            );
+            assert!(
+                laptop
+                    .show_ticket(&ticket.reference)
+                    .unwrap()
+                    .tags
+                    .is_empty()
+            );
+            let review = laptop.sync_conflict(SyncKind::Ticket, &ticket.id).unwrap();
+            assert_eq!(review.fields.len(), 1);
+            let choice = &review.fields[0];
+            assert_eq!(choice.field, field);
+            assert_eq!(choice.local, None);
+            assert_eq!(choice.remote, Some(SyncValue::Text("design".into())));
+            laptop
+                .resolve_sync_conflict(
+                    SyncKind::Ticket,
+                    &ticket.id,
+                    &[SyncResolution {
+                        field,
+                        detected_at: choice.detected_at.clone(),
+                        choice: SyncChoice::Remote,
+                    }],
+                )
+                .unwrap();
+        } else {
+            assert!(vocabulary_tag(laptop).group_id.is_none());
+            assert!(laptop.sync_conflicts().unwrap().is_empty());
+            assert_eq!(devices.desks.file(&key).0, version);
+        }
+        assert_eq!(
+            laptop.show_ticket(&ticket.reference).unwrap().tags,
+            ["design"]
+        );
+    }
+}
+
+#[test]
 fn two_desktops_can_customize_the_same_ordinary_tag_for_the_first_time() {
     let mut devices = Devices::new(&["Studio", "Laptop"]);
     let studio = &mut devices.workspaces[0];
@@ -902,10 +1078,108 @@ fn a_clear_stays_in_review_when_an_existing_groups_new_tags_arrive_late() {
 }
 
 #[test]
-fn delayed_layout_preserves_an_ordinary_tag_sharing_a_pending_group_slot() {
+fn a_saved_group_value_stays_in_review_against_a_clear_of_a_pending_value() {
     use ticketd_core::{
-        TicketPatch, TicketTagMove, TicketTagMoveDestination, TicketTagMoveTag, WriteRequest,
-        sync::remote::RemoteKind,
+        SyncKind, SyncValue,
+        sync::{SyncChoice, SyncResolution, remote::RemoteKind},
+    };
+
+    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    let kind = devices.workspaces[0]
+        .create_ticket_tag_group("Type", &["feature".into()])
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+
+    let studio = &mut devices.workspaces[0];
+    studio.add_ticket_tag_to_group(&kind.id, "bug").unwrap();
+    let ticket = studio.create_ticket("Classified").unwrap();
+    studio.add_tag(&ticket.reference, "bug").unwrap();
+    devices.sync(0);
+    let layout = devices
+        .versions()
+        .into_keys()
+        .find(|key| key.kind == RemoteKind::TicketTagLayout)
+        .unwrap();
+    devices
+        .remote
+        .omit_from_next_listing(std::slice::from_ref(&layout));
+    devices.sync(1);
+    let laptop = &mut devices.workspaces[1];
+    assert_eq!(laptop.show_ticket(&ticket.reference).unwrap().tags, ["bug"]);
+    laptop.add_tag(&ticket.reference, "feature").unwrap();
+    devices.workspaces[0]
+        .remove_tag(&ticket.reference, "bug")
+        .unwrap();
+    devices.sync(0);
+
+    devices.workspaces[1] = devices.desks.launched_again("Laptop");
+    devices.remote.omit_from_next_listing(&[layout]);
+    devices.sync(1);
+    let saved = devices.workspaces[1]
+        .show_ticket(&ticket.reference)
+        .unwrap();
+    assert_eq!(saved.tags, ["feature"]);
+    devices.sync(1);
+
+    let laptop = &mut devices.workspaces[1];
+    let vocabulary = laptop.ticket_tag_vocabulary().unwrap();
+    let bug = vocabulary
+        .tags
+        .iter()
+        .find(|tag| tag.name == "bug")
+        .unwrap();
+    assert_eq!(bug.group_id.as_deref(), Some(kind.id.as_str()));
+    let review = laptop.sync_conflict(SyncKind::Ticket, &ticket.id).unwrap();
+    assert_eq!(review.fields.len(), 1);
+    let field = &review.fields[0];
+    assert_eq!(field.local, Some(SyncValue::Text("feature".into())));
+    assert_eq!(field.remote, None);
+    laptop
+        .resolve_sync_conflict(
+            SyncKind::Ticket,
+            &ticket.id,
+            &[SyncResolution {
+                field: field.field.clone(),
+                detected_at: field.detected_at.clone(),
+                choice: SyncChoice::Local,
+            }],
+        )
+        .unwrap();
+    assert_eq!(
+        laptop.show_ticket(&ticket.reference).unwrap().tags,
+        ["feature"]
+    );
+    assert!(laptop.sync_conflicts().unwrap().is_empty());
+}
+
+#[test]
+fn delayed_layout_preserves_an_ordinary_tag_sharing_a_pending_group_slot() {
+    sync_tag_move_after_delayed_layout(DesignAssignment::AddAfterMove);
+}
+
+#[test]
+fn keeping_a_tag_before_its_move_preserves_it_beside_the_new_group_value() {
+    sync_tag_move_after_delayed_layout(DesignAssignment::Keep);
+}
+
+#[test]
+fn clearing_a_tag_before_its_move_does_not_restore_it_as_ordinary() {
+    sync_tag_move_after_delayed_layout(DesignAssignment::Clear);
+}
+
+#[derive(Clone, Copy)]
+enum DesignAssignment {
+    AddAfterMove,
+    Keep,
+    Clear,
+}
+
+fn sync_tag_move_after_delayed_layout(design_assignment: DesignAssignment) {
+    use ticketd_core::{
+        SyncKind, SyncValue, TicketPatch, TicketTagMove, TicketTagMoveDestination,
+        TicketTagMoveTag, WriteRequest,
+        sync::{SyncChoice, SyncResolution, remote::RemoteKind},
     };
 
     let mut devices = Devices::new(&["Studio", "Laptop"]);
@@ -916,8 +1190,19 @@ fn delayed_layout_preserves_an_ordinary_tag_sharing_a_pending_group_slot() {
     studio
         .create_ticket_tag_group("Area", &["bug".into()])
         .unwrap();
+    let ticket = (!matches!(design_assignment, DesignAssignment::AddAfterMove)).then(|| {
+        let ticket = studio.create_ticket("Classified").unwrap();
+        studio.add_tag(&ticket.reference, "design").unwrap();
+        ticket
+    });
     devices.sync(0);
     devices.sync(1);
+    let cleared = matches!(design_assignment, DesignAssignment::Clear);
+    if cleared {
+        devices.workspaces[1]
+            .remove_tag(&ticket.as_ref().unwrap().reference, "design")
+            .unwrap();
+    }
 
     let studio = &mut devices.workspaces[0];
     let vocabulary = studio.ticket_tag_vocabulary().unwrap();
@@ -950,7 +1235,7 @@ fn delayed_layout_preserves_an_ordinary_tag_sharing_a_pending_group_slot() {
             )
             .unwrap();
     }
-    let ticket = studio.create_ticket("Classified").unwrap();
+    let ticket = ticket.unwrap_or_else(|| studio.create_ticket("Classified").unwrap());
     studio.add_tag(&ticket.reference, "bug").unwrap();
     studio.add_tag(&ticket.reference, "design").unwrap();
     studio
@@ -988,12 +1273,44 @@ fn delayed_layout_preserves_an_ordinary_tag_sharing_a_pending_group_slot() {
         .tags;
     let retried_notices = devices.workspaces[1].sync_notices().unwrap();
     devices.sync(1);
+    if cleared {
+        let laptop = &mut devices.workspaces[1];
+        assert!(
+            laptop
+                .show_ticket(&ticket.reference)
+                .unwrap()
+                .tags
+                .is_empty()
+        );
+        let review = laptop.sync_conflict(SyncKind::Ticket, &ticket.id).unwrap();
+        assert_eq!(review.fields.len(), 1);
+        let field = &review.fields[0];
+        assert_eq!(field.local, None);
+        assert_eq!(field.remote, Some(SyncValue::Text("bug".into())));
+        laptop
+            .resolve_sync_conflict(
+                SyncKind::Ticket,
+                &ticket.id,
+                &[SyncResolution {
+                    field: field.field.clone(),
+                    detected_at: field.detected_at.clone(),
+                    choice: SyncChoice::Remote,
+                }],
+            )
+            .unwrap();
+        devices.sync(1);
+    }
     devices.sync(0);
 
+    let expected: &[&str] = if cleared {
+        &["bug"]
+    } else {
+        &["bug", "design"]
+    };
     for workspace in &devices.workspaces {
         assert_eq!(
             workspace.show_ticket(&ticket.reference).unwrap().tags,
-            ["bug", "design"]
+            expected
         );
         let vocabulary = workspace.ticket_tag_vocabulary().unwrap();
         let bug = vocabulary
@@ -1011,8 +1328,9 @@ fn delayed_layout_preserves_an_ordinary_tag_sharing_a_pending_group_slot() {
         assert!(workspace.sync_notices().unwrap().is_empty());
         assert!(workspace.sync_conflicts().unwrap().is_empty());
     }
-    assert_eq!(first_tags, ["design"]);
-    assert_eq!(retried_tags, ["design"]);
+    let waiting: &[&str] = if cleared { &[] } else { &["design"] };
+    assert_eq!(first_tags, waiting);
+    assert_eq!(retried_tags, waiting);
     assert!(retried_notices.is_empty());
 }
 
