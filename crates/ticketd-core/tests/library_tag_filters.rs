@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)] // Setup failures fail the test.
+
 use ticketd_core::{
     LibraryTagFilter, TagCollection, TicketTagGroupFilter, TicketTagMove, TicketTagMoveDestination,
     Workspace, WriteRequest,

@@ -54,7 +54,7 @@ export function LibraryTagDisplayOptions({
   );
 }
 
-export function libraryTagFilterActive(filter: LibraryTagFilter | undefined) {
+function libraryTagFilterActive(filter: LibraryTagFilter | undefined) {
   return Boolean(
     filter?.tags?.length ||
     filter?.tag_ids?.length ||

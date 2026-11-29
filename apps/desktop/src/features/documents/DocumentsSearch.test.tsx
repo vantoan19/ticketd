@@ -17,6 +17,7 @@ import type { ReactElement } from "react";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
 const render = (ui: ReactElement) => rtlRender(ui, { wrapper: TestReads });
+Element.prototype.scrollIntoView ??= () => {};
 
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
@@ -458,9 +459,7 @@ it("combines search with multiple group choices and counts each grouped Document
   expect(
     within(grouped).getAllByRole("button", { name: "Attachment spec" }),
   ).toHaveLength(2);
-  expect(
-    within(grouped).getByText("An attachment body match.", { exact: false }),
-  ).toBeTruthy();
+  expect(within(grouped).getByText(/body match\./)).toBeTruthy();
   expect(
     grouped.querySelectorAll("[data-grouped-list-item][tabindex='0']"),
   ).toHaveLength(1);

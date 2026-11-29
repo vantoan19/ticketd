@@ -112,6 +112,8 @@ export function bridgeDefault(
     case "attachment_home_set":
     case "attachment_tags":
     case "attachment_contact_sheet":
+    case "attachment_stack_page":
+      return { rows: [], next_offset: null };
     case "browse_attachments":
     case "inbox":
     case "search_tags":
