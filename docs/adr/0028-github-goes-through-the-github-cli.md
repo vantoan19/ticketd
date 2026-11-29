@@ -28,10 +28,8 @@ Batch GitHub reads with GraphQL and use conditional REST reads where
 supported. Reuse the cached representation on an authenticated `304`. Share
 the credential between the account check and the requests in a workflow.
 
-Retry idempotent reads only. Primary rate limits pause requests for the selected
-credential, host, and API bucket until reset. The in-memory pause uses the
-credential fingerprint. Secondary throttles can pause all credentials for the
-host and API bucket in this process. A publication POST stops at the first
+Retry idempotent reads only. A confirmed rate limit pauses requests for that
+host and API bucket until reset. A publication POST stops at the first
 response. If a redirect or transport failure leaves the outcome uncertain,
 Ticketd keeps the attempt pending and uses its existing recovery workflow
 before another send.
