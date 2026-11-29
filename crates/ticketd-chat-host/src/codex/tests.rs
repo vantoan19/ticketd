@@ -548,6 +548,58 @@ async fn a_turn_keeps_provider_order_while_its_start_reply_is_outstanding() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_codex_burst_preserves_turn_completion_when_event_delivery_lags() {
+    assert_burst_completes(crate::EVENT_BUFFER).await;
+    assert_burst_completes(crate::EVENT_BUFFER + 1).await;
+}
+
+async fn assert_burst_completes(delta_count: usize) {
+    let (peer, runtime, events) = open().await;
+    let mut server = AppServer {
+        peer,
+        runtime,
+        events,
+        next_request: 3,
+    };
+    assert!(matches!(
+        server.start_turn("sub-1").await,
+        DispatchOutcome::Acknowledged { .. }
+    ));
+    drain(&mut server.events).await;
+
+    let delta = json!({
+        "method": "item/agentMessage/delta",
+        "params": {"threadId": "thr_1", "turnId": "turn_1", "itemId": "msg", "delta": "x"}
+    });
+    let burst = format!("{delta}\n").repeat(delta_count);
+    server.peer.send(&burst).await;
+    server.end_parent_turn("sub-1").await;
+    server.peer.exit(0);
+    // Let the reader handle the burst while the event consumer is paused.
+    sleep(Duration::from_millis(1)).await;
+
+    let mut deltas = 0;
+    while let Some(event) = server.events.recv().await {
+        match event.kind {
+            EventKind::TextDelta { .. } => deltas += 1,
+            EventKind::TurnEnded { outcome, .. } => {
+                assert_eq!(outcome, TurnOutcome::Completed);
+                assert_eq!(deltas, delta_count);
+                return;
+            }
+            EventKind::RuntimeLost {
+                exit_code,
+                diagnostics,
+            } => panic!(
+                "runtime lost before turn completion after {delta_count} deltas (exit code {exit_code:?}): {diagnostics}"
+            ),
+            _ => {}
+        }
+    }
+    panic!("the harness event stream closed before turn completion");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_late_reply_reconciles_as_evidence_and_nothing_is_resent() {
     let (mut peer, runtime, mut events) = open().await;
     peer.load(fixture!("late_reply"));
