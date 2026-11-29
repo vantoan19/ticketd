@@ -1,3 +1,8 @@
+#![allow(
+    clippy::unwrap_used,
+    reason = "fixture setup must succeed before assertions"
+)]
+
 use std::{
     io::ErrorKind,
     net::{Ipv4Addr, TcpListener},
@@ -178,11 +183,15 @@ fn provider_reply(url: &str, body: Option<&[u8]>, refreshed: bool) -> (u16, Valu
     }
     assert_eq!(url, "https://api.github.com/graphql");
     let body: Value = serde_json::from_slice(body.unwrap()).unwrap();
-    match (refreshed, body["variables"]["number"].as_u64().unwrap()) {
+    let number = body["variables"]["number"].as_u64().unwrap();
+    assert!(
+        (5..=7).contains(&number),
+        "unexpected pull request query {body}"
+    );
+    match (refreshed, number) {
         (true, 5) => return (422, json!({"message": "Failed to read pull request"})),
         (true, 6) => return (404, json!({"message": "Not Found"})),
-        (_, 5..=7) => {}
-        _ => panic!("unexpected pull request query {body}"),
+        _ => {}
     }
     (
         200,
