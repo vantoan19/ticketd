@@ -84,8 +84,19 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "tags",
   },
   {
-    title: "New files",
-    description: "Files you already attached stay where they are.",
+    title: "Storage",
+    description: sectionMeta("files").lede,
+    section: "files",
+  },
+  {
+    title: "Worktrees",
+    description: "Created by ticketd on this computer.",
+    keywords: "git local checkouts size last file edit folder refresh",
+    section: "files",
+  },
+  {
+    title: "New attachments",
+    description: "Existing attachments stay where they are.",
     keywords:
       "files drive local storage uploads attachments this computer included in backups works offline google drive attach picker folder change folder uploads sync folder",
     section: "files",
@@ -402,7 +413,7 @@ function matchesWords(text: string | undefined, terms: readonly string[]) {
 
 /** Other names a page answers to, besides its title: what it was called before, and what people say. */
 const PAGE_NAMES: Partial<Record<SettingsSectionId, string>> = {
-  files: "attachments",
+  files: "files attachments",
   "ticket-sources": "sources",
 };
 
@@ -426,7 +437,7 @@ function pageNameOf(page: SettingsPageId) {
 
 /**
  * The entries that match `query`, best first:
- * 1. the page's own title (a search for "files" lists the Files page's rows
+ * 1. the page's own title (a search for "files" lists the Storage page's rows
  *    before any row that only mentions files elsewhere),
  * 2. the row's title, 3. its description, 4. its keywords,
  * 5. words spread over those and the page title.

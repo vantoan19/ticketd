@@ -1,14 +1,17 @@
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
 import { SettingsView } from "@/features/settings/SettingsView";
 import { loadPreferences } from "@/lib/preferences";
 import { workspaceClient } from "@/lib/api/workspace";
@@ -118,13 +121,15 @@ test("a page opens at its top, not where the previous page was scrolled", () => 
   expect(scroller.scrollTop).toBe(0);
 });
 
-test("the removed Google Drive page opens Files, where Drive is chosen for new uploads", () => {
+test("the removed Google Drive page opens Storage for new attachments", () => {
   render(<SettingsView selected="google-drive" onRestore={async () => {}} />);
-  expect(screen.getByRole("heading", { level: 1, name: "Files" })).toBeTruthy();
+  expect(
+    screen.getByRole("heading", { level: 1, name: "Storage" }),
+  ).toBeTruthy();
   expect(screen.queryByRole("region", { name: "Appearance" })).toBeNull();
 });
 
-test("Workspace sync opens as its own page, apart from Files", () => {
+test("Workspace sync opens as its own page, apart from Storage", () => {
   render(<SettingsView selected="workspace-sync" onRestore={async () => {}} />);
   expect(
     screen.getByRole("heading", { level: 1, name: "Workspace sync" }),
@@ -216,4 +221,170 @@ test("Location, Backups and Export are one page in that order", async () => {
         ["Location", "Restore points", "Export"].includes(text ?? ""),
       ),
   ).toEqual(["Location", "Restore points", "Export"]);
+});
+
+test("Storage compares owned worktrees and opens a checkout folder", async () => {
+  const fast = "57cbd258-751d-414b-b381-3ff3bf4311a3";
+  const big = "2c151da4-6ab4-4a43-8c8c-6ae5aadb7ece";
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "worktree_storage_list":
+        return [
+          {
+            id: fast,
+            path: "/workspace/fast",
+            branch: "recent-edit",
+            availability: "available",
+            project_name: "Current",
+            project_archived: false,
+          },
+          {
+            id: big,
+            path: "/workspace/big",
+            branch: "large-build",
+            availability: "available",
+            project_name: "Example",
+            project_archived: true,
+          },
+        ];
+      case "worktree_storage_measure":
+        return [
+          {
+            id: fast,
+            measurement: {
+              size_bytes: 12,
+              size_complete: true,
+              edit_complete: true,
+              last_file_edit: "2026-11-27T15:10:00Z",
+            },
+          },
+          {
+            id: big,
+            measurement: {
+              size_bytes: 1039,
+              size_complete: true,
+              edit_complete: true,
+              last_file_edit: "2026-11-25T15:10:00Z",
+            },
+          },
+        ];
+      case "attachment_upload_destination":
+        return { kind: "local" };
+      default:
+        return undefined;
+    }
+  });
+  render(<SettingsView selected="files" onRestore={async () => {}} />);
+  const table = await screen.findByRole("table", { name: "Worktrees" });
+  await within(table).findByText("1.0 KB");
+  const rows = () => within(table).getAllByRole("row").slice(1);
+  expect(rows()[0]?.textContent).toContain("large-build");
+  expect(rows()[0]?.textContent).toContain("Archived");
+  expect(rows()[1]?.textContent).toContain("12 B");
+  fireEvent.click(
+    within(table).getByRole("button", { name: "Last file edit" }),
+  );
+  expect(rows()[0]?.textContent).toContain("recent-edit");
+  expect(
+    within(table)
+      .getByRole("columnheader", { name: "Last file edit" })
+      .getAttribute("aria-sort"),
+  ).toBe("descending");
+  fireEvent.keyDown(
+    within(table).getByRole("button", { name: "Actions for recent-edit" }),
+    { key: "Enter" },
+  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Open folder" }));
+  expect(invoke).toHaveBeenCalledWith("worktree_storage_open_folder", {
+    id: fast,
+  });
+});
+
+test("Storage keeps last readings during a refresh and identifies incomplete results", async () => {
+  const older = "dff916c7-75c3-4311-8a22-6f301c765c97";
+  const newPartial = "2cf7a779-96fb-4845-b9e3-704dcba422c4";
+  const entries = [
+    {
+      id: older,
+      path: "/workspace/older",
+      branch: "cached",
+      availability: "available",
+      project_name: "Example",
+      project_archived: false,
+    },
+    {
+      id: newPartial,
+      path: "/workspace/partial",
+      branch: "partial",
+      availability: "available",
+      project_name: "Example",
+      project_archived: false,
+    },
+  ];
+  let finishRefresh: (result: unknown) => void = () => {};
+  const refresh = new Promise((resolve) => {
+    finishRefresh = resolve;
+  });
+  let read = 0;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "worktree_storage_list":
+        return entries;
+      case "worktree_storage_measure":
+        if (read++ > 0) return refresh;
+        return [
+          {
+            id: older,
+            measurement: {
+              size_bytes: 24,
+              size_complete: true,
+              edit_complete: true,
+              last_file_edit: "2026-11-25T15:10:00Z",
+            },
+          },
+          {
+            id: newPartial,
+            measurement: {
+              size_bytes: null,
+              size_complete: false,
+              edit_complete: false,
+              last_file_edit: null,
+            },
+          },
+        ];
+      case "attachment_upload_destination":
+        return { kind: "local" };
+      default:
+        return undefined;
+    }
+  });
+
+  render(<SettingsView selected="files" onRestore={async () => {}} />);
+  const table = await screen.findByRole("table", { name: "Worktrees" });
+  expect(await within(table).findByText("24 B")).toBeTruthy();
+  expect(
+    await within(table).findByText("Example · Measurement unavailable"),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh worktrees" }));
+  expect(screen.getByText("Measuring worktrees…")).toBeTruthy();
+  expect(within(table).getByText("24 B")).toBeTruthy();
+  await act(async () =>
+    finishRefresh(
+      [older, newPartial].map((id) => ({
+        id,
+        measurement: {
+          size_bytes: 50,
+          size_complete: false,
+          edit_complete: false,
+          last_file_edit: null,
+        },
+      })),
+    ),
+  );
+  expect(
+    await within(table).findByText("Example · Previous reading"),
+  ).toBeTruthy();
+  expect(within(table).getByText("24 B")).toBeTruthy();
+  expect(within(table).getByText("≥ 50 B")).toBeTruthy();
+  expect(screen.queryByText("Measuring worktrees…")).toBeNull();
 });

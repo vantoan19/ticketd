@@ -1,0 +1,96 @@
+.worktree-storage-scroll {
+  max-block-size: 320px;
+  overflow: auto;
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-border-base);
+}
+
+.worktree-storage-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--surface);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.worktree-storage-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.worktree-storage-table th,
+.worktree-storage-table td {
+  padding: 6px clamp(8px, 2vw, 16px);
+  text-align: start;
+}
+
+.worktree-storage-table thead th {
+  background: var(--recessed);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+.worktree-storage-table thead th:nth-child(2) {
+  width: clamp(76px, 18%, 112px);
+}
+
+.worktree-storage-table thead th:nth-child(3) {
+  width: clamp(142px, 27%, 168px);
+}
+
+.worktree-storage-table th:nth-child(n + 2),
+.worktree-storage-table td {
+  text-align: end;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.worktree-storage-table tbody :is(th, td) {
+  box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+
+.worktree-storage-table tbody th {
+  font-weight: 500;
+}
+
+.worktree-storage-table thead button {
+  padding: 0;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  font-weight: inherit;
+}
+
+.worktree-storage-edit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px;
+  align-items: center;
+  justify-items: end;
+  gap: 4px;
+}
+
+.worktree-storage-truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.worktree-storage-caption,
+.worktree-storage-muted {
+  color: var(--muted-foreground);
+}
+
+.worktree-storage-caption {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+}
+
+.worktree-storage-scroll + .worktree-storage-caption {
+  margin-block-start: 8px;
+}

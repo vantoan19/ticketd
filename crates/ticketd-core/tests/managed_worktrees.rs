@@ -390,3 +390,187 @@ fn a_live_child_outlasts_its_host_claim_and_exits_before_removal() {
         .claim_managed_worktree_removal(checkout.id)
         .unwrap();
 }
+
+#[test]
+fn storage_counts_ignored_output_without_treating_it_as_a_file_edit() {
+    use std::{
+        fs,
+        time::{Duration, UNIX_EPOCH},
+    };
+
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    repository(&source);
+    fs::write(source.join(".gitignore"), "build/\n").unwrap();
+    git(&source, &["add", ".gitignore"]);
+    git(
+        &source,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--no-gpg-sign",
+            "-m",
+            "ignore build output",
+        ],
+    );
+
+    let mut workspace = Workspace::open(temp.path().join("workspace.sqlite3")).unwrap();
+    let project = workspace
+        .create_project("Example", source.to_str().unwrap())
+        .unwrap();
+    let checkout = |branch: &str| {
+        workspace
+            .create_managed_worktree(
+                Uuid::new_v4(),
+                &source,
+                None,
+                &NewManagedWorktree {
+                    base_ref: "main".to_owned(),
+                    branch: branch.to_owned(),
+                },
+            )
+            .unwrap()
+    };
+    let first = checkout("experiment-one");
+    let second = checkout("experiment-two");
+    let edit = |path: &Path, seconds: u64| {
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+            .unwrap();
+    };
+    for checkout in [&first, &second] {
+        edit(&checkout.path.join("tracked.txt"), 1_700_000_000);
+        edit(&checkout.path.join(".gitignore"), 1_700_000_100);
+    }
+    #[cfg(unix)]
+    let name = ":new\n.txt";
+    #[cfg(not(unix))]
+    let name = "new.txt";
+    fs::write(first.path.join(name), "new").unwrap();
+    edit(&first.path.join(name), 1_700_000_200);
+    fs::create_dir(first.path.join("build")).unwrap();
+    fs::write(first.path.join("build/output"), [0; 1024]).unwrap();
+    edit(&first.path.join("build/output"), 1_700_000_300);
+    edit(&second.path.join("tracked.txt"), 1_700_000_250);
+    workspace.set_project_archived(&project.id, true).unwrap();
+
+    for (id, bytes, edited_at) in [
+        (first.id, 1039, 1_700_000_200),
+        (second.id, 12, 1_700_000_250),
+    ] {
+        let measurement = workspace.measure_managed_worktree(id).unwrap().unwrap();
+        assert_eq!(measurement.size_bytes, Some(bytes));
+        assert!(measurement.size_complete);
+        assert_eq!(
+            measurement.last_file_edit.map(|date| date.timestamp()),
+            Some(edited_at)
+        );
+        assert!(measurement.edit_complete);
+    }
+    assert!(
+        workspace
+            .managed_worktrees()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.id == first.id)
+    );
+}
+
+#[test]
+fn storage_excludes_external_tree_aliases_and_reports_missing_checkouts() {
+    use std::fs;
+
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    repository(&source);
+    let mut workspace = Workspace::open(temp.path().join("workspace.sqlite3")).unwrap();
+    workspace
+        .create_project("Example", source.to_str().unwrap())
+        .unwrap();
+    let checkout = workspace
+        .create_managed_worktree(
+            Uuid::new_v4(),
+            &source,
+            None,
+            &NewManagedWorktree {
+                base_ref: "main".to_owned(),
+                branch: "with-alias".to_owned(),
+            },
+        )
+        .unwrap();
+    let external = temp.path().join("external");
+    fs::create_dir(&external).unwrap();
+    fs::write(external.join("data"), [0; 8125]).unwrap();
+    let alias = checkout.path.join("alias");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&external, &alias).unwrap();
+        std::os::unix::fs::symlink(external.join("data"), checkout.path.join("linked-file"))
+            .unwrap();
+        assert!(
+            Command::new("mkfifo")
+                .arg(checkout.path.join("named-pipe"))
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    #[cfg(windows)]
+    {
+        let output = Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/j"])
+            .arg(alias.to_str().unwrap().trim_start_matches(r"\\?\"))
+            .arg(&external)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let measurement = workspace
+        .measure_managed_worktree(checkout.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(measurement.size_bytes, Some(5));
+    assert!(measurement.size_complete);
+    assert!(measurement.edit_complete);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let inaccessible = checkout.path.join("inaccessible");
+        fs::create_dir(&inaccessible).unwrap();
+        fs::write(inaccessible.join("lost"), [0; 128]).unwrap();
+        let permissions = fs::metadata(&inaccessible).unwrap().permissions();
+        fs::set_permissions(&inaccessible, fs::Permissions::from_mode(0o000)).unwrap();
+        let can_read = fs::read_dir(&inaccessible).is_ok();
+        let measurement = workspace.measure_managed_worktree(checkout.id);
+        fs::set_permissions(&inaccessible, permissions).unwrap();
+        let measurement = measurement.unwrap().unwrap();
+        if can_read {
+            assert_eq!(measurement.size_bytes, Some(133));
+        } else {
+            assert_eq!(measurement.size_bytes, Some(5));
+            assert!(!measurement.size_complete);
+            assert!(!measurement.edit_complete);
+            assert_eq!(measurement.last_file_edit, None);
+        }
+    }
+
+    fs::rename(&checkout.path, temp.path().join("missing-from-inventory")).unwrap();
+    assert!(
+        workspace
+            .measure_managed_worktree(checkout.id)
+            .unwrap()
+            .is_none()
+    );
+}

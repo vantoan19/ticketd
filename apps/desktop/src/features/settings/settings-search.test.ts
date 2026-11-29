@@ -73,10 +73,13 @@ test("a page's title outranks a row's title, a description and keywords", () => 
   ]);
 });
 
-test("#520: files and attachments find the Files page before a row that only mentions them", () => {
+test("#520: files and attachments find the Storage page before a row that only mentions them", () => {
   for (const query of ["files", "attachments"]) {
     const hits = searchSettings(query, SETTINGS_ENTRIES);
-    expect(hits[0]?.section, query).toBe("files");
+    expect(hits[0], query).toMatchObject({
+      title: "Storage",
+      section: "files",
+    });
     const firstElsewhere = hits.findIndex((hit) => hit.section !== "files");
     expect(firstElsewhere, query).toBeGreaterThan(0);
     // Every row of the page comes before the first row of another page.
@@ -127,7 +130,7 @@ test("splitMatch cuts text around the first match, keeping its original case", (
 
 test("search finds a row by the title its page shows", () => {
   const first = (query: string) => searchSettings(query, SETTINGS_ENTRIES)[0];
-  expect(first("New files")?.section).toBe("files");
+  expect(first("New attachments")?.section).toBe("files");
   expect(first("Google account")?.section).toBe("files");
   expect(first("Check for changes every")?.section).toBe("workspace-sync");
   expect(first("Third-party notices")?.section).toBe("about");
@@ -145,7 +148,7 @@ test.each(["instructions", "guide", "workflow", "conventions"])(
   },
 );
 
-test("sync is found on Workspace sync by either storage, and Drive uploads on Files", () => {
+test("sync is found on Workspace sync by either storage, and Drive uploads on Storage", () => {
   const sections = (query: string) =>
     searchSettings(query, SETTINGS_ENTRIES).map((hit) => hit.section);
   for (const query of ["sync", "s3 bucket", "aws profile", "sso"])
@@ -192,8 +195,8 @@ test("experimental finds the Automations page", () => {
 });
 
 test("a description from the page finds its row", () => {
-  const [first] = searchSettings("already attached", SETTINGS_ENTRIES);
-  expect(first).toMatchObject({ title: "New files" });
+  const [first] = searchSettings("existing attachments", SETTINGS_ENTRIES);
+  expect(first).toMatchObject({ title: "New attachments" });
 });
 
 test("splitMatch marks a word start, not the middle of a word", () => {

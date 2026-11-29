@@ -150,12 +150,9 @@ fn path_text(path: &Path) -> Result<&str, Error> {
         .ok_or_else(|| error("choose a folder whose path is valid Unicode"))
 }
 
-fn git(path: &Path, arguments: &[&str]) -> Result<Output, Error> {
+pub(super) fn git_command(path: &Path) -> Command {
     let mut command = Command::new("git");
-    command
-        .current_dir(path)
-        .args(arguments)
-        .env("GIT_TERMINAL_PROMPT", "0");
+    command.current_dir(path).env("GIT_TERMINAL_PROMPT", "0");
     // These repository-local Git variables can be inherited when ticketd is
     // launched from a hook. The selected checkout always supplies Git context.
     for name in [
@@ -182,7 +179,11 @@ fn git(path: &Path, arguments: &[&str]) -> Result<Output, Error> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
-    command.output().map_err(|cause| {
+    command
+}
+
+fn git(path: &Path, arguments: &[&str]) -> Result<Output, Error> {
+    git_command(path).args(arguments).output().map_err(|cause| {
         error(format!(
             "could not run Git in {}. Install Git or make the folder available, then retry: {cause}",
             path.display()
@@ -516,6 +517,25 @@ impl Workspace {
                 && stored.worktree.still_at_original_folder(&stored.creation));
         }
         Ok(true)
+    }
+
+    /// Measure just the regular files in this device's verified checkout.
+    pub fn measure_managed_worktree(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<crate::WorktreeStorageMeasurement>, Error> {
+        let Some(worktree) = self.managed_worktree(id)? else {
+            return Ok(None);
+        };
+        if worktree.availability != WorktreeAvailability::Available {
+            return Ok(None);
+        }
+        let measurement = crate::worktree_storage::measure(&worktree.path);
+        // An old inventory entry cannot authorize a result for a replaced folder.
+        Ok(self
+            .managed_worktree(id)?
+            .filter(|current| current.availability == WorktreeAvailability::Available)
+            .map(|_| measurement))
     }
 
     /// The stable checkout identity attached to a Chat when it was created.

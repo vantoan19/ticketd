@@ -16,7 +16,7 @@ ticketd-source-sdk.workspace = true
 aho-corasick = "1"
 percent-encoding = "2.3"
 # `clock` reads the local time a schedule is evaluated in.
-chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 directories = "6"
 fs2 = "0.4"
 rusqlite = { version = "0.37", features = ["bundled", "backup", "blob", "functions"] }
@@ -60,7 +60,7 @@ serde_json = "1"
 tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1.6", features = ["process"] }
+rustix = { version = "1.1.6", features = ["fs", "process"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 file-id = "0.2.3"
@@ -70,6 +70,7 @@ windows = { version = "0.62.2", features = ["Win32_System_Threading"] }
 keyring = { version = "=3.6.3", default-features = false, features = ["windows-native"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+nix = { version = "0.31.3", default-features = false, features = ["fs"] }
 keyring = { version = "=3.6.3", default-features = false, features = ["apple-native"] }
 security-framework = "=3.7.0"
 
