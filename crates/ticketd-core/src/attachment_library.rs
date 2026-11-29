@@ -1,9 +1,9 @@
-use rusqlite::{Row, params};
+use rusqlite::{Row, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Attachment, AttachmentBrowseType, AttachmentUsage, Error, Workspace, attachment_retention,
-    attachments, relationships,
+    Attachment, AttachmentBrowseType, AttachmentUsage, Error, LibraryTagFilter, TagCollection,
+    Workspace, attachment_retention, attachments, relationships,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +100,15 @@ impl Workspace {
         query: &AttachmentQuery,
         file_type: AttachmentBrowseType,
     ) -> Result<Vec<AttachmentSearchResult>, Error> {
+        self.search_attachments_filtered(query, file_type, &LibraryTagFilter::default())
+    }
+
+    pub fn search_attachments_filtered(
+        &self,
+        query: &AttachmentQuery,
+        file_type: AttachmentBrowseType,
+        filter: &LibraryTagFilter,
+    ) -> Result<Vec<AttachmentSearchResult>, Error> {
         self.recover_uploads()?;
         let tx = self.connection.unchecked_transaction()?;
         let ticket = query
@@ -107,6 +116,21 @@ impl Workspace {
             .as_deref()
             .map(|reference| relationships::id(&tx, reference))
             .transpose()?;
+        let mut values: Vec<Value> = vec![
+            ticket.into(),
+            query.search.trim().to_owned().into(),
+            match query.state {
+                AttachmentState::All => 0,
+                AttachmentState::InUse => 1,
+                AttachmentState::Unused => 2,
+                AttachmentState::Quarantined => 3,
+            }
+            .into(),
+            query.limit.min(1000).into(),
+            query.offset.into(),
+            file_type.key().to_owned().into(),
+        ];
+        let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
         let mut statement = tx.prepare(
             &format!("WITH {USED_ATTACHMENTS}, related_sources AS (
                 SELECT ?1 AS id WHERE ?1 IS NOT NULL
@@ -129,33 +153,18 @@ impl Workspace {
                         OR instr(lower(json_extract(d.metadata, '$.name')), lower(?2)) > 0
                         OR instr(lower(json_extract(d.metadata, '$.mime_type')), lower(?2)) > 0)))
              AND (?3=0 OR (?3=1 AND a.id IN used) OR (?3=2 AND a.id NOT IN used AND a.quarantined=0) OR (?3=3 AND a.quarantined=1 AND a.purge_state<>'purged'))
-             AND (?6 = 'all' OR attachment_browse_type(a.original_filename) = ?6)
+             AND (?6 = 'all' OR attachment_browse_type(a.original_filename) = ?6){tags}
              ORDER BY is_related DESC, a.rowid DESC LIMIT ?4 OFFSET ?5"),
         )?;
         let ids = statement
-            .query_map(
-                params![
-                    ticket,
-                    query.search.trim(),
-                    match query.state {
-                        AttachmentState::All => 0,
-                        AttachmentState::InUse => 1,
-                        AttachmentState::Unused => 2,
-                        AttachmentState::Quarantined => 3,
-                    },
-                    query.limit.min(1000),
-                    query.offset,
-                    file_type.key(),
-                ],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, bool>(1)?,
-                        row.get("last_opened_at")?,
-                        attachment_tags_from_row(row)?,
-                    ))
-                },
-            )?
+            .query_map(params_from_iter(values), |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get("last_opened_at")?,
+                    attachment_tags_from_row(row)?,
+                ))
+            })?
             .collect::<Result<Vec<_>, _>>()?;
         drop(statement);
         let results = ids
