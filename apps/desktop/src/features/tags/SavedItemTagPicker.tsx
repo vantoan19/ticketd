@@ -22,6 +22,10 @@ import {
   ticketTagChoices,
   type TicketTagChoice,
 } from "@/features/tickets/ticket-tag-choices";
+import {
+  useSavedItemTagGroupChange,
+  type ChangeSavedItemTagGroup,
+} from "./saved-item-tag-group-change";
 
 export function SavedItemTagPicker({
   collection,
@@ -37,17 +41,14 @@ export function SavedItemTagPicker({
   collection: Exclude<TagCollection, "tickets">;
   names: readonly string[];
   onToggle: (name: string, present: boolean) => Promise<void>;
-  onGroupChange: (
-    groupId: string,
-    expectedTagId: string | null,
-    tagId: string | null,
-  ) => Promise<void>;
+  onGroupChange: ChangeSavedItemTagGroup;
   children: ReactElement;
   side?: "top" | "right" | "bottom" | "left";
   anchor?: ReactElement;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
+  const changeGroup = useSavedItemTagGroupChange(onGroupChange);
   const [ownOpen, setOwnOpen] = useState(false);
   const open = controlledOpen ?? ownOpen;
   const read = useRead(ticketTagVocabularyRead, open ? null : skip);
@@ -79,21 +80,26 @@ export function SavedItemTagPicker({
     saving.current = true;
     setError(null);
     try {
-      if (choice.kind === "group") {
-        await onGroupChange(
-          choice.group.id,
-          choice.previous?.id ?? null,
-          choice.next?.id ?? null,
-        );
-      } else {
-        await onToggle(choice.name, !choice.removing);
-      }
+      if (choice.kind === "group") await changeGroup(choice);
+      else await onToggle(choice.name, !choice.removing);
     } catch (reason) {
       const action =
         choice.kind === "group"
           ? `change ${choice.group.name}`
           : `${choice.removing ? "remove" : "add"} the tag ${choice.name}`;
-      setError({ failure: describeFailure(reason, action), choice });
+      const failure = describeFailure(reason, action);
+      if (choice.kind === "group") {
+        setError({
+          failure: {
+            ...failure,
+            sentence: `${failure.sentence} Review the checked value and choose again.`,
+          },
+          choice,
+        });
+        focusSearch();
+      } else {
+        setError({ failure, choice });
+      }
     } finally {
       saving.current = false;
     }
@@ -166,10 +172,12 @@ export function SavedItemTagPicker({
           <FailureAlert
             size="compact"
             failure={error.failure}
-            onRetry={() => {
-              focusSearch();
-              void select(error.choice);
-            }}
+            {...(error.choice.kind === "ordinary" && {
+              onRetry: () => {
+                focusSearch();
+                void select(error.choice);
+              },
+            })}
           />
         )}
       </PopoverContent>

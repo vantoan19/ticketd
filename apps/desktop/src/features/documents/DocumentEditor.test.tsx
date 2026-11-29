@@ -17,6 +17,7 @@ import { documents } from "./api";
 import { TickingChanges } from "@/test/ticking-changes";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { syncReview } from "@/lib/sync-review-api";
+import { StatusLineRegion } from "@/components/ui/status-line";
 
 window.ResizeObserver ??= class {
   observe() {}
@@ -86,7 +87,7 @@ const emptyRow = {
   heading: "",
   plans: [],
   tickets: [],
-  tags: [],
+  tags: [] as string[],
 };
 beforeEach(() => {
   vi.mocked(documents.links).mockResolvedValue([[], []]);
@@ -1548,7 +1549,11 @@ it("changes and clears one saved Document group while keeping out-of-scope tags"
     },
   );
   const user = userEvent.setup();
-  renderEditor(<DocumentEditor initial={initial} onClose={vi.fn()} />);
+  renderEditor(
+    <StatusLineRegion>
+      <DocumentEditor initial={initial} onClose={vi.fn()} />
+    </StatusLineRegion>,
+  );
   await screen.findByRole("button", { name: "Remove tag spec" });
   const edit = screen.getByRole("button", { name: "Edit tags" });
   await user.click(edit);
@@ -1566,8 +1571,19 @@ it("changes and clears one saved Document group while keeping out-of-scope tags"
       .getAttribute("aria-checked"),
   ).toBe("true");
   await user.type(search, "note");
+  const readsBeforeWrite = vi.mocked(documents.row).mock.calls.length;
+  let finishRefresh!: (row: typeof emptyRow) => void;
+  vi.mocked(documents.row).mockImplementationOnce(
+    () => new Promise((resolve) => (finishRefresh = resolve)),
+  );
   await user.keyboard("{ArrowDown}{Enter}");
+  // The authoritative write response updates the picker and the row before
+  // the shared refresh returns.
   await screen.findByRole("button", { name: "Remove tag note" });
+  await waitFor(() =>
+    expect(documents.row).toHaveBeenCalledTimes(readsBeforeWrite + 1),
+  );
+  await act(async () => finishRefresh({ ...emptyRow, tags: names }));
   expect(documents.setTagGroupValue).toHaveBeenLastCalledWith(
     "d1",
     "kind",
@@ -1596,4 +1612,13 @@ it("changes and clears one saved Document group while keeping out-of-scope tags"
   ).toBeTruthy();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(document.activeElement).toBe(edit));
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  await user.click(undo);
+  await screen.findByRole("button", { name: "Remove tag note" });
+  expect(documents.setTagGroupValue).toHaveBeenLastCalledWith(
+    "d1",
+    "kind",
+    null,
+    "note",
+  );
 });

@@ -89,7 +89,14 @@ import {
 import { DocumentPicker } from "@/features/tickets/DocumentPicker";
 import { SavedItemTagPicker } from "@/features/tags/SavedItemTagPicker";
 import { useLibraryTagDisplay } from "@/features/tags/library-tags";
-import { useWrote } from "@/lib/workspace-reads";
+import { useSavedItemTagGroupChange } from "@/features/tags/saved-item-tag-group-change";
+import {
+  read,
+  skip,
+  updateRead,
+  useRead,
+  useWrote,
+} from "@/lib/workspace-reads";
 import { documentLinkMarkdown } from "./document-link";
 import { documents, type Document, type DocumentSummary } from "./api";
 import { DocumentMeta } from "./DocumentMeta";
@@ -354,6 +361,12 @@ export function DocumentEditor(props: DocumentEditorProps) {
   );
 }
 
+const documentRowRead = read({
+  key: "document-row",
+  call: (id: string) => documents.row(id),
+  failure: "load Document details",
+});
+
 function RecoveredDocumentEditor({
   initial,
   reading,
@@ -418,8 +431,8 @@ function RecoveredDocumentEditor({
   >([[], []]);
   const [linkError, setLinkError] = useState<FailureDescription | null>(null);
   // The same row the list shows (Plans with Archived ones, tickets, tags), read for this Document.
-  const [row, setRow] = useState<DocumentSummary | null>(null);
-  const rowKey = useRef("");
+  const rowRead = useRead(documentRowRead, reader?.id ?? skip, { active });
+  const row = rowRead.value ?? null;
   // The "…" menu opens one panel at a time, anchored to the menu's button.
   const [panel, setPanel] = useState<"details" | "link" | "ticket" | null>(
     null,
@@ -435,7 +448,6 @@ function RecoveredDocumentEditor({
   const linksKey = useRef("");
   // Each read answers only if no newer one started: an older answer never overwrites.
   const linksRequest = useRef(0);
-  const rowRequest = useRef(0);
   const refreshLinks = () => {
     if (reader) {
       const request = ++linksRequest.current;
@@ -452,22 +464,6 @@ function RecoveredDocumentEditor({
           if (request === linksRequest.current)
             setLinkError(describeFailure(error, "load the connections"));
         });
-      void refreshRow();
-    }
-  };
-  const refreshRow = async () => {
-    if (!reader) return;
-    const rowRead = ++rowRequest.current;
-    try {
-      const next = await documents.row(reader.id);
-      if (rowRead !== rowRequest.current) return;
-      const key = JSON.stringify(next);
-      if (key === rowKey.current) return;
-      rowKey.current = key;
-      setRow(next);
-    } catch (error) {
-      if (rowRead === rowRequest.current)
-        setLinkError(describeFailure(error, "load the connections"));
     }
   };
   const refreshLinksRef = useRef(refreshLinks);
@@ -1423,10 +1419,11 @@ function RecoveredDocumentEditor({
     if (!reader || locked) return;
     try {
       await documents.tag(reader.id, tag, present);
-    } finally {
-      await refreshRow();
+    } catch (error) {
+      await rowRead.retry();
+      throw error;
     }
-    void wrote();
+    await wrote();
   };
   const changeTagGroup = async (
     groupId: string,
@@ -1435,21 +1432,38 @@ function RecoveredDocumentEditor({
   ) => {
     if (!reader || locked) return;
     try {
-      await documents.setTagGroupValue(
+      const tags = await documents.setTagGroupValue(
         reader.id,
         groupId,
         expectedTagId,
         nextTagId,
       );
-    } finally {
-      await refreshRow();
+      await wrote({
+        fills: [
+          updateRead(documentRowRead, reader.id, (row) => ({ ...row, tags })),
+        ],
+      });
+    } catch (error) {
+      await rowRead.retry();
+      throw error;
     }
-    void wrote();
   };
+  const applyTagGroup = useSavedItemTagGroupChange(changeTagGroup);
   const removeTag = async (name: string) => {
     setTagRemovalError(null);
+    const { vocabulary } = tagDisplay;
+    const tag = vocabulary?.tags.find((tag) => tag.name === name);
+    const group =
+      tag && vocabulary?.groups.find((group) => group.id === tag.group_id);
     try {
-      await changeTag(name, false);
+      if (tag && group)
+        await applyTagGroup({
+          kind: "group",
+          group,
+          previous: tag,
+          next: null,
+        });
+      else await changeTag(name, false);
     } catch (error) {
       setTagRemovalError({
         failure: describeFailure(error, `remove the tag ${name}`),
@@ -2217,6 +2231,13 @@ function RecoveredDocumentEditor({
 
         {reader && (
           <aside className="document-end" aria-label="Document details">
+            {rowRead.failure && (
+              <FailureAlert
+                size="compact"
+                failure={rowRead.failure}
+                onRetry={() => void rowRead.retry()}
+              />
+            )}
             {linkError && (
               <FailureAlert
                 size="compact"
