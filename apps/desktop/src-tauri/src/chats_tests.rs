@@ -5001,3 +5001,317 @@ async fn the_command_sends_what_the_desktops_label_reads() {
         serde_json::to_string_pretty(&sent).unwrap()
     );
 }
+
+fn reviewed_by(fixture: &Fixture, chat: Option<&str>) -> ticketd_core::Ticket {
+    let mut workspace = fixture.core();
+    let ticket = workspace.create_ticket("Review the rail").unwrap();
+    if let Some(chat) = chat {
+        workspace.act_for_chat(chat).unwrap();
+    }
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            ticketd_core::TicketPatch {
+                status: Some(ticketd_core::Status::InReview),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+}
+
+async fn review_chat(fixture: &Fixture) -> String {
+    let chat = fixture.chat().await;
+    fixture
+        .emit(EventKind::SessionIdentified {
+            native_session: NativeSessionId::new("review-session"),
+        })
+        .await;
+    chat
+}
+
+async fn return_review(
+    fixture: &Fixture,
+    ticket: &ticketd_core::Ticket,
+) -> crate::SendBackResponse {
+    crate::send_back_to_chat(
+        &fixture.chats,
+        &ticket.reference,
+        "Handle a narrow window.".to_owned(),
+        "return-review",
+        ticket.status_history_number.unwrap(),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn review_handoff_resumes_the_credited_idle_chat_once_and_undo_reports_delivery() {
+    let f = Fixture::new().await;
+    let chat = review_chat(&f).await;
+    let ticket = reviewed_by(&f, Some(&chat));
+    f.end_turn().await;
+
+    assert_eq!(
+        return_review(&f, &ticket).await.ticket.status,
+        ticketd_core::Status::InProgress
+    );
+    settle().await;
+    return_review(&f, &ticket).await;
+    settle().await;
+
+    let updates = f.core().activities(&ticket.reference, 10, 0).unwrap();
+    let [update] = updates.as_slice() else {
+        panic!("expected one saved review update: {updates:?}");
+    };
+    let messages = f.submitted();
+    let [_, handoff] = messages.as_slice() else {
+        panic!("expected the original turn plus one review handoff: {messages:?}");
+    };
+    assert!(handoff.contains(&format!(
+        "ticketd activity show {} {}",
+        ticket.reference, update.id
+    )));
+    assert!(!handoff.contains("Handle a narrow window."));
+    assert!(matches!(
+        f.core().review_handoff_status(&ticket.reference, "return-review").unwrap(),
+        Some(ReviewHandoff::Sent { chat_id }) if chat_id == chat
+    ));
+
+    let restored =
+        crate::undo_send_back_in_chat(&f.chats, &ticket.reference, "return-review", "undo-review")
+            .await
+            .unwrap();
+    assert_eq!(restored.ticket.status, ticketd_core::Status::InReview);
+    assert_eq!(restored.notified_chat_id.as_deref(), Some(chat.as_str()));
+    assert!(
+        f.core()
+            .activities(&ticket.reference, 10, 0)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn review_handoff_queues_in_order_waits_for_pause_and_can_be_undone() {
+    let f = Fixture::new().await;
+    let chat = review_chat(&f).await;
+    let ticket = reviewed_by(&f, Some(&chat));
+    f.chats
+        .send(&chat, "Earlier queued input", SendMode::Queue)
+        .await
+        .unwrap();
+    return_review(&f, &ticket).await;
+    settle().await;
+
+    assert_eq!(f.submitted(), ["first"]);
+    let queue = f.core().chat_queue(&chat).unwrap();
+    assert_eq!(queue.len(), 2);
+    assert_eq!(queue[0].text, "Earlier queued input");
+    assert!(queue[1].text.contains(&ticket.reference));
+    let handoff_id = queue[1].id.clone();
+
+    f.core().set_chat_queue_paused(&chat, true).unwrap();
+    f.end_turn().await;
+    assert_eq!(f.submitted(), ["first"]);
+
+    let restored =
+        crate::undo_send_back_in_chat(&f.chats, &ticket.reference, "return-review", "undo-review")
+            .await
+            .unwrap();
+    assert_eq!(restored.ticket.status, ticketd_core::Status::InReview);
+    assert_eq!(restored.notified_chat_id, None);
+    assert_eq!(f.core().chat_queue(&chat).unwrap().len(), 1);
+    assert!(
+        f.core()
+            .try_record_chat_queue_submission(
+                &chat,
+                &handoff_id,
+                "racing-attempt",
+                ChatSubmissionIntent::NewTurn,
+            )
+            .unwrap()
+            .is_none()
+    );
+    f.chats.resume_queue(&chat).await.unwrap();
+    settle().await;
+    assert_eq!(f.submitted(), ["first", "Earlier queued input"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn review_handoff_leaves_uncredited_or_archived_reviews_saved() {
+    for archived in [false, true] {
+        let f = Fixture::new().await;
+        let chat = review_chat(&f).await;
+        let ticket = reviewed_by(&f, archived.then_some(chat.as_str()));
+        if archived {
+            f.core().set_chat_archived(&chat, true).unwrap();
+        }
+        f.end_turn().await;
+
+        let result = return_review(&f, &ticket).await;
+        let delivery = serde_json::to_value(&result.review_delivery).unwrap();
+        assert_eq!(result.ticket.status, ticketd_core::Status::InProgress);
+        assert_eq!(
+            delivery["status"]["reason"],
+            if archived { "archived" } else { "no_credit" }
+        );
+        assert_eq!(
+            f.core().activities(&ticket.reference, 10, 0).unwrap().len(),
+            1
+        );
+        assert_eq!(f.submitted(), ["first"]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn review_handoff_keeps_the_ticket_when_the_adapter_refuses_or_cannot_confirm_delivery() {
+    for uncertain in [false, true] {
+        let f = Fixture::new().await;
+        let chat = review_chat(&f).await;
+        let ticket = reviewed_by(&f, Some(&chat));
+        f.end_turn().await;
+        f.fake.script_submit(if uncertain {
+            SubmitReply::LoseProcess
+        } else {
+            SubmitReply::Reject("Harness refused the handoff.".to_owned())
+        });
+
+        return_review(&f, &ticket).await;
+        settle().await;
+        let delivery = serde_json::to_value(
+            f.chats
+                .review_handoff_status(&ticket.reference, "return-review")
+                .unwrap(),
+        )
+        .unwrap();
+        if uncertain {
+            assert_eq!(delivery["status"]["kind"], "uncertain");
+        } else {
+            assert_eq!(delivery["status"]["kind"], "queued");
+            assert_eq!(delivery["problem"], "Harness refused the handoff.");
+        }
+        assert_eq!(
+            f.core().show_ticket(&ticket.reference).unwrap().status,
+            ticketd_core::Status::InProgress
+        );
+        assert_eq!(
+            f.core().activities(&ticket.reference, 10, 0).unwrap().len(),
+            1
+        );
+        return_review(&f, &ticket).await;
+        settle().await;
+        assert_eq!(f.submitted().len(), 2);
+        if !uncertain {
+            f.chats.resume_queue(&chat).await.unwrap();
+            settle().await;
+            let messages = f.submitted();
+            assert_eq!(messages.len(), 3);
+            assert_eq!(messages[1], messages[2]);
+            assert_eq!(
+                f.core().activities(&ticket.reference, 10, 0).unwrap().len(),
+                1
+            );
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn review_handoff_reopens_the_dormant_chat_through_its_saved_native_session() {
+    let f = Fixture::new().await;
+    let id = review_chat(&f).await;
+    let ticket = reviewed_by(&f, Some(&id));
+    f.end_turn().await;
+    assert!(f.chats.quit().await.is_empty());
+
+    let path = f.dir.path().join("workspace.sqlite3");
+    let adapter = FakeAdapter::codex();
+    let restarted = Chats::new(
+        Arc::new(move || ticketd_core::WorkspaceSession::for_file(&path)?.workspace()),
+        vec![Arc::new(adapter.clone())],
+        Vec::new(),
+        None,
+    );
+    crate::send_back_to_chat(
+        &restarted,
+        &ticket.reference,
+        "Handle a narrow window.".to_owned(),
+        "return-review",
+        ticket.status_history_number.unwrap(),
+    )
+    .await
+    .unwrap();
+    settle().await;
+
+    let opens = adapter.opens();
+    let [opened] = opens.as_slice() else {
+        panic!("expected one resume: {opens:?}");
+    };
+    assert_eq!(opened.chat_id, id);
+    assert!(matches!(
+        &opened.session,
+        ticketd_chat_host::SessionStart::Resume(session) if session == &NativeSessionId::new("review-session")
+    ));
+    assert!(matches!(
+        adapter.written().as_slice(),
+        [Written::Submit(input)] if input.text.contains(&ticket.reference)
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn review_handoff_does_not_start_fresh_even_with_earlier_input_queued() {
+    let adapter = || {
+        FakeAdapter::new(
+            &ticketd_core::harnesses::ANTIGRAVITY,
+            Capabilities {
+                steering: Capability::Unsupported {
+                    reason: "fixture waits for the next turn".to_owned(),
+                },
+            },
+        )
+    };
+    let f = Fixture::with_adapter(adapter()).await;
+    let id = review_chat(&f).await;
+    let ticket = reviewed_by(&f, Some(&id));
+    f.end_turn().await;
+    assert!(f.chats.quit().await.is_empty());
+    f.core()
+        .save_chat_input(None, &id, "Earlier queued input")
+        .unwrap();
+
+    let path = f.dir.path().join("workspace.sqlite3");
+    let adapter = adapter();
+    adapter.fail_next_open(Problem {
+        kind: ProblemKind::NativeHistoryUnavailable,
+        message: "The saved history is gone.".to_owned(),
+        detail: None,
+        resets_at: None,
+    });
+    let restarted = Chats::new(
+        Arc::new(move || ticketd_core::WorkspaceSession::for_file(&path)?.workspace()),
+        vec![Arc::new(adapter.clone())],
+        Vec::new(),
+        None,
+    );
+    crate::send_back_to_chat(
+        &restarted,
+        &ticket.reference,
+        "Handle a narrow window.".to_owned(),
+        "return-review",
+        ticket.status_history_number.unwrap(),
+    )
+    .await
+    .unwrap();
+    settle().await;
+
+    assert!(adapter.opens().is_empty(), "a fresh session must not open");
+    assert!(adapter.written().is_empty());
+    assert!(f.core().chat(&id).unwrap().queue_paused);
+    assert_eq!(f.core().chat_queue(&id).unwrap().len(), 2);
+    let delivery = serde_json::to_value(
+        restarted
+            .review_handoff_status(&ticket.reference, "return-review")
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(delivery["problem"], "The saved history is gone.");
+}

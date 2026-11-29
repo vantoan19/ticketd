@@ -147,6 +147,33 @@ export const ticketSchema = lazySchema(() =>
     ),
   }),
 );
+const reviewDeliverySchema = lazySchema(() =>
+  z.object({
+    status: z
+      .union([
+        z.object({
+          kind: z.literal("unavailable"),
+          reason: z.enum([
+            "no_credit",
+            "archived",
+            "trashed",
+            "automation",
+            "no_session",
+            "review_changed",
+          ]),
+        }),
+        z.object({
+          kind: z.enum(["queued", "sending", "sent", "uncertain", "withdrawn"]),
+          chat_id: z.string(),
+        }),
+      ])
+      .nullable(),
+    problem: z.string().nullable(),
+    can_retry: z.boolean(),
+  }),
+);
+export type ReviewDelivery = z.infer<typeof reviewDeliverySchema>;
+
 const relatedSchema = lazySchema(() =>
   z.object({
     reference: z.string(),
@@ -1164,13 +1191,27 @@ export const client = {
     requestId: string,
     expectedStatusHistoryNumber: number,
   ) {
-    return ticketSchema.parse(
-      await invoke("send_back", {
-        reference,
-        brief,
-        requestId,
-        expectedStatusHistoryNumber,
-      }),
+    const response = await invoke("send_back", {
+      reference,
+      brief,
+      requestId,
+      expectedStatusHistoryNumber,
+    });
+    return {
+      ticket: ticketSchema.parse(response),
+      delivery: z
+        .object({ review_delivery: reviewDeliverySchema.optional() })
+        .parse(response).review_delivery,
+    };
+  },
+  async retryReviewHandoff(reference: string, sendRequestId: string) {
+    return reviewDeliverySchema.parse(
+      await invoke("retry_review_handoff", { reference, sendRequestId }),
+    );
+  },
+  async reviewHandoffStatus(reference: string, sendRequestId: string) {
+    return reviewDeliverySchema.parse(
+      await invoke("review_handoff_status", { reference, sendRequestId }),
     );
   },
   async undoSendBack(
@@ -1178,9 +1219,17 @@ export const client = {
     sendRequestId: string,
     requestId: string,
   ) {
-    return ticketSchema.parse(
-      await invoke("undo_send_back", { reference, sendRequestId, requestId }),
-    );
+    const response = await invoke("undo_send_back", {
+      reference,
+      sendRequestId,
+      requestId,
+    });
+    return {
+      ticket: ticketSchema.parse(response),
+      notifiedChat: z
+        .object({ notified_chat_id: z.string().nullish() })
+        .parse(response).notified_chat_id,
+    };
   },
   async changeTicket(
     reference: string,

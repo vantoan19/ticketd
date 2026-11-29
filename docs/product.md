@@ -161,7 +161,9 @@ tickets. Marking a ticket Duplicate follows [Duplicates](#duplicates).
 
 The Ready for review card shows the latest report, acceptance and blocker counts, and implementation evidence. Choose **Move to Done** to finish a locally owned ticket, or **Send back** to write what needs to change. Send back saves the reason as your update and moves the ticket to In progress together. On a GitHub-owned ticket, the card offers **Open on GitHub** for closure, and the Send back update stays in ticketd.
 
-The card confirms your decision and offers **Next to review** in the current list's order. The ticket stays open until you choose to move on. The pane offers **Undo** for Move to Done and Send back. Undo applies to the status change from that decision. Undoing Send back restores In review and removes the update from that decision.
+When the status change that opened the review is credited to an active, person-driven Chat, the desktop queues a ticketd prompt that points to the saved update. An idle Chat can resume its existing session. A busy Chat takes the prompt in queue order, and a paused queue waits for the person to resume it. The card shows the handoff or recovery action separately from the saved review decision. A Chat in Archive or Trash, a Chat still owned by an Automation, or a Chat without resumable history cannot pick up the feedback automatically.
+
+The card confirms your decision and offers **Next to review** in the current list's order. The ticket stays open until you choose to move on. The pane offers **Undo** for Move to Done and Send back. Undo applies to the status change from that decision. Undoing Send back restores In review and removes the update from that decision. It also withdraws the queued handoff when it can still be canceled. If the Chat already received or may have received the prompt, the reviewer can open the Chat from the Undo confirmation.
 
 ### Trash
 

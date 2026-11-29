@@ -23,7 +23,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -473,6 +473,39 @@ pub(crate) fn send_back(
     })
 }
 
+pub(crate) fn saved_send_back(
+    connection: &Connection,
+    reference: &str,
+    send_request_id: &str,
+) -> Result<(SendBackOutcome, i64), Error> {
+    let saved: Option<(String, i64)> = connection
+        .query_row(
+            "SELECT outcome, json_extract(request, '$.expected_status_history_number')
+             FROM request_outcomes WHERE id = ?1 AND json_extract(request, '$.operation') = 'send_back'",
+            [send_request_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    if let Some((outcome, review_number)) = saved
+        && let crate::WriteResult::SendBack(sent) = serde_json::from_str(&outcome)?
+        && sent.ticket.reference == reference
+    {
+        return Ok((sent, review_number));
+    }
+    Err(Error::TicketChanged(reference.to_owned()))
+}
+
+pub(crate) fn send_back_is_current(
+    scope: &WriteScope<'_>,
+    reference: &str,
+    sent: &SendBackOutcome,
+) -> Result<bool, Error> {
+    let id = scope.editable(reference)?;
+    Ok(sent.ticket.id == id
+        && last_status_change(scope, &id)? == sent.status_history_number
+        && activities::get(scope, &id, &sent.activity.id)? == sent.activity)
+}
+
 pub(crate) fn undo_send_back(
     connection: &Connection,
     reference: &str,
@@ -482,10 +515,7 @@ pub(crate) fn undo_send_back(
         let id = scope.editable(reference)?;
         // The status may have returned to In progress since this decision. The same
         // status change and update must still be present before undoing either one.
-        if sent.ticket.id != id
-            || last_status_change(scope, &id)? != sent.status_history_number
-            || activities::get(scope, &id, &sent.activity.id)? != sent.activity
-        {
+        if !send_back_is_current(scope, reference, &sent)? {
             return Err(Error::TicketChanged(reference.into()));
         }
         edit(
@@ -498,6 +528,7 @@ pub(crate) fn undo_send_back(
             },
             Mode::Single,
         )?;
+        crate::chats::review_handoff::withdraw(scope, &sent.activity.id)?;
         activities::delete(scope, &id, &sent.activity.id)?;
         inbox::remove_activity_entries(scope, &id, &sent.activity.id)?;
         read_ticket(scope, reference)

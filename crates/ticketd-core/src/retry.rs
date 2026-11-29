@@ -855,19 +855,11 @@ impl Workspace {
                 reference,
                 send_request_id,
             } => {
-                let outcome: Option<String> = self
-                    .connection
-                    .query_row(
-                        "SELECT outcome FROM request_outcomes WHERE id = ?1",
-                        [&send_request_id],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                let Some(WriteResult::SendBack(sent)) =
-                    outcome.as_deref().map(serde_json::from_str).transpose()?
-                else {
-                    return Err(Error::TicketChanged(reference));
-                };
+                let (sent, _) = crate::ticket_change::saved_send_back(
+                    &self.connection,
+                    &reference,
+                    &send_request_id,
+                )?;
                 WriteResult::Ticket(crate::ticket_change::undo_send_back(
                     &self.connection,
                     &reference,
