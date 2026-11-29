@@ -65,7 +65,10 @@ export function SettingsRow({
   children?: ReactNode;
 }) {
   const openButton = useRef<HTMLButtonElement>(null);
-  useImperativeHandle(openButtonRef, () => openButton.current);
+  useImperativeHandle<HTMLButtonElement | null, HTMLButtonElement | null>(
+    openButtonRef,
+    () => openButton.current,
+  );
   return (
     <div
       className="settings-list-row"
