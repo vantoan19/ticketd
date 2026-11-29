@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useState } from "react";
 import { GripVertical, Plus } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -11,14 +12,16 @@ import {
   SettingsRowTile,
 } from "@/features/settings/layout/SettingsList";
 import { sectionMeta } from "@/features/settings/settings-sections";
-import type { TicketTagVocabulary } from "@/lib/api/ticket-tag-groups";
+import type {
+  TicketTagGroup,
+  TicketTagVocabulary,
+} from "@/lib/api/ticket-tag-groups";
 import {
   TicketTagGroupEditDialog,
   type TicketTagGroupEdit,
 } from "@/features/settings/tags/TicketTagGroupEditDialog";
 import { AddTagPopover } from "@/features/settings/tags/AddTagPopover";
 import { TagMoveMenu } from "@/features/settings/tags/TagMoveMenu";
-import { plural } from "@/lib/format";
 import { emptyCopy } from "@/lib/empty-copy";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import {
@@ -32,11 +35,20 @@ import { TagLookMenu, TagLookMenuItems } from "./TagLookMenu";
 import { TagGroupActions } from "./TagGroupActions";
 import { useTagGroupOrganizing } from "./use-tag-group-organizing";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
+import {
+  collectionLabels,
+  TagScopeDialog,
+} from "@/features/settings/tags/TagScopeDialog";
+import "./tags-page.css";
 
 export function TagsPage() {
   const [editor, setEditor] = useState<{
     edit: TicketTagGroupEdit;
     opener: HTMLElement | null;
+  } | null>(null);
+  const [scopeEditor, setScopeEditor] = useState<{
+    group: TicketTagGroup;
+    opener: React.RefObject<HTMLElement | null>;
   } | null>(null);
   const [detail, setDetail] = useState<{
     id: string;
@@ -56,6 +68,7 @@ export function TagsPage() {
   const wrote = useWrote();
   const saved = useCallback(() => {
     setEditor(null);
+    setScopeEditor(null);
     void wrote();
   }, [wrote]);
   const blocked =
@@ -66,9 +79,10 @@ export function TagsPage() {
   const groups = vocabulary?.groups ?? [];
   const organize = useTagGroupOrganizing(
     groups,
-    actionsBlocked !== null || editor !== null,
+    actionsBlocked !== null || editor !== null || scopeEditor !== null,
   );
-  const organizing = organize.pending || editor !== null;
+  const organizing =
+    organize.pending || editor !== null || scopeEditor !== null;
   const other = vocabulary?.tags.filter((tag) => tag.group_id === null) ?? [];
   const empty = emptyCopy("ticket-tag-groups");
   const activeTag =
@@ -86,7 +100,11 @@ export function TagsPage() {
 
   function tagList(label: string, tags: TicketTagVocabulary["tags"]) {
     return (
-      <SettingsList role="list" aria-label={label}>
+      <SettingsList
+        className="settings-tag-list"
+        role="list"
+        aria-label={label}
+      >
         {tags.map((tag) => (
           <SettingsRow
             key={tag.id}
@@ -94,11 +112,19 @@ export function TagsPage() {
             tight={!tag.description}
             title={tag.name}
             {...(tag.description && { description: tag.description })}
+            detail={
+              <div
+                className="settings-tag-usage text-xs tabular-nums text-muted-foreground"
+                role="group"
+                aria-label="Usage by collection"
+              >
+                <span>Tickets {tag.usage_count}</span>
+                <span>Documents {tag.document_usage_count}</span>
+                <span>Files {tag.file_usage_count}</span>
+              </div>
+            }
             trailing={
               <>
-                <span className="settings-list-row-description">
-                  {plural(tag.usage_count, "ticket")}
-                </span>
                 {vocabulary && (
                   <TagMoveMenu
                     tag={tag}
@@ -140,10 +166,11 @@ export function TagsPage() {
               size="sm"
               variant="outline"
               disabled={!!actionsBlocked || organize.pending}
-              aria-disabled={editor !== null || undefined}
-              onClick={(event) =>
-                openEditor({ kind: "new-group" }, event.currentTarget)
-              }
+              aria-disabled={organizing || undefined}
+              onClick={(event) => {
+                if (!organizing)
+                  openEditor({ kind: "new-group" }, event.currentTarget);
+              }}
             >
               <Plus data-icon="inline-start" aria-hidden />
               New group
@@ -188,6 +215,9 @@ export function TagsPage() {
           vocabulary?.groups.map((group, index) => {
             const up = groups[index - 1];
             const down = groups[index + 1];
+            const scope = group.scope.map(
+              (collection) => collectionLabels[collection],
+            );
             const tags = vocabulary.tags.filter(
               (tag) => tag.group_id === group.id,
             );
@@ -195,6 +225,21 @@ export function TagsPage() {
               <SettingsSection
                 key={group.id}
                 title={group.name}
+                headingDetails={
+                  <span
+                    className="flex flex-wrap items-center gap-1"
+                    role="group"
+                    aria-label={`Applies to ${scope.join(", ") || "no collections"}`}
+                  >
+                    {(scope.length ? scope : ["No collections"]).map(
+                      (label) => (
+                        <Badge key={label} size="sm">
+                          {label}
+                        </Badge>
+                      ),
+                    )}
+                  </span>
+                }
                 {...(organize.target === group.id && {
                   className: "rounded-md ring-1 ring-ring",
                 })}
@@ -241,6 +286,9 @@ export function TagsPage() {
                         down && organize.move(group.id, down.id)
                       }
                       onRemove={() => void organize.remove(group)}
+                      onEditScope={(opener) =>
+                        setScopeEditor({ group, opener })
+                      }
                       lookItems={
                         <TagLookMenuItems
                           groupId={group.id}
@@ -281,11 +329,20 @@ export function TagsPage() {
                   role="listitem"
                   tight
                   title="No other tags"
-                  description="Tags you add to tickets show here."
+                  description="Workspace tags outside groups show here."
                 />
               </SettingsList>
             )}
           </SettingsSection>
+        )}
+        {scopeEditor && (
+          <TagScopeDialog
+            group={scopeEditor.group}
+            opener={scopeEditor.opener}
+            blocked={actionsBlocked}
+            onClose={() => setScopeEditor(null)}
+            onSaved={saved}
+          />
         )}
         {editor && vocabulary && (
           <TicketTagGroupEditDialog

@@ -1,3 +1,4 @@
+import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
 import { useEffect, useRef, useState } from "react";
 import {
   Check,
@@ -106,10 +107,11 @@ export function BulkControls({
   const { pending, failure, notice, selection } = bulk;
   const statusLine = useStatusLine();
   const count = selection.length;
-  const { value: vocabulary } = useRead(
+  const { value: sharedVocabulary } = useRead(
     ticketTagVocabularyRead,
     count > 0 ? null : skip,
   );
+  const vocabulary = tagVocabularyForCollection(sharedVocabulary, "tickets");
   // The bar stays drawn while it sinks away after the last ticket is cleared.
   const [leaving, setLeaving] = useState(false);
   const [hadSelection, setHadSelection] = useState(count > 0);

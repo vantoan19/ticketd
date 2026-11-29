@@ -818,6 +818,21 @@ before release; this architecture does not claim they have passed. Exact SQL
 schema, Rust signatures, bridge framing, buffer limits and version ranges are
 implementation details to validate against this contract.
 
+## Scoped tag groups
+
+Workspace format 116 gives a tag group a collection scope, defaulting to Tickets.
+The tag definitions still describe one vocabulary. Tickets, Documents, and
+Attachments store their own name-based assignments. The Workspace resolves the
+applicable group before adding a tag or changing a picker value. An Attachment
+assignment keys on its identity, independently of its home and its storage.
+
+Membership moves and scope changes use the same preview, apply, and Undo
+workflows. The preview includes conflicting assignments from Trash and
+quarantine. Apply rechecks the preview basis inside its write scope and commits
+each explicit choice together with the layout change. Undo uses the saved
+outcome to check which assignments can be restored. A scope removal leaves its
+assignments in place.
+
 ## Local attachment storage
 
 The public `Workspace` interface owns snapshot upload, metadata inspection,

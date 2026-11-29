@@ -1,0 +1,286 @@
+use tempfile::tempdir;
+use ticketd_core::Workspace;
+
+#[test]
+fn upgrading_a_ticket_only_group_preserves_both_document_assignments() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 115).unwrap();
+    let legacy = rusqlite::Connection::open(&path).unwrap();
+    legacy
+        .execute_batch(
+            "INSERT INTO tickets (id, reference, title, status) VALUES ('legacy-ticket', 'T-KQ1', 'Fix', 'Todo');
+             INSERT INTO entities (id, kind) VALUES ('legacy-doc', 'document');
+             INSERT INTO documents (id, title, body) VALUES ('legacy-doc', 'Notes', '');
+             INSERT INTO tags (name) VALUES ('bug'), ('design');
+             INSERT INTO ticket_tag_groups (id, name, name_key) VALUES ('type', 'Type', 'type');
+             INSERT INTO ticket_tag_definitions (tag_name, id, group_id)
+                 VALUES ('bug', 'bug-id', 'type'), ('design', 'design-id', 'type');
+             INSERT INTO ticket_tags (ticket_id, tag_name) VALUES ('legacy-ticket', 'bug');
+             INSERT INTO document_tags (document_id, tag_name)
+                 VALUES ('legacy-doc', 'bug'), ('legacy-doc', 'design');",
+        )
+        .unwrap();
+    drop(legacy);
+
+    let workspace = Workspace::open(&path).unwrap();
+    let vocabulary = serde_json::to_value(workspace.ticket_tag_vocabulary().unwrap()).unwrap();
+    assert_eq!(
+        vocabulary["groups"][0]["scope"],
+        serde_json::json!(["tickets"])
+    );
+    assert_eq!(vocabulary["tags"][0]["usage_count"], 1);
+    assert_eq!(vocabulary["tags"][0]["document_usage_count"], 1);
+    assert_eq!(vocabulary["tags"][0]["file_usage_count"], 0);
+    assert_eq!(
+        workspace.document_tags("legacy-doc").unwrap(),
+        ["bug", "design"]
+    );
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    assert_eq!(
+        workspace.add_tag("T-KQ1", "design").unwrap().tags,
+        ["design"]
+    );
+    assert_eq!(
+        workspace.document_tags("legacy-doc").unwrap(),
+        ["bug", "design"]
+    );
+}
+
+#[test]
+fn expanding_scope_refreshes_a_stale_review_then_applies_and_undoes_atomically() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let group = workspace
+        .create_ticket_tag_group("Type", &["bug".into(), "design".into(), "task".into()])
+        .unwrap();
+    let first = workspace
+        .create_document(Some("First document"), "")
+        .unwrap()
+        .id;
+    let second = workspace
+        .create_document(Some("Second document"), "")
+        .unwrap()
+        .id;
+    for id in [&first, &second] {
+        workspace.set_document_tag(id, "bug", true).unwrap();
+        workspace.set_document_tag(id, "design", true).unwrap();
+    }
+    let change = ticketd_core::TicketTagMove {
+        destination: ticketd_core::TicketTagMoveDestination::Scope {
+            id: group.id.clone(),
+            scope: [
+                ticketd_core::TagCollection::Tickets,
+                ticketd_core::TagCollection::Documents,
+            ]
+            .into_iter()
+            .collect(),
+        },
+        tags: vec![],
+    };
+    let stale = workspace.preview_ticket_tag_move(&change).unwrap();
+    assert_eq!(stale.affected_documents, 2);
+    assert_eq!(stale.conflicts.len(), 2);
+    workspace.set_document_tag(&second, "task", true).unwrap();
+    let request = |preview: &ticketd_core::TicketTagMovePreview, choices| {
+        ticketd_core::WriteRequest::ApplyTicketTagMove {
+            change: change.clone(),
+            basis: preview.basis.clone(),
+            choices,
+        }
+    };
+    assert!(matches!(
+        workspace.write(Some("scope-change"), request(&stale, vec![])),
+        Err(ticketd_core::Error::TicketTagMoveReviewChanged)
+    ));
+    let current = workspace.preview_ticket_tag_move(&change).unwrap();
+    assert_ne!(current.basis, stale.basis);
+    let choices: Vec<_> = current
+        .conflicts
+        .iter()
+        .map(|item| ticketd_core::TicketTagMoveChoice {
+            reference: item.reference.clone(),
+            tag_id: item
+                .candidates
+                .iter()
+                .find(|tag| tag.name == "design")
+                .unwrap()
+                .id
+                .clone(),
+        })
+        .collect();
+    assert!(matches!(
+        workspace.write(
+            Some("scope-change"),
+            request(&current, vec![choices[0].clone()])
+        ),
+        Err(ticketd_core::Error::InvalidTicketTagMoveChoices)
+    ));
+    assert_eq!(workspace.document_tags(&first).unwrap(), ["bug", "design"]);
+    assert_eq!(
+        workspace.document_tags(&second).unwrap(),
+        ["bug", "design", "task"]
+    );
+    workspace
+        .write(Some("scope-change"), request(&current, choices.clone()))
+        .unwrap();
+    drop(workspace);
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    assert_eq!(workspace.document_tags(&first).unwrap(), ["design"]);
+    assert_eq!(workspace.document_tags(&second).unwrap(), ["design"]);
+    let current_vocabulary = workspace.ticket_tag_vocabulary().unwrap();
+    assert_eq!(
+        current_vocabulary
+            .tags
+            .iter()
+            .find(|tag| tag.name == "design")
+            .unwrap()
+            .document_usage_count,
+        2
+    );
+    assert!(current_vocabulary.groups[0].applies_to(ticketd_core::TagCollection::Documents));
+    workspace.set_document_tag(&first, "urgent", true).unwrap();
+    workspace
+        .write(
+            Some("undo-scope"),
+            ticketd_core::WriteRequest::UndoTicketTagMove {
+                move_request_id: "scope-change".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        workspace.document_tags(&first).unwrap(),
+        ["bug", "design", "urgent"]
+    );
+    assert_eq!(
+        workspace.document_tags(&second).unwrap(),
+        ["bug", "design", "task"]
+    );
+    assert_eq!(workspace.ticket_tag_vocabulary().unwrap().groups, [group]);
+    assert!(matches!(
+        workspace.write(Some("scope-change-again"), request(&current, choices)),
+        Ok(ticketd_core::WriteResult::TicketTagMove(_))
+    ));
+    workspace.set_document_tag(&first, "task", true).unwrap();
+    assert!(matches!(
+        workspace.write(Some("unsafe-undo"), ticketd_core::WriteRequest::UndoTicketTagMove {
+            move_request_id: "scope-change-again".into(),
+        }),
+        Err(ticketd_core::Error::TicketTagMoveUndoChanged(message)) if message.contains("First document")
+    ));
+    assert_eq!(workspace.document_tags(&first).unwrap(), ["task", "urgent"]);
+}
+
+#[test]
+fn files_scope_applies_to_a_file_identity_and_membership_review_keeps_ticket_tags() {
+    use std::collections::BTreeSet;
+    use ticketd_core::{
+        Error, TagCollection, TicketTagMove, TicketTagMoveChoice, TicketTagMoveDestination,
+        TicketTagMoveTag, WriteRequest,
+    };
+
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let group = workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let scope = TicketTagMove {
+        destination: TicketTagMoveDestination::Scope {
+            id: group.id.clone(),
+            scope: BTreeSet::from([TagCollection::Files]),
+        },
+        tags: vec![],
+    };
+    let apply = |change: TicketTagMove, basis: String, choices| WriteRequest::ApplyTicketTagMove {
+        change,
+        basis,
+        choices,
+    };
+    let preview = workspace.preview_ticket_tag_move(&scope).unwrap();
+    workspace
+        .write(Some("files only"), apply(scope, preview.basis, vec![]))
+        .unwrap();
+    let ticket = workspace.create_ticket("First").unwrap();
+    workspace.add_tag(&ticket.reference, "bug").unwrap();
+    workspace.add_tag(&ticket.reference, "design").unwrap();
+
+    let file = workspace
+        .import_attachment_bytes("first-revision", "review.png", b"first", |_, _| true)
+        .unwrap();
+    workspace
+        .set_attachment_tag(&file.id, "design", true)
+        .unwrap();
+    workspace.set_attachment_tag(&file.id, "bug", true).unwrap();
+    let vocab = workspace.ticket_tag_vocabulary().unwrap();
+    let tag = |name: &str| vocab.tags.iter().find(|tag| tag.name == name).unwrap();
+    assert_eq!(tag("bug").file_usage_count, 1);
+    let change = TicketTagMove {
+        destination: TicketTagMoveDestination::Group {
+            id: group.id.clone(),
+        },
+        tags: vec![TicketTagMoveTag {
+            id: tag("design").id.clone(),
+            group_id: None,
+        }],
+    };
+    let preview = workspace.preview_ticket_tag_move(&change).unwrap();
+    assert_eq!(preview.affected_files, 1);
+    assert_eq!(preview.conflicts.len(), 1);
+    assert_eq!(preview.conflicts[0].collection, TagCollection::Files);
+    assert_eq!(preview.conflicts[0].title, "review.png");
+    let pick = TicketTagMoveChoice {
+        reference: preview.conflicts[0].reference.clone(),
+        tag_id: tag("design").id.clone(),
+    };
+    workspace
+        .write(
+            Some("organize file tags"),
+            apply(change, preview.basis, vec![pick]),
+        )
+        .unwrap();
+    assert_eq!(workspace.attachment_tags(&file.id).unwrap(), ["design"]);
+    assert_eq!(
+        workspace.show_ticket(&ticket.reference).unwrap().tags,
+        ["bug", "design"]
+    );
+    workspace
+        .write(
+            Some("undo membership"),
+            WriteRequest::UndoTicketTagMove {
+                move_request_id: "organize file tags".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        workspace.attachment_tags(&file.id).unwrap(),
+        ["bug", "design"]
+    );
+    workspace
+        .set_attachment_tag(&file.id, "urgent", true)
+        .unwrap();
+    let cleared = workspace
+        .set_attachment_tag_group_value(&file.id, &group.id, Some(&tag("bug").id), None)
+        .unwrap();
+    assert_eq!(cleared, ["design", "urgent"]);
+    assert!(matches!(
+        workspace.set_attachment_tag_group_value(&file.id, &group.id, Some(&tag("bug").id), None),
+        Err(Error::TicketTagGroupValueChanged(_))
+    ));
+    workspace.quarantine_attachment(&file.id).unwrap();
+    drop(workspace);
+    let mut workspace = Workspace::open(&path).unwrap();
+    assert_eq!(
+        workspace.attachment_tags(&file.id).unwrap(),
+        ["design", "urgent"]
+    );
+    workspace.restore_attachment(&file.id).unwrap();
+    let revision = workspace
+        .import_attachment_bytes("second-revision", "review.png", b"second", |_, _| true)
+        .unwrap();
+    assert_ne!(file.id, revision.id);
+    assert!(workspace.attachment_tags(&revision.id).unwrap().is_empty());
+}

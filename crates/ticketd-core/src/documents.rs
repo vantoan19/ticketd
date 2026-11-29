@@ -628,43 +628,22 @@ impl Workspace {
     }
 
     pub fn set_document_tag(&mut self, id: &str, tag: &str, present: bool) -> Result<(), Error> {
-        // Adding follows the tag rules; removing accepts any stored tag.
-        let tag = if present {
-            crate::tags::normalize_new(tag)?
-        } else {
-            let tag = tag.trim().to_lowercase();
-            if tag.is_empty() {
-                return Err(Error::EmptyTag);
-            }
-            tag
-        };
-        self.show_document(id)?;
-        crate::write_scope::run(&self.connection, |tx| {
-            if present {
-                crate::tags::ensure_name(tx, &tag)?;
-                tx.execute(
-                    "INSERT OR IGNORE INTO document_tags(document_id, tag_name) VALUES (?1, ?2)",
-                    params![id, tag],
-                )?;
-            } else {
-                tx.execute(
-                    "DELETE FROM document_tags WHERE document_id = ?1 AND tag_name = ?2",
-                    params![id, tag],
-                )?;
-            }
-            Ok(())
+        self.in_write_scope(|workspace| {
+            workspace.show_document(id)?;
+            crate::scoped_tags::set_tag(
+                &workspace.connection,
+                crate::TagCollection::Documents,
+                id,
+                tag,
+                present,
+            )
         })
     }
 
     pub fn document_tags(&self, id: &str) -> Result<Vec<String>, Error> {
         self.read(|_| {
             self.show_document(id)?;
-            let mut statement = self.connection.prepare(
-                "SELECT tag_name FROM document_tags WHERE document_id = ?1 ORDER BY tag_name",
-            )?;
-            Ok(statement
-                .query_map([id], |row| row.get(0))?
-                .collect::<Result<_, _>>()?)
+            crate::scoped_tags::assigned_tags(&self.connection, crate::TagCollection::Documents, id)
         })
     }
 

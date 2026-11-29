@@ -334,6 +334,58 @@ fn set_document_tag(id: String, tag: String, present: bool) -> Result<(), Bridge
         .map_err(BridgeFailure::from)
 }
 #[tauri::command(async)]
+fn set_document_tag_group_value(
+    id: String,
+    group_id: String,
+    expected_tag_id: Option<String>,
+    next_tag_id: Option<String>,
+) -> Result<Vec<String>, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| {
+            workspace.set_document_tag_group_value(
+                &id,
+                &group_id,
+                expected_tag_id.as_deref(),
+                next_tag_id.as_deref(),
+            )
+        })
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn attachment_tags(id: String) -> Result<Vec<String>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.attachment_tags(&id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn set_attachment_tag(id: String, tag: String, present: bool) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| workspace.set_attachment_tag(&id, &tag, present))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn set_attachment_tag_group_value(
+    id: String,
+    group_id: String,
+    expected_tag_id: Option<String>,
+    next_tag_id: Option<String>,
+) -> Result<Vec<String>, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| {
+            workspace.set_attachment_tag_group_value(
+                &id,
+                &group_id,
+                expected_tag_id.as_deref(),
+                next_tag_id.as_deref(),
+            )
+        })
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
 fn all_documents(
     offset: u32,
     include_support: bool,
@@ -3082,6 +3134,10 @@ pub fn run() -> Result<(), tauri::Error> {
             set_document_pin,
             document_tags,
             set_document_tag,
+            set_document_tag_group_value,
+            attachment_tags,
+            set_attachment_tag,
+            set_attachment_tag_group_value,
             all_documents,
             trashed_documents,
             current_work_documents,

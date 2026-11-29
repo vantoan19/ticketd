@@ -78,11 +78,17 @@ See [in-app updates](install.md#in-app-updates).
 - There is one work-item type: **ticket**. Tags such as bug, research, or feature
   provide categories; there is no mandatory issue-type system. Tags come from a
   shared Workspace vocabulary and are independent of other relationships.
-- Settings › Workspace › Tags can give one or more ticket tags a group such as
-  Type. A ticket can have one value from each group and any number of ordinary
-  tags. Choosing a different value replaces the current one. Choosing the empty
-  value clears that group. The ticket offers Undo after saving either change.
-  Document tags stay flat.
+- Settings › Workspace › Tags manages shared tags for Tickets, Documents, and Files.
+  It shows each tag's usage by collection. A group such as Type applies to the
+  selected collections. Items in those collections can have one value from the
+  group. Choosing a different value replaces the current one, and choosing the
+  empty value clears that group. Each tag remains independently assignable
+  outside the group's scope. Existing groups start with Tickets selected.
+- Expanding scope or moving tags into a group previews overlapping assignments.
+  Choose the value each affected item keeps before applying. A stale review
+  refreshes before saving. Removing scope keeps all assignments. The status line
+  offers Undo for reviewed changes and identifies the item if a later assignment
+  makes restoration unsafe.
 - A workspace tag can use a built-in glyph or an uploaded image. The desktop
   keeps a static thumbnail with the tag, shows the icon on compact ticket
   surfaces, and keeps the tag's name in settings, pickers and filters.
@@ -505,6 +511,9 @@ display name. The per-file limit is 100 MiB.
   lists files newest first. Search shows matches by display name, original filename,
   and file ID first, then the files of matching tickets and Plans. Images, video,
   and audio preview locally. Drag an image or PDF to pan when it extends past the preview. A self-contained HTML report renders read-only and offline in the viewer, a PDF opens as pages with a page number, zoom and Fit, and a log or text file opens with line numbers, Find, Wrap lines and copy (the whole file up to 20 MB, otherwise its last 5 MB, and the viewer says which).
+- File tags belong to the Attachment identity and appear wherever the same file
+  is used. They can be assigned to unused snapshots and Google Drive references
+  and survive quarantine and restore. A new snapshot starts untagged.
 - Cleanup is explicit and reversible: unused files move to quarantine, can be
   restored, and are removed only by a confirmed purge that rechecks every protecting
   reference (saved references, drafts, Undo, Trash).

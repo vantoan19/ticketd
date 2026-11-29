@@ -35,6 +35,7 @@ export function SettingsRow({
   titleId,
   descriptionId,
   trailing,
+  detail,
   variant = "center",
   role,
   tight = false,
@@ -50,6 +51,8 @@ export function SettingsRow({
   titleId?: string;
   descriptionId?: string;
   trailing?: ReactNode;
+  /** Metadata between the title and the row actions. */
+  detail?: ReactNode;
   variant?: "center" | "top" | "stacked";
   /** `listitem` when the parent `SettingsList` is a labelled `role="list"`. */
   role?: "listitem";
@@ -104,6 +107,7 @@ export function SettingsRow({
         )}
         {children}
       </div>
+      {detail && <div className="settings-list-row-detail">{detail}</div>}
       {(trailing || onOpen) && (
         <div className="settings-list-row-trailing">
           {trailing}

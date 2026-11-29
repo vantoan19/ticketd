@@ -1,3 +1,4 @@
+import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
 import { getGithubIntegration } from "@/lib/api/github";
 import {
   useCallback,
@@ -146,7 +147,11 @@ export function useTicketWorkspace(
   const [status, setStatus] = useState("");
   const [tags, setTags] = useState("");
   const [groupChoices, setTagGroups] = useState<TicketTagGroupFilter[]>([]);
-  const tagVocabulary = useRead(ticketTagVocabularyRead, null).value;
+  const sharedVocabulary = useRead(ticketTagVocabularyRead, null).value;
+  const tagVocabulary = useMemo(
+    () => tagVocabularyForCollection(sharedVocabulary, "tickets"),
+    [sharedVocabulary],
+  );
   const tagGroups = useMemo(() => {
     if (!tagVocabulary || !groupChoices.length) return groupChoices;
     // A workspace edit can remove a group or move one of its choices.

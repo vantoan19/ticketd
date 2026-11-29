@@ -272,10 +272,10 @@ An automatic record of changes to a ticket's status, relationships, project or P
 A checkable item within a ticket's Markdown content, without independent status or dependencies. Unchecked items do not prevent ticket completion.
 
 **Tag**:
-A label from a shared Workspace vocabulary used to classify tickets across projects and Plans. A ticket may have multiple tags independently of its other relationships. Documents use flat tag assignments.
+A label from a shared Workspace vocabulary used to classify tickets, Documents, and Attachments independently of their other relationships. A tag shares its name, color, icon, and description across the Workspace.
 
 **Tag group**:
-A named set of Workspace tags from which each ticket can select zero or one value. A ticket tag belongs to at most one group. Type is an example of a group name.
+A named set of Workspace tags. An item can have zero or one value from each group that applies to its collection. Other collections can assign each tag in the group independently. A tag belongs to at most one group. Type is an example of a group name.
 
 **Followed ticket**:
 A ticket a person has explicitly selected to receive changes about in their attention inbox. Following is personal to that person.

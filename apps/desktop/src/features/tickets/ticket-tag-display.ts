@@ -1,3 +1,4 @@
+import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
 import type {
   TicketTagColor,
   TicketTagIcon,
@@ -62,5 +63,8 @@ export function ticketTagDisplay(vocabulary?: TicketTagVocabulary) {
 
 export function useTicketTagDisplay(enabled: boolean) {
   const { value } = useRead(ticketTagVocabularyRead, enabled ? null : skip);
-  return useMemo(() => ticketTagDisplay(value), [value]);
+  return useMemo(
+    () => ticketTagDisplay(tagVocabularyForCollection(value, "tickets")),
+    [value],
+  );
 }

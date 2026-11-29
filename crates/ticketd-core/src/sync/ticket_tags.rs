@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Error, TicketTagColor, TicketTagGroup, TicketTagIcon, TicketTagLook, read_scope,
+    Error, TagCollection, TicketTagColor, TicketTagGroup, TicketTagIcon, TicketTagLook, read_scope,
     sync_files::{self, MissingTarget, SyncKind, SyncRecord, SyncValue},
     tags, ticket_tag_groups,
 };
@@ -41,6 +41,7 @@ macro_rules! applicable_conflict {
     sync_conflicts.kind <> 'ticket' OR sync_conflicts.field NOT GLOB 'tag_group_*' OR EXISTS (
         SELECT 1 FROM ticket_tag_groups AS tag_group
         WHERE tag_group.id = substr(sync_conflicts.field, length('tag_group_') + 1)
+          AND (tag_group.scope & 1) <> 0
           AND (sync_conflicts.remote IS NULL OR EXISTS (
               SELECT 1 FROM ticket_tag_definitions
               WHERE group_id = tag_group.id AND tag_name = json_extract(sync_conflicts.remote, '$.text')
@@ -62,7 +63,7 @@ pub(super) fn withdraw_obsolete_conflicts(connection: &Connection) -> Result<(),
             EXISTS (
                 SELECT 1 FROM ticket_tag_sync_known_groups AS seen
                 WHERE seen.id = substr(sync_conflicts.field, length('tag_group_') + 1)
-                  AND NOT EXISTS (SELECT 1 FROM ticket_tag_groups WHERE id = seen.id)
+                  AND NOT EXISTS (SELECT 1 FROM ticket_tag_groups WHERE id = seen.id AND (scope & 1) <> 0)
             ) OR EXISTS (
                 SELECT 1 FROM ticket_tag_sync_known_memberships AS seen
                 WHERE seen.group_id = substr(sync_conflicts.field, length('tag_group_') + 1)
@@ -81,9 +82,31 @@ pub(super) fn withdraw_obsolete_conflicts(connection: &Connection) -> Result<(),
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Layout {
+    #[serde(serialize_with = "serialize_legacy_groups")]
     groups: Vec<TicketTagGroup>,
     membership: BTreeMap<String, String>,
     other_look: TicketTagLook,
+}
+
+fn serialize_legacy_groups<S>(groups: &[TicketTagGroup], serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    #[derive(Serialize)]
+    struct LegacyGroup<'a> {
+        id: &'a str,
+        name: &'a str,
+        look: TicketTagLook,
+    }
+    groups
+        .iter()
+        .map(|group| LegacyGroup {
+            id: &group.id,
+            name: &group.name,
+            look: group.look,
+        })
+        .collect::<Vec<_>>()
+        .serialize(serializer)
 }
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -238,7 +261,7 @@ pub(crate) fn read(
                 }
                 let groups = connection
                     .prepare_cached(
-                        "SELECT id, name, look FROM ticket_tag_groups ORDER BY position",
+                        "SELECT id, name, look, 1 FROM ticket_tag_groups ORDER BY position",
                     )?
                     .query_map([], ticket_tag_groups::group_from_row)?
                     .collect::<Result<_, _>>()?;
@@ -417,16 +440,31 @@ pub(crate) fn apply(
     }
 
     let next = layout(record)?;
+    // Legacy layout records have no scope. Keep a surviving group's local scope
+    // when applying a rename, reorder or membership edit from that format.
+    let local_scopes: BTreeMap<String, i64> = connection
+        .prepare_cached("SELECT id, scope FROM ticket_tag_groups")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let scope_for = |group: &str| {
+        local_scopes
+            .get(group)
+            .copied()
+            .unwrap_or(TagCollection::Tickets.bit())
+    };
     let mut assignments = connection.prepare_cached(
-        "SELECT ticket_id, assignment.tag_name, definition.group_id FROM ticket_tags assignment
+        "SELECT ticket_id, assignment.tag_name,
+                CASE WHEN (old_group.scope & 1) <> 0 THEN definition.group_id END
+         FROM ticket_tags assignment
          JOIN ticket_tag_definitions definition ON definition.tag_name = assignment.tag_name
+         LEFT JOIN ticket_tag_groups old_group ON old_group.id = definition.group_id
          WHERE definition.group_id IS NOT NULL OR assignment.tag_name IN (SELECT key FROM json_each(?1))",
     )?;
     let membership = serde_json::to_string(&next.membership)?;
     let mut seen = BTreeSet::new();
     let mut overlapping = BTreeSet::new();
     let mut changed = BTreeSet::new();
-    for assignment in assignments.query_map([membership], |row| {
+    for assignment in assignments.query_map([&membership], |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
@@ -434,21 +472,41 @@ pub(crate) fn apply(
         ))
     })? {
         let (ticket, tag, old_group) = assignment?;
-        let group = next.membership.get(&tag);
+        let group = next
+            .membership
+            .get(&tag)
+            .filter(|group| (scope_for(group) & TagCollection::Tickets.bit()) != 0);
         if let Some(group) = group
             && !seen.insert((ticket.clone(), group))
         {
-            overlapping.insert((ticket.clone(), group.as_str()));
+            overlapping.insert((ticket.clone(), group.clone()));
         }
         if old_group.as_ref() != group {
             changed.insert(ticket);
+        }
+    }
+    for collection in [TagCollection::Documents, TagCollection::Files] {
+        let (table, item_id) = collection.assignments();
+        let mut query = connection.prepare_cached(&format!(
+            "SELECT assignment.{item_id}, membership.value
+             FROM {table} AS assignment JOIN json_each(?1) AS membership ON membership.key = assignment.tag_name
+             GROUP BY assignment.{item_id}, membership.value
+             HAVING COUNT(*) > 1",
+        ))?;
+        for row in query.query_map([&membership], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })? {
+            let (id, group) = row?;
+            if (scope_for(&group) & collection.bit()) != 0 {
+                overlapping.insert((id, group));
+            }
         }
     }
     if !overlapping.is_empty() {
         return Ok(overlapping
             .into_iter()
             .map(|(id, group)| MissingTarget {
-                field: group_field(group),
+                field: group_field(&group),
                 id,
             })
             .collect());
@@ -462,8 +520,8 @@ pub(crate) fn apply(
     )?;
     for (position, group) in (1i64..).zip(next.groups) {
         connection.execute(
-            "INSERT INTO ticket_tag_groups (position, id, name, name_key, look) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![position, group.id, group.name, group.name.to_lowercase(), group.look.as_str()],
+            "INSERT INTO ticket_tag_groups (position, id, name, name_key, look, scope) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![position, group.id, group.name, group.name.to_lowercase(), group.look.as_str(), scope_for(&group.id)],
         )?;
     }
     for (tag, group) in next.membership {

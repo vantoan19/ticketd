@@ -63,7 +63,7 @@ export function useTagGroupOrganizing(
         ],
       });
       status.show({
-        message: `Removed ${removal.group.name}. Its tags stay on their tickets`,
+        message: `Removed ${removal.group.name}. Its tags stay assigned to their items`,
         undo: async () => {
           try {
             await ticketTagGroupsClient.undoRemoval(removal);

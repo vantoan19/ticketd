@@ -1,3 +1,5 @@
+import { useMemo } from "react";
+import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
 import type {
   TicketTagGroup,
   TicketTagVocabulary,
@@ -21,7 +23,10 @@ export function useTicketTagVocabulary(enabled: boolean) {
     enabled ? null : skip,
   );
   return {
-    vocabulary: value,
+    vocabulary: useMemo(
+      () => tagVocabularyForCollection(value, "tickets"),
+      [value],
+    ),
     error: failure ? `${failure.title}. ${failure.sentence}` : "",
     retry,
   };

@@ -186,6 +186,20 @@ export const documents = {
     z.array(z.string()).parse(await invoke("document_tags", { id })),
   tag: async (id: string, tag: string, present: boolean) =>
     invoke("set_document_tag", { id, tag, present }),
+  setTagGroupValue: async (
+    id: string,
+    groupId: string,
+    expectedTagId: string | null,
+    nextTagId: string | null,
+  ) =>
+    z.array(z.string()).parse(
+      await invoke("set_document_tag_group_value", {
+        id,
+        groupId,
+        expectedTagId,
+        nextTagId,
+      }),
+    ),
   all: async (offset: number, includeSupport = false) =>
     z
       .array(summary)

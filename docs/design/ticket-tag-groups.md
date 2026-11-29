@@ -2,11 +2,27 @@
 
 ## Workspace setup
 
-Settings › Workspace › Tags owns the workspace vocabulary. An empty workspace offers **New group** and uses Type with bug and design as an example. Type is a name people choose. A workspace can have several groups, and a ticket can have zero or one value from each. Document tags stay flat.
+Settings › Workspace › Tags owns the workspace vocabulary. An empty workspace offers **New group** and uses Type with bug and design as an example. Type is a name people choose. Tickets, Documents, and Files share the vocabulary. A group applies to the selected collections, and each item in scope can have zero or one value. Tags remain independent elsewhere. Existing groups and newly created groups start with Tickets in scope.
 
-New group takes a unique name and existing or new tags. Show how many distinct tickets will gain a value. Add tag on a group accepts a new name or an existing tag. A tag can belong to one group. Both New group and Add tag preview assignment conflicts before saving. A group menu offers Rename, Move up, Move down, Look and Remove group. Dragging and the move commands set the same workspace order. Moving a tag to Other tags preserves its assignments.
+New group takes a unique name and existing or new tags. Show how many distinct tickets will gain a value. Add tag on a group accepts a new name or an existing tag. A tag can belong to one group. Both New group and Add tag preview assignment conflicts before saving. A group menu offers Rename, Edit scope, Move up, Move down, Look and Remove group. Dragging and the move commands set the same workspace order. Moving a tag to Other tags preserves its assignments.
 
-Removing a group immediately returns all its tags to Other tags. Keep their names, icons, colours and assignments. The status line says “Removed Type. Its tags stay on their tickets” and offers Undo. A failed settings read offers Retry. Show the empty state only after a successful read. In a read-only workspace, keep settings visible and explain why editing is disabled.
+Removing a group immediately returns all its tags to Other tags. Keep their names, icons, colours and assignments. The status line confirms the removal and offers Undo. A failed settings read offers Retry. Show the empty state only after a successful read. In a read-only workspace, keep settings visible and explain why editing is disabled.
+
+### Scope and usage
+
+Show the applicable collections beside the group name. A tag row has a count for
+each collection in fixed columns. At narrow widths the counts wrap below the
+tag name while the actions stay at the end of the row.
+
+Edit scope uses one dialog. The Applies to checkboxes can select any collection.
+When an item has multiple values in a collection being added, show its title,
+collection, and competing values. Require an explicit choice per item. If an
+assignment changes during the review, refresh the preview and clear the choices.
+Keep the Apply scope and Cancel controls visible while a long review scrolls.
+
+Applying the change saves the scope and reviewed choices together. Removing a
+collection keeps the current tag assignments. The status line offers Undo and
+names the affected item if a later edit makes the restore unsafe.
 
 ## Tag appearance
 
@@ -22,7 +38,7 @@ On list rows, in the two-line ticket navigator and on status-board cards, every 
 
 Built-in glyphs use the tag colour. An uploaded image keeps its artwork, aspect ratio and transparency. Hover, keyboard focus or tap reveals the tag name, group and optional description. Escape dismisses the tooltip. Use an accessible name such as “Type: bug”. In the picker, ticket property bar and Settings, pair the icon with its name. Filters, move previews and overflow continue to identify values by name.
 
-Workspace › Tags uses the shared Settings page column, section headings and grouped lists. Give each tag a standard settings row with its icon tile, name, optional description, usage count and detail chevron. Put New group in the page bar and Add tag in each group’s section heading. Opening a tag uses the same detail navigation as Agents and Ticket sources on desktop and narrow screens. The page header shows the tag’s artwork, name and group. An Appearance section holds the Icon, Color and Description rows. Back or Escape returns focus to the tag in the list. Choose a built-in glyph or **Upload image…** to choose a PNG, JPEG, WebP, GIF or SVG file. Preview the uploaded image in the existing tag row and as the selected icon. **Replace image…** opens the file chooser again. **No icon** clears the assignment and brings back the named pill on rows and cards. Cancelling a selection or choosing an unreadable image preserves the current icon. A failed import shows an inline error.
+Workspace › Tags uses the shared Settings page column, section headings and grouped lists. Give each tag a standard settings row with its icon tile, name, optional description, usage counts by collection and detail chevron. Put New group in the page bar and Add tag in each group’s section heading. Opening a tag uses the same detail navigation as Agents and Ticket sources on desktop and narrow screens. The page header shows the tag’s artwork, name and group. An Appearance section holds the Icon, Color and Description rows. Back or Escape returns focus to the tag in the list. Choose a built-in glyph or **Upload image…** to choose a PNG, JPEG, WebP, GIF or SVG file. Preview the uploaded image in the existing tag row and as the selected icon. **Replace image…** opens the file chooser again. **No icon** clears the assignment and brings back the named pill on rows and cards. Cancelling a selection or choosing an unreadable image preserves the current icon. A failed import shows an inline error.
 
 Store the artwork with the workspace tag so people can see it without access to the original file. Use a static thumbnail, centred within a square and scaled to fit; animated files contribute a still image. Changing an icon triggers a fresh overflow measurement and leaves ticket assignments and filters intact. The CLI continues to identify tags by name.
 

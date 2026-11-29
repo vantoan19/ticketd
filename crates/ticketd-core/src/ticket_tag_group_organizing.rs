@@ -1,15 +1,17 @@
+use std::collections::BTreeSet;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Error, TicketTagGroup, Workspace,
+    Error, TagCollection, TicketTagGroup, Workspace, scoped_tags,
     ticket_tag_groups::{group_by_id, validate_group_name},
-    write_scope,
+    ticket_tag_moves, write_scope,
 };
 
 /// The group and the part of the vocabulary a removal affected. Undo checks
 /// the current vocabulary against this receipt before writing anything.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemovedTicketTagGroup {
     pub group: TicketTagGroup,
     removal_id: String,
@@ -17,7 +19,7 @@ pub struct RemovedTicketTagGroup {
     tags: Vec<RemovedGroupTag>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct RemovedGroupTag {
     id: String,
     name: String,
@@ -149,11 +151,16 @@ impl Workspace {
             let name = validate_group_name(&group.name)?;
             // The Desktop sends the receipt back. Match the whole receipt before
             // using its values, and roll this deletion back if restoration fails.
-            if scope.execute(
-                "DELETE FROM ticket_tag_group_removals WHERE group_id = ?1 AND receipt = ?2",
-                params![group.id, serde_json::to_string(removal)?],
-            )? == 0
-            {
+            let receipt: Option<String> = scope
+                .query_row(
+                    "DELETE FROM ticket_tag_group_removals WHERE group_id = ?1 RETURNING receipt",
+                    [&group.id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let saved: Option<RemovedTicketTagGroup> =
+                receipt.as_deref().map(serde_json::from_str).transpose()?;
+            if saved.as_ref() != Some(removal) {
                 return Err(restore_conflict(
                     "this group removal is no longer available to undo",
                 ));
@@ -171,11 +178,11 @@ impl Workspace {
                 )));
             }
             let position = restored_position(&removal.previous_order, &groups, &group.id)?;
-            let tag_ids = restorable_tag_ids(scope, &removal.tags)?;
+            let tag_ids = restorable_tag_ids(scope, &removal.tags, &group.scope)?;
             let new_position = scope.query_row(
-                "INSERT INTO ticket_tag_groups (id, name, name_key, look) VALUES (?1, ?2, ?3, ?4)
+                "INSERT INTO ticket_tag_groups (id, name, name_key, look, scope) VALUES (?1, ?2, ?3, ?4, ?5)
                  RETURNING position",
-                params![group.id, name, name_key, group.look.as_str()],
+                params![group.id, name, name_key, group.look.as_str(), scoped_tags::scope_mask(&group.scope)],
                 |row| row.get(0),
             )?;
             groups.push((new_position, group.id.clone()));
@@ -268,7 +275,11 @@ fn restored_position(
     Ok(position)
 }
 
-fn restorable_tag_ids(connection: &Connection, tags: &[RemovedGroupTag]) -> Result<String, Error> {
+fn restorable_tag_ids(
+    connection: &Connection,
+    tags: &[RemovedGroupTag],
+    scope: &BTreeSet<TagCollection>,
+) -> Result<String, Error> {
     let mut membership = connection.prepare_cached(
         "SELECT groups.name FROM ticket_tag_definitions AS definition
          LEFT JOIN ticket_tag_groups AS groups ON groups.id = definition.group_id WHERE definition.id = ?1",
@@ -293,25 +304,18 @@ fn restorable_tag_ids(connection: &Connection, tags: &[RemovedGroupTag]) -> Resu
             }
         }
     }
-    let ids = serde_json::to_string(&tags.iter().map(|tag| &tag.id).collect::<Vec<_>>())?;
-    let conflict: Option<String> = connection
-        .query_row(
-            "SELECT tickets.reference FROM json_each(?1)
-             JOIN ticket_tag_definitions AS definition ON definition.id = json_each.value
-             JOIN ticket_tags AS assignment ON assignment.tag_name = definition.tag_name
-             JOIN tickets ON tickets.id = assignment.ticket_id
-             GROUP BY tickets.id HAVING count(DISTINCT definition.id) > 1
-             ORDER BY tickets.number LIMIT 1",
-            [&ids],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if let Some(reference) = conflict {
+    let ids = tags.iter().map(|tag| tag.id.as_str()).collect();
+    if let Some(conflict) = ticket_tag_moves::first_overlap(connection, &ids, scope)? {
+        let label = if conflict.collection == TagCollection::Tickets {
+            conflict.reference
+        } else {
+            conflict.title
+        };
         return Err(restore_conflict(format!(
-            "{reference} now has more than one of the group's tags; review its assignments before restoring the group"
+            "{label} now has more than one of the group's tags; review its assignments before restoring the group"
         )));
     }
-    Ok(ids)
+    Ok(serde_json::to_string(&ids)?)
 }
 
 fn restore_conflict(message: impl Into<String>) -> Error {

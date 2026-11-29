@@ -22,6 +22,7 @@ const EXPORTED: &[(&str, &str)] = &[
         "id, display_name, original_filename, size_bytes, kind, locator, quarantined, added_at, purge_state",
     ),
     ("ticket_attachments", "ticket_id, attachment_id"),
+    ("attachment_tags", "attachment_id, tag_name"),
     (
         "drive_references",
         "attachment_id, connection_id, file_id, metadata",
@@ -72,7 +73,10 @@ const EXPORTED: &[(&str, &str)] = &[
         "id, person, ticket_id, kind, from_value, to_value, timestamp, read, editing_agent",
     ),
     ("tags", "name"),
-    ("ticket_tag_groups", "position, id, name, name_key, look"),
+    (
+        "ticket_tag_groups",
+        "position, id, name, name_key, look, scope",
+    ),
     (
         "ticket_tag_definitions",
         "tag_name, id, group_id, color, description, icon",

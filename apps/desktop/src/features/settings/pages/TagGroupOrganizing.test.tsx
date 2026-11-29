@@ -20,6 +20,12 @@ const area = { id: "area", name: "Area" };
 const bug = { id: "bug", name: "bug", group_id: type.id };
 const vocabulary = { groups: [type, area], tags: [bug], read_only: false };
 
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 afterEach(() => {
   cleanup();
   invoke.mockReset();
@@ -154,7 +160,9 @@ test("Removing a group moves its tags to Other and Undo explains the conflicting
   expect(within(other).getByText("bug")).toBeTruthy();
   expect(screen.queryByRole("region", { name: "Type" })).toBeNull();
   expect(
-    await screen.findByText("Removed Type. Its tags stay on their tickets"),
+    await screen.findByText(
+      "Removed Type. Its tags stay assigned to their items",
+    ),
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   expect(
@@ -169,4 +177,105 @@ test("Removing a group moves its tags to Other and Undo explains the conflicting
   expect(
     within(screen.getByRole("region", { name: "Other tags" })).getByText("bug"),
   ).toBeTruthy();
+});
+
+test("Edit scope refreshes stale overlaps, requires new choices, and offers Undo", async () => {
+  const design = { id: "design", name: "design", group_id: type.id };
+  const document = {
+    reference: "document:sample",
+    collection: "documents",
+    title: "Review notes",
+    trashed: false,
+    candidates: [bug, design],
+  };
+  const preview = {
+    basis: "before-change",
+    destination_name: "Type",
+    affected_tickets: 0,
+    affected_documents: 1,
+    conflicts: [document],
+  };
+  let scoped = false;
+  let stale = false;
+  let moveRequestId = "";
+  invoke.mockImplementation((command, args) => {
+    if (command === "ticket_tag_vocabulary")
+      return Promise.resolve({
+        ...vocabulary,
+        groups: [
+          { ...type, scope: scoped ? ["tickets", "documents"] : ["tickets"] },
+        ],
+        tags: [
+          {
+            ...bug,
+            usage_count: 1,
+            document_usage_count: scoped ? 0 : 1,
+            file_usage_count: 2,
+          },
+          { ...design, document_usage_count: 1 },
+        ],
+      });
+    if (command === "preview_ticket_tag_move") {
+      expect(args.change).toEqual({
+        destination: {
+          kind: "scope",
+          id: type.id,
+          scope: ["tickets", "documents"],
+        },
+        tags: [],
+      });
+      return Promise.resolve({
+        ...preview,
+        basis: stale ? "refreshed" : preview.basis,
+      });
+    }
+    if (command === "apply_ticket_tag_move") {
+      expect(args.choices).toEqual([
+        { reference: "document:sample", tag_id: "design" },
+      ]);
+      if (!stale) {
+        stale = true;
+        return Promise.reject({
+          code: "review_changed",
+          message: "Preview changed",
+        });
+      }
+      expect(args.basis).toBe("refreshed");
+      moveRequestId = args.requestId;
+      scoped = true;
+      return Promise.resolve({
+        ...preview,
+        changed_tickets: 0,
+        changed_documents: 1,
+      });
+    }
+    if (command === "undo_ticket_tag_move") {
+      expect(args.moveRequestId).toBe(moveRequestId);
+      scoped = false;
+      return Promise.resolve();
+    }
+    throw new Error(`Unexpected command ${command}`);
+  });
+  renderPage();
+  expect(await screen.findByText("Files 2")).toBeTruthy();
+  await chooseAction("Type", "Edit scope…");
+  const dialog = await screen.findByRole("dialog", {
+    name: "Edit scope for Type",
+  });
+  fireEvent.click(within(dialog).getByRole("checkbox", { name: "Documents" }));
+  expect(await within(dialog).findByText("Review notes")).toBeTruthy();
+  const apply = within(dialog).getByRole("button", { name: "Apply scope" });
+  expect(apply.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(within(dialog).getByRole("radio", { name: "design" }));
+  fireEvent.click(apply);
+  await within(dialog).findByText(/Assignments changed during review/);
+  expect(apply.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(within(dialog).getByRole("radio", { name: "design" }));
+  fireEvent.click(apply);
+  expect(await screen.findByText("Updated scope for Type")).toBeTruthy();
+  expect(
+    await screen.findByLabelText("Applies to Tickets, Documents"),
+  ).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  expect(await screen.findByLabelText("Applies to Tickets")).toBeTruthy();
 });

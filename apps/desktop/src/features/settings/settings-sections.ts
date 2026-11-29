@@ -81,7 +81,7 @@ export const SETTINGS_SECTIONS = [
     label: "Tags",
     group: "Workspace",
     icon: Tag,
-    job: "Choose how tags appear on tickets in this workspace.",
+    job: "Manage tags and group scope for Tickets, Documents, and Files.",
   },
   {
     id: "command-line",

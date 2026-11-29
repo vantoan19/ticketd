@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, params};
 
-use crate::Error;
+use crate::{Error, TagCollection};
 
 use super::AppliedTicketTagMove;
 
@@ -115,12 +115,15 @@ pub(super) fn register(connection: &Connection, saved: &AppliedTicketTagMove) ->
                 .chain(assignment.removed.iter().map(String::as_str))
         };
         memberships.extend(tags());
+        if assignment.collection != TagCollection::Tickets {
+            continue;
+        }
         if let Some(group) = &saved.group_id {
             insert.execute(params![
                 saved.receipt_id,
                 "group",
                 group,
-                assignment.ticket_id,
+                assignment.item_id,
                 assignment.kept
             ])?;
         } else {
@@ -128,7 +131,7 @@ pub(super) fn register(connection: &Connection, saved: &AppliedTicketTagMove) ->
                 saved.receipt_id,
                 "tag",
                 assignment.kept,
-                assignment.ticket_id,
+                assignment.item_id,
                 None::<&str>
             ])?;
         }
@@ -139,7 +142,7 @@ pub(super) fn register(connection: &Connection, saved: &AppliedTicketTagMove) ->
                 saved.receipt_id,
                 "group",
                 group,
-                assignment.ticket_id,
+                assignment.item_id,
                 None::<&str>
             ])?;
         }

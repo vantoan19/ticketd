@@ -95,6 +95,8 @@ mod tags;
 mod ticket_documents;
 mod ticket_tag_group_organizing;
 pub use ticket_tag_group_organizing::RemovedTicketTagGroup;
+mod scoped_tags;
+pub use scoped_tags::TagCollection;
 mod ticket_tag_groups;
 pub use ticket_tag_groups::{
     TicketTag, TicketTagColor, TicketTagGroup, TicketTagGroupSelection, TicketTagLook,
