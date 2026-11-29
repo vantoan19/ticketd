@@ -6,6 +6,7 @@ import { useStatusLine } from "@/components/ui/use-status-line";
 import { toFailure } from "@/lib/api/bridge-failure";
 import { describeFailure, sentence } from "@/lib/api/describe-failure";
 import {
+  tagCollectionLabels,
   tagCollections,
   type TagCollection,
   type TicketTagGroup,
@@ -17,12 +18,6 @@ import {
   type TicketTagMovePreview,
 } from "@/lib/api/ticket-tag-moves";
 import { TicketTagMoveChoices } from "./TicketTagMoveChoices";
-
-export const collectionLabels: Record<TagCollection, string> = {
-  tickets: "Tickets",
-  documents: "Documents",
-  files: "Files",
-};
 
 type PreviewResult =
   | { change: TicketTagMove; preview: TicketTagMovePreview }
@@ -235,7 +230,7 @@ export function TagScopeDialog({
                   checked={scope.includes(collection)}
                   onChange={() => toggle(collection)}
                 />
-                {collectionLabels[collection]}
+                {tagCollectionLabels[collection]}
               </label>
             ))}
           </div>
@@ -272,7 +267,9 @@ export function TagScopeDialog({
         {preview && added.length > 0 && conflicts.length === 0 && (
           <p className="text-sm text-muted-foreground">
             Existing values in{" "}
-            {added.map((collection) => collectionLabels[collection]).join(", ")}{" "}
+            {added
+              .map((collection) => tagCollectionLabels[collection])
+              .join(", ")}{" "}
             fit this group.
           </p>
         )}
@@ -280,7 +277,7 @@ export function TagScopeDialog({
           <p className="text-sm text-muted-foreground">
             Existing values in{" "}
             {removed
-              .map((collection) => collectionLabels[collection])
+              .map((collection) => tagCollectionLabels[collection])
               .join(", ")}{" "}
             will stay assigned as ordinary tags.
           </p>

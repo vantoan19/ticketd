@@ -12,9 +12,10 @@ import {
   SettingsRowTile,
 } from "@/features/settings/layout/SettingsList";
 import { sectionMeta } from "@/features/settings/settings-sections";
-import type {
-  TicketTagGroup,
-  TicketTagVocabulary,
+import {
+  tagCollectionLabels,
+  type TicketTagGroup,
+  type TicketTagVocabulary,
 } from "@/lib/api/ticket-tag-groups";
 import {
   TicketTagGroupEditDialog,
@@ -35,10 +36,7 @@ import { TagLookMenu, TagLookMenuItems } from "./TagLookMenu";
 import { TagGroupActions } from "./TagGroupActions";
 import { useTagGroupOrganizing } from "./use-tag-group-organizing";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
-import {
-  collectionLabels,
-  TagScopeDialog,
-} from "@/features/settings/tags/TagScopeDialog";
+import { TagScopeDialog } from "@/features/settings/tags/TagScopeDialog";
 import "./tags-page.css";
 
 export function TagsPage() {
@@ -216,7 +214,7 @@ export function TagsPage() {
             const up = groups[index - 1];
             const down = groups[index + 1];
             const scope = group.scope.map(
-              (collection) => collectionLabels[collection],
+              (collection) => tagCollectionLabels[collection],
             );
             const tags = vocabulary.tags.filter(
               (tag) => tag.group_id === group.id,

@@ -30,6 +30,11 @@ const iconSchema = z.discriminatedUnion("kind", [
 export const tagCollections = ["tickets", "documents", "files"] as const;
 export const tagCollectionSchema = z.enum(tagCollections);
 export type TagCollection = z.infer<typeof tagCollectionSchema>;
+export const tagCollectionLabels: Record<TagCollection, string> = {
+  tickets: "Tickets",
+  documents: "Documents",
+  files: "Files",
+};
 
 const groupSchema = z.object({
   id: z.string(),
