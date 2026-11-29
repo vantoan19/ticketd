@@ -205,7 +205,12 @@ test("the Files menu counts types and clears its one Type chip", async () => {
         quarantined: 0,
       };
     if (command === "browse_attachments") return [pdf, archive];
-    if (command === "attachment_stack_page" && args?.fileType === "pdfs")
+    if (
+      command === "attachment_stack_page" &&
+      args &&
+      "fileType" in args &&
+      args.fileType === "pdfs"
+    )
       return { rows: [pdf], next_offset: null };
     return bridgeDefault(command);
   });

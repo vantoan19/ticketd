@@ -65,6 +65,7 @@ export function AttachmentLibraryMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
+        data-library-overlay
         alignOffset={-16}
         sideOffset={6}
         className="w-59 max-h-(--radix-dropdown-menu-content-available-height)!"

@@ -24,7 +24,7 @@ export function isLibraryRowTagEscape(target: EventTarget | null) {
     target instanceof HTMLElement &&
     !!(
       target.closest(
-        "[data-library-row-time], [data-library-tag-preview], [data-library-tag-filter]",
+        "[data-library-row-time], [data-library-tag-preview], [data-library-overlay]",
       ) || target.ownerDocument.querySelector("[data-library-tag-overflow]")
     )
   );

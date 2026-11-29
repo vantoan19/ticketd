@@ -257,9 +257,9 @@ it("holds the sort order, update details and Trash in one menu, and sorts Recent
     }),
   );
   await waitFor(() =>
-    expect(documents.byTitle).toHaveBeenLastCalledWith(0, true),
+    expect(documents.byTitle).toHaveBeenLastCalledWith(0, true, undefined),
   );
-  expect(documents.currentWork).toHaveBeenLastCalledWith(true);
+  expect(documents.currentWork).toHaveBeenLastCalledWith(true, undefined);
 });
 
 it("keeps the Pinned group on top of Recent in every sort order, listing a pinned Document once", async () => {

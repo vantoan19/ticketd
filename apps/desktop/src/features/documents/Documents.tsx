@@ -1183,7 +1183,26 @@ export function Documents({
         {tagTotalPartial ? " shown" : ""}
       </p>
       {tagSections.total === 0 && !tagTotalPartial && (
-        <EmptyState icon={<SearchX />} title="No matching Documents" />
+        <EmptyState
+          icon={<SearchX />}
+          title="No matching Documents"
+          description={
+            searching && !includeSupport && hiddenMatches
+              ? "Update details are hidden, and some match."
+              : undefined
+          }
+          action={
+            searching && !includeSupport && hiddenMatches ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => chooseSupport(true)}
+              >
+                Show update details
+              </Button>
+            ) : undefined
+          }
+        />
       )}
       {tagSections.groups.map(({ key, label, tag, items }) => (
         <div key={key} className="documents-group-block">
@@ -1241,7 +1260,7 @@ export function Documents({
           <MoreHorizontal />
         </IconButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" sideOffset={4}>
+      <DropdownMenuContent align="end" sideOffset={4} data-library-overlay>
         <LibraryTagDisplayOptions
           grouped={groupedByTag}
           onChange={setGroupedByTag}
@@ -1412,6 +1431,7 @@ export function Documents({
                   </>
                 )}
                 <LibraryTagFilterMenu
+                  collection="documents"
                   filter={filter}
                   vocabulary={tagDisplay.vocabulary}
                   onChange={chooseFilter}

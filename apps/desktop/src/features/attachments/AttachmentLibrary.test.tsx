@@ -399,6 +399,11 @@ test("library searches core metadata and Type and opens the chosen stable file",
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "browse_attachments")
       return [attachmentBrowseFixture(file, "text")];
+    if (command === "attachment_stack_page")
+      return {
+        rows: [attachmentBrowseFixture(file, "text")],
+        next_offset: null,
+      };
     if (command === "search_files") {
       expect(args).toEqual({
         search: "no match",

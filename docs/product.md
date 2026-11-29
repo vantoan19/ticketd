@@ -342,6 +342,12 @@ change`; an empty value clears it) or by a person in the reader's Edit mode. The
   word) first, then **Inside Documents** with the matching passage under the title. The
   words are marked with a fill and an underline, each group shows its count, and the
   search field shows the total.
+- **Filters** applies within the selected view or search. Each selected ordinary
+  tag is required, and each active tag group accepts any checked value, including
+  its empty choice. **Untagged** finds Documents with zero assignments.
+  **Display → Group by tag** keeps the view, search, filters and matching
+  selection. A Document appears under each of its tags, or under **Untagged**.
+  The result count counts each Document once.
 - Reading a long Document: an outline of its headings opens from the right edge, and
   each h2 and h3 can be folded to its first sentence, one at a time or with Fold all
   in the outline. Folds are kept per Document on this computer, never change the
@@ -514,6 +520,12 @@ display name. The per-file limit is 100 MiB.
 - File tags belong to the Attachment identity and appear wherever the same file
   is used. They can be assigned to unused snapshots and Google Drive references
   and survive quarantine and restore. A new snapshot starts untagged.
+- Files combines text search, file type and the same tag filters as Documents.
+  **Group by tag** shows individual files under each assigned tag or **Untagged**.
+  The count uses Attachment identity, so reuse and multiple tags count once.
+  Plan and Recent views build filtered stacks from the matching files. Their
+  contact sheet and preview controls walk that set. Opening the home from a
+  file's header shows its complete set.
 - Cleanup is explicit and reversible: unused files move to quarantine, can be
   restored, and are removed only by a confirmed purge that rechecks every protecting
   reference (saved references, drafts, Undo, Trash).

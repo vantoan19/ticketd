@@ -220,7 +220,9 @@ function Library({
   const listShown = !selection || (!narrow && (!expanded || sheet !== null));
   const contactSet = selection?.contactSet;
   const currentSet = useAttachmentHomeSet(
-    expanded && !contactSet && !groupedByTag ? (selected?.id ?? null) : null,
+    expanded && !contactSet && !groupedByTag
+      ? (chosenFile?.anchor ?? null)
+      : null,
   );
   const sheetSet = useAttachmentContactSheet(
     sheet?.source ?? contactSet?.source ?? null,
@@ -467,7 +469,13 @@ function Library({
         : matches
           ? [...searchNames, ...searchEntries.flatMap((entry) => entry.files)]
           : files;
-  const tagDisplay = useLibraryTagDisplay("files", readNavigator);
+  const tagDisplay = useLibraryTagDisplay(
+    "files",
+    readNavigator &&
+      (groupedByTag ||
+        Boolean(tagFilter) ||
+        visibleFiles.some((row) => Boolean(row.tags?.length))),
+  );
   const tagSections = groupedByTag
     ? groupLibraryRows(
         visibleFiles,
@@ -668,6 +676,7 @@ function Library({
           )}
           {(!libraryEmpty || searching) && (
             <LibraryTagFilterMenu
+              collection="files"
               filter={tagFilter}
               vocabulary={tagDisplay.vocabulary}
               onChange={chooseTagFilter}

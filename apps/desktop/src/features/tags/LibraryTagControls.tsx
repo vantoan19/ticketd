@@ -27,7 +27,11 @@ import type {
   LibraryTagFilter,
   LibraryTagGroupFilter,
 } from "@/lib/api/library-tag-filter";
-import type { TicketTagVocabulary } from "@/lib/api/ticket-tag-groups";
+import type {
+  TagCollection,
+  TicketTagVocabulary,
+} from "@/lib/api/ticket-tag-groups";
+import { useLibraryTagDisplay } from "./library-tags";
 
 export function LibraryTagDisplayOptions({
   grouped,
@@ -82,17 +86,21 @@ type FileTypes = {
 };
 
 export function LibraryTagFilterMenu({
+  collection,
   filter,
-  vocabulary,
+  vocabulary: knownVocabulary,
   onChange,
   fileTypes,
 }: {
+  collection: TagCollection;
   filter: LibraryTagFilter | undefined;
   vocabulary: TicketTagVocabulary | undefined;
   onChange: (filter: LibraryTagFilter | undefined) => void;
   fileTypes?: FileTypes;
 }) {
   const [open, setOpen] = useState(false);
+  const read = useLibraryTagDisplay(collection, open && !knownVocabulary);
+  const vocabulary = knownVocabulary ?? read.vocabulary;
   const [dimension, setDimension] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const groups = vocabulary?.groups ?? [];
@@ -225,7 +233,7 @@ export function LibraryTagFilterMenu({
         align="end"
         variant="list"
         aria-label="Filters"
-        data-library-tag-filter
+        data-library-overlay
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           root.current?.querySelector<HTMLElement>("[cmdk-root]")?.focus();
