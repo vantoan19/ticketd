@@ -18,8 +18,10 @@ ACP server. It is available behind the experimental Chat switch.
    Antigravity files or usage endpoints.
 6. Review Google's FAQ and terms again before Antigravity leaves experimental.
 
-Find `agy` on PATH or in its default user installation directory and require
-version 1.5.2 or newer. The process runs in the Chat's execution folder
+Find `agy` in the login shell's PATH on Unix, the app's launch PATH, or
+its default user installation directory, in that order. On macOS also
+check the standard Homebrew directories. Require version 1.5.2 or newer.
+The process runs in the Chat's execution folder
 with the usual ticketd process environment, plus
 `AGY_CLI_DISABLE_AUTO_UPDATE=1`. The Chat credits CLI writes using the same
 environment variables as the other harnesses. The ticketd skill installs under

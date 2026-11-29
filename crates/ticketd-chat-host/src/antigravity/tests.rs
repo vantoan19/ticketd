@@ -71,6 +71,7 @@ async fn inspection_disables_auto_updates_for_its_version_probe() {
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", TEST])
         .env("PATH", directory.path())
+        .env("SHELL", "/usr/bin/false")
         .env("HOME", directory.path())
         .env(CHILD, "inherited")
         .env("AGY_CLI_DISABLE_AUTO_UPDATE", "0")
@@ -140,6 +141,7 @@ async fn inspection_rejects_oversized_version_output_on_either_stream() {
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", TEST])
         .env("PATH", directory.path())
+        .env("SHELL", "/usr/bin/false")
         .env("HOME", directory.path())
         .env(CHILD, directory.path())
         .output()
@@ -197,15 +199,23 @@ async fn inspection_skips_non_executable_candidates_and_probes_first_executable(
     let first = directory.path().join("first");
     let second = directory.path().join("second");
     let fallback = directory.path().join(".local/bin");
+    let shell = directory.path().join("login-shell");
     for path in [&first, &second, &fallback] {
         fs::create_dir_all(path).unwrap();
     }
+    fs::write(
+        &shell,
+        "#!/bin/sh\nprintf '__ticketd_PATH__%s/first\\n__ticketd_PATH__' \"$TICKETD_TEST_ANTIGRAVITY_DISCOVERY_DIRECTORY\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&shell, Permissions::from_mode(0o700)).unwrap();
     write_version(&first.join("agy"), "1.5.15", 0o600);
     write_version(&second.join("agy"), "1.5.15", 0o700);
     write_version(&fallback.join("agy"), "1.5.15", 0o700);
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", TEST])
-        .env("PATH", std::env::join_paths([first, second]).unwrap())
+        .env("PATH", second)
+        .env("SHELL", shell)
         .env("HOME", directory.path())
         .env(CHILD, directory.path())
         .output()

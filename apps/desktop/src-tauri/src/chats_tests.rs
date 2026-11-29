@@ -329,6 +329,7 @@ esac
             )
             .env(FIXTURE, directory.path())
             .env("PATH", directory.path())
+            .env("SHELL", "/usr/bin/false")
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);

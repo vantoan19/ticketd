@@ -325,6 +325,7 @@ fn run_with_fixture(test: &str) {
         .args(["--exact", test])
         .env(FIXTURE_DIR, dir.path())
         .env("PATH", dir.path())
+        .env("SHELL", "/usr/bin/false")
         .output()
         .unwrap();
     assert!(
