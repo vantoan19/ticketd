@@ -21,6 +21,33 @@ The topics are `tickets`, `updates`, `documents`, `files`, `evidence`, and
 over the workflow guide for that work. A direct request in the task takes
 precedence over both.
 
+## Edit saved Workspace instructions
+
+With `--json`, the instructions command returns a Document with its exact
+Markdown in `body`, its `id`, and an opaque `revision` for a guarded edit. It
+returns `null` when there is no guide in use or the requested topic has no
+instructions. Use `jq -j` to save the body without adding a newline.
+
+```sh
+ticketd instructions --json > guide.json
+jq -e '.id and .revision' guide.json >/dev/null
+jq -j '.body' guide.json > guide.md
+# Revise guide.md before saving it.
+ticketd instructions edit "$(jq -r '.id' guide.json)" \
+  --expected-revision "$(jq -r '.revision' guide.json)" --body-file guide.md
+```
+
+To edit a topic, read it with `ticketd instructions TOPIC --json` and add
+`--topic TOPIC` to the edit. To edit a particular workflow guide, find its
+Document ID with `ticketd document search`, read it using
+`ticketd instructions --guide DOCUMENT_ID --json`, and add `--guide` to the edit.
+Use `--body-file -` to read replacement Markdown from stdin.
+
+An edit returns the saved Document and its new revision. If the saved revision
+or the selected guide changed, read the instructions again and reconcile your
+edit before retrying. A Chat that already submitted its first message keeps its
+original guide, and the next topic read sees the latest saved Markdown.
+
 ## Create a ticket and verify an update
 
 This example uses a POSIX shell and `jq` to read the JSON results. Start in an

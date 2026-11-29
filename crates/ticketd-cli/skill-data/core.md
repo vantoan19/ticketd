@@ -33,6 +33,14 @@ instructions. Use `updates` for Activities and `files` for attachments. Topic
 instructions take precedence over the workflow guide for that work. A direct
 request in the task comes first.
 
+When asked to edit saved instructions, use `ticketd instructions --json` for
+the guide in use, `ticketd instructions <topic> --json` for a topic, or
+`ticketd instructions --guide DOCUMENT_ID --json` for a particular guide.
+Read the full `body`, then use `ticketd instructions edit DOCUMENT_ID
+--expected-revision REVISION --body-file PATH`. Add `--topic TOPIC` for a topic
+or `--guide` for a particular guide. Pass `-` as the file to read stdin. If the
+target or revision changed, re-read and reconcile before retrying.
+
 ## Load a topic guide at its gate
 
 This guide covers connecting and the shared contracts below. Before the action
@@ -58,7 +66,8 @@ returned values. Each example illustrates an operation, not a required sequence.
   bare object or array. `list/search --latest-update` wrap each ticket with its
   latest authored update in a sibling `latest_update`; the wrapped ticket has no
   `latest_update` of its own. `document link` prints a Markdown link, and
-  `skills get`, `instructions` and `instructions <topic>` print plain text.
+  `skills get`, `instructions` and `instructions <topic>` print plain text by
+  default. Instructions reads with `--json` and `instructions edit` print JSON.
   A write with no record to return, such as `evidence delete`,
   `activity delete`, `document tag` or `document pin`, prints `{"ok":true}`. Status counts
   always use the keys `todo`, `in_progress`, `in_review`, `done`, `canceled` and

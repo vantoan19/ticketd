@@ -1,8 +1,9 @@
 use crate::documents::{summary_columns, summary_from_row};
-use crate::{Document, DocumentSummary, Error, Workspace};
+use crate::{Document, DocumentPatch, DocumentSummary, Error, Workspace};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::str::FromStr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +81,30 @@ impl FromStr for InstructionTopic {
             .into_iter()
             .find(|candidate| candidate.as_str() == topic)
             .ok_or_else(|| Error::UnknownInstructionTopic(topic.to_owned()))
+    }
+}
+
+/// Which saved instructions a caller intends to read or edit.
+pub enum InstructionTarget<'a> {
+    ActiveGuide,
+    WorkflowGuide(&'a str),
+    Topic(InstructionTopic),
+}
+
+/// Exact saved Markdown and an opaque token for a guarded edit.
+#[derive(Serialize)]
+pub struct InstructionDocument {
+    #[serde(flatten)]
+    pub document: Document,
+    pub revision: String,
+}
+
+impl InstructionDocument {
+    fn new(document: Document) -> Result<Self, Error> {
+        // SQLite timestamps have millisecond precision. Include the saved fields
+        // so two distinct edits in the same millisecond have different revisions.
+        let revision = format!("{:x}", Sha256::digest(serde_json::to_vec(&document)?));
+        Ok(Self { document, revision })
     }
 }
 
@@ -313,6 +338,46 @@ impl Workspace {
                 .map(|id| workspace.show_document(&id))
                 .transpose()?;
             Ok(document.filter(|document| !document.trashed))
+        })
+    }
+
+    pub fn read_instruction(
+        &self,
+        target: InstructionTarget<'_>,
+    ) -> Result<Option<InstructionDocument>, Error> {
+        let document = match target {
+            InstructionTarget::ActiveGuide => self.active_workflow_guide()?,
+            InstructionTarget::WorkflowGuide(id) => Some(self.live_workflow_guide(id)?),
+            InstructionTarget::Topic(topic) => self.topic_instructions(topic)?,
+        };
+        document.map(InstructionDocument::new).transpose()
+    }
+
+    /// Replace only the Markdown of a live instruction Document. Resolve the
+    /// target and verify its identity and revision under the same write lock.
+    pub fn edit_instruction(
+        &mut self,
+        target: InstructionTarget<'_>,
+        expected_id: &str,
+        expected_revision: &str,
+        body: String,
+    ) -> Result<InstructionDocument, Error> {
+        self.in_write_scope(|workspace| {
+            let current = workspace
+                .read_instruction(target)?
+                .filter(|current| current.document.id == expected_id)
+                .ok_or(Error::InstructionTargetChanged)?;
+            if current.revision != expected_revision {
+                return Err(Error::DocumentChanged(current.document.id));
+            }
+            let saved = workspace.change_document(
+                &current.document.id,
+                DocumentPatch {
+                    body: Some(body),
+                    ..DocumentPatch::default()
+                },
+            )?;
+            InstructionDocument::new(saved)
         })
     }
 

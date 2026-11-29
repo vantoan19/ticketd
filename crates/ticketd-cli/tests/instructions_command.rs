@@ -1,5 +1,8 @@
+use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+
+use serde_json::Value;
 use ticketd_core::{
     Document, DocumentPatch, InstructionTopic, RecordKind, Workspace, WriteRequest, WriteResult,
 };
@@ -147,6 +150,197 @@ fn an_unknown_topic_names_the_six_choices() {
             .contains("unknown instructions topic 'reporting'; use tickets, updates, documents, files, evidence or plans")
     );
     assert!(!workspace.exists());
+}
+
+#[allow(clippy::unwrap_used)]
+fn read_json(workspace: &Path, selector: &[&str]) -> Value {
+    let mut args = vec!["instructions", "--json"];
+    args.extend_from_slice(selector);
+    serde_json::from_str(&run(workspace, &args)).unwrap()
+}
+
+#[allow(clippy::unwrap_used)]
+fn edit_args<'a>(current: &'a Value, file: &'a str) -> Vec<&'a str> {
+    vec![
+        "instructions",
+        "edit",
+        current["id"].as_str().unwrap(),
+        "--expected-revision",
+        current["revision"].as_str().unwrap(),
+        "--body-file",
+        file,
+    ]
+}
+
+fn edit_refused(workspace: &Path, args: &[&str], message: &str) {
+    let output = invoke(workspace, args);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && error.contains(message),
+        "{args:?}: {error}"
+    );
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn editing_the_guide_in_use_preserves_markdown_identity_and_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let file = dir.path().join("guide.md");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let original = "  # Starting guide\n\n";
+    let guide = write_instructions(
+        &mut workspace,
+        WriteRequest::CreateWorkflowGuide,
+        DocumentPatch {
+            body: Some(original.to_owned()),
+            ..DocumentPatch::default()
+        },
+    );
+    let new_body = "# A revised guide\r\n\r\n- Keep the café open.\r\n\r\n";
+    std::fs::write(&file, new_body).unwrap();
+
+    let current = read_json(&path, &[]);
+    assert_eq!(current["id"], guide.id);
+    assert_eq!(current["body"], original);
+    let args = edit_args(&current, file.to_str().unwrap());
+    let saved: Value = serde_json::from_str(&run(&path, &args)).unwrap();
+    assert_eq!(saved["id"], current["id"]);
+    assert_eq!(saved["title"], current["title"]);
+    assert_eq!(saved["body"], new_body);
+    assert_ne!(saved["revision"], current["revision"]);
+    assert_eq!(read_json(&path, &[]), saved);
+    assert!(run(&path, &["instructions"]).contains("A revised guide"));
+    let version = workspace.versions(RecordKind::Document, &guide.id).unwrap()[0].id;
+    assert_eq!(workspace.version(version).unwrap().body, original);
+
+    edit_refused(&path, &args, "was changed elsewhere");
+}
+
+#[test]
+fn an_automation_can_edit_topic_instructions_from_stdin() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let topic = write_instructions(
+        &mut workspace,
+        WriteRequest::CreateTopicInstructions {
+            topic: InstructionTopic::Updates,
+        },
+        DocumentPatch::default(),
+    );
+    let current = read_json(&path, &["updates"]);
+    let mut args = edit_args(&current, "-");
+    args.extend(["--topic", "updates"]);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ticketd"))
+        .args(args)
+        .env("TICKETD_TEST_WORKSPACE", &path)
+        .env(ticketd_core::AUTOMATION_RUN_ID_VARIABLE, "test-run")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let body = "One update per completed step.";
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(body.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let saved: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(saved["id"], topic.id);
+    assert_eq!(saved["title"], current["title"]);
+    assert_eq!(saved["body"], body);
+    assert_eq!(read_json(&path, &["updates"]), saved);
+    assert!(run(&path, &["instructions", "updates"]).ends_with(&format!("{body}\n")));
+
+    workspace.set_document_trashed(&topic.id, true).unwrap();
+    assert!(read_json(&path, &["updates"]).is_null());
+    let mut args = edit_args(&saved, "-");
+    args.extend(["--topic", "updates"]);
+    edit_refused(&path, &args, "instruction target is missing or has changed");
+}
+
+#[test]
+fn a_changed_guide_selection_requires_a_fresh_read_and_an_explicit_id_can_edit_an_inactive_guide() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let file = dir.path().join("guide.md");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let first = write_instructions(
+        &mut workspace,
+        WriteRequest::CreateWorkflowGuide,
+        DocumentPatch::default(),
+    );
+    let second = write_instructions(
+        &mut workspace,
+        WriteRequest::CreateWorkflowGuide,
+        DocumentPatch::default(),
+    );
+    let prior = read_json(&path, &[]);
+    std::fs::write(&file, "Revised inactive guide").unwrap();
+    let args = edit_args(&prior, file.to_str().unwrap());
+    workspace
+        .write(
+            None,
+            WriteRequest::ChooseWorkflowGuide {
+                id: Some(second.id.clone()),
+            },
+        )
+        .unwrap();
+
+    edit_refused(&path, &args, "instruction target is missing or has changed");
+    assert_eq!(workspace.show_document(&first.id).unwrap().body, first.body);
+    assert_eq!(
+        workspace.show_document(&second.id).unwrap().body,
+        second.body
+    );
+
+    let current = read_json(&path, &["--guide", &first.id]);
+    let mut args = edit_args(&current, file.to_str().unwrap());
+    args.push("--guide");
+    run(&path, &args);
+    assert_eq!(
+        read_json(&path, &["--guide", &first.id])["body"],
+        "Revised inactive guide"
+    );
+    assert_eq!(read_json(&path, &[])["id"], second.id);
+
+    workspace.set_document_trashed(&first.id, true).unwrap();
+    edit_refused(&path, &args, "is in trash");
+}
+
+#[test]
+fn an_absent_topic_or_an_ordinary_document_cannot_be_edited_as_instructions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let file = dir.path().join("instructions.md");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let ordinary = workspace
+        .create_document(Some("Notes"), "Keep these")
+        .unwrap();
+    let current = serde_json::json!({ "id": ordinary.id, "revision": "revision" });
+    std::fs::write(&file, "A replacement").unwrap();
+
+    assert!(read_json(&path, &[]).is_null());
+    assert!(read_json(&path, &["files"]).is_null());
+    let mut args = edit_args(&current, file.to_str().unwrap());
+    args.extend(["--topic", "files"]);
+    edit_refused(&path, &args, "instruction target is missing or has changed");
+    let mut args = edit_args(&current, file.to_str().unwrap());
+    args.push("--guide");
+    edit_refused(&path, &args, "is not a workflow guide");
+    assert_eq!(
+        workspace.show_document(&ordinary.id).unwrap().body,
+        ordinary.body
+    );
 }
 
 #[test]
