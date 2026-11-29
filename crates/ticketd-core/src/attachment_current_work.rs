@@ -2,12 +2,12 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{OptionalExtension, Row, Transaction, params};
+use rusqlite::{OptionalExtension, Row, Transaction, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     Attachment, AttachmentBrowseType, AttachmentFamily, AttachmentHome, AttachmentHomePlan,
-    AttachmentState, Error, Status, Workspace,
+    AttachmentState, Error, LibraryTagFilter, Status, TagCollection, Workspace,
     attachment_home::{home_ctes, home_from_row},
     attachment_library::{ATTACHMENT_TAGS_COLUMN, USED_ATTACHMENTS, attachment_tags_from_row},
     attachments::{ATTACHMENT_COLUMNS, attachment_row},
@@ -160,8 +160,18 @@ impl Workspace {
         &self,
         file_type: AttachmentBrowseType,
     ) -> Result<AttachmentCurrentWork, Error> {
+        self.current_work_attachments_filtered(file_type, &LibraryTagFilter::default())
+    }
+
+    pub fn current_work_attachments_filtered(
+        &self,
+        file_type: AttachmentBrowseType,
+        filter: &LibraryTagFilter,
+    ) -> Result<AttachmentCurrentWork, Error> {
         self.recover_uploads()?;
-        let classified = classified();
+        let mut values = vec![file_type.key().to_owned().into()];
+        let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
+        let classified = classified(&tags);
         let usage = usage();
         let mut statement = self.connection.prepare(&format!(
             "WITH {classified}, totals AS (
@@ -187,7 +197,7 @@ impl Workspace {
              LEFT JOIN attachment_pdf_pages pdf ON pdf.attachment_id = a.id
              {ORDER_JOINS}"
         ))?;
-        let mut rows = statement.query([file_type.key()])?;
+        let mut rows = statement.query(params_from_iter(values))?;
         let mut work = AttachmentCurrentWork {
             groups: Vec::new(),
             current: 0,
@@ -229,6 +239,17 @@ impl Workspace {
         limit: u32,
         file_type: AttachmentBrowseType,
     ) -> Result<AttachmentFilesSearch, Error> {
+        self.search_files_filtered(query, state, limit, file_type, &LibraryTagFilter::default())
+    }
+
+    pub fn search_files_filtered(
+        &self,
+        query: &str,
+        state: AttachmentState,
+        limit: u32,
+        file_type: AttachmentBrowseType,
+        filter: &LibraryTagFilter,
+    ) -> Result<AttachmentFilesSearch, Error> {
         let query = query.trim();
         if query.is_empty() {
             return Ok(AttachmentFilesSearch::default());
@@ -240,18 +261,25 @@ impl Workspace {
             AttachmentState::Unused => "unused",
             AttachmentState::Quarantined => "quarantined",
         };
+        let mut values = vec![
+            query.to_owned().into(),
+            state.to_owned().into(),
+            limit.into(),
+            file_type.key().to_owned().into(),
+        ];
+        let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
         let homes = home_ctes();
         let usage = usage();
         // A file appears at most once: its name takes precedence over its ticket,
         // and its ticket takes precedence over its Plan. Rank a whole stack by its newest file.
         let mut statement = self.connection.prepare(&format!(
             "WITH {USED_ATTACHMENTS}, attachment_ids AS (
-                SELECT id FROM attachments
+                SELECT id FROM attachments a
                 WHERE ((?2 = 'quarantined' AND quarantined = 1 AND purge_state <> 'purged')
                    OR (quarantined = 0 AND purge_state = 'retained' AND
                        (?2 = 'all' OR (?2 = 'in_use' AND id IN used) OR
                         (?2 = 'unused' AND id NOT IN used))))
-                   AND (?4 = 'all' OR attachment_browse_type(original_filename) = ?4)
+                   AND (?4 = 'all' OR attachment_browse_type(original_filename) = ?4){tags}
              ), {homes}, matches AS (
                 SELECT f.id AS attachment_id, a.added_at, a.rowid AS added_order,
                        h.ticket_id, h.plan_id,
@@ -304,7 +332,7 @@ impl Workspace {
              {ORDER_JOINS}
              ORDER BY w.name_match DESC, w.entry_rank, w.position"
         ))?;
-        let mut rows = statement.query(params![query, state, limit, file_type.key()])?;
+        let mut rows = statement.query(params_from_iter(values))?;
         let mut results = AttachmentFilesSearch::default();
         let mut stacks = Vec::<(u32, AttachmentSearchSource, Vec<OrderedFile>)>::new();
         let mut positions = HashMap::new();
@@ -366,7 +394,7 @@ impl Workspace {
     /// An unused file has no set. This is a metadata read and works independently
     /// of the list's view, filters, and paging.
     pub fn attachment_home_set(&self, id: &str) -> Result<Vec<AttachmentBrowseRow>, Error> {
-        self.ordered_attachment_set(AttachmentSet::LiveHome(id))
+        self.ordered_attachment_set(AttachmentSet::LiveHome(id), None)
     }
 
     /// The complete set of files in the selected home or Plan, ignoring navigator filters.
@@ -375,12 +403,22 @@ impl Workspace {
         &self,
         source: &AttachmentContactSheetSource,
     ) -> Result<Vec<AttachmentBrowseRow>, Error> {
-        self.ordered_attachment_set(AttachmentSet::ContactSheet(source))
+        self.ordered_attachment_set(AttachmentSet::ContactSheet(source), None)
+    }
+
+    /// Use the same home ordering for a navigator stack's matching members.
+    pub fn attachment_contact_sheet_for_members(
+        &self,
+        source: &AttachmentContactSheetSource,
+        members: &[String],
+    ) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        self.ordered_attachment_set(AttachmentSet::ContactSheet(source), Some(members))
     }
 
     fn ordered_attachment_set(
         &self,
         set: AttachmentSet<'_>,
+        members: Option<&[String]>,
     ) -> Result<Vec<AttachmentBrowseRow>, Error> {
         self.recover_uploads()?;
         let (id, filter) = match set {
@@ -409,6 +447,7 @@ impl Workspace {
                 SELECT w.*,
                        row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row
                 FROM attachment_homes w {filter}
+                  AND (?2 IS NULL OR w.attachment_id IN (SELECT value FROM json_each(?2)))
              ), {usage}
              SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,
                     coalesce(u.used_in, 0) AS used_in,
@@ -420,7 +459,8 @@ impl Workspace {
              LEFT JOIN attachment_pdf_pages pdf ON pdf.attachment_id = a.id
              {ORDER_JOINS}"
         ))?;
-        let mut rows = statement.query([id])?;
+        let members = members.map(serde_json::to_string).transpose()?;
+        let mut rows = statement.query(params![id, members])?;
         let mut files = Vec::new();
         let mut positions = HashMap::new();
         while let Some(row) = rows.next()? {
@@ -454,7 +494,17 @@ impl Workspace {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<AttachmentBrowseRow>, Error> {
-        self.attachment_work_page("finished", file_type, limit, offset)
+        self.finished_attachments_filtered(file_type, limit, offset, &LibraryTagFilter::default())
+    }
+
+    pub fn finished_attachments_filtered(
+        &self,
+        file_type: AttachmentBrowseType,
+        limit: u32,
+        offset: u32,
+        filter: &LibraryTagFilter,
+    ) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        self.attachment_work_page("finished", file_type, limit, offset, filter)
     }
 
     pub fn unused_attachments_page(
@@ -471,7 +521,17 @@ impl Workspace {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<AttachmentBrowseRow>, Error> {
-        self.attachment_work_page("unused", file_type, limit, offset)
+        self.unused_attachments_filtered(file_type, limit, offset, &LibraryTagFilter::default())
+    }
+
+    pub fn unused_attachments_filtered(
+        &self,
+        file_type: AttachmentBrowseType,
+        limit: u32,
+        offset: u32,
+        filter: &LibraryTagFilter,
+    ) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        self.attachment_work_page("unused", file_type, limit, offset, filter)
     }
 
     fn attachment_work_page(
@@ -480,9 +540,17 @@ impl Workspace {
         file_type: AttachmentBrowseType,
         limit: u32,
         offset: u32,
+        filter: &LibraryTagFilter,
     ) -> Result<Vec<AttachmentBrowseRow>, Error> {
         self.recover_uploads()?;
-        let classified = classified();
+        let mut values = vec![
+            file_type.key().to_owned().into(),
+            bucket.to_owned().into(),
+            limit.min(100).into(),
+            offset.into(),
+        ];
+        let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
+        let classified = classified(&tags);
         let usage = usage();
         let mut statement = self.connection.prepare(&format!(
             "WITH {classified}, shown AS (
@@ -500,10 +568,7 @@ impl Workspace {
              ORDER BY a.added_at DESC, a.rowid DESC"
         ))?;
         Ok(statement
-            .query_map(
-                params![file_type.key(), bucket, limit.min(100), offset],
-                |row| self.browse_row(row),
-            )?
+            .query_map(params_from_iter(values), |row| self.browse_row(row))?
             .collect::<Result<_, _>>()?)
     }
 }
@@ -522,12 +587,12 @@ const ORDER_JOINS: &str = "LEFT JOIN documents d ON d.id = w.source_id AND w.pri
     LEFT JOIN activities n ON n.id = w.source_id AND w.priority = 2
     LEFT JOIN tickets t ON t.id = w.source_id AND w.priority = 1";
 
-fn classified() -> String {
+pub(crate) fn classified(tags: &str) -> String {
     let homes = home_ctes();
     format!(
         "attachment_ids AS (
-             SELECT id FROM attachments WHERE quarantined = 0 AND purge_state = 'retained'
-               AND (?1 = 'all' OR attachment_browse_type(original_filename) = ?1)
+             SELECT id FROM attachments a WHERE quarantined = 0 AND purge_state = 'retained'
+               AND (?1 = 'all' OR attachment_browse_type(original_filename) = ?1){tags}
          ), {homes}, open_ticket_documents AS (
              SELECT DISTINCT m.target_id
              FROM {DOCUMENT_MENTIONS} m JOIN tickets t ON t.id = m.source_id

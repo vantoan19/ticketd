@@ -4,9 +4,12 @@ import {
   fireEvent,
   render as rtlRender,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import userEvent from "@testing-library/user-event";
 import { Documents } from "./Documents";
 import { documents } from "./api";
 
@@ -14,6 +17,7 @@ import type { ReactElement } from "react";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
 const render = (ui: ReactElement) => rtlRender(ui, { wrapper: TestReads });
+Element.prototype.scrollIntoView ??= () => {};
 
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
@@ -106,7 +110,9 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  clearMocks();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 it("lists title matches first, then the body-only matches, each group with its count", async () => {
@@ -278,7 +284,7 @@ it("leaves out the Titles group when no title matches", async () => {
   expect(screen.queryByRole("heading", { name: /^Titles/ })).toBeNull();
 });
 
-it("keeps a search by tag alone as one plain list with no groups or marks", async () => {
+it("filters the current browse scope when a row tag is clicked", async () => {
   vi.mocked(documents.recent).mockResolvedValue([
     { id: "t1", heading: "Tagged", tags: ["spec"] },
   ]);
@@ -299,7 +305,13 @@ it("keeps a search by tag alone as one plain list with no groups or marks", asyn
   fireEvent.click(
     await screen.findByRole("button", { name: "Show Documents tagged spec" }),
   );
-  await screen.findByText("1 result");
+  await screen.findByRole("button", { name: "Remove tag filter spec" });
+  await waitFor(() =>
+    expect(documents.recent).toHaveBeenLastCalledWith(0, false, {
+      tags: ["spec"],
+    }),
+  );
+  expect(screen.queryByRole("region", { name: "Search results" })).toBeNull();
   expect(screen.queryByRole("heading", { name: /^Titles/ })).toBeNull();
   expect(
     screen.queryByRole("heading", { name: /^Inside Documents/ }),
@@ -370,4 +382,96 @@ it("offers Show update details when only update details match", async () => {
     await screen.findByRole("button", { name: "Show update details" }),
   );
   await screen.findAllByRole("heading", { name: /^(Titles|Inside Documents)/ });
+});
+
+it("combines search with multiple group choices and counts each grouped Document once", async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  mockIPC((command) => {
+    if (command === "ticket_tag_vocabulary")
+      return {
+        groups: [{ id: "kind", name: "Document kind", scope: ["documents"] }],
+        tags: [
+          { id: "spec", name: "spec", group_id: "kind" },
+          { id: "review", name: "review", group_id: null },
+        ],
+        read_only: false,
+      };
+    throw new Error(`Unexpected command ${command}`);
+  });
+  vi.mocked(documents.search).mockImplementation(
+    async (_query, _tag, _offset, _support, filter) =>
+      filter?.tag_groups?.[0]?.include_empty
+        ? [
+            {
+              id: "spec-note",
+              heading: "Attachment spec",
+              tags: ["spec", "review"],
+            },
+            {
+              id: "follow-up",
+              heading: "Follow-up",
+              tags: ["review"],
+              snippet: "An attachment body match.",
+            },
+          ]
+        : results,
+  );
+  await renderSearch();
+  const trigger = screen.getByRole("button", { name: "Filters" });
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  const filters = await screen.findByRole("dialog", { name: "Filters" });
+  await within(filters).findByRole("option", { name: "Document kind" });
+  await user.keyboard("{Enter}");
+  await within(filters).findByRole("option", { name: "spec" });
+  await waitFor(() =>
+    expect(document.activeElement?.hasAttribute("cmdk-root")).toBe(true),
+  );
+  await user.keyboard("{Enter}");
+  await user.click(
+    within(filters).getByRole("option", { name: "No document kind" }),
+  );
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(
+    screen.getByRole("searchbox", { name: "Search Documents" }),
+  ).toHaveProperty("value", "attachment");
+  expect(screen.getByText("spec or No document kind")).toBeTruthy();
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Display" }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  await user.click(
+    await screen.findByRole("menuitemradio", { name: "Group by tag" }),
+  );
+  const grouped = await screen.findByRole("region", {
+    name: "Documents grouped by tag",
+  });
+  expect(within(grouped).getByRole("status").textContent).toBe("2 Documents");
+  expect(
+    within(grouped).getAllByRole("button", { name: "Attachment spec" }),
+  ).toHaveLength(2);
+  expect(within(grouped).getByText(/body match\./)).toBeTruthy();
+  expect(
+    grouped.querySelectorAll("[data-grouped-list-item][tabindex='0']"),
+  ).toHaveLength(1);
+  expect(documents.search).toHaveBeenLastCalledWith(
+    "attachment",
+    null,
+    0,
+    false,
+    {
+      tag_groups: [
+        { group_id: "kind", tag_ids: ["spec"], include_empty: true },
+      ],
+    },
+  );
 });

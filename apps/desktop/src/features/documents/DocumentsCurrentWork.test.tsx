@@ -193,7 +193,7 @@ it("loads Finished work and No Plan or ticket only when they are opened", async 
   expect(documents.unlinked).not.toHaveBeenCalled();
   fireEvent.click(finished);
   const shipped = await screen.findByRole("button", { name: "Shipped notes" });
-  expect(documents.finished).toHaveBeenCalledWith(0, false);
+  expect(documents.finished).toHaveBeenCalledWith(0, false, undefined);
   expect(finished.getAttribute("aria-expanded")).toBe("true");
   // Outside the Plan groups a row names its Plan.
   expect(shipped.closest("li")?.textContent).toContain("Old launch");
@@ -232,7 +232,7 @@ it("holds the sort order, update details and Trash in one menu, and sorts Recent
   await screen.findByRole("button", { name: "Opened lately" });
 
   const openMenu = () =>
-    fireEvent.pointerDown(screen.getByRole("button", { name: "More" }), {
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Display" }), {
       button: 0,
       ctrlKey: false,
     });
@@ -257,9 +257,9 @@ it("holds the sort order, update details and Trash in one menu, and sorts Recent
     }),
   );
   await waitFor(() =>
-    expect(documents.byTitle).toHaveBeenLastCalledWith(0, true),
+    expect(documents.byTitle).toHaveBeenLastCalledWith(0, true, undefined),
   );
-  expect(documents.currentWork).toHaveBeenLastCalledWith(true);
+  expect(documents.currentWork).toHaveBeenLastCalledWith(true, undefined);
 });
 
 it("keeps the Pinned group on top of Recent in every sort order, listing a pinned Document once", async () => {
@@ -291,7 +291,7 @@ it("keeps the Pinned group on top of Recent in every sort order, listing a pinne
     ["Recently updated", "Updated lately"],
     ["Title", "Alphabetical"],
   ] as const) {
-    fireEvent.pointerDown(screen.getByRole("button", { name: "More" }), {
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Display" }), {
       button: 0,
       ctrlKey: false,
     });
@@ -309,7 +309,7 @@ it("opens Trash from the menu and comes back with the Documents crumb", async ()
   vi.mocked(documents.trash).mockResolvedValue([row("x", "Old draft")]);
   renderDocuments();
   await header(/^Checkout\s*\d$/);
-  fireEvent.pointerDown(screen.getByRole("button", { name: "More" }), {
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Display" }), {
     button: 0,
     ctrlKey: false,
   });

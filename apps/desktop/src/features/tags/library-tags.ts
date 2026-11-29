@@ -12,10 +12,10 @@ export function useLibraryTagDisplay(
   enabled = true,
 ) {
   const { value } = useRead(ticketTagVocabularyRead, enabled ? null : skip);
-  return useMemo(
-    () => ticketTagDisplay(tagVocabularyForCollection(value, collection)),
-    [collection, value],
-  );
+  return useMemo(() => {
+    const vocabulary = tagVocabularyForCollection(value, collection);
+    return { ...ticketTagDisplay(vocabulary), vocabulary };
+  }, [collection, value]);
 }
 
 /** Let an accessory or a layer opened from it handle Escape before the library. */
@@ -23,8 +23,9 @@ export function isLibraryRowTagEscape(target: EventTarget | null) {
   return (
     target instanceof HTMLElement &&
     !!(
-      target.closest("[data-library-row-time], [data-library-tag-preview]") ||
-      target.ownerDocument.querySelector("[data-library-tag-overflow]")
+      target.closest(
+        "[data-library-row-time], [data-library-tag-preview], [data-library-overlay]",
+      ) || target.ownerDocument.querySelector("[data-library-tag-overflow]")
     )
   );
 }

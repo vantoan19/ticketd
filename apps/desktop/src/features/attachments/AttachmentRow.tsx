@@ -58,6 +58,7 @@ export function AttachmentRow({
   query = "",
   tags,
   sectionTag,
+  occurrenceId,
 }: {
   row: AttachmentSearchResult | AttachmentBrowseRow;
   homeInSet: boolean;
@@ -72,6 +73,7 @@ export function AttachmentRow({
   query?: string;
   tags: readonly TicketTagDisplay[];
   sectionTag?: string;
+  occurrenceId?: string;
 }) {
   const file = row.attachment;
   const primary = useRef<HTMLButtonElement>(null);
@@ -141,7 +143,8 @@ export function AttachmentRow({
           type="button"
           data-slot="attachment-row"
           data-library-row-start
-          data-id={file.id}
+          data-id={occurrenceId ?? file.id}
+          data-attachment-id={file.id}
           className="attachment-mrow-main"
           aria-label={file.display_name}
           aria-describedby={captionId}

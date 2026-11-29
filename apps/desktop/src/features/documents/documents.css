@@ -58,7 +58,7 @@
    field gets that room too. */
 .documents-list-head
   .ui-pane-header[data-title-editor]
-  .ui-pane-header-actions:has(> .ui-shell-notice-slot:empty) {
+  .ui-pane-header-actions:has(> .ui-shell-notice-slot:empty:only-child) {
   display: none;
 }
 /* 4px above the first group and 16px under the last row, as the board's list. */

@@ -1,3 +1,4 @@
+import type { LibraryTagFilter } from "@/lib/api/library-tag-filter";
 import { invoke } from "@/lib/api/bridge-failure";
 import { z } from "zod";
 import { loadPreferences } from "@/lib/preferences";
@@ -139,33 +140,74 @@ const currentWorkSchema = z.object({
 export type CurrentWork = z.infer<typeof currentWorkSchema>;
 export const documents = {
   ...linkDocuments,
-  currentWork: async (includeSupport = false) =>
+  currentWork: async (includeSupport = false, tagFilter?: LibraryTagFilter) =>
     currentWorkSchema.parse(
-      await invoke("current_work_documents", { includeSupport }),
+      await invoke("current_work_documents", {
+        includeSupport,
+        ...(tagFilter && { tagFilter }),
+      }),
     ),
-  finished: async (offset: number, includeSupport = false) =>
-    z
-      .array(summary)
-      .parse(await invoke("finished_documents", { offset, includeSupport })),
-  unlinked: async (offset: number, includeSupport = false) =>
-    z
-      .array(summary)
-      .parse(await invoke("unlinked_documents", { offset, includeSupport })),
-  byTitle: async (offset: number, includeSupport = false) =>
-    z
-      .array(summary)
-      .parse(await invoke("documents_by_title", { offset, includeSupport })),
-  recent: async (offset: number, includeSupport = false) =>
-    z
-      .array(summary)
-      .parse(await invoke("recent_documents", { offset, includeSupport })),
-  pins: async (offset: number) =>
-    z.array(summary).parse(await invoke("pinned_documents", { offset })),
+  finished: async (
+    offset: number,
+    includeSupport = false,
+    tagFilter?: LibraryTagFilter,
+  ) =>
+    z.array(summary).parse(
+      await invoke("finished_documents", {
+        offset,
+        includeSupport,
+        ...(tagFilter && { tagFilter }),
+      }),
+    ),
+  unlinked: async (
+    offset: number,
+    includeSupport = false,
+    tagFilter?: LibraryTagFilter,
+  ) =>
+    z.array(summary).parse(
+      await invoke("unlinked_documents", {
+        offset,
+        includeSupport,
+        ...(tagFilter && { tagFilter }),
+      }),
+    ),
+  byTitle: async (
+    offset: number,
+    includeSupport = false,
+    tagFilter?: LibraryTagFilter,
+  ) =>
+    z.array(summary).parse(
+      await invoke("documents_by_title", {
+        offset,
+        includeSupport,
+        ...(tagFilter && { tagFilter }),
+      }),
+    ),
+  recent: async (
+    offset: number,
+    includeSupport = false,
+    tagFilter?: LibraryTagFilter,
+  ) =>
+    z.array(summary).parse(
+      await invoke("recent_documents", {
+        offset,
+        includeSupport,
+        ...(tagFilter && { tagFilter }),
+      }),
+    ),
+  pins: async (offset: number, tagFilter?: LibraryTagFilter) =>
+    z.array(summary).parse(
+      await invoke("pinned_documents", {
+        offset,
+        ...(tagFilter && { tagFilter }),
+      }),
+    ),
   search: async (
     query: string,
     tag: string | null,
     offset: number,
     includeSupport = false,
+    tagFilter?: LibraryTagFilter,
   ) =>
     z.array(searchResult).parse(
       await invoke("search_documents", {
@@ -173,6 +215,7 @@ export const documents = {
         tag,
         offset,
         includeSupport,
+        ...(tagFilter && { tagFilter }),
       }),
     ),
   /** One Document's row: the same Plans, tickets and tags a list row carries. */
@@ -200,12 +243,25 @@ export const documents = {
         nextTagId,
       }),
     ),
-  all: async (offset: number, includeSupport = false) =>
-    z
-      .array(summary)
-      .parse(await invoke("all_documents", { offset, includeSupport })),
-  trash: async (offset: number) =>
-    z.array(summary).parse(await invoke("trashed_documents", { offset })),
+  all: async (
+    offset: number,
+    includeSupport = false,
+    tagFilter?: LibraryTagFilter,
+  ) =>
+    z.array(summary).parse(
+      await invoke("all_documents", {
+        offset,
+        includeSupport,
+        ...(tagFilter && { tagFilter }),
+      }),
+    ),
+  trash: async (offset: number, tagFilter?: LibraryTagFilter) =>
+    z.array(summary).parse(
+      await invoke("trashed_documents", {
+        offset,
+        ...(tagFilter && { tagFilter }),
+      }),
+    ),
   setTrashed: async (id: string, trashed: boolean, requestId: string) =>
     documentSchema.parse(
       await invoke("set_document_trashed", { id, trashed, requestId }),

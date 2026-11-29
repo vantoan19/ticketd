@@ -98,7 +98,7 @@ const page = (version = 0) => (
 );
 const renderDocuments = () => render(page());
 const openMenu = () =>
-  fireEvent.pointerDown(screen.getByRole("button", { name: "More" }), {
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Display" }), {
     button: 0,
     ctrlKey: false,
   });
@@ -171,7 +171,7 @@ it("ignores a fold that answers after Show update details changed", async () => 
   );
   renderDocuments();
   await waitFor(() =>
-    expect(documents.finished).toHaveBeenCalledWith(0, false),
+    expect(documents.finished).toHaveBeenCalledWith(0, false, undefined),
   );
   await toggleUpdateDetails();
   await screen.findByRole("button", { name: "With details" });

@@ -35,7 +35,16 @@ import {
   matchesShortcut,
   shortcutLabel,
 } from "@/lib/shortcuts";
-import { FilterChip } from "@/components/ui/badge";
+import {
+  LibraryTagDisplayOptions,
+  LibraryTagFilterChips,
+  LibraryTagFilterMenu,
+} from "@/features/tags/LibraryTagControls";
+import {
+  groupLibraryRows,
+  tagOccurrence,
+} from "@/features/tags/library-tag-sections";
+import type { LibraryTagFilter } from "@/lib/api/library-tag-filter";
 import {
   handleLibraryRowTagNavigation,
   isLibraryRowTagEscape,
@@ -265,10 +274,18 @@ export function Documents({
   const [trashLoaded, setTrashLoaded] = useState(false);
   const [includeSupport, setIncludeSupport] = useState(false);
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState("");
+  const [filter, setFilter] = useState<LibraryTagFilter>();
+  const [groupedByTag, setGroupedByTag] = useState(false);
+  const searching = query.trim() !== "";
   const [results, setResults] = useState<DocumentSearchResult[]>([]);
   const changeVersion = useWorkspaceChange();
   const [offset, setOffset] = useState(0);
+  const desiredSearchKey = JSON.stringify([
+    query,
+    filter,
+    offset,
+    includeSupport,
+  ]);
   const [recentOffset, setRecentOffset] = useState(0);
   const [pinOffset, setPinOffset] = useState(0);
   // The list's failure: a load replaces the list, an action shows beside it.
@@ -315,13 +332,13 @@ export function Documents({
   const refresh = useCallback(() => {
     const request = ++refreshRequest.current;
     // Current work is read on its own: its failure must not hide Recent and Pinned.
-    const workRead = documents.currentWork(includeSupport).then(
+    const workRead = documents.currentWork(includeSupport, filter).then(
       (value) => ({ value }),
       (reason: unknown) => ({ reason }),
     );
     return Promise.all([
-      upTo(recentOffset, (at) => documents.recent(at, includeSupport)),
-      upTo(pinOffset, (at) => documents.pins(at)),
+      upTo(recentOffset, (at) => documents.recent(at, includeSupport, filter)),
+      upTo(pinOffset, (at) => documents.pins(at, filter)),
       workRead,
     ])
       .then(([r, p, read]) => {
@@ -336,7 +353,7 @@ export function Documents({
         setPins(p);
         // Rows hold still while the person is on the list, but only for a background
         // refresh: an explicit change of Show update details applies at once.
-        const background = shownSupport.current === includeSupport;
+        const background = !filter && shownSupport.current === includeSupport;
         if (
           background &&
           navigator.current?.querySelector("[data-document-row]") &&
@@ -358,7 +375,7 @@ export function Documents({
       .catch((reason: unknown) => {
         if (request === refreshRequest.current) failLoad(reason, "Documents");
       });
-  }, [recentOffset, pinOffset, includeSupport, failLoad]);
+  }, [recentOffset, pinOffset, includeSupport, filter, failLoad]);
   const loadTrash = useCallback(
     (focus?: { index: number; origin: Element | null }) => {
       const request = ++trashGeneration.current;
@@ -367,7 +384,7 @@ export function Documents({
       if (focus) focusAfterRestore.current = { ...focus, request };
       else if (focusAfterRestore.current)
         focusAfterRestore.current.request = request;
-      void upTo(trashOffset, (at) => documents.trash(at))
+      void upTo(trashOffset, (at) => documents.trash(at, filter))
         .then((items) => {
           if (request !== trashGeneration.current) return;
           appliedTrashGeneration.current = request;
@@ -379,7 +396,7 @@ export function Documents({
           if (request === trashGeneration.current) failLoad(reason, "Trash");
         });
     },
-    [trashOffset, failLoad],
+    [trashOffset, filter, failLoad],
   );
   useEffect(() => {
     if (!active || !showTrash) return;
@@ -418,7 +435,7 @@ export function Documents({
     if (!active || !sorted) return;
     let current = true;
     const read = sort === "title" ? documents.byTitle : documents.all;
-    void upTo(allOffset, (at) => read(at, includeSupport))
+    void upTo(allOffset, (at) => read(at, includeSupport, filter))
       .then((items) => {
         if (!current) return;
         setAll(items);
@@ -437,31 +454,86 @@ export function Documents({
     sort,
     allOffset,
     includeSupport,
+    filter,
     changeVersion,
     attempt,
     failLoad,
   ]);
   const foldOpen = active && view === "current" && !showTrash;
   const readFinished = useCallback(
-    (offset: number) => documents.finished(offset, includeSupport),
-    [includeSupport],
+    (offset: number) => documents.finished(offset, includeSupport, filter),
+    [includeSupport, filter],
   );
   const readUnlinked = useCallback(
-    (offset: number) => documents.unlinked(offset, includeSupport),
-    [includeSupport],
+    (offset: number) => documents.unlinked(offset, includeSupport, filter),
+    [includeSupport, filter],
   );
   const finished = usePagedGroup({
-    open: foldOpen && finishedOpen,
+    open: foldOpen && (groupedByTag ? Boolean(work?.finished) : finishedOpen),
     readPage: readFinished,
     revision: changeVersion,
     loadAction: "load Finished work",
+    ...(groupedByTag && work && { total: work.finished }),
   });
   const unlinked = usePagedGroup({
-    open: foldOpen && unlinkedOpen,
+    open: foldOpen && (groupedByTag ? Boolean(work?.unlinked) : unlinkedOpen),
     readPage: readUnlinked,
     revision: changeVersion,
     loadAction: "load Documents with no Plan or ticket",
+    ...(groupedByTag && work && { total: work.unlinked }),
   });
+  const chooseFilter = (next: LibraryTagFilter | undefined) => {
+    if (next === filter) return;
+    setFilter(next);
+    setOffset(0);
+    setRecentOffset(0);
+    setPinOffset(0);
+    setAllOffset(0);
+    setTrashOffset(0);
+    setWork(null);
+    setRecent([]);
+    setGroupPins([]);
+    setAll([]);
+    setTrash([]);
+    setBrowseLoaded(false);
+    setAllLoaded(false);
+    setTrashLoaded(false);
+    setListError(null);
+    pendingBrowse.current = null;
+    finished.resetPaging();
+    unlinked.resetPaging();
+  };
+  const filterByTag = (name: string) => {
+    const tag = tagDisplay.vocabulary?.tags.find((tag) => tag.name === name);
+    const groupId = tag?.group_id;
+    if (groupId && tag) {
+      const selection = filter?.tag_groups?.find(
+        ({ group_id }) => group_id === groupId,
+      );
+      if (selection?.tag_ids.includes(tag.id)) return;
+      chooseFilter({
+        ...filter,
+        tag_groups: [
+          ...(filter?.tag_groups?.filter(
+            ({ group_id }) => group_id !== groupId,
+          ) ?? []),
+          {
+            group_id: groupId,
+            tag_ids: [...(selection?.tag_ids ?? []), tag.id],
+            include_empty: selection?.include_empty ?? false,
+          },
+        ],
+      });
+    } else if (tag) {
+      if (!filter?.tag_ids?.includes(tag.id))
+        chooseFilter({
+          ...filter,
+          tag_ids: [...(filter?.tag_ids ?? []), tag.id],
+        });
+    } else if (!filter?.tags?.includes(name)) {
+      chooseFilter({ ...filter, tags: [...(filter?.tags ?? []), name] });
+    }
+  };
   useEffect(() => {
     openGeneration.current++;
     setOpening(null);
@@ -480,18 +552,16 @@ export function Documents({
   }, [active, capture, refresh, changeVersion, attempt]);
   useEffect(() => {
     let current = true;
-    if (!active || (!query.trim() && !filter.trim())) return;
+    if (!active || !query.trim()) return;
     const search = () => {
       void upTo(offset, (at) =>
-        documents.search(query, filter.trim() || null, at, includeSupport),
+        documents.search(query, null, at, includeSupport, filter),
       )
         .then((r) => {
           if (current) {
             setResults(r);
             setListError(null);
-            setSearchKey(
-              JSON.stringify([query, filter, offset, includeSupport]),
-            );
+            setSearchKey(desiredSearchKey);
           }
         })
         .catch((reason: unknown) => {
@@ -513,19 +583,18 @@ export function Documents({
     filter,
     offset,
     includeSupport,
+    desiredSearchKey,
     changeVersion,
     attempt,
     retryLoad,
   ]);
-  const noVisible =
-    searchKey === JSON.stringify([query, filter, offset, includeSupport]) &&
-    results.length === 0;
+  const noVisible = searchKey === desiredSearchKey && results.length === 0;
   const probeKey = JSON.stringify([query, filter]);
   useEffect(() => {
     let current = true;
     if (!active || includeSupport || !noVisible) return;
     void documents
-      .search(query, filter.trim() || null, 0, true)
+      .search(query, null, 0, true, filter)
       .then(
         (r) =>
           current && setHiddenProbe({ key: probeKey, found: r.length > 0 }),
@@ -570,21 +639,18 @@ export function Documents({
       }),
     );
   };
-  const searching = Boolean(query.trim() || filter.trim());
   // Results always start at the top ("Titles"), wherever the list had been scrolled to.
   useLayoutEffect(() => {
     if (searching && listBody.current) listBody.current.scrollTop = 0;
   }, [searching]);
-  // A word search lists the Documents whose title matches, then those that match only inside;
-  // a search by tag alone has nothing to match and stays one plain list.
-  const wordSearch = query.trim() !== "";
-  const titleHits = wordSearch
+  // A word search lists title matches before Documents that match only inside.
+  const titleHits = searching
     ? results.filter((doc) => matchesTitle(doc.heading, query))
     : [];
-  const bodyHits = wordSearch
+  const bodyHits = searching
     ? results.filter((doc) => !matchesTitle(doc.heading, query))
     : [];
-  const ranked = wordSearch ? [...titleHits, ...bodyHits] : results;
+  const ranked = [...titleHits, ...bodyHits];
   // Current work: Plan groups, Open tickets, then Instructions, with the two folds last.
   const groups = (work?.groups ?? []).map(({ plan, documents }) => ({
     key: plan?.id ?? "open-tickets",
@@ -615,21 +681,36 @@ export function Documents({
     );
   /** Everything the arrow keys visit, in order: Documents, and the headers that fold them. */
   const rovingItems: string[] = [];
-  const visibleRows = showTrash
+  const currentRows = groups.flatMap((group) =>
+    groupedByTag || groupOpen(group.key) ? group.documents : [],
+  );
+  const scopeRows = showTrash
     ? trash
     : searching
       ? ranked
       : view === "current"
-        ? [
-            ...groupPins,
-            ...groups.flatMap((group) =>
-              groupOpen(group.key) ? group.documents : [],
-            ),
-            ...finished.rows,
-            ...unlinked.rows,
-          ]
+        ? [...groupPins, ...currentRows, ...finished.rows, ...unlinked.rows]
         : [...groupPins, ...unpinned(sorted ? all : recent)];
-  if (!showTrash && !searching && view === "current") {
+  const tagSections = groupedByTag
+    ? groupLibraryRows(
+        searching && searchKey !== desiredSearchKey ? [] : scopeRows,
+        (doc) => doc.id,
+        tagDisplay.vocabulary?.tags.map(({ name }) => name) ?? [],
+      )
+    : null;
+  const tagRows = tagSections?.groups.flatMap(({ key, items }) =>
+    groupOpen(key)
+      ? items.map((doc) => ({ doc, id: tagOccurrence(key, doc.id) }))
+      : [],
+  );
+  const visibleRows = tagRows?.map(({ doc }) => doc) ?? scopeRows;
+  if (tagSections) {
+    for (const { key, items } of tagSections.groups) {
+      rovingItems.push(`group:${key}`);
+      if (groupOpen(key))
+        rovingItems.push(...items.map((doc) => tagOccurrence(key, doc.id)));
+    }
+  } else if (!showTrash && !searching && view === "current") {
     rovingItems.push(...groupPins.map((doc) => doc.id));
     for (const group of groups) {
       const key = group.key;
@@ -649,7 +730,9 @@ export function Documents({
     navigator,
     rovingItems,
     "documents-move",
-    selected?.id,
+    tagRows
+      ? tagRows.find(({ doc }) => doc.id === selected?.id)?.id
+      : selected?.id,
   );
   // The reader's place in the list as it shows now: a step goes to the neighbour in that order.
   // A Document the list shows twice (pinned, and in its Plan group) counts once, at its first row.
@@ -676,7 +759,9 @@ export function Documents({
     },
   };
   const commandId =
-    visibleRows.find((doc) => doc.id === roving.focusedId)?.id ??
+    (tagRows
+      ? tagRows.find(({ id }) => id === roving.focusedId)?.doc.id
+      : visibleRows.find((doc) => doc.id === roving.focusedId)?.id) ??
     selected?.id ??
     null;
   const commandPinned = pins.some((doc) => doc.id === commandId);
@@ -733,11 +818,15 @@ export function Documents({
       inTrash = false,
       grouped = false,
       passages = false,
+      sectionKey,
+      sectionTag,
     }: {
       mark?: string;
       inTrash?: boolean;
       grouped?: boolean;
       passages?: boolean;
+      sectionKey?: string;
+      sectionTag?: string | undefined;
     } = {},
   ) => (
     <ul className="document-list">
@@ -757,18 +846,28 @@ export function Documents({
             : grouped
               ? groupRowContext(doc)
               : documentRowContext(doc);
-        const duplicate = renderedDocumentIds.has(doc.id);
-        renderedDocumentIds.add(doc.id);
-        const row = roving.item(doc.id, duplicate);
+        const occurrence = sectionKey
+          ? tagOccurrence(sectionKey, doc.id)
+          : doc.id;
+        const duplicate = renderedDocumentIds.has(occurrence);
+        renderedDocumentIds.add(occurrence);
+        const row = roving.item(occurrence, duplicate);
         const snippet =
-          passages && doc.snippet && !sameText(doc.snippet, doc.heading)
+          (passages ||
+            (sectionKey && searching && !matchesTitle(doc.heading, query))) &&
+          doc.snippet &&
+          !sameText(doc.snippet, doc.heading)
             ? doc.snippet
             : "";
         const unread = doc.opened === false && !openedHere.has(doc.id);
         // A row with a passage hides its meta line; the button describes itself with it instead,
         // and the unread dot moves in front of the passage.
-        const metaId = snippet ? `document-meta-${doc.id}` : undefined;
-        const tags = tagDisplay.tagsFor(doc.tags ?? []);
+        const metaId = snippet
+          ? `document-meta-${encodeURIComponent(occurrence)}`
+          : undefined;
+        const tags = tagDisplay
+          .tagsFor(doc.tags ?? [])
+          .filter(({ name }) => name !== sectionTag);
         const dot = unread && (
           <span role="img" aria-label="Not opened yet">
             <StatusDot tone="unread" size={6} />
@@ -856,10 +955,7 @@ export function Documents({
                     <LibraryRowTags
                       tags={tags}
                       tagActionLabel={(name) => `Show Documents tagged ${name}`}
-                      onTagClick={(name) => {
-                        setFilter(name);
-                        setOffset(0);
-                      }}
+                      onTagClick={filterByTag}
                     />
                   )}
                 </p>
@@ -907,15 +1003,13 @@ export function Documents({
   );
   // The field says how many Documents match once that is known; "50+" while more can follow.
   const searchTotal =
-    searching &&
-    searchKey === JSON.stringify([query, filter, offset, includeSupport]) &&
-    results.length > 0
+    searching && searchKey === desiredSearchKey && results.length > 0
       ? `${results.length}${results.length >= offset + 50 ? "+" : ""}`
       : undefined;
   const countKnown = showTrash
     ? trashLoaded
     : searching
-      ? searchKey === JSON.stringify([query, filter, offset, includeSupport])
+      ? searchKey === desiredSearchKey
       : view === "current"
         ? work !== null
         : sorted
@@ -974,125 +1068,253 @@ export function Documents({
       </PagedGroupBody>
     );
   };
-  const pinnedSection = !showTrash && !searching && groupPins.length > 0 && (
-    <section aria-label="Pinned">
-      <h2 className="documents-group">
-        <Pin aria-hidden="true" />
-        Pinned
-        <Count>{groupPins.length}</Count>
-      </h2>
-      {list(groupPins)}
-      {pins.length >= pinOffset + 50 && (
+  const pinnedSection = !groupedByTag &&
+    !showTrash &&
+    !searching &&
+    groupPins.length > 0 && (
+      <section aria-label="Pinned">
+        <h2 className="documents-group">
+          <Pin aria-hidden="true" />
+          Pinned
+          <Count>{groupPins.length}</Count>
+        </h2>
+        {list(groupPins)}
+        {pins.length >= pinOffset + 50 && (
+          <Pager
+            noun="pinned Documents"
+            onMore={() => setPinOffset(pinOffset + 50)}
+          />
+        )}
+      </section>
+    );
+  // Render pinned rows first so their copies in Current work come second.
+  const currentWorkSection = !groupedByTag &&
+    view === "current" &&
+    !showTrash &&
+    !searching && (
+      <section aria-label="Current work">
+        {work === null ? (
+          <EmptyState
+            size="inline"
+            role="status"
+            description="Loading Documents…"
+          />
+        ) : (
+          currentCount + work.finished + work.unlinked === 0 && (
+            <EmptyState
+              icon={<FileText />}
+              title={
+                filter
+                  ? "No matching Documents"
+                  : emptyCopy("documents-all").title
+              }
+              description={
+                filter
+                  ? "Change or clear a filter."
+                  : emptyCopy("documents-all").sentence
+              }
+            />
+          )
+        )}
+        {groups.map(({ key, label, documents }) => {
+          const open = groupOpen(key);
+          return (
+            <div key={key} className="documents-group-block">
+              {groupHeader(key, label, documents.length, open)}
+              {open && list(documents, { grouped: key !== "instructions" })}
+            </div>
+          );
+        })}
+        {work !== null && (work.finished > 0 || work.unlinked > 0) && (
+          <div className="documents-folds">
+            {work.finished > 0 && (
+              <div className="documents-group-block">
+                {groupHeader(
+                  "finished",
+                  "Finished work",
+                  work.finished,
+                  finishedOpen,
+                )}
+                {pagedWorkRows(finished, "Documents of finished work")}
+              </div>
+            )}
+            {work.unlinked > 0 && (
+              <div className="documents-group-block">
+                {groupHeader(
+                  "unlinked",
+                  "No Plan or ticket",
+                  work.unlinked,
+                  unlinkedOpen,
+                )}
+                {pagedWorkRows(unlinked, "Documents with no Plan or ticket")}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+    );
+  const tagPinsMore = !showTrash && !searching && pins.length >= pinOffset + 50;
+  const tagPageMore = showTrash
+    ? trash.length >= trashOffset + 50
+    : searching
+      ? results.length >= offset + 50
+      : view === "recent"
+        ? sorted
+          ? all.length >= allOffset + 50
+          : recent.length >= recentOffset + 50
+        : false;
+  const tagCurrent = !showTrash && !searching && view === "current";
+  const tagTotalPartial =
+    tagPageMore ||
+    tagPinsMore ||
+    (tagCurrent &&
+      Boolean(
+        work &&
+        (finished.rows.length < work.finished ||
+          unlinked.rows.length < work.unlinked),
+      ));
+  const tagSectionList = tagSections && countKnown && (
+    <section
+      aria-label={showTrash ? "Trash" : "Documents grouped by tag"}
+      ref={showTrash ? trashList : undefined}
+    >
+      <p className="px-4 py-2 text-xs text-muted-foreground" role="status">
+        {tagSections.total} {tagSections.total === 1 ? "Document" : "Documents"}
+        {tagTotalPartial ? " shown" : ""}
+      </p>
+      {tagSections.total === 0 && !tagTotalPartial && (
+        <EmptyState
+          icon={<SearchX />}
+          title="No matching Documents"
+          {...(searching &&
+            !includeSupport &&
+            hiddenMatches && {
+              description: "Update details are hidden, and some match.",
+              action: (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => chooseSupport(true)}
+                >
+                  Show update details
+                </Button>
+              ),
+            })}
+        />
+      )}
+      {tagSections.groups.map(({ key, label, tag, items }) => (
+        <div key={key} className="documents-group-block">
+          {groupHeader(key, label, items.length, groupOpen(key))}
+          {groupOpen(key) &&
+            list(items, {
+              sectionKey: key,
+              sectionTag: tag,
+              mark: query,
+              inTrash: showTrash,
+            })}
+        </div>
+      ))}
+      {tagPinsMore && (
         <Pager
           noun="pinned Documents"
           onMore={() => setPinOffset(pinOffset + 50)}
         />
       )}
-    </section>
-  );
-  // Render pinned rows first so their copies in Current work come second.
-  const currentWorkSection = view === "current" && !showTrash && !searching && (
-    <section aria-label="Current work">
-      {work === null ? (
-        <EmptyState
-          size="inline"
-          role="status"
-          description="Loading Documents…"
+      {tagPageMore && (
+        <Pager
+          noun="Documents"
+          onMore={() => {
+            if (showTrash) setTrashOffset(trashOffset + 50);
+            else if (searching) setOffset(offset + 50);
+            else if (sorted) setAllOffset(allOffset + 50);
+            else setRecentOffset(recentOffset + 50);
+          }}
         />
-      ) : (
-        currentCount + work.finished + work.unlinked === 0 && (
-          <EmptyState
-            icon={<FileText />}
-            title={emptyCopy("documents-all").title}
-            description={emptyCopy("documents-all").sentence}
-          />
-        )
       )}
-      {groups.map(({ key, label, documents }) => {
-        const open = groupOpen(key);
-        return (
-          <div key={key} className="documents-group-block">
-            {groupHeader(key, label, documents.length, open)}
-            {open && list(documents, { grouped: key !== "instructions" })}
-          </div>
-        );
-      })}
-      {work !== null && (work.finished > 0 || work.unlinked > 0) && (
-        <div className="documents-folds">
-          {work.finished > 0 && (
-            <div className="documents-group-block">
-              {groupHeader(
-                "finished",
-                "Finished work",
-                work.finished,
-                finishedOpen,
-              )}
-              {pagedWorkRows(finished, "Documents of finished work")}
-            </div>
-          )}
-          {work.unlinked > 0 && (
-            <div className="documents-group-block">
-              {groupHeader(
-                "unlinked",
-                "No Plan or ticket",
-                work.unlinked,
-                unlinkedOpen,
-              )}
-              {pagedWorkRows(unlinked, "Documents with no Plan or ticket")}
-            </div>
-          )}
-        </div>
+      {tagCurrent && work && work.finished > 0 && (
+        <PagedGroupBody
+          page={finished}
+          noun="Documents of finished work"
+          loadingText="Loading Documents…"
+        >
+          {() => null}
+        </PagedGroupBody>
+      )}
+      {tagCurrent && work && work.unlinked > 0 && (
+        <PagedGroupBody
+          page={unlinked}
+          noun="Documents with no Plan or ticket"
+          loadingText="Loading Documents…"
+        >
+          {() => null}
+        </PagedGroupBody>
       )}
     </section>
   );
   const optionsMenu = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <IconButton label="More">
+        <IconButton label="Display">
           <MoreHorizontal />
         </IconButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" sideOffset={4}>
-        {view === "recent" && (
+      <DropdownMenuContent align="end" sideOffset={4} data-library-overlay>
+        <LibraryTagDisplayOptions
+          grouped={groupedByTag}
+          onChange={setGroupedByTag}
+          defaultLabel={
+            showTrash || view === "recent" || searching
+              ? "Default grouping"
+              : "Group by Plan"
+          }
+        />
+        {!searchOpen && !showTrash && (
           <>
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>Sort by</DropdownMenuLabel>
-              <DropdownMenuRadioGroup value={sort} onValueChange={chooseSort}>
-                <DropdownMenuRadioItem value="opened">
-                  Recently opened
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="updated">
-                  Recently updated
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="title">
-                  Title
-                </DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-            </DropdownMenuGroup>
             <DropdownMenuSeparator />
+            {view === "recent" && (
+              <>
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>Sort by</DropdownMenuLabel>
+                  <DropdownMenuRadioGroup
+                    value={sort}
+                    onValueChange={chooseSort}
+                  >
+                    <DropdownMenuRadioItem value="opened">
+                      Recently opened
+                    </DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="updated">
+                      Recently updated
+                    </DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="title">
+                      Title
+                    </DropdownMenuRadioItem>
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+              </>
+            )}
+            <DropdownMenuCheckboxItem
+              keepOpen={false}
+              checked={includeSupport}
+              onCheckedChange={chooseSupport}
+            >
+              Show update details
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onSelect={() => {
+                setQuery("");
+                setSearchOpen(false);
+                setRestored(null);
+                setShowTrash(true);
+              }}
+            >
+              <Trash2 aria-hidden="true" />
+              Trash
+              {work && <Count className="ml-auto">{work.trashed}</Count>}
+            </DropdownMenuItem>
           </>
         )}
-        <DropdownMenuCheckboxItem
-          keepOpen={false}
-          checked={includeSupport}
-          onCheckedChange={chooseSupport}
-        >
-          Show update details
-        </DropdownMenuCheckboxItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          onSelect={() => {
-            setQuery("");
-            setFilter("");
-            setSearchOpen(false);
-            setRestored(null);
-            setShowTrash(true);
-          }}
-        >
-          <Trash2 aria-hidden="true" />
-          Trash
-          {work && <Count className="ml-auto">{work.trashed}</Count>}
-        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -1179,33 +1401,41 @@ export function Documents({
             }
             // While searching, the field takes the whole header (the board's L2).
             actions={
-              searchOpen ? undefined : (
-                <>
-                  <IconButton
-                    ref={searchTrigger}
-                    label="Search Documents"
-                    shortcut={shortcutLabel("documents-search")}
-                    aria-keyshortcuts={ariaKeyShortcuts("documents-search")}
-                    onClick={() => {
-                      setSearchOpen(true);
-                      setShowTrash(false);
-                    }}
-                  >
-                    <Search />
-                  </IconButton>
-                  {onCapture && (
+              <>
+                {!searchOpen && (
+                  <>
                     <IconButton
-                      label="New Document"
-                      shortcut={shortcutLabel("capture")}
-                      aria-keyshortcuts={ariaKeyShortcuts("capture")}
-                      onClick={onCapture}
+                      ref={searchTrigger}
+                      label="Search Documents"
+                      shortcut={shortcutLabel("documents-search")}
+                      aria-keyshortcuts={ariaKeyShortcuts("documents-search")}
+                      onClick={() => {
+                        setSearchOpen(true);
+                        setShowTrash(false);
+                      }}
                     >
-                      <Plus />
+                      <Search />
                     </IconButton>
-                  )}
-                  {!showTrash && optionsMenu}
-                </>
-              )
+                    {onCapture && (
+                      <IconButton
+                        label="New Document"
+                        shortcut={shortcutLabel("capture")}
+                        aria-keyshortcuts={ariaKeyShortcuts("capture")}
+                        onClick={onCapture}
+                      >
+                        <Plus />
+                      </IconButton>
+                    )}
+                  </>
+                )}
+                <LibraryTagFilterMenu
+                  collection="documents"
+                  filter={filter}
+                  vocabulary={tagDisplay.vocabulary}
+                  onChange={chooseFilter}
+                />
+                {optionsMenu}
+              </>
             }
           >
             {!showTrash && !searchOpen && (
@@ -1229,16 +1459,15 @@ export function Documents({
             )}
           </PaneHeader>
         </div>
-        {filter.trim() && (
-          <div className="documents-filters">
-            <FilterChip
-              dimension="Tag"
-              value={filter}
-              removeLabel={`Remove tag filter ${filter}`}
-              onRemove={() => {
-                setFilter("");
-                setOffset(0);
-              }}
+        {filter && (
+          <div
+            className="documents-filters flex-wrap"
+            aria-label="Applied filters"
+          >
+            <LibraryTagFilterChips
+              filter={filter}
+              vocabulary={tagDisplay.vocabulary}
+              onChange={chooseFilter}
             />
           </div>
         )}
@@ -1268,6 +1497,14 @@ export function Documents({
               failure={listError.failure}
               onRetry={listError.retry}
             />
+          ) : groupedByTag ? (
+            (tagSectionList ?? (
+              <EmptyState
+                size="inline"
+                role="status"
+                description="Loading Documents…"
+              />
+            ))
           ) : showTrash ? (
             <section ref={trashList} aria-label="Trash">
               {!trashLoaded ? (
@@ -1304,19 +1541,23 @@ export function Documents({
             </section>
           ) : searching ? (
             <section aria-label="Search results">
-              {searchKey !==
-              JSON.stringify([query, filter, offset, includeSupport]) ? (
-                <p role="status" className="documents-count">
+              {searchKey !== desiredSearchKey ? (
+                <p
+                  role="status"
+                  className="px-4 py-2 text-xs text-muted-foreground"
+                >
                   Searching Documents…
                 </p>
               ) : results.length === 0 ? (
                 <EmptyState
                   icon={<SearchX />}
-                  title={`No Documents match ${query.trim() ? `“${query.trim()}”` : `tag “${filter.trim()}”`}`}
+                  title={`No Documents match “${query.trim()}”`}
                   description={
                     !includeSupport && hiddenMatches
                       ? "Update details are hidden, and some match."
-                      : "Try another word, or clear the search."
+                      : filter
+                        ? "Try another word or change the filters."
+                        : "Try another word, or clear the search."
                   }
                   action={
                     !includeSupport && hiddenMatches ? (
@@ -1336,23 +1577,16 @@ export function Documents({
                     {results.length === 1
                       ? "1 result"
                       : `${results.length} results`}
-                    {wordSearch &&
-                      `: ${[
-                        titleHits.length > 0 && `${titleHits.length} in titles`,
-                        bodyHits.length > 0 &&
-                          `${bodyHits.length} inside Documents`,
-                      ]
-                        .filter(Boolean)
-                        .join(", ")}`}
+                    {`: ${[
+                      titleHits.length > 0 && `${titleHits.length} in titles`,
+                      bodyHits.length > 0 &&
+                        `${bodyHits.length} inside Documents`,
+                    ]
+                      .filter(Boolean)
+                      .join(", ")}`}
                   </p>
-                  {wordSearch ? (
-                    <>
-                      {searchGroup("Titles", titleHits, true)}
-                      {searchGroup("Inside Documents", bodyHits, false)}
-                    </>
-                  ) : (
-                    list(results)
-                  )}
+                  {searchGroup("Titles", titleHits, true)}
+                  {searchGroup("Inside Documents", bodyHits, false)}
                 </>
               )}
               {results.length >= offset + 50 && (
@@ -1377,8 +1611,16 @@ export function Documents({
                     all.length === 0 && (
                       <EmptyState
                         icon={<FileText />}
-                        title={emptyCopy("documents-all").title}
-                        description={emptyCopy("documents-all").sentence}
+                        title={
+                          filter
+                            ? "No matching Documents"
+                            : emptyCopy("documents-all").title
+                        }
+                        description={
+                          filter
+                            ? "Change or clear a filter."
+                            : emptyCopy("documents-all").sentence
+                        }
                       />
                     )
                   )}
@@ -1403,8 +1645,16 @@ export function Documents({
                     recent.length === 0 && (
                       <EmptyState
                         icon={<FileText />}
-                        title={emptyCopy("documents-recent").title}
-                        description={emptyCopy("documents-recent").sentence}
+                        title={
+                          filter
+                            ? "No matching Documents"
+                            : emptyCopy("documents-recent").title
+                        }
+                        description={
+                          filter
+                            ? "Change or clear a filter."
+                            : emptyCopy("documents-recent").sentence
+                        }
                       />
                     )
                   )}
