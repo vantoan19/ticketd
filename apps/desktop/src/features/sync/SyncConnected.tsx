@@ -34,9 +34,17 @@ import {
 import { useNow } from "@/lib/use-now";
 import { SyncFailure as Failure } from "./SyncFailure";
 import { storageName } from "./storage-name";
-import { recoveryCopy, statusRow } from "./sync-recovery";
+import {
+  recoveryCopy,
+  statusRow,
+  workspaceSyncNeedsReview,
+} from "./sync-recovery";
 import { useSyncStatus } from "./sync-status";
 import { agoWords, placeOf } from "./sync-words";
+import {
+  useOpenSyncFolder,
+  workspaceSyncBinding,
+} from "./use-open-sync-folder";
 import { useCommand } from "./use-sync-command";
 import "@/features/settings/settings.css";
 import "./sync.css";
@@ -96,7 +104,9 @@ function StatusRow({ status }: { status: SyncStatus }) {
   // names comes first, and Retry is for a person who did that.
   const moved = status.recovery === "service_changed";
   const noCli = status.recovery === "cli_unavailable";
-  const reviewing = status.state === "needs_attention" && !status.recovery;
+  const reviewing = workspaceSyncNeedsReview(status);
+  const selfMending =
+    status.recovery === "offline" || status.recovery === "rate_limited";
   const signIn = status.recovery === "authorization_expired";
   // A picked program is remembered for this computer, so sync tries again at once.
   const chooseProgram = async () => {
@@ -115,9 +125,12 @@ function StatusRow({ status }: { status: SyncStatus }) {
     </Button>
   );
   const fix = reviewing ? (
-    <Button size="sm" onClick={openReview}>
-      Review
-    </Button>
+    <>
+      {selfMending && retry("outline")}
+      <Button size="sm" onClick={openReview}>
+        Review
+      </Button>
+    </>
   ) : !copy ? null : moved ? (
     <>
       {retry("outline")}
@@ -136,14 +149,11 @@ function StatusRow({ status }: { status: SyncStatus }) {
         {copy.action}
       </Button>
     </>
+  ) : selfMending ? (
+    retry("outline")
   ) : (
     <Button
       size="sm"
-      variant={
-        status.recovery === "offline" || status.recovery === "rate_limited"
-          ? "outline"
-          : "default"
-      }
       busy={busy}
       onClick={() =>
         void run(
@@ -172,7 +182,7 @@ function StatusRow({ status }: { status: SyncStatus }) {
           description={<span className="wrap-anywhere">{row.description}</span>}
           trailing={fix}
         />
-        <Place status={status} />
+        <Place key={workspaceSyncBinding(status)} status={status} />
       </SettingsList>
       <Failure>{failure}</Failure>
       {moved && (
@@ -200,7 +210,7 @@ function StatusRow({ status }: { status: SyncStatus }) {
  */
 function Place({ status }: { status: SyncStatus }) {
   const [links, setLinks] = useState<S3FolderLinks | null>(null);
-  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const { open, failure } = useOpenSyncFolder(status);
   const { copied, error, copy } = useCopy();
   const s3 = status.s3;
   const folder = status.folder?.name;
@@ -219,14 +229,7 @@ function Place({ status }: { status: SyncStatus }) {
     return () => {
       current = false;
     };
-    // The folder and bucket do not change while connected.
   }, [s3, hasFolder]);
-  const open = (opening: string) => {
-    setFailure(null);
-    syncApi
-      .openFolder()
-      .catch((reason: unknown) => setFailure(describeFailure(reason, opening)));
-  };
   let action = null;
   if (!s3) {
     action = (

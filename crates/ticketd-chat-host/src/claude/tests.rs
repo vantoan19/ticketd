@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::time::{sleep, timeout};
 
-use super::runtime::{Options, open_over, probe, probe_options};
+use super::runtime::{Options, open_over, probe, probe_options, probe_usage};
 use super::{BRIDGE_SIDECAR_NAME, ClaudeAdapter, candidates, locate, verdict};
 use crate::conformance::{NewTurn, Provider, SubAgentApprovals, SubAgentFrames};
 use crate::install::{LaunchEnvironment, Os};
@@ -25,7 +25,7 @@ use crate::{
     InteractionResponse, InterruptOutcome, InterruptRequest, LoginState, NativeRequestId,
     NativeSessionId, NativeTurnId, OpenRequest, OpenedRuntime, Problem, ProblemKind,
     QuestionAnswer, Refusal, RespondOutcome, RuntimeGeneration, SessionStart, StartSettings,
-    Submission, SubmissionId, SubmissionKind,
+    Submission, SubmissionId, SubmissionKind, UsageState,
 };
 
 const GENERATION: RuntimeGeneration = RuntimeGeneration(7);
@@ -722,6 +722,49 @@ async fn the_options_probe_lists_models_with_their_efforts_and_closes_the_bridge
         ("bypassPermissions", true)
     );
     assert_eq!(permission.refusal("bypassPermissions"), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_usage_probe_reads_the_account_without_opening_a_chat() {
+    let (mut peer, io) = pipes();
+    peer.load(fixture!("usage"));
+
+    let reading = probe_usage(io, Path::new(CLAUDE), Options::default());
+    let (report, ()) = tokio::join!(reading, async {
+        peer.play().await;
+        assert!(peer.stdin_closed().await);
+        peer.exit(0);
+    });
+
+    assert_eq!(report.state, UsageState::Reported);
+    assert_eq!(report.account.as_deref(), Some("sample@example.com"));
+    assert_eq!(report.plan.as_deref(), Some("Max"));
+    assert!(report.read_at.is_some());
+    let [session, model] = report.windows.as_slice() else {
+        panic!("expected the two valid usage windows");
+    };
+    assert_eq!(session.label, "Session");
+    assert_eq!(session.used_percent, 64.0);
+    assert_eq!(session.resets_at, Some(1795942800));
+    assert_eq!(model.label, "Fable weekly");
+    assert_eq!(model.used_percent, 12.0);
+    assert_eq!(model.resets_at, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_usage_probe_stops_before_the_experimental_read_on_an_older_cli() {
+    let (mut peer, io) = pipes();
+    peer.load(fixture!("open_incompatible"));
+
+    let reading = probe_usage(io, Path::new(CLAUDE), Options::default());
+    let (report, ()) = tokio::join!(reading, async {
+        peer.play().await;
+        assert!(peer.stdin_closed().await);
+        peer.exit(0);
+    });
+
+    assert_eq!(report.state, UsageState::NotReported);
+    assert!(report.windows.is_empty());
 }
 
 #[tokio::test(start_paused = true)]

@@ -10,7 +10,6 @@ import {
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import { SourceStatusFooter } from "@/components/layout/SourceStatusFooter";
 import type { Ticket, TicketSource } from "@/lib/api/client";
 import type { SourceStatus } from "@/lib/api/sources";
 import { SourceFilter, SourceRefresh } from "./SourceFilter";
@@ -121,146 +120,6 @@ const ticket = (overrides: Partial<Ticket> = {}): Ticket => ({
   prerequisites: [],
   source: source(),
   ...overrides,
-});
-
-test("the footer says Synced with a green dot, and nothing before a source exists", () => {
-  const { container, rerender } = render(
-    withActivity({}, <SourceStatusFooter />),
-  );
-  expect(container.textContent).toBe("");
-  rerender(withActivity({ sources: [status()] }, <SourceStatusFooter />));
-  expect(screen.getByText(/GitHub synced/)).toBeTruthy();
-  expect(
-    container.querySelector('[data-slot="status-dot"][data-tone="positive"]'),
-  ).not.toBeNull();
-  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-});
-
-test("the footer's status line opens the source's settings", () => {
-  const openSettings = vi.fn();
-  render(
-    withActivity({ openSettings, sources: [status()] }, <SourceStatusFooter />),
-  );
-  fireEvent.click(screen.getByRole("button", { name: /GitHub synced/ }));
-  expect(openSettings).toHaveBeenCalled();
-});
-
-test("unassigned tickets retain their own footer row alongside the default connection", () => {
-  const openSettings = vi.fn();
-  render(
-    withActivity(
-      {
-        openSettings,
-        sources: [
-          status({ connection_id: "github" }),
-          status({ health: "unavailable", unavailable_tickets: 1 }),
-        ],
-      },
-      <SourceStatusFooter />,
-    ),
-  );
-  const connected = screen.getByRole("button", { name: /GitHub synced/ });
-  const unassigned = screen.getByRole("button", { name: /1 source issue/ });
-  expect(connected.getAttribute("aria-describedby")).not.toBe(
-    unassigned.getAttribute("aria-describedby"),
-  );
-  fireEvent.click(connected);
-  expect(openSettings).toHaveBeenLastCalledWith("github");
-  fireEvent.click(unassigned);
-  expect(openSettings).toHaveBeenLastCalledWith(undefined);
-});
-
-test("the footer reads Refreshing GitHub… without a dot while a refresh runs", () => {
-  const { container } = render(
-    withActivity(
-      { refreshing: true, sources: [status()] },
-      <SourceStatusFooter />,
-    ),
-  );
-  expect(screen.getByText("Refreshing GitHub…")).toBeTruthy();
-  expect(container.querySelector('[data-slot="status-dot"]')).toBeNull();
-});
-
-test("an unavailable source shows the failure, the last good sync and a working Retry", () => {
-  const refreshAll = vi.fn(async () => {});
-  const { container } = render(
-    withActivity(
-      {
-        refreshAll,
-        sources: [
-          status({
-            health: "unavailable",
-            error: { code: "unavailable", message: "Network is down." },
-            failing_since: minutesAgo(12),
-            unavailable_tickets: 3,
-          }),
-        ],
-      },
-      <SourceStatusFooter />,
-    ),
-  );
-  expect(screen.getByText("3 source issues")).toBeTruthy();
-  expect(screen.getByText(/GitHub last synced 4 min ago/)).toBeTruthy();
-  expect(
-    container.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
-  ).not.toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect(refreshAll).toHaveBeenCalled();
-});
-
-test("the tooltip carries the detail line the collapsed sidebar hides", () => {
-  render(
-    withActivity(
-      {
-        sources: [
-          status({
-            health: "unavailable",
-            error: { code: "unavailable", message: "Network is down." },
-            failing_since: minutesAgo(12),
-            unavailable_tickets: 3,
-          }),
-        ],
-      },
-      <SourceStatusFooter />,
-    ),
-  );
-  // Hidden text in the collapsed sidebar: the accessible description keeps it.
-  expect(
-    screen.getByRole("button", {
-      name: /3 source issues/,
-      description: "GitHub last synced 4 min ago",
-    }),
-  ).toBeTruthy();
-  expect(screen.queryByTitle(/3 source issues/)).toBeNull();
-});
-
-test("a rate limit reads as delayed, not unavailable", () => {
-  render(
-    withActivity(
-      {
-        sources: [
-          status({
-            health: "delayed",
-            error: { code: "rate_limited", message: "Retry in 600 seconds." },
-          }),
-        ],
-      },
-      <SourceStatusFooter />,
-    ),
-  );
-  expect(screen.getByText("GitHub refresh delayed")).toBeTruthy();
-  expect(screen.queryByText("GitHub unavailable")).toBeNull();
-});
-
-test("one deleted issue reads partly refreshed, never GitHub unavailable", () => {
-  render(
-    withActivity(
-      { sources: [status({ health: "partial", unavailable_tickets: 1 })] },
-      <SourceStatusFooter />,
-    ),
-  );
-  expect(screen.getByText("1 source issue")).toBeTruthy();
-  expect(screen.queryByText("GitHub unavailable")).toBeNull();
 });
 
 test("the unavailable notice says what failed, since when, that nothing was lost, and retries", async () => {
@@ -394,16 +253,6 @@ test("the rail shows the unavailable warning and keeps Refresh; a running refres
     ),
   );
   expect(screen.getByText("Refreshing GitHub…")).toBeTruthy();
-});
-
-test("the refreshing footer words the core's current tracked-ticket count", () => {
-  render(
-    withActivity(
-      { refreshing: true, sources: [status({ tracked_tickets: 7 })] },
-      <SourceStatusFooter />,
-    ),
-  );
-  expect(screen.getByText("Checking 7 GitHub tickets")).toBeTruthy();
 });
 
 test("the list header reads Refreshing GitHub… for a background refresh without announcing it", () => {

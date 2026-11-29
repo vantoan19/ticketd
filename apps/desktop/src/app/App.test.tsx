@@ -203,15 +203,17 @@ test("Settings opens on Set up ticketd while it is unfinished, and on Appearance
   expect(screen.queryByRole("button", { name: /^Set up ticketd/ })).toBeNull();
 });
 
-test("Settings opens on the page that needs the person, ahead of Set up ticketd, with its mark and its line in the sidebar", async () => {
+test("Settings opens on the page that needs the person, ahead of Set up ticketd, with its mark and the sidebar Settings notice", async () => {
   // The default bridge has no ticketd command on this computer.
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  await act(async () => {});
-  expect(
-    screen.getByRole("button", { name: "Set up the command line" }),
-  ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  const settings = await screen.findByRole("button", { name: "Settings" });
+  await waitFor(() =>
+    expect(settings.getAttribute("aria-description")).toBe(
+      "Command needs setup",
+    ),
+  );
+  fireEvent.click(settings);
   expect(
     await screen.findByRole("heading", { level: 1, name: "Command line" }),
   ).toBeTruthy();
@@ -2353,6 +2355,65 @@ test("the narrow navigation trigger sits in the view's header and gets focus bac
   expect(document.activeElement).toBe(trigger);
 });
 
+test("narrow navigation keeps Sync status open for a backup and closes overlays in order", async () => {
+  narrowViewport = true;
+  bridge.invoke.mockImplementation((command, args) =>
+    command === "save_restore_point"
+      ? {
+          path: "/data/ticketd/restore-points/manual.sqlite3",
+          kind: "manual",
+          saved_at: new Date().toISOString(),
+          size_bytes: 4096,
+          summary: null,
+          problem: null,
+        }
+      : bridgeDefault(command, args),
+  );
+  const user = userEvent.setup();
+  render(<App />);
+  const navigation = await screen.findByRole("button", {
+    name: "Open navigation",
+  });
+  await user.click(navigation);
+  const trigger = screen.getByRole("button", { name: /Sync status:/ });
+  await user.click(trigger);
+  await user.keyboard("{ArrowDown}{ArrowDown}{ArrowRight}");
+  const details = screen.getByRole("region", { name: "Backups details" });
+  expect(details.contains(document.activeElement)).toBe(true);
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("region", { name: "Backups details" })).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Backups" }),
+  );
+
+  await user.click(screen.getByRole("button", { name: "Back up now" }));
+  await waitFor(() =>
+    expect(
+      bridge.invoke.mock.calls.some(
+        ([command]) => command === "save_restore_point",
+      ),
+    ).toBe(true),
+  );
+  screen.getByRole("button", { name: "Backups" }).focus();
+
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(screen.getByRole("dialog", { name: "Navigation" })).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(navigation));
+
+  await user.click(navigation);
+  await user.click(screen.getByRole("button", { name: "Trash" }));
+  expect(await screen.findByRole("heading", { name: "Trash" })).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Open navigation" }));
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  expect(
+    await screen.findByRole("button", { name: /, Settings sections/ }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+});
+
 test("Settings reads fresh data on every visit, checks the CLI at startup and again once opened, and moves focus in and out", async () => {
   hideSetupChecklist();
   vi.useFakeTimers();
@@ -2655,12 +2716,13 @@ test("the source filter narrows list and counts together without a header Refres
   expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
 });
 
-test("the sidebar footer follows persisted source health and keeps the list", async () => {
+test("the sidebar popup follows persisted source health and keeps the list", async () => {
   let health: SourceHealth = {
     refreshing: false,
     sources: [
       {
         provider: "github",
+        connection_id: "github-2",
         last_attempt_at: "2026-02-01T00:10:00Z",
         last_refreshed_at: "2026-02-01T00:00:00Z",
         error: { code: "unavailable", message: "Network is down." },
@@ -2680,6 +2742,7 @@ test("the sidebar footer follows persisted source health and keeps the list", as
         ...githubSource,
         saved: {
           provider: "github",
+          id: "github-2",
           config: { repositories: ["o/r"] },
           account: "octo",
           saved_at: "2026-02-01T00:00:00Z",
@@ -2688,21 +2751,22 @@ test("the sidebar footer follows persisted source health and keeps the list", as
     ],
     source_health: () => health,
   });
-  const footer = screen.getByRole("group", { name: "Ticket sources" });
-  expect(within(footer).getByText("1 source issue")).toBeTruthy();
-  // The failure never empties the list.
+  fireEvent.click(screen.getByRole("button", { name: /Sync status:/ }));
+  const sources = screen.getByRole("region", { name: "Ticket sources" });
+  expect(
+    within(sources).getByRole("button", {
+      name: "GitHub",
+      description: "Unavailable",
+    }),
+  ).toBeTruthy();
+  // The failure keeps the saved ticket list visible.
   expect(screen.getByText("First")).toBeTruthy();
-  // A refresh started elsewhere (startup or periodic) shows up on the next poll.
-  health = { ...health, refreshing: true };
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(2100);
-  });
-  expect(within(footer).getByText("Refreshing GitHub…")).toBeTruthy();
   health = {
     refreshing: false,
     sources: [
       {
         provider: "github",
+        connection_id: "github-2",
         last_attempt_at: "2026-02-01T00:20:00Z",
         last_refreshed_at: "2026-02-01T00:20:00Z",
         error: null,
@@ -2717,8 +2781,9 @@ test("the sidebar footer follows persisted source health and keeps the list", as
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2100);
   });
-  expect(within(footer).queryByText("GitHub unavailable")).toBeNull();
-  expect(within(footer).getByText(/GitHub synced/)).toBeTruthy();
+  expect(
+    within(sources).getByRole("button", { name: "GitHub", description: /ago/ }),
+  ).toBeTruthy();
 });
 
 test("the header counts within a status while J and K walk the whole list", async () => {
@@ -11145,7 +11210,12 @@ test("pointer Delete removes existing evidence directly and Undo restores its fi
     await screen.findByRole("button", { name: "Actions for Branch" }),
   ).toBeTruthy();
   expect(screen.getByText("feature/retained")).toBeTruthy();
-  expect(screen.getAllByText(/codex/).length).toBeGreaterThan(0);
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "add_evidence",
+    expect.objectContaining({
+      input: expect.objectContaining({ editing_agent: original.editing_agent }),
+    }),
+  );
 });
 
 test("Activity folds recorded changes between authored updates and expands every record in order", async () => {

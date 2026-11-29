@@ -1,5 +1,7 @@
 //! In-memory controls for one explicit refresh.
 
+use std::sync::Arc;
+
 use serde::Serialize;
 use tokio::sync::watch;
 
@@ -12,12 +14,15 @@ pub struct RefreshProgress {
     pub total: Option<u32>,
 }
 
+type ReportProgress = Arc<dyn Fn(Option<RefreshProgress>) + Send + Sync>;
+
 #[derive(Clone)]
 pub struct RefreshControl {
     canceled: watch::Sender<bool>,
     progress: watch::Sender<Option<RefreshProgress>>,
     cancel_on_progress: bool,
-    acknowledged: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    acknowledged: Arc<std::sync::atomic::AtomicBool>,
+    connection_progress: Option<ReportProgress>,
 }
 
 impl Default for RefreshControl {
@@ -27,6 +32,7 @@ impl Default for RefreshControl {
             progress: watch::channel(None).0,
             cancel_on_progress: false,
             acknowledged: Default::default(),
+            connection_progress: None,
         }
     }
 }
@@ -52,6 +58,22 @@ impl RefreshControl {
         let _ = self.canceled.subscribe().wait_for(|cancel| *cancel).await;
     }
 
+    /// Shares cancellation and the explicit request's channel with its job.
+    pub(super) fn observe_connection(
+        mut self,
+        progress: impl Fn(Option<RefreshProgress>) + Send + Sync + 'static,
+    ) -> Self {
+        self.connection_progress = Some(Arc::new(progress));
+        self
+    }
+
+    /// Counts describe one extension exchange. A different call starts indeterminate.
+    pub(super) fn begin_call(&self) {
+        if let Some(observe) = &self.connection_progress {
+            observe(None);
+        }
+    }
+
     pub(super) fn report(&self, progress: RefreshProgress) {
         self.progress.send_if_modified(|last| {
             if *last == Some(progress) {
@@ -60,6 +82,9 @@ impl RefreshControl {
             *last = Some(progress);
             true
         });
+        if let Some(observe) = &self.connection_progress {
+            observe(Some(progress));
+        }
         if self.cancel_on_progress {
             self.cancel();
         }

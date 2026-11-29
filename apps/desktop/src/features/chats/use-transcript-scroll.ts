@@ -29,14 +29,23 @@ export const useReading = () => useContext(ReadingContext);
 
 type Anchor = { element: Element; offset: number; key: string } | null;
 
+/** A grouped row can gain earlier members when the history window expands. */
+export function anchorGroup(kind: string, ids: readonly string[]) {
+  const keys = ids.map((id) => `${kind}:${encodeURIComponent(id)}`);
+  return {
+    "data-anchor": keys.at(-1) ?? "",
+    "data-anchor-members": keys.length > 1 ? keys.join(" ") : undefined,
+  };
+}
+
 const atBottom = (box: HTMLElement) =>
   box.scrollHeight - box.scrollTop - box.clientHeight <= BOTTOM;
 
 /**
  * Notes the innermost first visible `[data-anchor]`, and returns the last
  * `[data-seen]` item in view when the window has focus. An anchor with a value
- * (an item id) is found again if its row is remounted, as a turn's answer is
- * when the turn folds.
+ * is found again if its row is remounted. A grouped row can also match one
+ * of its previous members if the grouping changed.
  */
 function note(box: HTMLElement, anchor: { current: Anchor }) {
   const top = box.getBoundingClientRect().top;
@@ -66,8 +75,26 @@ function anchored(box: HTMLElement, anchor: NonNullable<Anchor>) {
   if (anchor.element.isConnected) return anchor.element;
   if (!anchor.key) return null;
   for (const element of box.querySelectorAll<HTMLElement>("[data-anchor]"))
-    if (element.dataset.anchor === anchor.key) return element;
+    if (
+      element.dataset.anchor === anchor.key ||
+      element.dataset.anchorMembers?.split(" ").includes(anchor.key)
+    )
+      return element;
   return null;
+}
+
+function restoreAnchor(box: HTMLElement, anchor: NonNullable<Anchor>) {
+  const element = anchored(box, anchor);
+  if (!element) return true;
+  const offset =
+    element.getBoundingClientRect().top - box.getBoundingClientRect().top;
+  const moved = offset - anchor.offset;
+  const target = box.scrollTop + moved;
+  // WebKit can lay out a rebuilt row before the scroller accounts for a
+  // content-visibility turn's height. Wait for its resize before reading again.
+  if (target >= 1 && box.scrollHeight <= box.clientHeight) return false;
+  if (moved) box.scrollTop = target;
+  return true;
 }
 
 /** Keeps where the Chat is now, for when it reopens this session. */
@@ -101,14 +128,19 @@ const INPUT_MS = 500;
  */
 export function useTranscriptScroll(
   chatId: string,
-  onRead: (itemId: string) => void = () => {},
+  {
+    onRead = () => {},
+    historyStart,
+  }: { onRead?: (itemId: string) => void; historyStart?: number | null } = {},
 ) {
   const root = useRef<HTMLDivElement>(null);
-  const content = useRef<HTMLDivElement>(null);
+  // The fresh-session picker replaces the column while keeping the scroller.
+  const [column, setColumn] = useState<HTMLDivElement | null>(null);
   const marker = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
   const follows = useRef(true);
   const anchor = useRef<Anchor>(null);
+  const awaitingHistoryLayout = useRef(false);
   // The offset after the last scroll, ours or the reader's.
   const lastTop = useRef(0);
   // The scroller's height at the last scroll or resize: a taller one (the Jump
@@ -146,6 +178,7 @@ export function useTranscriptScroll(
     const box = root.current;
     if (!box || opened.current === chatId) return;
     opened.current = chatId;
+    awaitingHistoryLayout.current = false;
     const saved = positions.get(chatId);
     const line = marker.current;
     if (line) {
@@ -167,6 +200,17 @@ export function useTranscriptScroll(
     setFollowing(follows.current);
   }, [chatId]);
 
+  // The earlier page is in the DOM now. Restore the anchor before a scroll
+  // event can replace it, including when WebKit delays resize delivery.
+  useLayoutEffect(() => {
+    const box = root.current;
+    if (!box || historyStart == null || follows.current || !anchor.current)
+      return;
+    awaitingHistoryLayout.current = !restoreAnchor(box, anchor.current);
+    lastTop.current = box.scrollTop;
+    if (!awaitingHistoryLayout.current) remember(chatId, follows.current, box);
+  }, [chatId, historyStart]);
+
   // The reader's own scrolling: the wheel up leaves at once, even inside the
   // bottom band; touch, keys and a held pointer mark the next scroll as theirs.
   useEffect(() => {
@@ -174,6 +218,7 @@ export function useTranscriptScroll(
     if (!box) return;
     const mark = () => {
       input.current = performance.now();
+      awaitingHistoryLayout.current = false;
     };
     const wheel = (event: WheelEvent) => {
       mark();
@@ -185,6 +230,7 @@ export function useTranscriptScroll(
     };
     const press = () => {
       pressed.current = true;
+      awaitingHistoryLayout.current = false;
     };
     const release = () => {
       if (!pressed.current) return;
@@ -211,20 +257,14 @@ export function useTranscriptScroll(
   // bottom, or the anchor, where it was.
   useEffect(() => {
     const box = root.current;
-    const column = content.current;
     if (!box || !column || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (follows.current) {
         box.scrollTop = box.scrollHeight;
         lastTop.current = box.scrollTop;
       } else if (anchor.current) {
-        const element = anchored(box, anchor.current);
-        const moved = element
-          ? element.getBoundingClientRect().top -
-            box.getBoundingClientRect().top -
-            anchor.current.offset
-          : 0;
-        if (moved) box.scrollTop += moved;
+        const restored = restoreAnchor(box, anchor.current);
+        if (restored) awaitingHistoryLayout.current = false;
         lastTop.current = box.scrollTop;
       }
       // The scroller's new height is seen here, whether or not a scroll event
@@ -234,17 +274,19 @@ export function useTranscriptScroll(
         lastHeight.current = box.clientHeight;
         lastTop.current = box.scrollTop;
       }
-      remember(chatId, follows.current, box);
-      read(box);
+      if (!awaitingHistoryLayout.current) {
+        remember(chatId, follows.current, box);
+        read(box);
+      }
     });
     observer.observe(column);
     observer.observe(box);
     return () => observer.disconnect();
-  }, [chatId]);
+  }, [chatId, column]);
 
   const onScroll = () => {
     const box = root.current;
-    if (!box) return;
+    if (!box || awaitingHistoryLayout.current) return;
     const top = box.scrollTop;
     const grew = box.clientHeight > lastHeight.current;
     lastHeight.current = box.clientHeight;
@@ -264,6 +306,7 @@ export function useTranscriptScroll(
 
   const follow = () => {
     const box = root.current;
+    awaitingHistoryLayout.current = false;
     setFollows(true);
     if (box) {
       box.scrollTop = box.scrollHeight;
@@ -282,12 +325,16 @@ export function useTranscriptScroll(
     if (!box || follows.current) return;
     const offset =
       element.getBoundingClientRect().top - box.getBoundingClientRect().top;
-    anchor.current = { element, offset, key: "" };
+    anchor.current = {
+      element,
+      offset,
+      key: element.getAttribute("data-anchor") ?? "",
+    };
   };
 
   return {
     root,
-    content,
+    content: setColumn,
     marker,
     following,
     reading: { follows: () => follows.current, keep },

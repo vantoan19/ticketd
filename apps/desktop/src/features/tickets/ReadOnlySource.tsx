@@ -1,6 +1,7 @@
 import { Card, CardHeader } from "@/components/ui/card";
 import { useState, type ReactNode } from "react";
 import { LockKeyhole } from "lucide-react";
+import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/status-dot";
 import { sourceState } from "./ticket-source";
@@ -9,6 +10,10 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import {
+  PopoverFooter,
+  PopoverFooterRow,
+} from "@/components/ui/popover-footer";
 import { TicketDescription } from "./TicketDescription";
 import type { Ticket, TicketSource } from "@/lib/api/client";
 import { SourceLink } from "./SourceLink";
@@ -23,17 +28,39 @@ function Explanation({
   field: string;
   children?: ReactNode;
 }) {
+  const edit = children == null && source.url.startsWith("https://");
   return (
-    <PopoverContent align="start" className="source-readonly-explanation">
-      <p>
-        {source.provider_name} owns this {field}.
-      </p>
-      <p className="source-caption">
-        Edit it on {source.provider_name}; the change arrives on the next
-        refresh.
-      </p>
-      {children ?? (
-        <SourceLink url={source.url}>Edit on {source.provider_name}</SourceLink>
+    <PopoverContent
+      align="start"
+      variant="form-footer"
+      aria-label={`Read-only ${field}`}
+    >
+      <div
+        className={cn(
+          "source-readonly-explanation px-4 pt-4",
+          !children && "pb-4",
+        )}
+      >
+        <p>
+          {source.provider_name} owns this {field}.
+        </p>
+        <p className="source-caption">
+          Edit it on {source.provider_name}; the change arrives on the next
+          refresh.
+        </p>
+        {children == null && !edit && (
+          <span>Edit on {source.provider_name}</span>
+        )}
+      </div>
+      {children}
+      {edit && (
+        <PopoverFooter>
+          <PopoverFooterRow asChild external>
+            <SourceLink url={source.url} icon={false}>
+              Edit on {source.provider_name}
+            </SourceLink>
+          </PopoverFooterRow>
+        </PopoverFooter>
       )}
     </PopoverContent>
   );

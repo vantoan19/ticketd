@@ -1,0 +1,49 @@
+.ui-popover-footer {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--group-hairline);
+}
+
+.ui-button.ui-button-popover-row {
+  width: 100%;
+  min-height: 36px;
+  justify-content: space-between;
+  padding: 4px 12px 4px 16px;
+  border-radius: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+  text-align: start;
+  white-space: normal;
+}
+
+.ui-popover-footer[data-variant="card"] > .ui-button-popover-row {
+  padding-inline-start: 12px;
+}
+
+.ui-button.ui-button-popover-row:where(
+    :not(:disabled, [aria-disabled="true"])
+  ) {
+  color: var(--popover-foreground);
+}
+
+.ui-button.ui-button-popover-row:focus-visible {
+  outline-offset: -2px;
+}
+
+.ui-popover-footer-label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.ui-button-popover-row > svg:last-child {
+  color: var(--muted-foreground);
+}
+
+.ui-button-popover-row[aria-expanded="true"] > svg:last-child {
+  transform: rotate(90deg);
+}

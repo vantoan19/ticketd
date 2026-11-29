@@ -550,6 +550,44 @@ test.each([
   },
 );
 
+test.each([
+  ["offline", "ticketd can't reach Google Drive.", "when you are back online"],
+  [
+    "rate_limited",
+    "Google Drive asked ticketd to slow down.",
+    "a little later",
+  ],
+] as const)(
+  "a conflict retains the %s explanation and a secondary Retry",
+  async (recovery, cause, when) => {
+    const conflict = syncStatus({
+      state: "needs_attention",
+      recovery,
+      needs_review: [item("conflict")],
+      pending_total: 2,
+    });
+    api.status.mockResolvedValue(conflict);
+    api.recover.mockResolvedValue({ ...conflict, recovery: null });
+    show();
+    const row = await screen.findByRole("alert", { name: "Sync status" });
+    expect(row.textContent).toContain(
+      `1 record changed on two computers. ${cause} 2 changes are saved here and upload ${when}.`,
+    );
+    expect(
+      within(row)
+        .getByRole("button", { name: "Review" })
+        .getAttribute("data-variant"),
+    ).toBe("default");
+    const retry = within(row).getByRole("button", { name: "Retry" });
+    expect(retry.getAttribute("data-variant")).toBe("outline");
+    fireEvent.click(retry);
+    await screen.findByRole("group", { name: "Sync status" });
+    expect(api.recover).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Review" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  },
+);
+
 test("a sync failure with no state of its own says what stopped it, with Retry", async () => {
   api.status.mockResolvedValue(
     syncStatus({

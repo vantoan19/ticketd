@@ -134,6 +134,28 @@ POSIX process groups. A wrapper process exiting does not prove all tools stopped
 Archive does not stop execution; trash does. Process pooling and a standalone
 always-running service are not selected for the initial design.
 
+### Account usage outside a Chat
+
+The Agents group reads subscription windows through a bounded adapter probe
+independent of the Chat supervisor's running sessions. The response contains
+only the account display name, plan, time of the read, and reported window
+labels, percentages and resets. The desktop holds it in memory and drops stale
+results as the popup rechecks readiness or the account. Usage probes discard
+provider stderr and do not write account or usage data to the Workspace or logs.
+
+Claude Code's packaged bridge checks its installed CLI against the pinned Agent
+SDK pairing. With a compatible binary, the bridge checks for the SDK's
+experimental structured usage method. It sets `skipBehaviors: true` to skip
+local transcript scanning. The isolated SDK query runs with hooks, tools, MCP and
+session persistence disabled, sends no input and closes after the read. Claude
+Code can return cached or partial windows, so the read time records when the
+bridge answered. The experimental method can disappear or return no usable
+windows. A missing result leaves readiness and sign-in to the usual harness
+checks. Claude Code's [status line](https://code.claude.com/docs/en/statusline)
+reports limits only after an API response. The popup can read available
+subscription windows before that response through the
+[Agent SDK usage addition](https://github.com/anthropics/claude-agent-sdk-typescript/blob/main/CHANGELOG.md#03169).
+
 ### Harness registration and Step readers
 
 The plug-in design moves native tool decoding into Step readers in

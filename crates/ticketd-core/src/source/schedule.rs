@@ -24,7 +24,8 @@ use std::{
 };
 
 use super::{
-    Engine, RefreshControl, RefreshOptions, RefreshReport, SourceError, tracking::RefreshRun,
+    Engine, RefreshControl, RefreshOptions, RefreshReport, SourceError, SourceRefreshActivity,
+    refresh_activity::RefreshActivity, tracking::RefreshRun,
 };
 use crate::{Error, Workspace};
 
@@ -107,6 +108,7 @@ pub struct RefreshCoordinator {
     policy: RefreshPolicy,
     state: Mutex<State>,
     idle: Condvar,
+    activity: RefreshActivity,
 }
 
 /// Marks the coordinator idle again even if the work panics.
@@ -141,6 +143,7 @@ impl RefreshCoordinator {
                 connections: HashMap::new(),
             }),
             idle: Condvar::new(),
+            activity: RefreshActivity::default(),
         }
     }
 
@@ -152,6 +155,11 @@ impl RefreshCoordinator {
 
     pub fn is_refreshing(&self) -> bool {
         self.lock().running
+    }
+
+    /// Observes the saved connections selected for the current full refresh.
+    pub fn activity(&self) -> tokio::sync::watch::Receiver<SourceRefreshActivity> {
+        self.activity.observe()
     }
 
     /// Runs `work` when nothing is running and the schedule says it is due.
@@ -301,9 +309,13 @@ impl RefreshCoordinator {
             ticket: None,
             now: timestamp(now),
         };
-        let result = workspace.refresh_selected_with_clock(engine, &options, Some(&due), &|| {
-            timestamp(self.clock.now_secs())
-        });
+        let result = workspace.refresh_selected_with_clock(
+            engine,
+            &options,
+            Some(&due),
+            &|| timestamp(self.clock.now_secs()),
+            Some(&self.activity),
+        );
         self.feed_connections(&due, result).map(Run::Ran)
     }
 
@@ -348,6 +360,7 @@ impl RefreshCoordinator {
                 &options,
                 connection.map(|_| due.as_slice()),
                 &|| timestamp(self.clock.now_secs()),
+                ticket.is_none().then_some(&self.activity),
             );
             if ticket.is_none() {
                 self.feed_connections(&due, result)
