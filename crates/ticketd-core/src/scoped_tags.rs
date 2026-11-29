@@ -178,23 +178,42 @@ pub(crate) fn set_tag(
     tag: &str,
     present: bool,
 ) -> Result<(), Error> {
-    if !present {
+    let name = if present {
+        let name = tags::normalize_new(tag)?;
+        tags::ensure_name(connection, &name)?;
+        name
+    } else {
         // Older Workspaces could already contain names that new writes would reject.
         let name = tag.trim().to_lowercase();
         if name.is_empty() {
             return Err(Error::EmptyTag);
         }
-        return set_assignment(connection, collection, id, &name, false);
+        name
+    };
+    if let Some(group) = group_of(connection, collection, &name)? {
+        let previous = selected(connection, collection, id, &group)?;
+        let previous = previous.as_ref().map(|tag| tag.name.as_str());
+        let removing_choice = !present && previous == Some(&name);
+        let next = if present {
+            Some(name.as_str())
+        } else if removing_choice {
+            None
+        } else {
+            previous
+        };
+        super::sync::ticket_tags::supersede_waiting_choice(
+            connection,
+            collection,
+            id,
+            &group,
+            next,
+            (!present && !removing_choice).then_some(name.as_str()),
+        )?;
+        if present && let Some(previous) = previous.filter(|previous| *previous != name) {
+            set_assignment(connection, collection, id, previous, false)?;
+        }
     }
-    let name = tags::normalize_new(tag)?;
-    tags::ensure_name(connection, &name)?;
-    if let Some(group) = group_of(connection, collection, &name)?
-        && let Some(previous) = selected(connection, collection, id, &group)?
-        && previous.name != name
-    {
-        set_assignment(connection, collection, id, &previous.name, false)?;
-    }
-    set_assignment(connection, collection, id, &name, true)
+    set_assignment(connection, collection, id, &name, present)
 }
 
 pub(crate) fn set_assignment(
@@ -264,8 +283,16 @@ fn set_group_value(
     if current.as_ref().map(|tag| tag.id.as_str()) != expected {
         return Err(Error::TicketTagGroupValueChanged(id.to_owned()));
     }
+    let name = ticket_tag_groups::tag_name_in_group(connection, group_id, next)?;
+    super::sync::ticket_tags::supersede_waiting_choice(
+        connection,
+        collection,
+        id,
+        group_id,
+        name.as_deref(),
+        None,
+    )?;
     if expected != next {
-        let name = ticket_tag_groups::tag_name_in_group(connection, group_id, next)?;
         if let Some(current) = current {
             set_assignment(connection, collection, id, &current.name, false)?;
         }

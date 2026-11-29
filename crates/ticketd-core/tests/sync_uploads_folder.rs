@@ -129,6 +129,14 @@ fn sync_never_reads_the_uploads_folder_as_workspace_files() {
     a.use_sync_uploads_folder(&remote(&sim)).unwrap();
     let uploads = named(&sim, "Uploads")[0]["id"].as_str().unwrap().to_owned();
     add_files_to(&sim, &uploads);
+    let provider = GoogleDrive::new(CONNECTION, &Vault, &sim);
+    let file = a
+        .reference_drive_file(CONNECTION, "upload-1", None, &provider)
+        .unwrap();
+    a.set_attachment_tag(&file.id, "device local", true)
+        .unwrap();
+    a.sync_now(&remote(&sim)).unwrap();
+    assert_eq!(a.attachment_tags(&file.id).unwrap(), ["device local"]);
 
     // Another computer reads the storage, joins and syncs.
     let (_b_dir, b) = desk("Desk B");
@@ -141,6 +149,12 @@ fn sync_never_reads_the_uploads_folder_as_workspace_files() {
         .unwrap();
     b.sync_now(&remote(&sim)).unwrap();
     a.sync_now(&remote(&sim)).unwrap();
+    assert!(b.attachment_tags(&file.id).is_err());
+    assert!(
+        sim.items()
+            .iter()
+            .all(|item| item["appProperties"]["ticketdId"] != file.id)
+    );
 
     for workspace in [&a, &b] {
         let titles: Vec<_> = workspace
@@ -720,4 +734,79 @@ fn the_uploads_folder_is_not_saved_for_a_sync_folder_sync_left_while_it_was_look
     let now = a.sync_binding().unwrap().unwrap();
     assert_eq!(now.folder_id, "another-sync-folder");
     assert_eq!(now.connection_id.as_deref(), Some(CONNECTION));
+}
+
+#[test]
+fn local_drive_reference_choices_can_settle_a_waiting_files_scope() {
+    use ticketd_core::{
+        SyncKind, TagCollection, TicketTagMove, TicketTagMoveDestination, WriteRequest,
+        sync::SyncNoticeKind,
+    };
+
+    let sim = DriveSim::default();
+    let (_a_dir, mut a, _) = synced(&sim);
+    let group = a
+        .create_ticket_tag_group("Editorial", &["draft".into(), "published".into()])
+        .unwrap();
+    a.sync_now(&remote(&sim)).unwrap();
+    a.use_sync_uploads_folder(&remote(&sim)).unwrap();
+    let uploads = named(&sim, "Uploads")[0]["id"].as_str().unwrap().to_owned();
+    add_files_to(&sim, &uploads);
+
+    let (_b_dir, b) = desk("Desk B");
+    let folder = b.sync_setup_options(&remote(&sim)).unwrap().existing[0]
+        .folder_id
+        .clone();
+    let (mut b, _) = b.sync_download_workspace(&remote(&sim), &folder).unwrap();
+    b.sync_now(&remote(&sim)).unwrap();
+    let provider = GoogleDrive::new(CONNECTION, &Vault, &sim);
+    let reference = b
+        .reference_drive_file(CONNECTION, "upload-1", None, &provider)
+        .unwrap();
+    b.set_attachment_tag(&reference.id, "draft", true).unwrap();
+    b.set_attachment_tag(&reference.id, "published", true)
+        .unwrap();
+
+    let change = TicketTagMove {
+        destination: TicketTagMoveDestination::Scope {
+            id: group.id.clone(),
+            scope: [TagCollection::Files].into_iter().collect(),
+        },
+        tags: Vec::new(),
+    };
+    let preview = a.preview_ticket_tag_move(&change).unwrap();
+    assert!(preview.conflicts.is_empty());
+    a.write(
+        Some("group file choices"),
+        WriteRequest::ApplyTicketTagMove {
+            change,
+            basis: preview.basis,
+            choices: Vec::new(),
+        },
+    )
+    .unwrap();
+    a.sync_now(&remote(&sim)).unwrap();
+
+    assert_eq!(b.sync_now(&remote(&sim)).unwrap().recovery, None);
+    assert_eq!(
+        b.attachment_tags(&reference.id).unwrap(),
+        ["draft", "published"]
+    );
+    assert!(!b.ticket_tag_vocabulary().unwrap().groups[0].applies_to(TagCollection::Files));
+    assert!(b.sync_notices().unwrap().iter().any(|notice| matches!(
+        &notice.notice,
+        SyncNoticeKind::TagAssignmentsWaiting { record_kind: SyncKind::AttachmentTags, record_id, candidates, .. }
+            if *record_id == reference.id && candidates == &["draft", "published"]
+    )));
+
+    b.set_attachment_tag(&reference.id, "draft", false).unwrap();
+    assert_eq!(b.sync_now(&remote(&sim)).unwrap().recovery, None);
+    assert_eq!(b.attachment_tags(&reference.id).unwrap(), ["published"]);
+    assert!(b.ticket_tag_vocabulary().unwrap().groups[0].applies_to(TagCollection::Files));
+    assert!(b.sync_notices().unwrap().is_empty());
+    assert!(
+        sim.items()
+            .iter()
+            .all(|item| item["appProperties"]["ticketdId"] != reference.id)
+    );
 }

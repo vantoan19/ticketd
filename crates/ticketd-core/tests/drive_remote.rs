@@ -115,10 +115,15 @@ fn files_live_in_a_visible_folder_identified_by_properties_with_readable_names()
         "automation_agents",
         "ticket_tag_layouts",
         "ticket_tag_appearances",
+        "attachment_tags",
     ] {
         assert_eq!(named(name)["parents"], json!([root["id"]]));
     }
-    assert_eq!(items.len(), 13, "one folder, ten subfolders and two files");
+    assert_eq!(
+        items.len(),
+        14,
+        "one folder, eleven subfolders and two files"
+    );
 }
 
 #[test]

@@ -12,6 +12,12 @@ fn exports_repeated_snapshot_once_and_leaves_canonical_document_unchanged() {
     let uri = workspace.attachment_uri(&file.id).unwrap();
     let markdown = format!("Read [custom label]({uri}) and ![image]({uri}).\n\n`[example]({uri})`");
     let document = workspace.create_document(None, &markdown).unwrap();
+    workspace
+        .set_document_tag(&document.id, "release", true)
+        .unwrap();
+    workspace
+        .set_attachment_tag(&file.id, "diagnostic", true)
+        .unwrap();
     std::fs::remove_file(source).unwrap();
     let export = workspace
         .export_markdown_with_files(
@@ -43,6 +49,11 @@ fn exports_repeated_snapshot_once_and_leaves_canonical_document_unchanged() {
     let manifest: serde_json::Value =
         serde_json::from_slice(&std::fs::read(export.directory.join("manifest.json")).unwrap())
             .unwrap();
+    assert_eq!(manifest["document_tags"], serde_json::json!(["release"]));
+    assert_eq!(
+        manifest["attachments"][0]["tags"],
+        serde_json::json!(["diagnostic"])
+    );
     assert_eq!(
         manifest["directory"], ".",
         "the manifest must remain usable when the bundle moves"
@@ -273,6 +284,9 @@ fn external_native_reference_exports_provider_link_without_download_or_credentia
     let file = workspace
         .reference_drive_file(&connection, "native", None, &NativeFile)
         .unwrap();
+    workspace
+        .set_attachment_tag(&file.id, "provider", true)
+        .unwrap();
     let uri = workspace.attachment_uri(&file.id).unwrap();
     let export = workspace
         .export_markdown_with_files(
@@ -288,6 +302,8 @@ fn external_native_reference_exports_provider_link_without_download_or_credentia
         Some("https://docs.google.com/document/d/native/edit")
     );
     assert!(export.attachments[0].path.is_none());
+    assert_eq!(export.attachments[0].tags, ["provider"]);
+    assert!(export.document_tags.is_none());
     assert_eq!(
         std::fs::read_to_string(export.directory.join("content.md")).unwrap(),
         "Read [my plan](https://docs.google.com/document/d/native/edit)"

@@ -152,6 +152,7 @@ impl TicketTagGroupSelection {
         let next = tag_name_in_group(scope, &self.group_id, self.tag_id.as_deref())?;
         crate::sync::ticket_tags::supersede_waiting_choice(
             scope,
+            crate::TagCollection::Tickets,
             &ticket_id,
             &self.group_id,
             next.as_deref(),
@@ -400,6 +401,7 @@ impl Workspace {
             let next = tag_name_in_group(scope, group_id, next_tag_id)?;
             crate::sync::ticket_tags::supersede_waiting_choice(
                 scope,
+                crate::TagCollection::Tickets,
                 &ticket_id,
                 group_id,
                 next.as_deref(),
