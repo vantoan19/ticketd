@@ -8894,7 +8894,7 @@ test("empty Ticket evidence adds, removes, and restores through Undo", async () 
   fireEvent.change(within(dialog).getByLabelText("Name"), {
     target: { value: "Review" },
   });
-  fireEvent.change(within(dialog).getByLabelText("URL, reference, or path"), {
+  fireEvent.change(within(dialog).getByLabelText("Pull request URL"), {
     target: { value: "example/app#42" },
   });
   fireEvent.click(within(dialog).getByRole("button", { name: "Add evidence" }));

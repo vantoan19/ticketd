@@ -39,9 +39,9 @@ vi.mock("@tauri-apps/api/core", () => {
 test("adds and removes a verification result", async () => {
   const view = render(<OpenEvidence reference="T-KQ1" />);
   Element.prototype.scrollIntoView = vi.fn();
-  expect(screen.queryByLabelText(/^Type: /)).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "Type" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
-  fireEvent.keyDown(screen.getByRole("combobox", { name: /^Type: / }), {
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Type" }), {
     key: "Enter",
   });
   fireEvent.click(await screen.findByRole("option", { name: /^Verification/ }));
@@ -87,7 +87,7 @@ test("retries a lost response with the same request ID and uses a new ID for a d
   const view = render(<OpenEvidence reference="T-KQ2" />);
   fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "PR" } });
-  fireEvent.change(screen.getByLabelText("URL, reference, or path"), {
+  fireEvent.change(screen.getByLabelText("Pull request URL"), {
     target: { value: "https://example.com/pr" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
@@ -107,7 +107,7 @@ test("retries a lost response with the same request ID and uses a new ID for a d
   fireEvent.change(screen.getByLabelText("Name"), {
     target: { value: "Other" },
   });
-  fireEvent.change(screen.getByLabelText("URL, reference, or path"), {
+  fireEvent.change(screen.getByLabelText("Pull request URL"), {
     target: { value: "https://example.com/other" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
@@ -141,7 +141,7 @@ test("disables evidence controls while a write is pending", async () => {
   const view = render(<OpenEvidence reference="T-KQ3" />);
   fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "PR" } });
-  fireEvent.change(screen.getByLabelText("URL, reference, or path"), {
+  fireEvent.change(screen.getByLabelText("Pull request URL"), {
     target: { value: "https://example.com/pr" },
   });
   const button = screen.getByRole("button", { name: "Add evidence" });
@@ -223,18 +223,28 @@ test("a full commit hash is shown short, with the whole value on hover", async (
   expect((await screen.findByRole("tooltip")).textContent).toBe(full);
 });
 
-test("Add evidence stays disabled with its reason until name and evidence are filled", () => {
+test("Add evidence stays disabled with its reason until name and evidence are filled", async () => {
   render(<OpenEvidence reference="T-KQ1" />);
   fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("combobox", { name: "Type" }),
+    ),
+  );
   const primary = screen.getByRole("button", { name: "Add evidence" });
   expect(primary).toHaveProperty("disabled", true);
   expect(screen.getByText("Add a name to continue.")).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "PR" } });
   expect(screen.getByText("Add the evidence to continue.")).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("URL, reference, or path"), {
-    target: { value: "https://example.com/pr" },
+  fireEvent.change(screen.getByLabelText("Pull request URL"), {
+    target: { value: "https://github.com/example/app/pull/42" },
   });
   expect(primary).toHaveProperty("disabled", false);
+  expect(
+    screen.getByText(
+      "After saving, Ticketd checks this pull request with your GitHub CLI login.",
+    ),
+  ).toBeTruthy();
 });
 
 test("Cancel discards the draft but Escape keeps it", async () => {

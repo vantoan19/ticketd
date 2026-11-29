@@ -13,7 +13,14 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { CopyButton } from "@/components/ui/copy-button";
-import { Picker } from "@/components/ui/picker";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Time } from "@/components/ui/time";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -82,7 +89,7 @@ const typeNames = {
 } as const;
 /** What the value field asks for, by type. */
 const valueLabels = {
-  pull_request: "URL, reference, or path",
+  pull_request: "Pull request URL",
   commit: "URL, reference, or path",
   branch: "URL, reference, or path",
   worktree: "URL, reference, or path",
@@ -274,6 +281,10 @@ export function Evidence({
     startAdding();
   });
   const empty = loaded && total === 0;
+  const draftPullRequest =
+    draft.kind === "pull_request"
+      ? pullRequest(draft.value.trim(), sources)
+      : null;
   const hiddenCount = (read.value?.ordinaryTotal ?? 0) - 3;
   const hiddenNames = items
     .slice(3, 5)
@@ -522,6 +533,12 @@ export function Evidence({
                 ? "Saving…"
                 : null
         }
+        footerNote={
+          draftPullRequest &&
+          (draftPullRequest.host === "github.com"
+            ? "After saving, Ticketd checks this pull request with your GitHub CLI login."
+            : "Live status is available for github.com pull requests.")
+        }
         onSubmit={() => void save()}
         returnFocus={returnFocus}
       >
@@ -537,9 +554,9 @@ export function Evidence({
         <fieldset disabled={pending}>
           <FieldGroup>
             <Field>
-              <Picker
-                label="Type"
-                stacked
+              <FieldLabel htmlFor={`${formId}-type`}>Type</FieldLabel>
+              <Select
+                disabled={pending}
                 value={draft.kind}
                 onValueChange={(value) => {
                   if (
@@ -551,11 +568,20 @@ export function Evidence({
                   )
                     setDraft({ ...draft, kind: value });
                 }}
-                options={Object.entries(typeNames).map(([key, label]) => ({
-                  value: key,
-                  label,
-                }))}
-              />
+              >
+                <SelectTrigger id={`${formId}-type`} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {Object.entries(typeNames).map(([key, label]) => (
+                      <SelectItem key={key} value={key}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
             </Field>
             <Field>
               <FieldLabel htmlFor={`${formId}-name`}>Name</FieldLabel>
@@ -575,6 +601,9 @@ export function Evidence({
               </FieldLabel>
               <Textarea
                 id={`${formId}-value`}
+                className={
+                  draft.kind === "pull_request" ? "min-h-20" : undefined
+                }
                 required
                 value={draft.value}
                 onChange={(event) => {
@@ -637,7 +666,9 @@ function pullRequest(value: string, sources: readonly SourceEntry[]) {
         link.segment === segment?.toLowerCase()
       );
     });
-  return recognized ? { repository: `${owner}/${project}`, number } : null;
+  return recognized
+    ? { repository: `${owner}/${project}`, number, host: url.host }
+    : null;
 }
 
 /**
