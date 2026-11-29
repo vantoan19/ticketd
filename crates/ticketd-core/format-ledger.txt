@@ -1233,3 +1233,16 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + column backlink_passages.source_id
 + column backlink_passages.ticket_id
 + trigger backlink_passages_activity_delete
+
+## 107
++ table attachment_opens
++ column attachment_opens.attachment_id
++ column attachment_opens.last_opened_at
+
+## 108
++ table attachment_pdf_pages
++ column attachment_pdf_pages.attachment_id
++ column attachment_pdf_pages.pages
++ trigger workspace_change_attachment_pdf_pages_DELETE
++ trigger workspace_change_attachment_pdf_pages_INSERT
++ trigger workspace_change_attachment_pdf_pages_UPDATE

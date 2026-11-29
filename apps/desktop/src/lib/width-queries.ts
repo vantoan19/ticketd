@@ -27,7 +27,6 @@ export const WIDTH_PANES = [
   ".ticket-detail",
   ".chat-pane",
   ".context-view-wrapper",
-  ".attachment-workspace",
   ".cgraph-page",
   ".plan-dependencies",
 ].join(", ");

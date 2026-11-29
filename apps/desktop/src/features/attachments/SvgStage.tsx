@@ -6,6 +6,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { ImageStage } from "./ImageStage";
+import type { Size } from "./image-layout";
 import { PreviewLoading } from "./PreviewState";
 import type { StageKeys } from "./PdfStage";
 
@@ -26,6 +27,7 @@ export function SvgStage({
   attempt,
   onRetry,
   onError,
+  onNaturalSize,
   scrollerRef,
   keysRef,
 }: {
@@ -34,6 +36,7 @@ export function SvgStage({
   attempt: number;
   onRetry: () => void;
   onError: () => void;
+  onNaturalSize: (size: Size) => void;
   scrollerRef: RefObject<HTMLElement | null>;
   keysRef: StageKeys;
 }) {
@@ -70,6 +73,7 @@ export function SvgStage({
       file={file}
       url={current.url}
       onError={onError}
+      onNaturalSize={onNaturalSize}
       scrollerRef={scrollerRef}
       keysRef={keysRef}
     />

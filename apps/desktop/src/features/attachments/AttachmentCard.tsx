@@ -114,13 +114,15 @@ export function AttachmentCard({
       }
       label={tileLabel(file, drive)}
       still={
-        still?.kind === "image" && broken !== still.id ? (
+        still?.kind === "image" ? (
           <img
+            key={still.url}
             className="file-card-still"
             src={still.url}
+            hidden={!still.loaded}
             alt=""
-            loading="lazy"
-            onError={() => setBroken(still.id)}
+            onLoad={still.onLoad}
+            onError={still.onError}
           />
         ) : still?.kind === "pdf" && broken !== still.id ? (
           <img

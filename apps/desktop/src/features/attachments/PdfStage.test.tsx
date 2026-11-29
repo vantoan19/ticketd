@@ -93,6 +93,11 @@ test("a multi-page PDF shows its pages, a page number and a zoom, and reads thro
     workspace: "workspace",
     id: "pdf-1",
   });
+  expect(invoke).toHaveBeenCalledWith("record_attachment_pdf_pages", {
+    workspace: "workspace",
+    id: "pdf-1",
+    pages: 12,
+  });
   expect(
     screen.getByRole<HTMLInputElement>("textbox", { name: "Page" }).value,
   ).toBe("1");

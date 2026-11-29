@@ -184,4 +184,12 @@ test("canceling a pending replacement leaves the original reference intact", asy
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   await act(async () => complete?.(newUri));
   expect(change).not.toHaveBeenCalled();
+  await screen.findByRole("dialog", { name: file.display_name });
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "record_attachment_open"),
+  ).toEqual([
+    ["record_attachment_open", { workspace: "workspace", id: file.id }],
+  ]);
 });

@@ -189,6 +189,11 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
         "attachment_drafts",
         "device-local retention of recoverable drafts",
     ),
+    ("attachment_opens", "device-local file viewing history"),
+    (
+        "attachment_pdf_pages",
+        "page counts derived from local PDF previews",
+    ),
     (
         "attachment_workspace",
         "the identity of this installation's attachment storage, not content",

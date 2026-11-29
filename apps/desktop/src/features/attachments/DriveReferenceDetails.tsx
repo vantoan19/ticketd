@@ -55,14 +55,14 @@ export function DriveReferenceDetails({
     );
   return (
     <>
+      <dt>Size</dt>
+      <dd>{formatSize(reference.metadata.size_bytes)}</dd>
       <dt>Type</dt>
       <dd>
         {nativeTypes[reference.metadata.mime_type] ??
           reference.metadata.mime_type}
       </dd>
-      <dt>Size</dt>
-      <dd>{formatSize(reference.metadata.size_bytes)}</dd>
-      <dt>Storage</dt>
+      <dt>Stored</dt>
       <dd>
         Google Drive · {uploadedCopy ? "Uploaded copy" : "External reference"}
       </dd>

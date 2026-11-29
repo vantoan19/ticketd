@@ -9,6 +9,8 @@ const preferencesSchema = z.object({
   openTickets: z.enum(["split", "expanded"]).catch("split"),
   /** Read a Document beside the list ("split") or at full width ("expanded"); the reader's toggle sets it. */
   openDocuments: z.enum(["split", "expanded"]).catch("split"),
+  /** Open a file beside the list or at full width. */
+  openFiles: z.enum(["split", "expanded"]).catch("split"),
   ticketLayout: z.enum(["list", "board"]).catch("list"),
   /** Which Plans have their List’s Done group open on this computer. */
   planListDone: z.record(z.string(), z.boolean()).catch({}),
@@ -29,6 +31,8 @@ const preferencesSchema = z.object({
   documentsSort: z.enum(["opened", "updated", "title"]).catch("opened"),
   /** Which Current work groups are open, by Plan id or `finished`; unset follows the default. */
   documentGroups: z.record(z.string(), z.boolean()).catch({}),
+  /** Which groups in the Files list are open. */
+  fileGroups: z.record(z.string(), z.boolean()).catch({}),
   /** Set up ticketd was hidden from its panel bar. The page stays findable by search. */
   setupHidden: z.boolean().catch(false),
   /** Every Set up ticketd step was ticked once; nothing comes back to Settings after that. */
@@ -46,6 +50,7 @@ const DEFAULTS: Preferences = {
   theme: "system",
   openTickets: "split",
   openDocuments: "split",
+  openFiles: "split",
   ticketLayout: "list",
   planListDone: {},
   planLastLook: {},
@@ -58,6 +63,7 @@ const DEFAULTS: Preferences = {
   documentsView: "current",
   documentsSort: "opened",
   documentGroups: {},
+  fileGroups: {},
   setupHidden: false,
   setupFinished: false,
   settingsPage: "appearance",

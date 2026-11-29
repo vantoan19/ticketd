@@ -99,6 +99,40 @@ describe("paging", () => {
     expect(call).toHaveBeenCalledTimes(2);
   });
 
+  it.each(["before", "after"] as const)(
+    "refreshes the loaded pages before resuming Show more when the stale page resolves %s the refresh",
+    async (completion) => {
+      const generation = { n: 1 };
+      const call = pages(generation);
+      const spec = list(call);
+      const { result } = renderHook(() => usePagedRead(spec, null), {
+        wrapper: wrap(),
+      });
+      await waitFor(() => expect(result.current.value).toHaveLength(2));
+      act(() => result.current.showMore());
+      await waitFor(() => expect(result.current.value).toHaveLength(4));
+
+      const olderPage = deferred<Page>();
+      call.mockReturnValueOnce(olderPage.promise);
+      act(() => result.current.showMore());
+      await waitFor(() => expect(result.current.loadingMore).toBe(true));
+      call.mockClear();
+
+      generation.n = 2;
+      act(() => result.current.refresh());
+      const resolveOlderPage = () =>
+        act(async () => olderPage.resolve({ items: ["stale"], next: null }));
+      if (completion === "before") await resolveOlderPage();
+      const refreshed = ["g2-0", "g2-1", "g2-2", "g2-3", "g2-4", "g2-5"];
+      await waitFor(() => expect(result.current.value).toEqual(refreshed));
+      if (completion === "after") {
+        await resolveOlderPage();
+        expect(result.current.value).toEqual(refreshed);
+      }
+      expect(call.mock.calls.map(([, offset]) => offset)).toEqual([0, 2, 4]);
+    },
+  );
+
   it("keeps a failed first page's failure while Retry runs, until a read succeeds", async () => {
     const retried = deferred<Page>();
     const call = pages({ n: 1 });

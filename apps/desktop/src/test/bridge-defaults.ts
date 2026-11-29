@@ -1,3 +1,5 @@
+import type { AttachmentFamily } from "@/lib/api/attachments";
+
 const emptyPage = { items: [], next_offset: null };
 
 /**
@@ -89,6 +91,11 @@ export function bridgeDefault(
     case "plan_files":
     case "list_attachments":
     case "search_attachments":
+    case "finished_attachments":
+    case "unused_attachments":
+    case "attachment_home_set":
+    case "attachment_contact_sheet":
+    case "browse_attachments":
     case "inbox":
     case "search_tags":
     case "source_conversation":
@@ -102,6 +109,29 @@ export function bridgeDefault(
     case "source_configuration_summary":
     case "list_sources": // no built-in connector unless a test supplies one
       return [];
+    case "search_files":
+      return { names: [], homes: [], names_count: 0, work_count: 0 };
+    case "record_attachment_open":
+      return "2026-11-28T00:00:00.000Z";
+    case "attachment_browse_counts":
+      return {
+        all: 0,
+        pictures: 0,
+        pdfs: 0,
+        reports: 0,
+        text: 0,
+        archives: 0,
+        video: 0,
+        quarantined: 0,
+      };
+    case "current_work_attachments":
+      return {
+        groups: [],
+        current: 0,
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
     case "count_tickets":
       return {
         total: 0,
@@ -237,4 +267,23 @@ export function bridgeDefault(
       unknownCommands.push(command);
       throw new Error(`unexpected ${command}`);
   }
+}
+
+export function attachmentBrowseFixture(
+  attachment: object,
+  family: AttachmentFamily,
+  details: { used_in?: number; legacy_drafts_pending?: boolean } = {},
+) {
+  return {
+    attachment,
+    family,
+    home: null,
+    used_in: 0,
+    legacy_drafts_pending: false,
+    pdf_pages: null,
+    missing: false,
+    opened: false,
+    last_opened_at: null,
+    ...details,
+  };
 }

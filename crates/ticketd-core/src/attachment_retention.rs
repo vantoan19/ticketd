@@ -243,16 +243,40 @@ impl Workspace {
     }
 }
 
+/// The cleanup protections for rows in the caller's CTE, which exposes attachment_id.
+pub(crate) fn protection_cte(ids: &str) -> String {
+    format!(
+        "attachment_protections(attachment_id, kind, owner, ticket_id, trashed) AS (
+            SELECT a.attachment_id, 'ticket_attachment', t.id, t.id, t.trashed
+            FROM {ids} f JOIN ticket_attachments a ON a.attachment_id = f.attachment_id
+            JOIN tickets t ON t.id = a.ticket_id
+            UNION ALL
+            SELECT a.attachment_id, 'ticket_body', t.id, t.id, t.trashed
+            FROM {ids} f JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
+            JOIN tickets t ON t.id = a.source_id
+            UNION ALL
+            SELECT a.attachment_id, 'document_body', d.id, NULL, d.trashed
+            FROM {ids} f JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
+            JOIN documents d ON d.id = a.source_id
+            UNION ALL
+            SELECT a.attachment_id, 'activity_brief', n.id, t.id, t.trashed
+            FROM {ids} f JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
+            JOIN activities n ON n.id = a.source_id JOIN tickets t ON t.id = n.ticket_id
+            UNION ALL
+            SELECT a.attachment_id, d.kind, d.owner, NULL, 0
+            FROM {ids} f JOIN attachment_draft_references a ON a.attachment_id = f.attachment_id
+            JOIN attachment_drafts d ON d.owner = a.owner
+         )"
+    )
+}
+
 pub(crate) fn read_usage(tx: &Connection, id: &str) -> Result<AttachmentUsage, Error> {
     let file = crate::attachments::read_attachment(tx, id)?;
-    let mut statement = tx.prepare(
-            "SELECT 'ticket_attachment', t.id, t.id, t.trashed FROM ticket_attachments a JOIN tickets t ON t.id=a.ticket_id WHERE a.attachment_id=?1
-             UNION ALL SELECT 'ticket_body', t.id, t.id, t.trashed FROM embedded_attachments a JOIN tickets t ON t.id=a.source_id WHERE a.attachment_id=?1
-             UNION ALL SELECT 'document_body', d.id, NULL, d.trashed FROM embedded_attachments a JOIN documents d ON d.id=a.source_id WHERE a.attachment_id=?1
-             UNION ALL SELECT 'activity_brief', n.id, t.id, t.trashed FROM embedded_attachments a JOIN activities n ON n.id=a.source_id JOIN tickets t ON t.id=n.ticket_id WHERE a.attachment_id=?1
-             UNION ALL SELECT d.kind, d.owner, NULL, 0 FROM attachment_draft_references a JOIN attachment_drafts d ON d.owner=a.owner WHERE a.attachment_id=?1
-             ORDER BY 1,2",
-        )?;
+    let protections = protection_cte("shown");
+    let mut statement = tx.prepare(&format!(
+        "WITH shown(attachment_id) AS (SELECT ?1), {protections}
+         SELECT kind, owner, ticket_id, trashed FROM attachment_protections ORDER BY kind, owner"
+    ))?;
     let protections = statement
         .query_map([id], |r| {
             Ok(AttachmentProtection {

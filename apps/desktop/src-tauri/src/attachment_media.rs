@@ -55,8 +55,12 @@ fn respond(workspace: &Workspace, request: &Request<Vec<u8>>) -> Response<Vec<u8
         (uri.scheme_str(), uri.host()),
         (Some("attachment-media"), Some("localhost"))
             | (Some("http" | "https"), Some("attachment-media.localhost"))
-    ) || uri.query().is_some()
-    {
+    ) || !uri.query().is_none_or(|query| {
+        // A new URL lets a passive thumbnail retry after the WebView cached a failed load.
+        query
+            .strip_prefix("thumbnail_retry=")
+            .is_some_and(|attempt| attempt.parse::<u64>().is_ok())
+    }) {
         return denied(StatusCode::NOT_FOUND);
     }
     let path: Vec<_> = uri
@@ -210,6 +214,18 @@ mod tests {
         let full = respond(&workspace, &request(&file.id, None));
         assert_eq!(full.status(), StatusCode::OK);
         assert_eq!(full.body(), &bytes);
+        let with_query = |query: &str| {
+            let request = Request::builder()
+                .uri(format!("{prefix}/{}?{query}", file.id))
+                .body(Vec::new())
+                .unwrap();
+            respond(&workspace, &request)
+        };
+        assert_eq!(with_query("thumbnail_retry=1").body(), &bytes);
+        assert_eq!(
+            with_query("thumbnail_retry=1&extra=value").status(),
+            StatusCode::NOT_FOUND
+        );
         for (id, content) in [
             ("html", b"<html><script>throw 1</script></html>".as_slice()),
             ("empty", b"".as_slice()),

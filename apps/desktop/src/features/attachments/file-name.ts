@@ -95,15 +95,15 @@ function tokens(name: string, separators = /(?<=[-_. ])/): string[] {
  * separator on) of at most KEEP characters, so the cut falls between words.
  * A name whose last word is longer than that keeps its last KEEP characters.
  */
-function keptEnd(name: string): string {
+function keptEnd(name: string, keep: number): string {
   const parts = tokens(name);
   let end = "";
   for (let index = parts.length - 1; index > 0; index--) {
     const next = parts[index]! + end;
-    if (next.length > KEEP) break;
+    if (next.length > keep) break;
     end = next;
   }
-  return end.length >= MIN_END ? end : lastUnits(name, KEEP);
+  return end.length >= MIN_END ? end : lastUnits(name, keep);
 }
 
 /** Greedy wrap at `-`, `_`, `.` and spaces, as the card's two lines do. */
@@ -116,7 +116,7 @@ function firstLine(name: string, measure: Measure, width: number): string {
     }
     if (line) return line;
     // One word wider than the card breaks wherever it must.
-    for (const character of token) {
+    for (const character of pieces(token)) {
       if (measure(line + character) > width) return line || character;
       line += character;
     }
@@ -133,9 +133,10 @@ export function fitName(
   name: string,
   measure = measurer(),
   width = WIDTH,
+  keep = KEEP,
 ): FittedName {
-  const tail = keptEnd(name);
   if (!measure) {
+    const tail = keptEnd(name, keep);
     return name.length <= LIMIT
       ? { text: name, cut: false }
       : {
@@ -149,7 +150,7 @@ export function fitName(
   if (measure(rest) <= width) return { text: name, cut: false };
   // The end comes from the second line, never from the first, and gives up
   // letters until it fits: a wide script can make 14 of them wider than a line.
-  let end = keptEnd(rest);
+  let end = keptEnd(rest, keep);
   while (end.length > 1 && measure(`…${end}`) > width) end = dropFirst(end);
   let head = rest.slice(0, Math.max(0, rest.length - end.length));
   while (head && measure(`${head}…${end}`) > width) head = dropLast(head);
