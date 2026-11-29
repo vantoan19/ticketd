@@ -377,10 +377,13 @@ export function Documents({
           );
         setPins(p);
         // Rows hold still while the person is on the list, but only for a background
-        // refresh: filters and Show update details apply at once.
+        // refresh. Filters, Show update details and Show more apply at once.
         const shown = shownBrowse.current;
         const background =
-          shown?.includeSupport === includeSupport && shown.filter === filter;
+          shown?.includeSupport === includeSupport &&
+          shown.filter === filter &&
+          shown.recentOffset === recentOffset &&
+          shown.pinOffset === pinOffset;
         if (
           background &&
           navigator.current?.querySelector("[data-document-row]") &&

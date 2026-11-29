@@ -739,6 +739,46 @@ it("holds the order of matching Documents while the filtered navigator has focus
   expect(order()).toEqual(["Earlier draft", "Newer draft"]);
 });
 
+it.each(["recent", "pinned"] as const)(
+  "shows the next page of filtered %s Documents while the pointer is in the navigator",
+  async (list) => {
+    mockLibraryTags();
+    const firstPage = Array.from({ length: 50 }, (_, index) => ({
+      id: `note-${index + 1}`,
+      heading: `Note ${index + 1}`,
+      tags: ["red"],
+    }));
+    const nextPage = deferred<typeof firstPage>();
+    vi.mocked(documents.recent).mockResolvedValue([]);
+    vi.mocked(documents.pins).mockResolvedValue([]);
+    const read = vi.mocked(documents[list === "recent" ? "recent" : "pins"]);
+    read.mockImplementation(async (offset) =>
+      offset === 0 ? firstPage : nextPage.promise,
+    );
+
+    const user = userEvent.setup();
+    renderDocuments();
+    await applyTag("red");
+    expect(
+      await screen.findByRole("button", { name: "Remove tag filter red" }),
+    ).toBeTruthy();
+    await user.click(
+      await screen.findByRole("button", {
+        name: `Show more ${list} Documents`,
+      }),
+    );
+    expect(read).toHaveBeenCalledWith(
+      50,
+      ...(list === "recent" ? [false] : []),
+      { tag_ids: ["red"] },
+    );
+    await act(async () =>
+      nextPage.resolve([{ id: "note-51", heading: "Note 51", tags: ["red"] }]),
+    );
+    expect(screen.getByRole("button", { name: "Note 51" })).toBeTruthy();
+  },
+);
+
 it("restores focus next to the activated occurrence of a grouped Trash row", async () => {
   mockLibraryTags();
   vi.mocked(documents.recent).mockResolvedValue([]);
