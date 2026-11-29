@@ -1775,6 +1775,98 @@ fn sync_tag_move_after_delayed_layout(design_assignment: DesignAssignment) {
 }
 
 #[test]
+fn a_reencoded_tag_keeps_the_local_choice_until_its_layout_arrives() {
+    use ticketd_core::{
+        SyncRecord, SyncValue, TicketPatch, TicketTagMove, TicketTagMoveDestination,
+        TicketTagMoveTag, WriteRequest,
+        sync::remote::{RemoteKey, RemoteKind},
+    };
+
+    for cleared in [true, false] {
+        let mut devices = Devices::new(&["Studio", "Laptop"]);
+        let studio = &mut devices.workspaces[0];
+        let kind = studio
+            .create_ticket_tag_group("Type", &["bug".into()])
+            .unwrap();
+        let area = studio.create_ticket_tag_group("Area", &[]).unwrap();
+        let ticket = studio.create_ticket("Classified").unwrap();
+        studio.add_tag(&ticket.reference, "bug").unwrap();
+        devices.sync(0);
+        devices.sync(1);
+
+        let studio = &mut devices.workspaces[0];
+        let tag = studio.ticket_tag_vocabulary().unwrap().tags.remove(0);
+        let change = TicketTagMove {
+            destination: TicketTagMoveDestination::Group {
+                id: area.id.clone(),
+            },
+            tags: vec![TicketTagMoveTag {
+                id: tag.id,
+                group_id: Some(kind.id),
+            }],
+        };
+        let preview = studio.preview_ticket_tag_move(&change).unwrap();
+        studio
+            .write(
+                Some("regroup-bug"),
+                WriteRequest::ApplyTicketTagMove {
+                    change,
+                    basis: preview.basis,
+                    choices: Vec::new(),
+                },
+            )
+            .unwrap();
+        studio
+            .change_ticket(
+                &ticket.reference,
+                TicketPatch {
+                    title: Some("Updated in Studio".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        if cleared {
+            devices.workspaces[1]
+                .remove_tag(&ticket.reference, "bug")
+                .unwrap();
+        }
+        devices.sync(0);
+
+        let layout = devices
+            .versions()
+            .into_keys()
+            .find(|key| key.kind == RemoteKind::TicketTagLayout)
+            .unwrap();
+        let key = RemoteKey::new(RemoteKind::Ticket, &ticket.id);
+        let (_, bytes) = devices.desks.file(&key);
+        let rewritten = SyncRecord::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+        assert_eq!(
+            rewritten.fields.get(&format!("tag_group_{}", area.id)),
+            Some(&SyncValue::Text("bug".into())),
+        );
+
+        devices.remote.omit_from_next_listing(&[layout]);
+        devices.sync(1);
+        let expected: &[&str] = if cleared { &[] } else { &["bug"] };
+        let waiting = devices.workspaces[1]
+            .show_ticket(&ticket.reference)
+            .unwrap();
+        assert_eq!(waiting.title, "Updated in Studio");
+        assert_eq!(waiting.tags, expected, "before layout, cleared={cleared}");
+        devices.sync(1);
+        devices.sync(0);
+        for workspace in &devices.workspaces {
+            assert_eq!(
+                workspace.show_ticket(&ticket.reference).unwrap().tags,
+                expected,
+                "after layout, cleared={cleared}",
+            );
+            assert!(workspace.sync_conflicts().unwrap().is_empty());
+        }
+    }
+}
+
+#[test]
 fn a_tag_moved_to_a_delayed_group_does_not_restore_the_old_groups_cleared_value() {
     retain_clear_with_delayed_layout(false);
 }

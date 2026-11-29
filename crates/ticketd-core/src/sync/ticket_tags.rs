@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Error, TicketTagColor, TicketTagGroup, TicketTagIcon, TicketTagLook,
+    Error, TicketTagColor, TicketTagGroup, TicketTagIcon, TicketTagLook, read_scope,
     sync_files::{self, MissingTarget, SyncKind, SyncRecord, SyncValue},
     tags, ticket_tag_groups,
 };
@@ -232,29 +232,37 @@ pub(crate) fn read(
 ) -> Result<Option<SyncRecord>, Error> {
     let fields = match kind {
         SyncKind::TicketTagLayout if id == LAYOUT_ID => {
-            if ids(connection, kind)?.is_empty() {
-                return Ok(None);
-            }
-            let groups = connection
-                .prepare_cached("SELECT id, name, look FROM ticket_tag_groups ORDER BY position")?
-                .query_map([], ticket_tag_groups::group_from_row)?
-                .collect::<Result<_, _>>()?;
-            let membership = membership(connection)?;
-            let other_look = connection
-                .query_row(
-                    "SELECT other_look FROM ticket_tag_appearance WHERE singleton = 1",
-                    [],
-                    |row| row.get(0),
-                )
-                .optional()?
-                .unwrap_or(TicketTagLook::Dot);
-            BTreeMap::from([(
-                "body".into(),
-                SyncValue::Text(serde_json::to_string_pretty(&Layout {
+            let layout = read_scope::run(connection, |connection| {
+                if ids(connection, kind)?.is_empty() {
+                    return Ok(None);
+                }
+                let groups = connection
+                    .prepare_cached(
+                        "SELECT id, name, look FROM ticket_tag_groups ORDER BY position",
+                    )?
+                    .query_map([], ticket_tag_groups::group_from_row)?
+                    .collect::<Result<_, _>>()?;
+                let membership = membership(connection)?;
+                let other_look = connection
+                    .query_row(
+                        "SELECT other_look FROM ticket_tag_appearance WHERE singleton = 1",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .optional()?
+                    .unwrap_or(TicketTagLook::Dot);
+                Ok(Some(Layout {
                     groups,
                     membership,
                     other_look,
-                })?),
+                }))
+            })?;
+            let Some(layout) = layout else {
+                return Ok(None);
+            };
+            BTreeMap::from([(
+                "body".into(),
+                SyncValue::Text(serde_json::to_string_pretty(&layout)?),
             )])
         }
         SyncKind::TicketTagAppearance => {
@@ -712,8 +720,8 @@ pub(super) fn layout_status(connection: &Connection, version: &str) -> Result<La
     })
 }
 
-/// A changed historical pair can be a selection made under either an old or
-/// a returning membership. The two mean different things to a local edit.
+/// Compare a retained tag under the same membership on each side. A changed
+/// historical pair can also come from either an old or a returning layout.
 pub(super) fn needs_confirmed_layout(
     connection: &Connection,
     remote: &SyncRecord,
@@ -724,11 +732,16 @@ pub(super) fn needs_confirmed_layout(
     let previous_names = assignment_names(previous_remote, &BTreeMap::new());
     let local_names = assignment_names(local, &BTreeMap::new());
     for (group, tag) in encoded_group_values(&remote.fields) {
+        if previous_names.contains(tag) {
+            // Until the layout arrives, a move can look like a new choice in
+            // the destination group and resurrect a tag this device cleared.
+            if ticket_tag_groups::group_of(connection, tag)?.as_deref() != Some(group) {
+                return Ok(true);
+            }
+            continue;
+        }
         let field = group_field(group);
-        if base.fields.get(&field) == local.fields.get(&field)
-            || previous_names.contains(tag)
-            || local_names.contains(tag)
-        {
+        if base.fields.get(&field) == local.fields.get(&field) || local_names.contains(tag) {
             continue;
         }
         let historical: bool = connection.prepare_cached(
