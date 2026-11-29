@@ -801,7 +801,7 @@ fn a_manual_refresh_joins_the_scheduled_read_of_the_same_linked_pull_request() {
 }
 
 #[test]
-fn provider_backoff_preserves_the_observation_and_recovers_at_the_retry_time() {
+fn a_rate_limit_on_a_later_check_page_preserves_the_observation_until_retry() {
     use std::sync::Arc;
 
     use chrono::{TimeDelta, Utc};
@@ -841,6 +841,18 @@ fn provider_backoff_preserves_the_observation_and_recovers_at_the_retry_time() {
         if request.url.ends_with("/user") {
             return Ok(json_response(json!({"login": "reader", "id": 41})));
         }
+        let body: Value = serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+        if body["variables"].get("cursor").is_none() {
+            let mut first = rollup(&[json!({
+                "__typename": "StatusContext", "id": "new-test", "context": "Next build",
+                "state": "PENDING", "targetUrl": null
+            })]);
+            first["contexts"]["totalCount"] = json!(2);
+            first["contexts"]["pageInfo"] = json!({"hasNextPage": true, "endCursor": "first-page"});
+            return Ok(pull_request_response(json!({
+                "oid": NEXT_SHA, "statusCheckRollup": first
+            })));
+        }
         Ok(HttpResponse {
             status: 429,
             headers: [("retry-after".into(), "30".into())].into(),
@@ -858,10 +870,13 @@ fn provider_backoff_preserves_the_observation_and_recovers_at_the_retry_time() {
     );
 
     elapsed.store(89, Ordering::Relaxed);
-    let blocked = read(GithubPullRequestRead::Refresh, &online());
+    let paused = github("rate-fixture", |request: &HttpRequest| {
+        panic!("requested {} during the provider hold", request.url);
+    });
+    let blocked = read(GithubPullRequestRead::Refresh, &paused);
     assert_eq!(blocked.observation, Some(previous));
     assert_eq!(blocked.problem, failure.problem);
-    assert!(!refresher.tick(&workspace, None, &online()).unwrap());
+    assert!(!refresher.tick(&workspace, None, &paused).unwrap());
 
     elapsed.store(90, Ordering::Relaxed);
     assert!(refresher.tick(&workspace, None, &online()).unwrap());
@@ -945,4 +960,67 @@ fn a_closed_pull_request_on_a_finished_ticket_can_be_rediscovered_without_worksp
             .unwrap()
     );
     assert_eq!(workspace.change_token().unwrap(), change_token);
+}
+
+#[test]
+fn cold_watches_back_off_when_github_cannot_verify_the_shared_credential() {
+    use std::sync::Arc;
+
+    use chrono::{TimeDelta, Utc};
+
+    use crate::{GithubPullRequestProblem, pull_requests::GithubPullRequestRefresher};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    linked_ticket(&mut workspace);
+    let started = Utc::now();
+    let elapsed = Arc::new(AtomicUsize::new(0));
+    let clock = Arc::clone(&elapsed);
+    let refresher = GithubPullRequestRefresher::new(move || {
+        started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
+    });
+    let account_requests = Arc::new(AtomicUsize::new(0));
+    let requests = Arc::clone(&account_requests);
+    let unavailable = github("cold-verification", move |request: &HttpRequest| {
+        assert!(request.url.ends_with("/user"));
+        requests.fetch_add(1, Ordering::Relaxed);
+        Ok(HttpResponse {
+            status: 503,
+            ..Default::default()
+        })
+    });
+    assert!(!refresher.tick(&workspace, None, &unavailable).unwrap());
+    let after_first_attempt = account_requests.load(Ordering::Relaxed);
+    assert!(after_first_attempt > 0);
+
+    elapsed.store(5, Ordering::Relaxed);
+    assert!(!refresher.tick(&workspace, None, &unavailable).unwrap());
+    let manual = refresher
+        .read_ticket(
+            &workspace,
+            &ticket.reference,
+            GithubPullRequestRead::Refresh,
+            &unavailable,
+        )
+        .unwrap();
+    assert_eq!(
+        manual[0].problem,
+        Some(GithubPullRequestProblem::GithubUnavailable)
+    );
+    elapsed.store(59, Ordering::Relaxed);
+    assert!(!refresher.tick(&workspace, None, &unavailable).unwrap());
+    assert_eq!(
+        account_requests.load(Ordering::Relaxed),
+        after_first_attempt
+    );
+
+    elapsed.store(60, Ordering::Relaxed);
+    let online = github("cold-verification", |request: &HttpRequest| {
+        if request.url.ends_with("/user") {
+            return Ok(json_response(json!({"login": "reader", "id": 41})));
+        }
+        Ok(pull_request_response(Value::Null))
+    });
+    assert!(refresher.tick(&workspace, None, &online).unwrap());
 }

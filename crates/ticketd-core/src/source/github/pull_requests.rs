@@ -174,7 +174,7 @@ impl GithubConnector {
             ended_at,
             review: if active { review(pr) } else { None },
             checks: if active {
-                self.revision_checks(pr, errors, deadline)
+                self.revision_checks(pr, errors, deadline)?
             } else {
                 None
             },
@@ -204,8 +204,10 @@ impl GithubConnector {
         pr: &Value,
         errors: &[Value],
         deadline: Instant,
-    ) -> Option<GithubPullRequestChecks> {
-        let head_sha = git_sha(&pr["headRefOid"])?;
+    ) -> Result<Option<GithubPullRequestChecks>, SourceError> {
+        let Some(head_sha) = git_sha(&pr["headRefOid"]) else {
+            return Ok(None);
+        };
         let mut checks = GithubPullRequestChecks {
             head_sha: head_sha.to_owned(),
             revision: None,
@@ -213,30 +215,30 @@ impl GithubConnector {
             items: Vec::new(),
         };
         let Some((revision, rollup)) = applicable_checks(pr, errors, head_sha) else {
-            return Some(checks);
+            return Ok(Some(checks));
         };
         // A potential merge commit can be absent while GitHub calculates it.
         // With no reported head checks yet, this is still pending.
         if rollup.is_none() && pr["potentialMergeCommit"].is_null() && pr["mergeable"] == "UNKNOWN"
         {
             checks.status = GithubPullRequestCheckStatus::Pending;
-            return Some(checks);
+            return Ok(Some(checks));
         }
         checks.revision = Some(revision);
-        if let Some(items) = self.complete_check_items(rollup, deadline) {
+        if let Some(items) = self.complete_check_items(rollup, deadline)? {
             checks.status = check_status(&items);
             checks.items = items;
         }
-        Some(checks)
+        Ok(Some(checks))
     }
 
     fn complete_check_items(
         &self,
         rollup: Option<CheckRollup>,
         deadline: Instant,
-    ) -> Option<Vec<GithubPullRequestCheck>> {
+    ) -> Result<Option<Vec<GithubPullRequestCheck>>, SourceError> {
         let Some(rollup) = rollup else {
-            return Some(Vec::new());
+            return Ok(Some(Vec::new()));
         };
         let mut page = rollup.contexts;
         let total = page.total_count;
@@ -244,34 +246,46 @@ impl GithubConnector {
         let mut items = Vec::new();
         for number in 1..=MAX_CHECK_PAGES {
             if page.total_count != total {
-                return None;
+                return Ok(None);
             }
             for item in page.nodes {
                 if !seen.insert(item.id().to_owned()) {
-                    return None;
+                    return Ok(None);
                 }
                 items.push(item);
             }
             if !page.page_info.has_next_page {
-                return (items.len() == total).then(|| current_checks(items));
+                return Ok((items.len() == total).then(|| current_checks(items)));
             }
             if number == MAX_CHECK_PAGES || items.len() >= total {
-                return None;
+                return Ok(None);
             }
-            let cursor = page.page_info.end_cursor?;
-            let response = self
-                .pull_request_graphql(
-                    CHECK_PAGE_QUERY,
-                    json!({ "id": rollup.id, "cursor": cursor }),
-                    deadline,
-                )
-                .ok()?;
+            let Some(cursor) = page.page_info.end_cursor else {
+                return Ok(None);
+            };
+            let response = match self.pull_request_graphql(
+                CHECK_PAGE_QUERY,
+                json!({ "id": rollup.id, "cursor": cursor }),
+                deadline,
+            ) {
+                Ok(response) => response,
+                // Provider-wide failures must reach the refresh coordinator so
+                // it can preserve or revoke the last observation and back off.
+                Err(error) if error.failure_code().interrupts_source() => return Err(error),
+                Err(_) => return Ok(None),
+            };
             if !graphql_errors(&response).is_empty() {
-                return None;
+                return Ok(None);
             }
-            page = CheckPage::deserialize(response.pointer("/data/node/contexts")?).ok()?;
+            let Some(next) = response
+                .pointer("/data/node/contexts")
+                .and_then(|contexts| CheckPage::deserialize(contexts).ok())
+            else {
+                return Ok(None);
+            };
+            page = next;
         }
-        None
+        Ok(None)
     }
 }
 

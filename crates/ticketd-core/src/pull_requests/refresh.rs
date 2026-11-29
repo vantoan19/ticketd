@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use rusqlite::params;
 
 use super::{
@@ -21,6 +21,7 @@ use crate::{
 // Pace PR reads across tickets, while allowing a small burst when a ticket opens.
 const REQUEST_SPACING: Duration = Duration::from_secs(3);
 const BURST: u32 = 4;
+const VERIFICATION_RETRY_INTERVAL: TimeDelta = TimeDelta::minutes(1);
 
 type Fingerprint = [u8; 32];
 type SelectedCredentials = BTreeMap<Option<String>, Fingerprint>;
@@ -29,6 +30,7 @@ type SelectedCredentials = BTreeMap<Option<String>, Fingerprint>;
 struct Controls {
     gates: HashMap<Fingerprint, Weak<Mutex<()>>>,
     holds: HashMap<Fingerprint, DateTime<Utc>>,
+    verification_holds: HashMap<Fingerprint, DateTime<Utc>>,
     revoked: HashMap<Fingerprint, DateTime<Utc>>,
     selected: HashMap<String, SelectedCredentials>,
     budgets: HashMap<String, Instant>,
@@ -206,6 +208,12 @@ impl GithubPullRequestRefresher {
             .entry(fingerprint)
             .and_modify(|previous| *previous = (*previous).max(retry))
             .or_insert(retry);
+    }
+
+    fn verification_held(&self, fingerprint: Fingerprint, now: DateTime<Utc>) -> bool {
+        let mut controls = self.controls.lock().unwrap_or_else(PoisonError::into_inner);
+        controls.verification_holds.retain(|_, until| *until > now);
+        controls.verification_holds.contains_key(&fingerprint)
     }
 
     fn revoked_at(&self, fingerprint: Fingerprint) -> Option<DateTime<Utc>> {
@@ -416,10 +424,15 @@ impl GithubPullRequestRefresher {
         if needed.is_empty() {
             return Ok(false);
         }
-        if let Some(retry) = hold {
-            let problem = GithubPullRequestProblem::RateLimited {
+        let held_problem = hold
+            .map(|retry| GithubPullRequestProblem::RateLimited {
                 retry_at: Some(retry),
-            };
+            })
+            .or_else(|| {
+                self.verification_held(scope.fingerprint, started)
+                    .then_some(GithubPullRequestProblem::GithubUnavailable)
+            });
+        if let Some(problem) = held_problem {
             let mut changed = false;
             for index in needed {
                 let (key, cached) = &mut watches[index];
@@ -433,12 +446,21 @@ impl GithubPullRequestRefresher {
         let account = match scope.github.verify_pull_request_account(scope.pin) {
             Ok(account) => account,
             Err(error) => {
-                let problem = account_problem(&error, scope.pin, self.now());
+                let now = self.now();
+                let problem = account_problem(&error, scope.pin, now);
                 if hides_observation(&problem) {
                     return self.revoke(scope, watches, problem, started);
                 }
                 if let Some(retry) = retry_at(Some(&problem)) {
                     self.remember_hold(scope.fingerprint, retry);
+                } else {
+                    // A cold cache cannot record an unverified attempt. Pause
+                    // this credential locally so the next poll shares the failure.
+                    self.controls
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .verification_holds
+                        .insert(scope.fingerprint, now + VERIFICATION_RETRY_INTERVAL);
                 }
                 let mut changed = false;
                 for index in needed {
