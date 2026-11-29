@@ -918,6 +918,11 @@ shows its setup and skill status with usage marked “Not reported.”
   branch or commit. The branch name is editable. First Send creates the checkout
   and starts the agent there. If creation or launch fails, the prompt stays in
   the draft. Retry uses the checkout already created for that send.
+- **Reuse a worktree.** New Chat lists available worktrees in Folder, with
+  worktrees linked to the ticket first. A Chat resumes in its selected
+  checkout. If the folder becomes unavailable, the Chat keeps its history and
+  offers folder recovery. A worktree is in use from the start of a Chat or
+  Automation session until its process exits, including while it waits for work.
 - **Worktree storage.** Settings › Storage lists the worktrees ticketd created on
   this computer, including archived Projects. Sort by Size or Last file edit,
   refresh the measurements or open a checkout folder. Size counts regular files

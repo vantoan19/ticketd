@@ -152,7 +152,7 @@ export const projectRefSchema = z.object({ id: z.string(), title: z.string() });
 export type ProjectRef = z.infer<typeof projectRefSchema>;
 export type ProjectFolder = { project: ProjectRef; path: string };
 export const worktreeFolderSchema = z.object({
-  id: z.string(),
+  id: z.uuid(),
   ticket_id: z.string().nullable(),
   path: z.string(),
   branch: z.string(),

@@ -793,6 +793,13 @@ directory. The Chat saves its worktree ID alongside the existing execution
 folder. The desktop waits for the harness to open in that folder before
 saving the first prompt.
 
+The common Chat host takes a shared worktree claim for the actual execution
+folder before starting a Chat or Automation harness. It matches nested
+folders and filesystem aliases and holds the claim through confirmed exit.
+The lock is outside the checkout. A per-child marker lets a later desktop
+detect a process that survived the host. Removal holds the exclusive claim
+through its last verification and the Git command.
+
 Worktree storage uses the same ownership records, including archived Projects.
 The desktop reads measurements on a background worker. Core measures regular
 file lengths without descending through link or mount boundaries and asks Git

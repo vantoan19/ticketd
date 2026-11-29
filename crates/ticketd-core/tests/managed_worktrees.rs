@@ -305,6 +305,22 @@ fn worktree_use_and_removal_exclude_one_another_across_workspace_handles() {
         std::os::unix::fs::symlink(&nested, &alias).unwrap();
         alias
     };
+    #[cfg(windows)]
+    let nested = {
+        let alias = temp.path().join("alias");
+        let result = Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/j"])
+            .arg(alias.to_str().unwrap().trim_start_matches(r"\\?\"))
+            .arg(nested.to_str().unwrap().trim_start_matches(r"\\?\"))
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        alias
+    };
     let other = Workspace::open(&db).unwrap();
     assert!(!other.managed_worktree_in_use(checkout.id).unwrap());
 
@@ -336,6 +352,25 @@ fn worktree_use_and_removal_exclude_one_another_across_workspace_handles() {
             .acquire_managed_worktree_use(&checkout.path)
             .unwrap()
             .is_some()
+    );
+    let removal = workspace
+        .claim_managed_worktree_removal(checkout.id)
+        .unwrap();
+    std::fs::remove_dir_all(checkout.path.join("nested")).unwrap();
+    git(
+        &source,
+        &[
+            "worktree",
+            "remove",
+            checkout.path.to_str().unwrap().trim_start_matches(r"\\?\"),
+        ],
+    );
+    drop(removal);
+    // A cached picker selection cannot open the retired checkout.
+    assert!(
+        workspace
+            .acquire_managed_worktree_use(&checkout.path)
+            .is_err()
     );
 }
 
@@ -573,4 +608,62 @@ fn storage_excludes_external_tree_aliases_and_reports_missing_checkouts() {
             .unwrap()
             .is_none()
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires a mount namespace with permission to bind mount"]
+fn a_linux_bind_mount_of_a_subdirectory_is_claimed_as_worktree_use() {
+    struct BoundDirectory(std::path::PathBuf);
+    impl Drop for BoundDirectory {
+        fn drop(&mut self) {
+            let _ = Command::new("umount").arg(&self.0).status();
+        }
+    }
+
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    repository(&source);
+    let mut workspace = Workspace::open(temp.path().join("workspace.sqlite3")).unwrap();
+    workspace
+        .create_project("Example", source.to_str().unwrap())
+        .unwrap();
+    let checkout = workspace
+        .create_managed_worktree(
+            Uuid::new_v4(),
+            &source,
+            None,
+            &NewManagedWorktree {
+                base_ref: "main".into(),
+                branch: "test-bind".into(),
+            },
+        )
+        .unwrap();
+    let nested = checkout.path.join("inside");
+    let alias = temp.path().join("bind alias");
+    std::fs::create_dir(&nested).unwrap();
+    std::fs::create_dir(&alias).unwrap();
+    assert!(
+        Command::new("mount")
+            .arg("--bind")
+            .arg(&nested)
+            .arg(&alias)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let alias = BoundDirectory(alias);
+    let usage = workspace
+        .acquire_managed_worktree_use(&alias.0)
+        .unwrap()
+        .unwrap();
+    assert!(
+        workspace
+            .claim_managed_worktree_removal(checkout.id)
+            .is_err()
+    );
+    drop(usage);
+    workspace
+        .claim_managed_worktree_removal(checkout.id)
+        .unwrap();
 }

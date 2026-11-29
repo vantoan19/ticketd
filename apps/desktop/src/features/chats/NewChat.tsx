@@ -181,9 +181,14 @@ export function NewChat({
   const [suggestedBranch] = useState(() =>
     suggestBranch(start && "ticket" in start ? start.ticket.reference : ""),
   );
-  const [pickedWorktree, setPickedWorktree] = useState<WorktreeFolder | null>(
-    null,
-  );
+  const [pickedWorktree, setPickedWorktree] = useState<
+    (Pick<WorktreeFolder, "id" | "path"> & { branch?: string }) | null
+  >(() => {
+    const request = pendingCreate?.request;
+    return request?.worktree_id && request.folder
+      ? { id: request.worktree_id, path: request.folder }
+      : null;
+  });
   const chooseFolder = (
     path: string | null,
     worktree: WorktreeFolder | null = null,
@@ -287,6 +292,7 @@ export function NewChat({
   }, [client, probe]);
   const workspaceChange = useWorkspaceChange();
   const [worktreeFolders, setWorktreeFolders] = useState<WorktreeFolder[]>([]);
+  const [folderMenuOpenings, setFolderMenuOpenings] = useState(0);
   useEffect(() => {
     let current = true;
     void client.worktreeFolders().then(
@@ -296,12 +302,13 @@ export function NewChat({
     return () => {
       current = false;
     };
-  }, [client, seenFocus, workspaceChange]);
+  }, [client, folderMenuOpenings, seenFocus]);
   const selectedWorktree = folder
-    ? (pickedWorktree ??
-      worktreeFolders.find(
-        ({ path }) => withoutVerbatim(path) === withoutVerbatim(folder),
-      ))
+    ? (worktreeFolders.find(({ id, path }) =>
+        pickedWorktree
+          ? id === pickedWorktree.id
+          : withoutVerbatim(path) === withoutVerbatim(folder),
+      ) ?? pickedWorktree)
     : null;
   // The folder's Project, for its icon on the folder button.
   const [projectOf, setProjectOf] = useState<{
@@ -710,7 +717,11 @@ export function NewChat({
             </div>
             <div className="chat-chips">
               <div className="flex min-w-0 items-center gap-1">
-                <DropdownMenu>
+                <DropdownMenu
+                  onOpenChange={(open) => {
+                    if (open) setFolderMenuOpenings((openings) => openings + 1);
+                  }}
+                >
                   <Tooltip
                     content={
                       folder
