@@ -596,8 +596,10 @@ impl GithubPullRequestRefresher {
                 }
             }
             cached.awaiting_check_pages = false;
-            changed |= scope.cache.put(key, cached, attempt)?;
+            scope.cache.put(key, cached, attempt)?;
             *cached = scope.cache.get(key, scope.pin)?;
+            // The readback can publish a newer result written by another process.
+            changed = true;
         }
         Ok(changed)
     }
@@ -642,7 +644,7 @@ fn save_problem(
     if cached.account_id.is_none() {
         return Ok(false);
     }
-    let changed = scope.cache.put(key, cached, attempt)?;
+    scope.cache.put(key, cached, attempt)?;
     *cached = scope.cache.get(key, scope.pin)?;
-    Ok(changed)
+    Ok(true)
 }
