@@ -1,26 +1,26 @@
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex, OnceLock, PoisonError, TryLockError, Weak},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use chrono::{DateTime, TimeDelta, Utc};
 use rusqlite::params;
 
 use super::{
-    CachedWatch, FOREGROUND_INTERVAL, GithubPullRequest, GithubPullRequestCheckState,
-    GithubPullRequestCheckStatus, GithubPullRequestProblem, GithubPullRequestRead,
-    GithubPullRequestState, GithubPullRequestWatch, PULL_REQUEST_BACKGROUND_INTERVAL,
-    PULL_REQUEST_HOST, account_problem, cache, hides_observation, pull_request_problem,
-    revoke_account, with_problem,
+    CachedWatch, FOREGROUND_INTERVAL, GithubPullRequest, GithubPullRequestProblem,
+    GithubPullRequestRead, GithubPullRequestState, GithubPullRequestWatch,
+    PULL_REQUEST_BACKGROUND_INTERVAL, PULL_REQUEST_HOST, account_problem, cache, hides_observation,
+    pull_request_problem, revoke_account, sign_in_problem, with_problem,
 };
 use crate::{
-    Error, Status, Workspace, embedded_attachments, relationships, source::github::GithubConnector,
+    Error, Status, Workspace, embedded_attachments, relationships,
+    source::{SourceError, github::GithubConnector},
 };
 
 // Pace PR reads across tickets, while allowing a small burst when a ticket opens.
-const REQUEST_SPACING: Duration = Duration::from_secs(3);
-const BURST: u32 = 4;
+const REQUEST_SPACING: TimeDelta = TimeDelta::seconds(3);
+const BURST: i32 = 4;
 const VERIFICATION_RETRY_INTERVAL: TimeDelta = TimeDelta::minutes(1);
 
 type Fingerprint = [u8; 32];
@@ -29,11 +29,7 @@ type SelectedCredentials = BTreeMap<Option<String>, Fingerprint>;
 #[derive(Default)]
 struct Controls {
     gates: HashMap<Fingerprint, Weak<Mutex<()>>>,
-    holds: HashMap<Fingerprint, DateTime<Utc>>,
-    verification_holds: HashMap<Fingerprint, DateTime<Utc>>,
-    revoked: HashMap<Fingerprint, DateTime<Utc>>,
     selected: HashMap<String, SelectedCredentials>,
-    budgets: HashMap<String, Instant>,
 }
 
 struct Scope<'a> {
@@ -41,6 +37,7 @@ struct Scope<'a> {
     github: &'a GithubConnector,
     fingerprint: Fingerprint,
     pin: Option<&'a str>,
+    on_progress: &'a dyn Fn(),
 }
 
 #[derive(Clone, Copy)]
@@ -50,7 +47,8 @@ enum Trigger {
 }
 
 pub(crate) struct GithubPullRequestRefresher {
-    clock: Box<dyn Fn() -> DateTime<Utc> + Send + Sync>,
+    clock: Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>,
+    budgets: Arc<Mutex<HashMap<Fingerprint, DateTime<Utc>>>>,
     started_at: DateTime<Utc>,
     controls: Mutex<Controls>,
 }
@@ -59,7 +57,8 @@ impl GithubPullRequestRefresher {
     pub(crate) fn new(clock: impl Fn() -> DateTime<Utc> + Send + Sync + 'static) -> Self {
         Self {
             started_at: clock(),
-            clock: Box::new(clock),
+            clock: Arc::new(clock),
+            budgets: Arc::default(),
             controls: Mutex::default(),
         }
     }
@@ -73,11 +72,22 @@ impl GithubPullRequestRefresher {
         (self.clock)()
     }
 
+    #[cfg(test)]
     pub(crate) fn tick(
         &self,
         workspace: &Workspace,
         foreground: Option<&str>,
         github: &GithubConnector,
+    ) -> Result<bool, Error> {
+        self.tick_with_progress(workspace, foreground, github, &|| {})
+    }
+
+    pub(super) fn tick_with_progress(
+        &self,
+        workspace: &Workspace,
+        foreground: Option<&str>,
+        github: &GithubConnector,
+        on_progress: &dyn Fn(),
     ) -> Result<bool, Error> {
         let groups = scheduled_links(workspace, foreground)?;
         if groups.is_empty() {
@@ -93,12 +103,7 @@ impl GithubPullRequestRefresher {
                 continue;
             };
             selected.insert(login.clone(), fingerprint);
-            if self
-                .revoked_at(fingerprint)
-                .is_some_and(|revoked| now - revoked < PULL_REQUEST_BACKGROUND_INTERVAL)
-            {
-                continue;
-            }
+            let scoped = self.with_budget(scoped, fingerprint);
             let scope = Scope {
                 cache: cache::Account::new(
                     cache::open(&workspace.connection)?,
@@ -108,6 +113,7 @@ impl GithubPullRequestRefresher {
                 github: &scoped,
                 fingerprint,
                 pin,
+                on_progress,
             };
             let mut due = Vec::new();
             for (key, foreground) in candidates {
@@ -168,18 +174,11 @@ impl GithubPullRequestRefresher {
         let checks_active = observation
             .and_then(|observed| observed.checks.as_ref())
             .is_some_and(|checks| {
-                matches!(
-                    checks.status,
-                    GithubPullRequestCheckStatus::Pending | GithubPullRequestCheckStatus::Running
-                ) || checks.items.iter().any(|check| {
-                    matches!(
-                        check.state,
-                        GithubPullRequestCheckState::Pending
-                            | GithubPullRequestCheckState::Queued
-                            | GithubPullRequestCheckState::Running
-                            | GithubPullRequestCheckState::Waiting
-                    )
-                })
+                checks.status.is_active()
+                    || checks
+                        .items
+                        .iter()
+                        .any(|check| check.state.status().is_active())
             });
         let interval = if foreground && checks_active {
             FOREGROUND_INTERVAL
@@ -195,66 +194,38 @@ impl GithubPullRequestRefresher {
         })
     }
 
-    fn hold(&self, fingerprint: Fingerprint, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        let mut controls = self.controls.lock().unwrap_or_else(PoisonError::into_inner);
-        controls.holds.retain(|_, until| *until > now);
-        controls.holds.get(&fingerprint).copied()
+    fn has_budget(&self, fingerprint: Fingerprint, requests: i32) -> bool {
+        let budgets = self.budgets.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = self.now();
+        budgets
+            .get(&fingerprint)
+            .is_none_or(|next| *next <= now + REQUEST_SPACING * (BURST - requests))
     }
 
-    fn remember_hold(&self, fingerprint: Fingerprint, retry: DateTime<Utc>) {
-        let mut controls = self.controls.lock().unwrap_or_else(PoisonError::into_inner);
-        controls
-            .holds
-            .entry(fingerprint)
-            .and_modify(|previous| *previous = (*previous).max(retry))
-            .or_insert(retry);
-    }
-
-    fn verification_held(&self, fingerprint: Fingerprint, now: DateTime<Utc>) -> bool {
-        let mut controls = self.controls.lock().unwrap_or_else(PoisonError::into_inner);
-        controls.verification_holds.retain(|_, until| *until > now);
-        controls.verification_holds.contains_key(&fingerprint)
-    }
-
-    fn revoked_at(&self, fingerprint: Fingerprint) -> Option<DateTime<Utc>> {
-        let controls = self.controls.lock().unwrap_or_else(PoisonError::into_inner);
-        controls.revoked.get(&fingerprint).copied()
-    }
-
-    fn revoke(
-        &self,
-        scope: &Scope<'_>,
-        watches: &mut [(GithubPullRequest, CachedWatch)],
-        problem: GithubPullRequestProblem,
-        started: DateTime<Utc>,
-    ) -> Result<bool, Error> {
-        let changed = revoke_account(&scope.cache, watches, problem, started)?;
-        let mut controls = self.controls.lock().unwrap_or_else(PoisonError::into_inner);
-        let previous = controls.revoked.insert(scope.fingerprint, started);
-        Ok(changed || previous.is_none())
-    }
-
-    fn admit(&self, account: &str, trigger: Trigger) -> bool {
-        loop {
+    fn with_budget(&self, github: GithubConnector, fingerprint: Fingerprint) -> GithubConnector {
+        let clock = Arc::clone(&self.clock);
+        let budgets = Arc::clone(&self.budgets);
+        github.with_pull_request_budget(move |stop| {
             let wait = {
-                let mut controls = self.controls.lock().unwrap_or_else(PoisonError::into_inner);
-                let now = Instant::now();
-                controls.budgets.retain(|_, next_slot| *next_slot > now);
-                let next_slot = controls.budgets.entry(account.to_owned()).or_insert(now);
-                let available = next_slot
-                    .checked_sub(REQUEST_SPACING * (BURST - 1))
-                    .unwrap_or(now);
-                if available <= now {
-                    *next_slot = (*next_slot).max(now) + REQUEST_SPACING;
-                    return true;
+                let mut budgets = budgets.lock().unwrap_or_else(PoisonError::into_inner);
+                let now = clock();
+                budgets.retain(|_, next| *next > now);
+                let next = budgets.entry(fingerprint).or_insert(now);
+                let available = *next - REQUEST_SPACING * (BURST - 1);
+                let wait = (available - now).to_std().unwrap_or_default();
+                if wait >= stop.saturating_duration_since(Instant::now()) {
+                    return Err(SourceError::Unavailable(
+                        "The pull request request budget did not free up in time.".into(),
+                    ));
                 }
-                available - now
+                *next = (*next).max(now) + REQUEST_SPACING;
+                wait
             };
-            match trigger {
-                Trigger::Scheduled => return false,
-                Trigger::Ticket => std::thread::sleep(wait),
+            if !wait.is_zero() {
+                std::thread::sleep(wait);
             }
-        }
+            Ok(())
+        })
     }
 }
 
@@ -302,6 +273,7 @@ fn scheduled_links(workspace: &Workspace, foreground: Option<&str>) -> Result<Ca
 }
 
 impl GithubPullRequestRefresher {
+    #[cfg(test)]
     pub(crate) fn read_ticket(
         &self,
         workspace: &Workspace,
@@ -309,22 +281,35 @@ impl GithubPullRequestRefresher {
         read: GithubPullRequestRead,
         github: &GithubConnector,
     ) -> Result<Vec<GithubPullRequestWatch>, Error> {
-        let (ticket_id, pin, keys) = workspace.read(|_| {
+        self.read_ticket_with_progress(workspace, reference, read, github, &|| {})
+    }
+
+    pub(super) fn read_ticket_with_progress(
+        &self,
+        workspace: &Workspace,
+        reference: &str,
+        read: GithubPullRequestRead,
+        github: &GithubConnector,
+        on_progress: &dyn Fn(),
+    ) -> Result<Vec<GithubPullRequestWatch>, Error> {
+        let ticket = workspace.read(|_| {
             let ticket_id = relationships::id(&workspace.connection, reference)?;
-            let pin = workspace.pull_request_login(&ticket_id)?;
-            let keys = workspace
-                .linked_pull_request_evidence(&ticket_id)?
-                .into_iter()
-                .map(|link| link.key)
-                .collect::<Vec<_>>();
-            Ok((ticket_id, pin, keys))
+            workspace.ticket_pull_request_scope(&ticket_id, 0, usize::MAX)
         })?;
+        let started = self.now();
+        if matches!(read, GithubPullRequestRead::Cached) {
+            return workspace.cached_pull_requests(ticket, github, started);
+        }
+        let super::TicketPullRequestScope {
+            ticket_id,
+            pin,
+            keys,
+        } = ticket;
         if keys.is_empty() {
             return Ok(Vec::new());
         }
 
         let pin = pin.as_deref();
-        let started = self.now();
         let (scoped, fingerprint) = match github.pull_request_credential(pin) {
             Ok(credential) => credential,
             Err(error) => {
@@ -335,6 +320,7 @@ impl GithubPullRequestRefresher {
                 ));
             }
         };
+        let scoped = self.with_budget(scoped, fingerprint);
         let cache = cache::open(&workspace.connection)?;
         let workspace_id = embedded_attachments::workspace_id(&workspace.connection)?;
         let scope = Scope {
@@ -342,6 +328,7 @@ impl GithubPullRequestRefresher {
             github: &scoped,
             fingerprint,
             pin,
+            on_progress,
         };
         let mut watches = keys
             .into_iter()
@@ -361,18 +348,17 @@ impl GithubPullRequestRefresher {
             let gate = self.credential_gate(fingerprint);
             let _guard = gate.lock().unwrap_or_else(PoisonError::into_inner);
             self.refresh_watches(&scope, &mut watches, Trigger::Ticket, needs_check)?;
-        }
-
-        if matches!(read, GithubPullRequestRead::Cached) && self.revoked_at(fingerprint).is_some() {
+        } else {
+            let state = scope.cache.credential_state()?;
             for (_, cached) in &mut watches {
-                *cached = CachedWatch {
-                    problem: Some(if pin.is_some() {
-                        GithubPullRequestProblem::ProjectLoginUnavailable
-                    } else {
-                        GithubPullRequestProblem::GithubSignIn
-                    }),
-                    ..Default::default()
-                };
+                if state.revoked_at.is_some() {
+                    *cached = CachedWatch {
+                        problem: Some(sign_in_problem(pin)),
+                        ..Default::default()
+                    };
+                } else if cached.problem.is_none() {
+                    cached.problem = state.hold(started);
+                }
             }
         }
 
@@ -405,13 +391,17 @@ impl GithubPullRequestRefresher {
         needs_check: impl Fn(&CachedWatch) -> bool,
     ) -> Result<bool, Error> {
         let started = self.now();
-        let mut hold = self.hold(scope.fingerprint, started);
+        let state = scope.cache.credential_state()?;
+        let mut hold = state.retry_at.filter(|retry| *retry > started);
         let mut needed = Vec::new();
         for (index, (key, cached)) in watches.iter_mut().enumerate() {
             let latest = scope.cache.get(key, scope.pin)?;
             // A request queued while this PR was being read shares the completed
             // attempt, even when it asked for a manual refresh.
-            if cached.attempted_at == latest.attempted_at && needs_check(&latest) {
+            if cached.attempted_at == latest.attempted_at
+                && cached.awaiting_check_pages == latest.awaiting_check_pages
+                && needs_check(&latest)
+            {
                 needed.push(index);
                 if let Some(retry) =
                     retry_at(latest.problem.as_ref()).filter(|retry| *retry > started)
@@ -424,15 +414,25 @@ impl GithubPullRequestRefresher {
         if needed.is_empty() {
             return Ok(false);
         }
+        if state
+            .revoked_at
+            .is_some_and(|revoked| started - revoked < PULL_REQUEST_BACKGROUND_INTERVAL)
+            && matches!(trigger, Trigger::Scheduled)
+        {
+            return Ok(false);
+        }
         let held_problem = hold
             .map(|retry| GithubPullRequestProblem::RateLimited {
                 retry_at: Some(retry),
             })
-            .or_else(|| {
-                self.verification_held(scope.fingerprint, started)
-                    .then_some(GithubPullRequestProblem::GithubUnavailable)
-            });
+            .or_else(|| state.hold(started));
         if let Some(problem) = held_problem {
+            if state.revoked_at.is_some() {
+                for (_, cached) in watches {
+                    cached.problem = Some(sign_in_problem(scope.pin));
+                }
+                return Ok(false);
+            }
             let mut changed = false;
             for index in needed {
                 let (key, cached) = &mut watches[index];
@@ -443,24 +443,29 @@ impl GithubPullRequestRefresher {
             return Ok(changed);
         }
 
+        // The next scheduled pass can use the verification and first PR slots
+        // together. Spending the only available slot on verification can starve PRs.
+        if matches!(trigger, Trigger::Scheduled) && !self.has_budget(scope.fingerprint, 2) {
+            return Ok(false);
+        }
         let account = match scope.github.verify_pull_request_account(scope.pin) {
             Ok(account) => account,
             Err(error) => {
                 let now = self.now();
                 let problem = account_problem(&error, scope.pin, now);
                 if hides_observation(&problem) {
-                    return self.revoke(scope, watches, problem, started);
+                    return revoke_account(&scope.cache, watches, problem, started);
                 }
-                if let Some(retry) = retry_at(Some(&problem)) {
-                    self.remember_hold(scope.fingerprint, retry);
-                } else {
-                    // A cold cache cannot record an unverified attempt. Pause
-                    // this credential locally so the next poll shares the failure.
-                    self.controls
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .verification_holds
-                        .insert(scope.fingerprint, now + VERIFICATION_RETRY_INTERVAL);
+                let retry = retry_at(Some(&problem));
+                scope.cache.remember_hold(
+                    retry,
+                    retry.is_none().then_some(now + VERIFICATION_RETRY_INTERVAL),
+                )?;
+                if state.revoked_at.is_some() {
+                    for (_, cached) in watches {
+                        cached.problem = Some(sign_in_problem(scope.pin));
+                    }
+                    return Ok(false);
                 }
                 let mut changed = false;
                 for index in needed {
@@ -471,11 +476,9 @@ impl GithubPullRequestRefresher {
             }
         };
 
-        self.controls
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .revoked
-            .remove(&scope.fingerprint);
+        if state.revoked_at.is_some() {
+            scope.cache.remember_recovery(started)?;
+        }
 
         // Compare both the pin and the verified account. The credential namespace
         // still guards repository permissions even if two tokens belong to one user.
@@ -484,21 +487,45 @@ impl GithubPullRequestRefresher {
                 *cached = CachedWatch::default();
             }
         }
-        let budget_key = account.account_id.as_deref().unwrap_or(&account.account);
         let mut changed = false;
         let mut rate_limit: Option<GithubPullRequestProblem> = None;
         for index in needed {
             let (key, cached) = &mut watches[index];
-            let result = match &rate_limit {
+            let staged = match &rate_limit {
                 Some(problem) => Err(problem.clone()),
-                None if self.admit(budget_key, trigger) => scope
+                None if matches!(trigger, Trigger::Scheduled)
+                    && !self.has_budget(scope.fingerprint, 1) =>
+                {
+                    break;
+                }
+                None => scope
                     .github
                     .read_pull_request(key)
                     .map_err(|error| pull_request_problem(&error, scope.pin, self.now())),
-                None => break,
             };
             cached.login = Some(account.account.clone());
             cached.account_id = account.account_id.clone();
+            let result = match staged {
+                Ok(mut staged) => {
+                    if staged.needs_check_pages() && revision_changed(cached, &staged.observation) {
+                        staged.observation.last_checked_at = self.now();
+                        cached.observation = Some(staged.observation.clone());
+                        cached.problem = None;
+                        cached.awaiting_check_pages = true;
+                        if !scope.cache.put(key, cached, started)? {
+                            *cached = scope.cache.get(key, scope.pin)?;
+                            continue;
+                        }
+                        changed = true;
+                        (scope.on_progress)();
+                    }
+                    staged
+                        .complete(scope.github)
+                        .map_err(|error| pull_request_problem(&error, scope.pin, self.now()))
+                }
+                Err(problem) => Err(problem),
+            };
+            cached.awaiting_check_pages = false;
             match result {
                 Ok(mut observed) => {
                     observed.last_checked_at = self.now();
@@ -509,14 +536,14 @@ impl GithubPullRequestRefresher {
                     problem @ (GithubPullRequestProblem::GithubSignIn
                     | GithubPullRequestProblem::ProjectLoginUnavailable),
                 ) => {
-                    return Ok(self.revoke(scope, watches, problem, started)? || changed);
+                    return Ok(revoke_account(&scope.cache, watches, problem, started)? || changed);
                 }
                 Err(problem) => {
                     if hides_observation(&problem) {
                         cached.observation = None;
                     }
                     if let Some(retry) = retry_at(Some(&problem)) {
-                        self.remember_hold(scope.fingerprint, retry);
+                        scope.cache.remember_hold(Some(retry), None)?;
                         rate_limit = Some(problem.clone());
                     }
                     cached.problem = Some(problem);
@@ -528,6 +555,16 @@ impl GithubPullRequestRefresher {
         }
         Ok(changed)
     }
+}
+
+fn revision_changed(cached: &CachedWatch, next: &super::GithubPullRequestObservation) -> bool {
+    let previous = cached
+        .observation
+        .as_ref()
+        .and_then(|observation| observation.checks.as_ref());
+    let incoming = next.checks.as_ref();
+    previous.map(|checks| (&checks.head_sha, &checks.revision))
+        != incoming.map(|checks| (&checks.head_sha, &checks.revision))
 }
 
 /// An unverified scope may report a problem; only verified observations are persisted.

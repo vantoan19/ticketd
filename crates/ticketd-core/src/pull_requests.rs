@@ -9,11 +9,13 @@ pub(crate) use refresh::GithubPullRequestRefresher;
 
 pub use attention::GithubPullRequestAttention;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use url::Url;
+
+use crate::embedded_attachments;
 
 pub(crate) const PULL_REQUEST_BACKGROUND_INTERVAL: TimeDelta = TimeDelta::minutes(5);
 const FOREGROUND_INTERVAL: TimeDelta = TimeDelta::minutes(1);
@@ -125,6 +127,17 @@ pub struct GithubPullRequestObservation {
     pub checks: Option<GithubPullRequestChecks>,
 }
 
+impl GithubPullRequestObservation {
+    fn fresh_until(&self) -> Option<DateTime<Utc>> {
+        match self.state {
+            GithubPullRequestState::Open | GithubPullRequestState::Draft => self
+                .last_checked_at
+                .checked_add_signed(PULL_REQUEST_BACKGROUND_INTERVAL),
+            GithubPullRequestState::Merged | GithubPullRequestState::Closed => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GithubPullRequestReviewDecision {
@@ -185,6 +198,31 @@ pub enum GithubPullRequestCheckState {
     Unknown,
 }
 
+impl GithubPullRequestCheckState {
+    pub(crate) fn status(self) -> GithubPullRequestCheckStatus {
+        use GithubPullRequestCheckStatus as Status;
+        match self {
+            Self::Failed
+            | Self::Cancelled
+            | Self::TimedOut
+            | Self::ActionRequired
+            | Self::Stale
+            | Self::StartupFailure
+            | Self::Error => Status::Failed,
+            Self::Running => Status::Running,
+            Self::Pending | Self::Queued | Self::Waiting => Status::Pending,
+            Self::Unknown => Status::Unavailable,
+            Self::Passed | Self::Neutral | Self::Skipped => Status::Passed,
+        }
+    }
+}
+
+impl GithubPullRequestCheckStatus {
+    pub(crate) fn is_active(self) -> bool {
+        matches!(self, Self::Pending | Self::Running)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GithubPullRequestCheck {
     pub id: String,
@@ -218,6 +256,7 @@ pub enum GithubPullRequestProblem {
 pub struct GithubPullRequestWatch {
     pub key: GithubPullRequest,
     pub observation: Option<GithubPullRequestObservation>,
+    pub fresh_until: Option<DateTime<Utc>>,
     pub problem: Option<GithubPullRequestProblem>,
     pub login: Option<String>,
 }
@@ -228,6 +267,8 @@ struct CachedWatch {
     login: Option<String>,
     observation: Option<GithubPullRequestObservation>,
     problem: Option<GithubPullRequestProblem>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    awaiting_check_pages: bool,
     #[serde(skip)]
     attempted_at: Option<DateTime<Utc>>,
 }
@@ -236,6 +277,10 @@ impl CachedWatch {
     fn present(self, key: GithubPullRequest, pinned_login: Option<&str>) -> GithubPullRequestWatch {
         GithubPullRequestWatch {
             key,
+            fresh_until: self
+                .observation
+                .as_ref()
+                .and_then(GithubPullRequestObservation::fresh_until),
             observation: self.observation,
             problem: self.problem,
             login: self.login.or_else(|| pinned_login.map(str::to_owned)),
@@ -250,26 +295,129 @@ impl CachedWatch {
     }
 }
 
+pub(crate) struct TicketPullRequestScope {
+    ticket_id: String,
+    pin: Option<String>,
+    pub(crate) keys: Vec<GithubPullRequest>,
+}
+
 impl Workspace {
+    pub(crate) fn ticket_pull_request_scope(
+        &self,
+        ticket_id: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<TicketPullRequestScope, Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT value FROM evidence WHERE ticket_id = ?1 AND kind = 'pull_request'
+             ORDER BY created_at DESC, number DESC",
+        )?;
+        let mut rows = statement.query([ticket_id])?;
+        let mut seen = HashSet::new();
+        let mut keys = Vec::new();
+        while keys.len() < limit {
+            let Some(row) = rows.next()? else { break };
+            let value: String = row.get(0)?;
+            if let Some(key) = GithubPullRequest::from_url(&value)
+                && seen.insert(key.clone())
+                && seen.len() > offset
+            {
+                keys.push(key);
+            }
+        }
+        Ok(TicketPullRequestScope {
+            ticket_id: ticket_id.to_owned(),
+            pin: self.pull_request_login(ticket_id)?,
+            keys,
+        })
+    }
+
+    pub(crate) fn cached_pull_requests(
+        &self,
+        scope: TicketPullRequestScope,
+        github: &GithubConnector,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<GithubPullRequestWatch>, Error> {
+        let TicketPullRequestScope {
+            ticket_id,
+            pin,
+            keys,
+        } = scope;
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (_, fingerprint) = match github.pull_request_credential(pin.as_deref()) {
+            Ok(credential) => credential,
+            Err(error) => {
+                return Ok(with_problem(
+                    keys,
+                    pin.as_deref(),
+                    account_problem(&error, pin.as_deref(), now),
+                ));
+            }
+        };
+        let account = cache::open_existing(&self.connection)?
+            .map(|connection| {
+                let workspace_id = embedded_attachments::workspace_id(&self.connection)?;
+                Ok::<_, Error>(cache::Account::new(connection, workspace_id, fingerprint))
+            })
+            .transpose()?;
+        let watches = match account {
+            Some(account) => account.read(&keys, pin.as_deref(), now)?,
+            None => keys.iter().map(|_| CachedWatch::default()).collect(),
+        };
+        let current_pin = self.read(|_| self.pull_request_login(&ticket_id))?;
+        if current_pin != pin {
+            return Ok(with_problem(
+                keys,
+                current_pin.as_deref(),
+                GithubPullRequestProblem::LoginChanged,
+            ));
+        }
+        Ok(keys
+            .into_iter()
+            .zip(watches)
+            .map(|(key, cached)| cached.present(key, pin.as_deref()))
+            .collect())
+    }
     pub fn linked_pull_requests(
         &self,
         reference: &str,
         read: GithubPullRequestRead,
     ) -> Result<Vec<GithubPullRequestWatch>, Error> {
-        GithubPullRequestRefresher::shared().read_ticket(
+        self.linked_pull_requests_with_progress(reference, read, || {})
+    }
+
+    pub fn linked_pull_requests_with_progress(
+        &self,
+        reference: &str,
+        read: GithubPullRequestRead,
+        on_progress: impl Fn(),
+    ) -> Result<Vec<GithubPullRequestWatch>, Error> {
+        GithubPullRequestRefresher::shared().read_ticket_with_progress(
             self,
             reference,
             read,
             &GithubConnector::for_pull_requests(),
+            &on_progress,
         )
     }
 
     /// Updates due observations on this device and reports whether the cache changed.
     pub fn refresh_linked_pull_requests(&self, foreground: Option<&str>) -> Result<bool, Error> {
-        GithubPullRequestRefresher::shared().tick(
+        self.refresh_linked_pull_requests_with_progress(foreground, || {})
+    }
+
+    pub fn refresh_linked_pull_requests_with_progress(
+        &self,
+        foreground: Option<&str>,
+        on_progress: impl Fn(),
+    ) -> Result<bool, Error> {
+        GithubPullRequestRefresher::shared().tick_with_progress(
             self,
             foreground,
             &GithubConnector::for_pull_requests(),
+            &on_progress,
         )
     }
 
@@ -280,7 +428,13 @@ impl Workspace {
         read: GithubPullRequestRead,
         github: &GithubConnector,
     ) -> Result<Vec<GithubPullRequestWatch>, Error> {
-        GithubPullRequestRefresher::new(Utc::now).read_ticket(self, reference, read, github)
+        GithubPullRequestRefresher::new(Utc::now).read_ticket_with_progress(
+            self,
+            reference,
+            read,
+            github,
+            &|| {},
+        )
     }
 
     fn pull_request_login(&self, ticket_id: &str) -> Result<Option<String>, Error> {
@@ -318,6 +472,7 @@ fn with_problem(
         .map(|key| GithubPullRequestWatch {
             key,
             observation: None,
+            fresh_until: None,
             problem: Some(problem.clone()),
             login: pin.map(str::to_owned),
         })
@@ -335,6 +490,14 @@ fn hides_observation(problem: &GithubPullRequestProblem) -> bool {
     )
 }
 
+fn sign_in_problem(pin: Option<&str>) -> GithubPullRequestProblem {
+    if pin.is_some() {
+        GithubPullRequestProblem::ProjectLoginUnavailable
+    } else {
+        GithubPullRequestProblem::GithubSignIn
+    }
+}
+
 fn account_problem(
     error: &SourceError,
     pin: Option<&str>,
@@ -347,13 +510,7 @@ fn account_problem(
         SourceError::Unauthenticated(_)
         | SourceError::Forbidden(_)
         | SourceError::NotFound(_)
-        | SourceError::SignIn { .. } => {
-            if pin.is_some() {
-                GithubPullRequestProblem::ProjectLoginUnavailable
-            } else {
-                GithubPullRequestProblem::GithubSignIn
-            }
-        }
+        | SourceError::SignIn { .. } => sign_in_problem(pin),
         SourceError::RateLimited { retry_after_secs } => rate_limited(*retry_after_secs, now),
         _ => GithubPullRequestProblem::GithubUnavailable,
     }

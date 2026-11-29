@@ -36,7 +36,10 @@ pub(crate) fn start(app: AppHandle) {
                     .ok()
                     .and_then(|current| current.clone());
                 match open_workspace().and_then(|workspace| {
-                    workspace.refresh_linked_pull_requests(reference.as_deref())
+                    workspace
+                        .refresh_linked_pull_requests_with_progress(reference.as_deref(), || {
+                            notify(&app)
+                        })
                 }) {
                     Ok(changed) => {
                         last_error = None;
@@ -100,8 +103,11 @@ pub(crate) async fn ticket_pull_requests(
     mode: GithubPullRequestRead,
     app: AppHandle,
 ) -> Result<Vec<GithubPullRequestWatch>, BridgeFailure> {
+    let progress = app.clone();
     let watches = tauri::async_runtime::spawn_blocking(move || {
-        open_workspace().and_then(|workspace| workspace.linked_pull_requests(&reference, mode))
+        open_workspace().and_then(|workspace| {
+            workspace.linked_pull_requests_with_progress(&reference, mode, || notify(&progress))
+        })
     })
     .await
     .map_err(|_| BridgeFailure::plain("The pull request check stopped unexpectedly."))??;

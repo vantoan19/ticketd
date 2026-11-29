@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -17,6 +18,7 @@ vi.mock("@tauri-apps/api/core", () => bridge);
 vi.mock("@tauri-apps/api/event", () => ({ listen: bridge.listen }));
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   bridge.invoke.mockReset();
   bridge.listen.mockReset();
   vi.unstubAllGlobals();
@@ -227,6 +229,13 @@ test("discloses check details for the current revision while the review stays in
     },
   ];
   let index = 0;
+  let observationsChanged: (() => void) | undefined;
+  let finishRefresh: (() => void) | undefined;
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  bridge.listen.mockImplementation((_event: string, listener: () => void) => {
+    observationsChanged = listener;
+    return Promise.resolve(() => {});
+  });
   bridge.invoke.mockImplementation((command, args) => {
     if (command === "ticket_evidence_page") {
       return Promise.resolve({
@@ -238,7 +247,7 @@ test("discloses check details for the current revision while the review stays in
     }
     if (command === "ticket_pull_requests") {
       if (args.mode === "refresh") index += 1;
-      return Promise.resolve([
+      const watches = [
         {
           key,
           observation: {
@@ -257,7 +266,13 @@ test("discloses check details for the current revision while the review stays in
           problem: null,
           login: "reader",
         },
-      ]);
+      ];
+      if (args.mode === "refresh" && index === 1) {
+        return new Promise((resolve) => {
+          finishRefresh = () => resolve(watches);
+        });
+      }
+      return Promise.resolve(watches);
     }
     return Promise.resolve(null);
   });
@@ -295,6 +310,8 @@ test("discloses check details for the current revision while the review stays in
   const refresh = screen.getByRole("button", { name: "Refresh pull requests" });
   firstCheck.focus();
   fireEvent.click(refresh);
+  await waitFor(() => expect(finishRefresh).toBeDefined());
+  act(() => observationsChanged?.());
   expect(await screen.findByRole("button", { name: "Checks pending" })).toBe(
     checks,
   );
@@ -305,6 +322,8 @@ test("discloses check details for the current revision while the review stays in
   expect(screen.queryByText(originalSha.slice(0, 7))).toBeNull();
   expect(screen.getByText(nextSha.slice(0, 7))).toBeTruthy();
   expect(screen.getByText("PR head")).toBeTruthy();
+  expect(screen.getByText("Checking…")).toBeTruthy();
+  await act(async () => finishRefresh?.());
 
   await user.click(refresh);
   expect(await screen.findByRole("button", { name: "Checks passed" })).toBe(
@@ -347,6 +366,8 @@ test("a foreground ticket rereads the cache when scheduled observations change",
     return Promise.resolve(() => {});
   });
   let title = "Cached pull request";
+  let revalidationFailed = false;
+  let reviewAvailable = true;
   bridge.invoke.mockImplementation((command) => {
     if (command === "ticket_evidence_page") {
       return Promise.resolve({
@@ -357,6 +378,8 @@ test("a foreground ticket rereads the cache when scheduled observations change",
       });
     }
     if (command === "ticket_pull_requests") {
+      if (revalidationFailed)
+        return Promise.reject(new Error("Unreadable cache"));
       return Promise.resolve([
         {
           key,
@@ -365,6 +388,19 @@ test("a foreground ticket rereads the cache when scheduled observations change",
             state: "open",
             ended_at: null,
             last_checked_at: time,
+            review: reviewAvailable
+              ? {
+                  decision: "approved",
+                  reviewer: "maintainer",
+                  submitted_at: time,
+                  url: null,
+                }
+              : {
+                  decision: "required",
+                  reviewer: null,
+                  submitted_at: null,
+                  url: null,
+                },
           },
           problem: null,
           login: "reader",
@@ -384,11 +420,16 @@ test("a foreground ticket rereads the cache when scheduled observations change",
   );
 
   bridge.invoke.mockClear();
+  const review = screen.getByRole("button", { name: "Approved" });
+  review.focus();
   title = "Scheduled pull request";
+  reviewAvailable = false;
   act(() => observationsChanged?.());
-  await screen.findByRole("button", {
+  const titleLink = await screen.findByRole("button", {
     name: "Open Scheduled pull request on GitHub",
   });
+  expect(document.activeElement).toBe(titleLink);
+  expect(screen.getByText("Review required")).toBeTruthy();
   expect(bridge.invoke).toHaveBeenCalledWith("ticket_pull_requests", {
     reference,
     mode: "cached",
@@ -398,9 +439,81 @@ test("a foreground ticket rereads the cache when scheduled observations change",
     mode: "if_stale",
   });
 
+  revalidationFailed = true;
+  act(() => observationsChanged?.());
+  await screen.findByRole("button", {
+    name: "Open Saved pull request on GitHub",
+  });
+  expect(screen.queryByText("Scheduled pull request")).toBeNull();
+
   act(() => window.dispatchEvent(new Event("blur")));
   expect(bridge.invoke).toHaveBeenCalledWith(
     "set_foreground_pull_request_ticket",
     { reference, foreground: false },
   );
+});
+
+test("an open pull request becomes historical when its cached observation expires", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-29T10:00:00Z"));
+  const time = "2026-11-29T10:00:00Z";
+  const key = { repository: "upstream/repo", number: 5 };
+  bridge.invoke.mockImplementation((command) => {
+    if (command === "ticket_evidence_page") {
+      return Promise.resolve({
+        total: 1,
+        ordinary_total: 0,
+        items: [],
+        pull_requests: [
+          {
+            key,
+            evidence: [
+              {
+                id: "a",
+                kind: "pull_request",
+                name: "Saved pull request",
+                value: "https://github.com/upstream/repo/pull/5",
+                editing_agent: null,
+                created_at: time,
+                updated_at: time,
+              },
+            ],
+          },
+        ],
+      });
+    }
+    if (command === "ticket_pull_requests") {
+      return Promise.resolve([
+        {
+          key,
+          observation: {
+            title: "Cached pull request",
+            state: "open",
+            ended_at: null,
+            last_checked_at: time,
+          },
+          fresh_until: "2026-11-29T10:05:00Z",
+          problem: null,
+          login: "reader",
+        },
+      ]);
+    }
+    return Promise.resolve(null);
+  });
+
+  await act(async () => {
+    render(<OpenEvidence reference="T-KQ9" />);
+  });
+  expect(
+    screen.getByRole("button", { name: "Open Cached pull request on GitHub" }),
+  ).toBeTruthy();
+  expect(screen.queryByText("Stale")).toBeNull();
+  act(() => vi.advanceTimersByTime(299_999));
+  expect(screen.queryByText("Stale")).toBeNull();
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.getByText("Stale")).toBeTruthy();
+  expect(screen.getByText("Last checked")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Open Cached pull request on GitHub" }),
+  ).toBeTruthy();
 });

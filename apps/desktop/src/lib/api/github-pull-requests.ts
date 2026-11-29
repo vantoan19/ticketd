@@ -86,6 +86,7 @@ const watchSchema = z.object({
       checks: checksSchema.nullish(),
     })
     .nullable(),
+  fresh_until: z.iso.datetime().nullish(),
   login: z.string().nullable(),
   problem: problemSchema.nullable(),
 });
