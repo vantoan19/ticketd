@@ -16,6 +16,42 @@ fn run(dir: &Path, args: &[&str]) -> serde_json::Value {
 }
 
 #[test]
+fn cli_tags_the_attachment_identity_and_repeating_an_edit_is_safe() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = root.join("review.txt");
+    std::fs::write(&source, b"review").unwrap();
+    let file = run(root, &["attachment", "add", source.to_str().unwrap()]);
+    let id = file["id"].as_str().unwrap();
+    let ticket = run(root, &["create", "Review"]);
+    let reference = ticket["reference"].as_str().unwrap();
+
+    assert_eq!(
+        run(root, &["attachment", "tags", id]),
+        serde_json::json!([])
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            run(root, &["attachment", "tag", id, " REVIEW "]),
+            serde_json::json!({"ok": true})
+        );
+    }
+    run(root, &["attachment", "link", id, reference]);
+    run(root, &["attachment", "detach", id, reference]);
+    assert_eq!(
+        run(root, &["attachment", "tags", id]),
+        serde_json::json!(["review"])
+    );
+    for _ in 0..2 {
+        run(root, &["attachment", "tag", id, " Review ", "--remove"]);
+    }
+    assert_eq!(
+        run(root, &["attachment", "tags", id]),
+        serde_json::json!([])
+    );
+}
+
+#[test]
 fn cli_removes_only_unused_remote_records_and_returns_remaining_drive_guidance() {
     struct Selected;
     impl ticketd_core::drive::AttachmentProvider for Selected {

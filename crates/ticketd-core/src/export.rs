@@ -354,6 +354,10 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
         "device-local Workspace sync format markers",
     ),
     (
+        "document_tag_sync_format",
+        "device-local Workspace sync format markers",
+    ),
+    (
         "ticket_tag_sync_known_groups",
         "device-local history of the group identities used by Workspace sync",
     ),

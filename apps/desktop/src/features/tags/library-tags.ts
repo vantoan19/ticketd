@@ -34,8 +34,16 @@ export function isLibraryRowTagEscape(target: EventTarget | null) {
 export function handleLibraryRowTagNavigation(
   event: KeyboardEvent<HTMLElement>,
 ) {
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) return;
+  // Radix can dismiss the timestamp tooltip during capture. Escape still
+  // returns focus to the row if the timestamp is where focus stayed.
+  const escapeFromTime =
+    event.key === "Escape" &&
+    target.matches("[data-library-row-time]") &&
+    target.ownerDocument.activeElement === target;
   if (
-    event.defaultPrevented ||
+    (event.defaultPrevented && !escapeFromTime) ||
     event.altKey ||
     event.ctrlKey ||
     event.metaKey ||
@@ -48,17 +56,16 @@ export function handleLibraryRowTagNavigation(
     event.key !== "Escape"
   )
     return;
-  const target = event.target;
-  if (!(target instanceof HTMLElement)) return;
   const row = target.closest("[data-library-tag-row]");
   const start = row?.querySelector<HTMLElement>("[data-library-row-start]");
   if (!start || !row) return;
   if (event.key === "Escape") {
     if (target === start || !isLibraryRowTagEscape(target)) return;
-    // Radix closes the open tag tooltip without moving off its trigger.
+    // Give open tag disclosures the first Escape and leave focus on the tag.
     if (
-      target.matches('[data-state$="-open"]') ||
-      target.getAttribute("aria-expanded") === "true"
+      !escapeFromTime &&
+      (target.matches('[data-state$="-open"]') ||
+        target.getAttribute("aria-expanded") === "true")
     )
       return;
     start.focus();

@@ -4,19 +4,24 @@
 //! one shape.
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
 
 // Clippy only exempts #[test] functions from the unwrap lint, not their helpers.
 #[allow(clippy::unwrap_used)]
-fn text(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_ticketd"))
+fn invoke(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_ticketd"))
         .args(args)
         .env("HOME", dir)
         .env("XDG_DATA_HOME", dir)
         .env("TICKETD_TEST_WORKSPACE", dir.join("workspace.sqlite3"))
         .current_dir(dir)
         .output()
-        .unwrap();
+        .unwrap()
+}
+
+#[allow(clippy::unwrap_used)]
+fn text(dir: &Path, args: &[&str]) -> String {
+    let output = invoke(dir, args);
     assert!(
         output.status.success(),
         "{args:?}: {}",
@@ -334,5 +339,193 @@ fn cli_filters_named_group_choices_and_empty_values() {
     assert_eq!(
         list_titles(&["list", "--tag", "bug", "--tag", "desktop"]),
         ["Review UI only", "Review bug"]
+    );
+}
+
+#[allow(clippy::unwrap_used)]
+fn scope_review_group(root: &Path) {
+    use ticketd_core::{
+        TagCollection, TicketTagMove, TicketTagMoveDestination, Workspace, WriteRequest,
+    };
+
+    let mut workspace = Workspace::open(root.join("workspace.sqlite3")).unwrap();
+    let group = workspace
+        .create_ticket_tag_group("Review stage", &["draft".into(), "reviewed".into()])
+        .unwrap();
+    let change = TicketTagMove {
+        destination: TicketTagMoveDestination::Scope {
+            id: group.id,
+            scope: [TagCollection::Documents, TagCollection::Files].into(),
+        },
+        tags: vec![],
+    };
+    let preview = workspace.preview_ticket_tag_move(&change).unwrap();
+    workspace
+        .write(
+            Some("scope review group"),
+            WriteRequest::ApplyTicketTagMove {
+                change,
+                basis: preview.basis,
+                choices: vec![],
+            },
+        )
+        .unwrap();
+}
+
+#[test]
+fn cli_document_tags_replace_and_clear_scoped_group_choices_and_filter_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    scope_review_group(root);
+    let guide = json(root, &["document", "create", "--title", "Review runbook"]);
+    let id = guide["id"].as_str().unwrap();
+    let other = json(root, &["document", "create", "--title", "Other runbook"]);
+    let untagged = other["id"].as_str().unwrap();
+
+    for name in ["draft", " RESEARCH ", "reviewed"] {
+        json(root, &["document", "tag", id, name]);
+    }
+    assert_eq!(
+        json(root, &["document", "tags", id]),
+        serde_json::json!(["research", "reviewed"])
+    );
+
+    let legacy = json(root, &["document", "search", "", "--tag", " Research "]);
+    assert_eq!(legacy.as_array().unwrap().len(), 1);
+    assert_eq!(legacy[0]["id"], id);
+    assert_eq!(
+        json(root, &["document", "search", "runbook", "--tag", " "]),
+        serde_json::json!([])
+    );
+    let filtered = json(
+        root,
+        &[
+            "document",
+            "search",
+            "runbook",
+            "--tag",
+            "research",
+            "--tag-group",
+            " REVIEW STAGE ",
+            " REVIEWED ",
+            "--no-tag-in-group",
+            "Review stage",
+        ],
+    );
+    assert_eq!(filtered.as_array().unwrap().len(), 1);
+    assert_eq!(filtered[0]["id"], id);
+
+    json(root, &["document", "tag", id, "reviewed", "--remove"]);
+    assert_eq!(
+        json(root, &["document", "tags", id]),
+        serde_json::json!(["research"])
+    );
+    assert_eq!(
+        json(
+            root,
+            &[
+                "document",
+                "search",
+                "",
+                "--tag-group",
+                "Review stage",
+                "reviewed"
+            ]
+        ),
+        serde_json::json!([])
+    );
+    let recent = json(
+        root,
+        &[
+            "document",
+            "recent",
+            "--tag",
+            "research",
+            "--no-tag-in-group",
+            "Review stage",
+        ],
+    );
+    assert_eq!(recent.as_array().unwrap().len(), 1);
+    assert_eq!(recent[0]["id"], id);
+    let filtered = json(root, &["document", "recent", "--untagged"]);
+    assert_eq!(filtered.as_array().unwrap().len(), 1);
+    assert_eq!(filtered[0]["id"], untagged);
+}
+
+#[test]
+fn cli_filters_attachment_search_before_paging_and_keeps_ticket_groups_scoped() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    scope_review_group(root);
+    let upload = |name: &str| {
+        let path = root.join(name);
+        std::fs::write(&path, b"fixture").unwrap();
+        let upload = json(root, &["attachment", "add", path.to_str().unwrap()]);
+        upload["id"].as_str().unwrap().to_owned()
+    };
+    let capture = upload("capture.txt");
+    let extra = upload("capture extra.txt");
+    let notes = upload("notes.txt");
+
+    for (id, tags) in [
+        (&capture, &["draft", "reviewed", "release", "guides"][..]),
+        (&extra, &["reviewed", "guides"][..]),
+        (&notes, &["reviewed", "release", "guides"][..]),
+    ] {
+        for tag in tags {
+            json(root, &["attachment", "tag", id, tag]);
+        }
+    }
+    assert_eq!(
+        json(root, &["attachment", "tags", &capture]),
+        serde_json::json!(["guides", "release", "reviewed"])
+    );
+    let found = json(
+        root,
+        &[
+            "attachment",
+            "search",
+            "capture",
+            "--tag",
+            " RELEASE ",
+            "--tag",
+            "guides",
+            "--tag-group",
+            "Review stage",
+            "reviewed",
+            "--limit",
+            "1",
+        ],
+    );
+    assert_eq!(found.as_array().unwrap().len(), 1);
+    assert_eq!(found[0]["attachment"]["id"], capture);
+
+    json(
+        root,
+        &["attachment", "tag", &capture, "reviewed", "--remove"],
+    );
+    let empty_choice = json(
+        root,
+        &[
+            "attachment",
+            "search",
+            "capture",
+            "--state",
+            "unused",
+            "--no-tag-in-group",
+            "Review stage",
+        ],
+    );
+    assert_eq!(empty_choice.as_array().unwrap().len(), 1);
+    assert_eq!(empty_choice[0]["attachment"]["id"], capture);
+    assert_eq!(
+        json(root, &["attachment", "search", "--untagged"]),
+        serde_json::json!([])
+    );
+
+    let error = invoke(root, &["list", "--no-tag-in-group", "Review stage"]);
+    assert_eq!(error.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&error.stderr).contains("Review stage' does not apply to Tickets")
     );
 }
