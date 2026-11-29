@@ -1181,10 +1181,10 @@ fn a_manual_refresh_joins_the_scheduled_read_of_the_same_linked_pull_request() {
 }
 
 #[test]
-fn a_shared_rate_limit_is_not_saved_under_another_credential() {
+fn a_shared_rate_limit_visible_on_cache_reads_does_not_survive_restart() {
     use std::sync::{Arc, atomic::AtomicBool};
 
-    use chrono::Utc;
+    use chrono::{TimeDelta, Utc};
 
     use crate::{GithubPullRequestProblem, pull_requests::GithubPullRequestRefresher};
 
@@ -1196,6 +1196,10 @@ fn a_shared_rate_limit_is_not_saved_under_another_credential() {
         let refresher = GithubPullRequestRefresher::new(move || now);
         let other = Arc::new(AtomicBool::new(false));
         let active = other.clone();
+        let limit = Arc::new(AtomicBool::new(false));
+        let limited = limit.clone();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
         let connector = GithubConnector::using_api(
             DEFAULT_API_URL.into(),
             Api::new(
@@ -1207,49 +1211,61 @@ fn a_shared_rate_limit_is_not_saved_under_another_credential() {
                     }))
                 },
                 move |request: &HttpRequest| {
-                    if request.url.ends_with(limited_endpoint) {
+                    counted.fetch_add(1, Ordering::Relaxed);
+                    if limited.load(Ordering::Relaxed) && request.url.ends_with(limited_endpoint) {
                         return Ok(HttpResponse {
                             status: 429,
                             headers: [("retry-after".into(), "30".into())].into(),
                             ..Default::default()
                         });
                     }
-                    Ok(json_response(json!({"login": "reader", "id": 41})))
+                    if request.url.ends_with("/user") {
+                        return Ok(json_response(json!({"login": "reader", "id": 41})));
+                    }
+                    Ok(pull_request_response(Value::Null))
                 },
             ),
         );
-        let read = |refresher: &GithubPullRequestRefresher, mode, github| {
+        let read = |refresher: &GithubPullRequestRefresher, mode, github: &GithubConnector| {
             refresher
                 .read_ticket(&workspace, &ticket.reference, mode, github)
                 .unwrap()
                 .remove(0)
         };
-        assert!(matches!(
-            read(&refresher, GithubPullRequestRead::Refresh, &connector).problem,
-            Some(GithubPullRequestProblem::RateLimited { .. })
-        ));
-
+        let warm = read(&refresher, GithubPullRequestRead::Refresh, &connector);
+        assert!(warm.observation.is_some());
+        limit.store(true, Ordering::Relaxed);
+        let retry = Some(GithubPullRequestProblem::RateLimited {
+            retry_at: Some(now + TimeDelta::seconds(30)),
+        });
+        let limited = read(&refresher, GithubPullRequestRead::Refresh, &connector);
+        assert_eq!(limited.problem, retry);
+        assert_eq!(limited.observation, warm.observation);
+        let before_cache_read = calls.load(Ordering::Relaxed);
+        let reread = read(&refresher, GithubPullRequestRead::Cached, &connector);
+        assert_eq!(reread.problem, retry);
+        assert_eq!(reread.observation, warm.observation);
+        assert_eq!(reread.attempt_order, warm.attempt_order);
         other.store(true, Ordering::Relaxed);
-        assert!(matches!(
-            read(&refresher, GithubPullRequestRead::Refresh, &connector).problem,
-            Some(GithubPullRequestProblem::RateLimited { .. })
-        ));
-        assert!(
-            read(&refresher, GithubPullRequestRead::Cached, &connector)
-                .problem
-                .is_none()
-        );
+        let other_cached = read(&refresher, GithubPullRequestRead::Cached, &connector);
+        assert_eq!(other_cached.problem, retry);
+        assert!(other_cached.observation.is_none());
+        assert_eq!(calls.load(Ordering::Relaxed), before_cache_read);
 
         let restarted = GithubPullRequestRefresher::new(move || now);
-        let online = github("second-fixture-token", |request: &HttpRequest| {
-            if request.url.ends_with("/user") {
-                return Ok(json_response(json!({"login": "other", "id": 42})));
-            }
-            Ok(pull_request_response(Value::Null))
-        });
-        let recovered = read(&restarted, GithubPullRequestRead::Refresh, &online);
-        assert!(recovered.problem.is_none());
-        assert!(recovered.observation.is_some());
+        for token in ["first-fixture-token", "second-fixture-token"] {
+            let online = github(token, |request: &HttpRequest| {
+                if request.url.ends_with("/user") {
+                    return Ok(json_response(json!({"login": "reader", "id": 41})));
+                }
+                Ok(pull_request_response(Value::Null))
+            });
+            let cached = read(&restarted, GithubPullRequestRead::Cached, &online);
+            assert!(cached.problem.is_none());
+            let recovered = read(&restarted, GithubPullRequestRead::Refresh, &online);
+            assert!(recovered.problem.is_none());
+            assert!(recovered.observation.is_some());
+        }
     }
 }
 
@@ -1323,7 +1339,11 @@ fn a_new_revision_is_pending_before_later_pages_and_stays_pending_during_backoff
             .unwrap();
         Ok(HttpResponse {
             status: 429,
-            headers: [("retry-after".into(), "30".into())].into(),
+            headers: [
+                ("x-ratelimit-remaining".into(), "0".into()),
+                ("retry-after".into(), "90".into()),
+            ]
+            .into(),
             ..Default::default()
         })
     });
@@ -1354,15 +1374,15 @@ fn a_new_revision_is_pending_before_later_pages_and_stays_pending_during_backoff
     assert_eq!(checks.revision.as_ref().unwrap().sha, NEXT_SHA);
     assert!(checks.items.is_empty());
     assert_eq!(failure.observation, Some(pending.clone()));
-    let retry_at = started + TimeDelta::seconds(90);
+    let shared_retry_at = started + TimeDelta::seconds(150);
     assert_eq!(
         failure.problem,
         Some(GithubPullRequestProblem::RateLimited {
-            retry_at: Some(retry_at),
+            retry_at: Some(shared_retry_at),
         })
     );
 
-    elapsed.store(89, Ordering::Relaxed);
+    elapsed.store(119, Ordering::Relaxed);
     let paused = github("rate-fixture", |request: &HttpRequest| {
         panic!("requested {} during the provider hold", request.url);
     });
@@ -1380,7 +1400,7 @@ fn a_new_revision_is_pending_before_later_pages_and_stays_pending_during_backoff
             },
         )
         .unwrap();
-    let restarted = GithubPullRequestRefresher::new(move || started + TimeDelta::seconds(89));
+    let restarted = GithubPullRequestRefresher::new(move || started + TimeDelta::seconds(119));
     let other_watch = restarted
         .read_ticket(
             &workspace,
@@ -1390,15 +1410,22 @@ fn a_new_revision_is_pending_before_later_pages_and_stays_pending_during_backoff
         )
         .unwrap()
         .remove(0);
-    assert_eq!(other_watch.problem, failure.problem);
+    let primary_retry_at = started + TimeDelta::seconds(120);
+    let primary_problem = Some(GithubPullRequestProblem::RateLimited {
+        retry_at: Some(primary_retry_at),
+    });
+    assert_eq!(other_watch.problem, primary_problem);
     assert!(other_watch.observation.is_none());
-    assert_eq!(blocked.problem, failure.problem);
+    assert_eq!(blocked.problem, primary_problem);
     assert!(!refresher.tick(&workspace, None, &paused).unwrap());
 
-    elapsed.store(90, Ordering::Relaxed);
+    elapsed.store(120, Ordering::Relaxed);
     assert!(refresher.tick(&workspace, None, &online()).unwrap());
     let recovered = read(&workspace, GithubPullRequestRead::Cached, &online());
-    assert_eq!(recovered.observation.unwrap().last_checked_at, retry_at);
+    assert_eq!(
+        recovered.observation.unwrap().last_checked_at,
+        primary_retry_at
+    );
     assert!(recovered.problem.is_none());
 }
 

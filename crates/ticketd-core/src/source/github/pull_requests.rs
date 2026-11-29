@@ -191,6 +191,12 @@ impl GithubConnector {
         Ok((Self::using_api(self.api_url.clone(), api), fingerprint))
     }
 
+    pub(crate) fn pull_request_shared_retry_after(&self) -> Option<u64> {
+        let api = self.api.as_ref()?;
+        api.shared_retry_after(HOST, &format!("{}/user", self.api_url), Operation::Read)
+            .max(api.shared_retry_after(HOST, &self.graphql_url(), Operation::GraphQl))
+    }
+
     pub(crate) fn matches_pull_request_credential(
         &self,
         login: Option<&str>,
@@ -324,7 +330,12 @@ impl GithubConnector {
                 Ok(response) => response,
                 // Provider-wide failures must reach the refresh coordinator so
                 // it can preserve or revoke the last observation and back off.
-                Err(error @ RequestError::SharedRateLimit(_)) => return Err(error),
+                Err(
+                    error @ (RequestError::SharedRateLimit(_)
+                    | RequestError::CombinedRateLimit { .. }),
+                ) => {
+                    return Err(error);
+                }
                 Err(RequestError::Source(error)) if error.failure_code().interrupts_source() => {
                     return Err(error.into());
                 }
