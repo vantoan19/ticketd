@@ -148,6 +148,8 @@ fn attachment_preview_backups_inspect_and_restore_with_their_chat_data() {
             .execute_batch(
                 "DROP TRIGGER backlink_passages_activity_delete;
                  DROP TABLE backlink_passages;
+                 DROP TABLE attachment_pdf_pages;
+                 DROP TABLE attachment_opens;
                  ALTER TABLE documents DROP COLUMN summary;",
             )
             .unwrap();

@@ -16,9 +16,13 @@ import type { StageKeys } from "./PdfStage";
 import { ViewBar, ViewBarGroup } from "./ViewBar";
 import { useDragPan } from "./use-drag-pan";
 
-/** The room around the picture inside the stage: 20px, and 72px under it for the bar. */
-const PAD = 20;
-const BAR_ROOM = 72;
+/** Insets used by the picture canvas and by Fit, with room for the controls below. */
+const INSET = { top: 28, side: 32, bottom: 76 };
+const PICTURE_INSETS = {
+  "--picture-top": `${INSET.top}px`,
+  "--picture-side": `${INSET.side}px`,
+  "--picture-bottom": `${INSET.bottom}px`,
+} as CSSProperties;
 
 /**
  * A picture in the viewer: it fits inside the stage above the view bar on its own
@@ -30,12 +34,14 @@ export function ImageStage({
   file,
   url,
   onError,
+  onNaturalSize,
   scrollerRef,
   keysRef,
 }: {
   file: Attachment;
   url: string;
   onError: () => void;
+  onNaturalSize?: (size: Size) => void;
   scrollerRef: RefObject<HTMLElement | null>;
   keysRef: StageKeys;
 }) {
@@ -67,9 +73,13 @@ export function ImageStage({
       const visible = stage.clientWidth - inset("Left") - inset("Right");
       setShown(visible);
       setRoom({
-        width: visible - 2 * PAD,
+        width: visible - 2 * INSET.side,
         height:
-          stage.clientHeight - inset("Top") - inset("Bottom") - PAD - BAR_ROOM,
+          stage.clientHeight -
+          inset("Top") -
+          inset("Bottom") -
+          INSET.top -
+          INSET.bottom,
       });
     };
     measure();
@@ -132,7 +142,7 @@ export function ImageStage({
       Math.round(natural.height * scale) > room.height);
   return (
     <>
-      <div className="attachment-picture">
+      <div className="attachment-picture" style={PICTURE_INSETS}>
         <img
           ref={image}
           className="attachment-preview-image"
@@ -145,13 +155,23 @@ export function ImageStage({
           data-dragging={dragging ? "" : undefined}
           style={
             natural
-              ? { width: Math.round(natural.width * scale), height: "auto" }
+              ? {
+                  // Rounding up can push the proportional height past the stage.
+                  width: fitted
+                    ? natural.width * scale
+                    : Math.round(natural.width * scale),
+                  height: "auto",
+                }
               : undefined
           }
           onLoad={(event) => {
             const { naturalWidth: width, naturalHeight: height } =
               event.currentTarget;
-            if (width > 0 && height > 0) setNatural({ width, height });
+            if (width > 0 && height > 0) {
+              const size = { width, height };
+              setNatural(size);
+              onNaturalSize?.(size);
+            }
           }}
           onPointerDown={startPan}
           onClick={() => {
@@ -172,6 +192,7 @@ export function ImageStage({
           <ViewBarGroup label="Zoom">
             <IconButton
               label="Zoom out"
+              size="icon-compact"
               shortcut="-"
               onClick={() => changeZoom(stepZoom(scale, -1))}
             >
@@ -180,6 +201,7 @@ export function ImageStage({
             <span className="view-bar-value">{Math.round(scale * 100)}%</span>
             <IconButton
               label="Zoom in"
+              size="icon-compact"
               shortcut="+"
               onClick={() => changeZoom(stepZoom(scale, 1))}
             >

@@ -19,16 +19,16 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::{
-    Error, activities, attachment_cleanup, attachment_retention, attachments, automation_agents,
-    automation_background, automation_runs, automations, backlinks, change_token, chats, device,
-    document_links, documents, drive, duplicates, embedded_attachments, events, hierarchy, history,
-    inbox, plans, projects, relationships, retry, search, source, sync, tags, ticket_documents,
-    ticket_tag_groups, upload_destination, versions,
+    Error, activities, attachment_cleanup, attachment_current_work, attachment_retention,
+    attachments, automation_agents, automation_background, automation_runs, automations, backlinks,
+    change_token, chats, device, document_links, documents, drive, duplicates,
+    embedded_attachments, events, hierarchy, history, inbox, plans, projects, relationships, retry,
+    search, source, sync, tags, ticket_documents, ticket_tag_groups, upload_destination, versions,
 };
 
 /// The workspace format version this application reads and writes. The next
 /// format change bumps this and adds one step to [`LADDER`]; nothing else holds the number.
-pub const FORMAT_VERSION: i64 = 110;
+pub const FORMAT_VERSION: i64 = 112;
 
 /// One change to what a Workspace stores. The second argument is the format version
 /// the run started from, `0` for a new Workspace.
@@ -188,10 +188,16 @@ const LADDER: [(i64, Step); FORMAT_VERSION as usize] = [
         chats::migrate_credit(tx)
     }),
     (106, |tx, _| backlinks::migrate(tx)),
-    (107, |tx, _| ticket_tag_groups::migrate(tx)),
-    (108, |tx, _| ticket_tag_groups::migrate_appearance(tx)),
-    (109, |tx, _| ticket_tag_groups::migrate_icons(tx)),
-    (110, |tx, _| {
+    (107, |tx, _| {
+        attachment_current_work::migrate_attachment_opens(tx)
+    }),
+    (108, |tx, _| {
+        attachment_current_work::migrate_attachment_pdf_pages(tx)
+    }),
+    (109, |tx, _| ticket_tag_groups::migrate(tx)),
+    (110, |tx, _| ticket_tag_groups::migrate_appearance(tx)),
+    (111, |tx, _| ticket_tag_groups::migrate_icons(tx)),
+    (112, |tx, _| {
         sync::ticket_tags::migrate(tx)?;
         crate::ticket_tag_group_organizing::migrate_removal_receipts(tx)?;
         crate::ticket_tag_moves::migrate_undo_receipts(tx)

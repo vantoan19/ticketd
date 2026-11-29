@@ -7,7 +7,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, params};
 
-/// Strip tag group schema from a populated fixture representing a format before 107.
+/// Strip tag group schema from a populated fixture representing a format before 109.
 pub fn remove_ticket_tag_group_schema(fixture: &Connection) -> rusqlite::Result<()> {
     fixture.execute_batch(
         "DROP TRIGGER IF EXISTS ticket_tag_sync_format_insert;

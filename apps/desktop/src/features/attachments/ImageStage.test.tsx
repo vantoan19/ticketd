@@ -2,7 +2,7 @@
 import { useRef, type KeyboardEvent } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { fitScale } from "./image-layout";
+import { fitScale, type Size } from "./image-layout";
 import { ImageStage } from "./ImageStage";
 import type { Attachment } from "@/lib/api/attachments";
 
@@ -17,12 +17,19 @@ const file: Attachment = {
   locator: "shot-1/bytes/refund-after-fix.png",
 };
 
-function Stage() {
+function Stage({ width, height }: Size) {
   const scroller = useRef<HTMLDivElement>(null);
   const keys = useRef<((event: KeyboardEvent) => void) | null>(null);
   return (
     <div
-      ref={scroller}
+      ref={(node) => {
+        scroller.current = node;
+        if (node)
+          Object.defineProperties(node, {
+            clientWidth: { value: width },
+            clientHeight: { value: height },
+          });
+      }}
       data-testid="stage"
       tabIndex={-1}
       onKeyDown={(event) => keys.current?.(event)}
@@ -38,20 +45,19 @@ function Stage() {
   );
 }
 
-/** A 1600 x 900 picture in a stage with room for 1000 x 400 around it. */
-function loaded() {
-  const view = render(<Stage />);
+function loaded(
+  naturalSize = { width: 1600, height: 900 },
+  stageSize = { width: 1064, height: 504 },
+) {
+  render(<Stage {...stageSize} />);
   const stage = screen.getByTestId("stage");
-  // 1000 wide, 400 tall inside the 20px sides, the 20px top and the 72px under it.
-  Object.defineProperty(stage, "clientWidth", { value: 1040 });
-  Object.defineProperty(stage, "clientHeight", { value: 492 });
   const image = screen.getByRole("img", { name: file.display_name });
-  Object.defineProperty(image, "naturalWidth", { value: 1600 });
-  Object.defineProperty(image, "naturalHeight", { value: 900 });
-  // The stage measures itself when it mounts; a resize makes it measure again.
-  window.dispatchEvent(new Event("resize"));
+  Object.defineProperties(image, {
+    naturalWidth: { value: naturalSize.width },
+    naturalHeight: { value: naturalSize.height },
+  });
   fireEvent.load(image);
-  return { view, stage, image };
+  return { stage, image };
 }
 const zoomOf = () => screen.getByText(/%$/).textContent;
 
@@ -90,6 +96,20 @@ test("clicking the picture toggles between Fit and 100%", () => {
   expect(fit.getAttribute("aria-pressed")).toBe("false");
   fireEvent.click(image);
   expect(fit.getAttribute("aria-pressed")).toBe("true");
+});
+
+test("Fit draws within the available height when the width falls between pixels", () => {
+  const natural = { width: 1040, height: 760 };
+  const { image } = loaded(natural, { width: 1272, height: 777 });
+  fireEvent.click(image);
+  fireEvent.click(screen.getByRole("button", { name: "Fit" }));
+
+  const fittedWidth = Number.parseFloat(image.style.width);
+  const availableHeight = 673;
+  expect(fittedWidth).toBeLessThanOrEqual(
+    natural.width * (availableHeight / natural.height),
+  );
+  expect(zoomOf()).toBe("89%");
 });
 
 test("dragging a zoomed picture pans both axes and keeps the current zoom", () => {

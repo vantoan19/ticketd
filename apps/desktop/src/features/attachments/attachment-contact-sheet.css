@@ -1,0 +1,127 @@
+@import "../../components/ui/surface-roles/attachments-attachment-contact-sheet.css";
+
+.attachment-contact-sheet {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.attachment-contact-sheet .ui-pane-header-title {
+  flex: 1 1 auto;
+}
+.attachment-contact-sheet .ui-pane-header-title > .attachment-contact-heading {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.attachment-contact-heading h2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-contact-sheet .ui-pane-header-actions {
+  flex: none;
+}
+.attachment-contact-heading > :not(h2) {
+  flex: none;
+}
+.attachment-contact-heading > svg {
+  width: 14px;
+  height: 14px;
+}
+.attachment-contact-summary,
+.attachment-contact-caption > small {
+  white-space: nowrap;
+}
+.attachment-contact-summary {
+  align-self: center;
+  margin-inline-end: 4px;
+}
+.attachment-contact-sheet [data-collapsed] .attachment-contact-summary {
+  margin-inline-end: 0;
+}
+.attachment-contact-sheet [data-collapsed] .ui-button-outline {
+  width: 28px;
+  padding-inline: 0;
+}
+.attachment-contact-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  container-type: inline-size;
+}
+.attachment-contact-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 28px 20px;
+  margin: 0;
+  padding: 24px 32px 32px;
+  list-style: none;
+}
+.attachment-contact-grid[data-many] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@container (max-width: 450px) {
+  .attachment-contact-grid[data-many] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.attachment-contact-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.attachment-contact-placeholder {
+  display: grid;
+  aspect-ratio: 4 / 3;
+  margin-block-end: 8px;
+}
+.attachment-contact-placeholder > [data-slot="skeleton"] {
+  border-radius: var(--radius-card);
+}
+.attachment-contact-tile .file-thumb[data-size="contact"] {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+}
+.attachment-contact-tile .file-thumb img {
+  object-fit: cover;
+  object-position: top left;
+}
+.attachment-contact-tile .file-thumb-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.attachment-contact-tile .file-thumb-fallback > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-contact-caption {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+}
+.attachment-contact-caption > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.attachment-contact-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}

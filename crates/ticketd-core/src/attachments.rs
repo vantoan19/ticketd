@@ -98,6 +98,53 @@ pub struct Attachment {
     pub added_at: Option<String>,
 }
 
+/// A browsing category inferred from the original filename, without reading bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttachmentFamily {
+    Image,
+    Audio,
+    Video,
+    Text,
+    Code,
+    Table,
+    Pdf,
+    Archive,
+    File,
+}
+
+pub(crate) fn attachment_extension(filename: &str) -> String {
+    Path::new(filename)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+impl Attachment {
+    pub(crate) fn family(&self) -> AttachmentFamily {
+        AttachmentFamily::from_extension(&attachment_extension(&self.original_filename))
+    }
+}
+
+impl AttachmentFamily {
+    pub(crate) fn from_extension(extension: &str) -> Self {
+        match extension {
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "heic" => {
+                AttachmentFamily::Image
+            }
+            "mp3" | "wav" | "ogg" | "m4a" => AttachmentFamily::Audio,
+            "mp4" | "webm" | "mov" | "ogv" => AttachmentFamily::Video,
+            "txt" | "md" | "log" => AttachmentFamily::Text,
+            "json" | "yaml" | "yml" | "xml" | "html" | "htm" | "har" => AttachmentFamily::Code,
+            "csv" => AttachmentFamily::Table,
+            "pdf" => AttachmentFamily::Pdf,
+            "zip" | "gz" | "tgz" | "tar" | "7z" => AttachmentFamily::Archive,
+            _ => AttachmentFamily::File,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PlanTicketFiles {
     pub reference: String,
@@ -426,7 +473,7 @@ impl Workspace {
     /// Includes completed uploads whose insertion was abandoned; never deletes bytes.
     pub fn attachments(&self, limit: u32, offset: u32) -> Result<Vec<Attachment>, Error> {
         self.recover_uploads()?;
-        let mut stmt = self.connection.prepare("SELECT id, display_name, original_filename, size_bytes, locator, kind, quarantined, added_at, purge_state, EXISTS(SELECT 1 FROM drive_upload_operations u WHERE u.attachment_id=attachments.id) FROM attachments ORDER BY rowid DESC LIMIT ?1 OFFSET ?2")?;
+        let mut stmt = self.connection.prepare(&format!("SELECT {ATTACHMENT_COLUMNS} FROM attachments a ORDER BY a.rowid DESC LIMIT ?1 OFFSET ?2"))?;
         Ok(stmt
             .query_map(params![limit.min(1000), offset], attachment_row)?
             .collect::<Result<Vec<_>, _>>()?)
@@ -436,7 +483,7 @@ impl Workspace {
     pub fn ticket_attachments(&self, reference: &str) -> Result<Vec<Attachment>, Error> {
         self.recover_uploads()?;
         let ticket_id = relationships::id(&self.connection, reference)?;
-        let mut stmt = self.connection.prepare("SELECT a.id, a.display_name, a.original_filename, a.size_bytes, a.locator, a.kind, a.quarantined, a.added_at, a.purge_state, EXISTS(SELECT 1 FROM drive_upload_operations u WHERE u.attachment_id=a.id) FROM attachments a JOIN ticket_attachments t ON t.attachment_id=a.id WHERE t.ticket_id=?1 ORDER BY a.rowid")?;
+        let mut stmt = self.connection.prepare(&format!("SELECT {ATTACHMENT_COLUMNS} FROM attachments a JOIN ticket_attachments t ON t.attachment_id=a.id WHERE t.ticket_id=?1 ORDER BY a.rowid"))?;
         Ok(stmt
             .query_map([ticket_id], attachment_row)?
             .collect::<Result<Vec<_>, _>>()?)
@@ -761,7 +808,11 @@ pub(crate) fn replay_attachment(
     Ok(file)
 }
 
-fn attachment_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Attachment> {
+pub(crate) const ATTACHMENT_COLUMNS: &str =
+    "a.id, a.display_name, a.original_filename, a.size_bytes, a.locator, a.kind, a.quarantined,
+     a.added_at, a.purge_state, EXISTS(SELECT 1 FROM drive_upload_operations u WHERE u.attachment_id = a.id)";
+
+pub(crate) fn attachment_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Attachment> {
     Ok(Attachment {
         id: row.get(0)?,
         display_name: row.get(1)?,

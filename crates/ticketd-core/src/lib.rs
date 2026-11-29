@@ -127,7 +127,16 @@ pub use counts::{SidebarCounts, StatusCounts, TicketPeekCounts};
 mod inbox;
 pub use inbox::{AttentionEntry, InboxAttention, InboxEntry, ReminderState, ReviewState};
 mod activities;
+mod attachment_browse;
+pub use attachment_browse::{AttachmentBrowseCounts, AttachmentBrowseSort, AttachmentBrowseType};
 mod attachment_cleanup;
+mod attachment_current_work;
+pub use attachment_current_work::{
+    AttachmentBrowseRow, AttachmentContactSheetSource, AttachmentCurrentWork,
+    AttachmentFilesSearch, AttachmentSearchSource, AttachmentSearchStack, AttachmentWorkGroup,
+};
+mod attachment_home;
+pub use attachment_home::{AttachmentHome, AttachmentHomePlan};
 mod attachment_library;
 pub use attachment_cleanup::AttachmentCleanupReview;
 pub use attachment_cleanup::RemoteAttachmentRemoval;
@@ -149,7 +158,7 @@ mod embedded_attachments;
 pub mod s3;
 pub use attachment_retention::{AttachmentProtection, AttachmentUsage, DraftRetention};
 pub use attachments::{
-    Attachment, AttachmentKind, AttachmentOpenTarget, AttachmentPurgeState,
+    Attachment, AttachmentFamily, AttachmentKind, AttachmentOpenTarget, AttachmentPurgeState,
     DEFAULT_ATTACHMENT_LIMIT, DISPLAY_NAME_LIMIT, MAX_BACKUP_FILE_BYTES, PlanTicketFiles,
 };
 mod automation_advance;

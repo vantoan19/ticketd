@@ -29,7 +29,11 @@ import "@/features/documents/WorkspaceGraph";
 import "@/features/attachments/AttachmentLibrary";
 import "@/features/automations/AutomationsView";
 import { launch } from "@/components/layout/launch";
-import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
+import {
+  attachmentBrowseFixture,
+  bridgeDefault,
+  unknownCommands,
+} from "@/test/bridge-defaults";
 import { planFlowFixture, planWorkFixture } from "@/test/plan-work-fixture";
 import { syncStatus, syncSettings } from "@/features/sync/sync-fixtures";
 
@@ -254,30 +258,30 @@ afterEach(() => {
   expect(unknown).toEqual([]);
 });
 
-test("Attachments opens from the existing Context navigation without replacing ticket views", async () => {
+test("Files opens from the existing Context navigation without replacing ticket views", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "Attachments" }));
-  expect(
-    await screen.findByRole("heading", { name: "Attachments" }),
-  ).toBeTruthy();
+  const context = await screen.findByRole("navigation", { name: "Context" });
+  fireEvent.click(within(context).getByRole("button", { name: "Files" }));
+  const files = await screen.findByRole("region", { name: "Files" });
+  expect(within(files).getByRole("heading", { name: "Files" })).toBeTruthy();
   // An empty library says so, with no search over nothing (P9).
-  expect(await screen.findByText("No attachments yet")).toBeTruthy();
+  expect(await within(files).findByText("No files yet")).toBeTruthy();
   expect(screen.queryByRole("searchbox", { name: "Search files" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /^All tickets/ }));
-  expect(screen.queryByRole("heading", { name: "Attachments" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Files" })).toBeNull();
 });
 
-test("Storage settings in the Attachments library opens Settings at Files", async () => {
+test("Files settings opens the upload settings", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "Attachments" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Files" }));
   fireEvent.keyDown(
     await screen.findByRole("button", { name: "More library actions" }),
     { key: "Enter" },
   );
   fireEvent.click(
-    await screen.findByRole("menuitem", { name: "Storage settings" }),
+    await screen.findByRole("menuitem", { name: "Files settings" }),
   );
   const nav = await screen.findByRole("navigation", {
     name: "Settings sections",
@@ -894,11 +898,11 @@ test("Settings' way back names the view it returns to", async () => {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  fireEvent.click(screen.getByRole("button", { name: "Attachments" }));
+  fireEvent.click(screen.getByRole("button", { name: "Files" }));
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   // Shell SH-21: it said "Back to tickets" whatever the origin.
-  fireEvent.click(screen.getByRole("button", { name: "Back to Attachments" }));
-  expect(screen.getByRole("heading", { name: "Attachments" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Back to Files" }));
+  expect(screen.getByRole("heading", { name: "Files" })).toBeTruthy();
 });
 
 test("C opens New ticket from anywhere, but not while typing", async () => {
@@ -908,7 +912,7 @@ test("C opens New ticket from anywhere, but not while typing", async () => {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  fireEvent.click(screen.getByRole("button", { name: "Attachments" }));
+  fireEvent.click(screen.getByRole("button", { name: "Files" }));
   const search = document.createElement("input");
   document.body.append(search);
   fireEvent.keyDown(search, { key: "c" });
@@ -917,7 +921,7 @@ test("C opens New ticket from anywhere, but not while typing", async () => {
   fireEvent.keyDown(document.body, { key: "c" });
   expect(screen.getByRole("dialog", { name: "New ticket" })).toBeTruthy();
   expect(
-    screen.getByRole("heading", { name: "Attachments", hidden: true }),
+    screen.getByRole("heading", { name: "Files", hidden: true }),
   ).toBeTruthy();
 });
 
@@ -947,7 +951,7 @@ test("New ticket opens over the current view instead of switching to Tickets", a
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  fireEvent.click(screen.getByRole("button", { name: "Attachments" }));
+  fireEvent.click(screen.getByRole("button", { name: "Files" }));
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
@@ -955,7 +959,7 @@ test("New ticket opens over the current view instead of switching to Tickets", a
   expect(screen.getByRole("dialog", { name: "New ticket" })).toBeTruthy();
   // Behind the dialog, which hides the rest of the window from the tree.
   expect(
-    screen.getByRole("heading", { name: "Attachments", hidden: true }),
+    screen.getByRole("heading", { name: "Files", hidden: true }),
   ).toBeTruthy();
 });
 
@@ -3637,7 +3641,7 @@ test("every icon on the folded rail names itself in a tooltip", async () => {
   const unnamed = within(rail)
     .getAllByRole("button")
     .filter((button) => {
-      // Shell SH-07: Attachments had no tooltip on the folded rail.
+      // Shell SH-07: Files had no tooltip on the folded rail.
       fireEvent.keyDown(document.body, { key: "Tab" });
       act(() => button.focus());
       const shown = screen
@@ -3648,12 +3652,16 @@ test("every icon on the folded rail names itself in a tooltip", async () => {
     })
     .map((button) => button.getAttribute("aria-label") ?? button.textContent);
   expect(unnamed).toEqual([]);
+  const files = within(rail).getByRole("button", { name: "Files" });
+  fireEvent.keyDown(document.body, { key: "Tab" });
+  act(() => files.focus());
+  expect(screen.getByRole("tooltip", { name: "Files" })).toBeTruthy();
 });
 
 test("command palette opens with navigation and returns focus on Escape", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  const opener = await screen.findByRole("button", { name: "Attachments" });
+  const opener = await screen.findByRole("button", { name: "Files" });
   opener.focus();
   fireEvent.keyDown(opener, { key: "k", ctrlKey: true });
   const input = await screen.findByRole(
@@ -3683,6 +3691,26 @@ test("command palette opens with navigation and returns focus on Escape", async 
   await vi.waitFor(() => expect(document.activeElement).toBe(opener));
 });
 
+test("the command palette finds Files by name and by its former name", async () => {
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(<App />);
+  const context = await screen.findByRole("navigation", { name: "Context" });
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  const input = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  fireEvent.change(input, { target: { value: "files" } });
+  expect(screen.getByRole("option", { name: "Files" })).toBeTruthy();
+  fireEvent.change(input, { target: { value: "attachments" } });
+  fireEvent.click(screen.getByRole("option", { name: "Files" }));
+  expect(await screen.findByRole("region", { name: "Files" })).toBeTruthy();
+  expect(
+    within(context)
+      .getByRole("button", { name: "Files" })
+      .getAttribute("aria-current"),
+  ).toBe("page");
+});
+
 test.each([
   ["i", "Inbox"],
   ["a", "All tickets"],
@@ -3691,7 +3719,7 @@ test.each([
 ])("G then %s navigates to %s", async (key, label) => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  await screen.findByRole("button", { name: "Attachments" });
+  await screen.findByRole("button", { name: "Files" });
   fireEvent.keyDown(document.body, { key: "g" });
   fireEvent.keyDown(document.body, { key });
   await vi.waitFor(() =>
@@ -3725,7 +3753,7 @@ test.each(["fv1", "T-FV11", "Unloaded title"])(
       },
     );
     render(<App />);
-    await screen.findByRole("button", { name: "Attachments" });
+    await screen.findByRole("button", { name: "Files" });
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     const input = await screen.findByRole("combobox", {
       name: "Search tickets and destinations",
@@ -3745,7 +3773,7 @@ test.each(["fv1", "T-FV11", "Unloaded title"])(
   },
 );
 
-test.each(["Inbox", "Documents", "Plans", "Settings", "Attachments"])(
+test.each(["Inbox", "Documents", "Plans", "Settings", "Files"])(
   "palette opens over %s and Enter goes to Ready",
   async (view) => {
     bridge.invoke.mockImplementation((command: string) =>
@@ -3870,7 +3898,7 @@ test.each([
   async (interruption) => {
     bridge.invoke.mockImplementation(bridgeDefault);
     render(<App />);
-    await screen.findByRole("button", { name: "Attachments" });
+    await screen.findByRole("button", { name: "Files" });
     fireEvent.keyDown(document.body, { key: "g" });
     fireEvent.keyDown(document.body, interruption);
     fireEvent.keyDown(document.body, { key: "i" });
@@ -3885,7 +3913,7 @@ test.each([
 test("a G sequence expires after one second", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  await screen.findByRole("button", { name: "Attachments" });
+  await screen.findByRole("button", { name: "Files" });
   vi.useFakeTimers();
   fireEvent.keyDown(document.body, { key: "g" });
   await act(async () => vi.advanceTimersByTimeAsync(1001));
@@ -7637,7 +7665,7 @@ test("palette opens a named active Plan through the workspace navigation", async
       : bridgeDefault(command, args),
   );
   render(<App />);
-  await screen.findByRole("button", { name: /Attachments/ });
+  await screen.findByRole("button", { name: "Files" });
   fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
   const input = await screen.findByRole("combobox", {
     name: "Search tickets and destinations",
@@ -8413,7 +8441,7 @@ test("New Chat exposes its complete current pick before the first message", asyn
   expect(client.created).toHaveLength(0);
 });
 
-test("Attachments folds search in its header and shares the Documents navigator keys and return focus", async () => {
+test("Files folds search in its header and shares the Documents navigator keys and return focus", async () => {
   const files = ["icon.png", "notes.txt"].map((name, index) => ({
     id: `library-${index}`,
     display_name: name,
@@ -8428,27 +8456,24 @@ test("Attachments folds search in its header and shares the Documents navigator 
       command: string,
       args: { id?: string; query?: { search: string } } = {},
     ) => {
+      if (command === "browse_attachments")
+        return files.map((file) => attachmentBrowseFixture(file, "file"));
       if (command === "search_attachments")
-        return files
-          .filter((file) =>
-            file.display_name.includes(args.query?.search ?? ""),
-          )
-          .map((attachment) => ({
-            attachment,
-            related: false,
-            usage: {
-              eligible: false,
-              legacy_drafts_pending: false,
-              protections: [
-                {
-                  kind: "ticket_attachment",
-                  owner: "ticket",
-                  ticket_id: "ticket",
-                  trashed: false,
-                },
-              ],
-            },
-          }));
+        return files.map((attachment) => ({
+          attachment,
+          related: false,
+          usage: {
+            eligible: false,
+            legacy_drafts_pending: false,
+            protections: [],
+          },
+        }));
+      if (command === "search_files") {
+        const names = files
+          .filter(({ display_name }) => display_name.includes("notes"))
+          .map((file) => attachmentBrowseFixture(file, "text"));
+        return { names, homes: [], names_count: names.length, work_count: 0 };
+      }
       if (command === "attachment_preview")
         return {
           attachment: files.find((file) => file.id === args.id),
@@ -8464,17 +8489,18 @@ test("Attachments folds search in its header and shares the Documents navigator 
     },
   );
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "Attachments" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Files" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "icon.png" });
   const header = screen
-    .getByRole("heading", { name: "Attachments" })
+    .getByRole("heading", { name: "Files" })
     .closest("header")!;
   fireEvent.click(within(header).getByRole("button", { name: "Search files" }));
   const search = within(header).getByRole("searchbox", {
     name: "Search files",
   });
   fireEvent.change(search, { target: { value: "notes" } });
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(screen.queryByRole("button", { name: "icon.png" })).toBeNull(),
   );
   fireEvent.keyDown(search, { key: "Escape" });
@@ -8488,18 +8514,27 @@ test("Attachments folds search in its header and shares the Documents navigator 
   fireEvent.keyDown(second, { key: "Enter" });
   const preview = await screen.findByRole("region", { name: "notes.txt" });
   await within(preview).findByText("Launch checklist");
-  fireEvent.click(within(preview).getByRole("button", { name: "Open file" }));
+  const openFile = within(preview).getByRole("button", { name: "Open file" });
+  openFile.focus();
+  fireEvent.click(openFile);
   await vi.waitFor(() =>
     expect(bridge.invoke).toHaveBeenCalledWith("open_attachment", {
       id: "library-1",
     }),
   );
-  fireEvent.click(
-    within(preview).getByRole("button", { name: "Back to Attachments" }),
-  );
+  fireEvent.keyDown(openFile, { key: "Escape" });
+  expect(screen.queryByRole("region", { name: "notes.txt" })).toBeNull();
   expect(document.activeElement).toBe(second);
   fireEvent.keyDown(second, { key: "Enter" });
   const reopened = await screen.findByRole("region", { name: "notes.txt" });
+  fireEvent.keyDown(reopened, { key: "k", ctrlKey: true });
+  const palette = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  fireEvent.change(palette, { target: { value: "attachments" } });
+  expect(screen.getByRole("option", { name: /Back to Files/ })).toBeTruthy();
+  fireEvent.keyDown(palette, { key: "Escape" });
+  await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   fireEvent.keyDown(
     within(reopened).getByRole("heading", { name: "notes.txt" }),
     { key: "." },
@@ -8514,14 +8549,12 @@ test("Attachments folds search in its header and shares the Documents navigator 
   );
   expect(document.activeElement).toBe(second);
   expect(
-    screen.getByText(
-      "Drop files anywhere on a ticket or Document to attach them. They are kept on this computer.",
-    ),
-  ).toBeTruthy();
+    screen.queryByText(/Drop files anywhere on a ticket or Document/),
+  ).toBeNull();
 });
 
 test.each(["missing", "quarantined", "unavailable"])(
-  "Attachments keeps %s recovery and Used in navigation in the preview",
+  "Files keeps %s recovery and Used in navigation in the preview",
   async (state) => {
     let restored = false;
     let retry = false;
@@ -8536,22 +8569,21 @@ test.each(["missing", "quarantined", "unavailable"])(
     });
     const owner = bulkTicket(1, { title: "Attachment owner" });
     bridge.invoke.mockImplementation(
-      (command: string, args: { id?: string; reference?: string } = {}) => {
+      (
+        command: string,
+        args: { id?: string; reference?: string; quarantined?: boolean } = {},
+      ) => {
         if (command === "find_tickets") return [owner];
         if (command === "show_ticket") return owner;
-        if (command === "search_attachments")
-          return [
-            {
-              attachment: file(),
-              related: false,
-              missing: state === "missing",
-              usage: {
-                eligible: false,
-                legacy_drafts_pending: false,
-                protections: [],
-              },
-            },
-          ];
+        if (command === "attachment_browse_counts")
+          return {
+            ...(bridgeDefault(command) as object),
+            quarantined: Number(file().quarantined),
+          };
+        if (command === "browse_attachments")
+          return Boolean(args.quarantined) === file().quarantined
+            ? [attachmentBrowseFixture(file(), "text")]
+            : [];
         if (command === "attachment_preview")
           return {
             attachment: file(),
@@ -8589,7 +8621,18 @@ test.each(["missing", "quarantined", "unavailable"])(
       },
     );
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Attachments" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Files" }));
+    if (state === "quarantined") {
+      fireEvent.pointerDown(
+        await screen.findByRole("button", { name: "More library actions" }),
+        { button: 0, ctrlKey: false },
+      );
+      fireEvent.click(
+        await screen.findByRole("menuitem", { name: /^Quarantine/ }),
+      );
+    } else {
+      fireEvent.click(await screen.findByRole("radio", { name: "Recent" }));
+    }
     fireEvent.click(await screen.findByRole("button", { name: "notes.txt" }));
     const pane = await screen.findByRole("region", { name: "notes.txt" });
     const stage = pane.querySelector(".attachment-preview-stage");
@@ -8621,8 +8664,14 @@ test.each(["missing", "quarantined", "unavailable"])(
       await within(pane).findByText("Recovered preview");
     }
     expect(pane.querySelector(".attachment-preview-stage")).toBe(stage);
+    const details = within(pane).getByRole("button", { name: "Details" });
+    if (details.getAttribute("aria-pressed") !== "true")
+      fireEvent.click(details);
+    const detailsPanel = await within(pane).findByRole("complementary", {
+      name: "Details",
+    });
     fireEvent.click(
-      await within(pane).findByRole("button", {
+      within(detailsPanel).getByRole("button", {
         name: "T-KQ1 · Attachment owner",
       }),
     );
@@ -11519,7 +11568,7 @@ test("an unknown Plan archive failure keeps raw diagnostics behind Details on th
 test.each([
   ["All tickets", "find_tickets"],
   ["Documents", "recent_documents"],
-  ["Attachments", "search_attachments"],
+  ["Files", "current_work_attachments"],
 ] as const)(
   "%s keeps its initial count unknown through failure and recovers to known empty",
   async (name, read) => {
@@ -11827,7 +11876,7 @@ test("supporting Document open failure survives an unrelated browse success and 
   ).toEqual([{ id: doc.id }, { id: doc.id }]);
 });
 
-test.each(["All tickets", "Plans", "Documents", "Attachments"] as const)(
+test.each(["All tickets", "Plans", "Documents", "Files"] as const)(
   "%s retains known content and counts when a background read fails",
   async (name) => {
     // Documents opens on Current work here, its own read.
@@ -11848,7 +11897,7 @@ test.each(["All tickets", "Plans", "Documents", "Attachments"] as const)(
       "All tickets": "find_tickets",
       Plans: "list_plans",
       Documents: "current_work_documents",
-      Attachments: "search_attachments",
+      Files: "current_work_attachments",
     }[name];
     bridge.invoke.mockImplementation((command: string, args) => {
       if (command === read && fail) throw new Error("Cached read unavailable");
@@ -11872,18 +11921,37 @@ test.each(["All tickets", "Plans", "Documents", "Attachments"] as const)(
           unlinked: 0,
           trashed: 0,
         };
-      if (command === "search_attachments")
-        return [
-          {
-            attachment: file,
-            related: false,
-            usage: {
-              eligible: false,
-              legacy_drafts_pending: false,
-              protections: [],
+      if (command === "current_work_attachments")
+        return {
+          groups: [
+            {
+              plan: null,
+              files: [
+                {
+                  attachment: file,
+                  family: "text",
+                  home: {
+                    kind: "document",
+                    id: "cached-doc",
+                    title: "Cached Document",
+                    plan: null,
+                    spec: false,
+                  },
+                  used_in: 1,
+                  legacy_drafts_pending: false,
+                  pdf_pages: null,
+                  missing: false,
+                  opened: true,
+                  last_opened_at: "2026-11-28T00:00:00.000Z",
+                },
+              ],
             },
-          },
-        ];
+          ],
+          current: 1,
+          finished: 0,
+          unused: 0,
+          unused_size_bytes: 0,
+        };
       return bridgeDefault(command, args);
     });
     vi.useFakeTimers();
@@ -11910,7 +11978,7 @@ test.each(["All tickets", "Plans", "Documents", "Attachments"] as const)(
           "All tickets": "Cached ticket",
           Plans: "Cached Plan",
           Documents: "Cached Document",
-          Attachments: "cached.txt",
+          Files: "cached.txt",
         }[name],
       ).length,
     ).toBeGreaterThan(0);
@@ -12220,18 +12288,8 @@ test("Document History and Attachment Cleanup return keyboard focus to their mou
     )
       return [];
     if (command === "document_version") return [doc.updated_at, false];
-    if (command === "search_attachments")
-      return [
-        {
-          attachment: file,
-          related: false,
-          usage: {
-            eligible: true,
-            protections: [],
-            legacy_drafts_pending: false,
-          },
-        },
-      ];
+    if (command === "browse_attachments")
+      return [attachmentBrowseFixture(file, "text")];
     return bridgeDefault(command, args);
   });
   render(<App />);
@@ -12246,13 +12304,14 @@ test("Document History and Attachment Cleanup return keyboard focus to their mou
   await screen.findByRole("dialog", { name: "History" });
   await user.keyboard("{Escape}");
   await vi.waitFor(() => expect(document.activeElement).toBe(actions));
-  await user.click(screen.getByRole("button", { name: "Attachments" }));
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  await user.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: file.display_name });
   const more = screen.getByRole("button", { name: "More library actions" });
   more.focus();
   await user.keyboard("{Enter}");
   await user.click(
-    await screen.findByRole("menuitem", { name: "Clean up unused files…" }),
+    await screen.findByRole("menuitem", { name: /^Clean up unused files…/ }),
   );
   const dialog = await screen.findByRole("dialog", {
     name: "Clean up unused files",
@@ -12389,18 +12448,8 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
   };
   let fail = true;
   bridge.invoke.mockImplementation((command: string, args) => {
-    if (command === "search_attachments")
-      return [
-        {
-          attachment: file,
-          related: false,
-          usage: {
-            eligible: false,
-            protections: [],
-            legacy_drafts_pending: false,
-          },
-        },
-      ];
+    if (command === "browse_attachments")
+      return [attachmentBrowseFixture(file, "text")];
     if (command === "attachment_preview")
       return {
         attachment: file,
@@ -12422,7 +12471,8 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
     return bridgeDefault(command, args);
   });
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Attachments" }));
+  await user.click(await screen.findByRole("button", { name: "Files" }));
+  await user.click(screen.getByRole("radio", { name: "Recent" }));
   await user.click(
     await screen.findByRole("button", { name: file.display_name }),
   );
@@ -13251,18 +13301,8 @@ test("conditional History, Cleanup and Restore dialogs keep their owner through 
       )
         return [];
       if (command === "document_version") return [doc.updated_at, false];
-      if (command === "search_attachments")
-        return [
-          {
-            attachment: file,
-            related: false,
-            usage: {
-              eligible: true,
-              protections: [],
-              legacy_drafts_pending: false,
-            },
-          },
-        ];
+      if (command === "browse_attachments")
+        return [attachmentBrowseFixture(file, "text")];
       if (command === "restore_points")
         return {
           points: [
@@ -13322,13 +13362,14 @@ test("conditional History, Cleanup and Restore dialogs keep their owner through 
     finishExit(overlay);
     await vi.waitFor(() => expect(history.isConnected).toBe(false));
     await vi.waitFor(() => expect(document.activeElement).toBe(actions));
-    await user.click(screen.getByRole("button", { name: "Attachments" }));
+    await user.click(screen.getByRole("button", { name: "Files" }));
+    await user.click(screen.getByRole("radio", { name: "Recent" }));
     await screen.findByRole("button", { name: file.display_name });
     const more = screen.getByRole("button", { name: "More library actions" });
     more.focus();
     await user.keyboard("{Enter}");
     const cleanupItem = await screen.findByRole("menuitem", {
-      name: "Clean up unused files…",
+      name: /^Clean up unused files…/,
     });
     const cleanupMenu = screen.getByRole("menu");
     await user.click(cleanupItem);

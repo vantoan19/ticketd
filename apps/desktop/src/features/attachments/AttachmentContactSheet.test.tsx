@@ -1,0 +1,621 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { invoke } from "@tauri-apps/api/core";
+import { afterEach, expect, test, vi } from "vitest";
+import { DocumentNavigation } from "@/features/documents/navigation";
+import { TicketNavigation } from "@/features/tickets/navigation";
+import type {
+  AttachmentBrowseRow,
+  AttachmentHome,
+} from "@/lib/api/attachments";
+import { Visibility } from "@/lib/workspace-reads";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { bridgeDefault } from "@/test/bridge-defaults";
+import { AttachmentContactSheet } from "./AttachmentContactSheet";
+import { AttachmentLibrary } from "./AttachmentLibrary";
+import { AttachmentPreview } from "./AttachmentPreview";
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(),
+  convertFileSrc: (path: string) => path,
+}));
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  vi.resetAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const ticket: AttachmentHome = {
+  kind: "ticket",
+  id: "ticket-id",
+  reference: "T-KQ12",
+  title: "Compare release evidence",
+  status: "In review",
+  plan: null,
+};
+const rows = [
+  "Before light",
+  "After light",
+  "Before dark",
+  "After dark",
+  "Release notes",
+].map((name, index): AttachmentBrowseRow => ({
+  attachment: {
+    id: String(index),
+    display_name: name,
+    original_filename: index === 4 ? "notes.pdf" : `${index}.png`,
+    size_bytes: 1024,
+    kind: "local_snapshot",
+    locator: `${index}/bytes/${index}.png`,
+  },
+  family: index === 4 ? "pdf" : "image",
+  home: ticket,
+  used_in: 1,
+  pdf_pages: null,
+  missing: false,
+  opened: false,
+  last_opened_at: null,
+  legacy_drafts_pending: false,
+}));
+
+function serveFiles(home: AttachmentHome = ticket) {
+  const homeRows = rows.map((row) => ({ ...row, home }));
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    switch (command) {
+      case "current_work_attachments":
+        return {
+          groups: [{ plan: null, files: homeRows.slice(0, 4).reverse() }],
+          current: 4,
+          finished: 0,
+          unused: 0,
+          unused_size_bytes: 0,
+        };
+      case "search_attachments":
+        return [];
+      case "search_files":
+        return {
+          names: [],
+          homes:
+            args && "search" in args && args.search === "release"
+              ? [
+                  {
+                    source: {
+                      kind: "plan",
+                      id: "plan-1",
+                      title: "Release checklist",
+                    },
+                    files: homeRows.slice(0, 4),
+                  },
+                ]
+              : [],
+          names_count: 0,
+          work_count:
+            args && "search" in args && args.search === "release" ? 4 : 0,
+        };
+      case "attachment_home_set":
+      case "attachment_contact_sheet":
+        return homeRows;
+      case "attachment_browse_counts":
+        return {
+          all: 5,
+          pictures: 4,
+          pdfs: 1,
+          reports: 0,
+          text: 0,
+          archives: 0,
+          video: 0,
+          quarantined: 0,
+        };
+      case "attachment_availability":
+        return [];
+      case "record_attachment_open":
+        return "2026-11-28T00:00:00.000Z";
+      case "attachment_workspace_id":
+        return "workspace-id";
+      case "attachment_preview": {
+        const row = homeRows.find(
+          ({ attachment }) => args && "id" in args && attachment.id === args.id,
+        );
+        if (!row) throw new Error("Unknown file");
+        return {
+          attachment: row.attachment,
+          home: row.home,
+          status: "available",
+          media_type: "image/png",
+          message: null,
+          can_open: true,
+          usage: { total: 0, entries: [], legacy_drafts_pending: false },
+        };
+      }
+      default:
+        return bridgeDefault(command);
+    }
+  });
+}
+
+test("contact sheet Copy link and Copy file names show visible confirmation", async () => {
+  serveFiles();
+  const user = userEvent.setup();
+  const write = vi.spyOn(navigator.clipboard, "writeText");
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Compare release evidence, 4 files",
+    }),
+  );
+  await screen.findByRole("list", { name: "Contact sheet files" });
+
+  for (const [label, message, value] of [
+    ["Copy link", "Copied link", "ticketd://ticket/T-KQ12"],
+    [
+      "Copy file names",
+      "Copied file names",
+      rows.map(({ attachment }) => attachment.display_name).join("\n"),
+    ],
+  ] as const) {
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: label }));
+    const confirmation = await screen.findByRole("status", { name: "" });
+    expect(confirmation.textContent).toContain(message);
+    expect(confirmation.closest(".sr-only")).toBeNull();
+    expect(write).toHaveBeenLastCalledWith(value);
+  }
+});
+
+test("a contact sheet catches up once when shown and keeps its tiles if that read fails", async () => {
+  serveFiles();
+  const serve = vi.mocked(invoke).getMockImplementation()!;
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce(rows)
+    .mockRejectedValueOnce(new Error("The Workspace is busy"))
+    .mockResolvedValue(rows.slice(0, 4));
+  vi.mocked(invoke).mockImplementation((command, args) =>
+    command === "attachment_contact_sheet" ? read() : serve(command, args),
+  );
+  const signal = fakeChangeSignal();
+  const view = (hidden: boolean) => (
+    <TestReads signal={signal}>
+      <Visibility hidden={hidden}>
+        <AttachmentLibrary />
+      </Visibility>
+    </TestReads>
+  );
+  const { rerender } = render(view(false));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Compare release evidence, 4 files",
+    }),
+  );
+  const sheet = screen.getByRole("region", { name: "Contact sheet" });
+  await within(sheet).findByRole("button", { name: "Release notes" });
+  expect(read).toHaveBeenCalledTimes(1);
+
+  rerender(view(true));
+  await act(async () => {
+    signal.change();
+    signal.change();
+  });
+  expect(read).toHaveBeenCalledTimes(1);
+  rerender(view(false));
+  const failure = await within(sheet).findByRole("alert");
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(
+    within(sheet).getByRole("button", { name: "Release notes" }),
+  ).toBeTruthy();
+
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(within(sheet).queryByRole("alert")).toBeNull());
+  expect(
+    within(sheet).queryByRole("button", { name: "Release notes" }),
+  ).toBeNull();
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+test("a stack shows its complete contact sheet in home order and a tile opens its file and stack", async () => {
+  serveFiles();
+  const openTicket = vi.fn();
+  render(
+    <TicketNavigation.Provider value={openTicket}>
+      <AttachmentLibrary />
+    </TicketNavigation.Provider>,
+    { wrapper: TestReads },
+  );
+
+  const stack = await screen.findByRole("button", {
+    name: "Compare release evidence, 4 files",
+  });
+  fireEvent.click(stack);
+  const tiles = await screen.findByRole("list", {
+    name: "Contact sheet files",
+  });
+  expect(stack.getAttribute("aria-expanded")).toBe("false");
+  expect(
+    within(tiles)
+      .getAllByRole("button")
+      .map((tile) => tile.getAttribute("aria-label")),
+  ).toEqual([
+    "Before light",
+    "After light",
+    "Before dark",
+    "After dark",
+    "Release notes",
+  ]);
+  expect(screen.getByText("5 files · 5 KB")).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith("attachment_contact_sheet", {
+    source: { kind: "ticket", id: ticket.id },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Open ticket" }));
+  expect(openTicket).toHaveBeenCalledWith("T-KQ12");
+
+  fireEvent.click(within(tiles).getByRole("button", { name: "Before dark" }));
+  expect(
+    await screen.findByRole("heading", { name: "Before dark" }),
+  ).toBeTruthy();
+  expect(stack.getAttribute("aria-expanded")).toBe("true");
+  expect(
+    screen
+      .getByRole("button", { name: "Before dark" })
+      .getAttribute("aria-current"),
+  ).toBe("true");
+});
+
+test("the contact sheet keeps the selected ticket when its opening file moves", async () => {
+  serveFiles();
+  const serve = vi.mocked(invoke).getMockImplementation()!;
+  const moved = rows.find(({ attachment }) => attachment.id === "3")!;
+  const otherHome = {
+    ...ticket,
+    id: "another-ticket",
+    title: "Another ticket",
+    reference: "T-OTHER",
+  };
+  let remaining = rows.filter((row) => row !== moved);
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_contact_sheet") {
+      expect(args).toEqual({ source: { kind: "ticket", id: ticket.id } });
+      return remaining;
+    }
+    if (command === "attachment_home_set")
+      return [{ ...moved, home: otherHome }];
+    return serve(command, args);
+  });
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <AttachmentLibrary />
+    </TestReads>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Compare release evidence, 4 files",
+    }),
+  );
+  const sheet = within(screen.getByRole("region", { name: "Contact sheet" }));
+  const tiles = await sheet.findByRole("list", { name: "Contact sheet files" });
+  expect(
+    sheet.getByRole("heading", { name: /Compare release evidence/ }),
+  ).toBeTruthy();
+  expect(
+    within(tiles).queryByRole("button", {
+      name: moved.attachment.display_name,
+    }),
+  ).toBeNull();
+
+  fireEvent.click(sheet.getByRole("button", { name: "Go through all" }));
+  const viewer = await screen.findByRole("dialog", { name: "Before light" });
+  expect(within(viewer).getByText("1 of 4")).toBeTruthy();
+  fireEvent.click(within(viewer).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  remaining = [];
+  act(() => signal.change());
+  expect(await sheet.findByText("No files in this home")).toBeTruthy();
+  expect(
+    sheet.getByRole("heading", { name: /Compare release evidence/ }),
+  ).toBeTruthy();
+});
+
+test("the file crumb opens a contact sheet and Go through all walks its ordered files", async () => {
+  serveFiles();
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+
+  const stack = await screen.findByRole("button", {
+    name: "Compare release evidence, 4 files",
+  });
+  fireEvent.keyDown(stack, { key: "ArrowRight" });
+  fireEvent.click(screen.getByRole("button", { name: "After dark" }));
+  const pane = screen.getByRole("region", { name: "File preview" });
+  fireEvent.click(await within(pane).findByRole("button", { name: /T-KQ12/ }));
+  const go = await screen.findByRole("button", { name: "Go through all" });
+  await screen.findByRole("list", { name: "Contact sheet files" });
+
+  go.focus();
+  fireEvent.click(go);
+  const viewer = await screen.findByRole("dialog", { name: "Before light" });
+  expect(within(viewer).getByText("1 of 5")).toBeTruthy();
+  fireEvent.keyDown(viewer, { key: "j" });
+  expect(
+    await within(viewer).findByRole("heading", { name: "After light" }),
+  ).toBeTruthy();
+  expect(within(viewer).getByText("2 of 5")).toBeTruthy();
+  fireEvent.keyDown(viewer, { key: "k" });
+  expect(
+    await within(viewer).findByRole("heading", { name: "Before light" }),
+  ).toBeTruthy();
+  fireEvent.click(within(viewer).getByRole("button", { name: "Close" }));
+  expect(
+    await screen.findByRole("list", { name: "Contact sheet files" }),
+  ).toBeTruthy();
+  await waitFor(() => expect(document.activeElement).toBe(go));
+});
+
+test("the viewer crumb shows the complete Document home and any tile can open in the same viewer", async () => {
+  const document: AttachmentHome = {
+    kind: "document",
+    id: "doc-id",
+    title: "Release notes",
+    spec: false,
+    plan: null,
+  };
+  serveFiles(document);
+  const openDocument = vi.fn();
+  const close = vi.fn();
+  render(
+    <DocumentNavigation.Provider value={openDocument}>
+      <AttachmentPreview target={{ id: "1" }} onClose={close} />
+    </DocumentNavigation.Provider>,
+    { wrapper: TestReads },
+  );
+
+  const viewer = await screen.findByRole("dialog", { name: "After light" });
+  fireEvent.click(
+    await within(viewer).findByRole("button", { name: document.title }),
+  );
+  const tiles = await within(viewer).findByRole("list", {
+    name: "Contact sheet files",
+  });
+  expect(within(tiles).getAllByRole("button")).toHaveLength(5);
+  expect(invoke).toHaveBeenCalledWith("attachment_contact_sheet", {
+    source: { kind: "document", id: document.id },
+  });
+  fireEvent.click(within(tiles).getByRole("button", { name: "Before dark" }));
+  expect(
+    await within(viewer).findByRole("heading", { name: "Before dark" }),
+  ).toBeTruthy();
+  expect(within(viewer).getByText("3 of 5")).toBeTruthy();
+  expect(close).not.toHaveBeenCalled();
+
+  fireEvent.click(
+    await within(viewer).findByRole("button", { name: document.title }),
+  );
+  fireEvent.click(
+    within(viewer).getByRole("button", { name: "Open Document" }),
+  );
+  expect(openDocument).toHaveBeenCalledWith(document.id);
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+});
+
+function mockNarrowViewport() {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        this.callback(
+          [
+            {
+              target,
+              contentRect: new DOMRect(0, 0, 360, 640),
+              contentBoxSize: [],
+              borderBoxSize: [],
+              devicePixelContentBoxSize: [],
+            },
+          ],
+          this,
+        );
+      }
+      disconnect() {}
+      unobserve() {}
+    },
+  );
+}
+
+test("a narrow contact sheet takes the pane and Back to Files restores its stack focus", async () => {
+  mockNarrowViewport();
+  serveFiles();
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+
+  const stack = await screen.findByRole("button", {
+    name: "Compare release evidence, 4 files",
+  });
+  stack.focus();
+  await userEvent.setup().keyboard("{Enter}");
+  const sheet = screen.getByRole("region", { name: "Contact sheet" });
+  expect(screen.queryByRole("region", { name: "Files" })).toBeNull();
+  await within(sheet).findByRole("list", { name: "Contact sheet files" });
+  expect(document.activeElement).toBe(
+    within(sheet).getByRole("heading", { name: ticket.title }),
+  );
+  fireEvent.click(within(sheet).getByRole("button", { name: "Back to Files" }));
+  expect(screen.queryByRole("region", { name: "Contact sheet" })).toBeNull();
+  expect(document.activeElement).toBe(stack);
+});
+
+test("Back to Files keeps the original Recent row after visiting tiles beyond the first page", async () => {
+  mockNarrowViewport();
+  serveFiles();
+  const original = rows[0]!;
+  const firstPage = [
+    original,
+    ...Array.from({ length: 49 }, (_, index) => {
+      const name = `Other file ${index}.png`;
+      return {
+        ...original,
+        attachment: {
+          ...original.attachment,
+          id: name,
+          display_name: name,
+          original_filename: name,
+        },
+        home: null,
+        used_in: 0,
+      };
+    }),
+  ];
+  const serve = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "browse_attachments" && args && "offset" in args)
+      return args.offset === 0 ? firstPage : rows.slice(1);
+    return serve(command, args);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  const row = await screen.findByRole("button", { name: "Before light" });
+  expect(screen.queryByRole("button", { name: "Release notes" })).toBeNull();
+  fireEvent.click(row);
+  for (const name of ["Release notes", "After light"]) {
+    const pane = screen.getByRole("region", { name: "File preview" });
+    fireEvent.click(
+      await within(pane).findByRole("button", { name: /T-KQ12/ }),
+    );
+    const tiles = await screen.findByRole("list", {
+      name: "Contact sheet files",
+    });
+    fireEvent.click(within(tiles).getByRole("button", { name }));
+    await screen.findByRole("heading", { name });
+  }
+
+  const preview = screen.getByRole("region", { name: "File preview" });
+  fireEvent.click(
+    within(preview).getByRole("button", { name: "Back to Files" }),
+  );
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Before light" }),
+  );
+});
+
+test("a filtered Plan stack opens and walks the whole set, then restores focus after opening a file outside the filter", async () => {
+  mockNarrowViewport();
+  serveFiles({
+    ...ticket,
+    plan: { id: "plan-1", name: "Release checklist", archived: false },
+  });
+  const openPlan = vi.fn();
+  render(<AttachmentLibrary onOpenPlan={openPlan} />, { wrapper: TestReads });
+  fireEvent.pointerDown(
+    await screen.findByRole("button", { name: "More library actions" }),
+    { button: 0, ctrlKey: false },
+  );
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: /^Pictures\s*4$/ }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Search files" }));
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search files" }), {
+    target: { value: "release" },
+  });
+  const stack = await screen.findByRole("button", {
+    name: "Release checklist, 4 files",
+  });
+  fireEvent.click(stack);
+  const sheet = screen.getByRole("region", { name: "Contact sheet" });
+  const tiles = await within(sheet).findByRole("list", {
+    name: "Contact sheet files",
+  });
+  expect(within(tiles).getAllByRole("button")).toHaveLength(5);
+  expect(invoke).toHaveBeenCalledWith(
+    "search_files",
+    expect.objectContaining({ fileType: "pictures" }),
+  );
+  expect(invoke).toHaveBeenCalledWith("attachment_contact_sheet", {
+    source: { kind: "plan", id: "plan-1" },
+  });
+  fireEvent.click(within(sheet).getByRole("button", { name: "Open Plan" }));
+  expect(openPlan).toHaveBeenCalledWith("plan-1");
+
+  fireEvent.click(
+    within(sheet).getByRole("button", { name: "Go through all" }),
+  );
+  const viewer = await screen.findByRole("dialog", { name: "Before light" });
+  expect(within(viewer).getByText("1 of 5")).toBeTruthy();
+  fireEvent.click(within(viewer).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  fireEvent.click(within(tiles).getByRole("button", { name: "Release notes" }));
+  const pane = screen.getByRole("region", { name: "File preview" });
+  expect(
+    await within(pane).findByRole("heading", { name: "Release notes" }),
+  ).toBeTruthy();
+  fireEvent.click(within(pane).getByRole("button", { name: "Back to Files" }));
+  expect(screen.queryByRole("button", { name: "Release notes" })).toBeNull();
+  expect(stack.getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(stack);
+});
+
+test("Back focuses the search input when the originating stack is gone", async () => {
+  serveFiles();
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("button", { name: "Search files" }));
+  const field = screen.getByRole("searchbox", { name: "Search files" });
+  fireEvent.change(field, { target: { value: "release" } });
+  const stack = await screen.findByRole("button", {
+    name: "Release checklist, 4 files",
+  });
+  fireEvent.click(stack);
+  await screen.findByRole("list", { name: "Contact sheet files" });
+
+  fireEvent.change(field, { target: { value: "new query" } });
+  await screen.findByText("No files match “new query”");
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Contact sheet" })).getByRole(
+      "button",
+      { name: "Back to Files" },
+    ),
+  );
+  expect(stack.isConnected).toBe(false);
+  expect(document.activeElement).toBe(field);
+});
+
+test("refreshing a contact sheet keeps its scroll while another home opens at the top", () => {
+  serveFiles();
+  const source = {
+    kind: "plan",
+    id: "plan-1",
+    title: "Release checklist",
+  } as const;
+  const actions = {
+    onRetry: vi.fn(),
+    onBrowse: vi.fn(),
+    onSelect: vi.fn(),
+    onBack: vi.fn(),
+  };
+  const sheet = (id: string, files: typeof rows) => (
+    <AttachmentContactSheet
+      source={{ ...source, id }}
+      rows={files}
+      failure={null}
+      backLabel="Back to Files"
+      {...actions}
+    />
+  );
+  const view = render(sheet(source.id, rows), { wrapper: TestReads });
+  const scroller = () =>
+    screen.getByRole("list", { name: "Contact sheet files" }).parentElement!;
+  scroller().scrollTop = 240;
+  view.rerender(sheet(source.id, rows.slice(1)));
+  expect(scroller().scrollTop).toBe(240);
+  view.rerender(sheet("plan-2", rows));
+  expect(scroller().scrollTop).toBe(0);
+});

@@ -417,13 +417,119 @@ pub fn list_attachments(limit: u32, offset: u32) -> Result<Vec<Attachment>, Brid
         .map_err(BridgeFailure::from)
 }
 
+#[tauri::command(async)]
+pub fn record_attachment_open(workspace: String, id: String) -> Result<String, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.record_attachment_open(&workspace, &id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+pub fn record_attachment_pdf_pages(
+    workspace: String,
+    id: String,
+    pages: u32,
+) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.record_attachment_pdf_pages(&workspace, &id, pages))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+pub fn current_work_attachments(
+    file_type: Option<ticketd_core::AttachmentBrowseType>,
+) -> Result<ticketd_core::AttachmentCurrentWork, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.current_work_attachments_of_type(file_type.unwrap_or_default()))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+pub fn search_files(
+    search: String,
+    state: ticketd_core::AttachmentState,
+    limit: u32,
+    file_type: Option<ticketd_core::AttachmentBrowseType>,
+) -> Result<ticketd_core::AttachmentFilesSearch, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.search_files_of_type(&search, state, limit, file_type.unwrap_or_default()))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+pub fn attachment_home_set(
+    id: String,
+) -> Result<Vec<ticketd_core::AttachmentBrowseRow>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.attachment_home_set(&id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+pub fn attachment_contact_sheet(
+    source: ticketd_core::AttachmentContactSheetSource,
+) -> Result<Vec<ticketd_core::AttachmentBrowseRow>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.attachment_contact_sheet(&source))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+pub fn browse_attachments(
+    file_type: ticketd_core::AttachmentBrowseType,
+    sort: ticketd_core::AttachmentBrowseSort,
+    quarantined: bool,
+    limit: u32,
+    offset: u32,
+) -> Result<Vec<ticketd_core::AttachmentBrowseRow>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.browse_attachments(file_type, sort, quarantined, limit, offset))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+pub fn attachment_browse_counts(
+    quarantined: bool,
+) -> Result<ticketd_core::AttachmentBrowseCounts, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.attachment_browse_counts(quarantined))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+pub fn finished_attachments(
+    limit: u32,
+    offset: u32,
+    file_type: Option<ticketd_core::AttachmentBrowseType>,
+) -> Result<Vec<ticketd_core::AttachmentBrowseRow>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| {
+            w.finished_attachments_page_of_type(file_type.unwrap_or_default(), limit, offset)
+        })
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+pub fn unused_attachments(
+    limit: u32,
+    offset: u32,
+    file_type: Option<ticketd_core::AttachmentBrowseType>,
+) -> Result<Vec<ticketd_core::AttachmentBrowseRow>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| {
+            w.unused_attachments_page_of_type(file_type.unwrap_or_default(), limit, offset)
+        })
+        .map_err(BridgeFailure::from)
+}
+
 #[tauri::command]
 pub async fn search_attachments(
     query: ticketd_core::AttachmentQuery,
+    file_type: Option<ticketd_core::AttachmentBrowseType>,
 ) -> Result<Vec<ticketd_core::AttachmentSearchResult>, BridgeFailure> {
     tauri::async_runtime::spawn_blocking(move || {
         open_workspace()
-            .and_then(|w| w.search_attachments(&query))
+            .and_then(|w| w.search_attachments_of_type(&query, file_type.unwrap_or_default()))
             .map_err(BridgeFailure::from)
     })
     .await

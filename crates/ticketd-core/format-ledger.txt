@@ -1235,6 +1235,19 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + trigger backlink_passages_activity_delete
 
 ## 107
++ table attachment_opens
++ column attachment_opens.attachment_id
++ column attachment_opens.last_opened_at
+
+## 108
++ table attachment_pdf_pages
++ column attachment_pdf_pages.attachment_id
++ column attachment_pdf_pages.pages
++ trigger workspace_change_attachment_pdf_pages_DELETE
++ trigger workspace_change_attachment_pdf_pages_INSERT
++ trigger workspace_change_attachment_pdf_pages_UPDATE
+
+## 109
 + table ticket_tag_definitions
 + table ticket_tag_groups
 + column ticket_tag_definitions.group_id
@@ -1252,7 +1265,7 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + trigger workspace_change_ticket_tag_groups_INSERT
 + trigger workspace_change_ticket_tag_groups_UPDATE
 
-## 108
+## 110
 + table ticket_tag_appearance
 + column ticket_tag_appearance.other_look
 + column ticket_tag_appearance.singleton
@@ -1263,10 +1276,10 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + trigger workspace_change_ticket_tag_appearance_INSERT
 + trigger workspace_change_ticket_tag_appearance_UPDATE
 
-## 109
+## 111
 + column ticket_tag_definitions.icon
 
-## 110
+## 112
 + table ticket_tag_group_removals
 + table ticket_tag_move_guards
 + table ticket_tag_sync_format

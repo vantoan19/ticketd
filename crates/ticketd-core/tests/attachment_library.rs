@@ -268,3 +268,47 @@ fn library_searches_metadata_ranks_related_files_and_bounds_results_without_flat
         .is_empty()
     );
 }
+
+#[test]
+fn flat_search_reads_open_times_for_quarantined_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let quarantined = workspace
+        .import_attachment_bytes("quarantined", "report.log", b"quarantined", |_, _| true)
+        .unwrap();
+    workspace
+        .import_attachment_bytes("active", "report.log", b"active", |_, _| true)
+        .unwrap();
+    workspace.quarantine_attachment(&quarantined.id).unwrap();
+
+    let find_quarantined = || {
+        workspace
+            .search_attachments(&AttachmentQuery {
+                search: "report.log".into(),
+                state: AttachmentState::Quarantined,
+                ..Default::default()
+            })
+            .unwrap()
+    };
+    let rows = find_quarantined();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].attachment.id, quarantined.id);
+    assert_eq!(rows[0].last_opened_at, None);
+
+    let workspace_id = workspace.attachment_workspace_id().unwrap();
+    let opened_at = workspace
+        .record_attachment_open(&workspace_id, &quarantined.id)
+        .unwrap();
+    assert_eq!(
+        find_quarantined()[0].last_opened_at.as_deref(),
+        Some(opened_at.as_str())
+    );
+    let by_id = workspace
+        .search_attachments(&AttachmentQuery {
+            search: quarantined.id.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(by_id[0].attachment.id, quarantined.id);
+    assert_eq!(by_id[0].last_opened_at, Some(opened_at));
+}

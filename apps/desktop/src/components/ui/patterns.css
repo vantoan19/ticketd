@@ -423,7 +423,7 @@
   padding-inline-end: 64px;
 }
 .ui-search-input > input::-webkit-search-cancel-button {
-  appearance: none;
+  display: none;
 }
 .ui-search-input > [data-slot="search-clear"] {
   position: absolute;
@@ -996,4 +996,12 @@
   .ui-status-line {
     height: 48px;
   }
+}
+
+.ui-search-match {
+  padding: 0 1px;
+  border-radius: var(--radius-segment);
+  background: var(--accent);
+  box-shadow: inset 0 -1.5px 0 var(--foreground);
+  color: inherit;
 }

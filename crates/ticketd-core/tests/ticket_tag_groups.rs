@@ -4,6 +4,9 @@ use ticketd_core::{
     WriteRequest,
 };
 
+#[path = "support/old_workspace.rs"]
+mod old_workspace;
+
 #[test]
 fn bulk_classification_replaces_and_records_the_value_on_each_ticket() {
     let root = tempdir().unwrap();
@@ -349,6 +352,60 @@ fn migrating_flat_tags_keeps_legacy_names_assignments_and_document_tags() {
 }
 
 #[test]
+fn migrating_format_108_preserves_attachment_metadata_and_initializes_ticket_tags() {
+    let root = tempdir().unwrap();
+    let path = root.path().join("workspace.sqlite3");
+    let bytes = b"existing local snapshot";
+    let id = old_workspace::workspace_with_attachment(&path, 108, "report.pdf", bytes);
+    let opened_at = "2026-11-01T12:00:00.000Z";
+    let legacy = rusqlite::Connection::open(&path).unwrap();
+    legacy
+        .execute(
+            "INSERT INTO attachment_opens (attachment_id, last_opened_at) VALUES (?1, ?2)",
+            [&id, opened_at],
+        )
+        .unwrap();
+    legacy
+        .execute(
+            "INSERT INTO attachment_pdf_pages (attachment_id, pages) VALUES (?1, 7)",
+            [&id],
+        )
+        .unwrap();
+    legacy
+        .execute("INSERT INTO tags (name) VALUES ('legacy')", [])
+        .unwrap();
+    drop(legacy);
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    let files = workspace.unused_attachments_page(1, 0).unwrap();
+    let file = &files[0];
+    assert_eq!(file.attachment.id, id);
+    assert_eq!(file.pdf_pages, Some(7));
+    assert_eq!(file.last_opened_at.as_deref(), Some(opened_at));
+    assert!(file.opened);
+    assert_eq!(
+        std::fs::read(workspace.attachment_open_path(&id).unwrap()).unwrap(),
+        bytes
+    );
+
+    let vocabulary = workspace.ticket_tag_vocabulary().unwrap();
+    assert_eq!(vocabulary.tags[0].name, "legacy");
+    assert!(vocabulary.tags[0].group_id.is_none());
+    let group = workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let ticket = workspace.create_ticket("Track report").unwrap();
+    assert_eq!(
+        workspace.add_tag(&ticket.reference, "bug").unwrap().tags,
+        ["bug"]
+    );
+    assert_eq!(
+        workspace.ticket_tag_vocabulary().unwrap().groups[0].id,
+        group.id
+    );
+}
+
+#[test]
 fn grouped_filters_match_rows_status_counts_and_continuation_pages() {
     use ticketd_core::{Status, TicketFilter, TicketOrder, TicketPatch, TicketTagGroupFilter};
 
@@ -545,7 +602,7 @@ fn tag_icons_survive_an_upgrade_and_reopen_and_export_with_the_tag() {
 
     let root = tempdir().unwrap();
     let path = root.path().join("workspace.sqlite3");
-    create_workspace_at_format_version(&path, 108).unwrap();
+    create_workspace_at_format_version(&path, 110).unwrap();
     let mut workspace = Workspace::open(&path).unwrap();
     workspace
         .create_ticket_tag_group("Type", &["bug".into()])

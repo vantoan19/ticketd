@@ -9,8 +9,8 @@
   min-width: 0;
 }
 .attachment-workspace {
-  /* Measured by lib/width-queries (data-width), not a query container: WebKit
-     restyles a container's whole subtree each time it resizes. */
+  /* The workspace measures itself. WebKit restyles a query container's whole
+     subtree each time it resizes. */
   contain: inline-size layout style;
   display: flex;
   flex: 1 1 0;
@@ -22,11 +22,11 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  width: 360px;
+  width: 340px;
   min-height: 0;
   min-width: 0;
 }
-.attachment-workspace[data-empty] .attachment-list-pane {
+.attachment-workspace:is([data-empty], [data-narrow]) .attachment-list-pane {
   flex: 1 1 auto;
   width: auto;
 }
@@ -41,13 +41,35 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  padding-block: 4px 16px;
 }
-.attachment-list-pane [data-slot="pane-search"] {
+.attachment-list-pane > [data-slot="pane-header"] {
+  gap: 8px;
+  padding-inline: 10px;
+}
+.attachment-list-pane > [data-slot="pane-header"][data-title-editor] {
+  padding-inline: 8px;
+}
+/* Search takes the space used by the notice and its gap while the slot is empty. */
+.attachment-list-pane
+  > [data-slot="pane-header"][data-title-editor]
+  > .ui-pane-header-actions:has(> .ui-shell-notice-slot:empty:only-child) {
+  display: none;
+}
+.attachment-list-pane
+  > [data-slot="pane-header"]
+  [data-slot="segmented-control"] {
+  height: 32px;
+}
+.attachment-list-pane > [data-slot="pane-header"] [role="radio"] {
+  height: 28px;
+}
+.attachment-list-pane > [data-slot="pane-header"] [data-slot="pane-search"] {
   display: flex;
   flex: 1;
   min-width: 0;
 }
-.attachment-list-pane [data-slot="search-input"] {
+.attachment-list-pane > [data-slot="pane-header"] [data-slot="search-input"] {
   width: 100%;
   min-width: 0;
 }
@@ -56,34 +78,89 @@
   flex: none;
   align-items: center;
   gap: 6px;
-  padding: 8px 16px;
+  padding: 8px 10px;
+}
+.attachment-list-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding: 14px 18px 6px;
+}
+.attachment-search-section
+  + .attachment-search-section
+  .attachment-list-heading {
+  padding-top: 18px;
+}
+.attachment-work-group {
+  margin-block-start: 2px;
+}
+.attachment-work-group:not([data-open])
+  + .attachment-work-group:not(.attachment-finished-group) {
+  margin-block-start: 0;
+}
+.attachment-work-group.attachment-finished-group {
+  margin-block-start: 10px;
+}
+.attachment-list-scroll .ui-group-header {
+  padding: 0 8px;
+}
+.attachment-list-scroll .ui-group-toggle {
+  min-height: 32px;
+  padding: 6px 10px;
+}
+.attachment-list-scroll .ui-group-toggle svg {
+  margin: 0;
+}
+.attachment-list-scroll .ui-group-name {
+  display: block;
+}
+.attachment-list-scroll .attachment-finished-group .ui-group-header {
+  position: relative;
+  padding-block-start: 10px;
+}
+.attachment-finished-group .ui-group-header::before {
+  position: absolute;
+  inset: 0 8px auto;
+  height: 1px;
+  content: "";
 }
 .attachment-rows {
   display: flex;
   flex-direction: column;
   margin: 0;
-  padding: 6px 8px 0;
+  padding: 0 8px;
 }
-.attachment-mrow {
+.attachment-mrow.ui-item,
+.attachment-stack-header.ui-item {
   position: relative;
+  min-height: 0;
+  padding: 0;
 }
 .attachment-mrow-main {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
   width: 100%;
-  height: 56px;
   padding: 8px 10px;
 }
 .attachment-mrow-text {
   display: flex;
   flex-direction: column;
-  flex: 1;
+  gap: 2px;
   min-width: 0;
 }
 .attachment-mrow-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+}
+.attachment-fitted-name-line {
+  display: block;
+  white-space: nowrap;
 }
 .attachment-mrow-caption {
   display: flex;
@@ -95,21 +172,85 @@
 .attachment-mrow-caption > * {
   flex: none;
 }
-.attachment-mrow-caption-text {
+.attachment-mrow-caption
+  > :is(
+    .attachment-mrow-caption-text,
+    .attachment-mrow-facts,
+    .attachment-mrow-home:not([data-reference])
+  ) {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.attachment-mrow-time {
+.attachment-mrow-caption > .attachment-mrow-facts:empty {
+  display: none;
+}
+.attachment-stack-header:not([data-expanded]) .attachment-mrow-main {
+  grid-template-columns: 48px minmax(0, 1fr) 16px;
+}
+.attachment-stack-toggle {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+.attachment-stack-header[data-expanded] {
+  margin-block-start: 2px;
+}
+.attachment-stack-header[data-expanded] .attachment-stack-toggle {
+  top: 3px;
+  right: auto;
+  left: 5px;
+}
+.attachment-stack-header[data-expanded] .attachment-mrow-main {
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  gap: 6px;
+  padding: 5px 10px 5px 30px;
+}
+.attachment-stack-header [data-slot="count"] {
   flex: none;
-  align-self: end;
-  min-width: 28px;
+  margin-inline-start: auto;
+}
+.attachment-stack-source {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.attachment-set-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.attachment-stack-files {
+  padding: 0;
+}
+.attachment-stack-stills {
+  position: relative;
+  width: 48px;
+  height: 40px;
+}
+.attachment-stack-stills .file-thumb {
+  position: absolute;
+}
+.attachment-stack-stills .file-thumb:nth-child(1) {
+  top: 0;
+  left: 8px;
+}
+.attachment-stack-stills .file-thumb:nth-child(2) {
+  top: 5px;
+  left: 4px;
+}
+.attachment-stack-stills .file-thumb:nth-child(3) {
+  top: 10px;
+  left: 0;
 }
 .attachment-mrow-actions {
   position: absolute;
-  top: 4px;
-  right: 4px;
+  top: 10px;
+  left: 12px;
   visibility: hidden;
 }
 .attachment-mrow:hover .attachment-mrow-actions,
@@ -117,27 +258,15 @@
 .attachment-mrow-actions:has([data-state="open"]) {
   visibility: visible;
 }
-.attachment-drop-hint {
-  margin: 18px 20px 0;
-}
-.attachment-drop-hint > [data-slot="alert"] > svg {
-  flex: none;
-  width: 20px;
-  height: 20px;
+.attachment-group-action {
+  padding: 4px 16px 0;
 }
 @media (hover: none) {
   .attachment-mrow-actions {
     visibility: visible;
   }
 }
-:where(.attachment-workspace[data-width~="max-879"]) .attachment-list-pane {
-  flex: 1 1 auto;
-  width: auto;
-}
-.attachment-workspace:where([data-width~="max-879"])[data-open]
-  .attachment-list-pane,
-.attachment-workspace:where([data-width~="max-879"]):not([data-open])
-  .attachment-detail-pane {
+.attachment-workspace > [hidden] {
   display: none;
 }
 /* Clean up: one list with the choice on the left. */

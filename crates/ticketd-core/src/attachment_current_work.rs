@@ -1,0 +1,700 @@
+//! Files of Current work, Finished work, Unused, and the ordered files of one home.
+
+use std::collections::HashMap;
+
+use rusqlite::{OptionalExtension, Row, Transaction, params};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    Attachment, AttachmentBrowseType, AttachmentFamily, AttachmentHome, AttachmentHomePlan,
+    AttachmentState, Error, Status, Workspace,
+    attachment_home::{home_ctes, home_from_row},
+    attachment_library::USED_ATTACHMENTS,
+    attachments::{ATTACHMENT_COLUMNS, attachment_row},
+    document_links::DOCUMENT_MENTIONS,
+    documents::OPEN_TICKET_STATUSES,
+    embedded_attachments::destinations_in_order,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachmentBrowseRow {
+    pub attachment: Attachment,
+    pub family: AttachmentFamily,
+    pub missing: bool,
+    pub pdf_pages: Option<u32>,
+    pub home: Option<AttachmentHome>,
+    pub used_in: u32,
+    pub legacy_drafts_pending: bool,
+    pub opened: bool,
+    pub last_opened_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachmentWorkGroup {
+    pub plan: Option<AttachmentHomePlan>,
+    pub files: Vec<AttachmentBrowseRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachmentCurrentWork {
+    pub groups: Vec<AttachmentWorkGroup>,
+    pub current: u32,
+    pub finished: u32,
+    pub unused: u32,
+    pub unused_size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AttachmentFilesSearch {
+    pub names: Vec<AttachmentBrowseRow>,
+    pub homes: Vec<AttachmentSearchStack>,
+    pub names_count: u32,
+    pub work_count: u32,
+}
+
+/// The selected home or Plan, independent of any file that opened its contact sheet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum AttachmentContactSheetSource {
+    Ticket(String),
+    Document(String),
+    Plan(String),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttachmentSearchStack {
+    pub source: AttachmentSearchSource,
+    pub files: Vec<AttachmentBrowseRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AttachmentSearchSource {
+    Ticket {
+        id: String,
+        reference: String,
+        title: String,
+        status: Status,
+        plan: Option<AttachmentHomePlan>,
+    },
+    Plan {
+        id: String,
+        title: String,
+    },
+}
+
+pub(crate) fn migrate_attachment_opens(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.execute_batch(
+        "CREATE TABLE attachment_opens (
+             attachment_id TEXT PRIMARY KEY NOT NULL REFERENCES attachments(id) ON DELETE CASCADE,
+             last_opened_at TEXT NOT NULL
+         );",
+    )?;
+    Ok(())
+}
+
+pub(crate) fn migrate_attachment_pdf_pages(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.execute_batch(
+        "CREATE TABLE attachment_pdf_pages (
+             attachment_id TEXT PRIMARY KEY NOT NULL REFERENCES attachments(id) ON DELETE CASCADE,
+             pages INTEGER NOT NULL CHECK (pages > 0)
+         );",
+    )?;
+    crate::change_token::track(tx, "attachment_pdf_pages")
+}
+
+impl Workspace {
+    /// Record a file shown on this computer and return the time of this visit.
+    /// Stills and reads ahead use the preview reads without calling this method.
+    pub fn record_attachment_open(&self, workspace: &str, id: &str) -> Result<String, Error> {
+        self.connection
+            .query_row(
+                "INSERT INTO attachment_opens (attachment_id, last_opened_at)
+                 SELECT a.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 FROM attachments a JOIN attachment_workspace w ON w.singleton = 1
+                 WHERE a.id = ?1 AND w.id = ?2 AND a.purge_state = 'retained'
+                 ON CONFLICT(attachment_id) DO UPDATE SET last_opened_at = excluded.last_opened_at
+                 RETURNING last_opened_at",
+                params![id, workspace],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| {
+                Error::Attachment("this file is no longer available in this workspace".into())
+            })
+    }
+
+    /// Remember a count from a successful local PDF preview. Snapshot identifiers
+    /// are immutable, so subsequent previews need not write the measurement again.
+    pub fn record_attachment_pdf_pages(
+        &self,
+        workspace: &str,
+        id: &str,
+        pages: u32,
+    ) -> Result<(), Error> {
+        if pages == 0 {
+            return Err(Error::Attachment(
+                "a PDF must have at least one page".into(),
+            ));
+        }
+        self.connection.execute(
+            "INSERT INTO attachment_pdf_pages (attachment_id, pages)
+             SELECT a.id, ?3 FROM attachments a JOIN attachment_workspace w ON w.singleton = 1
+             WHERE a.id = ?1 AND w.id = ?2 AND a.purge_state = 'retained'
+               AND a.kind = 'local_snapshot' AND attachment_browse_type(a.original_filename) = 'pdfs'
+             ON CONFLICT(attachment_id) DO NOTHING",
+            params![id, workspace, pages],
+        )?;
+        Ok(())
+    }
+
+    /// Files classified by their live home, with Current work grouped by Plan.
+    /// Counts and rows come from the same read without reading the stored bytes.
+    pub fn current_work_attachments(&self) -> Result<AttachmentCurrentWork, Error> {
+        self.current_work_attachments_of_type(AttachmentBrowseType::All)
+    }
+
+    pub fn current_work_attachments_of_type(
+        &self,
+        file_type: AttachmentBrowseType,
+    ) -> Result<AttachmentCurrentWork, Error> {
+        self.recover_uploads()?;
+        let classified = classified();
+        let usage = usage();
+        let mut statement = self.connection.prepare(&format!(
+            "WITH {classified}, totals AS (
+                SELECT count(*) FILTER (WHERE bucket = 'current') AS current_count,
+                       count(*) FILTER (WHERE bucket = 'finished') AS finished_count,
+                       count(*) FILTER (WHERE bucket = 'unused') AS unused_count,
+                       coalesce(sum(a.size_bytes) FILTER (WHERE bucket = 'unused'), 0) AS unused_size
+                FROM classified_work w JOIN attachments a ON a.id = w.attachment_id
+             ), shown AS (
+                SELECT w.*,
+                       row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row
+                FROM classified_work w WHERE bucket = 'current'
+             ), {usage}
+             SELECT {ATTACHMENT_COLUMNS}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,
+                    coalesce(u.used_in, 0) AS used_in,
+                    (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending,
+                    totals.*,
+                    {ORDER_COLUMNS}
+             FROM totals LEFT JOIN shown w ON 1
+             LEFT JOIN attachments a ON a.id = w.attachment_id
+             LEFT JOIN usage_counts u ON u.attachment_id = a.id
+             LEFT JOIN attachment_opens o ON o.attachment_id = a.id
+             LEFT JOIN attachment_pdf_pages pdf ON pdf.attachment_id = a.id
+             {ORDER_JOINS}"
+        ))?;
+        let mut rows = statement.query([file_type.key()])?;
+        let mut work = AttachmentCurrentWork {
+            groups: Vec::new(),
+            current: 0,
+            finished: 0,
+            unused: 0,
+            unused_size_bytes: 0,
+        };
+        let mut current = Vec::new();
+        let mut source_positions = HashMap::new();
+        while let Some(row) = rows.next()? {
+            work.current = row.get("current_count")?;
+            work.finished = row.get("finished_count")?;
+            work.unused = row.get("unused_count")?;
+            work.unused_size_bytes = row.get("unused_size")?;
+            if work.current == 0 {
+                break;
+            }
+            current.push(OrderedFile::read(self, row, &mut source_positions)?);
+        }
+        work.groups = group_work(current, &source_positions);
+        Ok(work)
+    }
+
+    /// Search file names and the live work they belong to in one metadata read.
+    /// The limit applies to entries in each section, so a stack is never paged in pieces.
+    pub fn search_files(
+        &self,
+        query: &str,
+        state: AttachmentState,
+        limit: u32,
+    ) -> Result<AttachmentFilesSearch, Error> {
+        self.search_files_of_type(query, state, limit, AttachmentBrowseType::All)
+    }
+
+    pub fn search_files_of_type(
+        &self,
+        query: &str,
+        state: AttachmentState,
+        limit: u32,
+        file_type: AttachmentBrowseType,
+    ) -> Result<AttachmentFilesSearch, Error> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(AttachmentFilesSearch::default());
+        }
+        self.recover_uploads()?;
+        let state = match state {
+            AttachmentState::All => "all",
+            AttachmentState::InUse => "in_use",
+            AttachmentState::Unused => "unused",
+            AttachmentState::Quarantined => "quarantined",
+        };
+        let homes = home_ctes();
+        let usage = usage();
+        // A file appears at most once: its name takes precedence over its ticket,
+        // and its ticket takes precedence over its Plan. Rank a whole stack by its newest file.
+        let mut statement = self.connection.prepare(&format!(
+            "WITH {USED_ATTACHMENTS}, attachment_ids AS (
+                SELECT id FROM attachments
+                WHERE ((?2 = 'quarantined' AND quarantined = 1 AND purge_state <> 'purged')
+                   OR (quarantined = 0 AND purge_state = 'retained' AND
+                       (?2 = 'all' OR (?2 = 'in_use' AND id IN used) OR
+                        (?2 = 'unused' AND id NOT IN used))))
+                   AND (?4 = 'all' OR attachment_browse_type(original_filename) = ?4)
+             ), {homes}, matches AS (
+                SELECT f.id AS attachment_id, a.added_at, a.rowid AS added_order,
+                       h.ticket_id, h.plan_id,
+                       (instr(lower(a.display_name), lower(?1)) > 0 OR
+                        instr(lower(a.original_filename), lower(?1)) > 0 OR
+                        instr(lower(a.id), lower(?1)) > 0) AS name_match,
+                       (h.ticket_id IS NOT NULL AND
+                        (instr(lower(h.title), lower(?1)) > 0 OR
+                         instr(lower(h.reference), lower(?1)) > 0)) AS ticket_match,
+                       (h.plan_id IS NOT NULL AND
+                        (instr(lower(h.plan_name), lower(?1)) > 0 OR
+                         instr(lower(h.plan_id), lower(?1)) > 0)) AS plan_match
+                FROM attachment_ids f JOIN attachments a ON a.id = f.id
+                LEFT JOIN attachment_homes h ON h.attachment_id = f.id
+             ), ordered AS (
+                SELECT attachment_id, name_match, ticket_match,
+                       CASE WHEN name_match THEN attachment_id
+                            WHEN ticket_match THEN ticket_id ELSE plan_id END AS entry_id,
+                       row_number() OVER (ORDER BY added_at DESC, added_order DESC) AS position
+                FROM matches WHERE name_match OR ticket_match OR plan_match
+             ), entry_positions AS (
+                SELECT *, min(position) OVER (PARTITION BY name_match, ticket_match, entry_id) AS entry_position
+                FROM ordered
+             ), ranked_entries AS (
+                SELECT *, dense_rank() OVER (PARTITION BY name_match ORDER BY entry_position) AS entry_rank
+                FROM entry_positions
+             ), totals AS (
+                SELECT count(*) FILTER (WHERE name_match) AS names_count,
+                       count(*) FILTER (WHERE NOT name_match) AS work_count
+                FROM ranked_entries
+             ), shown AS (
+                SELECT m.*, h.ticket_id, h.document_id, h.reference, h.title, h.status,
+                       h.plan_id, h.plan_name, h.plan_archived, h.spec,
+                       h.priority, h.source_order, h.reference_order, h.source_id, h.source_uri,
+                       CASE WHEN NOT m.name_match THEN row_number() OVER (
+                           PARTITION BY m.name_match, h.priority, h.source_id ORDER BY m.attachment_id
+                       ) END AS source_row
+                FROM ranked_entries m LEFT JOIN attachment_homes h ON h.attachment_id = m.attachment_id
+                WHERE entry_rank <= ?3
+             ), {usage}
+             SELECT {ATTACHMENT_COLUMNS}, w.*, totals.*, o.last_opened_at, pdf.pages AS pdf_pages,
+                    coalesce(u.used_in, 0) AS used_in,
+                    (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending,
+                    {ORDER_COLUMNS}
+             FROM totals LEFT JOIN shown w ON 1
+             LEFT JOIN attachments a ON a.id = w.attachment_id
+             LEFT JOIN usage_counts u ON u.attachment_id = a.id
+             LEFT JOIN attachment_opens o ON o.attachment_id = a.id
+             LEFT JOIN attachment_pdf_pages pdf ON pdf.attachment_id = a.id
+             {ORDER_JOINS}
+             ORDER BY w.name_match DESC, w.entry_rank, w.position"
+        ))?;
+        let mut rows = statement.query(params![query, state, limit, file_type.key()])?;
+        let mut results = AttachmentFilesSearch::default();
+        let mut stacks = Vec::<(u32, AttachmentSearchSource, Vec<OrderedFile>)>::new();
+        let mut positions = HashMap::new();
+        while let Some(row) = rows.next()? {
+            results.names_count = row.get("names_count")?;
+            results.work_count = row.get("work_count")?;
+            match row.get("name_match")? {
+                Some(true) => results.names.push(self.browse_row(row)?),
+                Some(false) => {
+                    let rank = row.get("entry_rank")?;
+                    let file = OrderedFile::read(self, row, &mut positions)?;
+                    if let Some((last, _, files)) = stacks.last_mut()
+                        && *last == rank
+                    {
+                        files.push(file);
+                    } else {
+                        let source = if row.get("ticket_match")?
+                            && let Some(AttachmentHome::Ticket {
+                                id,
+                                reference,
+                                title,
+                                status,
+                                plan,
+                            }) = file.row.home.clone()
+                        {
+                            AttachmentSearchSource::Ticket {
+                                id,
+                                reference,
+                                title,
+                                status,
+                                plan,
+                            }
+                        } else {
+                            AttachmentSearchSource::Plan {
+                                id: row.get("entry_id")?,
+                                title: row.get("plan_name")?,
+                            }
+                        };
+                        stacks.push((rank, source, vec![file]));
+                    }
+                }
+                None => break,
+            }
+        }
+        results.homes = stacks
+            .into_iter()
+            .map(|(_, source, files)| AttachmentSearchStack {
+                source,
+                files: group_work(files, &positions)
+                    .into_iter()
+                    .flat_map(|group| group.files)
+                    .collect(),
+            })
+            .collect();
+        Ok(results)
+    }
+
+    /// The complete set in the file's live home, in the order that home shows.
+    /// An unused file has no set. This is a metadata read and works independently
+    /// of the list's view, filters, and paging.
+    pub fn attachment_home_set(&self, id: &str) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        self.ordered_attachment_set(AttachmentSet::LiveHome(id))
+    }
+
+    /// The complete set of files in the selected home or Plan, ignoring navigator filters.
+    /// Plan sheets include finished work in archived Plans and order homes by their newest file.
+    pub fn attachment_contact_sheet(
+        &self,
+        source: &AttachmentContactSheetSource,
+    ) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        self.ordered_attachment_set(AttachmentSet::ContactSheet(source))
+    }
+
+    fn ordered_attachment_set(
+        &self,
+        set: AttachmentSet<'_>,
+    ) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        self.recover_uploads()?;
+        let (id, filter) = match set {
+            AttachmentSet::LiveHome(id) => (
+                id,
+                "WHERE EXISTS (
+                     SELECT 1 FROM attachment_homes h
+                     WHERE h.attachment_id = ?1
+                       AND w.ticket_id IS h.ticket_id AND w.document_id IS h.document_id
+                 )",
+            ),
+            AttachmentSet::ContactSheet(source) => match source {
+                AttachmentContactSheetSource::Ticket(id) => (id.as_str(), "WHERE w.ticket_id = ?1"),
+                AttachmentContactSheetSource::Document(id) => {
+                    (id.as_str(), "WHERE w.document_id = ?1")
+                }
+                AttachmentContactSheetSource::Plan(id) => (id.as_str(), "WHERE w.plan_id = ?1"),
+            },
+        };
+        let homes = home_ctes();
+        let usage = usage();
+        let mut statement = self.connection.prepare(&format!(
+            "WITH attachment_ids AS (
+                SELECT id FROM attachments WHERE quarantined = 0 AND purge_state = 'retained'
+             ), {homes}, shown AS (
+                SELECT w.*,
+                       row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row
+                FROM attachment_homes w {filter}
+             ), {usage}
+             SELECT {ATTACHMENT_COLUMNS}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,
+                    coalesce(u.used_in, 0) AS used_in,
+                    (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending,
+                    {ORDER_COLUMNS}
+             FROM shown w JOIN attachments a ON a.id = w.attachment_id
+             LEFT JOIN usage_counts u ON u.attachment_id = a.id
+             LEFT JOIN attachment_opens o ON o.attachment_id = a.id
+             LEFT JOIN attachment_pdf_pages pdf ON pdf.attachment_id = a.id
+             {ORDER_JOINS}"
+        ))?;
+        let mut rows = statement.query([id])?;
+        let mut files = Vec::new();
+        let mut positions = HashMap::new();
+        while let Some(row) = rows.next()? {
+            files.push(OrderedFile::read(self, row, &mut positions)?);
+        }
+        if matches!(
+            set,
+            AttachmentSet::ContactSheet(AttachmentContactSheetSource::Plan(_))
+        ) {
+            Ok(group_work(files, &positions)
+                .into_iter()
+                .flat_map(|group| group.files)
+                .collect())
+        } else {
+            sort_home(&mut files, &positions);
+            Ok(files.into_iter().map(|file| file.row).collect())
+        }
+    }
+
+    pub fn finished_attachments_page(
+        &self,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        self.finished_attachments_page_of_type(AttachmentBrowseType::All, limit, offset)
+    }
+
+    pub fn finished_attachments_page_of_type(
+        &self,
+        file_type: AttachmentBrowseType,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        self.attachment_work_page("finished", file_type, limit, offset)
+    }
+
+    pub fn unused_attachments_page(
+        &self,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        self.unused_attachments_page_of_type(AttachmentBrowseType::All, limit, offset)
+    }
+
+    pub fn unused_attachments_page_of_type(
+        &self,
+        file_type: AttachmentBrowseType,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        self.attachment_work_page("unused", file_type, limit, offset)
+    }
+
+    fn attachment_work_page(
+        &self,
+        bucket: &str,
+        file_type: AttachmentBrowseType,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        self.recover_uploads()?;
+        let classified = classified();
+        let usage = usage();
+        let mut statement = self.connection.prepare(&format!(
+            "WITH {classified}, shown AS (
+                SELECT w.*
+                FROM classified_work w JOIN attachments a ON a.id = w.attachment_id
+                WHERE bucket = ?2 ORDER BY a.added_at DESC, a.rowid DESC LIMIT ?3 OFFSET ?4
+             ), {usage}
+             SELECT {ATTACHMENT_COLUMNS}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,
+                    coalesce(u.used_in, 0) AS used_in,
+                    (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending
+             FROM shown w JOIN attachments a ON a.id = w.attachment_id
+             LEFT JOIN usage_counts u ON u.attachment_id = a.id
+             LEFT JOIN attachment_opens o ON o.attachment_id = a.id
+             LEFT JOIN attachment_pdf_pages pdf ON pdf.attachment_id = a.id
+             ORDER BY a.added_at DESC, a.rowid DESC"
+        ))?;
+        Ok(statement
+            .query_map(
+                params![file_type.key(), bucket, limit.min(100), offset],
+                |row| self.browse_row(row),
+            )?
+            .collect::<Result<_, _>>()?)
+    }
+}
+
+enum AttachmentSet<'a> {
+    LiveHome(&'a str),
+    ContactSheet(&'a AttachmentContactSheetSource),
+}
+
+// Include a Markdown source once even when it contains dozens of files.
+const ORDER_COLUMNS: &str = "a.rowid AS added_order,
+    CASE WHEN w.source_row = 1 AND w.priority > 0 THEN
+        coalesce(d.body, n.brief, t.body)
+    END AS source_markdown";
+const ORDER_JOINS: &str = "LEFT JOIN documents d ON d.id = w.source_id AND w.priority IN (2, 3)
+    LEFT JOIN activities n ON n.id = w.source_id AND w.priority = 2
+    LEFT JOIN tickets t ON t.id = w.source_id AND w.priority = 1";
+
+fn classified() -> String {
+    let homes = home_ctes();
+    format!(
+        "attachment_ids AS (
+             SELECT id FROM attachments WHERE quarantined = 0 AND purge_state = 'retained'
+               AND (?1 = 'all' OR attachment_browse_type(original_filename) = ?1)
+         ), {homes}, open_ticket_documents AS (
+             SELECT DISTINCT m.target_id
+             FROM {DOCUMENT_MENTIONS} m JOIN tickets t ON t.id = m.source_id
+             WHERE t.trashed = 0 AND t.status IN ({OPEN_TICKET_STATUSES})
+         ), classified_work AS (
+             SELECT f.id AS attachment_id, h.ticket_id, h.document_id, h.reference, h.title, h.status,
+                    h.plan_id, h.plan_name, h.plan_archived, h.spec,
+                    h.priority, h.source_order, h.reference_order, h.source_id, h.source_uri,
+                    CASE WHEN h.attachment_id IS NULL THEN 'unused'
+                         WHEN h.plan_archived = 0 OR h.status IN ({OPEN_TICKET_STATUSES})
+                              OR o.target_id IS NOT NULL THEN 'current'
+                         ELSE 'finished'
+                    END AS bucket
+             FROM attachment_ids f LEFT JOIN attachment_homes h ON h.attachment_id = f.id
+             LEFT JOIN open_ticket_documents o ON o.target_id = h.document_id
+         )"
+    )
+}
+
+pub(crate) fn usage() -> String {
+    format!(
+        "{}, usage_counts AS (
+             SELECT attachment_id, count(*) AS used_in FROM attachment_protections GROUP BY attachment_id
+         )",
+        crate::attachment_retention::protection_cte("shown")
+    )
+}
+
+impl Workspace {
+    pub(crate) fn browse_row(&self, row: &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow> {
+        let has_home = row.get::<_, Option<String>>("ticket_id")?.is_some()
+            || row.get::<_, Option<String>>("document_id")?.is_some();
+        let attachment = attachment_row(row)?;
+        let last_opened_at: Option<String> = row.get("last_opened_at")?;
+        Ok(AttachmentBrowseRow {
+            family: attachment.family(),
+            missing: self.snapshot_missing(&attachment),
+            pdf_pages: row.get("pdf_pages")?,
+            attachment,
+            home: has_home.then(|| home_from_row(row)).transpose()?,
+            used_in: row.get("used_in")?,
+            legacy_drafts_pending: row.get("legacy_drafts_pending")?,
+            opened: last_opened_at.is_some(),
+            last_opened_at,
+        })
+    }
+}
+
+struct OrderedFile {
+    row: AttachmentBrowseRow,
+    added_order: i64,
+    priority: u8,
+    source_order: i64,
+    reference_order: i64,
+    source_id: String,
+    source_uri: Option<String>,
+}
+
+impl OrderedFile {
+    fn read(
+        workspace: &Workspace,
+        row: &Row<'_>,
+        source_positions: &mut SourcePositions,
+    ) -> rusqlite::Result<Self> {
+        let source_id: String = row.get("source_id")?;
+        if let Some(markdown) = row.get::<_, Option<String>>("source_markdown")? {
+            let mut positions = HashMap::new();
+            for (index, uri) in destinations_in_order(&markdown).enumerate() {
+                positions.entry(uri).or_insert(index);
+            }
+            source_positions.insert(source_id.clone(), positions);
+        }
+        Ok(Self {
+            row: workspace.browse_row(row)?,
+            added_order: row.get("added_order")?,
+            priority: row.get("priority")?,
+            source_order: row.get("source_order")?,
+            reference_order: row.get("reference_order")?,
+            source_id,
+            source_uri: row.get("source_uri")?,
+        })
+    }
+
+    fn newest(&self) -> (Option<&str>, i64) {
+        (self.row.attachment.added_at.as_deref(), self.added_order)
+    }
+
+    fn home(&self) -> Option<(&str, Option<&AttachmentHomePlan>)> {
+        match self.row.home.as_ref()? {
+            AttachmentHome::Ticket { id, plan, .. } | AttachmentHome::Document { id, plan, .. } => {
+                Some((id, plan.as_ref()))
+            }
+        }
+    }
+}
+
+type SourcePositions = HashMap<String, HashMap<String, usize>>;
+
+fn sort_home(files: &mut [OrderedFile], positions: &SourcePositions) {
+    files.sort_by(|left, right| {
+        let markdown_position = |file: &OrderedFile| {
+            file.source_uri.as_ref().and_then(|uri| {
+                positions
+                    .get(&file.source_id)
+                    .and_then(|source| source.get(uri))
+                    .copied()
+            })
+        };
+        left.priority
+            .cmp(&right.priority)
+            .then_with(|| left.source_order.cmp(&right.source_order))
+            .then_with(|| left.source_id.cmp(&right.source_id))
+            .then_with(|| markdown_position(left).cmp(&markdown_position(right)))
+            .then_with(|| left.added_order.cmp(&right.added_order))
+            .then_with(|| left.reference_order.cmp(&right.reference_order))
+    });
+}
+
+fn group_work(rows: Vec<OrderedFile>, positions: &SourcePositions) -> Vec<AttachmentWorkGroup> {
+    let mut homes = HashMap::<String, Vec<OrderedFile>>::new();
+    for file in rows {
+        if let Some((id, _)) = file.home() {
+            homes.entry(id.into()).or_default().push(file);
+        }
+    }
+    let mut groups = HashMap::<Option<String>, Vec<Vec<OrderedFile>>>::new();
+    for (_, mut files) in homes {
+        let Some((_, plan)) = files.first().and_then(OrderedFile::home) else {
+            continue;
+        };
+        let key = plan.map(|plan| plan.id.clone());
+        sort_home(&mut files, positions);
+        groups.entry(key).or_default().push(files);
+    }
+    let mut groups: Vec<_> = groups.into_iter().collect();
+    for (_, homes) in &mut groups {
+        homes.sort_by(|left, right| {
+            let newest_left = left.iter().map(OrderedFile::newest).max();
+            let newest_right = right.iter().map(OrderedFile::newest).max();
+            newest_right.cmp(&newest_left)
+        });
+    }
+    groups.sort_by(|(left_key, left), (right_key, right)| {
+        let newest_left = left
+            .first()
+            .into_iter()
+            .flatten()
+            .map(OrderedFile::newest)
+            .max();
+        let newest_right = right
+            .first()
+            .into_iter()
+            .flatten()
+            .map(OrderedFile::newest)
+            .max();
+        left_key
+            .is_none()
+            .cmp(&right_key.is_none())
+            .then_with(|| newest_right.cmp(&newest_left))
+    });
+    groups
+        .into_iter()
+        .map(|(_, homes)| AttachmentWorkGroup {
+            plan: homes
+                .first()
+                .and_then(|home| home.first())
+                .and_then(OrderedFile::home)
+                .and_then(|(_, plan)| plan.cloned()),
+            files: homes.into_iter().flatten().map(|file| file.row).collect(),
+        })
+        .collect()
+}
