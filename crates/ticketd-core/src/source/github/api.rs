@@ -411,19 +411,17 @@ impl Api {
         }
     }
 
-    pub(super) fn shared_retry_after(
+    pub(super) fn shared_retry_until(
         &self,
         host: &str,
         endpoint: &str,
         operation: Operation,
-    ) -> Option<u64> {
+    ) -> Option<Instant> {
         let state = self.state.lock().ok()?;
-        let until = state
+        state
             .limits
             .get(&(host.to_owned(), operation.bucket(endpoint)))?
-            .shared?;
-        let now = Instant::now();
-        (until > now).then(|| retry_seconds(until.duration_since(now)))
+            .shared
     }
 
     fn check_rate_limit(
