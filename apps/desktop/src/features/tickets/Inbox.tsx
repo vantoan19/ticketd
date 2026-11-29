@@ -716,14 +716,15 @@ function InboxContent({
   async function walk(direction: 1 | -1) {
     const visit = activeVisit.current;
     if (visit === null) return;
+    const isCurrentVisit = () => activeVisit.current === visit;
     const selected = triage?.selection;
     const index = selected
       ? queue.findIndex((entry) => triageId(entry) === triageId(selected))
       : -1;
     const next = queue[index < 0 ? 0 : index + direction];
     try {
-      const fresh = (await attention.readLatest?.()) ?? attention;
-      if (activeVisit.current !== visit) return;
+      const fresh = (await attention.readLatest?.(isCurrentVisit)) ?? attention;
+      if (!isCurrentVisit()) return;
       if (next) openSelection(next, fresh);
       else {
         setHeld(fresh);
@@ -731,7 +732,7 @@ function InboxContent({
         setHeldTime(liveNow);
       }
     } catch (reason) {
-      if (activeVisit.current !== visit) return;
+      if (!isCurrentVisit()) return;
       setNavigationError(describeFailure(reason, "load the next Inbox entry"));
     }
   }

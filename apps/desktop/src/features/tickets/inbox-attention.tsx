@@ -55,16 +55,19 @@ export function InboxAttentionProvider({
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const published = useRef<Snapshot | null>(null);
   const state = snapshot?.scope === scope ? snapshot.read : emptyInbox;
-  const loadLatest = useRef<(() => Promise<InboxRead>) | null>(null);
+  const loadLatest = useRef<
+    ((isCurrentVisit: () => boolean) => Promise<InboxRead>) | null
+  >(null);
   useEffect(() => {
     let active = true;
     let latest = 0;
+    let lastPublished = 0;
     const previous = () => {
       const saved = published.current;
       return saved?.scope === scope ? saved.read : emptyInbox;
     };
 
-    async function read(request: number): Promise<InboxRead> {
+    async function read(canPublish: () => boolean): Promise<InboxRead> {
       const entries: Entry[] = [];
       for (let offset = 0; ; offset += 100) {
         const page = await inboxClient.list({
@@ -154,12 +157,7 @@ export function InboxAttentionProvider({
           )
         );
       });
-      if (
-        active &&
-        request === latest &&
-        workspaceId &&
-        current.length !== saved.length
-      )
+      if (canPublish() && workspaceId && current.length !== saved.length)
         writeReviewRestorations(workspaceId, current);
       const summaries = chatRead.summaries ?? previous().chats;
       return {
@@ -181,17 +179,23 @@ export function InboxAttentionProvider({
       };
     }
 
-    // Both the background refresh and Inbox navigation publish through this path.
-    async function load() {
+    async function load(isCurrentVisit?: () => boolean) {
       const request = ++latest;
+      // A background read can settle while a walk is pending or after it has
+      // been abandoned. Once a newer read publishes, this one is obsolete.
+      const canPublish = () =>
+        active &&
+        request > lastPublished &&
+        (!isCurrentVisit || (request === latest && isCurrentVisit()));
       const publish = (read: InboxRead) => {
-        if (!active || request !== latest) return;
+        if (!canPublish()) return;
+        lastPublished = request;
         const next = { scope, read };
         published.current = next;
         setSnapshot(next);
       };
       try {
-        const next = await read(request);
+        const next = await read(canPublish);
         publish(next);
         return next;
       } catch (reason) {
@@ -219,8 +223,8 @@ export function InboxAttentionProvider({
         ...state,
         needsCount,
         reload: () => setAttempt((value) => value + 1),
-        readLatest: async () => {
-          const latest = await loadLatest.current?.();
+        readLatest: async (isCurrentVisit) => {
+          const latest = await loadLatest.current?.(isCurrentVisit);
           const fresh = latest ?? state;
           return {
             ...fresh,

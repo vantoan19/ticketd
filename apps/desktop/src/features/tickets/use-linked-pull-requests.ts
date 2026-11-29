@@ -148,7 +148,7 @@ export function useLinkedPullRequests(
     let stop: (() => void) | undefined;
     let cacheReads = 0;
     let checking = true;
-    let duringCheck: Watches | null | undefined;
+    let duringCheck: Watches | "pending" | "failed" | undefined;
     let refreshed: Watches | undefined;
     function report(
       watches: Watches,
@@ -164,9 +164,12 @@ export function useLinkedPullRequests(
         });
     }
     function reportCheck(refreshed: Watches) {
-      if (duringCheck === undefined) {
+      if (duringCheck === "pending") {
+        // A cache read is verifying access after this refresh began.
+        report(empty, "refreshing");
+      } else if (duringCheck === undefined) {
         report(refreshed, "ready");
-      } else if (duringCheck === null) {
+      } else if (duringCheck === "failed") {
         // A failed revalidation cannot authorize the overlapping refresh.
         report(empty, "failed");
         void readCache();
@@ -182,7 +185,8 @@ export function useLinkedPullRequests(
     async function readCache(fromEvent = false) {
       if (canceled) return;
       const sequence = ++cacheReads;
-      const concurrent = fromEvent && checking;
+      const concurrent = fromEvent && (checking || duringCheck === "pending");
+      if (concurrent) duringCheck = "pending";
       try {
         const watches = indexWatches(
           await readTicketPullRequests(reference, "cached"),
@@ -198,7 +202,7 @@ export function useLinkedPullRequests(
         report(watches, checking ? "refreshing" : "ready");
       } catch {
         if (canceled || sequence !== cacheReads) return;
-        if (concurrent) duringCheck = null;
+        if (concurrent) duringCheck = "failed";
         report(empty, "failed");
         if (concurrent && refreshed) void readCache();
       }
@@ -220,6 +224,7 @@ export function useLinkedPullRequests(
       } catch {
         cacheReads += 1;
         checking = false;
+        duringCheck = undefined;
         report(empty, "failed");
       }
     }

@@ -118,7 +118,9 @@ test("keeps authored PR evidence usable when access is lost during a refresh", a
   let current: unknown = watch;
   let observationsChanged: (() => void) | undefined;
   let finishRefresh: (() => void) | undefined;
+  let finishObservationRead: (() => void) | undefined;
   let finishRevalidation: (() => void) | undefined;
+  let accessRevoked = false;
   let responseSent = false;
   vi.stubGlobal("__TAURI_INTERNALS__", {});
   bridge.listen.mockImplementation((_event: string, listener: () => void) => {
@@ -152,11 +154,13 @@ test("keeps authored PR evidence usable when access is lost during a refresh", a
       }
       if (
         args.mode === "cached" &&
-        responseSent &&
+        accessRevoked &&
         nextProblem === "access_denied"
       )
         return new Promise((resolve) => {
-          finishRevalidation = () => resolve([current]);
+          const finish = () => resolve([current]);
+          if (responseSent) finishRevalidation = finish;
+          else finishObservationRead = finish;
         });
       return Promise.resolve([current]);
     }
@@ -186,14 +190,22 @@ test("keeps authored PR evidence usable when access is lost during a refresh", a
   refresh.focus();
   fireEvent.click(refresh);
   await waitFor(() => expect(finishRefresh).toBeDefined());
+  accessRevoked = true;
   current = { ...watch, observation: null, problem: { kind: nextProblem } };
   act(() => observationsChanged?.());
+  await waitFor(() => expect(finishObservationRead).toBeDefined());
+  await act(async () => finishRefresh?.());
+  expect(screen.queryByText("Verified private title")).toBeNull();
+  expect(screen.queryByText("Draft")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Open Saved pull request on GitHub" }),
+  ).toBeTruthy();
+  await act(async () => finishObservationRead?.());
   expect(
     await screen.findByRole("button", {
       name: "Open Saved pull request on GitHub",
     }),
   ).toBeTruthy();
-  await act(async () => finishRefresh?.());
   expect(screen.queryByText("Verified private title")).toBeNull();
   expect(screen.queryByText("Draft")).toBeNull();
   expect(screen.getByText(/reader.*can’t read this pull request/)).toBeTruthy();
@@ -473,7 +485,9 @@ test.each(["cache", "refresh"] as const)(
       await act(async () => finishRefresh?.());
     } else {
       await act(async () => finishRefresh?.());
-      await screen.findByRole("button", { name: "Open Current six on GitHub" });
+      expect(
+        screen.queryByRole("button", { name: "Open Current six on GitHub" }),
+      ).toBeNull();
       await act(async () => finishCache?.());
     }
     expect(

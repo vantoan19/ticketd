@@ -9333,6 +9333,7 @@ test.each([
     expect(
       screen.queryByText("Couldn't load the next Inbox entry."),
     ).toBeNull();
+    expect(screen.queryByText("Couldn't load the Inbox.")).toBeNull();
     expect(screen.getByText("1 of 2")).toBeTruthy();
     expect(
       screen.getByRole("button", entryAction).closest('[aria-current="true"]'),
