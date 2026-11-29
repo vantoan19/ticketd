@@ -499,6 +499,15 @@ function InboxContent({
   const more = hidden.length > 0;
   const [navigationError, setNavigationError] =
     useState<FailureDescription | null>(null);
+  // Pausing the Inbox invalidates walks even if it resumes before they finish.
+  const activeVisit = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    if (!active) return;
+    activeVisit.current = Symbol();
+    return () => {
+      activeVisit.current = null;
+    };
+  }, [active]);
   const error = navigationError ?? attention.error;
   const loading = attention.loading;
   const openRun = useContext(RunNavigation);
@@ -705,25 +714,25 @@ function InboxContent({
     }
   }
   async function walk(direction: 1 | -1) {
+    const visit = activeVisit.current;
+    if (visit === null) return;
     const selected = triage?.selection;
     const index = selected
       ? queue.findIndex((entry) => triageId(entry) === triageId(selected))
       : -1;
     const next = queue[index < 0 ? 0 : index + direction];
-    {
-      try {
-        const fresh = (await attention.readLatest?.()) ?? attention;
-        if (next) openSelection(next, fresh);
-        else {
-          setHeld(fresh);
-          setHeldSync(sync.entries);
-          setHeldTime(liveNow);
-        }
-      } catch (reason) {
-        setNavigationError(
-          describeFailure(reason, "load the next Inbox entry"),
-        );
+    try {
+      const fresh = (await attention.readLatest?.()) ?? attention;
+      if (activeVisit.current !== visit) return;
+      if (next) openSelection(next, fresh);
+      else {
+        setHeld(fresh);
+        setHeldSync(sync.entries);
+        setHeldTime(liveNow);
       }
+    } catch (reason) {
+      if (activeVisit.current !== visit) return;
+      setNavigationError(describeFailure(reason, "load the next Inbox entry"));
     }
   }
   useEffect(() => {
