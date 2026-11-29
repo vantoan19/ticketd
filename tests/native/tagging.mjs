@@ -232,8 +232,7 @@ async function expectTags(browser, collection, id, names) {
 
 async function expectGroupChangeNotice(browser, name) {
   const message = name ? `Set ${stage} to ${name}` : `Cleared ${stage}`;
-  // The chip can update from the write response before the picker has finished
-  // refreshing. Wait for the UI's outcome before making a second change.
+  // Observe the confirmation promptly, then verify persistence separately with the CLI.
   await visible(
     browser,
     `//*[@data-slot="status-line" and @role="status"][.//span[normalize-space(.)="${message}"]]//button[normalize-space(.)="Undo"]`,
@@ -588,8 +587,8 @@ await withDesktop(async (browser) => {
   await visible(browser, named("option", replacement, "Edit tags"));
   await browser.keys(["ArrowDown"]);
   await browser.keys(["Enter"]);
-  await expectTags(browser, "document", fixture.document, revisedTags);
   await expectGroupChangeNotice(browser, replacement);
+  await expectTags(browser, "document", fixture.document, revisedTags);
   await visible(
     browser,
     `${reader} button[aria-label="Remove tag ${replacement}"]`,
@@ -608,8 +607,8 @@ await withDesktop(async (browser) => {
   await browser.keys(["Control", "a"]);
   await browser.keys(["Backspace"]);
   await click(browser, named("option", "No qa stage", "Edit tags"));
-  await expectTags(browser, "document", fixture.document, ordinary);
   await expectGroupChangeNotice(browser);
+  await expectTags(browser, "document", fixture.document, ordinary);
   await visible(
     browser,
     `${reader} button[aria-label="Remove tag ${replacement}"]`,
@@ -630,10 +629,19 @@ await withDesktop(async (browser) => {
   await setTheme(browser, "Dark");
   await checkFileBrowsing(browser);
   await openFileDetails(browser);
+  const editTags = await visible(browser, fileTagTrigger);
+  await browser.execute((button) => button.focus(), editTags);
+  await waitForFocus(
+    browser,
+    editTags,
+    "The File tag trigger can receive focus",
+  );
+  await browser.keys(["i"]);
+  await visible(browser, details);
   await openTagPicker(browser, fileTagTrigger, "Add tags");
   await click(browser, named("option", original, "Edit tags"));
-  await expectTags(browser, "attachment", fixture.unusedImage, [original]);
   await expectGroupChangeNotice(browser, original);
+  await expectTags(browser, "attachment", fixture.unusedImage, [original]);
   await browser.keys(["Escape"]);
   await visible(browser, picker, false);
 
@@ -656,8 +664,8 @@ await withDesktop(async (browser) => {
   await visible(browser, fileTag(replacement));
   await openTagPicker(browser, fileTagTrigger, "Edit tags");
   await click(browser, named("option", "No qa stage", "Edit tags"));
-  await expectTags(browser, "attachment", fixture.unusedImage, []);
   await expectGroupChangeNotice(browser);
+  await expectTags(browser, "attachment", fixture.unusedImage, []);
   await visible(browser, fileTag(replacement), false);
   console.log(
     "File tags remained visible after desktop reopen and could be cleared from Details",
