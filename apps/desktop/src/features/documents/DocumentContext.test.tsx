@@ -301,7 +301,7 @@ it("adds a tag from the existing Document actions menu and retries a failed writ
   vi.mocked(documents.version).mockResolvedValue([stored.updated_at, false]);
   let names: string[] = [];
   vi.mocked(documents.row).mockImplementation(async () => ({
-    ...emptyRow,
+    ...row(),
     tags: names,
   }));
   vi.mocked(documents.tag)
