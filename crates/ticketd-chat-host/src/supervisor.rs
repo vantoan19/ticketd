@@ -3636,13 +3636,20 @@ impl Supervisor {
                 Ok(())
             }
             Err(problem) => {
-                // A handoff can arrive during the open or remain queued across
-                // retries. Fall back only when the saved queue is free of handoffs.
+                // A handoff can arrive during the open, remain queued across retries,
+                // or be explicitly resent after uncertain delivery.
                 let can_open_fresh = problem.kind == crate::ProblemKind::NativeHistoryUnavailable
                     && opening.origin == ChatSessionOrigin::NativeResume
                     && !self.permission_restart_pending
                     && matches!(
-                        self.core(|core| core.has_queued_review_handoff(&self.chat_id)),
+                        self.core(|core| {
+                            if let Some(input) = &self.resend
+                                && core.is_review_handoff(&input.id)?
+                            {
+                                return Ok(true);
+                            }
+                            core.has_queued_review_handoff(&self.chat_id)
+                        }),
                         Ok(false)
                     );
                 if can_open_fresh

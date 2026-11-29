@@ -5422,3 +5422,59 @@ async fn review_handoff_prevents_fresh_fallback_during_native_resume() {
         Some(ReviewHandoff::Queued { chat_id }) if chat_id == id
     ));
 }
+
+#[tokio::test(start_paused = true)]
+async fn uncertain_review_handoff_cannot_be_resent_to_a_fresh_session() {
+    let f = Fixture::with_adapter(FakeAdapter::new(
+        &ticketd_core::harnesses::ANTIGRAVITY,
+        Capabilities {
+            steering: Capability::Unknown {
+                reason: "fixture".to_owned(),
+            },
+        },
+    ))
+    .await;
+    let id = review_chat(&f).await;
+    let ticket = reviewed_by(&f, Some(&id));
+    f.end_turn().await;
+    f.fake.script_submit(SubmitReply::LoseProcess);
+    return_review(&f, &ticket).await;
+    settle().await;
+
+    let feedback = &f.core().activities(&ticket.reference, 10, 0).unwrap()[0].id;
+    assert!(f.core().chat_queue(&id).unwrap().is_empty());
+    f.fake
+        .fail_next_open(failure(ProblemKind::NativeHistoryUnavailable));
+    f.chats
+        .resolve_uncertain(&id, feedback, UncertainDecision::Resend)
+        .await
+        .unwrap();
+    settle().await;
+
+    assert_eq!(
+        f.fake.opens().len(),
+        1,
+        "resend must preserve native history"
+    );
+    assert_eq!(
+        f.submitted().len(),
+        2,
+        "the uncertain attempt is not repeated"
+    );
+
+    let mut core = f.core();
+    core.record_chat_session(
+        &id,
+        "replacement-session",
+        ticketd_core::ChatSessionOrigin::FreshSession,
+    )
+    .unwrap();
+    let error = core
+        .record_chat_resubmission(&id, feedback, "resend-in-replacement")
+        .unwrap_err();
+    assert!(error.to_string().contains("the original session"));
+    assert!(matches!(
+        core.review_handoff_status(&ticket.reference, "return-review").unwrap(),
+        Some(ReviewHandoff::Uncertain { chat_id }) if chat_id == id
+    ));
+}

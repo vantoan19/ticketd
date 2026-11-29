@@ -3778,13 +3778,15 @@ impl Workspace {
         attempt_id: &str,
     ) -> Result<ChatMessage, Error> {
         self.chat_write(|connection| {
-            if read_chat(connection, chat_id)?.trashed {
+            let chat = read_chat(connection, chat_id)?;
+            if chat.trashed {
                 return Err(Error::ChatTrashed(chat_id.to_owned()));
             }
             let message = require_input(connection, chat_id, message_id)?;
             if message.attempts.iter().any(|a| a.id == attempt_id) {
                 return Ok(message);
             }
+            review_handoff::require_original_session(connection, &chat, message_id)?;
             decide(connection, chat_id, &message, ChatDeliveryDecision::Resent)?;
             connection.execute(
                 "INSERT INTO chat_submission_attempts (id, chat_id, message_id, intent, delivery)
