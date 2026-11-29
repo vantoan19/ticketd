@@ -1,7 +1,9 @@
 use std::{ffi::OsString, fs::OpenOptions, path::PathBuf, time::Duration};
 
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior, params,
+};
 use sha2::{Digest, Sha256};
 
 use super::{CachedWatch, GithubPullRequest, GithubPullRequestProblem, sign_in_problem};
@@ -45,35 +47,66 @@ pub(super) fn open(workspace: &Connection) -> Result<Connection, Error> {
     cache.busy_timeout(Duration::from_secs(5))?;
     if !schema_initialized(&cache, true)? {
         let transaction = cache.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        transaction.execute_batch(
-            "CREATE TABLE IF NOT EXISTS pull_request_observations (
-            credential BLOB NOT NULL, repository TEXT NOT NULL, number INTEGER NOT NULL,
-            attempt_started INTEGER NOT NULL, observation TEXT NOT NULL,
-            PRIMARY KEY (credential, repository, number)
-         );
-         CREATE TABLE IF NOT EXISTS pull_request_revocations (
-            credential BLOB PRIMARY KEY NOT NULL, attempt_started INTEGER NOT NULL
-         );
-         CREATE TABLE IF NOT EXISTS pull_request_credential_state (
-            credential BLOB PRIMARY KEY NOT NULL, verified_at INTEGER,
-            retry_at INTEGER, verification_retry_at INTEGER
-         );",
-        )?;
+        if !schema_initialized(&transaction, true)? {
+            // Keep the legacy columns as ordering keys. Seed the counter past
+            // their existing values and store wall time separately from then on.
+            transaction.execute_batch(
+                "CREATE TABLE IF NOT EXISTS pull_request_observations (
+                    credential BLOB NOT NULL, repository TEXT NOT NULL, number INTEGER NOT NULL,
+                    attempt_started INTEGER NOT NULL, observation TEXT NOT NULL,
+                    PRIMARY KEY (credential, repository, number)
+                 );
+                 CREATE TABLE IF NOT EXISTS pull_request_revocations (
+                    credential BLOB PRIMARY KEY NOT NULL, attempt_started INTEGER NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS pull_request_credential_state (
+                    credential BLOB PRIMARY KEY NOT NULL, verified_at INTEGER,
+                    retry_at INTEGER, verification_retry_at INTEGER
+                 );
+                 ALTER TABLE pull_request_observations ADD COLUMN attempted_at INTEGER;
+                 ALTER TABLE pull_request_revocations ADD COLUMN attempted_at INTEGER;
+                 CREATE TABLE pull_request_attempt_sequence (
+                    id INTEGER PRIMARY KEY CHECK (id = 1), last_order INTEGER NOT NULL
+                 );
+                 INSERT INTO pull_request_attempt_sequence VALUES (1, MAX(
+                    0,
+                    COALESCE((SELECT MAX(attempt_started) FROM pull_request_observations), 0),
+                    COALESCE((SELECT MAX(attempt_started) FROM pull_request_revocations), 0),
+                    COALESCE((SELECT MAX(verified_at) FROM pull_request_credential_state), 0)
+                 ));",
+            )?;
+        }
         transaction.commit()?;
     }
     Ok(cache)
 }
 
-fn schema_initialized(cache: &Connection, require_credential_state: bool) -> Result<bool, Error> {
+fn schema_initialized(cache: &Connection, require_sequence: bool) -> Result<bool, Error> {
     Ok(cache.query_row(
         "SELECT COUNT(*) = 2 AND (NOT ?1 OR EXISTS (
-            SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'pull_request_credential_state'
+            SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'pull_request_attempt_sequence'
          ))
          FROM sqlite_schema WHERE type = 'table'
            AND name IN ('pull_request_observations', 'pull_request_revocations')",
-        [require_credential_state],
+        [require_sequence],
         |row| row.get(0),
     )?)
+}
+
+fn attempted_at(row: &Row<'_>, order: i64) -> rusqlite::Result<Option<DateTime<Utc>>> {
+    // Read-only callers can also open a sidecar that has never been upgraded.
+    let timestamp = match row.get::<_, Option<i64>>("attempted_at") {
+        Ok(timestamp) => timestamp.unwrap_or(order),
+        Err(rusqlite::Error::InvalidColumnName(_)) => order,
+        Err(error) => return Err(error),
+    };
+    Ok(DateTime::from_timestamp_micros(timestamp))
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Attempt {
+    order: i64,
+    started: DateTime<Utc>,
 }
 
 #[derive(Default)]
@@ -115,6 +148,24 @@ impl Account {
         Self { cache, key }
     }
 
+    // Plan and reserve an attempt against one snapshot before contacting GitHub.
+    pub(super) fn plan_attempt(&self) -> Result<Transaction<'_>, Error> {
+        Ok(Transaction::new_unchecked(
+            &self.cache,
+            TransactionBehavior::Immediate,
+        )?)
+    }
+
+    pub(super) fn reserve_attempt(&self, started: DateTime<Utc>) -> Result<Attempt, Error> {
+        let order = self.cache.query_row(
+            "UPDATE pull_request_attempt_sequence SET last_order = last_order + 1
+             WHERE id = 1 RETURNING last_order",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(Attempt { order, started })
+    }
+
     pub(super) fn credential_state(&self) -> Result<CredentialState, Error> {
         let has_state = self.cache.query_row(
             "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'pull_request_credential_state')",
@@ -136,21 +187,22 @@ impl Account {
                 (None, None, None)
             };
         // An older cache can establish recovery with a successful later observation.
-        let revoked_at: Option<i64> = self
+        let revoked_at = self
             .cache
             .query_row(
-                "SELECT attempt_started FROM pull_request_revocations AS revoked
+                "SELECT revoked.* FROM pull_request_revocations AS revoked
              WHERE credential = ?1 AND attempt_started >= ?2
                AND NOT EXISTS (
                  SELECT 1 FROM pull_request_observations
                  WHERE credential = ?1 AND attempt_started > revoked.attempt_started
                )",
                 params![self.key, verified.unwrap_or(0)],
-                |row| row.get(0),
+                |row| attempted_at(row, row.get("attempt_started")?),
             )
-            .optional()?;
+            .optional()?
+            .flatten();
         Ok(CredentialState {
-            revoked_at: revoked_at.and_then(DateTime::from_timestamp_micros),
+            revoked_at,
             retry_at: retry.and_then(DateTime::from_timestamp_micros),
             verification_retry_at: verification_retry.and_then(DateTime::from_timestamp_micros),
         })
@@ -204,12 +256,12 @@ impl Account {
         Ok(())
     }
 
-    pub(super) fn remember_recovery(&self, verified: DateTime<Utc>) -> Result<(), Error> {
+    pub(super) fn remember_recovery(&self, attempt: Attempt) -> Result<(), Error> {
         self.cache.execute(
             "INSERT INTO pull_request_credential_state (credential, verified_at) VALUES (?1, ?2)
              ON CONFLICT(credential) DO UPDATE SET verified_at = excluded.verified_at
              WHERE excluded.verified_at > COALESCE(verified_at, 0)",
-            params![self.key, verified.timestamp_micros()],
+            params![self.key, attempt.order],
         )?;
         Ok(())
     }
@@ -219,23 +271,31 @@ impl Account {
         pr: &GithubPullRequest,
         login: Option<&str>,
     ) -> Result<CachedWatch, Error> {
-        let snapshot: Option<(String, i64)> = self
+        let snapshot = self
             .cache
             .query_row(
-                "SELECT observation, attempt_started FROM pull_request_observations
+                "SELECT * FROM pull_request_observations
               WHERE credential = ?1 AND repository = ?2 AND number = ?3
                 AND attempt_started > COALESCE(
                   (SELECT attempt_started FROM pull_request_revocations WHERE credential = ?1), 0
                 )",
                 params![self.key, pr.repository, pr.number],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| {
+                    let order = row.get("attempt_started")?;
+                    Ok((
+                        row.get::<_, String>("observation")?,
+                        order,
+                        attempted_at(row, order)?,
+                    ))
+                },
             )
             .optional()?;
-        let Some((text, attempted)) = snapshot else {
+        let Some((text, order, attempted)) = snapshot else {
             return Ok(CachedWatch::default());
         };
         let mut cached: CachedWatch = serde_json::from_str(&text)?;
-        cached.attempted_at = DateTime::from_timestamp_micros(attempted);
+        cached.attempt_order = Some(order);
+        cached.attempted_at = attempted;
         if login.is_some_and(|login| {
             !cached
                 .login
@@ -251,41 +311,46 @@ impl Account {
         &self,
         pr: &GithubPullRequest,
         cached: &CachedWatch,
-        started: DateTime<Utc>,
+        attempt: Attempt,
     ) -> Result<bool, Error> {
         let observation = serde_json::to_string(cached)?;
         let rows = self.cache.execute(
             "INSERT INTO pull_request_observations
-             SELECT ?1, ?2, ?3, ?4, ?5
+                (credential, repository, number, attempt_started, observation, attempted_at)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6
               WHERE ?4 > COALESCE(
                   (SELECT attempt_started FROM pull_request_revocations WHERE credential = ?1), 0
               )
              ON CONFLICT(credential, repository, number) DO UPDATE
-                 SET attempt_started = excluded.attempt_started, observation = excluded.observation
+                 SET attempt_started = excluded.attempt_started, observation = excluded.observation,
+                     attempted_at = excluded.attempted_at
                WHERE excluded.attempt_started >= pull_request_observations.attempt_started",
             params![
                 self.key,
                 pr.repository,
                 pr.number,
-                started.timestamp_micros(),
-                observation
+                attempt.order,
+                observation,
+                attempt.started.timestamp_micros(),
             ],
         )?;
         Ok(rows != 0)
     }
 
-    pub(super) fn revoke(&self, started: DateTime<Utc>) -> Result<bool, Error> {
+    pub(super) fn revoke(&self, attempt: Attempt) -> Result<bool, Error> {
         let transaction = self.cache.unchecked_transaction()?;
         let revoked = transaction.execute(
-            "INSERT INTO pull_request_revocations VALUES (?1, ?2)
-             ON CONFLICT(credential) DO UPDATE SET attempt_started = excluded.attempt_started
+            "INSERT INTO pull_request_revocations (credential, attempt_started, attempted_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(credential) DO UPDATE SET attempt_started = excluded.attempt_started,
+                 attempted_at = excluded.attempted_at
                WHERE excluded.attempt_started > pull_request_revocations.attempt_started",
-            params![self.key, started.timestamp_micros()],
+            params![self.key, attempt.order, attempt.started.timestamp_micros()],
         )?;
         let removed = transaction.execute(
             "DELETE FROM pull_request_observations
                WHERE credential = ?1 AND attempt_started <= ?2",
-            params![self.key, started.timestamp_micros()],
+            params![self.key, attempt.order],
         )?;
         transaction.commit()?;
         Ok(revoked > 0 || removed > 0)
