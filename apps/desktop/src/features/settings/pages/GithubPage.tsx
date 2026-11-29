@@ -1,9 +1,8 @@
-import type { ComponentProps } from "react";
-import { CircleDot, UserRound } from "lucide-react";
+import { useId, type ComponentProps } from "react";
+import { ChevronRight, CircleDot, UserRound } from "lucide-react";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import type { FailureDescription } from "@/lib/api/describe-failure";
 import { Button } from "@/components/ui/button";
-import { StatusLabel } from "@/components/ui/status-label";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
 import {
   SettingsList,
@@ -12,13 +11,8 @@ import {
 } from "@/features/settings/layout/SettingsList";
 import { GithubRepositories } from "@/features/settings/sources/GithubRepositories";
 import { GithubMark } from "@/features/settings/sources/GithubMark";
-import { GithubProjectLogin } from "@/features/settings/sources/GithubProjectLogin";
-import { SettingsSection } from "@/features/settings/layout/SettingsSection";
-import { GithubSignInRow } from "@/features/settings/sources/GithubSignInRow";
-import {
-  getGithubHostReadiness,
-  type GithubIntegration,
-} from "@/lib/api/github";
+import { githubRepositoryHost } from "@/features/settings/sources/github-repositories";
+import type { GithubHost, GithubIntegration } from "@/lib/api/github";
 
 export function GithubPage({
   integration,
@@ -26,6 +20,7 @@ export function GithubPage({
   failure,
   onCheck,
   onBack,
+  onOpenSourceControl,
   onChanged,
   projectSetup,
 }: {
@@ -34,15 +29,24 @@ export function GithubPage({
   failure: FailureDescription | null;
   onCheck: () => void;
   onBack: () => void;
+  onOpenSourceControl: (host: string) => void;
   onChanged: () => void;
   projectSetup?: ComponentProps<typeof GithubRepositories>["projectSetup"];
 }) {
+  const importHosts = new Set(
+    integration?.repositories.map(({ repository }) =>
+      githubRepositoryHost(repository),
+    ),
+  );
+  if (projectSetup)
+    importHosts.add(githubRepositoryHost(projectSetup.repository));
+  if (importHosts.size === 0) importHosts.add("github.com");
   return (
     <SettingsDrillIn
       hidden={hidden}
       parent="ticket-sources"
       label="GitHub"
-      lede="Your GitHub issues arrive as tickets. Edit them in GitHub."
+      lede="Choose which GitHub issues arrive as tickets."
       icon={CircleDot}
       iconContent={<GithubMark />}
       onBack={onBack}
@@ -54,37 +58,16 @@ export function GithubPage({
           )}
           <section className="settings-section" aria-label="GitHub sign-in">
             <SettingsList>
-              {integration ? (
-                integration.hosts.map((host) => (
-                  <GithubSignInRow
-                    key={host.host}
-                    host={host}
-                    onChanged={onCheck}
-                    onCheck={() => {
-                      void getGithubHostReadiness(host.host).then(
-                        onCheck,
-                        onCheck,
-                      );
-                    }}
-                  />
-                ))
-              ) : (
-                <SettingsRow
-                  leading={
-                    <SettingsRowTile>
-                      <UserRound />
-                    </SettingsRowTile>
-                  }
-                  title={
-                    <StatusLabel tone="attention">Unavailable</StatusLabel>
-                  }
-                  trailing={
-                    <Button variant="outline" size="sm" onClick={onCheck}>
-                      Check again
-                    </Button>
-                  }
+              {[...importHosts].map((host) => (
+                <ImportSignInSummary
+                  key={host}
+                  host={host}
+                  readiness={integration?.hosts.find(
+                    (entry) => entry.host.toLowerCase() === host,
+                  )}
+                  onOpen={() => onOpenSourceControl(host)}
                 />
-              )}
+              ))}
             </SettingsList>
           </section>
           {integration && (
@@ -96,19 +79,51 @@ export function GithubPage({
           )}
         </>
       )}
-      {!!integration?.project_sites_without_rules?.length && (
-        <SettingsSection title="Project logins">
-          <SettingsList>
-            {integration.project_sites_without_rules.map((site) => (
-              <GithubProjectLogin
-                key={`${site.project.id}/${site.host}`}
-                site={site}
-                onChanged={onChanged}
-              />
-            ))}
-          </SettingsList>
-        </SettingsSection>
-      )}
     </SettingsDrillIn>
+  );
+}
+
+function ImportSignInSummary({
+  host,
+  readiness,
+  onOpen,
+}: {
+  host: string;
+  readiness: GithubHost | undefined;
+  onOpen: () => void;
+}) {
+  const description = useId();
+  const summary = {
+    connected: readiness?.login
+      ? `Signed in as ${readiness.login} on ${host}.`
+      : `Signed in to ${host}.`,
+    not_signed_in: `Sign in for ${host}.`,
+    not_installed: `Install the GitHub CLI to sign in for ${host}.`,
+    unavailable: `Couldn’t check the GitHub CLI for ${host}.`,
+  };
+  return (
+    <SettingsRow
+      leading={
+        <SettingsRowTile>
+          <UserRound />
+        </SettingsRowTile>
+      }
+      title="GitHub CLI sign-in"
+      description={
+        readiness ? summary[readiness.state] : `Check sign-in for ${host}.`
+      }
+      descriptionId={description}
+      trailing={
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-describedby={description}
+          onClick={onOpen}
+        >
+          Open Source Control <ChevronRight data-icon="inline-end" />
+        </Button>
+      }
+    />
   );
 }

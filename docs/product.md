@@ -554,18 +554,22 @@ system's secure store.
 
 ### Ticket sources
 
-GitHub Issues is built in as one integration per device. It uses the GitHub
-CLI login for each repository host. Settings › Ticket sources shows one GitHub
-row, the sign-in state for its hosts and the repository list. Each repository
-has its own assignee and label filters. To use an Enterprise host for the first
-repository, choose **Add a repository**, enter its host and any nondefault
-port, then choose **Check sign-in**. Sign in opens the browser and shows the
-one-time code. Open a repository to choose a different login already signed
-into the GitHub CLI for its Project, or choose **Use active login** to clear
-that choice. Projects without an import rule appear under **Project logins**.
-Removing a repository stops
-import and refresh for its tickets, which keep their last synced content and
-local work. Adding it again resumes refresh of the existing tickets.
+Settings › Source Control shows the active GitHub CLI login for each
+configured host. Sign in opens the browser and shows the one-time code in
+ticketd. Under **Project logins**, an active Project with a GitHub host can
+choose a different login already signed into the GitHub CLI for that host.
+**Use active login** clears that choice. The same logins serve issue imports
+and linked pull requests. You can link a `github.com` pull request in a
+ticket’s Evidence with zero issue import repositories.
+
+GitHub Issues is built in as one integration per device. Open the GitHub row
+in Settings › Ticket sources to manage repositories, assignee and label
+filters, and refresh. Its sign-in summary links to Source Control. To use an
+Enterprise host for the first repository, choose **Add a repository**, enter
+its host and any nondefault port, then choose **Check sign-in**. Removing a
+repository stops import and refresh for its tickets, which keep their last
+synced content and local work. Adding it again resumes refresh of the
+existing tickets.
 Linear ships with the desktop app as a ticket source extension. Extensions use the same ticket authority and refresh
 workflows as GitHub. [External ticket authority](adr/0006-external-ticket-authority.md)
 

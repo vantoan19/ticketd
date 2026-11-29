@@ -5,13 +5,12 @@ import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import {
   SettingsList,
-  SettingsListFooter,
   SettingsRow,
 } from "@/features/settings/layout/SettingsList";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
-import { GithubProjectLogin } from "@/features/settings/sources/GithubProjectLogin";
 import { GithubRepositoryEditor } from "@/features/settings/sources/GithubRepositoryEditor";
 import {
+  githubRepositoryHost,
   lastGithubRefresh,
   repositoryName,
 } from "@/features/settings/sources/github-repositories";
@@ -43,11 +42,9 @@ export function GithubRepositories({
   const { repositories, hosts, migration_notices: notices } = integration;
   const [adding, setAdding] = useState(false);
   const projectHost =
-    projectSetup?.repository.split("/").length === 3
-      ? projectSetup.repository.split("/")[0]?.toLowerCase()
-      : "github.com";
+    projectSetup && githubRepositoryHost(projectSetup.repository);
   const projectHostState = hosts.find(
-    ({ host }) => host === projectHost,
+    ({ host }) => host.toLowerCase() === projectHost,
   )?.state;
   const addingForProject =
     !!projectSetup && (!projectHostState || projectHostState === "connected");
@@ -84,7 +81,9 @@ export function GithubRepositories({
       caption={
         last
           ? `Refreshed ${relativeDateTime(last, now)}, then every 5 minutes while ticketd is open.`
-          : "Refreshes every 5 minutes while ticketd is open."
+          : repositories.length || integration.has_tracked_tickets
+            ? "Refreshes every 5 minutes while ticketd is open."
+            : "No repositories added."
       }
       actions={
         <Button
@@ -110,10 +109,10 @@ export function GithubRepositories({
       )}
       <SettingsList>
         {repositories.map((repository) => {
-          const host = hosts.find(({ host }) =>
-            repository.repository
-              .toLowerCase()
-              .startsWith(`${host.toLowerCase()}/`),
+          const host = hosts.find(
+            ({ host }) =>
+              githubRepositoryHost(repository.repository) ===
+              host.toLowerCase(),
           );
           return (
             <RepositoryRow
@@ -136,7 +135,6 @@ export function GithubRepositories({
                 onChanged();
               }}
               onRemove={() => setRemoving(repository)}
-              onLoginChanged={onChanged}
             />
           );
         })}
@@ -168,9 +166,6 @@ export function GithubRepositories({
             </button>
           }
         />
-        <SettingsListFooter>
-          Pull requests aren’t brought in.
-        </SettingsListFooter>
       </SettingsList>
       {projectSetup && !addingForProject && (
         <Button
@@ -224,7 +219,6 @@ function RepositoryRow({
   onToggle,
   onSaved,
   onRemove,
-  onLoginChanged,
 }: {
   repository: GithubRepository;
   activeLogin: string | null | undefined;
@@ -233,7 +227,6 @@ function RepositoryRow({
   onToggle: () => void;
   onSaved: () => void;
   onRemove: () => void;
-  onLoginChanged: () => void;
 }) {
   const id = useId();
   const [saving, setSaving] = useState(false);
@@ -275,18 +268,6 @@ function RepositoryRow({
       />
       {editing && (
         <div className="github-repository-editor" id={id}>
-          {repository.project && (
-            <SettingsList>
-              <GithubProjectLogin
-                site={{
-                  project: repository.project,
-                  host: repository.repository.split("/")[0] ?? "github.com",
-                  login: repository.project_login,
-                }}
-                onChanged={onLoginChanged}
-              />
-            </SettingsList>
-          )}
           <p className="settings-list-row-description">
             {repository.last_refreshed_at
               ? `Refreshed ${relativeDateTime(repository.last_refreshed_at, now)}`

@@ -13,6 +13,10 @@ import { useSources } from "@/features/settings/sources/use-sources";
 import { TagsPage } from "@/features/settings/pages/TagsPage";
 import type { SourceEntry } from "@/lib/api/sources";
 import type { SyncProvider } from "@/lib/sync-api";
+import type {
+  NavigateSettings,
+  SourceControlTarget,
+} from "@/lib/settings-navigation";
 import { AboutPage } from "@/features/settings/pages/AboutPage";
 import { AgentPage } from "@/features/settings/pages/AgentPage";
 import { AgentsPage } from "@/features/settings/pages/AgentsPage";
@@ -30,6 +34,7 @@ import { KeyboardShortcutsPage } from "@/features/settings/pages/KeyboardShortcu
 import { SearchPage } from "@/features/settings/pages/SearchPage";
 import { SetupPage } from "@/features/settings/pages/SetupPage";
 import { GithubPage } from "@/features/settings/pages/GithubPage";
+import { SourceControlPage } from "@/features/settings/pages/SourceControlPage";
 import { SourcePage } from "@/features/settings/pages/SourcePage";
 import { SourcesPage } from "@/features/settings/pages/SourcesPage";
 import { useFadeThrough } from "@/features/settings/fade-through";
@@ -66,14 +71,16 @@ export function SettingsView({
   onProjectSourceCancel,
   onProjectLinked,
   syncSetupProvider,
+  sourceControlTarget,
   selected: chosenName = "appearance",
 }: {
   /** The open page, under its current or an old name (`resolveSettingsPage`). */
   selected?: SettingsPageId | LegacySettingsPageId;
   /** Preselects storage when Settings was opened from Workspace sync setup. */
   syncSetupProvider?: SyncProvider | undefined;
+  sourceControlTarget?: SourceControlTarget | undefined;
   /** Opens another page, for links between pages and for ⌘F. */
-  onSelect?: (page: SettingsPageId) => void;
+  onSelect?: NavigateSettings;
   /** Leaves Settings for the Automations view. */
   onOpenAutomations?: () => void;
   /** Called after anything replaced the Workspace: a restore, or a download from Drive. */
@@ -161,7 +168,11 @@ export function SettingsView({
       ref={scroller}
       className="settings-page"
       data-own-entrance=""
-      data-github={selected === "source-github" || undefined}
+      data-github={
+        selected === "source-github" ||
+        selected === "source-control" ||
+        undefined
+      }
       data-leaving={leaving || undefined}
       // Fading out, the page is out of reach: nothing in it takes focus or a click.
       inert={leaving || undefined}
@@ -208,6 +219,18 @@ export function SettingsView({
       {selected === "diagnostics" && <DiagnosticsPage />}
       {selected === "about" && <AboutPage />}
       {selected === "search" && <SearchPage />}
+      <SourceControlPage
+        key={`source-control:${restores}`}
+        hidden={selected !== "source-control"}
+        integration={github}
+        failure={githubFailure}
+        target={sourceControlTarget}
+        onCheck={() => readCatalog?.()}
+        onChanged={() => {
+          if (onSourcesChanged) void onSourcesChanged();
+          else readCatalog?.();
+        }}
+      />
       {selected === "ticket-sources" && (
         <SourcesPage
           onOpen={(id) => onSelect?.(`source-${id}`)}
@@ -231,6 +254,9 @@ export function SettingsView({
         failure={githubFailure}
         onCheck={() => readCatalog?.()}
         onBack={() => onSelect?.("ticket-sources")}
+        onOpenSourceControl={(githubHost) =>
+          onSelect?.("source-control", { githubHost })
+        }
         {...(projectSourceSetup?.provider === "github" &&
           onProjectSourceSaved &&
           onProjectSourceCancel && {
