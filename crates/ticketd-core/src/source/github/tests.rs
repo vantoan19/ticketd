@@ -3570,3 +3570,29 @@ fn github_describes_how_to_present_its_configuration() {
         "Imports open issues from example/api that have the labels bug and help, assigned to someone."
     );
 }
+
+#[test]
+fn github_connection_status_names_repositories_without_ambiguous_short_names() {
+    let (_, engine) = setup(None);
+    let connector = engine.connector("github").unwrap();
+    let distinct = connector.connection_presentation(
+        "github.example.com",
+        &config(json!({"repositories": ["Acme/Tracker", "Acme/Website"]})),
+        Default::default(),
+    );
+    assert_eq!(
+        distinct.open_url.as_deref(),
+        Some("https://github.example.com/")
+    );
+    assert_eq!(distinct.open_label.as_deref(), Some("Open on GitHub"));
+    assert_eq!(distinct.target_plural.as_deref(), Some("Repositories"));
+    assert_eq!(distinct.target_labels["Acme/Tracker"], "Tracker");
+
+    let ambiguous = connector.connection_presentation(
+        "github.com",
+        &config(json!({"repositories": ["Acme/Tracker", "Beta/Tracker"]})),
+        Default::default(),
+    );
+    assert_eq!(ambiguous.target_labels["Acme/Tracker"], "Acme/Tracker");
+    assert_eq!(ambiguous.target_labels["Beta/Tracker"], "Beta/Tracker");
+}

@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
 use super::{
-    RecordKind,
+    RecordKind, SyncUploadProgress,
     attachments::{AttachmentDownloads, MANIFEST},
     engine::{HELD_FILE_IDS, dirty_kind, touch},
     remote::{RemoteError, RemoteFile, RemoteFolder, RemoteKey, RemoteKind, RemoteStorage},
@@ -384,6 +384,9 @@ pub struct SyncItem {
     pub reference: Option<String>,
     /// The record's title or name, or the Attachment's display name.
     pub title: String,
+    /// Managed Attachment size, when the pending item is a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -846,6 +849,7 @@ fn item(connection: &Connection, kind: RecordKind, id: &str) -> Result<Option<Sy
                 id: id.to_owned(),
                 reference: row.get(0)?,
                 title: row.get(1)?,
+                size_bytes: None,
             })
         })
         .optional()?)
@@ -1199,14 +1203,7 @@ impl Workspace {
                 ),
             )? + attachments.len() as u64;
             let room = PENDING_PAGE - pending_uploads.len();
-            for (id, title) in attachments.into_iter().take(room) {
-                pending_uploads.push(SyncItem {
-                    kind: RecordKind::Attachment,
-                    id,
-                    reference: None,
-                    title,
-                });
-            }
+            pending_uploads.extend(attachments.into_iter().take(room));
         }
         let mut statement = connection.prepare(&format!(
             "SELECT kind, id FROM sync_conflicts WHERE {APPLICABLE_CONFLICT} GROUP BY kind, id ORDER BY MAX(detected_at) DESC, id",
@@ -1511,7 +1508,17 @@ impl Workspace {
     /// and every local change is kept for the next run. `Err` means the
     /// Workspace is not connected or the outcome could not be saved.
     pub fn sync_now(&mut self, remote: &dyn RemoteStorage) -> Result<SyncStatus, Error> {
-        self.exclusive_run(|workspace| workspace.run(remote))
+        self.sync_now_with_upload_progress(remote, &mut |_| {})
+    }
+
+    /// Report the active record-upload phase without persisting its progress.
+    /// The observer gets `None` when this phase ends, including on an error.
+    pub fn sync_now_with_upload_progress(
+        &mut self,
+        remote: &dyn RemoteStorage,
+        observe: &mut dyn FnMut(Option<SyncUploadProgress>),
+    ) -> Result<SyncStatus, Error> {
+        self.exclusive_run(|workspace| workspace.run(remote, observe))
     }
 
     /// The corrective action of the current recovery state, then a sync run
@@ -1520,6 +1527,16 @@ impl Workspace {
     /// other state is a new attempt (after the desktop signed in again, for an
     /// expired authorization).
     pub fn sync_recover(&mut self, remote: &dyn RemoteStorage) -> Result<SyncStatus, Error> {
+        self.sync_recover_with_upload_progress(remote, &mut |_| {})
+    }
+
+    /// Like `sync_recover`, with the same upload observer as
+    /// `sync_now_with_upload_progress`.
+    pub fn sync_recover_with_upload_progress(
+        &mut self,
+        remote: &dyn RemoteStorage,
+        observe: &mut dyn FnMut(Option<SyncUploadProgress>),
+    ) -> Result<SyncStatus, Error> {
         self.exclusive_run(|workspace| {
             let state = state(&workspace.connection)?;
             if state.recovery == Some(SyncRecovery::FolderMissing) {
@@ -1529,7 +1546,7 @@ impl Workspace {
                 forget_synced(&workspace.connection)?;
                 bind(&workspace.connection, &folder, &name, SyncDirection::Upload)?;
             }
-            workspace.run(remote)
+            workspace.run(remote, observe)
         })
     }
 
@@ -1621,7 +1638,11 @@ impl Workspace {
         })
     }
 
-    fn run(&mut self, remote: &dyn RemoteStorage) -> Result<(), Error> {
+    fn run(
+        &mut self,
+        remote: &dyn RemoteStorage,
+        observe: &mut dyn FnMut(Option<SyncUploadProgress>),
+    ) -> Result<(), Error> {
         let state = state(&self.connection)?;
         let folder = state.folder.clone().ok_or_else(not_connected)?;
         let listing = remote.list(&folder)?;
@@ -1661,7 +1682,7 @@ impl Workspace {
             self.register(remote, &folder, registry.as_deref(), &state)?;
         // Bytes go up before any record that names them.
         self.sync_attachment_records(remote, &folder, manifest.as_deref())?;
-        let uploaded = self.sync_listed(remote, &folder, &device_name, listing)?;
+        let uploaded = self.sync_listed(remote, &folder, &device_name, listing, observe)?;
         if uploaded > 0 {
             let now: String = self
                 .connection

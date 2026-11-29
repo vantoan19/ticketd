@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
 import { SettingsView } from "@/features/settings/SettingsView";
 import { workspaceClient, type BackupInspection } from "@/lib/api/workspace";
 import { client } from "@/lib/api/client";
@@ -84,7 +85,9 @@ afterEach(() => {
 });
 
 async function openReview(onRestore: () => Promise<void> = async () => {}) {
-  render(<SettingsView selected="backups" onRestore={onRestore} />);
+  render(<SettingsView selected="backups" onRestore={onRestore} />, {
+    wrapper: RestorePointsProvider,
+  });
   fireEvent.click(screen.getByRole("button", { name: "Restore from a file…" }));
   return screen.findByRole("dialog");
 }
@@ -151,7 +154,9 @@ test("the consequence comes first, before the comparison (set BK-05)", async () 
 
 test("cancelling the file picker opens nothing and restores nothing", async () => {
   vi.mocked(workspaceClient.chooseBackupFile).mockResolvedValue(null);
-  render(<SettingsView selected="backups" onRestore={async () => {}} />);
+  render(<SettingsView selected="backups" onRestore={async () => {}} />, {
+    wrapper: RestorePointsProvider,
+  });
   fireEvent.click(screen.getByRole("button", { name: "Restore from a file…" }));
   await waitFor(() =>
     expect(workspaceClient.chooseBackupFile).toHaveBeenCalled(),

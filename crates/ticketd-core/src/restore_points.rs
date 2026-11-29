@@ -80,6 +80,28 @@ pub struct RestorePointList {
     pub total_bytes: u64,
 }
 
+/// What the daily check learned about today's recovery point.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DailyRestorePointOutcome {
+    /// A new copy was written and checked.
+    Saved(RestorePoint),
+    /// Today's previously checked copy and its attachment files are still present.
+    AlreadyVerified,
+    /// Today's copy exists, but no copy from today's scheduled check can be restored.
+    AlreadyDamaged,
+    /// Another backup holds the lock, so today's copy could not be checked.
+    Skipped,
+}
+
+impl DailyRestorePointOutcome {
+    fn into_saved(self) -> Option<RestorePoint> {
+        match self {
+            Self::Saved(point) => Some(point),
+            Self::AlreadyVerified | Self::AlreadyDamaged | Self::Skipped => None,
+        }
+    }
+}
+
 /// What is written beside a point once it has been checked.
 #[derive(Debug, Serialize, Deserialize)]
 struct Record {
@@ -112,7 +134,17 @@ impl Workspace {
 
     /// [`Workspace::save_daily_restore_point_at`] for the person's clock.
     pub fn save_daily_restore_point(&self) -> Result<Option<RestorePoint>, Error> {
-        self.save_daily_restore_point_at(Local::now().fixed_offset())
+        self.save_daily_restore_point_with(|| {})
+            .map(DailyRestorePointOutcome::into_saved)
+    }
+
+    /// Check today's recovery point. Call `started` when a new point is about to
+    /// be written, after checking the day and taking the folder lock.
+    pub fn save_daily_restore_point_with(
+        &self,
+        started: impl FnOnce(),
+    ) -> Result<DailyRestorePointOutcome, Error> {
+        self.save_daily_restore_point_at_with(Local::now().fixed_offset(), started)
     }
 
     /// Saves today's restore point unless one was already saved today: the first call on each
@@ -122,20 +154,40 @@ impl Workspace {
         &self,
         now: DateTime<FixedOffset>,
     ) -> Result<Option<RestorePoint>, Error> {
+        self.save_daily_restore_point_at_with(now, || {})
+            .map(DailyRestorePointOutcome::into_saved)
+    }
+
+    fn save_daily_restore_point_at_with(
+        &self,
+        now: DateTime<FixedOffset>,
+        started: impl FnOnce(),
+    ) -> Result<DailyRestorePointOutcome, Error> {
         let folder = self.restore_points_folder()?;
         fs::create_dir_all(&folder).map_err(io)?;
         let Some(_lock) = lock(&folder, false)? else {
-            return Ok(None);
+            return Ok(DailyRestorePointOutcome::Skipped);
         };
         let today = now.date_naive().to_string();
-        if records(&folder)?
-            .iter()
-            .any(|(_, record)| record.kind == RestorePointKind::Daily && record.local_date == today)
-        {
-            return Ok(None);
+        let mut todays_points = records(&folder)?
+            .into_iter()
+            .map(|(_, record)| record)
+            .filter(|record| record.kind == RestorePointKind::Daily && record.local_date == today)
+            .peekable();
+        if todays_points.peek().is_some() {
+            return Ok(
+                if todays_points.any(|record| {
+                    record.problem.is_none() && !missing_shared_files(&folder, &record)
+                }) {
+                    DailyRestorePointOutcome::AlreadyVerified
+                } else {
+                    DailyRestorePointOutcome::AlreadyDamaged
+                },
+            );
         }
+        started();
         self.save_point(&folder, RestorePointKind::Daily, now)
-            .map(Some)
+            .map(DailyRestorePointOutcome::Saved)
     }
 
     /// [`Workspace::save_manual_restore_point_at`] for the person's clock.
@@ -167,10 +219,7 @@ impl Workspace {
         for (stem, record) in records(&folder)? {
             let size_bytes = fs::metadata(point_file(&folder, &stem)).map_or(0, |m| m.len());
             total_bytes += size_bytes;
-            let missing = record
-                .files
-                .iter()
-                .any(|hash| !folder.join(SHARED_FILES_FOLDER).join(hash).is_file());
+            let missing = missing_shared_files(&folder, &record);
             points.push(RestorePoint {
                 path: point_file(&folder, &stem).display().to_string(),
                 kind: record.kind,
@@ -384,6 +433,11 @@ fn records(folder: &Path) -> Result<Vec<(String, Record)>, Error> {
     Ok(scan(folder)?.points)
 }
 
+fn missing_shared_files(folder: &Path, record: &Record) -> bool {
+    let shared = folder.join(SHARED_FILES_FOLDER);
+    record.files.iter().any(|hash| !shared.join(hash).is_file())
+}
+
 /// Removes what an interrupted save left: staged files and points that were never recorded.
 fn clear_unfinished(folder: &Path) -> Result<(), Error> {
     let found = scan(folder)?;
@@ -545,4 +599,57 @@ fn directory_bytes(folder: &Path) -> u64 {
             .map(|metadata| metadata.len())
             .sum()
     })
+}
+
+#[cfg(test)]
+mod daily_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    #[allow(clippy::unwrap_used)] // A failed fixture or backup fails the test.
+    fn the_daily_check_distinguishes_contention_from_a_damaged_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let now = DateTime::parse_from_rfc3339("2026-11-26T08:52:00+10:00").unwrap();
+        let previous = workspace
+            .save_daily_restore_point_at(now - chrono::Duration::days(1))
+            .unwrap()
+            .unwrap();
+        let folder = workspace.restore_points_folder().unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        let starts = Cell::new(0);
+        let check = || {
+            workspace
+                .save_daily_restore_point_at_with(now, || starts.set(starts.get() + 1))
+                .unwrap()
+        };
+
+        let held = lock(&folder, true).unwrap().unwrap();
+        assert_eq!(check(), DailyRestorePointOutcome::Skipped);
+        drop(held);
+        assert_eq!(starts.get(), 0);
+
+        let saved = check().into_saved().unwrap();
+        assert_eq!(check(), DailyRestorePointOutcome::AlreadyVerified);
+        assert_eq!(starts.get(), 1);
+
+        let manifest = Path::new(&saved.path).with_extension("json");
+        let mut record: Record = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        record.problem = Some("test record could not be restored".into());
+        fs::write(&manifest, serde_json::to_vec(&record).unwrap()).unwrap();
+
+        assert_eq!(check(), DailyRestorePointOutcome::AlreadyDamaged);
+        assert_eq!(
+            workspace.restore_points().unwrap().points,
+            vec![
+                RestorePoint {
+                    problem: record.problem,
+                    ..saved
+                },
+                previous,
+            ]
+        );
+        assert_eq!(starts.get(), 1);
+    }
 }

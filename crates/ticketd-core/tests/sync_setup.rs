@@ -246,6 +246,7 @@ fn a_saved_change_is_pending_until_the_next_run_uploads_it() {
                 item.id.as_str(),
                 item.reference.as_deref(),
                 item.title.as_str(),
+                item.size_bytes,
             )
         })
         .collect();
@@ -256,9 +257,16 @@ fn a_saved_change_is_pending_until_the_next_run_uploads_it() {
                 RecordKind::Ticket,
                 id.as_str(),
                 Some(reference.as_str()),
-                "Sign in"
+                "Sign in",
+                None,
             ),
-            (RecordKind::Attachment, extra.as_str(), None, "more.txt"),
+            (
+                RecordKind::Attachment,
+                extra.as_str(),
+                None,
+                "more.txt",
+                Some(4)
+            ),
         ]
     );
 

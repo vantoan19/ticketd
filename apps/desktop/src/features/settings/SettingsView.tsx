@@ -11,6 +11,7 @@ import {
 import { useSources } from "@/features/settings/sources/use-sources";
 import { TagsPage } from "@/features/settings/pages/TagsPage";
 import type { SourceEntry } from "@/lib/api/sources";
+import type { SyncProvider } from "@/lib/sync-api";
 import { AboutPage } from "@/features/settings/pages/AboutPage";
 import { AgentPage } from "@/features/settings/pages/AgentPage";
 import { AgentsPage } from "@/features/settings/pages/AgentsPage";
@@ -61,10 +62,13 @@ export function SettingsView({
   onProjectSourceSaved,
   onProjectSourceCancel,
   onProjectLinked,
+  syncSetupProvider,
   selected: chosenName = "appearance",
 }: {
   /** The open page, under its current or an old name (`resolveSettingsPage`). */
   selected?: SettingsPageId | LegacySettingsPageId;
+  /** Preselects storage when Settings was opened from Workspace sync setup. */
+  syncSetupProvider?: SyncProvider | undefined;
   /** Opens another page, for links between pages and for ⌘F. */
   onSelect?: (page: SettingsPageId) => void;
   /** Leaves Settings for the Automations view. */
@@ -180,6 +184,7 @@ export function SettingsView({
       )}
       {selected === "workspace-sync" && (
         <WorkspaceSyncPage
+          setupProvider={syncSetupProvider}
           onReplaced={() => {
             onWorkspaceReplaced?.();
             return replaced();

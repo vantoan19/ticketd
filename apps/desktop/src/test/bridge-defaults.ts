@@ -122,6 +122,8 @@ export function bridgeDefault(
         recovery: null,
         first_sync: null,
       };
+    case "source_refresh_activity":
+      return { generation: 0, finished: 0, connections: {} };
     case "source_health":
       return { refreshing: false, sources: [] };
     case "preview_publication":
@@ -155,6 +157,8 @@ export function bridgeDefault(
       return null;
     case "restore_points":
       return { points: [], total_bytes: 0 };
+    case "daily_restore_point_status":
+      return { revision: 0, running: false, failure: null };
     case "current_work_documents":
       return { groups: [], finished: 0, unlinked: 0, trashed: 0 };
     case "workspace_info":

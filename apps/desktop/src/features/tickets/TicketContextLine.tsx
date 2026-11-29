@@ -20,9 +20,14 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
 import {
   Popover,
+  PopoverBody,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import {
+  PopoverFooter,
+  PopoverFooterRow,
+} from "@/components/ui/popover-footer";
 import { StatusDot } from "@/components/ui/status-dot";
 import { CrossfadeText } from "@/components/ui/motion";
 import { ofTotal } from "@/lib/format";
@@ -84,12 +89,13 @@ export function TicketBlockersPopover({
       <PopoverContent
         align="start"
         aria-label="Blockers"
+        variant="form-footer"
         onKeyDown={(event) => {
           if (!readOnly) addBlockerKey(event, addBlocker);
         }}
       >
-        <div className="ticket-blockers-popover">
-          <ul>
+        <PopoverBody>
+          <ul className="ticket-blockers-list">
             {rows.map((row) => (
               <li key={row.reference} className="ticket-blocker-row">
                 <RailRow
@@ -123,26 +129,23 @@ export function TicketBlockersPopover({
               </li>
             ))}
           </ul>
-          <div className="ticket-blockers-footer text-muted-foreground">
-            <span>{ofTotal(unresolved, rows.length)} still open</span>
-            {!readOnly && (
-              <>
-                <span aria-hidden="true">·</span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={addBlocker}
-                  aria-keyshortcuts={ariaKeyShortcuts("ticket-add-blocker")}
-                >
-                  Add a blocker{" "}
-                  <Kbd aria-hidden="true">
-                    {shortcutLabel("ticket-add-blocker")}
-                  </Kbd>
-                </Button>
-              </>
-            )}
-          </div>
-        </div>
+          <p className="text-muted-foreground">
+            {ofTotal(unresolved, rows.length)} still open
+          </p>
+        </PopoverBody>
+        {!readOnly && (
+          <PopoverFooter>
+            <PopoverFooterRow
+              onClick={addBlocker}
+              aria-keyshortcuts={ariaKeyShortcuts("ticket-add-blocker")}
+            >
+              <span>Add a blocker</span>
+              <Kbd aria-hidden="true">
+                {shortcutLabel("ticket-add-blocker")}
+              </Kbd>
+            </PopoverFooterRow>
+          </PopoverFooter>
+        )}
       </PopoverContent>
     </Popover>
   );

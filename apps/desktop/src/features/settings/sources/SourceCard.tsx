@@ -31,6 +31,7 @@ import {
   SettingsRowTile,
 } from "@/features/settings/layout/SettingsList";
 import { useSourceActivity } from "@/features/tickets/source-activity";
+import { useSourceConnectionRefresh } from "@/features/tickets/useSourceConnectionRefresh";
 import { ago } from "@/features/tickets/ticket-source";
 import {
   SchemaForm,
@@ -523,61 +524,31 @@ export function SourceCard({
     checked.current = true;
     firstCheck();
   }, [hidden]);
-  const [activeSync, setActiveSync] = useState<{
-    id: string;
-    ready: boolean;
-    stopping: boolean;
-    progress: string;
-  } | null>(null);
-  const [canceledSync, setCanceledSync] = useState<{
-    lastRefreshed: string | null;
-  } | null>(null);
-  const syncCanceled =
-    canceledSync !== null &&
-    canceledSync.lastRefreshed === (lastRefreshed ?? null);
-  async function refreshConnection(connection: string) {
-    const id = crypto.randomUUID();
-    setCanceledSync(null);
-    setActiveSync({ id, ready: false, stopping: false, progress: "" });
-    try {
-      const report = await sourcesClient.refresh(undefined, connection, retry, {
-        id,
-        update(event) {
-          setActiveSync((sync) => {
-            if (sync?.id !== id) return sync;
-            if (event.kind === "started") return { ...sync, ready: true };
-            const progress =
-              event.total == null
-                ? String(event.completed)
-                : `${event.completed} of ${event.total}`;
-            return { ...sync, progress };
-          });
-        },
-      });
-      if (report.failures.length > 0) throw report.failures[0];
-    } catch (reason) {
-      if (toSourceFailure(reason).code === "refresh_canceled") {
-        setCanceledSync({ lastRefreshed: lastRefreshed ?? null });
-      } else {
-        setNotice(describeFailure(reason, "sync this connection").sentence);
-      }
-    } finally {
-      setActiveSync(null);
-    }
-  }
-  async function cancelSync() {
-    if (!activeSync) return;
-    const { id } = activeSync;
-    setActiveSync({ ...activeSync, stopping: true });
-    try {
-      await sourcesClient.cancelRefresh(id);
-    } catch (reason) {
-      setNotice(describeFailure(reason, "cancel this sync").sentence);
-      setActiveSync((sync) =>
-        sync?.id === id ? { ...sync, stopping: false } : sync,
-      );
-    }
-  }
+  const standaloneRefresh = useSourceConnectionRefresh(
+    schedule.sources,
+    schedule.readHealth ?? (() => {}),
+    false,
+  );
+  const refreshes = schedule.connectionRefreshes ?? standaloneRefresh;
+  const activeSync = connectionId
+    ? refreshes.active.get(connectionId)
+    : undefined;
+  const runningSync = connectionId
+    ? refreshes.running[connectionId]
+    : undefined;
+  const outcome = connectionId
+    ? refreshes.outcomes.get(connectionId)
+    : undefined;
+  const progress =
+    runningSync === undefined ? activeSync?.progress : runningSync;
+  const progressLabel = progress
+    ? progress.total == null
+      ? String(progress.completed)
+      : `${progress.completed} of ${progress.total}`
+    : "";
+  const refreshing = connectionId
+    ? runningSync !== undefined || !!activeSync
+    : schedule.refreshing;
   const previewMatches = () =>
     run(
       "previewing",
@@ -997,7 +968,9 @@ export function SourceCard({
               variant="ghost"
               size="sm"
               disabled={!activeSync.ready || activeSync.stopping}
-              onClick={() => void cancelSync()}
+              onClick={() =>
+                connectionId && void refreshes.cancel(connectionId)
+              }
             >
               Cancel sync
             </Button>
@@ -1005,10 +978,10 @@ export function SourceCard({
             <Button
               variant="ghost"
               size="sm"
-              disabled={schedule.refreshing || saved === null}
+              disabled={refreshing || saved === null}
               onClick={() =>
                 void (connectionId
-                  ? refreshConnection(connectionId)
+                  ? refreshes.start(connectionId, retry)
                   : schedule.refreshAll())
               }
             >
@@ -1024,9 +997,9 @@ export function SourceCard({
               <span role="status">
                 {activeSync?.stopping
                   ? "Canceling sync…"
-                  : schedule.refreshing || activeSync
-                    ? `Syncing ${connector.name}…${activeSync?.progress ? ` · ${activeSync.progress}` : ""}`
-                    : syncCanceled
+                  : refreshing
+                    ? `Syncing ${connector.name}…${progressLabel ? ` · ${progressLabel}` : ""}`
+                    : outcome?.canceled
                       ? "Sync canceled"
                       : lastRefreshed
                         ? `${syncing ? "Synced" : "Last synced"} ${ago(lastRefreshed, now) ?? formatDateTime(lastRefreshed)}${health?.last_checked_tickets != null ? ` · ${health.last_checked_tickets} ${connector.name} ${health.last_checked_tickets === 1 ? "ticket" : "tickets"} checked` : ""}`
@@ -1039,6 +1012,19 @@ export function SourceCard({
                 : " and periodically while it is open"
             }. An issue that stops matching stays in your workspace and keeps syncing.`}
           />
+          {(outcome?.error || outcome?.cancelError) && (
+            <SettingsRow
+              description={
+                <span role="alert">
+                  {outcome.cancelError
+                    ? describeFailure(outcome.cancelError, "cancel this sync")
+                        .sentence
+                    : describeFailure(outcome.error, "sync this connection")
+                        .sentence}
+                </span>
+              }
+            />
+          )}
           {healthCheckFailed && (
             <SettingsRow
               description={

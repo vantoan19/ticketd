@@ -743,6 +743,11 @@
      Keep focus inside the row so clipping and selected neighbors cannot hide it. */
   outline-offset: -2px;
 }
+.ui-button.ui-button-compact-caption {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+}
 .ui-button-primary {
   color: var(--primary-foreground);
   background: var(--primary);
@@ -771,6 +776,9 @@
 .ui-button-ghost {
   color: var(--muted-foreground);
   background: transparent;
+}
+.ui-button-ghost-foreground {
+  color: var(--foreground);
 }
 .ui-button-link {
   color: var(--link-foreground);
@@ -965,6 +973,13 @@
   max-height: var(--radix-popover-content-available-height);
   overflow-y: auto;
   box-shadow: var(--shadow-large);
+}
+.ui-popover[data-variant="status"] {
+  width: min(300px, calc(100vw - 24px));
+  min-width: 0;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
 }
 .ui-popover[data-variant="compact-form"] {
   max-width: min(
@@ -1856,6 +1871,7 @@ body:has([data-slot="dialog-overlay"])
   line-height: 16px;
 }
 .ui-progress {
+  display: block;
   position: relative;
   flex: none;
   width: 64px;
@@ -1865,8 +1881,12 @@ body:has([data-slot="dialog-overlay"])
   background: var(--track);
 }
 .ui-progress-indicator {
+  display: block;
   height: 100%;
   background: var(--foreground);
+}
+.ui-progress[data-variant="rounded"] > .ui-progress-indicator {
+  border-radius: var(--radius-pill);
 }
 /* Forced colours drop backgrounds: the track gets an edge and the fill a system colour. */
 @media (forced-colors: active) {
@@ -2026,42 +2046,6 @@ html[data-window-bar] {
 .sidebar-footer .sidebar-nav {
   margin-top: 0;
 }
-.sidebar-sources {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 0 8px 8px;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: 16px;
-}
-.sidebar-source {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-}
-.sidebar-source > span,
-.sidebar-source-line {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--secondary-foreground);
-}
-.sidebar-source-line {
-  padding: 0;
-  font: inherit;
-  text-align: left;
-}
-.sidebar-source-line:hover {
-  color: var(--foreground);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.sidebar-source-line:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
-}
 /* The top row holds the wordmark and two buttons, which the rail stacks. Each
    sits at an explicit place so the move between the two arrangements is a
    transition and the rows below follow the height: the New ticket button drops
@@ -2170,23 +2154,31 @@ html[data-window-bar] {
 .sidebar-group .ui-expand[data-open="false"] > .ui-expand-body {
   transition-duration: var(--dur-1);
 }
-/* Settings and Trash sit at explicit places, like the top row, so the rail's
-   column and the row's pair are one transition on the smooth spring. */
+/* Settings, Trash and Sync status sit at explicit places, like the top row,
+   so the expanded row becomes the rail's column on the smooth spring. */
 .sidebar-footer-actions {
   position: relative;
-  height: 48px;
+  height: 44px;
   transition: height var(--spring-smooth-t) var(--spring-smooth);
 }
 .sidebar-footer-actions > button {
   position: absolute;
-  top: calc((44px - var(--header-control-height)) / 2);
-  left: 10px;
+  top: calc((40px - var(--header-control-height)) / 2);
+  left: 2px;
   transition:
     top var(--spring-smooth-t) var(--spring-smooth),
     left var(--spring-smooth-t) var(--spring-smooth);
 }
-.sidebar-footer-actions > button:last-child {
-  left: calc(10px + var(--header-control-height));
+.sidebar-footer-actions > button:nth-of-type(2) {
+  left: calc(2px + var(--header-control-height));
+}
+.sidebar-footer-actions > [data-sync-status-trigger] {
+  left: calc(100% - var(--header-control-height));
+}
+#sidebar-settings > [data-slot="status-dot"] {
+  position: absolute;
+  top: 4px;
+  right: 3px;
 }
 .sidebar-footer-actions [aria-current="page"] {
   background: var(--accent);
@@ -2215,14 +2207,17 @@ html[data-window-bar] {
     right var(--spring-smooth-t) var(--spring-smooth);
 }
 .sidebar[data-collapsed] .sidebar-footer-actions {
-  height: calc(2 * var(--header-control-height) + 4px);
+  height: calc(3 * var(--header-control-height) + 4px);
 }
 .sidebar[data-collapsed] .sidebar-footer-actions > button {
   top: 0;
   left: calc(50% - var(--header-control-height) / 2);
 }
-.sidebar[data-collapsed] .sidebar-footer-actions > button:last-child {
+.sidebar[data-collapsed] .sidebar-footer-actions > button:nth-of-type(2) {
   top: var(--header-control-height);
+}
+.sidebar[data-collapsed] .sidebar-footer-actions > [data-sync-status-trigger] {
+  top: calc(2 * var(--header-control-height));
 }
 .sidebar-nav {
   display: grid;
@@ -2416,34 +2411,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .sidebar[data-collapsed] .new-ticket-split > button:last-child {
   width: 32px;
   height: 20px;
-}
-.sidebar[data-collapsed] .sidebar-sources {
-  align-items: center;
-  padding: 0 0 8px;
-}
-/* The dot stands for the line, which keeps its name and tooltip; Retry stays. */
-.sidebar[data-collapsed] .sidebar-source-line {
-  justify-content: center;
-  width: 36px;
-  height: 32px;
-  font-size: 0;
-}
-.sidebar[data-collapsed] .sidebar-source-label {
-  font-size: 0;
-}
-.sidebar[data-collapsed] .sidebar-source-line small {
-  display: none;
-}
-.sidebar[data-collapsed] .sidebar-source > button:not(.sidebar-source-line) {
-  width: 36px;
-  padding-inline: 0;
-  margin-left: 0;
-}
-/* A word that only opens the line's page (Set up, Open, Sign in) would not fit
-   the 36px rail; the dot's tooltip names it and the line opens the page. Retry
-   fits and acts in place, so it stays, centred under the dots. */
-.sidebar[data-collapsed] .sidebar-source > [data-rail-hidden] {
-  display: none;
 }
 /* One inset, elevated panel holds every view; the canvas shows around it. */
 .content-panel {
@@ -3368,33 +3335,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   padding: 12px 8px;
 }
 
-.sidebar-source-line {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 8px;
-  width: 100%;
-  border-radius: var(--radius);
-}
-.sidebar-source-line:hover {
-  background: var(--accent);
-  text-decoration: none;
-}
-.sidebar-source-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--text-ui);
-  line-height: 20px;
-}
-.sidebar-source-line small {
-  font-size: var(--text-caption);
-  line-height: 16px;
-}
-.sidebar-source > .ui-button {
-  margin-left: -4px;
-}
 .markdown-preview .task-list-item {
   list-style: none;
 }

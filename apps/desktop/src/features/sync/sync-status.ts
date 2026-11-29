@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect } from "react";
-import type { SyncStatus } from "@/lib/sync-api";
+import type { SyncProvider, SyncStatus } from "@/lib/sync-api";
 
 export type SyncStatusValue = {
   /** The latest sync status; `null` until the first read, or when it cannot be read. */
@@ -9,13 +9,13 @@ export type SyncStatusValue = {
   /** Reads the status now. Rejects when it cannot be read. */
   refresh: () => Promise<SyncStatus>;
   /** Opens Settings › Sync. */
-  openSettings: () => void;
+  openSettings: (provider?: SyncProvider) => void;
   /** Opens the records that need review. */
   openReview: () => void;
 };
 
 export type SyncNavigation = {
-  openSettings: () => void;
+  openSettings: (provider?: SyncProvider) => void;
   openReview: () => void;
 };
 

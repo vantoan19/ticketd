@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useSourceConnectionRefresh } from "./useSourceConnectionRefresh";
 import { useTicketBoard } from "./useTicketBoard";
 import { useBoardStatus } from "./useBoardStatus";
 import {
@@ -451,6 +452,10 @@ export function useTicketWorkspace(
     },
     [],
   );
+  const connectionRefreshes = useSourceConnectionRefresh(
+    sourceHealth.sources,
+    readSourceHealth,
+  );
   useEffect(() => {
     void readSourceHealth();
     return () => {
@@ -738,6 +743,7 @@ export function useTicketWorkspace(
     sourceConnectionsChanged,
     sourceRefresh,
     sourceHealth,
+    connectionRefreshes,
     verifiedCredentials,
     sourceHealthReadFailure,
     readSourceHealth,
