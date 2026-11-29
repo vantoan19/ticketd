@@ -905,22 +905,36 @@ fn a_held_layout_blocks_only_ticket_uploads_that_depend_on_its_membership() {
 
 #[test]
 fn a_refused_layout_upload_holds_only_tickets_affected_by_the_winning_layout() {
-    race_a_layout_upload(true);
+    race_a_layout_upload(LayoutWinner::Valid);
 }
 
 #[test]
 fn an_unreadable_winning_layout_holds_tagged_tickets_but_allows_independent_records() {
-    race_a_layout_upload(false);
+    race_a_layout_upload(LayoutWinner::Invalid);
 }
 
-fn race_a_layout_upload(readable_winner: bool) {
-    use std::io::Cursor;
+#[test]
+fn a_rate_limited_layout_download_preserves_the_retry_delay_and_pending_changes() {
+    race_a_layout_upload(LayoutWinner::RateLimited);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LayoutWinner {
+    Valid,
+    Invalid,
+    RateLimited,
+}
+
+fn race_a_layout_upload(winner: LayoutWinner) {
+    use std::{io::Cursor, time::Duration};
     use ticketd_core::{
         SyncKind, TicketTagLook, TicketTagMove, TicketTagMoveDestination, TicketTagMoveTag,
         WriteRequest,
         sync::{
-            SyncChoice, SyncResolution,
-            remote::{RemoteCapabilities, RemoteKey, RemoteKind, RemoteStorage},
+            SyncChoice, SyncRecovery, SyncResolution,
+            remote::{
+                RemoteCapabilities, RemoteError, RemoteKey, RemoteKind, RemoteOp, RemoteStorage,
+            },
         },
     };
 
@@ -966,10 +980,10 @@ fn race_a_layout_upload(readable_winner: bool) {
             },
         )
         .unwrap();
-    let winner = studio
+    let winner_record = studio
         .export_sync_record(SyncKind::TicketTagLayout, &layout.id)
         .unwrap();
-    let winner_bytes = studio.sync_file_text(&winner).unwrap();
+    let winner_bytes = studio.sync_file_text(&winner_record).unwrap();
 
     let laptop = &mut devices.workspaces[1];
     laptop
@@ -985,14 +999,15 @@ fn race_a_layout_upload(readable_winner: bool) {
         .create_document(Some("Independent Document"), "")
         .unwrap();
 
+    let retry_after = Duration::from_secs(75);
     let mut winner_file = None;
     let status = laptop
         .sync_now_with_upload_progress(&devices.remote, &mut |progress| {
             if progress.is_some_and(|progress| progress.done == 0) {
-                let bytes = if readable_winner {
-                    winner_bytes.as_bytes()
-                } else {
+                let bytes = if winner == LayoutWinner::Invalid {
                     b"\xff"
+                } else {
+                    winner_bytes.as_bytes()
                 };
                 winner_file = Some(
                     devices
@@ -1006,10 +1021,25 @@ fn race_a_layout_upload(readable_winner: bool) {
                         )
                         .unwrap(),
                 );
+                if winner == LayoutWinner::RateLimited {
+                    devices.remote.fail(
+                        RemoteOp::Download,
+                        1,
+                        RemoteError::RateLimited {
+                            retry_after: Some(retry_after),
+                        },
+                    );
+                }
             }
         })
         .unwrap();
-    assert_eq!(status.recovery, None);
+    if winner == LayoutWinner::RateLimited {
+        assert_eq!(status.recovery, Some(SyncRecovery::RateLimited));
+        assert_eq!(status.retry_after, Some(retry_after));
+        assert_eq!(laptop.sync_status().unwrap().recovery, status.recovery);
+    } else {
+        assert_eq!(status.recovery, None);
+    }
     let winner_file = winner_file.unwrap();
     let versions = devices.versions();
     assert_eq!(versions[&layout], winner_file.version);
@@ -1017,11 +1047,17 @@ fn race_a_layout_upload(readable_winner: bool) {
     let dependent_key = RemoteKey::new(RemoteKind::Ticket, &dependent.id);
     assert!(!versions.contains_key(&dependent_key));
     let ordinary_key = RemoteKey::new(RemoteKind::Ticket, &ordinary.id);
-    assert_eq!(versions.contains_key(&ordinary_key), readable_winner);
-    assert!(versions.contains_key(&RemoteKey::new(RemoteKind::Ticket, &untagged.id)));
-    assert!(versions.contains_key(&RemoteKey::new(RemoteKind::Document, &document.id)));
+    assert_eq!(
+        versions.contains_key(&ordinary_key),
+        winner == LayoutWinner::Valid
+    );
+    let can_upload = winner != LayoutWinner::RateLimited;
+    let untagged_key = RemoteKey::new(RemoteKind::Ticket, &untagged.id);
+    let document_key = RemoteKey::new(RemoteKind::Document, &document.id);
+    assert_eq!(versions.contains_key(&untagged_key), can_upload);
+    assert_eq!(versions.contains_key(&document_key), can_upload);
 
-    if !readable_winner {
+    if winner == LayoutWinner::Invalid {
         devices
             .remote
             .write(
@@ -1054,6 +1090,8 @@ fn race_a_layout_upload(readable_winner: bool) {
     let versions = devices.versions();
     assert!(versions.contains_key(&dependent_key));
     assert!(versions.contains_key(&ordinary_key));
+    assert!(versions.contains_key(&untagged_key));
+    assert!(versions.contains_key(&document_key));
     assert_ne!(versions[&cleared_key], cleared_before);
 }
 

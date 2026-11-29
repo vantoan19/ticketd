@@ -1381,20 +1381,27 @@ fn winning_layout(
     folder: &str,
     key: &RemoteKey,
     file: &RemoteFile,
-) -> Option<SyncRecord> {
+) -> Result<Option<SyncRecord>, Error> {
     if file.key != *key || file.size > MAX_FILE_BYTES {
-        return None;
+        return Ok(None);
     }
-    let mut bytes = vec![0; usize::try_from(file.size).ok()?];
+    let Ok(size) = usize::try_from(file.size) else {
+        return Ok(None);
+    };
+    let mut bytes = vec![0; size];
     let mut output = Cursor::new(bytes.as_mut_slice());
-    remote
-        .download(folder, key, &file.version, &mut output)
-        .ok()?;
-    if output.position() != file.size {
-        return None;
+    match remote.download(folder, key, &file.version, &mut output) {
+        Ok(()) => {}
+        Err(RemoteError::NotFound) => return Ok(None),
+        Err(error) => return Err(error.into()),
     }
-    let record = SyncRecord::parse(std::str::from_utf8(&bytes).ok()?).ok()?;
-    (record.kind == SyncKind::TicketTagLayout && record.id == key.id).then_some(record)
+    if output.position() != file.size {
+        return Ok(None);
+    }
+    let record = std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|text| SyncRecord::parse(text).ok());
+    Ok(record.filter(|record| record.kind == SyncKind::TicketTagLayout && record.id == key.id))
 }
 
 /// Progress through the fixed cohort of changed records a pass checks for
@@ -2289,10 +2296,11 @@ impl Workspace {
             Err(RemoteError::PreconditionFailed { current })
                 if kind == SyncKind::TicketTagLayout =>
             {
-                *held_membership = if let Some(layout) = current
-                    .as_deref()
-                    .and_then(|file| winning_layout(remote, folder, &key, file))
-                {
+                let layout = match current {
+                    Some(file) => winning_layout(remote, folder, &key, &file)?,
+                    None => None,
+                };
+                *held_membership = if let Some(layout) = layout {
                     MembershipHold::Changed(ticket_tags::unpublished_membership(
                         &self.connection,
                         Some(&layout),
