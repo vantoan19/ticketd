@@ -744,7 +744,7 @@ fn local_drive_reference_choices_can_settle_a_waiting_files_scope() {
     };
 
     let sim = DriveSim::default();
-    let (_a_dir, mut a, folder) = synced(&sim);
+    let (_a_dir, mut a, _) = synced(&sim);
     let group = a
         .create_ticket_tag_group("Editorial", &["draft".into(), "published".into()])
         .unwrap();
@@ -754,6 +754,9 @@ fn local_drive_reference_choices_can_settle_a_waiting_files_scope() {
     add_files_to(&sim, &uploads);
 
     let (_b_dir, b) = desk("Desk B");
+    let folder = b.sync_setup_options(&remote(&sim)).unwrap().existing[0]
+        .folder_id
+        .clone();
     let (mut b, _) = b.sync_download_workspace(&remote(&sim), &folder).unwrap();
     b.sync_now(&remote(&sim)).unwrap();
     let provider = GoogleDrive::new(CONNECTION, &Vault, &sim);
