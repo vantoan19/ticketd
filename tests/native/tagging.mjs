@@ -169,8 +169,23 @@ const fileTag = (name) =>
   `//aside[@aria-label="Details"]//section[@aria-label="Tags"]//*[@data-tag-size="property" and normalize-space(.)="${name}"]`;
 
 async function visible(browser, selector, shown = true) {
+  if (!shown) {
+    await browser.waitUntil(
+      async () => {
+        try {
+          return !(await (await browser.$(selector)).isDisplayed());
+        } catch (error) {
+          // WebKit can find a closing overlay just as it loses its node handle.
+          if (error.name === "stale element reference") return false;
+          throw error;
+        }
+      },
+      { timeout, timeoutMsg: `Expected ${selector} to stop being displayed` },
+    );
+    return;
+  }
   const element = await browser.$(selector);
-  await element.waitForDisplayed({ timeout, reverse: !shown });
+  await element.waitForDisplayed({ timeout });
   return element;
 }
 
