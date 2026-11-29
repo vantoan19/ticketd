@@ -22,7 +22,7 @@ use ticketd_core::{
     BackupCheck, Chat, ChatAgentChange, ChatAttachmentContent, ChatCreationReplay, ChatDelivery,
     ChatInputStanding, ChatItem, ChatLink, ChatLinkKind, ChatListFilter, ChatMessage, ChatOwner,
     ChatQueueEdit, ChatRecord, ChatRole, ChatStartPicks, ChatSubmissionIntent, ChatTurnState,
-    MAX_BACKUP_FILE_BYTES, NewChat, Project, Workspace, WorkspaceGuard,
+    MAX_BACKUP_FILE_BYTES, NewChat, Project, ReviewHandoff, Workspace, WorkspaceGuard,
 };
 use tokio::sync::{oneshot, watch};
 
@@ -977,6 +977,23 @@ struct RestoreState {
     generation: u64,
 }
 
+#[derive(Serialize)]
+pub struct ReviewDelivery {
+    status: Option<ReviewHandoff>,
+    problem: Option<String>,
+    can_retry: bool,
+}
+
+impl ReviewDelivery {
+    fn failed(status: Option<ReviewHandoff>, error: ChatFailure) -> Self {
+        Self {
+            status,
+            problem: Some(error.message),
+            can_retry: true,
+        }
+    }
+}
+
 pub struct Chats {
     open_workspace: WorkspaceOpener,
     adapters: Vec<Arc<dyn HarnessAdapter>>,
@@ -1084,6 +1101,10 @@ impl Chats {
         #[cfg(test)]
         self.workspace_uses.fetch_add(1, Ordering::SeqCst);
         Ok((self.open_workspace)()?)
+    }
+
+    pub(crate) fn review_workspace(&self) -> Result<WorkspaceGuard, ticketd_core::Error> {
+        (self.open_workspace)()
     }
 
     /// The one host of this process, started on first use.
@@ -2300,6 +2321,86 @@ impl Chats {
         }
         let change = number(&mut view, json!({ "kind": "resync" }));
         sink(change);
+    }
+
+    pub async fn schedule_review_handoff(
+        &self,
+        reference: &str,
+        send_request_id: &str,
+    ) -> ReviewDelivery {
+        let status = match self.workspace().and_then(|mut workspace| {
+            Ok(workspace.queue_review_handoff(reference, send_request_id)?)
+        }) {
+            Ok(status) => status,
+            Err(error) => return ReviewDelivery::failed(None, error),
+        };
+        if let ReviewHandoff::Queued { chat_id } = &status {
+            let scheduled = async {
+                self.host()?.schedule_review_handoff(chat_id).await?;
+                Ok(())
+            }
+            .await;
+            if let Err(error) = scheduled {
+                return ReviewDelivery::failed(Some(status), error);
+            }
+        }
+        self.review_delivery(Some(status))
+    }
+
+    pub fn review_handoff_status(
+        &self,
+        reference: &str,
+        send_request_id: &str,
+    ) -> Outcome<ReviewDelivery> {
+        let status = self
+            .workspace()?
+            .review_handoff_status(reference, send_request_id)?;
+        Ok(self.review_delivery(status))
+    }
+
+    fn review_delivery(&self, status: Option<ReviewHandoff>) -> ReviewDelivery {
+        let problem = match &status {
+            Some(ReviewHandoff::Queued { chat_id }) => self
+                .started_host()
+                .and_then(|host| host.live().remove(chat_id))
+                .and_then(|live| match live.problem? {
+                    ChatProblem::OpenFailed { problem, .. } => Some(problem.message),
+                    ChatProblem::DispatchRefused { detail }
+                    | ChatProblem::RuntimeLost { detail }
+                    | ChatProblem::StorageFailed { detail } => Some(detail),
+                    ChatProblem::CleanupUnconfirmed { reason } => Some(reason),
+                }),
+            _ => None,
+        };
+        ReviewDelivery {
+            status,
+            problem,
+            can_retry: false,
+        }
+    }
+
+    pub async fn review_handoff_after_undo(
+        &self,
+        reference: &str,
+        send_request_id: &str,
+    ) -> Outcome<Option<String>> {
+        let status = self
+            .workspace()?
+            .review_handoff_status(reference, send_request_id)?;
+        Ok(match status {
+            Some(
+                ReviewHandoff::Sent { chat_id }
+                | ReviewHandoff::Sending { chat_id }
+                | ReviewHandoff::Uncertain { chat_id },
+            ) => Some(chat_id),
+            Some(ReviewHandoff::Withdrawn { chat_id }) => {
+                if let Some(host) = self.started_host() {
+                    let _ = host.notify_changed(&chat_id).await;
+                }
+                None
+            }
+            _ => None,
+        })
     }
 
     pub async fn send(&self, chat_id: &str, text: &str, mode: SendMode) -> Outcome<()> {
