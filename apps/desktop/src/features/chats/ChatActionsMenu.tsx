@@ -164,7 +164,7 @@ export function ChatActionsMenu({
               onLink();
             }}
           >
-            Link a ticket, Document or Project…
+            Link a record…
           </DropdownMenuItem>
         )}
         {!trashed && <DropdownMenuSeparator />}

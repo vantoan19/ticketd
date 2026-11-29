@@ -161,6 +161,7 @@ pub enum LinkKind {
     Ticket,
     Document,
     Project,
+    Plan,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -177,6 +178,7 @@ impl From<LinkRef> for ChatLink {
                 LinkKind::Ticket => ChatLinkKind::Ticket,
                 LinkKind::Document => ChatLinkKind::Document,
                 LinkKind::Project => ChatLinkKind::Project,
+                LinkKind::Plan => ChatLinkKind::Plan,
             },
             id: link.id,
         }
@@ -680,6 +682,10 @@ fn links(workspace: &Workspace, chat_id: &str) -> Result<Vec<LinkedRecord>, tick
             // A ticket always has a reference; without one there is nothing to open.
             (ChatLinkKind::Ticket, None) => continue,
             (ChatLinkKind::Document, _) => LinkedRecord::Document {
+                id: record.id,
+                title: record.title,
+            },
+            (ChatLinkKind::Plan, _) => LinkedRecord::Plan {
                 id: record.id,
                 title: record.title,
             },
@@ -2804,7 +2810,18 @@ impl Chats {
                 .take(8)
                 .map(record),
         );
-        // Offer no assignment for an archived match. Its name explains an empty search.
+        found.extend(
+            workspace
+                .list_plans(true)?
+                .into_iter()
+                .filter(|plan| plan.name.to_lowercase().contains(&needle))
+                .take(8)
+                .map(|plan| LinkedRecord::Plan {
+                    id: plan.id,
+                    title: plan.name,
+                }),
+        );
+        // Offer no assignment for an archived Project match. Its name explains an empty search.
         if found.is_empty() {
             found.extend(matching().find(|project| project.archived).map(record));
         }

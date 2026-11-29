@@ -57,6 +57,7 @@ fn the_reference_names_current_records_and_how_to_fetch_them_without_their_conte
     let project = workspace
         .create_project("App", dir.path().to_str().unwrap())
         .unwrap();
+    let plan = workspace.create_plan("Launch").unwrap();
     let chat = workspace
         .create_chat(
             None,
@@ -64,6 +65,7 @@ fn the_reference_names_current_records_and_how_to_fetch_them_without_their_conte
                 link(ChatLinkKind::Ticket, &ticket.id),
                 link(ChatLinkKind::Document, &document.id),
                 link(ChatLinkKind::Project, &project.id),
+                link(ChatLinkKind::Plan, &plan.id),
             ]),
         )
         .unwrap();
@@ -84,6 +86,10 @@ fn the_reference_names_current_records_and_how_to_fetch_them_without_their_conte
         &format!(
             "- Project \"App\": `ticketd project show {0}`; its tickets: `ticketd list --project {0}`",
             project.id
+        ),
+        &format!(
+            "- Plan \"Launch\": `ticketd plan show {0}`; its spec and supporting Documents: `ticketd plan context {0}`",
+            plan.id
         ),
     ] {
         assert!(

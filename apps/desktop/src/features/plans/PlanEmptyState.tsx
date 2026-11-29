@@ -24,7 +24,7 @@ export function PlanEmptyState({
 }) {
   const titleId = useId();
   const { requestChat } = useChatFeature();
-  const { archived, name, spec_document_id } = view.plan;
+  const { id, archived, name, spec_document_id } = view.plan;
   const copy = emptyCopy(archived ? "plan-archived" : "plan-start");
   const overview = variant === "overview";
   function planWithAgent() {
@@ -34,7 +34,7 @@ export function PlanEmptyState({
     requestChat({
       kind: "new",
       start: {
-        planName: name,
+        plan: { kind: "plan", id, title: name },
         spec: spec
           ? { kind: "document", id: spec.id, title: spec.heading }
           : null,

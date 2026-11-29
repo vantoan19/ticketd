@@ -256,6 +256,7 @@ pub enum ChatLinkKind {
     Project,
     Ticket,
     Document,
+    Plan,
 }
 
 /// A reference from a Chat to a record by its stable ID. The record does not own the Chat.
@@ -273,7 +274,7 @@ pub struct ChatLinkedRecord {
     pub id: String,
     /// The Ticket reference (`T-KQ43`); only tickets have one.
     pub reference: Option<String>,
-    /// A ticket title, Document heading or project name, cut to 200 characters.
+    /// A ticket title, Document heading, project name, or Plan name, cut to 200 characters.
     pub title: String,
     pub trashed: bool,
 }
@@ -1439,6 +1440,7 @@ fn ensure_link_target(connection: &Connection, link: &ChatLink) -> Result<(), Er
         }
         ChatLinkKind::Ticket => ("tickets", Error::NotFound),
         ChatLinkKind::Document => ("documents", Error::DocumentNotFound),
+        ChatLinkKind::Plan => ("plans", Error::PlanNotFound),
     };
     let exists: bool = connection.query_row(
         &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id = ?1)"),
@@ -2745,6 +2747,9 @@ impl Workspace {
                 }
                 ChatLinkKind::Document => {
                     format!("SELECT NULL, {heading}, d.trashed FROM documents d WHERE d.id = ?1")
+                }
+                ChatLinkKind::Plan => {
+                    "SELECT NULL, substr(name, 1, 200), 0 FROM plans WHERE id = ?1".to_owned()
                 }
             };
             let found = self

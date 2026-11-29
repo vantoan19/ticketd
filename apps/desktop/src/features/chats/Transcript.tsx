@@ -47,7 +47,10 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { CopyButton } from "@/components/ui/copy-button";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
-import { DocumentNavigation } from "@/features/documents/navigation";
+import {
+  DocumentNavigation,
+  PlanNavigation,
+} from "@/features/documents/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
   useChatClient,
@@ -180,6 +183,7 @@ function SentMention({
 }) {
   const openTicket = useContext(TicketNavigation);
   const openDocument = useContext(DocumentNavigation);
+  const openPlan = useContext(PlanNavigation);
   const openProject = useContext(ProjectNavigation);
   const ticket = record.kind === "ticket";
   if (trashed)
@@ -189,12 +193,18 @@ function SentMention({
         {goneWords("trashed")}
       </>
     );
-  const open = () =>
-    record.kind === "ticket"
-      ? openTicket?.(record.reference)
-      : record.kind === "document"
-        ? openDocument?.(record.id)
-        : openProject?.(record.id);
+  const open = () => {
+    switch (record.kind) {
+      case "ticket":
+        return openTicket?.(record.reference);
+      case "project":
+        return openProject?.(record.id);
+      case "plan":
+        return openPlan?.(record.id);
+      case "document":
+        return openDocument?.(record.id);
+    }
+  };
   return ticket ? (
     <RecordLink reference={text} onClick={open} />
   ) : (

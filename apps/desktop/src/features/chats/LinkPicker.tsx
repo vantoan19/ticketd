@@ -1,5 +1,5 @@
 import { useContext, useState } from "react";
-import { FileText, Plus, X } from "lucide-react";
+import { FileText, Layers, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import {
@@ -11,6 +11,7 @@ import {
 import { Reference } from "@/components/ui/reference";
 import {
   DocumentNavigation,
+  PlanNavigation,
   ProjectNavigation,
 } from "@/features/documents/navigation";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
@@ -26,7 +27,7 @@ import { archivedProjectHint } from "@/features/projects/project-assignment";
 import { RecordPicker, type PickRecord } from "@/features/tickets/RecordPicker";
 
 /**
- * The icon, reference and title of a linked ticket, Document or Project. A
+ * The icon, reference and title of a linked record. A
  * ticket whose title is the Chat's own shows its reference alone: the header
  * already says the title.
  */
@@ -41,6 +42,13 @@ export function RecordLabel({
     return (
       <>
         <ProjectIcon project={record} />
+        <span className="chat-chip-title">{record.title}</span>
+      </>
+    );
+  if (record.kind === "plan")
+    return (
+      <>
+        <Layers size={14} aria-hidden />
         <span className="chat-chip-title">{record.title}</span>
       </>
     );
@@ -76,13 +84,16 @@ export function RecordChip({
 }) {
   const openTicket = useContext(TicketNavigation);
   const openDocument = useContext(DocumentNavigation);
+  const openPlan = useContext(PlanNavigation);
   const openProject = useContext(ProjectNavigation);
   const name =
     record.kind === "ticket"
       ? `${record.reference} ${record.title}`
       : record.kind === "project"
         ? `the Project ${record.title}`
-        : `the Document ${record.title}`;
+        : record.kind === "plan"
+          ? `the Plan ${record.title}`
+          : `the Document ${record.title}`;
   return (
     <span className="chat-chip">
       {record.kind === "project" && !openProject ? (
@@ -100,13 +111,18 @@ export function RecordChip({
               onRemove();
             }
           }}
-          onClick={() =>
-            record.kind === "ticket"
-              ? openTicket?.(record.reference)
-              : record.kind === "project"
-                ? openProject?.(record.id)
-                : openDocument?.(record.id, backLabel)
-          }
+          onClick={() => {
+            switch (record.kind) {
+              case "ticket":
+                return openTicket?.(record.reference);
+              case "project":
+                return openProject?.(record.id);
+              case "plan":
+                return openPlan?.(record.id);
+              case "document":
+                return openDocument?.(record.id, backLabel);
+            }
+          }}
         >
           <RecordLabel record={record} chatTitle={chatTitle} />
         </button>
@@ -127,7 +143,7 @@ const key = (record: { kind: string; id: string }) =>
   `${record.kind}:${record.id}`;
 
 /**
- * Finds a ticket, Document or Project by name or reference to link; never
+ * Finds a record by name or reference to link; never
  * asks for an ID. The RecordPicker in a list popover: recent records under
  * "Recent" before anything is typed, an exact reference first.
  */
@@ -173,15 +189,11 @@ export function LinkPicker({
       ) : (
         <PopoverTrigger asChild>
           {withLabel ? (
-            <Button
-              variant="ghost"
-              size="xs"
-              aria-label="Link a ticket, Document or Project"
-            >
+            <Button variant="ghost" size="xs" aria-label="Link a record">
               <Plus aria-hidden /> Link
             </Button>
           ) : (
-            <IconButton label="Link a ticket, Document or Project">
+            <IconButton label="Link a record">
               <Plus aria-hidden />
             </IconButton>
           )}
@@ -190,10 +202,10 @@ export function LinkPicker({
       <PopoverContent
         align={controlled ? "end" : "start"}
         variant="list"
-        aria-label="Link a ticket, Document or Project"
+        aria-label="Link a record"
       >
         <RecordPicker
-          things="tickets, Documents and Projects"
+          things="tickets, Documents, Plans and Projects"
           exclude={exclude}
           revision={revision}
           search={async (query) => {
@@ -238,7 +250,7 @@ export function LinkPicker({
                 ? "Everything with that name is already linked."
                 : "Everything recent is already linked."
               : query
-                ? "No ticket, Document or Project has that in its name."
+                ? "No record matches that name or reference."
                 : "Type part of a name or a reference to find it."
           }
         />

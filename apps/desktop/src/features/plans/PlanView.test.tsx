@@ -387,7 +387,9 @@ test.each([
     expect(draft.value).toBe(prompt);
     expect(calls.some(([command]) => command === "chat_create")).toBe(false);
 
-    const message = `${prompt}. Start with verification.`;
+    const message = spec
+      ? `${prompt}. Start with verification.`
+      : "Start with verification.";
     fireEvent.change(draft, { target: { value: message } });
     expect(draft.value).toBe(message);
     const send = within(newChat).getByRole<HTMLButtonElement>("button", {
@@ -403,7 +405,10 @@ test.each([
         {
           input: expect.objectContaining({
             message,
-            links: spec ? [{ kind: "document", id: "spec" }] : [],
+            links: [
+              { kind: "plan", id: "e1" },
+              ...(spec ? [{ kind: "document", id: "spec" }] : []),
+            ],
           }),
         },
       ]),
@@ -458,7 +463,9 @@ test.each([
       name: "Describe a task or ask a question",
     });
     expect(draft.value).toBe(prompt);
-    const message = `${prompt} What should we verify?`;
+    const message = spec.trashed
+      ? "What should we verify?"
+      : `${prompt} What should we verify?`;
     fireEvent.change(draft, { target: { value: message } });
     expect(draft.value).toBe(message);
     const send = within(newChat).getByRole<HTMLButtonElement>("button", {
@@ -474,7 +481,10 @@ test.each([
         {
           input: expect.objectContaining({
             message,
-            links: spec.trashed ? [] : [{ kind: "document", id: spec.id }],
+            links: [
+              { kind: "plan", id: "e1" },
+              ...(spec.trashed ? [] : [{ kind: "document", id: spec.id }]),
+            ],
           }),
         },
       ]),

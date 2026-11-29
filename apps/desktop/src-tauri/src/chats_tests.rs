@@ -2885,6 +2885,28 @@ async fn a_project_can_be_linked_found_and_named_to_the_agent_without_moving_the
     assert!(opened.snapshot.chat.links.is_empty());
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_plan_can_be_found_and_linked_to_an_existing_chat() {
+    let f = Fixture::new().await;
+    let plan = f.core().create_plan("Product launch").unwrap();
+    f.core().change_plan(&plan.id, None, Some(true)).unwrap();
+    let found = f.chats.search_records("LAUNCH").unwrap();
+    assert_eq!(
+        found,
+        [LinkedRecord::Plan {
+            id: plan.id.clone(),
+            title: plan.name,
+        }]
+    );
+
+    let id = f.chat().await;
+    let link = serde_json::from_value(json!({ "kind": "plan", "id": plan.id })).unwrap();
+    f.chats.set_link(&id, link, true).await.unwrap();
+
+    let (reopened, _) = f.open(&id).await;
+    assert_eq!(reopened.snapshot.chat.links, found);
+}
+
 /// #368: the header names the folder's Project and branch; a list row names the
 /// harness, the Project and the linked tickets.
 #[tokio::test(start_paused = true)]

@@ -208,9 +208,9 @@ opens the graph to understand dependency chains.
   progress and linked Documents. Progress updates in one continuous track with
   proportional status bands. The track opens member tickets beside the Overview
   and shows status counts above 60 counted tickets. Start chat opens an editable
-  draft about the Plan. Work appears
-  under Needs you, In progress, Ready, Blocked, Held by source and Done. Tickets
-  held by their source still count toward progress. Reviews and active work
+  draft with the Plan preselected as a linked record. Work appears under Needs you,
+  In progress, Ready, Blocked, Held by source and Done. Tickets held by their source
+  still count toward progress. Reviews and active work
   show the first sentence of their latest update. A paperclip opens attached
   files. Ready favors tickets that unblock more Plan work and offers Start in
   Chat while Chats are on. Blocked
@@ -406,9 +406,9 @@ the Plan's tickets, when one exists.
 
 An active Plan without tickets shows how to start on Overview, Board, and
 Flow. Add tickets opens the existing ticket picker. With Chat enabled,
-Plan it with an agent opens New Chat with an editable draft that names the
-Plan and mentions its spec Document when available. The person sends the
-message when ready.
+Plan it with an agent opens New Chat with the Plan preselected as a linked
+record and an editable draft that mentions its spec Document when available.
+The person sends the message when ready.
 
 An active Plan with tickets shows Ready to wrap up on the Overview when all
 tickets are closed or the only open tickets are waiting solely on tickets
@@ -877,9 +877,11 @@ keeps prior usage only when the harness confirms the same account. Antigravity
 shows its setup and skill status with usage marked “Not reported.”
 
 - **Identity.** A Chat is a standalone Workspace conversation that can start without a
-  project or ticket and link to several projects, tickets, and Documents without being
-  owned by any. It keeps the harness it was created with and needs an execution folder
-  (an existing one or a persistent managed one). Ticket detail lists a ticket's Chats.
+  project or ticket and link to projects, tickets, Documents, and Plans without being
+  owned by any. A Chat keeps the harness it was created with and needs an execution
+  folder (an existing one or a persistent managed one). Ticket detail lists a ticket's Chats.
+  A Plan link opens the Plan from the Chat. Use the Link picker to attach a Plan to an
+  existing Chat.
   Opening a ticket link from the Chats view shows the ticket at full width.
   Before sending, the person picks the harness and, from what it reports, its model,
   effort, and permission mode. Full access, where the harness edits and runs

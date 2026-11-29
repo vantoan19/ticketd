@@ -6,7 +6,7 @@ export type TicketRecord = Extract<LinkedRecord, { kind: "ticket" }>;
 /** What "Chat about this ticket" starts from: the ticket, and its Project's folder if any. */
 type TicketStart = { ticket: TicketRecord; folder: string | null };
 type PlanStart = {
-  planName: string;
+  plan: Extract<LinkedRecord, { kind: "plan" }>;
   spec: Extract<LinkedRecord, { kind: "document" }> | null;
   folder: null;
   intent?: "discuss";
@@ -66,7 +66,11 @@ export function chatStartPrompt(start: ChatStart): {
   if ("ticket" in start)
     return { label: start.ticket.reference, ...ticketPrompt(start.ticket) };
 
-  const { planName, spec, intent } = start;
+  const {
+    plan: { title: planName },
+    spec,
+    intent,
+  } = start;
   const discuss = intent === "discuss";
   if (!spec)
     return {

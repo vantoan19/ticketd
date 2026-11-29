@@ -76,6 +76,10 @@ fn history_recovery(harness: &str) -> Option<HistoryRecovery> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LinkedRecord {
+    Plan {
+        id: String,
+        title: String,
+    },
     Ticket {
         id: String,
         reference: String,
@@ -2697,7 +2701,9 @@ pub(crate) fn display_title(chat: &Chat, around: &Surroundings) -> String {
             .strip_prefix(&format!("{WORK_ON_LEAD}{reference}: "))
             .filter(|rest| !rest.trim().is_empty())
             .map(|rest| (rest, title.as_str())),
-        LinkedRecord::Document { .. } | LinkedRecord::Project { .. } => None,
+        LinkedRecord::Document { .. }
+        | LinkedRecord::Project { .. }
+        | LinkedRecord::Plan { .. } => None,
     });
     let (rest, ticket_title) = match ticket {
         Some((rest, ticket_title)) => (rest, Some(ticket_title)),
@@ -2932,7 +2938,9 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         turn_running: chat.active_turn.is_some() && live.activity != Activity::Idle,
         first_ticket: around.links.iter().find_map(|link| match link {
             LinkedRecord::Ticket { reference, .. } => Some(reference.clone()),
-            LinkedRecord::Document { .. } | LinkedRecord::Project { .. } => None,
+            LinkedRecord::Document { .. }
+            | LinkedRecord::Project { .. }
+            | LinkedRecord::Plan { .. } => None,
         }),
         project: around.project.clone(),
         tickets: around
@@ -2945,7 +2953,9 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
                     reference: reference.clone(),
                     status: status.clone(),
                 }),
-                LinkedRecord::Document { .. } | LinkedRecord::Project { .. } => None,
+                LinkedRecord::Document { .. }
+                | LinkedRecord::Project { .. }
+                | LinkedRecord::Plan { .. } => None,
             })
             .collect(),
         retention: retention(chat),

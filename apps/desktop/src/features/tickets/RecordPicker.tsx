@@ -6,11 +6,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { FileText, Folder } from "lucide-react";
+import { FileText, Folder, Layers } from "lucide-react";
 import { ChoiceList, type ChoiceGroup } from "@/components/ui/choice-list";
 import { StatusIcon } from "./StatusIcon";
 
-/** A ticket, Document or Project offered by a RecordPicker. */
+/** A record offered by a RecordPicker. */
 export type PickRecord =
   | {
       kind: "ticket";
@@ -22,7 +22,7 @@ export type PickRecord =
       caption?: string;
     }
   | {
-      kind: "document" | "project";
+      kind: "document" | "plan" | "project";
       key: string;
       title: string;
       caption?: string;
@@ -43,7 +43,7 @@ type SearchResponse<Record> =
 const DELAY_MS = 150;
 
 /**
- * Finds tickets, Documents or Projects by name (DESIGN.md section 11, P3),
+ * Finds records by name (DESIGN.md section 11, P3),
  * for `#` mentions, Link popovers, Plan context and the editor's Link. One
  * search row ("Search {things} by title or reference"), then the groups
  * `search` returns: with nothing typed, "Linked to this …" and "Recent";
@@ -132,6 +132,8 @@ export function RecordPicker<Record extends PickRecord>({
             <StatusIcon status={record.status} decorative />
           ) : record.kind === "document" ? (
             <FileText aria-hidden="true" />
+          ) : record.kind === "plan" ? (
+            <Layers aria-hidden="true" />
           ) : (
             <Folder aria-hidden="true" />
           ),
