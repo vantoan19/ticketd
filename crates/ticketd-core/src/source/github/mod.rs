@@ -7,6 +7,8 @@
 mod api;
 mod credentials;
 mod gh;
+mod pull_requests;
+pub(crate) use pull_requests::HOST as PULL_REQUEST_HOST;
 mod transport;
 
 use api::{Api, Operation};
@@ -39,7 +41,8 @@ pub(crate) const PROVIDER: &str = "github";
 /// What people call this provider.
 pub(crate) const DISPLAY_NAME: &str = "GitHub";
 pub(super) const SITE_CONFIG: &str = "github_site";
-pub(super) use gh::{NOT_INSTALLED as GH_NOT_INSTALLED, sign_in};
+pub(crate) use gh::NOT_INSTALLED as GH_NOT_INSTALLED;
+pub(super) use gh::sign_in;
 const DEFAULT_API_URL: &str = "https://api.github.com";
 /// Overrides the API address, for GitHub Enterprise or a test server.
 pub(crate) const API_URL_VARIABLE: &str = "TICKETD_GITHUB_API_URL";
@@ -2050,3 +2053,6 @@ fn encode_path(path: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod pull_request_tests;

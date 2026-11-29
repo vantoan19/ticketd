@@ -56,3 +56,93 @@ test("copies any evidence value and keeps Edit and Delete in the row menu", asyn
   expect(screen.getByLabelText("Name")).toHaveProperty("value", "Fix");
   Reflect.deleteProperty(navigator, "clipboard");
 });
+
+test("keeps authored PR evidence usable when GitHub access is lost on refresh", async () => {
+  const time = "2026-11-29T10:00:00Z";
+  const primary = {
+    id: "a",
+    kind: "pull_request",
+    name: "Saved pull request",
+    value: "https://github.com/upstream/repo/pull/5",
+    editing_agent: null,
+    created_at: time,
+    updated_at: time,
+  };
+  const alternate = {
+    ...primary,
+    id: "b",
+    name: "Previously linked PR",
+    value: "https://github.com/UPSTREAM/REPO/pull/5",
+  };
+  const other = {
+    ...primary,
+    id: "c",
+    name: "Enterprise PR",
+    value: "https://git.example.com/upstream/repo/pull/5",
+  };
+  const key = { repository: "upstream/repo", number: 5 };
+  const watch = {
+    key,
+    observation: {
+      title: "Verified private title",
+      state: "draft",
+      ended_at: null,
+      last_checked_at: time,
+    },
+    problem: null,
+    login: "reader",
+  };
+  bridge.invoke.mockImplementation((command, args) => {
+    if (command === "ticket_evidence_page") {
+      return Promise.resolve({
+        total: 3,
+        ordinary_total: 1,
+        items: [other],
+        pull_requests: [{ key, evidence: [primary, alternate] }],
+      });
+    }
+    if (command === "ticket_pull_requests") {
+      return Promise.resolve(
+        args.mode === "refresh"
+          ? [
+              {
+                ...watch,
+                observation: null,
+                problem: { kind: "access_denied" },
+              },
+            ]
+          : [watch],
+      );
+    }
+    return Promise.resolve(null);
+  });
+
+  render(<OpenEvidence reference="T-KQ9" />);
+  expect(
+    await screen.findByRole("heading", { name: "Evidence 3" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Pull requests 1" })).toBeTruthy();
+  expect(
+    await screen.findByRole("button", {
+      name: "Open Verified private title on GitHub",
+    }),
+  ).toBeTruthy();
+  expect(screen.getByText("Draft")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Open Enterprise PR" }),
+  ).toBeTruthy();
+
+  const refresh = screen.getByRole("button", { name: "Refresh pull requests" });
+  refresh.focus();
+  fireEvent.click(refresh);
+  expect(
+    await screen.findByRole("button", {
+      name: "Open Saved pull request on GitHub",
+    }),
+  ).toBeTruthy();
+  expect(screen.queryByText("Verified private title")).toBeNull();
+  expect(screen.queryByText("Draft")).toBeNull();
+  expect(screen.getByText(/reader.*can’t read this pull request/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Open on GitHub" })).toBeTruthy();
+  expect(document.activeElement).toBe(refresh);
+});
