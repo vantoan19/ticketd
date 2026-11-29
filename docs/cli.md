@@ -28,17 +28,22 @@ Markdown in `body`, its `id`, and an opaque `revision` for a guarded edit. It
 returns `null` when there is no guide in use or the requested topic has no
 instructions. Use `jq -j` to save the body without adding a newline.
 
+Each export creates a fresh directory for its saved revision and Markdown draft.
+
 ```sh
-ticketd instructions --json > guide.json &&
-  jq -e '.id and .revision' guide.json >/dev/null &&
-  jq -j '.body' guide.json > guide.md
+guide_dir=$(mktemp -d ./ticketd-guide.XXXXXX) &&
+  ticketd instructions --json > "$guide_dir/guide.json" &&
+  jq -e '.id and .revision' "$guide_dir/guide.json" >/dev/null &&
+  jq -j '.body' "$guide_dir/guide.json" > "$guide_dir/guide.md.tmp" &&
+  mv "$guide_dir/guide.md.tmp" "$guide_dir/guide.md"
 ```
 
-Once the export succeeds, edit `guide.md` and save it.
+Once the export succeeds, edit `$guide_dir/guide.md` and save it.
 
 ```sh
-ticketd instructions edit "$(jq -r '.id' guide.json)" \
-  --expected-revision "$(jq -r '.revision' guide.json)" --body-file guide.md
+ticketd instructions edit "$(jq -r '.id' "$guide_dir/guide.json")" \
+  --expected-revision "$(jq -r '.revision' "$guide_dir/guide.json")" \
+  --body-file "$guide_dir/guide.md"
 ```
 
 To edit a topic, read it with `ticketd instructions TOPIC --json` and add
@@ -47,10 +52,14 @@ Document ID with `ticketd document search`, read it using
 `ticketd instructions --guide DOCUMENT_ID --json`, and add `--guide` to the edit.
 Use `--body-file -` to read replacement Markdown from stdin.
 
-An edit returns the saved Document and its new revision. If the saved revision
-or the selected guide changed, read the instructions again and reconcile your
-edit before retrying. A Chat that already submitted its first message keeps its
-original guide, and the next topic read sees the latest saved Markdown.
+An edit returns the saved Document and its revision. If the revision has
+changed, keep the path to your edited draft and export again to a fresh
+directory. Reconcile your draft with the new `guide.md`, then use the new
+`guide.json` to save. If the guide selection has changed, read the original
+guide by ID to continue editing it.
+
+A Chat that already submitted its first message keeps its original guide.
+The next topic read sees the latest saved Markdown.
 
 ## Create a ticket and verify an update
 
