@@ -56,7 +56,7 @@ export function PreviewTags({ id }: { id: string }) {
                   expectedTagId,
                   nextTagId,
                 );
-                await wrote({ fills: [fillRead(fileTags, id, updated)] });
+                void wrote({ fills: [fillRead(fileTags, id, updated)] });
               } catch (error) {
                 // A guarded write may have lost a race to another view or the CLI.
                 await tags.retry();

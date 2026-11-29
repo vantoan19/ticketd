@@ -1430,7 +1430,7 @@ function RecoveredDocumentEditor({
         expectedTagId,
         nextTagId,
       );
-      await wrote({
+      void wrote({
         fills: [
           updateRead(documentRowRead, reader.id, (row) => ({ ...row, tags })),
         ],

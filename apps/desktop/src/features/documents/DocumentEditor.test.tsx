@@ -1542,18 +1542,22 @@ it("changes and clears one saved Document group while keeping out-of-scope tags"
     ...emptyRow,
     tags: names,
   }));
+  let finishWrite!: () => void;
+  const pendingWrite = new Promise<void>((resolve) => (finishWrite = resolve));
   vi.mocked(documents.setTagGroupValue).mockImplementation(
     async (_id, _group, previous, next) => {
+      await pendingWrite;
       names = names.filter((name) => name !== previous);
       if (next) names.push(next);
       return names;
     },
   );
   const user = userEvent.setup();
-  renderEditor(
+  render(
     <StatusLineRegion>
       <DocumentEditor initial={initial} onClose={vi.fn()} />
     </StatusLineRegion>,
+    { wrapper: TestReads },
   );
   await screen.findByRole("button", { name: "Remove tag spec" });
   const edit = screen.getByRole("button", { name: "Edit tags" });
@@ -1578,12 +1582,20 @@ it("changes and clears one saved Document group while keeping out-of-scope tags"
     () => new Promise((resolve) => (finishRefresh = resolve)),
   );
   await user.keyboard("{ArrowDown}{Enter}");
-  // The authoritative write response updates the picker and the row before
-  // the shared refresh returns.
+  expect(screen.getByText("Saving tags…")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Remove tag spec" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+
+  await act(async () => finishWrite());
+  // The write response updates the row and enables Undo while the shared
+  // refresh is still pending.
   await screen.findByRole("button", { name: "Remove tag note" });
   await waitFor(() =>
     expect(documents.row).toHaveBeenCalledTimes(readsBeforeWrite + 1),
   );
+  expect(screen.getByText("Set Document kind to note")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+  expect(screen.queryByText("Saving tags…")).toBeNull();
   await act(async () => finishRefresh({ ...emptyRow, tags: names }));
   expect(documents.setTagGroupValue).toHaveBeenLastCalledWith(
     "d1",
