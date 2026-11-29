@@ -21,7 +21,7 @@ import { TicketTagMoveChoices } from "./TicketTagMoveChoices";
 
 type PreviewResult =
   | { change: TicketTagMove; preview: TicketTagMovePreview }
-  | { change: TicketTagMove; error: string };
+  | { change: TicketTagMove; error: string; missingGroup: boolean };
 
 function failureMessage(reason: unknown, action: string) {
   const failure = describeFailure(reason, action, { readable: true });
@@ -73,7 +73,8 @@ export function TagScopeDialog({
   );
   const current = read?.change === change ? read : null;
   const preview = current && "preview" in current ? current.preview : null;
-  const previewError = current && "error" in current ? current.error : "";
+  const previewFailure = current && "error" in current ? current : null;
+  const previewError = previewFailure?.error ?? "";
   const original = preview?.scope_before ?? group.scope;
   const added = scope.filter((collection) => !original.includes(collection));
   const removed = original.filter((collection) => !scope.includes(collection));
@@ -92,6 +93,7 @@ export function TagScopeDialog({
   // Replay the original request after a lost reply, even if a new preview
   // sees the committed scope. A refused request can follow the new preview.
   const savedAttempt = attempt?.unconfirmed ? attempt : matchingAttempt;
+  const groupUnavailable = !!(previewFailure?.missingGroup && !savedAttempt);
   const previewChanged = !!(preview && attempt && !savedAttempt);
   const choicesMade = conflicts.filter(
     ({ reference }) => !!choices[reference],
@@ -114,6 +116,7 @@ export function TagScopeDialog({
           setRead({
             change,
             error: failureMessage(reason, "preview the scope"),
+            missingGroup: toFailure(reason).code === "not_found",
           });
       },
     );
@@ -143,7 +146,7 @@ export function TagScopeDialog({
   }
 
   async function apply() {
-    if (blocked || pending) return;
+    if (blocked || pending || groupUnavailable) return;
     if (!savedAttempt && previewError) {
       refresh();
       return;
@@ -201,6 +204,16 @@ export function TagScopeDialog({
         setStale(true);
         setSelection(null);
         refresh();
+      } else if (failure.code === "not_found") {
+        setAttempt(null);
+        setSelection(null);
+        setRead({
+          change: submission.change,
+          error: failureMessage(reason, "apply the scope"),
+          missingGroup: true,
+        });
+        setReadAttempt((attempt) => attempt + 1);
+        onRefresh();
       } else {
         if (!isWorkspaceCode(failure.kind)) {
           setAttempt({ ...submission, unconfirmed: true });
@@ -215,17 +228,19 @@ export function TagScopeDialog({
   const choiceProgress = `${choicesMade} of ${conflicts.length} choices made`;
   const blockedReason =
     blocked ??
-    (savedAttempt?.unconfirmed
-      ? null
-      : !change
-        ? "Choose which collections to change."
-        : !preview && !previewError
-          ? "Reviewing tag assignments…"
-          : preview && !added.length && !removed.length
-            ? "The scope is up to date."
-            : choicesMade !== conflicts.length
-              ? choiceProgress
-              : null);
+    (groupUnavailable
+      ? "Choose an existing group in Workspace Tags."
+      : savedAttempt?.unconfirmed
+        ? null
+        : !change
+          ? "Choose which collections to change."
+          : !preview && !previewError
+            ? "Reviewing tag assignments…"
+            : preview && !added.length && !removed.length
+              ? "The scope is up to date."
+              : choicesMade !== conflicts.length
+                ? choiceProgress
+                : null);
   return (
     <DialogShell
       open
@@ -235,10 +250,11 @@ export function TagScopeDialog({
       primaryLabel={
         savedAttempt && error
           ? "Retry apply"
-          : previewError
+          : previewError && !groupUnavailable
             ? "Retry preview"
             : "Apply scope"
       }
+      {...(groupUnavailable && { cancelLabel: "Close" })}
       blockedReason={blockedReason}
       footerNote={conflicts.length ? choiceProgress : undefined}
       error={(previewChanged ? "" : error) || previewError}
@@ -249,7 +265,9 @@ export function TagScopeDialog({
       returnFocus={opener}
     >
       <div className="tag-scope-fields flex flex-col gap-4">
-        <FieldSet disabled={pending || !!blocked || !!savedAttempt}>
+        <FieldSet
+          disabled={pending || !!blocked || !!savedAttempt || groupUnavailable}
+        >
           <FieldLegend>Applies to</FieldLegend>
           <div className="flex flex-wrap gap-2">
             {tagCollections.map((collection) => (
