@@ -894,7 +894,7 @@ fn a_manual_refresh_joins_the_scheduled_read_of_the_same_linked_pull_request() {
 fn a_new_revision_is_pending_before_later_pages_and_stays_pending_during_backoff() {
     use std::sync::Arc;
 
-    use chrono::{TimeDelta, Utc};
+    use chrono::{DateTime, TimeDelta, Utc};
 
     use crate::{
         EvidenceInput, EvidenceKind, GithubPullRequestProblem,
@@ -905,7 +905,9 @@ fn a_new_revision_is_pending_before_later_pages_and_stays_pending_during_backoff
     let path = directory.path().join("work.sqlite3");
     let mut workspace = Workspace::open(&path).unwrap();
     let ticket = linked_ticket(&mut workspace);
-    let started = Utc::now();
+    let started = DateTime::parse_from_rfc3339("2026-11-29T10:00:00.123456Z")
+        .unwrap()
+        .with_timezone(&Utc);
     let elapsed = Arc::new(AtomicUsize::new(0));
     let clock = Arc::clone(&elapsed);
     let refresher = GithubPullRequestRefresher::new(move || {
