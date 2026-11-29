@@ -1,3 +1,4 @@
+import { SCOPE_CAPTIONS } from "@/lib/shortcuts";
 import { BUY_ME_A_COFFEE_URL } from "@/lib/support-links";
 import {
   SETTINGS_SECTIONS,
@@ -226,8 +227,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   },
   {
     title: "Lists",
-    description:
-      "In ticket lists and boards, the Inbox, Files, Documents and the Workspace graph. A list is one stop for Tab.",
+    description: SCOPE_CAPTIONS.Lists,
     keywords:
       "keyboard shortcuts keys hotkeys arrows enter space select home end divider resize",
     section: "keyboard-shortcuts",

@@ -240,7 +240,7 @@ Unpublished editor content retained independently of a ticket, Document, or Acti
 A bounded view of explicit relationships among tickets, Documents, and Plans. Activities explain ticket-to-supporting-Document connections but are not separate graph nodes. Tags classify or color items without implying pairwise links or blocking dependencies.
 
 **Workspace graph**:
-The Context graph for the whole workspace, opened from the sidebar rather than from one ticket, Document, or Plan. It is bounded and explains any limit in the same way.
+A bounded Context graph across the workspace, optionally scoped to a Plan.
 
 **Dependencies (graph)**:
 A ticket's view of the Context graph limited to "blocks": the bounded set of tickets joined to it by blocking dependencies, each marked Ready or Blocked. The interface calls the item-centred Context graph "Graph"; a ticket's Graph opens on its Dependencies.

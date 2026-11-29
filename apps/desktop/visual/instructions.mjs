@@ -261,11 +261,10 @@ async function settings(page, section) {
 
 async function instructionsLayout(page, guideRowHeight) {
   if (width !== 1280) return;
-  const title = heading(page, "Instructions");
-  const scroller = page.locator(".settings-page").filter({ has: title });
+  const scroller = page.locator(".settings-page");
   const instructions = scroller
     .locator(".settings-shell")
-    .filter({ has: title });
+    .filter({ has: heading(page, "Instructions") });
   const header = await box(instructions.locator(".settings-page-header"));
   const contentWidth = await scroller.evaluate((node) => node.clientWidth);
   const guide = named(instructions, "region", "Workflow guide");
