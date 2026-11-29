@@ -744,6 +744,75 @@ async fn a_view_follows_numbered_changes_in_ticketd_terms_and_answers_only_live_
     assert_eq!(again.unwrap_err().code, "stale");
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_agents_rename_reaches_an_open_chat_and_the_list() {
+    let f = Fixture::new().await;
+    let mut core = f.core();
+    let ticket = core.create_ticket("Fix the export dialog").unwrap();
+    let title = format!("Work on {}: Export retry", ticket.reference);
+    let created = f
+        .chats
+        .create(NewChatInput {
+            links: vec![LinkRef {
+                kind: LinkKind::Ticket,
+                id: ticket.id,
+            }],
+            ..f.input(&format!(
+                "Work on {}: Fix the export dialog",
+                ticket.reference
+            ))
+        })
+        .await
+        .unwrap();
+    settle().await;
+    let id = &created.chat_id;
+    let (opened, seen) = f.open(id).await;
+    assert_eq!(opened.snapshot.chat.title, "Fix the export dialog");
+    assert_eq!(
+        f.chats.overview_digest().unwrap().1[0].title,
+        "Fix the export dialog"
+    );
+
+    // The CLI writes through a separate connection while the harness runs the command.
+    core.set_chat_title(id, Some(&title)).unwrap();
+    f.emit(EventKind::ToolUpdated {
+        turn: turn(),
+        item: NativeItemId::new("rename"),
+        title: "commandExecution".into(),
+        status: ToolStatus::Succeeded,
+        output: None,
+        detail: None,
+    })
+    .await;
+
+    {
+        let updates = seen.lock().unwrap();
+        let update = updates
+            .iter()
+            .rev()
+            .find(|change| change["kind"] == "chat")
+            .unwrap();
+        assert_eq!(update["chat"]["title"], title);
+        assert_eq!(update["chat"]["activity"], "working");
+        assert_eq!(f.chats.overview_digest().unwrap().1[0].title, title);
+    }
+
+    let manual_title = "Export retry handling";
+    assert!(f.chats.rename(id, " ").await.is_err());
+    f.chats.rename(id, manual_title).await.unwrap();
+    settle().await;
+
+    let updates = seen.lock().unwrap();
+    let update = updates
+        .iter()
+        .rev()
+        .find(|change| change["kind"] == "chat")
+        .unwrap();
+    assert_eq!(update["chat"]["title"], manual_title);
+    assert_eq!(update["chat"]["activity"], "working");
+    assert_eq!(f.chats.overview_digest().unwrap().1[0].title, manual_title);
+}
+
 #[test]
 fn a_lost_answer_has_a_distinct_bridge_failure_code() {
     let failure = ChatFailure::from(HostError::ContactLost);

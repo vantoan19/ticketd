@@ -1,3 +1,4 @@
+import { validateChatTitle } from "./chat-title";
 import {
   ChatError,
   chatChangeSchema,
@@ -1506,6 +1507,16 @@ export function createMockChatClient(
             : (chat.problem ?? null),
         activity: "idle",
       });
+    },
+    async rename(id, draft) {
+      const title = validateChatTitle(draft);
+      if (title.error !== null) throw new ChatError("failed", title.error);
+      if (get(id).chat.retention === "trashed")
+        throw new ChatError(
+          "failed",
+          "Restore the Chat from Trash before renaming it.",
+        );
+      patch(id, { title: title.title });
     },
     archive: async (id) => patch(id, { retention: "archived" }),
     unarchive: async (id) => patch(id, { retention: "active" }),

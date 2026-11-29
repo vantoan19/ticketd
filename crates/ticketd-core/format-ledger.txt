@@ -1354,3 +1354,6 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + trigger workspace_change_github_tracked_status_DELETE
 + trigger workspace_change_github_tracked_status_INSERT
 + trigger workspace_change_github_tracked_status_UPDATE
+
+## 111
++ column chats.title_is_custom

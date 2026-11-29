@@ -30,8 +30,22 @@ enum CliCommand {
         #[command(subcommand)]
         command: skills::Command,
     },
+    /// Manage the current ticketd Chat
+    Chat {
+        #[command(subcommand)]
+        command: ChatCommand,
+    },
     #[command(flatten)]
     Workspace(Command),
+}
+
+#[derive(Subcommand)]
+enum ChatCommand {
+    /// Give the current Chat a new title
+    Rename {
+        /// A non-empty, single-line title of at most 1000 characters
+        title: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1547,6 +1561,21 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         .unwrap_or_else(|error| error.exit());
     let command = match args.command {
         CliCommand::Skills { command } => return skills::run(command, output),
+        CliCommand::Chat {
+            command: ChatCommand::Rename { title },
+        } => {
+            let id = origin
+                .chat_id
+                .as_deref()
+                .ok_or("run `ticketd chat rename` from a ticketd Chat")?;
+            let chat = open_workspace()?.set_chat_title(id, Some(&title))?;
+            writeln!(
+                output,
+                "{}",
+                serde_json::json!({"id": chat.id, "title": chat.title})
+            )?;
+            return Ok(());
+        }
         CliCommand::Workspace(command) => command,
     };
     let command = match command {
@@ -1654,12 +1683,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         )?;
         return Ok(());
     }
-    // Integration tests run the real executable against a private database on every OS.
-    // ProjectDirs on Windows uses known folders and ignores HOME and XDG_DATA_HOME.
-    let mut workspace = match std::env::var_os("TICKETD_TEST_WORKSPACE") {
-        Some(path) => Workspace::open(path)?,
-        None => Workspace::open_default()?,
-    };
+    let mut workspace = open_workspace()?;
     tracing::debug!("workspace opened");
     // Run by a Chat's harness: what this command writes is credited to that Chat.
     if let Some(chat) = &origin.chat_id {
@@ -3041,6 +3065,15 @@ fn source_settings(
             .map_err(SourceError::InvalidConfiguration)?,
     );
     Ok(values)
+}
+
+fn open_workspace() -> Result<Workspace, ticketd_core::Error> {
+    // Integration tests run the real executable against a private database on every OS.
+    // ProjectDirs on Windows uses known folders and ignores HOME and XDG_DATA_HOME.
+    match std::env::var_os("TICKETD_TEST_WORKSPACE") {
+        Some(path) => Workspace::open(path),
+        None => Workspace::open_default(),
+    }
 }
 
 fn main() {

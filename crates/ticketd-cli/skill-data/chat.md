@@ -22,6 +22,18 @@ For bounded context, Activities, and Documents beyond a full record, load
 `ticketd skills get context`; for finding and changing tickets, load
 `ticketd skills get tickets`.
 
+## Name the Chat
+
+Once the task is clear, give the current Chat a short, specific title that will
+help the person find it in the Chats list.
+
+```sh
+ticketd chat rename "Fix the cache after sign-in"
+```
+
+Use the task or outcome as the title and keep it to one line. Rename it again if
+the focus changes substantially.
+
 ## Write progress back as you go
 
 Record progress when it happens, not only at the end:

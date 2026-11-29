@@ -172,6 +172,18 @@ Runtime failures exit with status 1 and argument errors with status 2.
   `{"ticket": ..., "latest_update": ...}` rows. The update, with its bounded brief, appears only
   beside the ticket; the ticket inside the row has no `latest_update` of its own.
 
+## Name the current Chat
+
+Run this command from an agent session hosted by ticketd.
+
+```sh
+ticketd chat rename "Fix the cache after sign-in"
+```
+
+ticketd uses the Chat identity supplied to the harness. The command trims the
+title and accepts one non-empty line of at most 1000 characters. It returns a
+JSON object with the Chat's `id` and saved `title`.
+
 ## Ticket sources
 
 Use `ticketd source list` to find a provider and read its settings schema.

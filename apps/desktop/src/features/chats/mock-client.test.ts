@@ -38,6 +38,27 @@ const working = (over = {}) =>
     ],
   });
 
+test("renaming a preview Chat follows the native title rules", async () => {
+  const client = working();
+  for (const title of [
+    " \u0085 ",
+    "First\nSecond",
+    "First\rSecond",
+    "First\u2028Second",
+    "First\u2029Second",
+    "🐇".repeat(1001),
+  ]) {
+    await expect(client.rename("c1", title)).rejects.toMatchObject({
+      code: "failed",
+    });
+    expect((await client.openChat("c1")).chat.title).toBe("Limiter");
+  }
+
+  const title = "🐇".repeat(1000);
+  await client.rename("c1", `\u0085${title}\u0085`);
+  expect((await client.openChat("c1")).chat.title).toBe(title);
+});
+
 test.each(["claude-code", "antigravity"])(
   "a fixture can create a Chat with an attachment using %s",
   async (harness_id) => {
