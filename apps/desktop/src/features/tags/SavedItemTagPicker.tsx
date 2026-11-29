@@ -60,7 +60,8 @@ export function SavedItemTagPicker({
     failure: FailureDescription;
     choice: TicketTagChoice;
   } | null>(null);
-  const saving = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const writeInFlight = useRef(false);
   const popover = useRef<HTMLDivElement>(null);
   const focusSearch = () =>
     popover.current
@@ -75,9 +76,15 @@ export function SavedItemTagPicker({
         )
       : [];
   const select = async (choice: TicketTagChoice) => {
-    if (saving.current || !vocabulary || read.failure || vocabulary.read_only)
+    if (
+      writeInFlight.current ||
+      !vocabulary ||
+      read.failure ||
+      vocabulary.read_only
+    )
       return;
-    saving.current = true;
+    writeInFlight.current = true;
+    setSaving(true);
     setError(null);
     try {
       if (choice.kind === "group") await changeGroup(choice);
@@ -101,7 +108,8 @@ export function SavedItemTagPicker({
         setError({ failure, choice });
       }
     } finally {
-      saving.current = false;
+      writeInFlight.current = false;
+      setSaving(false);
     }
   };
   const create = (query: string) =>
@@ -134,7 +142,7 @@ export function SavedItemTagPicker({
               ...(change.kind === "group"
                 ? { ...(group && { group }), ...(groupId && { groupId }) }
                 : { group: "Other tags", groupId: "ordinary-tags" }),
-              disabled: vocabulary?.read_only ?? true,
+              disabled: saving || (vocabulary?.read_only ?? true),
               icon: (
                 <TagChoiceIcon
                   color={color}
@@ -152,11 +160,20 @@ export function SavedItemTagPicker({
             const choice = choices.find((option) => option.value === value);
             if (choice) void select(choice.change);
           }}
-          {...(vocabulary &&
+          {...(!saving &&
+            vocabulary &&
             !read.failure &&
             !vocabulary.read_only && { create })}
-          empty={vocabulary && !read.failure ? "No matching tags" : null}
-          notice={!vocabulary && !read.failure ? "Loading tags…" : undefined}
+          empty={
+            vocabulary && !read.failure && !saving ? "No matching tags" : null
+          }
+          notice={
+            saving ? (
+              <span role="status">Saving tags…</span>
+            ) : !vocabulary && !read.failure ? (
+              "Loading tags…"
+            ) : undefined
+          }
         />
         {read.failure && (
           <FailureAlert
