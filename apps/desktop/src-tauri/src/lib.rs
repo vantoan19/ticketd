@@ -17,6 +17,7 @@ mod drive_commands;
 mod folder_probe;
 mod github_commands;
 mod notification_permission;
+mod pull_request_refresh;
 mod restore_points;
 #[cfg(test)]
 mod runtime_trace;
@@ -1152,16 +1153,6 @@ fn ticket_evidence_page(
 ) -> Result<ticketd_core::EvidenceViewPage, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.evidence_view_page(&reference, 50, offset))
-        .map_err(BridgeFailure::from)
-}
-
-#[tauri::command(async)]
-fn ticket_pull_requests(
-    reference: String,
-    mode: ticketd_core::GithubPullRequestRead,
-) -> Result<Vec<ticketd_core::GithubPullRequestWatch>, BridgeFailure> {
-    open_workspace()
-        .and_then(|workspace| workspace.linked_pull_requests(&reference, mode))
         .map_err(BridgeFailure::from)
 }
 
@@ -2857,6 +2848,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ActiveRefreshes::default(),
         ))
         .manage(sources.clone())
+        .manage(pull_request_refresh::ForegroundTicket::default())
         .manage(github_commands::GithubSignIns::default())
         .manage(github_commands::GithubReadinessChecks::default())
         .manage(sync_commands::SyncHost {
@@ -2955,6 +2947,7 @@ pub fn run() -> Result<(), tauri::Error> {
             agent_skills::refresh_at_launch();
             publish_source_refresh_activity(app.handle().clone(), coordinator.activity());
             start_periodic_refresh(coordinator, refresh_registry);
+            pull_request_refresh::start(app.handle().clone());
             start_reminder_timer(open_workspace);
             restore_points::start(app.handle().clone(), open_workspace);
             sync_commands::publish_status(app.handle().clone(), std::sync::Arc::clone(&sync));
@@ -2963,6 +2956,13 @@ pub fn run() -> Result<(), tauri::Error> {
                 guard_menu_quit(app.handle())?;
             }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            use tauri::Manager;
+
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(false)) {
+                pull_request_refresh::clear_foreground(window.app_handle());
+            }
         })
         .on_menu_event(|app, event| {
             if event.id() == QUIT_MENU_ID {
@@ -3210,7 +3210,8 @@ pub fn run() -> Result<(), tauri::Error> {
             workspace_change_token,
             list_evidence,
             ticket_evidence_page,
-            ticket_pull_requests,
+            pull_request_refresh::ticket_pull_requests,
+            pull_request_refresh::set_foreground_pull_request_ticket,
             add_evidence,
             edit_evidence,
             delete_evidence,

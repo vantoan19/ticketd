@@ -12,11 +12,15 @@ import { afterEach, expect, test, vi } from "vitest";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { OpenEvidence } from "./evidence-test-support";
 
-const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
+const bridge = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
+vi.mock("@tauri-apps/api/event", () => ({ listen: bridge.listen }));
 afterEach(() => {
   cleanup();
   bridge.invoke.mockReset();
+  bridge.listen.mockReset();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 test("says an unfolded empty evidence section is empty, with one Add evidence action", async () => {
@@ -314,4 +318,89 @@ test("discloses check details for the current revision while the review stays in
     await screen.findByRole("button", { name: "No checks reported" }),
   ).toBe(checks);
   expect(screen.queryByRole("list", { name: "Reported checks" })).toBeNull();
+});
+
+test("a foreground ticket rereads the cache when scheduled observations change", async () => {
+  const time = "2026-11-29T10:00:00Z";
+  const reference = "T-KQ9";
+  const key = { repository: "upstream/repo", number: 5 };
+  const link = {
+    key,
+    evidence: [
+      {
+        id: "a",
+        kind: "pull_request",
+        name: "Saved pull request",
+        value: "https://github.com/upstream/repo/pull/5",
+        editing_agent: null,
+        created_at: time,
+        updated_at: time,
+      },
+    ],
+  };
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  let observationsChanged: (() => void) | undefined;
+  bridge.listen.mockImplementation((name: string, listener: () => void) => {
+    expect(name).toBe("pull-request-observations-changed");
+    observationsChanged = listener;
+    return Promise.resolve(() => {});
+  });
+  let title = "Cached pull request";
+  bridge.invoke.mockImplementation((command) => {
+    if (command === "ticket_evidence_page") {
+      return Promise.resolve({
+        total: 1,
+        ordinary_total: 0,
+        items: [],
+        pull_requests: [link],
+      });
+    }
+    if (command === "ticket_pull_requests") {
+      return Promise.resolve([
+        {
+          key,
+          observation: {
+            title,
+            state: "open",
+            ended_at: null,
+            last_checked_at: time,
+          },
+          problem: null,
+          login: "reader",
+        },
+      ]);
+    }
+    return Promise.resolve(null);
+  });
+
+  render(<OpenEvidence reference={reference} />);
+  await screen.findByRole("button", {
+    name: "Open Cached pull request on GitHub",
+  });
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "set_foreground_pull_request_ticket",
+    { reference, foreground: true },
+  );
+
+  bridge.invoke.mockClear();
+  title = "Scheduled pull request";
+  act(() => observationsChanged?.());
+  await screen.findByRole("button", {
+    name: "Open Scheduled pull request on GitHub",
+  });
+  expect(bridge.invoke).toHaveBeenCalledWith("ticket_pull_requests", {
+    reference,
+    mode: "cached",
+  });
+  expect(bridge.invoke).not.toHaveBeenCalledWith("ticket_pull_requests", {
+    reference,
+    mode: "if_stale",
+  });
+
+  act(() => window.dispatchEvent(new Event("blur")));
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "set_foreground_pull_request_ticket",
+    { reference, foreground: false },
+  );
 });
