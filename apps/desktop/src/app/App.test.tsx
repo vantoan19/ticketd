@@ -285,10 +285,9 @@ test("Files settings opens the upload settings", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Files" }));
-  fireEvent.keyDown(
-    await screen.findByRole("button", { name: "More library actions" }),
-    { key: "Enter" },
-  );
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Display" }), {
+    key: "Enter",
+  });
   fireEvent.click(
     await screen.findByRole("menuitem", { name: "Files settings" }),
   );
@@ -8299,10 +8298,13 @@ test("Documents keeps pin grouping under keyboard focus, exposes exact times and
   await screen.findByRole("button", { name: "Search Documents" });
   const list = () =>
     within(document.querySelector<HTMLElement>(".documents-list-view")!);
-  fireEvent.pointerDown(await list().findByRole("button", { name: "More" }), {
-    button: 0,
-    ctrlKey: false,
-  });
+  fireEvent.pointerDown(
+    await list().findByRole("button", { name: "Display" }),
+    {
+      button: 0,
+      ctrlKey: false,
+    },
+  );
   fireEvent.click(await screen.findByRole("menuitem", { name: /^Trash/ }));
   fireEvent.click(await screen.findByRole("button", { name: "Linked guide" }));
   expect(
@@ -8333,6 +8335,10 @@ test("Documents keeps pin grouping under keyboard focus, exposes exact times and
   );
   fireEvent.click(list().getByRole("button", { name: "Back to Documents" }));
   fireEvent.click(await screen.findByRole("radio", { name: "Recent" }));
+  // Release the navigator's held browse rows after restoring from Trash.
+  act(() =>
+    within(reader).getByRole("button", { name: "Document actions" }).focus(),
+  );
   const row = await screen.findByRole("button", { name: "Linked guide" });
   const navigator = row.closest(".documents-list-view") as HTMLElement;
   const order = () =>
@@ -8692,7 +8698,7 @@ test.each(["missing", "quarantined", "unavailable"])(
     fireEvent.click(await screen.findByRole("button", { name: "Files" }));
     if (state === "quarantined") {
       fireEvent.pointerDown(
-        await screen.findByRole("button", { name: "More library actions" }),
+        await screen.findByRole("button", { name: "Display" }),
         { button: 0, ctrlKey: false },
       );
       fireEvent.click(
@@ -12376,7 +12382,7 @@ test("Document History and Attachment Cleanup return keyboard focus to their mou
   await user.click(screen.getByRole("button", { name: "Files" }));
   await user.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: file.display_name });
-  const more = screen.getByRole("button", { name: "More library actions" });
+  const more = screen.getByRole("button", { name: "Display" });
   more.focus();
   await user.keyboard("{Enter}");
   await user.click(
@@ -13434,7 +13440,7 @@ test("conditional History, Cleanup and Restore dialogs keep their owner through 
     await user.click(screen.getByRole("button", { name: "Files" }));
     await user.click(screen.getByRole("radio", { name: "Recent" }));
     await screen.findByRole("button", { name: file.display_name });
-    const more = screen.getByRole("button", { name: "More library actions" });
+    const more = screen.getByRole("button", { name: "Display" });
     more.focus();
     await user.keyboard("{Enter}");
     const cleanupItem = await screen.findByRole("menuitem", {
@@ -14969,7 +14975,7 @@ test.each(["old first", "new first", "new focus"])(
       render(<App />);
       const nav = await screen.findByRole("button", { name: "Documents" });
       await user.click(nav);
-      await user.click(await screen.findByRole("button", { name: "More" }));
+      await user.click(await screen.findByRole("button", { name: "Display" }));
       await user.click(await screen.findByRole("menuitem", { name: /^Trash/ }));
       await screen.findByRole("button", { name: "Restore Alpha" });
       version++;
