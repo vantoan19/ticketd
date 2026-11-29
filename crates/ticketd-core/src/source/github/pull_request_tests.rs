@@ -1400,6 +1400,62 @@ fn a_warm_watch_retries_when_credential_verification_can_resume() {
 }
 
 #[test]
+fn a_failed_pull_request_read_waits_for_the_normal_background_interval() {
+    use std::sync::Arc;
+
+    use chrono::{TimeDelta, Utc};
+
+    use crate::{GithubPullRequestProblem, pull_requests::GithubPullRequestRefresher};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let started = Utc::now();
+    let elapsed = Arc::new(AtomicUsize::new(0));
+    let clock = Arc::clone(&elapsed);
+    let refresher = GithubPullRequestRefresher::new(move || {
+        started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
+    });
+    let online = github("pr-read-failure", PrivatePullRequest);
+    let unavailable = github("pr-read-failure", |request: &HttpRequest| {
+        if request.url.ends_with("/user") {
+            return PrivatePullRequest.send(request, Duration::ZERO);
+        }
+        assert!(request.url.ends_with("/graphql"));
+        Ok(HttpResponse {
+            status: 503,
+            ..Default::default()
+        })
+    });
+
+    assert!(refresher.tick(&workspace, None, &online).unwrap());
+    elapsed.store(300, Ordering::Relaxed);
+    assert!(refresher.tick(&workspace, None, &unavailable).unwrap());
+    let failed = refresher
+        .read_ticket(
+            &workspace,
+            &ticket.reference,
+            GithubPullRequestRead::Cached,
+            &online,
+        )
+        .unwrap()
+        .remove(0);
+    assert!(failed.observation.is_some());
+    assert_eq!(
+        failed.problem,
+        Some(GithubPullRequestProblem::ReadUnavailable)
+    );
+
+    let paused = github("pr-read-failure", Offline);
+    for seconds in [360, 599] {
+        elapsed.store(seconds, Ordering::Relaxed);
+        assert!(!refresher.tick(&workspace, None, &paused).unwrap());
+    }
+    elapsed.store(600, Ordering::Relaxed);
+    assert!(refresher.tick(&workspace, None, &online).unwrap());
+}
+
+#[test]
 fn scheduled_watches_share_the_budget_across_account_verification_and_check_pages() {
     use std::sync::Arc;
 

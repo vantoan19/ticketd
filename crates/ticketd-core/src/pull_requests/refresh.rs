@@ -190,14 +190,8 @@ impl GithubPullRequestRefresher {
             PULL_REQUEST_BACKGROUND_INTERVAL
         };
         cached.attempted_at.is_none_or(|attempted| {
-            // Older caches wrote account errors as if they were PR attempts.
             let checked = observation
-                .filter(|_| {
-                    matches!(
-                        cached.problem,
-                        None | Some(GithubPullRequestProblem::GithubUnavailable)
-                    )
-                })
+                .filter(|_| cached.problem.is_none())
                 .map_or(attempted, |observed| observed.last_checked_at);
             attempted.timestamp_micros() < self.started_at.timestamp_micros()
                 || now - checked >= interval
