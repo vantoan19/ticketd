@@ -1,3 +1,4 @@
+import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { isMacPlatform } from "@/lib/platform";
 
 /*
@@ -23,9 +24,8 @@ export const SHORTCUT_SCOPES = [
 ] as const;
 export type ShortcutScope = (typeof SHORTCUT_SCOPES)[number];
 /**
- * The two guide and palette jumps below are Enter on a focused button or
- * palette row, not shortcuts a person learns: they carry this scope so the
- * registry still serves their tooltip and chip, and Settings lists none of it.
+ * Settings hides shortcuts for unavailable pages and keys that extend a
+ * focused button or palette row. The registry still supplies their labels.
  */
 export type UnlistedScope = "Not listed";
 
@@ -50,7 +50,7 @@ export const SCOPE_CAPTIONS: Record<ShortcutScope, string> = {
   Everywhere:
     "Letter keys pause while you type or while a dialog or menu is open.",
   Lists:
-    "In ticket lists and boards, the Inbox, Files, Documents and the Workspace graph. A list is one stop for Tab.",
+    "In ticket lists and boards, the Inbox, Files and Documents. A list is one stop for Tab.",
   Ticket: "On the open ticket, or the focused one in a list or board.",
   Plans: "On a Plan or the Plans page, as noted.",
   Chat: "In a Chat's message box and its requests.",
@@ -219,13 +219,13 @@ export const SHORTCUTS = [
   {
     id: "workspace-graph-filter",
     keys: [["F"]],
-    scope: "Lists",
+    scope: workspaceGraphEnabled ? "Lists" : "Not listed",
     label: "Filter the Workspace graph",
   },
   {
     id: "workspace-graph-view",
     keys: [["Shift", "V"]],
-    scope: "Lists",
+    scope: workspaceGraphEnabled ? "Lists" : "Not listed",
     label: "Switch Workspace graph between Graph and List",
   },
   {
@@ -374,7 +374,7 @@ export const SHORTCUTS = [
   {
     id: "flow-full-graph",
     keys: [["Shift", "G"]],
-    scope: "Plans",
+    scope: workspaceGraphEnabled ? "Plans" : "Not listed",
     label: "Open the Plan’s full graph",
     note: "While a Flow card has focus.",
   },

@@ -43,6 +43,12 @@ test("every real shortcut is listed under its scope", () => {
   expect(screen.getByText("Focus the divider first.")).toBeTruthy();
 });
 
+test("Settings omits shortcuts for the hidden Workspace graph", () => {
+  render(<KeyboardShortcutsPage />);
+  expect(screen.queryByText(/Workspace graph/)).toBeNull();
+  expect(screen.queryByText("Open the Plan’s full graph")).toBeNull();
+});
+
 test("a shared condition is said once, in its group's caption", () => {
   render(<KeyboardShortcutsPage />);
   const everywhere = screen.getByRole("region", { name: "Everywhere" });

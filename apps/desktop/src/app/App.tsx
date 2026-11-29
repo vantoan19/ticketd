@@ -70,6 +70,7 @@ import {
   type ContextType,
   type ReactNode,
 } from "react";
+import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { WorkspaceReads, useReplaced } from "@/lib/workspace-reads";
 import {
@@ -959,11 +960,14 @@ function AppContent() {
           newTicketDisabledReason: createDisabledReason,
         }}
         graph={(id, options) => {
+          const isWorkspaceGraph =
+            id === "__workspace__" || !!options?.workspacePlan;
+          if (isWorkspaceGraph && !workspaceGraphEnabled) return;
           // A ticket's graph opened from its header or rail starts on its
           // dependencies; anything else shows all connections.
           setGraphDependencies(options?.dependencies ?? false);
           setWorkspaceGraphPlan(options?.workspacePlan ?? null);
-          navigate({ graph: options?.workspacePlan ? "__workspace__" : id });
+          navigate({ graph: isWorkspaceGraph ? "__workspace__" : id });
         }}
         settings={(page) => {
           // Opening Settings starts on Appearance, so choose the page after.

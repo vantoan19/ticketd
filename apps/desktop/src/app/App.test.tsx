@@ -82,6 +82,9 @@ Object.defineProperty(window, "matchMedia", {
   }),
 });
 
+const graphAvailability = vi.hoisted(() => ({ workspaceGraphEnabled: false }));
+vi.mock("@/lib/feature-availability", () => graphAvailability);
+
 const bridge = vi.hoisted(() => ({
   invoke: vi.fn(),
   // Moves on every poll, so each tick looks like a change made elsewhere.
@@ -154,6 +157,7 @@ vi.mock("@uiw/react-codemirror", () => ({
 }));
 
 beforeEach(() => {
+  graphAvailability.workspaceGraphEnabled = false;
   // Most Documents tests browse the Recent list; Current work has its own tests.
   localStorage.setItem(
     "ticketd.preferences",
@@ -3279,6 +3283,7 @@ test("switching to the board drops a selection the board cannot act on (list B-0
 test.each(["ticket", "document", "plan"] as const)(
   "returns to workspace graph filters after opening a %s",
   async (kind) => {
+    graphAvailability.workspaceGraphEnabled = true;
     const ticket = bulkTicket(1);
     await renderBulk({
       find_tickets: () => [ticket],
@@ -3338,6 +3343,7 @@ test.each(["ticket", "document", "plan"] as const)(
 );
 
 test("a sidebar view leaves an open workspace graph", async () => {
+  graphAvailability.workspaceGraphEnabled = true;
   const ticket = bulkTicket(1);
   await renderBulk({
     find_tickets: () => [ticket],
@@ -3368,8 +3374,9 @@ test("the sidebar collapses to named icons, expands again, and remembers the cho
   await renderBulk(handlers);
   fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
   expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeTruthy();
-  for (const name of ["Documents", "Workspace graph", "Trash", "Settings"])
+  for (const name of ["Documents", "Trash", "Settings"])
     expect(screen.getByRole("button", { name })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Workspace graph" })).toBeNull();
   expect(screen.getByRole("button", { name: "New ticket" })).toBeTruthy();
   cleanup();
   render(<App />);
@@ -3411,6 +3418,7 @@ test("a narrow window keeps the sheet and offers no collapse button", async () =
 });
 
 test("opening the workspace graph from Plans does not stack the Plans list", async () => {
+  graphAvailability.workspaceGraphEnabled = true;
   const ticket = bulkTicket(1);
   await renderBulk({
     find_tickets: () => [ticket],
@@ -3436,6 +3444,7 @@ test("opening the workspace graph from Plans does not stack the Plans list", asy
 });
 
 test("returns to local graph state after opening an item", async () => {
+  graphAvailability.workspaceGraphEnabled = true;
   const ticket = bulkTicket(1);
   const node = {
     id: "1",
@@ -6328,7 +6337,53 @@ test("Document sync metadata survives floating Saved feedback and waits for Driv
   expect(screen.queryByRole("group", { name: "Edit controls" })).toBeNull();
 });
 
+test("the Workspace graph is hidden from desktop navigation by default", async () => {
+  const plan = { id: "P-example", name: "Example Plan", archived: false };
+  const ticket = bulkTicket(1, { plan_id: plan.id });
+  bridge.invoke.mockImplementation(
+    (command: string, args: Record<string, unknown>) => {
+      if (command === "list_plans") return [plan];
+      if (command === "find_tickets") return [ticket];
+      if (command === "show_plan")
+        return {
+          plan,
+          members: [ticket],
+          documents: [],
+          counts: counted({ todo: 1 }),
+        };
+      if (command === "plan_flow")
+        return planFlowFixture([ticket], [[ticket.reference], [], []]);
+      return bridgeDefault(command, args);
+    },
+  );
+  render(<App />);
+  const planButton = await screen.findByRole("button", {
+    name: /^Example Plan/,
+  });
+  expect(screen.queryByRole("button", { name: "Workspace graph" })).toBeNull();
+  fireEvent.click(planButton);
+  fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
+  const flow = await screen.findByRole("region", { name: "Plan Flow" });
+  const card = await within(flow).findByRole("button", { name: "T-KQ1 First" });
+  expect(
+    within(flow).queryByRole("button", { name: "Open the full graph" }),
+  ).toBeNull();
+  card.focus();
+  fireEvent.keyDown(card, { key: "G", shiftKey: true });
+  expect(screen.getByRole("region", { name: "Plan Flow" })).toBe(flow);
+  fireEvent.click(screen.getByRole("button", { name: "Search or jump to…" }));
+  const palette = await screen.findByRole("dialog");
+  expect(
+    within(palette).queryByRole("option", { name: /Open the full graph/ }),
+  ).toBeNull();
+  expect(bridge.invoke).not.toHaveBeenCalledWith(
+    "workspace_graph",
+    expect.anything(),
+  );
+});
+
 test("Plan Flow uses all members, selects only incident edges, opens tickets and enters the scoped Workspace graph", async () => {
+  graphAvailability.workspaceGraphEnabled = true;
   const plan = { id: "P-flow", name: "Flow example", archived: false };
   const prerequisite = (reference: string) => ({
     reference,
@@ -6557,7 +6612,7 @@ test("Flow refuses to invent lanes when a Plan exceeds its bounded member window
   const flow = await screen.findByRole("region", { name: "Plan Flow" });
   await within(flow).findByText(/Couldn't load this Plan’s Flow/);
   expect(
-    within(flow).getByText(/This Plan exceeds the complete Flow window/),
+    within(flow).getByText(/Use List to page its members\.$/),
   ).toBeTruthy();
   expect(within(flow).queryByRole("button", { name: /T-KQ501/ })).toBeNull();
   expect(screen.queryByText("No Ready tickets")).toBeNull();
@@ -6667,6 +6722,7 @@ test("Flow loads members beyond the first page before deriving blocking depth", 
 });
 
 test("Workspace graph bounds many Plan reads and exposes omitted islands for explicit expansion", async () => {
+  graphAvailability.workspaceGraphEnabled = true;
   const plans = Array.from({ length: 12 }, (_, index) => ({
     id: `budget-plan-${index}`,
     name: `Budget Plan ${index}`,
@@ -6714,6 +6770,7 @@ test("Workspace graph bounds many Plan reads and exposes omitted islands for exp
 });
 
 test("Workspace graph opens Graph, groups Plan members and keeps identical items in List", async () => {
+  graphAvailability.workspaceGraphEnabled = true;
   const plan = { id: "P-island", name: "Island example", archived: false };
   const tickets = [
     bulkTicket(1, { title: "Island member", plan_id: plan.id }),
@@ -6829,6 +6886,7 @@ test("Workspace graph opens Graph, groups Plan members and keeps identical items
 test("Workspace graph pages a large Plan without losing membership when connections expand", async ({
   onTestFinished,
 }) => {
+  graphAvailability.workspaceGraphEnabled = true;
   const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
   onTestFinished(() => token.mockRestore());
   const user = userEvent.setup();
@@ -6930,6 +6988,7 @@ test("Workspace graph pages a large Plan without losing membership when connecti
 });
 
 test("Workspace graph retries an incomplete island and preserves members and mandatory links across hydration batches", async () => {
+  graphAvailability.workspaceGraphEnabled = true;
   const plan = {
     id: "P-complete-island",
     name: "Complete island",
@@ -11578,6 +11637,7 @@ test("Plans initial read stays unknown, retries its own failure and recovers its
 });
 
 test("Workspace graph filters count matching records while retaining structural Plan membership", async () => {
+  graphAvailability.workspaceGraphEnabled = true;
   const user = userEvent.setup();
   const plan = {
     id: "filter-island",
@@ -14391,6 +14451,7 @@ test("an unconfirmed publication hides diagnostics and prevents a blind second p
 });
 
 test("a small Plan reaches a matching member after 250 workspace matches without an unbounded initial read", async () => {
+  graphAvailability.workspaceGraphEnabled = true;
   const plan = {
     id: "late-match-plan",
     name: "Late match Plan",
@@ -14492,6 +14553,7 @@ test("a small Plan reaches a matching member after 250 workspace matches without
 test.each(["Plan", "Workspace"])(
   "%s graph refresh retains its later window, filter, selection and next continuation",
   async (scope) => {
+    graphAvailability.workspaceGraphEnabled = true;
     const plan = {
       id: "revision-window",
       name: "Revision window",
@@ -15009,6 +15071,7 @@ test("many Plan filter windows retain bounded reads, full counts and identical G
 test.each([false, true])(
   "a saturated Workspace island keeps every candidate reachable with an opaque next page (%s)",
   async (hasNextPage) => {
+    graphAvailability.workspaceGraphEnabled = true;
     const plan = {
       id: "saturated-plan",
       name: "Saturated island",
