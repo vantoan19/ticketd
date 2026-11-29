@@ -102,6 +102,26 @@ impl Workspace {
 
     /// Add or remove a direct file tag. Adding an applicable group value replaces its current value.
     pub fn set_attachment_tag(&mut self, id: &str, tag: &str, present: bool) -> Result<(), Error> {
+        self.write_attachment_tag(id, tag, present, false)
+    }
+
+    /// Change an ordinary File assignment if the tag still belongs outside applicable groups.
+    pub fn set_attachment_ordinary_tag(
+        &mut self,
+        id: &str,
+        tag: &str,
+        present: bool,
+    ) -> Result<(), Error> {
+        self.write_attachment_tag(id, tag, present, true)
+    }
+
+    fn write_attachment_tag(
+        &mut self,
+        id: &str,
+        tag: &str,
+        present: bool,
+        ordinary_only: bool,
+    ) -> Result<(), Error> {
         self.in_write_scope(|workspace| {
             attachments::read_attachment(&workspace.connection, id)?;
             set_tag(
@@ -110,6 +130,7 @@ impl Workspace {
                 id,
                 tag,
                 present,
+                ordinary_only,
             )
         })
     }
@@ -177,20 +198,18 @@ pub(crate) fn set_tag(
     id: &str,
     tag: &str,
     present: bool,
+    ordinary_only: bool,
 ) -> Result<(), Error> {
     let name = if present {
-        let name = tags::normalize_new(tag)?;
-        tags::ensure_name(connection, &name)?;
-        name
+        tags::normalize_new(tag)?
     } else {
         // Older Workspaces could already contain names that new writes would reject.
-        let name = tag.trim().to_lowercase();
-        if name.is_empty() {
-            return Err(Error::EmptyTag);
-        }
-        name
+        tags::normalize(tag)?
     };
     if let Some(group) = group_of(connection, collection, &name)? {
+        if ordinary_only {
+            return Err(Error::TagBecameGroupChoice);
+        }
         let previous = selected(connection, collection, id, &group)?;
         let previous = previous.as_ref().map(|tag| tag.name.as_str());
         let removing_choice = !present && previous == Some(&name);
@@ -212,6 +231,9 @@ pub(crate) fn set_tag(
         if present && let Some(previous) = previous.filter(|previous| *previous != name) {
             set_assignment(connection, collection, id, previous, false)?;
         }
+    }
+    if present {
+        tags::ensure_name(connection, &name)?;
     }
     set_assignment(connection, collection, id, &name, present)
 }

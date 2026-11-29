@@ -31,7 +31,7 @@ const MAX_TAG: usize = 100;
 /// blank name is refused at once instead of after waiting for another writer's lock.
 /// Finding or removing a tag accepts any stored name, so a tag from before the limits
 /// can still be removed.
-fn normalize(name: &str) -> Result<String, Error> {
+pub(crate) fn normalize(name: &str) -> Result<String, Error> {
     let name = name.trim().to_lowercase();
     if name.is_empty() {
         return Err(Error::EmptyTag);

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -10,6 +11,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { clearWorkspaceFailure } from "@/lib/workspace-state";
 import { TagsPage } from "./TagsPage";
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -28,6 +30,7 @@ window.ResizeObserver = class {
 
 afterEach(() => {
   cleanup();
+  clearWorkspaceFailure();
   invoke.mockReset();
 });
 
@@ -198,12 +201,14 @@ test("Edit scope refreshes stale overlaps, requires new choices, and offers Undo
   let scoped = false;
   let stale = false;
   let moveRequestId = "";
+  let finishUndo!: () => void;
   invoke.mockImplementation((command, args) => {
     if (command === "ticket_tag_vocabulary")
       return Promise.resolve({
         ...vocabulary,
         groups: [
           { ...type, scope: scoped ? ["tickets", "documents"] : ["tickets"] },
+          area,
         ],
         tags: [
           {
@@ -216,6 +221,14 @@ test("Edit scope refreshes stale overlaps, requires new choices, and offers Undo
         ],
       });
     if (command === "preview_ticket_tag_move") {
+      if (args.change.destination.id === area.id)
+        return Promise.resolve({
+          basis: "area",
+          scope_before: ["tickets"],
+          destination_name: "Area",
+          affected_tickets: 0,
+          conflicts: [],
+        });
       expect(args.change).toEqual({
         destination: {
           kind: "scope",
@@ -251,8 +264,12 @@ test("Edit scope refreshes stale overlaps, requires new choices, and offers Undo
     }
     if (command === "undo_ticket_tag_move") {
       expect(args.moveRequestId).toBe(moveRequestId);
-      scoped = false;
-      return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        finishUndo = () => {
+          scoped = false;
+          resolve();
+        };
+      });
     }
     throw new Error(`Unexpected command ${command}`);
   });
@@ -277,5 +294,100 @@ test("Edit scope refreshes stale overlaps, requires new choices, and offers Undo
     await screen.findByLabelText("Applies to Tickets, Documents"),
   ).toBeTruthy();
   fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
-  expect(await screen.findByLabelText("Applies to Tickets")).toBeTruthy();
+  await chooseAction("Area", "Edit scope…");
+  const next = await screen.findByRole("dialog", {
+    name: "Edit scope for Area",
+  });
+  const files = within(next).getByRole<HTMLInputElement>("checkbox", {
+    name: "Files",
+  });
+  fireEvent.click(files);
+  expect(files.checked).toBe(true);
+  await act(async () => finishUndo());
+  expect(screen.getByRole("dialog", { name: "Edit scope for Area" })).toBe(
+    next,
+  );
+  expect(files.checked).toBe(true);
+
+  fireEvent.click(within(next).getByRole("button", { name: "Cancel" }));
+  const typeGroup = await screen.findByRole("region", { name: "Type" });
+  expect(within(typeGroup).getByLabelText("Applies to Tickets")).toBeTruthy();
+});
+
+test("a scope preview can be reviewed again when a changed assignment appears after unlock", async () => {
+  const design = { id: "design", name: "design", group_id: type.id };
+  const first = {
+    reference: "document:first",
+    collection: "documents",
+    title: "First Document",
+    trashed: false,
+    candidates: [bug, design],
+  };
+  const second = {
+    ...first,
+    reference: "document:second",
+    title: "Second Document",
+  };
+  let changed = false;
+  let rejectedRequestId = "";
+  invoke.mockImplementation((command, args) => {
+    if (command === "ticket_tag_vocabulary")
+      return Promise.resolve({ ...vocabulary, tags: [bug, design] });
+    if (command === "preview_ticket_tag_move")
+      return Promise.resolve({
+        basis: changed ? "second" : "first",
+        destination_name: "Type",
+        affected_tickets: 0,
+        affected_documents: changed ? 2 : 1,
+        conflicts: changed ? [first, second] : [first],
+      });
+    if (command === "apply_ticket_tag_move") {
+      if (!changed) {
+        changed = true;
+        rejectedRequestId = args.requestId;
+        return Promise.reject({ code: "workspace_locked", message: "locked" });
+      }
+      expect(args.requestId).not.toBe(rejectedRequestId);
+      expect(args.basis).toBe("second");
+      expect(args.choices).toEqual([
+        { reference: first.reference, tag_id: bug.id },
+        { reference: second.reference, tag_id: design.id },
+      ]);
+      return Promise.resolve({
+        destination_name: "Type",
+        affected_tickets: 0,
+        changed_tickets: 0,
+        changed_documents: 2,
+      });
+    }
+    throw new Error(`Unexpected command ${command}`);
+  });
+
+  renderPage();
+  await chooseAction("Type", "Edit scope…");
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Edit scope for Type" }),
+  );
+  fireEvent.click(dialog.getByRole("checkbox", { name: "Documents" }));
+  const firstChoices = within(
+    await dialog.findByRole("radiogroup", { name: first.title }),
+  );
+  fireEvent.click(firstChoices.getByRole("radio", { name: "design" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Apply scope" }));
+  await dialog.findByText(/Another ticketd operation is using the workspace/);
+  act(() => clearWorkspaceFailure());
+
+  const secondChoices = within(
+    await dialog.findByRole("radiogroup", { name: second.title }),
+  );
+  expect(firstChoices.queryByRole("radio", { checked: true })).toBeNull();
+  expect(
+    secondChoices
+      .getByRole("radio", { name: "design" })
+      .hasAttribute("disabled"),
+  ).toBe(false);
+  fireEvent.click(firstChoices.getByRole("radio", { name: "bug" }));
+  fireEvent.click(secondChoices.getByRole("radio", { name: "design" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Apply scope" }));
+  expect(await screen.findByText("Updated scope for Type")).toBeTruthy();
 });

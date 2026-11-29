@@ -23,6 +23,8 @@ export type Choice = {
   /** Trailing 12/16 muted meta or a Kbd, before the check. */
   meta?: ReactNode;
   disabled?: boolean;
+  /** A generated choice that does not reserve its label as a name. */
+  synthetic?: boolean;
   group?: string;
   /** Use when distinct groups can have the same heading. */
   groupId?: string;
@@ -130,7 +132,8 @@ export function ChoiceList({
   const typed = query.trim();
   const exists = sets.some((set) =>
     set.choices.some(
-      (choice) => choice.label.toLowerCase() === typed.toLowerCase(),
+      (choice) =>
+        !choice.synthetic && choice.label.toLowerCase() === typed.toLowerCase(),
     ),
   );
   const row = (choice: Choice) => (

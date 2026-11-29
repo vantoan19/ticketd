@@ -111,6 +111,7 @@ export function TicketTagGroupEditDialog({
   opener,
   onClose,
   onSaved,
+  onRefresh,
 }: {
   edit: TicketTagGroupEdit;
   vocabulary: TicketTagVocabulary;
@@ -118,6 +119,7 @@ export function TicketTagGroupEditDialog({
   opener: HTMLElement | null;
   onClose: () => void;
   onSaved: () => void;
+  onRefresh: () => void;
 }) {
   const [name, setName] = useState("");
   const [names, setNames] = useState<string[]>([]);
@@ -236,7 +238,7 @@ export function TicketTagGroupEditDialog({
                   ? `Undid creating ${result.destination_name}`
                   : "Undid the tag move",
               });
-              onSaved();
+              onRefresh();
             } catch (reason) {
               if (toFailure(reason).kind !== "conflict") throw reason;
               status.show({
@@ -274,7 +276,7 @@ export function TicketTagGroupEditDialog({
         setPending(false);
       }
     },
-    [creating, tagName, onSaved, refreshReview, status],
+    [creating, tagName, onSaved, onRefresh, refreshReview, status],
   );
 
   useEffect(() => {

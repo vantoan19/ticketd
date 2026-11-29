@@ -396,8 +396,8 @@ function rawBytes(value: unknown, what: string): Uint8Array {
 export const attachments = {
   tags: async (id: string) =>
     z.array(z.string()).parse(await invoke("attachment_tags", { id })),
-  tag: async (id: string, tag: string, present: boolean) =>
-    invoke("set_attachment_tag", { id, tag, present }),
+  setOrdinaryTag: async (id: string, tag: string, present: boolean) =>
+    invoke("set_attachment_tag", { id, tag, present, ordinaryOnly: true }),
   setTagGroupValue: async (
     id: string,
     groupId: string,

@@ -336,9 +336,20 @@ fn document_tags(id: String) -> Result<Vec<String>, BridgeFailure> {
         .map_err(BridgeFailure::from)
 }
 #[tauri::command(async)]
-fn set_document_tag(id: String, tag: String, present: bool) -> Result<(), BridgeFailure> {
+fn set_document_tag(
+    id: String,
+    tag: String,
+    present: bool,
+    ordinary_only: Option<bool>,
+) -> Result<(), BridgeFailure> {
     open_workspace()
-        .and_then(|mut w| w.set_document_tag(&id, &tag, present))
+        .and_then(|mut workspace| {
+            if ordinary_only.unwrap_or_default() {
+                workspace.set_document_ordinary_tag(&id, &tag, present)
+            } else {
+                workspace.set_document_tag(&id, &tag, present)
+            }
+        })
         .map_err(BridgeFailure::from)
 }
 #[tauri::command(async)]
@@ -368,9 +379,20 @@ fn attachment_tags(id: String) -> Result<Vec<String>, BridgeFailure> {
 }
 
 #[tauri::command(async)]
-fn set_attachment_tag(id: String, tag: String, present: bool) -> Result<(), BridgeFailure> {
+fn set_attachment_tag(
+    id: String,
+    tag: String,
+    present: bool,
+    ordinary_only: Option<bool>,
+) -> Result<(), BridgeFailure> {
     open_workspace()
-        .and_then(|mut workspace| workspace.set_attachment_tag(&id, &tag, present))
+        .and_then(|mut workspace| {
+            if ordinary_only.unwrap_or_default() {
+                workspace.set_attachment_ordinary_tag(&id, &tag, present)
+            } else {
+                workspace.set_attachment_tag(&id, &tag, present)
+            }
+        })
         .map_err(BridgeFailure::from)
 }
 

@@ -64,11 +64,11 @@ export function TagsPage() {
     retry,
   } = useRead(ticketTagVocabularyRead, null);
   const wrote = useWrote();
+  const refresh = useCallback(() => void wrote(), [wrote]);
   const saved = useCallback(() => {
     setEditor(null);
-    setScopeEditor(null);
-    void wrote();
-  }, [wrote]);
+    refresh();
+  }, [refresh]);
   const blocked =
     workspaceBlocked ??
     (vocabulary?.read_only ? "This workspace is read-only." : null);
@@ -339,7 +339,11 @@ export function TagsPage() {
             opener={scopeEditor.opener}
             blocked={actionsBlocked}
             onClose={() => setScopeEditor(null)}
-            onSaved={saved}
+            onSaved={() => {
+              setScopeEditor(null);
+              refresh();
+            }}
+            onRefresh={refresh}
           />
         )}
         {editor && vocabulary && (
@@ -350,6 +354,7 @@ export function TagsPage() {
             opener={editor.opener}
             onClose={() => setEditor(null)}
             onSaved={saved}
+            onRefresh={refresh}
           />
         )}
       </SettingsPage>

@@ -153,3 +153,81 @@ it("disables tag choices and creation until the save finishes refreshing", async
   await user.click(enabledClear);
   expect(change).toHaveBeenLastCalledWith("phase", "idea", null);
 });
+
+const vocabulary = (filesScoped: boolean) => ({
+  groups: [
+    {
+      id: "phase",
+      name: "Phase",
+      scope: filesScoped ? ["tickets", "files"] : ["tickets"],
+    },
+  ],
+  tags: [
+    { id: "started", name: "started", group_id: "phase" },
+    { id: "done", name: "done", group_id: "phase" },
+  ],
+  read_only: false,
+});
+
+async function openPicker(
+  onToggle: (name: string, present: boolean) => Promise<void>,
+  onGroupChange = vi.fn().mockResolvedValue(undefined),
+) {
+  const user = userEvent.setup();
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SavedItemTagPicker
+          collection="files"
+          names={["started"]}
+          onToggle={onToggle}
+          onGroupChange={onGroupChange}
+        >
+          <Button>Edit tags</Button>
+        </SavedItemTagPicker>
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await user.click(screen.getByRole("button", { name: "Edit tags" }));
+  return {
+    user,
+    picker: within(screen.getByRole("dialog", { name: "Edit tags" })),
+    onGroupChange,
+  };
+}
+
+it("a newly scoped tag requires another choice with the refreshed group value", async () => {
+  let filesScoped = false;
+  vi.mocked(invoke).mockImplementation(async () => vocabulary(filesScoped));
+  const onToggle = vi.fn(async () => {
+    filesScoped = true;
+    throw { code: "conflict", message: "The tag became a group value" };
+  });
+  const { user, picker, onGroupChange } = await openPicker(onToggle);
+  await user.click(await picker.findByRole("option", { name: "done" }));
+  expect(onToggle).toHaveBeenCalledWith("done", true);
+  expect(onGroupChange).not.toHaveBeenCalled();
+  expect(await picker.findByText(/Review the checked value/)).toBeTruthy();
+  expect(
+    picker
+      .getByRole("option", { name: "started" })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(picker.queryByRole("button", { name: "Retry" })).toBeNull();
+
+  await user.click(picker.getByRole("option", { name: "done" }));
+  expect(onGroupChange).toHaveBeenCalledWith("phase", "started", "done");
+  expect(onToggle).toHaveBeenCalledTimes(1);
+});
+
+it("a group clear choice stays searchable alongside creating a tag with that name", async () => {
+  vi.mocked(invoke).mockResolvedValue(vocabulary(true));
+  const onToggle = vi.fn().mockResolvedValue(undefined);
+  const { user, picker, onGroupChange } = await openPicker(onToggle);
+  await picker.findByRole("option", { name: "No phase" });
+  await user.type(picker.getByRole("combobox"), "no phase");
+  expect(picker.getByRole("option", { name: "No phase" })).toBeTruthy();
+  await user.click(picker.getByRole("option", { name: "Create “no phase”" }));
+  expect(onToggle).toHaveBeenCalledWith("no phase", true);
+  expect(onGroupChange).not.toHaveBeenCalled();
+});

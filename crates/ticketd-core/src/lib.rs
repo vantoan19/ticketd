@@ -498,6 +498,8 @@ pub enum Error {
     TicketTagNotInGroup,
     #[error("the tag group choice on '{0}' changed; reload the item before editing again")]
     TicketTagGroupValueChanged(String),
+    #[error("this tag is now a group value for this collection. Reload the workspace tags")]
+    TagBecameGroupChoice,
     #[error("tag assignments changed while you reviewed the move")]
     TicketTagMoveReviewChanged,
     #[error("the tag membership changed; reopen Workspace Tags and choose the tag again")]

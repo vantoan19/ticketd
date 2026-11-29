@@ -7,6 +7,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { toFailure } from "@/lib/api/bridge-failure";
 import {
   describeFailure,
   type FailureDescription,
@@ -58,8 +59,9 @@ export function SavedItemTagPicker({
   );
   const [error, setError] = useState<{
     failure: FailureDescription;
-    choice: TicketTagChoice;
+    retry?: TicketTagChoice;
   } | null>(null);
+  const retryChoice = error?.retry;
   const [saving, setSaving] = useState(false);
   const writeInFlight = useRef(false);
   const popover = useRef<HTMLDivElement>(null);
@@ -95,17 +97,17 @@ export function SavedItemTagPicker({
           ? `change ${choice.group.name}`
           : `${choice.removing ? "remove" : "add"} the tag ${choice.name}`;
       const failure = describeFailure(reason, action);
-      if (choice.kind === "group") {
+      if (choice.kind === "group" || toFailure(reason).kind === "conflict") {
+        if (choice.kind === "ordinary") await read.retry();
         setError({
           failure: {
             ...failure,
             sentence: `${failure.sentence} Review the checked value and choose again.`,
           },
-          choice,
         });
         focusSearch();
       } else {
-        setError({ failure, choice });
+        setError({ failure, retry: choice });
       }
     } finally {
       writeInFlight.current = false;
@@ -139,6 +141,7 @@ export function SavedItemTagPicker({
             ({ change, color, artwork, value, label, group, groupId }) => ({
               value,
               label,
+              synthetic: change.kind === "group" && change.next === null,
               ...(change.kind === "group"
                 ? { ...(group && { group }), ...(groupId && { groupId }) }
                 : { group: "Other tags", groupId: "ordinary-tags" }),
@@ -189,10 +192,10 @@ export function SavedItemTagPicker({
           <FailureAlert
             size="compact"
             failure={error.failure}
-            {...(error.choice.kind === "ordinary" && {
+            {...(retryChoice && {
               onRetry: () => {
                 focusSearch();
-                void select(error.choice);
+                void select(retryChoice);
               },
             })}
           />

@@ -1419,7 +1419,7 @@ function RecoveredDocumentEditor({
   const changeTag = async (tag: string, present: boolean) => {
     if (!reader || locked) return;
     try {
-      await documents.tag(reader.id, tag, present);
+      await documents.setOrdinaryTag(reader.id, tag, present);
     } catch (error) {
       await rowRead.retry();
       throw error;
@@ -1467,8 +1467,10 @@ function RecoveredDocumentEditor({
       else await changeTag(name, false);
     } catch (error) {
       const failure = describeFailure(error, `remove the tag ${name}`);
+      const needsReview = !!group || toFailure(error).kind === "conflict";
+      if (needsReview && !group) await tagDisplay.retry();
       setTagRemovalError(
-        group
+        needsReview
           ? {
               failure: {
                 ...failure,

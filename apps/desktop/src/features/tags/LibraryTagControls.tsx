@@ -112,12 +112,24 @@ export function LibraryTagFilterMenu({
   const empty = "empty";
   const ordinary = dimension === "ordinary";
   const types = dimension === "types";
-  const selectedChoices = group
-    ? [
-        ...(selectedGroup?.tag_ids ?? []),
-        ...(selectedGroup?.include_empty ? [empty] : []),
-      ]
-    : (filter?.tag_ids ?? []);
+  const dimensionTags = tags.filter(
+    (tag) => tag.group_id === (group?.id ?? null),
+  );
+  const namedChoices = dimensionTags.filter(({ name }) =>
+    filter?.tags?.includes(name),
+  );
+  const selectedTagIds = [
+    ...new Set([
+      ...(group ? (selectedGroup?.tag_ids ?? []) : (filter?.tag_ids ?? [])),
+      ...namedChoices.map(({ id }) => id),
+    ]),
+  ];
+  const selectedChoices = selectedGroup?.include_empty
+    ? [...selectedTagIds, empty]
+    : selectedTagIds;
+  const remainingNames = filter?.tags?.filter(
+    (name) => !namedChoices.some((choice) => choice.name === name),
+  );
 
   function change(next: LibraryTagFilter) {
     onChange(libraryTagFilterActive(next) ? next : undefined);
@@ -126,14 +138,16 @@ export function LibraryTagFilterMenu({
   function choose(value: string) {
     if (types) fileTypes?.onSelect(value);
     else if (ordinary)
-      change({ ...filter, tag_ids: toggled(filter?.tag_ids, value) });
+      change({
+        ...filter,
+        ...(remainingNames && { tags: remainingNames }),
+        tag_ids: toggled(selectedTagIds, value),
+      });
     else if (group) {
       const next: LibraryTagGroupFilter = {
         group_id: group.id,
         tag_ids:
-          value === empty
-            ? (selectedGroup?.tag_ids ?? [])
-            : toggled(selectedGroup?.tag_ids, value),
+          value === empty ? selectedTagIds : toggled(selectedTagIds, value),
         include_empty:
           value === empty
             ? !selectedGroup?.include_empty
@@ -141,6 +155,7 @@ export function LibraryTagFilterMenu({
       };
       change({
         ...filter,
+        ...(remainingNames && { tags: remainingNames }),
         tag_groups: [
           ...(filter?.tag_groups?.filter(
             ({ group_id }) => group_id !== group.id,
@@ -164,13 +179,11 @@ export function LibraryTagFilterMenu({
   const options: Choice[] =
     group || ordinary
       ? [
-          ...tags
-            .filter((tag) => tag.group_id === (group?.id ?? null))
-            .map((tag) => ({
-              value: tag.id,
-              label: tag.name,
-              icon: tagIcon(tag),
-            })),
+          ...dimensionTags.map((tag) => ({
+            value: tag.id,
+            label: tag.name,
+            icon: tagIcon(tag),
+          })),
           ...(group
             ? [{ value: empty, label: emptyLabel(group.name), icon: <Tag /> }]
             : []),

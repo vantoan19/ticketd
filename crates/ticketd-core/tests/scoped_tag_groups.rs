@@ -395,3 +395,82 @@ fn a_pre_scope_move_cannot_rejoin_a_group_whose_scope_has_expanded() {
         None
     );
 }
+
+#[test]
+fn a_stale_ordinary_assignment_does_not_overwrite_or_clear_a_group_choice() {
+    use std::collections::BTreeSet;
+    use ticketd_core::{
+        Error, TagCollection, TicketTagMove, TicketTagMoveDestination, WriteRequest,
+    };
+
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    let mut picker = Workspace::open(&path).unwrap();
+    let group = picker
+        .create_ticket_tag_group("Phase", &["started".into(), "done".into()])
+        .unwrap();
+    let document = picker.create_document(Some("Release notes"), "").unwrap();
+    let file = picker
+        .import_attachment_bytes("file", "preview.png", b"file", |_, _| true)
+        .unwrap();
+    picker
+        .set_document_ordinary_tag(&document.id, "started", true)
+        .unwrap();
+    picker
+        .set_attachment_ordinary_tag(&file.id, "started", true)
+        .unwrap();
+
+    let mut other = Workspace::open(&path).unwrap();
+    let change = TicketTagMove {
+        destination: TicketTagMoveDestination::Scope {
+            id: group.id,
+            scope: BTreeSet::from([
+                TagCollection::Tickets,
+                TagCollection::Documents,
+                TagCollection::Files,
+            ]),
+        },
+        tags: vec![],
+    };
+    let preview = other.preview_ticket_tag_move(&change).unwrap();
+    other
+        .write(
+            Some("add document and file scope"),
+            WriteRequest::ApplyTicketTagMove {
+                change,
+                basis: preview.basis,
+                choices: vec![],
+            },
+        )
+        .unwrap();
+
+    for (tag, present) in [(" DONE ", true), ("started", false)] {
+        assert!(matches!(
+            picker.set_document_ordinary_tag(&document.id, tag, present),
+            Err(Error::TagBecameGroupChoice)
+        ));
+        assert!(matches!(
+            picker.set_attachment_ordinary_tag(&file.id, tag, present),
+            Err(Error::TagBecameGroupChoice)
+        ));
+    }
+    assert_eq!(picker.document_tags(&document.id).unwrap(), ["started"]);
+    assert_eq!(picker.attachment_tags(&file.id).unwrap(), ["started"]);
+
+    picker
+        .set_document_ordinary_tag(&document.id, "review", true)
+        .unwrap();
+    picker
+        .set_attachment_ordinary_tag(&file.id, "review", true)
+        .unwrap();
+    picker.set_document_tag(&document.id, "done", true).unwrap();
+    picker.set_attachment_tag(&file.id, "done", true).unwrap();
+    assert_eq!(
+        picker.document_tags(&document.id).unwrap(),
+        ["done", "review"]
+    );
+    assert_eq!(
+        picker.attachment_tags(&file.id).unwrap(),
+        ["done", "review"]
+    );
+}

@@ -227,8 +227,8 @@ export const documents = {
     invoke("set_document_pin", { id, pinned }),
   tags: async (id: string) =>
     z.array(z.string()).parse(await invoke("document_tags", { id })),
-  tag: async (id: string, tag: string, present: boolean) =>
-    invoke("set_document_tag", { id, tag, present }),
+  setOrdinaryTag: async (id: string, tag: string, present: boolean) =>
+    invoke("set_document_tag", { id, tag, present, ordinaryOnly: true }),
   setTagGroupValue: async (
     id: string,
     groupId: string,

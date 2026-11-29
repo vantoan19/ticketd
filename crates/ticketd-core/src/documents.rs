@@ -672,6 +672,26 @@ impl Workspace {
     }
 
     pub fn set_document_tag(&mut self, id: &str, tag: &str, present: bool) -> Result<(), Error> {
+        self.write_document_tag(id, tag, present, false)
+    }
+
+    /// Change an ordinary Document assignment if the tag still belongs outside applicable groups.
+    pub fn set_document_ordinary_tag(
+        &mut self,
+        id: &str,
+        tag: &str,
+        present: bool,
+    ) -> Result<(), Error> {
+        self.write_document_tag(id, tag, present, true)
+    }
+
+    fn write_document_tag(
+        &mut self,
+        id: &str,
+        tag: &str,
+        present: bool,
+        ordinary_only: bool,
+    ) -> Result<(), Error> {
         self.in_write_scope(|workspace| {
             workspace.show_document(id)?;
             crate::scoped_tags::set_tag(
@@ -680,6 +700,7 @@ impl Workspace {
                 id,
                 tag,
                 present,
+                ordinary_only,
             )
         })
     }

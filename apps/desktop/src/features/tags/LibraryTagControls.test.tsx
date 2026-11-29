@@ -66,3 +66,34 @@ it.each(["documents", "files"] as const)(
     expect(onChange).not.toHaveBeenCalled();
   },
 );
+
+it("shows and removes a name-based row filter without clearing other choices", async () => {
+  vi.mocked(invoke).mockResolvedValue({
+    groups: [],
+    tags: [
+      { id: "spec-id", name: "spec", group_id: null },
+      { id: "review-id", name: "review", group_id: null },
+    ],
+    read_only: false,
+  });
+  const onChange = vi.fn();
+  const user = userEvent.setup();
+  render(
+    <LibraryTagFilterMenu
+      collection="documents"
+      filter={{ tags: ["spec", "unresolved"], tag_ids: ["review-id"] }}
+      onChange={onChange}
+    />,
+    { wrapper: TestReads },
+  );
+  await user.click(screen.getByRole("button", { name: "Filters" }));
+  const menu = within(screen.getByRole("dialog", { name: "Filters" }));
+  await user.click(menu.getByRole("option", { name: "Other tags" }));
+  const named = await menu.findByRole("option", { name: "spec" });
+  expect(named.getAttribute("aria-checked")).toBe("true");
+  await user.click(named);
+  expect(onChange).toHaveBeenLastCalledWith({
+    tags: ["unresolved"],
+    tag_ids: ["review-id"],
+  });
+});

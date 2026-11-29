@@ -31,7 +31,12 @@ export function PreviewTags({ id }: { id: string }) {
               <span className="attachment-preview-tag-anchor" aria-hidden />
             }
             onToggle={async (name, present) => {
-              await attachments.tag(id, name, present);
+              try {
+                await attachments.setOrdinaryTag(id, name, present);
+              } catch (error) {
+                await tags.retry();
+                throw error;
+              }
               await wrote();
             }}
             onGroupChange={async (groupId, expectedTagId, nextTagId) => {

@@ -34,19 +34,25 @@ export function TagScopeDialog({
   opener,
   onClose,
   onSaved,
+  onRefresh,
 }: {
   group: TicketTagGroup;
   blocked: string | null;
   opener: React.RefObject<HTMLElement | null>;
   onClose: () => void;
   onSaved: () => void;
+  onRefresh: () => void;
 }) {
   const [scope, setScope] = useState(group.scope);
   const [read, setRead] = useState<PreviewResult | null>(null);
   const [readAttempt, setReadAttempt] = useState(0);
-  const [choices, setChoices] = useState<Record<string, string>>({});
-  const [savedAttempt, setSavedAttempt] = useState<{
+  const [selection, setSelection] = useState<{
+    basis: string;
+    values: Record<string, string>;
+  } | null>(null);
+  const [attempt, setAttempt] = useState<{
     id: string;
+    basis: string;
     choices: TicketTagMoveChoice[];
   } | null>(null);
   const [pending, setPending] = useState(false);
@@ -70,6 +76,11 @@ export function TagScopeDialog({
   const added = scope.filter((collection) => !original.includes(collection));
   const removed = original.filter((collection) => !scope.includes(collection));
   const conflicts = preview?.conflicts ?? [];
+  const choices =
+    selection && selection.basis === preview?.basis ? selection.values : {};
+  // Replay only the same request. An intervening refresh can change the conflicts.
+  const savedAttempt = attempt?.basis === preview?.basis ? attempt : null;
+  const previewChanged = !!(preview && attempt && !savedAttempt);
   const choicesMade = conflicts.filter(
     ({ reference }) => !!choices[reference],
   ).length;
@@ -108,7 +119,8 @@ export function TagScopeDialog({
       ),
     );
     setRead(null);
-    setChoices({});
+    setSelection(null);
+    setAttempt(null);
     setStale(false);
     setError("");
   }
@@ -125,30 +137,31 @@ export function TagScopeDialog({
       return;
     }
     if (!preview || choicesMade !== conflicts.length) return;
-    const attempt = savedAttempt ?? {
+    const submission = savedAttempt ?? {
       id: crypto.randomUUID(),
+      basis: preview.basis,
       choices: conflicts.flatMap(({ reference }) => {
         const tag_id = choices[reference];
         return tag_id ? [{ reference, tag_id }] : [];
       }),
     };
-    setSavedAttempt(attempt);
+    setAttempt(submission);
     setPending(true);
     setError("");
     try {
       const result = await ticketTagMovesClient.apply(
         change,
-        preview.basis,
-        attempt.choices,
-        attempt.id,
+        submission.basis,
+        submission.choices,
+        submission.id,
       );
       const undoId = crypto.randomUUID();
       status.show({
         message: `Updated scope for ${result.destination_name}`,
         undo: async () => {
           try {
-            await ticketTagMovesClient.undo(attempt.id, undoId);
-            onSaved();
+            await ticketTagMovesClient.undo(submission.id, undoId);
+            onRefresh();
             status.show({
               message: `Restored scope for ${result.destination_name}`,
             });
@@ -165,9 +178,9 @@ export function TagScopeDialog({
       onSaved();
     } catch (reason) {
       if (toFailure(reason).code === "review_changed") {
-        setSavedAttempt(null);
+        setAttempt(null);
         setStale(true);
-        setChoices({});
+        setSelection(null);
         refresh();
       } else {
         setError(failureMessage(reason, "apply the scope"));
@@ -204,7 +217,7 @@ export function TagScopeDialog({
       }
       blockedReason={blockedReason}
       footerNote={conflicts.length ? choiceProgress : undefined}
-      error={error || previewError}
+      error={(previewChanged ? "" : error) || previewError}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
@@ -230,7 +243,7 @@ export function TagScopeDialog({
             ))}
           </div>
         </FieldSet>
-        {stale && preview && (
+        {(stale || previewChanged) && preview && (
           <Alert>
             <AlertDescription>
               Assignments changed during review. The preview is refreshed.
@@ -255,7 +268,9 @@ export function TagScopeDialog({
               movingTag={undefined}
               selected={choices}
               disabled={pending || !!blocked || !!savedAttempt}
-              onChange={setChoices}
+              onChange={(values) =>
+                setSelection({ basis: preview.basis, values })
+              }
             />
           </>
         )}
