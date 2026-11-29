@@ -15,8 +15,6 @@ use ticketd_core::{
     },
 };
 
-#[path = "support/old_workspace.rs"]
-mod old_workspace;
 #[path = "support/sync_desks.rs"]
 mod sync_desks;
 use sync_desks::{BYTES, Desks, desks};

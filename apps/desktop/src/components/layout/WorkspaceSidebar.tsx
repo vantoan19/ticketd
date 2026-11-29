@@ -69,6 +69,7 @@ import { SidebarSyncStatus } from "@/features/sync-status/SidebarSyncStatus";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
+import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 
 const ProjectSidebarItem = m.create(SidebarMenuItem);
@@ -707,16 +708,18 @@ export function WorkspaceSidebar({
                     <span className="sidebar-label">Files</span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    isActive={workspaceGraphOpen}
-                    tooltip="Workspace graph"
-                    onClick={() => openGraph?.("__workspace__")}
-                  >
-                    <Network size={16} />{" "}
-                    <span className="sidebar-label">Workspace graph</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
+                {workspaceGraphEnabled && (
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      isActive={workspaceGraphOpen}
+                      tooltip="Workspace graph"
+                      onClick={() => openGraph?.("__workspace__")}
+                    >
+                      <Network size={16} />{" "}
+                      <span className="sidebar-label">Workspace graph</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                )}
               </SidebarMenu>
             </nav>
           </SidebarGroup>

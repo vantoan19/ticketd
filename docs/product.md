@@ -421,12 +421,13 @@ computer, so changes that arrive after the display are still new on return.
 
 The graph shows tickets, Documents, and Plans and their explicit relationships. It
 opens around the selected item at one hop, with search, filters, expansion, and a
-connected-items list alongside; the Workspace graph opens from the sidebar. Scopes are
-bounded and report omitted information by relationship group. Relationship kinds keep
+connected-items list alongside. Scopes are bounded and report omitted information by
+relationship group. Relationship kinds keep
 distinct meanings (blocks, parent of, related, discovered, mentions, attached, in Plan,
 spec of, and others; see [GLOSSARY.md](../GLOSSARY.md#language)). Tags filter or color
 nodes but never create edges. Activities are not nodes: their supporting Documents
-connect to the owning ticket. CLI: `ticketd graph`.
+connect to the owning ticket. The desktop Workspace graph page is hidden pending
+improvements. The workspace scope is available through `ticketd graph --context --workspace`.
 
 ## Shipped extensions
 

@@ -25,6 +25,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { matchesShortcut, shortcutLabel } from "@/lib/shortcuts";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { flowLinkPath, type FlowBox } from "./flow-model";
@@ -83,7 +84,9 @@ export function PlanFlow({
   const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const version = useWorkspaceChange();
-  const openGraph = useContext(ContextGraphNavigation);
+  const graphNavigation = useContext(ContextGraphNavigation);
+  const openGraph = workspaceGraphEnabled ? graphNavigation : null;
+  const hasFullGraph = openGraph !== null;
   const frame = useRef<HTMLDivElement>(null);
   const cards = useRef(new Map<string, HTMLButtonElement>());
   const remeasure = useRef(() => {});
@@ -103,8 +106,9 @@ export function PlanFlow({
                   new Error("Flow window exceeded"),
                   "load this Plan’s Flow",
                 ),
-                sentence:
-                  "This Plan exceeds the complete Flow window (500 tickets or 50 blockers per ticket). Use List to page its members, or open the full graph.",
+                sentence: hasFullGraph
+                  ? "This Plan exceeds the complete Flow window (500 tickets or 50 blockers per ticket). Use List to page its members, or open the full graph."
+                  : "This Plan exceeds the complete Flow window (500 tickets or 50 blockers per ticket). Use List to page its members.",
               }
             : null,
         );
@@ -118,7 +122,7 @@ export function PlanFlow({
     return () => {
       active = false;
     };
-  }, [id, revision, version, attempt]);
+  }, [id, revision, version, attempt, hasFullGraph]);
   const work = snapshot?.work ?? emptyFlow;
   const flow = useMemo(() => {
     const members = new Map(

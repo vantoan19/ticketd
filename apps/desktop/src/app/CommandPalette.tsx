@@ -42,6 +42,7 @@ import {
   ticketCommandActions,
   type TicketCommandScope,
 } from "@/lib/ticket-command-actions";
+import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { ariaKeyShortcuts, matchesShortcut } from "@/lib/shortcuts";
 import { Duplicates } from "@/features/tickets/Duplicates";
 import { ConfirmLeaveDuplicate } from "@/features/tickets/ConfirmLeaveDuplicate";
@@ -953,6 +954,7 @@ export function CommandPalette({
                 </CommandGroup>
               )}
               {!scope &&
+                workspaceGraphEnabled &&
                 currentPlan &&
                 openGraph &&
                 matches("open the full graph") && (

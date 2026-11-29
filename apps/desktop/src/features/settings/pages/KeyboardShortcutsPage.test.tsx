@@ -7,6 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
+import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import {
   SHORTCUTS,
   shortcut,
@@ -41,6 +42,19 @@ test("every real shortcut is listed under its scope", () => {
     expect(within(scope).getByText(shortcut.label)).toBeTruthy();
   }
   expect(screen.getByText("Focus the divider first.")).toBeTruthy();
+});
+
+test("Settings lists Workspace graph shortcuts when the page is enabled", () => {
+  render(<KeyboardShortcutsPage />);
+  for (const label of [
+    "Filter the Workspace graph",
+    "Switch Workspace graph between Graph and List",
+    "Open the Plan’s full graph",
+  ]) {
+    expect(screen.queryAllByText(label)).toHaveLength(
+      workspaceGraphEnabled ? 1 : 0,
+    );
+  }
 });
 
 test("a shared condition is said once, in its group's caption", () => {
