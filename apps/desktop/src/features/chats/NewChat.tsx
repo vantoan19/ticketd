@@ -162,7 +162,9 @@ export function NewChat({
     setFolderMissing(false);
   };
   const [links, setLinks] = useState<LinkedRecord[]>(() =>
-    start && "ticket" in start ? [start.ticket] : (pendingCreate?.links ?? []),
+    start
+      ? ["ticket" in start ? start.ticket : start.plan]
+      : (pendingCreate?.links ?? []),
   );
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
   const [probe, setProbe] = useState(0);

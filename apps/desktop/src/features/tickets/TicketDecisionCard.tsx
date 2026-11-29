@@ -17,7 +17,7 @@ import {
   shortcutLabel,
 } from "@/lib/shortcuts";
 import type { LatestUpdate } from "@/lib/api/progress";
-import { client } from "@/lib/api/client";
+import { client, type ReviewDelivery } from "@/lib/api/client";
 import { toFailure } from "@/lib/api/bridge-failure";
 import {
   describeFailure,
@@ -39,6 +39,7 @@ import { Card } from "@/components/ui/card";
 import { Clamp } from "@/components/ui/disclosure";
 import { FailureState } from "@/components/ui/failure-alert";
 import { Time } from "@/components/ui/time";
+import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
@@ -90,7 +91,6 @@ export function TicketDecisionCard({
     latestUpdate.value === undefined
       ? (ticket.progress_summary ?? null)
       : latestUpdate.value;
-  const reviewerAgent = update?.editing_agent ?? "the agent";
   const {
     canMove,
     canSend,
@@ -99,9 +99,11 @@ export function TicketDecisionCard({
     draft,
     moveToDone,
     openSendBack,
+    openHandoffChat,
     pending,
     replaceNextReview,
     reviewVisible,
+    retryHandoff,
     sendBack,
     updateDraft,
   } = reviewDecision;
@@ -138,7 +140,7 @@ export function TicketDecisionCard({
       element: document.activeElement,
       moved: false,
     };
-    sendBack(reviewerAgent);
+    sendBack();
   }
 
   const reviewKey = useEffectEvent((event: KeyboardEvent) => {
@@ -214,14 +216,21 @@ export function TicketDecisionCard({
     panel = (
       <DecisionPanel state={decision.kind === "done" ? "Done" : "Sent back"}>
         <p className="ticket-decision-title">
-          {decision.kind === "done"
-            ? "Done · just now · by you"
-            : `Sent back · waiting for ${decision.agent}`}
+          {decision.kind === "done" ? "Done · just now · by you" : "Sent back"}
         </p>
         {decision.kind === "sent back" && (
-          <blockquote className="ticket-decision-report whitespace-pre-wrap">
-            {decision.brief}
-          </blockquote>
+          <>
+            <blockquote className="ticket-decision-report whitespace-pre-wrap">
+              {decision.brief}
+            </blockquote>
+            {decision.delivery && (
+              <ReviewHandoffNote
+                delivery={decision.delivery}
+                onOpen={openHandoffChat}
+                onRetry={retryHandoff}
+              />
+            )}
+          </>
         )}
         <NextReviewAction
           review={decision.nextReview}
@@ -275,7 +284,6 @@ export function TicketDecisionCard({
           <TicketSendBackForm
             field={field}
             brief={draft.brief}
-            agent={reviewerAgent}
             sourceName={owner?.provider_name}
             pending={pending}
             disabled={!canSend}
@@ -455,6 +463,105 @@ function NextReviewAction({
         />
       )}
     </>
+  );
+}
+
+const unavailableHandoff = {
+  no_credit: "This review has no credited Chat.",
+  archived: "The credited Chat is archived.",
+  trashed: "The credited Chat is in Trash.",
+  automation: "An Automation owns the credited Chat.",
+  no_session: "The credited Chat has no session to resume.",
+  review_changed: "The review has since changed.",
+};
+
+function ReviewHandoffNote({
+  delivery: { status, problem, can_retry: canRetry },
+  onOpen,
+  onRetry,
+}: {
+  delivery: ReviewDelivery;
+  onOpen: (chatId: string) => void;
+  onRetry: () => Promise<void>;
+}) {
+  const chatId = status && "chat_id" in status ? status.chat_id : null;
+  const statusLine = useRef<HTMLDivElement>(null);
+  const openChat = useRef<HTMLButtonElement>(null);
+  const restoreRetryFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (canRetry) return;
+    if (restoreRetryFocus.current && document.activeElement === document.body) {
+      (openChat.current ?? statusLine.current)?.focus();
+    }
+    restoreRetryFocus.current = false;
+  }, [canRetry]);
+
+  let label = "Feedback saved";
+  let tone: StatusDotTone = "neutral";
+  let detail: string | undefined;
+  if (problem) {
+    label = "Chat needs attention";
+    tone = "attention";
+    detail = canRetry
+      ? "Retry sending the saved feedback."
+      : "Open the Chat to recover delivery.";
+  } else if (status?.kind === "unavailable") {
+    detail = unavailableHandoff[status.reason];
+  } else if (status?.kind === "queued") {
+    label = "Feedback queued for Chat";
+  } else if (status?.kind === "sending") {
+    label = "Delivering feedback to Chat…";
+  } else if (status?.kind === "sent") {
+    label = "Feedback delivered to Chat";
+    tone = "positive";
+  } else if (status?.kind === "uncertain") {
+    label = "Chat delivery unconfirmed";
+    tone = "attention";
+    detail = "Open the Chat to check delivery.";
+  } else if (status?.kind === "withdrawn") {
+    label = "Chat handoff withdrawn";
+  }
+  return (
+    <div className="ticket-review-handoff">
+      <div ref={statusLine} role={problem ? "alert" : "status"} tabIndex={-1}>
+        <p className="ticket-decision-line font-medium">
+          <StatusDot tone={tone} />
+          {label}
+        </p>
+        {detail && (
+          <p className="ticket-review-handoff-detail text-muted-foreground">
+            {detail}
+          </p>
+        )}
+      </div>
+      {(chatId || canRetry) && (
+        <div className="ticket-decision-row">
+          {chatId && (
+            <Button
+              ref={openChat}
+              variant="outline"
+              size="compact"
+              onClick={() => onOpen(chatId)}
+            >
+              Open Chat
+            </Button>
+          )}
+          {canRetry && (
+            <Button
+              variant="outline"
+              size="compact"
+              onClick={(event) => {
+                restoreRetryFocus.current =
+                  document.activeElement === event.currentTarget;
+                void onRetry();
+              }}
+            >
+              Retry Chat handoff
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

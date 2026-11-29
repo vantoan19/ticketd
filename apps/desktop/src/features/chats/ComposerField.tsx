@@ -9,7 +9,7 @@ import {
   type KeyboardEvent,
   type Ref,
 } from "react";
-import { File, FileText, Folder, FolderKanban } from "lucide-react";
+import { File, FileText, Folder, FolderKanban, Layers } from "lucide-react";
 import { Reference } from "@/components/ui/reference";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
@@ -72,6 +72,7 @@ const RECORD_GROUPS = {
   ticket: "Tickets",
   document: "Documents",
   project: "Projects",
+  plan: "Plans",
 } as const;
 
 function recordOptions(records: LinkedRecord[], group?: string): Option[] {
@@ -138,6 +139,8 @@ function OptionLabel({ option }: { option: Option }) {
       <>
         {record.kind === "project" ? (
           <FolderKanban size={14} aria-hidden />
+        ) : record.kind === "plan" ? (
+          <Layers size={14} aria-hidden />
         ) : (
           <FileText size={14} aria-hidden />
         )}
@@ -580,7 +583,7 @@ export function ComposerField({
               ? "Type part of a name to find it."
               : answered?.archivedProject
                 ? archivedProjectHint(answered.archivedProject)
-                : "No ticket, Document or Project has that in its name."
+                : "No record matches that name or reference."
             : shown.trigger.char === "$"
               ? query
                 ? `No skill matches “${query}”.`

@@ -25,6 +25,8 @@ with the usual ticketd process environment, plus
 environment variables as the other harnesses. The ticketd skill installs under
 `~/.gemini/config/skills/ticketd`.
 
+[ADR 0035](0035-find-antigravity-through-the-login-shell.md) supersedes the executable search above.
+
 The adapter uses the official Rust ACP schema. It shares the JSON-RPC
 connection and runtime lifecycle with Codex. A Prompt's reply reports how
 its Turn ended. Session updates lack a Prompt ID, so messages sent during a
