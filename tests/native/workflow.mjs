@@ -87,22 +87,24 @@ const detail = () =>
   browser.$(
     'section[aria-labelledby="detail-heading"] .detail-content:not([hidden])',
   );
-// A ticket row is a button in the list. Its status icon is named by the status,
-// and its text carries the status, or Ready/Blocked for a Todo ticket.
+// A ticket row is a button in the list and its status icon names the status.
 const ticketRow = async (title) =>
   (await browser.$(".ticket-rows")).$(`button*=${title}`);
-// Read in the page: a lookup error inside waitUntil would only show as a timeout.
-// The row's text, or null when no row shows the title.
-const rowText = (title) =>
+// The compact navigator places the readiness caption beside the row button.
+// Read both layouts in the page and distinguish a cleared state from a missing row.
+const rowState = (reference) =>
   browser.execute(
-    (title) =>
-      [...document.querySelectorAll(".ticket-rows button")].find((row) =>
-        row.textContent.includes(title),
-      )?.textContent ?? null,
-    title,
+    (reference) => {
+      const row = document.querySelector(
+        `.ticket-rows button[data-ticket-reference="${CSS.escape(reference)}"]`,
+      );
+      const state = row
+        ?.closest("li")
+        ?.querySelector(".ticket-navigator-summary, .ticket-row-state");
+      return state ? (state.getAttribute("aria-label") ?? "") : null;
+    },
+    reference,
   );
-const rowReports = (title, text) => async () =>
-  (await rowText(title))?.includes(text) ?? false;
 const ticketActions = () =>
   browser.$(
     'section[aria-labelledby="detail-heading"] .detail-header button[aria-label="Ticket actions"]',
@@ -275,7 +277,7 @@ try {
     "workflow-validation",
   );
   assert.equal(run("show", evidence.reference).availability, "Blocked");
-  // A row names its status through its icon; its text shows availability.
+  // The status icon and readiness caption update independently.
   await (
     await (
       await ticketRow(harness.title)
@@ -285,7 +287,8 @@ try {
     timeoutMsg: "External status change did not refresh the ticket row",
   });
   await browser.waitUntil(
-    rowReports(evidence.title, `Blocked by ${harness.reference}`),
+    async () =>
+      (await rowState(evidence.reference)) === `Blocked by ${harness.reference}`,
     {
       timeout: 10000,
       timeoutMsg: "Evidence row is not still blocked after In review",
@@ -304,8 +307,8 @@ try {
   // the row must still be shown, so a vanished row does not count as ready.
   await browser.waitUntil(
     async () => {
-      const text = await rowText(evidence.title);
-      return text !== null && !text.includes("Blocked by");
+      const state = await rowState(evidence.reference);
+      return state !== null && !state.startsWith("Blocked by");
     },
     {
       timeout: 10000,
