@@ -1,4 +1,4 @@
-use rusqlite::params;
+use rusqlite::{Row, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -42,6 +42,8 @@ impl Default for AttachmentQuery {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttachmentSearchResult {
     pub attachment: Attachment,
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub usage: AttachmentUsage,
     pub related: bool,
     /// The last visit recorded on this computer.
@@ -49,6 +51,20 @@ pub struct AttachmentSearchResult {
     /// A kept local file whose stored copy is gone or cut short on this computer.
     #[serde(default)]
     pub missing: bool,
+}
+
+// Project only assignments on the file being read. The attachment_tags primary key
+// supplies the identity lookup and name order on every browse and search path.
+pub(crate) const ATTACHMENT_TAGS_COLUMN: &str =
+    "(SELECT json_group_array(tag_name) FROM (SELECT tag_name FROM attachment_tags
+         WHERE attachment_id = a.id ORDER BY tag_name)) AS tags_json";
+
+pub(crate) fn attachment_tags_from_row(row: &Row<'_>) -> rusqlite::Result<Vec<String>> {
+    let index = row.as_ref().column_index("tags_json")?;
+    let json: String = row.get(index)?;
+    serde_json::from_str(&json).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(index, rusqlite::types::Type::Text, error.into())
+    })
 }
 
 pub(crate) const USED_ATTACHMENTS: &str = "used AS (
@@ -103,7 +119,7 @@ impl Workspace {
                 UNION SELECT attachment_id FROM embedded_attachments WHERE source_id IN (SELECT id FROM related_sources)
              )
              SELECT a.id, a.id IN (SELECT attachment_id FROM related WHERE attachment_id IS NOT NULL) AS is_related,
-                    o.last_opened_at
+                    o.last_opened_at, {ATTACHMENT_TAGS_COLUMN}
              FROM attachments a LEFT JOIN attachment_opens o ON o.attachment_id = a.id
              WHERE (instr(lower(a.display_name), lower(?2)) > 0 OR instr(lower(a.original_filename), lower(?2)) > 0
                 OR instr(lower(a.kind), lower(?2)) > 0 OR instr(lower(a.id), lower(?2)) > 0
@@ -136,6 +152,7 @@ impl Workspace {
                         row.get::<_, String>(0)?,
                         row.get::<_, bool>(1)?,
                         row.get("last_opened_at")?,
+                        attachment_tags_from_row(row)?,
                     ))
                 },
             )?
@@ -143,12 +160,13 @@ impl Workspace {
         drop(statement);
         let results = ids
             .into_iter()
-            .map(|(id, related, last_opened_at)| {
+            .map(|(id, related, last_opened_at, tags)| {
                 let attachment = attachments::read_attachment(&tx, &id)?;
                 Ok(AttachmentSearchResult {
                     missing: self.snapshot_missing(&attachment),
                     usage: attachment_retention::read_usage(&tx, &id)?,
                     attachment,
+                    tags,
                     related,
                     last_opened_at,
                 })

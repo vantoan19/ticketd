@@ -6,23 +6,9 @@ import {
 } from "@/components/ui/popover";
 import { TagChoiceIcon } from "./TagChoiceIcon";
 import { TicketTagPill, type TagIconSurface } from "./TicketTagPill";
+import { observeTagLine } from "./tag-line-observer";
 import { fittingTags } from "./ticket-row";
 import { ticketTagLabel, type TicketTagDisplay } from "./ticket-tag-display";
-
-// A single observer serves the measured lanes of a list or board.
-let lines: ResizeObserver | null = null;
-const refits = new Map<Element, () => void>();
-function observeLine(line: Element, fit: () => void) {
-  lines ??= new ResizeObserver((entries) => {
-    for (const entry of entries) refits.get(entry.target)?.();
-  });
-  refits.set(line, fit);
-  lines.observe(line);
-  return () => {
-    refits.delete(line);
-    lines?.unobserve(line);
-  };
-}
 
 export function RowTags({
   tags,
@@ -81,9 +67,9 @@ export function RowTags({
     refit();
     if (typeof ResizeObserver === "undefined") return;
     // Sample dimensions also change when the application font first loads.
-    const releaseLane = observeLine(lane, refit);
-    const releaseSamples = observeLine(samples, refit);
-    const releaseContext = context && observeLine(context, refit);
+    const releaseLane = observeTagLine(lane, refit);
+    const releaseSamples = observeTagLine(samples, refit);
+    const releaseContext = context && observeTagLine(context, refit);
     return () => {
       releaseLane();
       releaseSamples();
@@ -132,12 +118,14 @@ export function RowTags({
   );
 }
 
-function MoreTags({
+export function MoreTags({
   tags,
   keyboard,
+  library = false,
 }: {
   tags: readonly TicketTagDisplay[];
   keyboard: boolean;
+  library?: boolean;
 }) {
   const [mode, setMode] = useState<"closed" | "preview" | "pinned">("closed");
   const button = useRef<HTMLButtonElement>(null);
@@ -212,6 +200,7 @@ function MoreTags({
       </PopoverTrigger>
       <PopoverContent
         variant="tag-overflow"
+        data-library-tag-overflow={library || undefined}
         aria-label="More tags"
         side="top"
         align="end"

@@ -9,7 +9,7 @@ use crate::{
     Attachment, AttachmentBrowseType, AttachmentFamily, AttachmentHome, AttachmentHomePlan,
     AttachmentState, Error, Status, Workspace,
     attachment_home::{home_ctes, home_from_row},
-    attachment_library::USED_ATTACHMENTS,
+    attachment_library::{ATTACHMENT_TAGS_COLUMN, USED_ATTACHMENTS, attachment_tags_from_row},
     attachments::{ATTACHMENT_COLUMNS, attachment_row},
     document_links::DOCUMENT_MENTIONS,
     documents::OPEN_TICKET_STATUSES,
@@ -19,6 +19,8 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentBrowseRow {
     pub attachment: Attachment,
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub family: AttachmentFamily,
     pub missing: bool,
     pub pdf_pages: Option<u32>,
@@ -173,7 +175,7 @@ impl Workspace {
                        row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row
                 FROM classified_work w WHERE bucket = 'current'
              ), {usage}
-             SELECT {ATTACHMENT_COLUMNS}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,
+             SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,
                     coalesce(u.used_in, 0) AS used_in,
                     (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending,
                     totals.*,
@@ -290,7 +292,7 @@ impl Workspace {
                 FROM ranked_entries m LEFT JOIN attachment_homes h ON h.attachment_id = m.attachment_id
                 WHERE entry_rank <= ?3
              ), {usage}
-             SELECT {ATTACHMENT_COLUMNS}, w.*, totals.*, o.last_opened_at, pdf.pages AS pdf_pages,
+             SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN}, w.*, totals.*, o.last_opened_at, pdf.pages AS pdf_pages,
                     coalesce(u.used_in, 0) AS used_in,
                     (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending,
                     {ORDER_COLUMNS}
@@ -408,7 +410,7 @@ impl Workspace {
                        row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row
                 FROM attachment_homes w {filter}
              ), {usage}
-             SELECT {ATTACHMENT_COLUMNS}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,
+             SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,
                     coalesce(u.used_in, 0) AS used_in,
                     (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending,
                     {ORDER_COLUMNS}
@@ -488,7 +490,7 @@ impl Workspace {
                 FROM classified_work w JOIN attachments a ON a.id = w.attachment_id
                 WHERE bucket = ?2 ORDER BY a.added_at DESC, a.rowid DESC LIMIT ?3 OFFSET ?4
              ), {usage}
-             SELECT {ATTACHMENT_COLUMNS}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,
+             SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,
                     coalesce(u.used_in, 0) AS used_in,
                     (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending
              FROM shown w JOIN attachments a ON a.id = w.attachment_id
@@ -565,6 +567,7 @@ impl Workspace {
             missing: self.snapshot_missing(&attachment),
             pdf_pages: row.get("pdf_pages")?,
             attachment,
+            tags: attachment_tags_from_row(row)?,
             home: has_home.then(|| home_from_row(row)).transpose()?,
             used_in: row.get("used_in")?,
             legacy_drafts_pending: row.get("legacy_drafts_pending")?,

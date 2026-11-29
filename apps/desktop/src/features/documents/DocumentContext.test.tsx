@@ -8,6 +8,8 @@ import {
   within,
 } from "@testing-library/react";
 import type { ReactElement } from "react";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DocumentEditor } from "./DocumentEditor";
 import { documents, type DocumentSummary } from "./api";
@@ -100,6 +102,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  clearMocks();
   vi.resetAllMocks();
 });
 
@@ -147,11 +150,11 @@ it("says so when the Document's context cannot be read, instead of showing none"
   expect(alert.textContent).toContain("load the connections");
 });
 
-it("keeps only the time, reading time and storage state for a Document with no links", async () => {
+it("shows the time, reading time, storage and Add tags for a Document with no links", async () => {
   renderEditor(<DocumentEditor initial={stored} onClose={vi.fn()} />);
   await waitFor(() => expect(documents.row).toHaveBeenCalledWith("d1"));
   expect(meta()?.textContent).toMatch(
-    /^Updated \S+.*·\s*1 min read\s*·\s*Saved on this computer$/,
+    /^Updated \S+.*·\s*1 min read\s*·\s*Saved on this computerAdd tags$/,
   );
   expect(screen.queryByText(/Spec of/)).toBeNull();
   expect(screen.queryByRole("region", { name: "Linked" })).toBeNull();
@@ -289,19 +292,38 @@ it("shows the dates, visibility and supporting Plans in Details", async () => {
   expect(text).not.toContain("Old launch");
 });
 
-it("adds a tag from the menu", async () => {
+it("adds a tag from the existing Document actions menu and retries a failed write", async () => {
+  mockIPC((command) =>
+    command === "ticket_tag_vocabulary"
+      ? { groups: [], tags: [], read_only: false }
+      : undefined,
+  );
+  vi.mocked(documents.version).mockResolvedValue([stored.updated_at, false]);
+  let names: string[] = [];
+  vi.mocked(documents.row).mockImplementation(async () => ({
+    ...row(),
+    tags: names,
+  }));
+  vi.mocked(documents.tag)
+    .mockRejectedValueOnce(new Error("Write unavailable"))
+    .mockImplementation(async (_id, name) => {
+      names = [name.toLowerCase()];
+    });
+  const user = userEvent.setup();
   renderEditor(<DocumentEditor initial={stored} onClose={vi.fn()} />);
   openMenu();
   fireEvent.click(await screen.findByRole("menuitem", { name: "Add tags…" }));
-  fireEvent.change(await screen.findByLabelText("Add tag"), {
-    target: { value: "design" },
-  });
-  vi.mocked(documents.row).mockResolvedValue(row({ tags: ["design"] }));
-  fireEvent.click(screen.getByRole("button", { name: "Add tag" }));
-  await waitFor(() =>
-    expect(documents.tag).toHaveBeenCalledWith("d1", "design", true),
+  const search = await screen.findByRole("combobox", { name: "Tag choices" });
+  await user.type(search, "New label");
+  await user.click(
+    await screen.findByRole("option", { name: "Create “New label”" }),
   );
-  expect(await screen.findByRole("list", { name: "Tags" })).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "Remove tag new label" }),
+  ).toBeNull();
+  await user.click(await screen.findByRole("button", { name: "Retry" }));
+  await screen.findByRole("button", { name: "Remove tag new label" });
+  expect(document.activeElement).toBe(search);
 });
 
 it("creates a ticket from the menu with the heading as its title, and opens it", async () => {

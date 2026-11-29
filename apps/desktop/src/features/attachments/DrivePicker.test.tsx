@@ -15,6 +15,7 @@ import { AttachmentPicker } from "./AttachmentPicker";
 import { AttachmentLink } from "./AttachmentLink";
 import { AttachmentPreview } from "./AttachmentPreview";
 import { setPreference } from "@/lib/preferences";
+import { TestReads } from "@/lib/workspace-reads/testing";
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
   convertFileSrc: (path: string) => path,
@@ -170,6 +171,7 @@ test.each(["inline", "library"])(
       if (command === "attachment_workspace_id") return "drive-test-workspace";
       if (command === "attachment_upload_limit") return 104857600;
       if (command === "resolve_attachment_uri") return file;
+      if (command === "attachment_tags") return [];
       if (command === "attachment_preview")
         return {
           attachment: file,
@@ -218,6 +220,7 @@ test.each(["inline", "library"])(
         <AttachmentLink uri="ticketd://attachment/workspace/drive-1">
           My label
         </AttachmentLink>,
+        { wrapper: TestReads },
       );
       fireEvent.click(screen.getByRole("button", { name: "My label" }));
     } else {
@@ -229,6 +232,7 @@ test.each(["inline", "library"])(
           }}
           onClose={vi.fn()}
         />,
+        { wrapper: TestReads },
       );
     }
     expect(await screen.findByText(/Current source content/)).toBeTruthy();

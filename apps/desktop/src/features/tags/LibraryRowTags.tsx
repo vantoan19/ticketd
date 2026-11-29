@@ -1,0 +1,172 @@
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { MoreTags } from "@/features/tickets/RowTags";
+import { observeTagLine } from "@/features/tickets/tag-line-observer";
+import { TicketTagPill } from "@/features/tickets/TicketTagPill";
+import type { TicketTagDisplay } from "@/features/tickets/ticket-tag-display";
+import "./library-row-tags.css";
+
+function fittingTags(
+  tags: readonly TicketTagDisplay[],
+  widths: number[],
+  room: number,
+  countWidth: number,
+) {
+  const gap = 4;
+  const limit = 3;
+  const sizes = widths.map((width) => width + gap);
+  const all = sizes.reduce((total, width) => total + width, -gap);
+  const budget =
+    all <= room && sizes.length <= limit ? room + gap : room - countWidth;
+  const first = sizes[0] ?? Infinity;
+  const firstFits = first <= budget;
+  const remaining = budget - (firstFits ? first : 0);
+  const named =
+    !firstFits || tags[0]?.icon
+      ? tags.findIndex(
+          (tag, index) => !tag.icon && (sizes[index] ?? Infinity) <= remaining,
+        )
+      : -1;
+  // First tag, then one readable name, then any other tags that fit. Render
+  // them back in workspace order so a resize never reorders the row.
+  const candidates = new Set([0, named, ...tags.keys()]);
+  const visible: number[] = [];
+  let used = 0;
+  for (const index of candidates) {
+    const width = sizes[index];
+    if (width === undefined || used + width > budget) continue;
+    visible.push(index);
+    if (visible.length === limit) break;
+    used += width;
+  }
+  return visible;
+}
+
+export function LibraryRowTags({
+  tags,
+  sectionTag,
+  onTagClick,
+  tagActionLabel,
+}: {
+  tags: readonly TicketTagDisplay[];
+  sectionTag?: string;
+  onTagClick?: (name: string) => void;
+  tagActionLabel?: (name: string) => string;
+}) {
+  const shownTags = useMemo(
+    () => tags.filter((tag) => tag.name !== sectionTag),
+    [tags, sectionTag],
+  );
+  const lane = useRef<HTMLSpanElement>(null);
+  const samples = useRef<HTMLSpanElement>(null);
+  const sampleCount = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState<readonly number[]>([]);
+  const restoreFocus = useRef(false);
+  useLayoutEffect(() => {
+    const box = lane.current;
+    const labels = samples.current;
+    const count = sampleCount.current;
+    if (!box || !labels || !count) return;
+    const refit = () => {
+      const widths = Array.from(
+        labels.children,
+        (sample) => sample.getBoundingClientRect().width,
+      );
+      const room = box.getBoundingClientRect().width + 0.5;
+      const countWidth = count.getBoundingClientRect().width;
+      // The navigator can be mounted before it has layout, for example in an
+      // inactive pane. Give it an initial preview until it has a measured width.
+      const next =
+        room <= 0.5 || widths.some((width) => width === 0)
+          ? fittingTags(shownTags, widths, Infinity, 0)
+          : fittingTags(shownTags, widths, room, countWidth);
+      const focused = document.activeElement?.closest<HTMLElement>(
+        "[data-library-tag-index]",
+      );
+      if (focused && box.contains(focused)) {
+        const index = Number(focused.dataset.libraryTagIndex);
+        restoreFocus.current = !next.includes(index);
+      } else if (
+        box.contains(document.activeElement) &&
+        document.activeElement?.matches("button.ticket-more-tags")
+      ) {
+        restoreFocus.current = next.length === shownTags.length;
+      }
+      setVisible((previous) =>
+        previous.length === next.length &&
+        previous.every((index, position) => index === next[position])
+          ? previous
+          : next,
+      );
+    };
+    refit();
+    if (typeof ResizeObserver === "undefined") return;
+    const releaseBox = observeTagLine(box, refit);
+    const releaseSamples = observeTagLine(labels, refit);
+    return () => {
+      releaseBox();
+      releaseSamples();
+    };
+  }, [shownTags]);
+  useLayoutEffect(() => {
+    if (!restoreFocus.current) return;
+    restoreFocus.current = false;
+    const box = lane.current;
+    (
+      box?.querySelector<HTMLElement>("button.ticket-more-tags") ??
+      box
+        ?.closest("[data-library-tag-row]")
+        ?.querySelector<HTMLElement>("[data-library-row-start]")
+    )?.focus({ preventScroll: true });
+  }, [visible]);
+  if (shownTags.length === 0) return null;
+  const hidden = shownTags.filter((_, index) => !visible.includes(index));
+  return (
+    <span className="library-row-tags" ref={lane} data-library-tag-preview>
+      <span className="library-tag-samples" aria-hidden ref={samples}>
+        {shownTags.map((tag) => (
+          <TicketTagPill
+            key={tag.name}
+            tag={tag}
+            size="library"
+            iconSurface="navigator"
+            disclosure="none"
+            measure
+          />
+        ))}
+      </span>
+      <span
+        className="library-tag-count-sample ticket-more-tags"
+        aria-hidden
+        ref={sampleCount}
+      >
+        +{shownTags.length}
+      </span>
+      <span className="library-tag-visible">
+        {shownTags.map(
+          (tag, index) =>
+            visible.includes(index) && (
+              <span key={tag.name} data-library-tag-index={index}>
+                <TicketTagPill
+                  tag={tag}
+                  size="library"
+                  iconSurface="navigator"
+                  disclosure="focus"
+                  keyboard={false}
+                  {...(!tag.icon &&
+                    onTagClick && {
+                      onActivate: {
+                        label: tagActionLabel?.(tag.name) ?? tag.name,
+                        run: () => onTagClick(tag.name),
+                      },
+                    })}
+                />
+              </span>
+            ),
+        )}
+        {hidden.length > 0 && (
+          <MoreTags tags={hidden} keyboard={false} library />
+        )}
+      </span>
+    </span>
+  );
+}

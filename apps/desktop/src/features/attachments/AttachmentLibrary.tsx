@@ -46,6 +46,10 @@ import {
 } from "@/lib/api/attachments";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { useAvailability } from "@/features/sync-review/availability";
+import {
+  isLibraryRowTagEscape,
+  useLibraryTagDisplay,
+} from "@/features/tags/library-tags";
 import { AttachmentCleanup } from "./AttachmentCleanup";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentPicker } from "./AttachmentPicker";
@@ -412,6 +416,10 @@ function Library({
       : matches
         ? [...searchNames, ...searchEntries.flatMap((entry) => entry.files)]
         : files;
+  const tagDisplay = useLibraryTagDisplay(
+    "files",
+    listShown && visibleFiles.some((row) => !!row.tags?.length),
+  );
   const availability = useAvailability(
     visibleFiles
       .filter(({ attachment }) => attachment.kind === "local_snapshot")
@@ -632,6 +640,7 @@ function Library({
       <AttachmentRow
         key={file.id}
         row={row}
+        tags={tagDisplay.tagsFor(row.tags ?? [])}
         homeInSet={homeInSet}
         availability={availability.of(file.id)}
         availabilityKnown={availability.known}
@@ -849,6 +858,7 @@ function Library({
       onKeyDownCapture={(event) => {
         if (
           event.key === "Escape" &&
+          !isLibraryRowTagEscape(event.target) &&
           searching &&
           listShown &&
           !(
@@ -862,6 +872,11 @@ function Library({
         }
       }}
       onKeyDown={(event) => {
+        if (
+          event.defaultPrevented ||
+          (event.key === "Escape" && isLibraryRowTagEscape(event.target))
+        )
+          return;
         if (
           event.target instanceof HTMLElement &&
           event.target.closest("[role='dialog'], [role='menu']")

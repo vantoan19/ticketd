@@ -25,6 +25,7 @@ fn library_searches_available_external_metadata_and_renames_without_provider_eff
     let file = w
         .reference_drive_file(&connection, "selected-plan", None, &SelectedDocument)
         .unwrap();
+    w.set_attachment_tag(&file.id, "launch", true).unwrap();
     let found = w
         .search_attachments(&AttachmentQuery {
             search: "google-apps.document".into(),
@@ -33,6 +34,7 @@ fn library_searches_available_external_metadata_and_renames_without_provider_eff
         .unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].attachment.size_bytes, None);
+    assert_eq!(found[0].tags, ["launch"]);
     assert_eq!(found[0].attachment.id, file.id);
     let original_metadata = w.drive_reference(&file.id).unwrap();
     w.rename_attachment(&file.id, "My readable plan").unwrap();
@@ -43,6 +45,7 @@ fn library_searches_available_external_metadata_and_renames_without_provider_eff
             .display_name,
         "My readable plan"
     );
+    assert_eq!(w.attachment_tags(&file.id).unwrap(), ["launch"]);
     assert_eq!(
         w.search_attachments(&AttachmentQuery {
             search: "selected-plan".into(),

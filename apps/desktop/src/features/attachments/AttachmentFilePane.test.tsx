@@ -80,6 +80,7 @@ function serveFile(
     last_opened_at: "2026-11-28T00:00:00.000Z",
   };
   vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_tags") return [];
     if (command === "current_work_attachments")
       return {
         groups: [{ plan: null, files: [row] }],
@@ -277,6 +278,7 @@ test("I opens Details, and Files and the viewer remember the same choice", async
   library.unmount();
   const viewer = render(
     <AttachmentPreview target={{ id: file.id }} onClose={() => {}} />,
+    { wrapper: TestReads },
   );
   await screen.findByRole("dialog", { name: file.display_name });
   expect(screen.getByRole("complementary", { name: "Details" })).toBeTruthy();

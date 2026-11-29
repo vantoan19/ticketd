@@ -4219,11 +4219,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 .document-meta-sep {
   color: var(--disabled-foreground);
 }
-.document-meta .document-tags li {
-  background: var(--recessed);
-  color: var(--foreground);
-  border-radius: var(--radius);
-}
 .document-workspace .document-body {
   --text-editor: var(--text-reading);
   --text-editor-line: var(--text-reading-line);

@@ -116,6 +116,7 @@
   box-shadow: -1px 0 0 var(--header-boundary);
 }
 .attachment-preview-details > h3,
+.attachment-preview-tags h3,
 .attachment-preview-usage h3 {
   color: var(--muted-foreground);
   font-size: var(--text-caption);
