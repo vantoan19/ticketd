@@ -340,6 +340,9 @@ function AppContent() {
   // Settings replaces the sidebar; Back to tickets returns to the view it left.
   const [viewBeforeSettings, setViewBeforeSettings] =
     useState<typeof view>("tickets");
+  // Evidence recovery returns to the same Inbox reading position.
+  const [inboxPausedForEvidence, setInboxPausedForEvidence] = useState(false);
+  const preserveInbox = view === "settings" && inboxPausedForEvidence;
   // Leaving Settings unmounts its navigation, so focus returns to the sidebar
   // entry that opened it.
   const returnToSettingsEntry = useRef(false);
@@ -401,7 +404,7 @@ function AppContent() {
     const page = navSectionOf(settingsSection);
     if (page && page !== "setup") setPreference("settingsPage", page);
   }, [view, settingsSection]);
-  const openView = (next: typeof view) => {
+  const openView = (next: typeof view, evidence?: HTMLElement) => {
     if (next === "documents") {
       // Sidebar "Documents" returns to the list, not to where a reader came from.
       // The reader stays mounted while hidden, so ask it to close from any view.
@@ -410,7 +413,8 @@ function AppContent() {
       setDocumentListRequest((count) => count + 1);
     }
     if (next === "settings" && view !== "settings") {
-      settingsEvidenceOrigin.current = null;
+      settingsEvidenceOrigin.current = evidence ?? null;
+      setInboxPausedForEvidence(view === "inbox" && evidence !== undefined);
       setViewBeforeSettings(view);
       setSettingsSection(
         initialSettingsPage({
@@ -873,6 +877,8 @@ function AppContent() {
   // selection, the opened pages and a failed bulk change describe the old one.
   // The report reloads the list through the shared version.
   const replaceWorkspace = async () => {
+    setInboxPausedForEvidence(false);
+    settingsEvidenceOrigin.current = null;
     setProjectSource(null);
     setSelected(null);
     clearOpened();
@@ -1019,9 +1025,8 @@ function AppContent() {
                     !heading.closest('[hidden], [inert], [aria-hidden="true"]'),
                 )
               : undefined;
-          openView("settings");
+          openView("settings", evidence);
           setSettingsSection(page, target);
-          if (evidence) settingsEvidenceOrigin.current = evidence;
         }}
       >
         <TicketNavigation.Provider
@@ -1822,6 +1827,7 @@ function AppContent() {
                                       <TicketListSync value={patchTicket}>
                                         <InboxTriageProvider
                                           active={view === "inbox"}
+                                          preserveSelection={preserveInbox}
                                           onSelectionChange={setInboxSelection}
                                         >
                                           <TicketWorkspaceView
@@ -1857,9 +1863,11 @@ function AppContent() {
                                             inboxTarget={inboxTarget}
                                             // The Inbox is a triage split: entries open
                                             // beside it, without leaving the view (S6).
-                                            {...(view === "inbox" && {
+                                            {...((view === "inbox" ||
+                                              preserveInbox) && {
                                               inbox: (
                                                 <Inbox
+                                                  active={view === "inbox"}
                                                   revision={revision}
                                                   selected={workspace.selected}
                                                   onBrowse={() =>

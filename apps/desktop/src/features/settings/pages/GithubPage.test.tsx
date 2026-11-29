@@ -177,6 +177,37 @@ test("Source Control focuses the affected host's sign-in with no issue imports",
   expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
 });
 
+test.each([
+  {
+    state: "unavailable",
+    action: "Check again",
+    message: "The GitHub CLI request timed out.",
+  },
+  {
+    state: "not_installed",
+    action: "Get gh",
+    message: "The GitHub CLI executable was not found on PATH.",
+  },
+  {
+    state: "not_signed_in",
+    action: "Sign in",
+    message: "The GitHub CLI login has expired.",
+  },
+] as const)(
+  "Source Control shows the $state cause and keeps $action available",
+  async ({ state, action, message }) => {
+    open(
+      {
+        ...signedOut,
+        hosts: [{ host: "github.com", state, login: null, message }],
+      },
+      "source-control",
+    );
+    await screen.findByRole("button", { name: action });
+    expect(screen.getByText(message)).toBeTruthy();
+  },
+);
+
 const connected: GithubIntegration = {
   ...signedOut,
   hosts: [
@@ -233,6 +264,35 @@ test("GitHub issue imports lead to the shared GitHub CLI recovery control", asyn
   expect(document.activeElement).toBe(
     await screen.findByRole("button", { name: "Sign in" }),
   );
+});
+
+test("GitHub sign-in recovery takes focus while keeping an open Project login draft", async () => {
+  const select = open(
+    { ...connected, hosts: signedOut.hosts },
+    "source-control",
+  );
+  await userEvent.click(
+    await screen.findByRole("button", {
+      name: "GitHub login for Payments API",
+    }),
+  );
+  const login = screen.getByRole("textbox", { name: "GitHub CLI login" });
+  expect(document.activeElement).toBe(login);
+  await userEvent.type(login, "payments-bot");
+
+  select("source-github");
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Open Source Control" }),
+  );
+  const signIn = await screen.findByRole("button", { name: "Sign in" });
+  expect(document.activeElement).toBe(signIn);
+  expect(
+    screen.getByRole("textbox", { name: "GitHub CLI login" }),
+  ).toHaveProperty("value", "payments-bot");
+  await userEvent.click(
+    screen.getByRole("button", { name: "GitHub login for Website" }),
+  );
+  expect(document.activeElement).toBe(screen.getByDisplayValue("work-account"));
 });
 
 test("repository rows show matching Project routes and open their filters from the keyboard", async () => {

@@ -9195,6 +9195,119 @@ test("an empty Ticket folds Activity and R opens its existing composer without l
   ).toHaveProperty("value", "A retained update draft");
 });
 
+test.each(["wide", "compact"])(
+  "returning from Source Control in %s Settings reopens the same Inbox Evidence and rechecks pull requests",
+  async (layout) => {
+    narrowViewport = layout === "compact";
+    const ticket = bulkTicket(1, { title: "Review the integration" });
+    const timestamp = "2026-11-15T00:00:00Z";
+    const entry = {
+      id: 201,
+      reference: ticket.reference,
+      title: ticket.title,
+      kind: "status",
+      from_value: "In progress",
+      to_value: "In review",
+      timestamp,
+      editing_agent: "codex",
+      read: true,
+    };
+    const key = { repository: "acme/app", number: 31 };
+    const item = {
+      id: "linked-pr",
+      kind: "pull_request",
+      name: "Integration pull request",
+      value: "https://github.com/acme/app/pull/31",
+      editing_agent: null,
+      created_at: timestamp,
+      updated_at: timestamp,
+    };
+    let signedIn = false;
+    let refreshed = false;
+    bridge.invoke.mockImplementation(async (command, args) => {
+      if (command === "find_tickets") return [ticket];
+      if (command === "show_ticket") return ticket;
+      if (command === "inbox") return [entry];
+      if (command === "get_github_integration")
+        return githubIntegration(signedIn ? "connected" : "not_signed_in");
+      if (command === "get_github_host_readiness")
+        return githubIntegration(signedIn ? "connected" : "not_signed_in")
+          .hosts[0];
+      if (command === "set_foreground_pull_request_ticket") return;
+      if (command === "ticket_evidence_page")
+        return {
+          items: [],
+          total: 1,
+          ordinary_total: 0,
+          pull_requests: [{ key, evidence: [item] }],
+        };
+      if (command === "ticket_pull_requests") {
+        if (
+          signedIn &&
+          args.reference === ticket.reference &&
+          args.mode === "refresh"
+        )
+          refreshed = true;
+        return [
+          {
+            key,
+            login: refreshed ? "octo" : null,
+            problem: refreshed ? null : { kind: "github_sign_in" },
+            observation: refreshed
+              ? {
+                  title: "Verified integration",
+                  state: "open",
+                  last_checked_at: timestamp,
+                  ended_at: null,
+                }
+              : null,
+          },
+        ];
+      }
+      return bridgeDefault(command, args);
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    if (narrowViewport)
+      await user.click(
+        await screen.findByRole("button", { name: "Open navigation" }),
+      );
+    await user.click(screen.getByRole("button", { name: /^Inbox/ }));
+    const entryAction = { name: /T-KQ1.*Review the integration/ };
+    await user.click(await screen.findByRole("button", entryAction));
+    expect(screen.getByRole("region", { name: "Inbox triage" })).toBeTruthy();
+    await user.click(
+      await screen.findByRole("button", { name: "Open Source Control" }),
+    );
+    await screen.findByRole("heading", { level: 1, name: "Source Control" });
+    expect(screen.queryByRole("region", { name: "Inbox triage" })).toBeNull();
+    // A login made while in Settings becomes visible to Evidence on recheck.
+    signedIn = true;
+    if (narrowViewport)
+      await user.click(
+        screen.getByRole("button", {
+          name: /Source Control, Settings sections/,
+        }),
+      );
+    await user.click(screen.getByRole("button", { name: "Back to Inbox" }));
+
+    expect(screen.getByRole("region", { name: "Inbox triage" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", entryAction).closest('[aria-current="true"]'),
+    ).toBeTruthy();
+    const evidence = screen.getByRole("heading", {
+      level: 2,
+      name: /^Evidence/,
+    });
+    await waitFor(() => expect(document.activeElement).toBe(evidence));
+    expect(
+      await screen.findByRole("button", {
+        name: "Open Verified integration on GitHub",
+      }),
+    ).toBeTruthy();
+  },
+);
+
 test("Inbox triage accepts review with Undo, keeps the reading queue still, and uses the folded Activity composer", async () => {
   await import("@/features/markdown/MarkdownEditor");
   let first = bulkTicket(1, { status: "In review" });

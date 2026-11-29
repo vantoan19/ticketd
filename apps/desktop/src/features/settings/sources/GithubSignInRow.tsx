@@ -114,6 +114,7 @@ export function GithubSignInRow({
   }
 
   const connected = host.state === "connected";
+  const readinessMessage = connected ? null : host.message?.trim();
   const label = {
     connected: `Signed in as ${host.login ?? host.host}`,
     not_installed: "Not installed",
@@ -162,6 +163,7 @@ export function GithubSignInRow({
               unavailable: `Couldn’t check the GitHub CLI for ${host.host}.`,
             }[host.state]
           )}
+          {!pending && readinessMessage && <div>{readinessMessage}</div>}
           {message && <div role="status">{message}</div>}
         </>
       }
