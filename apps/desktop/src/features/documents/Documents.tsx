@@ -89,6 +89,8 @@ import {
 } from "./api";
 import { DocumentEditor, type DocumentReading } from "./DocumentEditor";
 import { useWorkspaceChange } from "@/lib/workspace-change";
+import { skip, updateRead, useRead, useWrote } from "@/lib/workspace-reads";
+import { documentRowRead } from "./document-row-read";
 import { WorkflowGuideReader } from "@/features/instructions/WorkflowGuideDocument";
 
 /**
@@ -208,6 +210,10 @@ export function Documents({
   const [allOffset, setAllOffset] = useState(0);
   const [allLoaded, setAllLoaded] = useState(false);
   const [selected, setSelected] = useState<Document | null>(null);
+  const readerRow = useRead(documentRowRead, selected?.id ?? skip, { active });
+  const readerPinned = readerRow.value?.pinned ?? false;
+  const canToggleReaderPin = readerRow.value?.pinned !== undefined;
+  const wrote = useWrote();
   const Reader =
     selected?.role?.kind === "workflow_guide"
       ? WorkflowGuideReader
@@ -327,10 +333,29 @@ export function Documents({
   // Only mention hidden Activity details when including them would actually find something.
   const [hiddenProbe, setHiddenProbe] = useState({ key: "", found: false });
   const refreshRequest = useRef(0);
-  // The update-details choice the shown lists were read with.
-  const shownSupport = useRef(false);
+  const browseInputs = useMemo(
+    () => ({ active, recentOffset, pinOffset, includeSupport, filter }),
+    [active, recentOffset, pinOffset, includeSupport, filter],
+  );
+  const trashInputs = useMemo(
+    () => ({ active: active && showTrash, trashOffset, filter }),
+    [active, showTrash, trashOffset, filter],
+  );
+  const currentBrowse = useRef(browseInputs);
+  const currentTrash = useRef(trashInputs);
+  // An open or write may finish after the navigator's inputs have changed.
+  useLayoutEffect(() => {
+    currentBrowse.current = browseInputs;
+    currentTrash.current = trashInputs;
+  }, [browseInputs, trashInputs]);
+  const shownBrowse = useRef<typeof browseInputs | null>(null);
   const refresh = useCallback(() => {
+    const inputs = currentBrowse.current;
+    const { active, recentOffset, pinOffset, includeSupport, filter } = inputs;
+    if (!active) return Promise.resolve();
     const request = ++refreshRequest.current;
+    const isCurrent = () =>
+      request === refreshRequest.current && inputs === currentBrowse.current;
     // Current work is read on its own: its failure must not hide Recent and Pinned.
     const workRead = documents.currentWork(includeSupport, filter).then(
       (value) => ({ value }),
@@ -343,7 +368,7 @@ export function Documents({
     ])
       .then(([r, p, read]) => {
         // A newer refresh owns the answer, whether this one succeeded or failed.
-        if (request !== refreshRequest.current) return;
+        if (!isCurrent()) return;
         const w = "value" in read ? read.value : null;
         if (w)
           setCurrentGuideId(
@@ -352,8 +377,10 @@ export function Documents({
           );
         setPins(p);
         // Rows hold still while the person is on the list, but only for a background
-        // refresh: an explicit change of Show update details applies at once.
-        const background = !filter && shownSupport.current === includeSupport;
+        // refresh: filters and Show update details apply at once.
+        const shown = shownBrowse.current;
+        const background =
+          shown?.includeSupport === includeSupport && shown.filter === filter;
         if (
           background &&
           navigator.current?.querySelector("[data-document-row]") &&
@@ -362,7 +389,7 @@ export function Documents({
         ) {
           pendingBrowse.current = { recent: r, pins: p, work: w };
         } else {
-          shownSupport.current = includeSupport;
+          shownBrowse.current = inputs;
           pendingBrowse.current = null;
           setRecent(r);
           setGroupPins(p);
@@ -373,12 +400,17 @@ export function Documents({
         else setListError(null);
       })
       .catch((reason: unknown) => {
-        if (request === refreshRequest.current) failLoad(reason, "Documents");
+        if (isCurrent()) failLoad(reason, "Documents");
       });
-  }, [recentOffset, pinOffset, includeSupport, filter, failLoad]);
+  }, [failLoad]);
   const loadTrash = useCallback(
     (focus?: { index: number; origin: Element | null }) => {
+      const inputs = currentTrash.current;
+      const { active, trashOffset, filter } = inputs;
+      if (!active) return;
       const request = ++trashGeneration.current;
+      const isCurrent = () =>
+        request === trashGeneration.current && inputs === currentTrash.current;
       // A newer post-Restore read may supersede this one; only the latest read
       // can apply the list and complete that action's pending focus.
       if (focus) focusAfterRestore.current = { ...focus, request };
@@ -386,17 +418,17 @@ export function Documents({
         focusAfterRestore.current.request = request;
       void upTo(trashOffset, (at) => documents.trash(at, filter))
         .then((items) => {
-          if (request !== trashGeneration.current) return;
+          if (!isCurrent()) return;
           appliedTrashGeneration.current = request;
           setTrash(items);
           setTrashLoaded(true);
           setListError(null);
         })
         .catch((reason: unknown) => {
-          if (request === trashGeneration.current) failLoad(reason, "Trash");
+          if (isCurrent()) failLoad(reason, "Trash");
         });
     },
-    [trashOffset, filter, failLoad],
+    [failLoad],
   );
   useEffect(() => {
     if (!active || !showTrash) return;
@@ -406,7 +438,7 @@ export function Documents({
       readGeneration.current++;
     };
     // `attempt` reloads after Retry.
-  }, [active, showTrash, loadTrash, changeVersion, attempt]);
+  }, [active, showTrash, loadTrash, trashInputs, changeVersion, attempt]);
   useEffect(() => {
     const focus = focusAfterRestore.current;
     if (!active || !showTrash) {
@@ -484,6 +516,9 @@ export function Documents({
   });
   const chooseFilter = (next: LibraryTagFilter | undefined) => {
     if (next === filter) return;
+    refreshRequest.current++;
+    trashGeneration.current++;
+    focusAfterRestore.current = null;
     setFilter(next);
     setOffset(0);
     setRecentOffset(0);
@@ -549,7 +584,7 @@ export function Documents({
     if (!active) return;
     refresh();
     // `attempt` reloads after Retry.
-  }, [active, capture, refresh, changeVersion, attempt]);
+  }, [active, capture, refresh, browseInputs, changeVersion, attempt]);
   useEffect(() => {
     let current = true;
     if (!active || !query.trim()) return;
@@ -629,12 +664,24 @@ export function Documents({
       }),
     );
   };
-  const restore = (doc: DocumentSummary, index: number) => {
+  const restore = (doc: DocumentSummary, index: number, occurrence: string) => {
     const origin = document.activeElement;
+    // A grouped Document can occur earlier under another tag. Those copies
+    // disappear too, so only surviving rows count before the activated one.
+    if (tagRows) {
+      const position = tagRows.findIndex(({ id }) => id === occurrence);
+      index = tagRows
+        .slice(0, position)
+        .filter(({ doc: row }) => row.id !== doc.id).length;
+    }
     listAction(`restore ${doc.heading}`, () =>
       documents.setTrashed(doc.id, false, crypto.randomUUID()).then(() => {
         setRestored(doc);
-        loadTrash({ index, origin });
+        loadTrash(
+          currentTrash.current.filter === filter
+            ? { index, origin }
+            : undefined,
+        );
         void refresh();
       }),
     );
@@ -764,7 +811,19 @@ export function Documents({
       : visibleRows.find((doc) => doc.id === roving.focusedId)?.id) ??
     selected?.id ??
     null;
-  const commandPinned = pins.some((doc) => doc.id === commandId);
+  const commandPinned =
+    commandId === selected?.id
+      ? readerPinned
+      : pins.some((doc) => doc.id === commandId);
+  const setPin = useCallback(
+    async (id: string, pinned: boolean) => {
+      await documents.pin(id, pinned);
+      await wrote({
+        fills: [updateRead(documentRowRead, id, (row) => ({ ...row, pinned }))],
+      });
+    },
+    [wrote],
+  );
   const searchCommand = useCallback(() => {
     setSearchOpen(true);
     setShowTrash(false);
@@ -777,18 +836,15 @@ export function Documents({
   const pinCommand = useCallback(
     function pinDocument() {
       if (!commandId) return;
-      void documents
-        .pin(commandId, !commandPinned)
-        .then(refresh)
-        .catch((reason: unknown) =>
-          setListError({
-            failure: describeFailure(reason, "pin the Document"),
-            kind: "action",
-            retry: pinDocument,
-          }),
-        );
+      void setPin(commandId, !commandPinned).catch((reason: unknown) =>
+        setListError({
+          failure: describeFailure(reason, "pin the Document"),
+          kind: "action",
+          retry: pinDocument,
+        }),
+      );
     },
-    [commandId, commandPinned, refresh],
+    [commandId, commandPinned, setPin],
   );
   const commands = useMemo<DocumentCommands>(
     () => ({
@@ -796,12 +852,21 @@ export function Documents({
       pin:
         commandId &&
         !showTrash &&
-        !(selected?.id === commandId && selected.trashed)
+        (selected?.id !== commandId ||
+          (!selected.trashed && canToggleReaderPin))
           ? pinCommand
           : null,
       pinned: commandPinned,
     }),
-    [searchCommand, pinCommand, commandId, showTrash, selected, commandPinned],
+    [
+      searchCommand,
+      pinCommand,
+      commandId,
+      showTrash,
+      selected,
+      commandPinned,
+      canToggleReaderPin,
+    ],
   );
   useEffect(() => {
     onCommandsChange?.(active ? commands : null);
@@ -904,7 +969,7 @@ export function Documents({
                       event.preventDefault();
                       listAction(
                         `${pinned ? "unpin" : "pin"} ${doc.heading}`,
-                        () => documents.pin(doc.id, !pinned).then(refresh),
+                        () => setPin(doc.id, !pinned),
                       );
                     } else if (event.key === "Enter") {
                       event.preventDefault();
@@ -973,7 +1038,7 @@ export function Documents({
                   data-restore
                   tabIndex={-1}
                   aria-label={`Restore ${doc.heading}`}
-                  onClick={() => restore(doc, index)}
+                  onClick={() => restore(doc, index, occurrence)}
                 >
                   Restore
                 </Button>
@@ -987,7 +1052,7 @@ export function Documents({
                     onClick={() =>
                       listAction(
                         `${pinned ? "unpin" : "pin"} ${doc.heading}`,
-                        () => documents.pin(doc.id, !pinned).then(refresh),
+                        () => setPin(doc.id, !pinned),
                       )
                     }
                   >
@@ -1707,14 +1772,14 @@ export function Documents({
           onAction={readerAction}
           {...(reading && { reading })}
           active={active}
-          pinned={pins.some((p) => p.id === selected.id)}
-          onTogglePin={() => {
-            const pinned = pins.some((p) => p.id === selected.id);
+          pinned={readerPinned}
+          pinDisabled={!canToggleReaderPin}
+          onTogglePin={() =>
             readerAction(
-              pinned ? "unpin the Document" : "pin the Document",
-              () => documents.pin(selected.id, !pinned).then(refresh),
-            );
-          }}
+              readerPinned ? "unpin the Document" : "pin the Document",
+              () => setPin(selected.id, !readerPinned),
+            )
+          }
           onOpenDocument={open}
           closeRequest={(listRequest ?? 0) + readerCloseRequest}
           backLabel={backLabel}

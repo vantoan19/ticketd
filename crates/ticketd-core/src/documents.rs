@@ -49,6 +49,9 @@ pub struct DocumentSummary {
     /// Whether the Document has been opened on this computer.
     #[serde(default)]
     pub opened: bool,
+    /// Whether this computer has pinned the Document.
+    #[serde(default)]
+    pub pinned: bool,
     #[serde(default)]
     pub summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -94,6 +97,9 @@ pub struct DocumentSearchResult {
     pub tickets: Vec<DocumentTicketContext>,
     #[serde(default)]
     pub opened: bool,
+    /// Whether this computer has pinned the Document.
+    #[serde(default)]
+    pub pinned: bool,
     #[serde(default)]
     pub summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,6 +120,7 @@ impl From<DocumentSummary> for DocumentSearchResult {
             plans: summary.plans,
             tickets: summary.tickets,
             opened: summary.opened,
+            pinned: summary.pinned,
             summary: summary.summary,
             role: summary.role,
             active_workflow_guide: summary.active_workflow_guide,
@@ -199,7 +206,7 @@ pub(crate) const HEADING: &str = "coalesce(nullif(substr(trim(d.title), 1, 200),
 /// Columns read by every Document list query; see `summary_from_row`.
 pub(crate) fn summary_columns() -> String {
     format!(
-        "d.id, {HEADING}, (SELECT t.reference FROM activities a JOIN tickets t ON t.id=a.ticket_id WHERE a.id=d.originating_activity_id), d.body, d.updated_at, (SELECT group_concat(tag_name, char(31)) FROM (SELECT tag_name FROM document_tags WHERE document_id = d.id ORDER BY tag_name)), d.summary, {PLANS_JSON}, {tickets}, EXISTS (SELECT 1 FROM document_opens WHERE document_id = d.id), d.role, EXISTS (SELECT 1 FROM workspace_instructions WHERE active_guide_id = d.id)",
+        "d.id, {HEADING}, (SELECT t.reference FROM activities a JOIN tickets t ON t.id=a.ticket_id WHERE a.id=d.originating_activity_id), d.body, d.updated_at, (SELECT group_concat(tag_name, char(31)) FROM (SELECT tag_name FROM document_tags WHERE document_id = d.id ORDER BY tag_name)), d.summary, {PLANS_JSON}, {tickets}, EXISTS (SELECT 1 FROM document_opens WHERE document_id = d.id), d.role, EXISTS (SELECT 1 FROM workspace_instructions WHERE active_guide_id = d.id), EXISTS (SELECT 1 FROM document_pins WHERE document_id = d.id)",
         tickets = tickets_json()
     )
 }
@@ -241,6 +248,7 @@ pub(crate) fn summary_from_row(
         opened: row.get(9)?,
         role: row.get(10)?,
         active_workflow_guide: row.get(11)?,
+        pinned: row.get(12)?,
     })
 }
 
@@ -443,7 +451,7 @@ impl Workspace {
             .ok_or_else(|| Error::DocumentNotFound(id.to_owned()))
     }
 
-    /// One Document's list row (Plans, tickets, tags, opened), for a reader that needs the
+    /// One Document's list row (Plans, tickets, tags, opened, pinned), for a reader that needs the
     /// same context a list row carries. A Document in Trash has a row too.
     pub fn document_row(&self, id: &str) -> Result<DocumentSummary, Error> {
         let columns = summary_columns();

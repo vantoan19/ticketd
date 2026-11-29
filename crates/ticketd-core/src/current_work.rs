@@ -33,7 +33,7 @@ pub struct CurrentWork {
     pub finished: u32,
     /// Documents with no Plan and no ticket (tickets in Trash do not count).
     pub unlinked: u32,
-    /// Documents in Trash.
+    /// Documents in Trash matching the active filter.
     pub trashed: u32,
 }
 
@@ -94,9 +94,11 @@ impl Workspace {
                     unlinked += 1;
                 }
             }
+            let mut trash_values = Vec::new();
+            let trash_tags = filter.conditions(TagCollection::Documents, "d", &mut trash_values)?;
             let trashed: u32 = self.connection.query_row(
-                "SELECT count(*) FROM documents WHERE trashed = 1",
-                [],
+                &format!("SELECT count(*) FROM documents d WHERE d.trashed = 1{trash_tags}"),
+                params_from_iter(trash_values),
                 |row| row.get(0),
             )?;
             let mut plans: HashMap<String, (CurrentWorkPlan, Option<String>)> = HashMap::new();

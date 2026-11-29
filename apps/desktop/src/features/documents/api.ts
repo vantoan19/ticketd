@@ -114,6 +114,7 @@ export const documentSummarySchema = z.object({
     .optional(),
   /** Whether this computer has opened the Document; a row without it counts as opened. */
   opened: z.boolean().optional(),
+  pinned: z.boolean().optional(),
   role: documentRoleSchema.optional(),
   active_workflow_guide: z.boolean().optional(),
 });

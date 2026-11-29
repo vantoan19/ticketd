@@ -90,14 +90,9 @@ import { DocumentPicker } from "@/features/tickets/DocumentPicker";
 import { SavedItemTagPicker } from "@/features/tags/SavedItemTagPicker";
 import { useLibraryTagDisplay } from "@/features/tags/library-tags";
 import { useSavedItemTagGroupChange } from "@/features/tags/saved-item-tag-group-change";
-import {
-  read,
-  skip,
-  updateRead,
-  useRead,
-  useWrote,
-} from "@/lib/workspace-reads";
+import { skip, updateRead, useRead, useWrote } from "@/lib/workspace-reads";
 import { documentLinkMarkdown } from "./document-link";
+import { documentRowRead } from "./document-row-read";
 import { documents, type Document, type DocumentSummary } from "./api";
 import { DocumentMeta } from "./DocumentMeta";
 import { topicCopy } from "@/features/instructions/topic-copy";
@@ -335,6 +330,7 @@ type DocumentEditorProps = {
   active?: boolean;
   /** Reader header pin toggle; omitted when the host cannot pin. */
   pinned?: boolean;
+  pinDisabled?: boolean;
   onTogglePin?: () => void;
   workflowGuide?: {
     menuItem: ReactNode;
@@ -361,12 +357,6 @@ export function DocumentEditor(props: DocumentEditorProps) {
   );
 }
 
-const documentRowRead = read({
-  key: "document-row",
-  call: (id: string) => documents.row(id),
-  failure: "load the connections",
-});
-
 function RecoveredDocumentEditor({
   initial,
   reading,
@@ -380,6 +370,7 @@ function RecoveredDocumentEditor({
   onOpenGraph,
   active = true,
   pinned = false,
+  pinDisabled = false,
   onTogglePin,
   workflowGuide,
   closeRequest = 0,
@@ -1809,6 +1800,7 @@ function RecoveredDocumentEditor({
               <IconButton
                 label={pinned ? "Unpin Document" : "Pin Document"}
                 aria-pressed={pinned}
+                disabled={pinDisabled}
                 onClick={onTogglePin}
               >
                 <Pin fill={pinned ? "currentColor" : "none"} />

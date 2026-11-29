@@ -109,6 +109,7 @@ it("exports the saved Document identity with the current reader draft", async ()
     updated_at: "now",
     trashed: false,
   };
+  vi.mocked(documents.version).mockResolvedValue([initial.updated_at, false]);
   const exportRequest = vi.fn();
   mockIPC((command, args) => {
     if (command === "plugin:dialog|open") return "/sharing";

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render as rtlRender,
@@ -10,6 +11,7 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Documents } from "./Documents";
 import { documents } from "./api";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import userEvent from "@testing-library/user-event";
@@ -35,6 +37,7 @@ vi.mock("./api", async (importOriginal) => ({
     tags: vi.fn().mockResolvedValue([]),
     search: vi.fn(),
     pin: vi.fn(),
+    version: vi.fn().mockResolvedValue(["now", false]),
     tag: vi.fn(),
     open: vi.fn(),
     show: vi.fn(),
@@ -361,8 +364,8 @@ it("an empty Documents list offers New Document once, in its header", async () =
   expect(onCapture).toHaveBeenCalled();
 });
 
-const renderDocuments = () =>
-  render(
+const renderDocuments = (signal?: ReturnType<typeof fakeChangeSignal>) =>
+  rtlRender(
     <Documents
       active
       capture={false}
@@ -372,6 +375,11 @@ const renderDocuments = () =>
       onOpenPlan={vi.fn()}
       target={null}
     />,
+    {
+      wrapper: ({ children }) => (
+        <TestReads {...(signal && { signal })}>{children}</TestReads>
+      ),
+    },
   );
 
 it("says on each row where the Document belongs and never asks for links per row", async () => {
@@ -598,4 +606,207 @@ it("reaches full hidden Document tag names without adding row Tab stops or closi
   expect(document.activeElement).toBe(row);
   await user.click(more);
   expect(screen.getByRole("dialog", { name: "More tags" })).toBeTruthy();
+});
+
+const redDocument = { id: "red", heading: "Red note", tags: ["red"] };
+const blueDocument = { id: "blue", heading: "Blue note", tags: ["blue"] };
+const redReader = {
+  id: redDocument.id,
+  title: redDocument.heading,
+  body: "Red content",
+  created_at: "now",
+  updated_at: "now",
+  trashed: false,
+};
+
+function mockLibraryTags() {
+  mockIPC((command) =>
+    command === "ticket_tag_vocabulary"
+      ? {
+          groups: [],
+          read_only: false,
+          tags: ["blue", "red"].map((name) => ({
+            id: name,
+            name,
+            group_id: null,
+            color: "teal",
+          })),
+        }
+      : undefined,
+  );
+}
+
+async function applyTag(name: string) {
+  fireEvent.click(
+    (
+      await screen.findAllByRole("button", {
+        name: `Show Documents tagged ${name}`,
+      })
+    )[0]!,
+  );
+}
+
+async function switchRedToBlue() {
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove tag filter red" }),
+  );
+  await applyTag("blue");
+  await screen.findByRole("button", { name: "Remove tag filter blue" });
+}
+
+it("keeps the current tag filter when a delayed Document open finishes", async () => {
+  mockLibraryTags();
+  vi.mocked(documents.recent).mockImplementation(
+    async (_offset, _support, filter) =>
+      [redDocument, blueDocument].filter(
+        (doc) => !filter || filter.tag_ids?.includes(doc.id),
+      ),
+  );
+  const opening = Promise.withResolvers<typeof redReader>();
+  vi.mocked(documents.open).mockReturnValue(opening.promise);
+  const { container } = renderDocuments();
+  await applyTag("red");
+  fireEvent.click(await screen.findByRole("button", { name: "Red note" }));
+  await screen.findByText("Opening Document…");
+  await switchRedToBlue();
+  await screen.findByRole("button", { name: "Blue note" });
+  await act(async () => opening.resolve(redReader));
+  expect(await screen.findByText("Red content")).toBeTruthy();
+  expect(
+    within(container.querySelector<HTMLElement>(".documents-list-view")!)
+      .getAllByRole("button", { name: /^(Red|Blue) note$/ })
+      .map((button) => button.textContent),
+  ).toEqual(["Blue note"]);
+});
+
+it("keeps the current Trash filter when a delayed Restore finishes", async () => {
+  mockLibraryTags();
+  vi.mocked(documents.recent).mockResolvedValue([]);
+  let restored = false;
+  vi.mocked(documents.trash).mockImplementation(async (_offset, filter) =>
+    [redDocument, blueDocument].filter(
+      (doc) =>
+        (!restored || doc !== redDocument) &&
+        (!filter || filter.tag_ids?.includes(doc.id)),
+    ),
+  );
+  const restoring = Promise.withResolvers<typeof redReader>();
+  vi.mocked(documents.setTrashed).mockReturnValue(restoring.promise);
+  renderDocuments();
+  await openTrash();
+  await applyTag("red");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Restore Red note" }),
+  );
+  await switchRedToBlue();
+  await screen.findByRole("button", { name: "Restore Blue note" });
+  await act(async () => {
+    restored = true;
+    restoring.resolve(redReader);
+  });
+  expect(
+    screen.getByRole("button", { name: "Restore Blue note" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Restore Red note" })).toBeNull();
+});
+
+it("holds the order of matching Documents while the filtered navigator has focus", async () => {
+  mockLibraryTags();
+  const earlier = { id: "earlier", heading: "Earlier draft", tags: ["red"] };
+  const newer = { id: "newer", heading: "Newer draft", tags: ["red"] };
+  const read = vi.mocked(documents.recent);
+  read.mockResolvedValue([newer, earlier]);
+  const signal = fakeChangeSignal();
+  renderDocuments(signal);
+  await applyTag("red");
+  const row = await screen.findByRole("button", { name: "Earlier draft" });
+  const order = () =>
+    screen
+      .getAllByRole("button", { name: /^(Earlier|Newer) draft$/ })
+      .map((button) => button.textContent);
+  act(() => row.focus());
+  const refresh = Promise.withResolvers<(typeof earlier)[]>();
+  read.mockClear().mockReturnValue(refresh.promise);
+  act(() => signal.change());
+  await waitFor(() =>
+    expect(read).toHaveBeenLastCalledWith(0, false, { tag_ids: ["red"] }),
+  );
+  await act(async () => refresh.resolve([earlier, newer]));
+  expect(order()).toEqual(["Newer draft", "Earlier draft"]);
+  expect(document.activeElement).toBe(row);
+  act(() => row.blur());
+  expect(order()).toEqual(["Earlier draft", "Newer draft"]);
+});
+
+it("restores focus next to the activated occurrence of a grouped Trash row", async () => {
+  mockLibraryTags();
+  vi.mocked(documents.recent).mockResolvedValue([]);
+  let trash = [
+    { id: "both", heading: "Both tags", tags: ["blue", "red"] },
+    { id: "blue-next", heading: "Blue neighbor", tags: ["blue"] },
+    { id: "red-next", heading: "Red neighbor", tags: ["red"] },
+  ];
+  vi.mocked(documents.trash).mockImplementation(async () => trash);
+  vi.mocked(documents.setTrashed).mockImplementation(async (id) => {
+    trash = trash.filter((doc) => doc.id !== id);
+    return redReader;
+  });
+  renderDocuments();
+  await openTrash();
+  const display = screen.getByRole("button", { name: "Display" });
+  fireEvent.pointerDown(display, { button: 0, ctrlKey: false });
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: "Group by tag" }),
+  );
+  await waitFor(() => expect(document.activeElement).toBe(display));
+  const redOptions = screen
+    .getByRole("button", { name: /^red/ })
+    .closest(".documents-group-block")!;
+  const restoreButton = within(redOptions as HTMLElement).getByRole("button", {
+    name: "Restore Both tags",
+  });
+  expect(screen.getAllByRole("button", { name: "Restore Both tags" })[1]).toBe(
+    restoreButton,
+  );
+  act(() => restoreButton.focus());
+  fireEvent.click(restoreButton);
+  await waitFor(() =>
+    expect(
+      screen.queryAllByRole("button", { name: "Restore Both tags" }),
+    ).toHaveLength(0),
+  );
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Restore Red neighbor" }),
+  );
+});
+
+it("unpins an open Document even when its navigator filter excludes it", async () => {
+  mockLibraryTags();
+  vi.mocked(documents.recent).mockImplementation(
+    async (_offset, _support, filter) =>
+      filter ? [blueDocument] : [redDocument, blueDocument],
+  );
+  vi.mocked(documents.pins).mockImplementation(async (_offset, filter) =>
+    filter ? [] : [redDocument],
+  );
+  let pinned = true;
+  vi.mocked(documents.open).mockResolvedValue(redReader);
+  vi.mocked(documents.row).mockImplementation(async () => ({
+    ...redDocument,
+    pinned,
+  }));
+  vi.mocked(documents.pin).mockImplementation(async (_id, value) => {
+    pinned = value;
+  });
+  renderDocuments();
+  fireEvent.click(await screen.findByRole("button", { name: "Red note" }));
+  await screen.findByRole("button", { name: "Unpin Document" });
+  await applyTag("blue");
+  await waitFor(() =>
+    expect(documents.pins).toHaveBeenLastCalledWith(0, { tag_ids: ["blue"] }),
+  );
+  expect(screen.queryByRole("button", { name: "Red note" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Unpin Document" }));
+  expect(documents.pin).toHaveBeenCalledWith("red", false);
+  await screen.findByRole("button", { name: "Pin Document" });
 });
