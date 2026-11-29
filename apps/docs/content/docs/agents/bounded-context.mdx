@@ -37,9 +37,10 @@ when the ticket has no updates.
 `--pull-requests` uses the device-local cache for the selected GitHub CLI account.
 Each item includes its repository and number, freshness, and the latest successful
 observation when available. The observation includes lifecycle, review, the applicable
-check revision and results, and `last_checked_at`. Freshness is `current` if the last
-read succeeded, `stale` if a later read failed, `missing` if the cache has no observation,
-or `unavailable` if a problem prevents access to an observation. See `problem.kind` for details.
+check revision and results, and `last_checked_at`. Freshness is `current` for an unexpired
+observation without a problem and `stale` for an expired observation or one with a problem.
+It is `missing` when the cache has no observation, or `unavailable` when a problem prevents
+access to an observation. See `problem.kind` for details.
 
 ## Limits
 

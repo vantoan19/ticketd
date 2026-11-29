@@ -18,9 +18,9 @@ Text objects advertise `truncated`; ticket bodies and Activity briefs are capped
 at 4096 characters, most other text at 256, and latest-update briefs at 1024.
 
 `--pull-requests` reads observations from the device-local cache for the selected
-GitHub CLI credential. Each linked pull request reports `freshness` as `current`
-when the last read succeeded, `stale` when a later read failed, `missing` when a
-cached observation is absent, or `unavailable` when access or another problem
+GitHub CLI credential. Freshness is `current` for an unexpired observation without a
+problem and `stale` for an expired observation or one with a problem. It is `missing`
+when a cached observation is absent, or `unavailable` when access or another problem
 prevents a read. Use `problem.kind` for the reason and
 `observation.last_checked_at` for the time of the last successful read.
 
