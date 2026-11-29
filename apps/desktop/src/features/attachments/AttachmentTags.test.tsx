@@ -140,6 +140,9 @@ test("File Details edits a saved missing file and reflects later Workspace tag e
   await user.keyboard("{Escape}");
   const edit = within(details).getByRole("button", { name: "Edit tags" });
   expect(document.activeElement).toBe(edit);
+  await user.keyboard("i");
+  expect(screen.getByRole("complementary", { name: "Details" })).toBe(details);
+  expect(document.activeElement).toBe(edit);
   expect(screen.getByRole("region", { name: file.display_name })).toBeTruthy();
 
   names = ["review", "qa", "beta", "reference"];

@@ -84,26 +84,30 @@ function serveFiles(home: AttachmentHome = ticket) {
         };
       case "search_attachments":
         return [];
-      case "search_files":
+      case "search_files": {
+        const filter = args?.tagFilter as { untagged?: boolean } | undefined;
+        const matches =
+          args?.search === "release"
+            ? homeRows.slice(0, filter?.untagged ? 3 : 4)
+            : [];
         return {
           names: [],
-          homes:
-            args && "search" in args && args.search === "release"
-              ? [
-                  {
-                    source: {
-                      kind: "plan",
-                      id: "plan-1",
-                      title: "Release checklist",
-                    },
-                    files: homeRows.slice(0, 4),
+          homes: matches.length
+            ? [
+                {
+                  source: {
+                    kind: "plan",
+                    id: "plan-1",
+                    title: "Release checklist",
                   },
-                ]
-              : [],
+                  files: matches,
+                },
+              ]
+            : [],
           names_count: 0,
-          work_count:
-            args && "search" in args && args.search === "release" ? 4 : 0,
+          work_count: matches.length,
         };
+      }
       case "attachment_home_set":
         return homeRows;
       case "attachment_contact_sheet": {
@@ -577,7 +581,7 @@ test("a filtered Plan stack opens and walks the same files, then returns focus t
   );
 });
 
-test("changing filters refreshes an open navigator stack and leaves explicit Home complete", async () => {
+function mockFilterPopupLayout() {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -587,6 +591,10 @@ test("changing filters refreshes an open navigator stack and leaves explicit Hom
     },
   );
   Element.prototype.scrollIntoView ??= () => {};
+}
+
+test("changing filters refreshes an open navigator stack and leaves explicit Home complete", async () => {
+  mockFilterPopupLayout();
   serveFiles();
   const serve = vi.mocked(invoke).getMockImplementation()!;
   const tagged = rows.map((row, index) => ({
@@ -752,6 +760,68 @@ test("Back focuses the search input when the originating stack is gone", async (
   );
   expect(stack.isConnected).toBe(false);
   expect(document.activeElement).toBe(field);
+});
+
+async function searchRelease(user: ReturnType<typeof userEvent.setup>) {
+  mockFilterPopupLayout();
+  serveFiles();
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  await user.click(screen.getByRole("button", { name: "Search files" }));
+  await user.type(
+    screen.getByRole("searchbox", { name: "Search files" }),
+    "release",
+  );
+  return screen.findByRole("button", { name: "Release checklist, 4 files" });
+}
+
+async function filterUntagged(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "Filters" }));
+  const filters = within(
+    await screen.findByRole("dialog", { name: "Filters" }),
+  );
+  await user.click(await filters.findByRole("option", { name: "Untagged" }));
+  await user.click(filters.getByRole("button", { name: "Done" }));
+}
+
+test("a search contact sheet stays open when filtering flattens its stack", async () => {
+  const user = userEvent.setup();
+  const stack = await searchRelease(user);
+  await user.click(stack);
+  const sheet = within(screen.getByRole("region", { name: "Contact sheet" }));
+  await sheet.findByRole("list", { name: "Contact sheet files" });
+  const tiles = () =>
+    within(sheet.getByRole("list", { name: "Contact sheet files" }));
+  expect(tiles().getAllByRole("button")).toHaveLength(4);
+
+  await filterUntagged(user);
+  const work = within(screen.getByRole("list", { name: "Matching work" }));
+  await work.findByRole("button", { name: "Before light" });
+  expect(stack.isConnected).toBe(false);
+  await waitFor(() => expect(tiles().getAllByRole("button")).toHaveLength(3));
+  expect(tiles().queryByRole("button", { name: "After dark" })).toBeNull();
+  expect(
+    sheet.queryByText("This stack is no longer in the results"),
+  ).toBeNull();
+});
+
+test("a flattened search row previews only the matching files", async () => {
+  const user = userEvent.setup();
+  await searchRelease(user);
+  await filterUntagged(user);
+  const work = within(screen.getByRole("list", { name: "Matching work" }));
+  await user.click(await work.findByRole("button", { name: "Before light" }));
+  const preview = within(screen.getByRole("region", { name: "File preview" }));
+  await user.click(
+    await preview.findByRole("button", { name: "View full width" }),
+  );
+  const files = within(await preview.findByRole("group", { name: "File set" }));
+  expect(
+    files
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label")),
+  ).toEqual(["Before light", "After light", "Before dark"]);
+  await user.click(files.getByRole("button", { name: "Before dark" }));
+  expect(await preview.findByText("3 of 3")).toBeTruthy();
 });
 
 test("refreshing a contact sheet keeps its scroll while another home opens at the top", () => {

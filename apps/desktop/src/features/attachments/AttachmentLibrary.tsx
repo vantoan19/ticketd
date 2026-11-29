@@ -406,11 +406,15 @@ function Library({
       })) ?? [],
     [matches, openedHere],
   );
+  const flattenedSearchStacks = new Map<string, AttachmentStack>();
   const searchWorkEntries = searchEntries.flatMap<AttachmentListEntry>(
-    (entry) =>
-      (tagFilter || fileType !== "all") && entry.files.length < 4
-        ? [...entry.files]
-        : [entry],
+    (entry) => {
+      if ((!tagFilter && fileType === "all") || entry.files.length >= 4)
+        return [entry];
+      for (const { attachment } of entry.files)
+        flattenedSearchStacks.set(attachment.id, entry);
+      return [...entry.files];
+    },
   );
   const searchTotal = matches
     ? matches.names_count + matches.work_count
@@ -424,7 +428,7 @@ function Library({
     : showRecent
       ? recentGroups.flatMap(({ entries }) => entries)
       : searching
-        ? searchWorkEntries
+        ? searchEntries
         : [];
   const navigatorFiltersChanged =
     openedContactSet?.navigatorFilters !== undefined &&
@@ -1013,7 +1017,13 @@ function Library({
                   folds={searchFolds}
                   label="Matching work"
                   item={roving.item}
-                  renderRow={renderRow}
+                  renderRow={(row, homeInSet, stack) =>
+                    renderRow(
+                      row,
+                      homeInSet,
+                      stack ?? flattenedSearchStacks.get(row.attachment.id),
+                    )
+                  }
                   isThumbnailAvailable={isThumbnailAvailable}
                   onSelectStack={selectStack}
                   selectedStackId={sheet?.stackId}

@@ -4,6 +4,7 @@ import { useLibraryTagDisplay } from "@/features/tags/library-tags";
 import { SavedItemTagPicker } from "@/features/tags/SavedItemTagPicker";
 import { TicketTagPill } from "@/features/tickets/TicketTagPill";
 import { attachments } from "@/lib/api/attachments";
+import { matchesShortcut } from "@/lib/shortcuts";
 import { fillRead, read, useRead, useWrote } from "@/lib/workspace-reads";
 
 const fileTags = read({
@@ -19,7 +20,15 @@ export function PreviewTags({ id }: { id: string }) {
   const display = useLibraryTagDisplay("files", !!tags.value?.length);
   const names = tags.value;
   return (
-    <section className="attachment-preview-tags" aria-label="Tags">
+    <section
+      className="attachment-preview-tags"
+      aria-label="Tags"
+      onKeyDown={(event) => {
+        // The picker is inside Details, including events from its portal.
+        if (matchesShortcut(event, "attachments-details"))
+          event.stopPropagation();
+      }}
+    >
       <div className="attachment-preview-tags-heading">
         <h3>Tags</h3>
         {names !== undefined && (

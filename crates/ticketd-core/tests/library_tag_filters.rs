@@ -5,6 +5,16 @@ use ticketd_core::{
     Workspace, WriteRequest,
 };
 
+fn put_uploads_on_same_day(workspace_path: &std::path::Path) {
+    rusqlite::Connection::open(workspace_path)
+        .unwrap()
+        .execute(
+            "UPDATE attachments SET added_at = '2026-01-15T12:00:00.000Z'",
+            [],
+        )
+        .unwrap();
+}
+
 #[test]
 fn document_filters_match_any_group_choice_and_every_ordinary_tag_before_paging() {
     let dir = tempfile::tempdir().unwrap();
@@ -99,7 +109,8 @@ fn a_filtered_files_page_carries_a_whole_stack_and_keeps_the_base_page_offset() 
     };
 
     let dir = tempfile::tempdir().unwrap();
-    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
     let ticket = workspace.create_ticket("Release evidence").unwrap();
     let mut pictures = Vec::new();
     for name in [
@@ -131,6 +142,7 @@ fn a_filtered_files_page_carries_a_whole_stack_and_keeps_the_base_page_offset() 
     workspace
         .set_attachment_tag(&extra.id, "review", true)
         .unwrap();
+    put_uploads_on_same_day(&path);
     let file_type = AttachmentBrowseType::Pictures;
     let filter = LibraryTagFilter {
         tags: vec!["review".into()],
@@ -211,7 +223,8 @@ fn stack_pages_keep_later_interleaved_matches_without_repeating_the_stack() {
     use ticketd_core::{AttachmentBrowseType, AttachmentStackScope, Status, TicketPatch};
 
     let dir = tempfile::tempdir().unwrap();
-    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
     let mut finished_ticket = |title| {
         let ticket = workspace.create_ticket(title).unwrap();
         workspace
@@ -246,6 +259,7 @@ fn stack_pages_keep_later_interleaved_matches_without_repeating_the_stack() {
     let between = flagged_file(4, &other);
     members.extend((5..9).map(|i| flagged_file(i, &stack)));
     let newest = flagged_file(9, &other);
+    put_uploads_on_same_day(&path);
 
     let filter = LibraryTagFilter {
         tags: vec!["review".into()],
