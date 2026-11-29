@@ -10,7 +10,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard, mpsc};
 
 /// Capacity of a runtime's event channel. The supervisor keeps receiving while
 /// commands are pending. Each adapter handles saturation in its transport.
-pub const EVENT_BUFFER: usize = 256;
+pub const EVENT_BUFFER: usize = 1028;
 
 /// Upper bound for one [`ProviderDetail`] payload.
 pub const MAX_PROVIDER_DETAIL_BYTES: usize = 16 * 1024;
