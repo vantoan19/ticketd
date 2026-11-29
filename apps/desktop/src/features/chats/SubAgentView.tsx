@@ -119,18 +119,20 @@ export function SubAgentView({
   items,
   actions,
   historyControl,
+  historyStart,
   tray,
 }: {
   view: SubAgentViewData;
   items: TranscriptItem[];
   actions: TranscriptActions;
   historyControl?: ReactNode;
+  historyStart: number | null;
   tray?: ReactNode;
 }) {
   const { chat, agent } = view;
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const { root, content, marker, following, reading, follow, onScroll } =
-    useTranscriptScroll(`${chat.id}/${agent.id}`);
+    useTranscriptScroll(`${chat.id}/${agent.id}`, { historyStart });
   const ownRequest = items.find(
     (item): item is PendingRequest =>
       item.kind === "request" &&

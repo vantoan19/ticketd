@@ -8,6 +8,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogClose,
@@ -184,14 +185,15 @@ function restoreScroll(scroll: [Element, number][]) {
 export type Browse = {
   /** In the order that place shows them. */
   files: Attachment[];
+  /** The zero-based occurrence when the same attachment appears more than once. */
+  index?: number;
   /** The file that should now be shown; the caller changes the viewer's target. */
-  onSelect: (file: Attachment) => void;
+  onSelect: (file: Attachment, index: number) => void;
 };
 
 /**
- * The viewer: a file opened from a ticket, a Document or a Chat. The `viewer`
- * dialog size has the shared header, stage and Details. Replace… swaps the viewer for the picker
- * instead of stacking a second dialog.
+ * The viewer uses the shared header, stage and Details for files opened from
+ * tickets, Plans, Documents and Chats. Replace… swaps the viewer for the picker.
  */
 export function AttachmentPreview({
   target: openingTarget,
@@ -201,6 +203,7 @@ export function AttachmentPreview({
   notice,
   fallbackFocus,
   browse: openingBrowse,
+  source,
 }: {
   target: PreviewTarget;
   onClose: () => void;
@@ -209,6 +212,8 @@ export function AttachmentPreview({
    * the target is not one of them, there is nothing to walk.
    */
   browse?: Browse;
+  /** Optional context for the current file, with an action that closes the viewer. */
+  source?: { content: ReactNode; actionLabel: string; onAction: () => void };
   onReplace?: ReferenceReplacement | undefined;
   /** Actions of the place that opened it, after a separator in "…" (Detach from ticket). */
   menuItems?: ReactNode;
@@ -229,7 +234,7 @@ export function AttachmentPreview({
   const target = homeWalk
     ? { id: homeWalk.selected.id, initial: homeWalk.selected }
     : openingTarget;
-  const browse = homeWalk
+  const browse: Browse | undefined = homeWalk
     ? {
         files: homeWalk.files,
         onSelect: (file: Attachment) =>
@@ -262,7 +267,7 @@ export function AttachmentPreview({
   // It stays the opener while files are stepped through.
   const [origin] = useState(captureOrigin);
   const ids = browse?.files.map((entry) => entry.id) ?? [];
-  const at = "id" in target ? ids.indexOf(target.id) : -1;
+  const at = "id" in target ? (browse?.index ?? ids.indexOf(target.id)) : -1;
   const walking = browse !== undefined && ids.length > 1 && at >= 0;
   const [fading, setFading] = useState(false);
   const [announcement, setAnnouncement] = useState("");
@@ -301,7 +306,7 @@ export function AttachmentPreview({
     setAnnouncement(
       `${next.display_name}, ${fileType(next.original_filename).word}, ${at + delta + 1} of ${ids.length}`,
     );
-    browse.onSelect(next);
+    browse.onSelect(next, at + delta);
   };
   useReadAhead(
     walking ? [ids[at - 1], ids[at + 1]].filter((id) => id !== undefined) : [],
@@ -334,7 +339,7 @@ export function AttachmentPreview({
       (active instanceof HTMLButtonElement && active.disabled)
     )
       stage.current?.focus({ preventScroll: true });
-  }, [shownId, fading, sheet]);
+  }, [shownId, at, fading, sheet]);
   const replacementRequest = useRef<AbortController | null>(null);
   const openSettings = useContext(SettingsNavigation);
   useEffect(() => () => replacementRequest.current?.abort(), []);
@@ -514,6 +519,22 @@ export function AttachmentPreview({
               <div aria-live="polite" className="sr-only">
                 {announcement}
               </div>
+              {source && fromOpeningReference && (
+                <div className="attachment-preview-source text-sm">
+                  {source.content}
+                  <Button
+                    variant="ghost"
+                    size="compact"
+                    className="ms-auto"
+                    onClick={() => {
+                      source.onAction();
+                      close();
+                    }}
+                  >
+                    {source.actionLabel}
+                  </Button>
+                </div>
+              )}
               <PreviewBody
                 preview={preview}
                 detailsShown={details.shown}
@@ -660,7 +681,7 @@ export function AttachmentPreviewPane({
           total: browse.files.length,
           step: (delta) => {
             const next = browse.files[at + delta];
-            if (next) browse.onSelect(next);
+            if (next) browse.onSelect(next, at + delta);
           },
         }
       : undefined;

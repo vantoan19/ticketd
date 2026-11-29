@@ -1,0 +1,453 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
+import { ChatClientContext } from "@/features/chats/client";
+import { createMockChatClient } from "@/features/chats/mock-client";
+import { SettingsNavigation } from "@/lib/settings-navigation";
+import { agentSkillsClient } from "@/lib/api/agent-skills";
+import { workspaceClient } from "@/lib/api/workspace";
+import { SettingsStateContext } from "@/features/settings/use-settings-state";
+import { SidebarSyncStatus } from "./SidebarSyncStatus";
+import { agentUsageClient, type HarnessUsage } from "./agent-usage";
+
+vi.mock("@/lib/api/agent-skills", () => ({
+  agentSkillsClient: { install: vi.fn() },
+}));
+
+const read = vi.spyOn(agentUsageClient, "read");
+const openSettings = vi.fn();
+const refreshIndicators = vi.fn();
+const readUsage = (percent: number): HarnessUsage => ({
+  state: "reported",
+  plan: "Plus",
+  account: "sam@example.com",
+  read_at: Math.floor(Date.now() / 1000),
+  windows: [
+    { label: "Session", used_percent: 12, resets_at: null },
+    {
+      label: "Weekly",
+      used_percent: percent,
+      resets_at: Math.floor(Date.now() / 1000) + 3600,
+    },
+  ],
+});
+
+beforeEach(() => {
+  read.mockReset();
+  vi.spyOn(workspaceClient, "restorePoints").mockResolvedValue({
+    points: [],
+    total_bytes: 0,
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.mocked(workspaceClient.restorePoints).mockRestore();
+});
+
+function mockAgents(
+  usageAgent = "codex",
+  claudeStatus: "ready" | "not_signed_in" = "ready",
+) {
+  return createMockChatClient({
+    harnesses: [
+      {
+        id: "claude-code",
+        name: "Claude Code",
+        supports_usage: true,
+        status:
+          usageAgent === "claude-code" ? claudeStatus : "not_subscription",
+      },
+      {
+        id: "codex",
+        name: "Codex",
+        supports_usage: true,
+        status: usageAgent === "codex" ? "ready" : "not_subscription",
+      },
+      { id: "antigravity", name: "Antigravity", status: "sign_in_unknown" },
+    ],
+  });
+}
+
+async function openPopup(
+  skill: "installed" | "update_available" = "installed",
+  client = mockAgents(),
+  skillAgent = "codex",
+) {
+  render(
+    <ChatClientContext value={client}>
+      <SettingsNavigation value={openSettings}>
+        <SettingsStateContext.Provider
+          value={{
+            query: "",
+            setQuery: () => {},
+            openPage: openSettings,
+            needsSetup: {},
+            refreshIndicators,
+            agentSkills: [
+              {
+                id: skillAgent,
+                name: skillAgent === "claude-code" ? "Claude Code" : "Codex",
+                path: "",
+                detected: true,
+                state: skill,
+                error: null,
+              },
+            ],
+          }}
+        >
+          <SidebarSyncStatus />
+        </SettingsStateContext.Provider>
+      </SettingsNavigation>
+    </ChatClientContext>,
+    { wrapper: RestorePointsProvider },
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Sync status/ }));
+  return screen.findByRole("button", { name: "Codex" });
+}
+
+test.each([79, 80, 100])(
+  "shows the tightest window with %i percent consumed",
+  async (percent) => {
+    read.mockResolvedValue(readUsage(percent));
+    const row = await openPopup();
+    if (percent === 100) {
+      expect(await screen.findByText("Limit reached")).toBeTruthy();
+    } else {
+      expect(await screen.findByText(`${percent}% used`)).toBeTruthy();
+      expect(!!row.querySelector("[data-tone=attention]")).toBe(percent >= 80);
+    }
+    fireEvent.click(row, { detail: 1 });
+    const card = within(
+      await screen.findByRole("region", { name: "Codex details" }),
+    );
+    expect(card.getByText("Plus")).toBeTruthy();
+    expect(card.getByText("sam@example.com")).toBeTruthy();
+    expect(
+      card
+        .getByRole("progressbar", { name: "Session" })
+        .getAttribute("aria-valuenow"),
+    ).toBe("12");
+    expect(
+      card
+        .getByRole("progressbar", { name: "Weekly" })
+        .getAttribute("aria-valuenow"),
+    ).toBe(String(percent));
+  },
+);
+
+test("ignores an expired limit and keeps windows without a reported reset", async () => {
+  const usage = readUsage(79);
+  usage.windows.unshift({
+    label: "Expired window",
+    used_percent: 100,
+    resets_at: Math.floor(Date.now() / 1000) - 120,
+  });
+  read.mockResolvedValue(usage);
+  const row = await openPopup();
+  expect(await screen.findByText("79% used")).toBeTruthy();
+  expect(screen.queryByText("Limit reached")).toBeNull();
+  fireEvent.click(row, { detail: 1 });
+  const card = within(
+    await screen.findByRole("region", { name: "Codex details" }),
+  );
+  expect(card.getByRole("progressbar", { name: "Session" })).toBeTruthy();
+  expect(
+    card.queryByRole("progressbar", { name: "Expired window" }),
+  ).toBeNull();
+});
+
+test("keeps the skill fix while usage is unavailable and skips refresh for Antigravity", async () => {
+  read.mockRejectedValue(new Error("timeout"));
+  vi.mocked(agentSkillsClient.install).mockResolvedValue({ backup: null });
+  const row = await openPopup("update_available");
+  fireEvent.click(row, { detail: 1 });
+  const card = within(
+    await screen.findByRole("region", { name: "Codex details" }),
+  );
+  expect(card.getByText("Older than this app")).toBeTruthy();
+  await act(async () =>
+    fireEvent.click(card.getByRole("button", { name: "Update skill" })),
+  );
+  expect(agentSkillsClient.install).toHaveBeenCalledWith("codex", false);
+  const other = screen.getByRole("button", { name: "Antigravity" });
+  fireEvent.click(other, { detail: 1 });
+  expect(screen.getByText("Doesn’t report usage to ticketd")).toBeTruthy();
+  expect(
+    screen.queryByRole("button", {
+      name: "Refresh Antigravity usage",
+      hidden: true,
+    }),
+  ).toBeNull();
+});
+
+test("drops an in-flight reading when the window regains focus and checks the new account", async () => {
+  let settleFirst!: (value: HarnessUsage) => void;
+  read.mockReturnValueOnce(
+    new Promise((resolve) => {
+      settleFirst = resolve;
+    }),
+  );
+  read.mockResolvedValueOnce({
+    state: "signed_out",
+    plan: null,
+    account: null,
+    read_at: null,
+    windows: [],
+  });
+  const row = await openPopup();
+  expect(await screen.findByText("Reading usage…")).toBeTruthy();
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+  fireEvent.focus(window);
+  expect(read).toHaveBeenCalledTimes(1);
+  await act(async () => settleFirst(readUsage(100)));
+  expect(await screen.findByText("Signed out")).toBeTruthy();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText("Limit reached")).toBeNull();
+  fireEvent.click(row, { detail: 1 });
+  expect(screen.queryByText("sam@example.com")).toBeNull();
+});
+
+test("shows when exhausted Claude Code can resume Chats and omits a healthy skill", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  let resolveUsage!: (usage: HarnessUsage) => void;
+  read.mockReturnValue(
+    new Promise((resolve) => {
+      resolveUsage = resolve;
+    }),
+  );
+  await openPopup("installed", mockAgents("claude-code"), "claude-code");
+  const row = screen.getByRole("button", { name: "Claude Code" });
+  fireEvent.click(row, { detail: 1 });
+  const card = within(
+    await screen.findByRole("region", { name: "Claude Code details" }),
+  );
+  expect(card.getByText("Reading usage…")).toBeTruthy();
+  await waitFor(() =>
+    expect(read).toHaveBeenCalledExactlyOnceWith("claude-code"),
+  );
+  await act(async () =>
+    resolveUsage({
+      state: "reported",
+      plan: "Max",
+      account: "sample@example.com",
+      read_at: now,
+      windows: [
+        { label: "Session", used_percent: 100, resets_at: now + 60 },
+        { label: "Weekly", used_percent: 86, resets_at: now + 6 * 24 * 3600 },
+        { label: "Fable weekly", used_percent: 40, resets_at: null },
+      ],
+    }),
+  );
+  expect(await screen.findByText("Limit reached")).toBeTruthy();
+  expect(card.getByText("Max")).toBeTruthy();
+  expect(card.getByText("sample@example.com")).toBeTruthy();
+  expect(
+    card.getByText(/^Limit reached · chats wait until (?:\w{3} )?\d{2}:\d{2}$/),
+  ).toBeTruthy();
+  expect(card.queryByText("ticketd skill")).toBeNull();
+  expect(
+    within(card.getByText("Session")).getByText(
+      /^resets (at |\w{3} )\d{2}:\d{2}$/,
+    ),
+  ).toBeTruthy();
+  expect(
+    card
+      .getByRole("progressbar", { name: "Fable weekly" })
+      .getAttribute("aria-valuenow"),
+  ).toBe("40");
+});
+
+test("rechecks Claude Code after native sign-in and shows an unreported plan", async () => {
+  const client = mockAgents("claude-code", "not_signed_in");
+  read.mockResolvedValue({
+    state: "not_reported",
+    read_at: null,
+    plan: "Team",
+    account: null,
+    windows: [],
+  });
+  await openPopup("installed", client);
+  const row = screen.getByRole("button", { name: "Claude Code" });
+  fireEvent.click(row, { detail: 1 });
+  const card = within(
+    await screen.findByRole("region", { name: "Claude Code details" }),
+  );
+  expect(card.getByRole("button", { name: "Sign in" })).toBeTruthy();
+  expect(read).not.toHaveBeenCalled();
+
+  client.setHarnesses([
+    {
+      id: "claude-code",
+      name: "Claude Code",
+      supports_usage: true,
+      status: "ready",
+    },
+  ]);
+  fireEvent.focus(window);
+  expect(await card.findByText("Team")).toBeTruthy();
+  expect(card.getByText("Not reported")).toBeTruthy();
+  expect(card.queryByRole("progressbar")).toBeNull();
+  expect(read).toHaveBeenCalledExactlyOnceWith("claude-code");
+});
+
+test("keeps an exhausted limit while refreshing and clears it when the account cannot be confirmed", async () => {
+  read.mockResolvedValueOnce(readUsage(100));
+  let fail!: (reason: Error) => void;
+  read.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = reject;
+    }),
+  );
+  const row = await openPopup();
+  expect(await screen.findByText("Limit reached")).toBeTruthy();
+  fireEvent.click(row, { detail: 1 });
+  const card = within(screen.getByRole("region", { name: "Codex details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh Codex usage" }));
+  expect(card.getByText(/reading usage/i)).toBeTruthy();
+  expect(card.getByText(/usage read just now/i)).toBeTruthy();
+  expect(card.getByText("Plus")).toBeTruthy();
+  expect(card.getByText("sam@example.com")).toBeTruthy();
+  expect(
+    card
+      .getByRole("progressbar", { name: "Weekly" })
+      .getAttribute("aria-valuenow"),
+  ).toBe("100");
+  expect(
+    screen.getByRole("heading", { name: "1 thing needs you" }),
+  ).toBeTruthy();
+
+  await act(async () => fail(new Error("timeout")));
+  expect(card.getByText("Usage unavailable")).toBeTruthy();
+  expect(card.queryByText("Plus")).toBeNull();
+  expect(card.queryByText("sam@example.com")).toBeNull();
+  expect(card.queryByRole("progressbar")).toBeNull();
+  expect(
+    screen.queryByRole("heading", { name: "1 thing needs you" }),
+  ).toBeNull();
+});
+
+test("a failed refresh can retain the most recent limit for a confirmed account", async () => {
+  read.mockResolvedValueOnce({ ...readUsage(100), identity: "workspace-a" });
+  read.mockResolvedValueOnce({
+    state: "unavailable",
+    identity: "workspace-a",
+    account: null,
+    plan: null,
+    read_at: null,
+    windows: [],
+  });
+  const row = await openPopup();
+  expect(await screen.findByText("Limit reached")).toBeTruthy();
+  fireEvent.click(row, { detail: 1 });
+  const card = within(screen.getByRole("region", { name: "Codex details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh Codex usage" }));
+  expect(await card.findByText(/couldn’t refresh usage/i)).toBeTruthy();
+  expect(card.getByText("sam@example.com")).toBeTruthy();
+  expect(card.getByRole("progressbar", { name: "Weekly" })).toBeTruthy();
+});
+
+test("regaining focus hides a prior account and waits for the new usage read", async () => {
+  read.mockResolvedValueOnce({ ...readUsage(100), identity: "workspace-a" });
+  let confirm!: (usage: HarnessUsage) => void;
+  read.mockReturnValueOnce(
+    new Promise((resolve) => {
+      confirm = resolve;
+    }),
+  );
+  const row = await openPopup();
+  expect(await screen.findByText("Limit reached")).toBeTruthy();
+  fireEvent.click(row, { detail: 1 });
+  const card = within(screen.getByRole("region", { name: "Codex details" }));
+  expect(card.getByText("sam@example.com")).toBeTruthy();
+
+  fireEvent.focus(window);
+  expect(card.queryByText("sam@example.com")).toBeNull();
+  expect(card.queryByRole("progressbar")).toBeNull();
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  await act(async () =>
+    confirm({
+      state: "unavailable",
+      account: null,
+      plan: null,
+      read_at: null,
+      windows: [],
+    }),
+  );
+  expect(card.getByText("Usage unavailable")).toBeTruthy();
+  expect(card.queryByText("sam@example.com")).toBeNull();
+  expect(card.queryByText("Plus")).toBeNull();
+});
+
+test("a different known identity clears its predecessor's usage even if the reread fails", async () => {
+  read.mockResolvedValueOnce({ ...readUsage(100), identity: "workspace-a" });
+  read.mockResolvedValueOnce({
+    ...readUsage(0),
+    state: "unavailable",
+    identity: "workspace-b",
+    read_at: null,
+    windows: [],
+  });
+  const row = await openPopup();
+  expect(await screen.findByText("Limit reached")).toBeTruthy();
+  fireEvent.click(row, { detail: 1 });
+  const card = within(screen.getByRole("region", { name: "Codex details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh Codex usage" }));
+  expect(await card.findByText("Usage unavailable")).toBeTruthy();
+  expect(card.queryByRole("progressbar")).toBeNull();
+  expect(screen.queryByText("Limit reached")).toBeNull();
+});
+
+test("drops an exhausted Claude Code observation when the reported plan changes", async () => {
+  read.mockResolvedValueOnce({ ...readUsage(100), account: null, plan: "Max" });
+  read.mockResolvedValueOnce({
+    state: "not_reported",
+    plan: "Team",
+    account: null,
+    read_at: null,
+    windows: [],
+  });
+  await openPopup("installed", mockAgents("claude-code"));
+  expect(await screen.findByText("Limit reached")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Claude Code" }), {
+    detail: 1,
+  });
+  const card = within(
+    screen.getByRole("region", { name: "Claude Code details" }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Refresh Claude Code usage" }),
+  );
+  expect(await card.findByText("Team")).toBeTruthy();
+  expect(card.getByText("Not reported")).toBeTruthy();
+  expect(card.queryByRole("progressbar")).toBeNull();
+  expect(screen.queryByText("Limit reached")).toBeNull();
+});
+
+test("an exhausted Claude model window keeps the skill fix without a chat-wide wait", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  read.mockResolvedValue({
+    ...readUsage(100),
+    windows: [
+      { label: "Fable weekly", used_percent: 100, resets_at: now + 60 },
+    ],
+  });
+  await openPopup("update_available", mockAgents("claude-code"), "claude-code");
+  const row = screen.getByRole("button", { name: "Claude Code" });
+  fireEvent.click(row, { detail: 1 });
+  const card = within(
+    screen.getByRole("region", { name: "Claude Code details" }),
+  );
+  expect(await card.findByText(/Limit reached · usage read/)).toBeTruthy();
+  expect(card.queryByText(/chats wait until/)).toBeNull();
+  expect(card.getByText("Older than this app")).toBeTruthy();
+  expect(card.getByRole("button", { name: "Update skill" })).toBeTruthy();
+});

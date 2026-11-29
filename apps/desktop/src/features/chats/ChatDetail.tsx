@@ -130,7 +130,7 @@ import {
 import {
   JumpToLatest,
   Transcript,
-  TranscriptNavigationButton,
+  EarlierMessages,
   type ShowSubAgent,
   type TranscriptActions,
 } from "@/features/chats/Transcript";
@@ -814,15 +814,18 @@ function Conversation({
     };
   }, [client, draft, id]);
   const { root, content, marker, following, reading, follow, onScroll } =
-    useTranscriptScroll(id, (itemId) => {
-      const pending = readThrough.current;
-      pending.item = itemId;
-      window.clearTimeout(pending.timer);
-      pending.timer = window.setTimeout(() => {
-        pending.item = undefined;
-        if (draft.belongsToWorkspace())
-          void client.readThrough(id, itemId).catch(() => {});
-      }, READ_THROUGH_MS);
+    useTranscriptScroll(id, {
+      historyStart: snapshot.history_start ?? null,
+      onRead(itemId) {
+        const pending = readThrough.current;
+        pending.item = itemId;
+        window.clearTimeout(pending.timer);
+        pending.timer = window.setTimeout(() => {
+          pending.item = undefined;
+          if (draft.belongsToWorkspace())
+            void client.readThrough(id, itemId).catch(() => {});
+        }, READ_THROUGH_MS);
+      },
     });
   /** Sending resumes following and clears the New marker. */
   const sent = <T,>(action: Promise<T>) => {
@@ -1390,29 +1393,8 @@ export function ChatDetail({
 }) {
   const client = useChatClient();
   const { snapshot, error, retry, history, loadEarlier } = useChat(id);
-  const historyControl = snapshot?.earlier && (
-    <div className="flex min-h-10 flex-col items-center justify-center gap-2">
-      <TranscriptNavigationButton
-        direction="earlier"
-        busy={history?.loading ?? false}
-        onClick={(event) => {
-          event.currentTarget.closest<HTMLElement>(".chat-scroll")?.focus({
-            preventScroll: true,
-          });
-          loadEarlier();
-        }}
-      />
-      <span className="sr-only" role="status">
-        {history?.loading ? "Loading earlier messages…" : ""}
-      </span>
-      {history?.error && (
-        <FailureAlert
-          size="compact"
-          className="self-stretch"
-          failure={history.error}
-        />
-      )}
-    </div>
+  const historyControl = snapshot?.earlier && history && (
+    <EarlierMessages history={history} loadEarlier={loadEarlier} />
   );
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
   const [linking, setLinking] = useState(false);
@@ -1625,6 +1607,7 @@ export function ChatDetail({
           items={snapshot.items}
           actions={actionsOf}
           historyControl={historyControl}
+          historyStart={snapshot.history_start ?? null}
           tray={
             <SubAgentTray
               view={view}

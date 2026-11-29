@@ -6,6 +6,15 @@ use uuid::Uuid;
 
 use crate::{Error, Workspace};
 
+/// Orders references by device code, then by counter (`T-KQ9` before `T-KQ10`).
+pub(crate) fn reference_order(reference: &str) -> (&str, i64) {
+    let counter = reference.trim_start_matches(|c: char| !c.is_ascii_digit());
+    (
+        &reference[..reference.len() - counter.len()],
+        counter.parse().unwrap_or(i64::MAX),
+    )
+}
+
 fn random_code() -> String {
     // The first two bytes of a version 4 UUID are entirely random.
     Uuid::new_v4().as_bytes()[..2]

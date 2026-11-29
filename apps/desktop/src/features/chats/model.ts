@@ -192,6 +192,8 @@ const OUTCOME_WORDS = {
  */
 export type ViewStep = Step & {
   explored?: { files: StepTarget[]; searches: StepTarget[] };
+  /** Identities of the stored steps contributing to this transcript row. */
+  sourceKeys?: string[];
 };
 
 /** "+57", or "+19 −1" once something was removed: a count of nothing is not said. */
@@ -443,7 +445,7 @@ const exploring = (step: ViewStep) =>
   (step.state ?? "done") === "done" &&
   !step.omitted_files;
 
-export function mergeSteps(steps: Step[]): ViewStep[] {
+export function mergeSteps(steps: ViewStep[]): ViewStep[] {
   const rows: ViewStep[] = [];
   for (const step of steps) {
     const last = rows.at(-1);
@@ -469,6 +471,8 @@ export function mergeSteps(steps: Step[]): ViewStep[] {
     }
     // A merged row opens to its targets, so no one step's output comes with it.
     const merged: ViewStep = { ...last };
+    if (step.sourceKeys)
+      merged.sourceKeys = [...(last.sourceKeys ?? []), ...step.sourceKeys];
     delete merged.output;
     delete merged.full_output;
     delete merged.result;
@@ -740,13 +744,12 @@ function rowsOf(members: TranscriptItem[], running: Step["state"]) {
   // What the turn's records row says: the host's net list, from the turn's last
   // records item (it holds the whole turn's).
   let net: RecordChange[] | undefined;
-  let steps: { key: string; step: Step }[] = [];
+  let steps: ViewStep[] = [];
   // One line for every warning, where the first one came.
   let warnings: Extract<TurnRow, { kind: "warnings" }> | undefined;
   const flush = () => {
-    const first = steps[0]?.key ?? "";
-    mergeSteps(steps.map((entry) => entry.step)).forEach((step, index) =>
-      rows.push({ kind: "step", key: `${first}:${index}`, step }),
+    mergeSteps(steps).forEach((step) =>
+      rows.push({ kind: "step", key: step.sourceKeys![0]!, step }),
     );
     steps = [];
   };
@@ -761,11 +764,12 @@ function rowsOf(members: TranscriptItem[], running: Step["state"]) {
             : original;
         all.push(step);
         const key = `${item.id}:${index}`;
+        const view = { ...step, sourceKeys: [key] };
         if (step.decision) {
           // A step the person decided about stands alone, so its tooltip is its own.
           flush();
-          rows.push({ kind: "step", key, step, decision: step.decision });
-        } else steps.push({ key, step });
+          rows.push({ kind: "step", key, step: view, decision: step.decision });
+        } else steps.push(view);
       });
       continue;
     }

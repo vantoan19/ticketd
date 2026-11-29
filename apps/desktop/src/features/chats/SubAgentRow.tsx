@@ -50,7 +50,7 @@ export const SubAgentRow = memo(function SubAgentRow({
       <button
         type="button"
         className="chat-steps chat-subagent"
-        data-anchor=""
+        data-anchor={`sub-agent:${item.id}`}
         data-sub-agent={item.id}
         data-state={item.status}
         data-running={running ? "" : undefined}

@@ -1,0 +1,56 @@
+@import "../../components/ui/surface-roles/plans-overview-files.css";
+
+.plan-overview-files-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+}
+
+.plan-overview-files-heading .plan-overview-section-heading {
+  margin-block-end: 0;
+}
+
+.plan-overview-file-groups {
+  display: grid;
+  gap: 16px;
+}
+
+.plan-overview-file-ticket {
+  display: grid;
+  grid-template-columns:
+    [mark] var(--plan-overview-mark-column)
+    [reference] var(--plan-overview-reference-column)
+    [title] minmax(0, 1fr);
+  align-items: baseline;
+  min-width: 0;
+  padding-block: 4px;
+}
+
+.plan-overview-file-thumbnails {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block-start: 4px;
+}
+
+[data-overview-file-tile] {
+  width: 96px;
+  height: 72px;
+  overflow: hidden;
+}
+
+.plan-overview-file-kind {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+
+.plan-overview-file-kind > svg {
+  width: 18px;
+  height: 18px;
+}
+
+:where([data-width~="max-600"]) .plan-overview-file-thumbnails {
+  display: none;
+}

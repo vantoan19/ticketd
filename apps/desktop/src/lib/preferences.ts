@@ -12,6 +12,10 @@ const preferencesSchema = z.object({
   /** Open a file beside the list or at full width. */
   openFiles: z.enum(["split", "expanded"]).catch("split"),
   ticketLayout: z.enum(["list", "board"]).catch("list"),
+  /** Which Plans have their List’s Done group open on this computer. */
+  planListDone: z.record(z.string(), z.boolean()).catch({}),
+  /** The newest Plan activity seen in Overview, saved on this computer. */
+  planLastLook: z.record(z.string(), z.iso.datetime()).catch({}),
   sidebarCollapsed: z.boolean().catch(false),
   ticketRows: z.enum(["detailed", "simple"]).catch("simple"),
   followCreated: z.boolean().catch(true),
@@ -48,6 +52,8 @@ const DEFAULTS: Preferences = {
   openDocuments: "split",
   openFiles: "split",
   ticketLayout: "list",
+  planListDone: {},
+  planLastLook: {},
   sidebarCollapsed: false,
   ticketRows: "simple",
   followCreated: true,
@@ -173,6 +179,16 @@ export function setPreference<K extends keyof Preferences>(
   }
   listeners.forEach((listener) => listener());
   return true;
+}
+
+/** Keep the Done disclosure usable for this session when storage fails. */
+export function setPlanListDone(planId: string, open: boolean): boolean {
+  const current = getSnapshot();
+  const planListDone = { ...current.planListDone, [planId]: open };
+  if (setPreference("planListDone", planListDone)) return true;
+  snapshot = { ...current, planListDone };
+  listeners.forEach((listener) => listener());
+  return false;
 }
 
 export function usePreferences(): Preferences {

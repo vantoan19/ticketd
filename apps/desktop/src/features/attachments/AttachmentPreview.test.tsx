@@ -897,6 +897,11 @@ test("a home walk keeps the opening reference's actions on its own file", async 
       onClose={() => {}}
       onReplace={vi.fn()}
       menuItems={<span>Opening reference action</span>}
+      source={{
+        content: <span>Plan ticket</span>,
+        actionLabel: "Open ticket",
+        onAction: vi.fn(),
+      }}
     />,
     { wrapper: TestReads },
   );
@@ -912,6 +917,8 @@ test("a home walk keeps the opening reference's actions on its own file", async 
   fireEvent.click(
     await screen.findByRole("button", { name: file.display_name }),
   );
+  expect(screen.getByText("Plan ticket")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Open ticket" })).toBeTruthy();
   function openActions() {
     fireEvent.pointerDown(
       screen.getByRole("button", { name: "More actions" }),
@@ -931,6 +938,8 @@ test("a home walk keeps the opening reference's actions on its own file", async 
   expect(
     await screen.findByRole("dialog", { name: other.display_name }),
   ).toBeTruthy();
+  expect(screen.queryByText("Plan ticket")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open ticket" })).toBeNull();
   const otherMenu = await openActions();
   expect(
     within(otherMenu).queryByRole("menuitem", { name: "Replace…" }),

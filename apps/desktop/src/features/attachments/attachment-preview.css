@@ -125,6 +125,16 @@
   flex: none;
   margin: 12px 16px 0;
 }
+.attachment-preview-source {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 16px;
+}
+.attachment-preview-source > svg {
+  flex: none;
+}
 /* Details sits beside the stage, or overlays it in a narrow window. */
 .attachment-preview-body {
   position: relative;

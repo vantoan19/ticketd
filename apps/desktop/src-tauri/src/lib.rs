@@ -33,17 +33,17 @@ mod workspace_session;
 use ticketd_core::{
     Activity, ActivityPatch, BackupInspection, BatchOperation, ContextGraph, ContextGraphPage,
     CurrentWork, DependencyGraph, Document, DocumentPatch, DocumentSearchResult, DocumentSummary,
-    Evidence, EvidenceInput, InboxEntry, LatestUpdate, MetadataSelection, Plan, PlanView, Project,
-    ProjectArchiveOutcome, ProjectRemoteChange, SidebarCounts, Status, StatusCounts, Ticket,
-    TicketChange, TicketFilter, TicketPatch, Workspace, WorkspaceGraph, WorkspaceGraphRequest,
-    WorkspaceInfo, WriteRequest, WriteResult,
+    Evidence, EvidenceInput, InboxEntry, LatestUpdate, MetadataSelection, Plan, PlanTicketMove,
+    PlanView, Project, ProjectArchiveOutcome, ProjectRemoteChange, SidebarCounts, Status,
+    StatusCounts, Ticket, TicketChange, TicketFilter, TicketPatch, Workspace, WorkspaceGraph,
+    WorkspaceGraphRequest, WorkspaceInfo, WriteRequest, WriteResult,
     source::{ExtensionRegistry, RefreshControl, RefreshProgress},
 };
 
 /// A failure the interface acts on by kind. The message is only for reading, so
 /// the interface never has to parse it to decide what to do; it keeps the
 /// underlying cause for the interface's "Details".
-#[derive(Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct BridgeFailure {
     /// The core's [`ticketd_core::FailureKind`] code (such as `workspace_read_only`,
     /// `not_found` or `cycle`), a source or publication code, `batch_operation`
@@ -767,7 +767,7 @@ fn find_tickets_with_updates(
 ) -> Result<TicketPage, BridgeFailure> {
     if projection
         .as_deref()
-        .is_some_and(|value| value != "metadata" && value != "flow")
+        .is_some_and(|value| value != "metadata")
     {
         return Err("Unknown Ticket projection".into());
     }
@@ -779,8 +779,8 @@ fn find_tickets_with_updates(
     };
     open_workspace()
         .and_then(|w| match projection.as_deref() {
-            Some(value) => w
-                .find_ticket_metadata(&filter, selection, value == "flow")
+            Some(_) => w
+                .find_ticket_metadata(&filter, selection, false)
                 .map(TicketPage::Metadata),
             None => w.find_tickets_with_updates(&filter).map(TicketPage::Full),
         })
@@ -910,6 +910,33 @@ fn bulk_change(
     {
         WriteResult::Tickets(tickets) => Ok(tickets),
         _ => Err(BridgeFailure::plain("Unexpected batch result")),
+    }
+}
+
+#[tauri::command(async)]
+fn move_plan_tickets(
+    references: Vec<String>,
+    from_plan_id: Option<String>,
+    to_plan_id: Option<String>,
+    skip_conflicts: bool,
+    request_id: String,
+) -> Result<PlanTicketMove, BridgeFailure> {
+    match open_workspace()
+        .and_then(|mut workspace| {
+            workspace.write(
+                Some(&request_id),
+                WriteRequest::MovePlanTickets {
+                    references,
+                    from_plan_id,
+                    to_plan_id,
+                    skip_conflicts,
+                },
+            )
+        })
+        .map_err(BridgeFailure::from)?
+    {
+        WriteResult::PlanTicketMove(result) => Ok(result),
+        _ => Err(BridgeFailure::plain("Unexpected Plan move result")),
     }
 }
 
@@ -1521,18 +1548,76 @@ fn show_plan(
     limit: Option<u32>,
     offset: Option<u32>,
     include_members: Option<bool>,
+    work_summary: Option<bool>,
 ) -> Result<PlanView, BridgeFailure> {
     open_workspace()
         .and_then(|w| {
-            w.show_plan_bounded(
-                &id,
-                limit.map(|value| value.min(501)),
-                offset.unwrap_or(0),
-                include_members.unwrap_or(true),
-            )
+            let offset = offset.unwrap_or(0);
+            let include_members = include_members.unwrap_or(true);
+            if work_summary.unwrap_or(false) {
+                w.show_plan_index(&id)
+            } else if limit.is_none() && offset == 0 && include_members {
+                w.show_plan_overview(&id)
+            } else {
+                w.show_plan_bounded(
+                    &id,
+                    limit.map(|value| value.min(501)),
+                    offset,
+                    include_members,
+                )
+            }
         })
         .map_err(BridgeFailure::from)
 }
+#[tauri::command(async)]
+fn plan_flow(id: String) -> Result<ticketd_core::PlanFlow, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.plan_flow(&id))
+        .map_err(BridgeFailure::from)
+}
+#[tauri::command(async)]
+fn plan_activity(id: String, limit: u32) -> Result<Vec<ticketd_core::PlanActivity>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.latest_plan_activity(&id, limit))
+        .map_err(BridgeFailure::from)
+}
+#[tauri::command(async)]
+fn plan_files(id: String) -> Result<Vec<ticketd_core::PlanTicketFiles>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.plan_files(&id))
+        .map_err(BridgeFailure::from)
+}
+#[tauri::command(async)]
+fn open_plan_pull_request(
+    app: tauri::AppHandle,
+    id: String,
+    url: String,
+) -> Result<(), BridgeFailure> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let current = open_workspace()
+        .and_then(|workspace| workspace.plan_pull_request(&id))
+        .map_err(BridgeFailure::from)?;
+    if current.as_deref() != Some(url.as_str()) {
+        return Err(
+            "The Plan's pull request changed. Reopen the Plan to see the current link.".into(),
+        );
+    }
+    let parsed: tauri::Url = url
+        .parse()
+        .map_err(|_| BridgeFailure::from("The pull request link is invalid"))?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.has_host()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err("The pull request link is invalid".into());
+    }
+    app.opener()
+        .open_url(parsed.as_str(), None::<&str>)
+        .map_err(|_| "Could not open the pull request in the browser".into())
+}
+
 #[tauri::command(async)]
 fn create_plan(name: String) -> Result<Plan, BridgeFailure> {
     open_workspace()
@@ -1648,6 +1733,8 @@ struct SourceEntry {
     connector: ticketd_core::source::SourceDescription,
     saved: Option<ticketd_core::source::SavedSource>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    connection_presentation: Option<ticketd_core::source::SourceConnectionPresentation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     next_id: Option<String>,
     /// The program behind a source a person added: what it runs and where from.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1677,7 +1764,7 @@ fn list_sources(
 ) -> Result<Vec<SourceEntry>, SourceFailure> {
     let workspace = open_workspace()?;
     let engine = sources.engine()?;
-    let saved = workspace.saved_sources()?;
+    let saved = workspace.source_connections_with_presentation(&engine)?;
     let extensions = sources.states()?;
     let mut entries = Vec::new();
     for connector in engine.descriptions() {
@@ -1694,12 +1781,13 @@ fn list_sources(
         entries.extend(
             saved
                 .iter()
-                .filter(|source| &source.provider == provider)
-                .map(|source| SourceEntry {
+                .filter(|(source, _)| &source.provider == provider)
+                .map(|(source, presentation)| SourceEntry {
                     development,
                     unavailable,
                     connector: connector.clone(),
                     saved: Some(source.clone()),
+                    connection_presentation: Some(presentation.clone()),
                     next_id: Some(next_id.clone()),
                     extension: extension.clone(),
                 }),
@@ -1710,17 +1798,19 @@ fn list_sources(
                 unavailable,
                 connector,
                 saved: None,
+                connection_presentation: None,
                 next_id: Some(next_id),
                 extension,
             });
         }
     }
-    for source in saved {
+    for (source, presentation) in saved {
         if engine.description(&source.provider).is_err() {
             entries.push(SourceEntry {
                 development: false,
                 unavailable: true,
                 connector: workspace.unavailable_source_description(&source.provider)?,
+                connection_presentation: Some(presentation),
                 saved: Some(source),
                 next_id: None,
                 extension: None,
@@ -2191,6 +2281,26 @@ fn source_health(refresher: tauri::State<'_, Refresher>) -> Result<SourceHealth,
     })
 }
 
+#[tauri::command]
+fn source_refresh_activity(
+    refresher: tauri::State<'_, Refresher>,
+) -> ticketd_core::source::SourceRefreshActivity {
+    refresher.0.activity().borrow().clone()
+}
+
+fn publish_source_refresh_activity(
+    app: tauri::AppHandle,
+    mut updates: tokio::sync::watch::Receiver<ticketd_core::source::SourceRefreshActivity>,
+) {
+    use tauri::Emitter;
+    tauri::async_runtime::spawn(async move {
+        while updates.changed().await.is_ok() {
+            let activity = updates.borrow_and_update().clone();
+            let _ = app.emit("source-refresh-activity", activity);
+        }
+    });
+}
+
 /// Starts the periodic refresh while the desktop runs. It wakes every few seconds only
 /// to ask the coordinator whether a run is due; nothing outlives the app.
 fn start_periodic_refresh(
@@ -2549,10 +2659,11 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::watch_overview(app.handle());
             updates::start(app.handle());
             agent_skills::refresh_at_launch();
+            publish_source_refresh_activity(app.handle().clone(), coordinator.activity());
             start_periodic_refresh(coordinator, refresh_registry);
             start_reminder_timer(open_workspace);
-            restore_points::start(open_workspace);
-            sync_commands::publish_status(app.handle().clone());
+            restore_points::start(app.handle().clone(), open_workspace);
+            sync_commands::publish_status(app.handle().clone(), std::sync::Arc::clone(&sync));
             sync.start(started, sync_commands::at_launch);
             if cfg!(target_os = "macos") {
                 guard_menu_quit(app.handle())?;
@@ -2692,6 +2803,7 @@ pub fn run() -> Result<(), tauri::Error> {
             open_document,
             save_document,
             restore_points::restore_points,
+            restore_points::daily_restore_point_status,
             restore_points::save_restore_point,
             list_sources,
             source_extension_prepare,
@@ -2705,6 +2817,7 @@ pub fn run() -> Result<(), tauri::Error> {
             cancel_source_refresh,
             take_ownership,
             source_health,
+            source_refresh_activity,
             preview_publication,
             publish_ticket,
             review_publication,
@@ -2726,6 +2839,10 @@ pub fn run() -> Result<(), tauri::Error> {
             export_workspace,
             list_plans,
             show_plan,
+            plan_flow,
+            plan_activity,
+            plan_files,
+            open_plan_pull_request,
             set_plan_document,
             set_ticket_document,
             set_plan_spec,
@@ -2771,6 +2888,7 @@ pub fn run() -> Result<(), tauri::Error> {
             undo_send_back,
             bulk_status,
             bulk_change,
+            move_plan_tickets,
             ticket_history,
             reminder,
             set_reminder,
@@ -2822,6 +2940,7 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_set_muted,
             chat_commands::chat_list,
             chat_commands::chat_harnesses,
+            chat_commands::chat_harness_usage,
             chat_commands::chat_harness_catalog,
             chat_commands::chat_harness_options,
             chat_commands::chat_harness_skills,

@@ -1,0 +1,153 @@
+@import "../../components/ui/surface-roles/plans-overview-work.css";
+
+.plan-overview {
+  --plan-overview-mark-column: 26px;
+  --plan-overview-reference-column: 72px;
+}
+
+.plan-overview-work-heading {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.plan-overview-work-heading [data-slot="status-dot"] {
+  position: absolute;
+  inset-inline-start: -17px;
+}
+
+.plan-overview-folded-section
+  > [data-slot="disclosure"]
+  > .ui-disclosure-trigger {
+  padding-inline-start: 6px;
+}
+
+.plan-overview-folded-section
+  > [data-slot="disclosure"]
+  > .ui-disclosure-trigger
+  > svg {
+  inset-inline-start: -14px;
+}
+
+/* Keep the rounded edges and focus outlines inside the disclosure's clip. */
+.plan-overview-folded-section > [data-slot="disclosure"] > .ui-expand {
+  margin-inline: -8px;
+}
+
+.plan-overview-folded-rows {
+  padding-inline: 8px;
+}
+
+.plan-overview-not-counted h3 {
+  margin: 8px 0 0;
+}
+
+.plan-overview-ticket-rows {
+  margin: 0;
+  padding: 0;
+}
+
+.plan-overview-ticket-row {
+  display: grid;
+  position: relative;
+  grid-template-columns:
+    [mark] var(--plan-overview-mark-column)
+    [reference] var(--plan-overview-reference-column)
+    [title] minmax(0, 1fr) [meta] auto [action] auto
+    [time] minmax(54px, max-content);
+  align-items: start;
+  margin-inline: -8px;
+  padding-inline: 8px;
+}
+
+.plan-overview-ticket-row-button {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  align-content: start;
+  min-width: 0;
+  min-height: 36px;
+  padding-block: 8px;
+  row-gap: 2px;
+}
+
+.plan-overview-row-status {
+  grid-column: mark;
+  grid-row: 1;
+  align-self: start;
+  margin-block-start: 3px;
+}
+
+:is(.plan-overview-ticket-row-button, .plan-overview-file-ticket)
+  > [data-slot="reference"] {
+  grid-column: reference;
+  grid-row: 1;
+  min-width: 0;
+}
+
+.plan-overview-row-title {
+  grid-column: title;
+  grid-row: 1;
+  min-width: 0;
+}
+
+.plan-overview-row-meta {
+  grid-column: meta;
+  grid-row: 1;
+  margin-inline-start: 8px;
+}
+
+.plan-overview-row-note {
+  grid-column: title / -1;
+  grid-row: 2;
+  min-width: 0;
+}
+
+.plan-overview-ticket-row > :is([data-overview-action], [data-overview-files]) {
+  grid-column: action;
+  grid-row: 1;
+  margin-inline-start: 4px;
+}
+
+.plan-overview-ticket-row > [data-overview-action] {
+  margin-block: 4px;
+}
+
+.plan-overview-ticket-row > [data-overview-files] {
+  margin-block: 6px;
+}
+
+.plan-overview-row-time {
+  grid-column: time;
+  grid-row: 1;
+  justify-self: end;
+  margin-block-start: 8px;
+  margin-inline-start: 12px;
+}
+
+/* A hidden Chat action remains tabbable without shortening the ticket title. */
+@media (hover: hover) and (pointer: fine) {
+  .plan-overview-ticket-row:not(:hover, :focus-within) [data-overview-action] {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 8px;
+  }
+}
+
+:where([data-width~="max-600"]) .plan-overview-row-meta {
+  grid-column: title / -1;
+  grid-row: 2;
+  margin-inline-start: 0;
+}
+
+:where([data-width~="max-600"])
+  .plan-overview-ticket-row
+  > :is([data-overview-action], [data-overview-files]) {
+  grid-column: title / -1;
+  grid-row: 2;
+  justify-self: start;
+  margin: 0 0 4px;
+}

@@ -23,3 +23,21 @@ export function revealInDetail(
     topOffset ?? Math.max(0, (scroller.clientHeight - item.height) / 2);
   scroller.scrollTop += item.top - bounds.top - offset;
 }
+
+const activityAnchors = new WeakMap<HTMLElement, () => boolean>();
+
+/** While Activity holds the visible item, its anchor also owns card resizes. */
+export function keepActivityAnchor(
+  scroller: HTMLElement,
+  restore: () => boolean,
+) {
+  activityAnchors.set(scroller, restore);
+  return () => {
+    if (activityAnchors.get(scroller) === restore)
+      activityAnchors.delete(scroller);
+  };
+}
+
+export function restoreActivityAnchor(scroller: HTMLElement) {
+  return activityAnchors.get(scroller)?.() ?? false;
+}

@@ -50,6 +50,54 @@ try {
     },
   );
   console.log(`CLI update appeared after ${Date.now() - changed} ms`);
+  const footer = await browser.$('nav[aria-label="Workspace controls"]');
+  const syncStatus = await footer.$(
+    'button[aria-label="Sync status: Not syncing yet"]',
+  );
+  await syncStatus.waitForDisplayed({ timeout: 10000 });
+  await syncStatus.click();
+  const popup = await browser.$('[role="dialog"][data-variant="status"]');
+  await popup.waitForDisplayed();
+  await browser.waitUntil(
+    () =>
+      browser.execute(
+        (trigger, panel) => {
+          const box = panel.getBoundingClientRect();
+          const anchor = trigger.getBoundingClientRect();
+          return window.innerWidth >= 768
+            ? Math.abs(box.left - anchor.right - 8) <= 1
+            : box.left >= 0 && box.right <= window.innerWidth;
+        },
+        syncStatus,
+        popup,
+      ),
+    { timeoutMsg: "Sync status popup did not anchor to the footer control" },
+  );
+  await browser.keys(["ArrowDown"]);
+  const drive = await popup.$('button[aria-label="Google Drive"]');
+  await browser.waitUntil(() =>
+    browser.execute((button) => document.activeElement === button, drive),
+  );
+  const card = await popup.$('section[aria-label="Google Drive details"]');
+  await card.waitForDisplayed();
+  await browser.keys(["ArrowRight"]);
+  await browser.waitUntil(() =>
+    browser.execute(
+      (section) => section.contains(document.activeElement),
+      card,
+    ),
+  );
+  await browser.keys(["Escape"]);
+  await card.waitForExist({ reverse: true });
+  assert(
+    await browser.execute((button) => document.activeElement === button, drive),
+    "Escape did not return focus to the Workspace sync row",
+  );
+  await browser.keys(["Escape"]);
+  await popup.waitForDisplayed({ reverse: true });
+  console.log(
+    "Sync status: empty Workspace, keyboard detail, Escape focus return",
+  );
 
   const project = runCli(
     "project",
@@ -94,19 +142,29 @@ try {
   await browser.waitUntil(
     async () => (await projectButton.getAttribute("aria-current")) === "page",
   );
-  await (
-    await browser.$("button*=Benchmark ticket 999")
-  ).waitForDisplayed({ timeout: 10000 });
+  const benchmarkRow = await browser.$(
+    `button[data-ticket-reference="${root.reference}"]`,
+  );
+  await benchmarkRow.waitForDisplayed({ timeout: 10000 });
   console.log(`Project selection: ${Date.now() - clock} ms`);
-  // Ticket search moved into the command palette; the newest ticket is already
-  // in view, so it is opened directly.
-  clock = Date.now();
-  await (await browser.$("button*=Benchmark ticket 999")).click();
+  // Rows can be visible while the list is still moving into place. Wait for
+  // the pointer hit target to settle before measuring how long the editor takes.
   await browser.waitUntil(
     async () =>
-      (await (
-        await (await detail()).$('textarea[aria-label="Title"]')
-      ).getValue()) === "Benchmark ticket 999",
+      (await benchmarkRow.isStable()) && (await benchmarkRow.isClickable()),
+    { timeout: 10000, timeoutMsg: "Benchmark ticket row did not settle" },
+  );
+  clock = Date.now();
+  await benchmarkRow.click();
+  await browser.waitUntil(
+    () =>
+      browser.execute(
+        () =>
+          document.querySelector(
+            'section[aria-labelledby="detail-heading"] .detail-content:not([hidden]) textarea[aria-label="Title"]',
+          )?.value === "Benchmark ticket 999",
+      ),
+    { timeout: 10000, timeoutMsg: "Benchmark ticket 999 did not open" },
   );
   console.log(`Editor opening: ${Date.now() - clock} ms`);
   await (

@@ -1,0 +1,61 @@
+.plan-overview-ticket-rows {
+  list-style: none;
+}
+
+.plan-overview-ticket-row,
+.plan-overview-ticket-row-button {
+  border-radius: var(--radius);
+}
+
+.plan-overview-ticket-row-button {
+  cursor: pointer;
+  text-align: start;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.plan-overview-ticket-row:is(:hover, :focus-within) {
+  background-color: var(--hover);
+}
+
+.plan-overview-ticket-row[data-selected] {
+  background-color: var(--accent);
+}
+
+:is(.plan-overview-ticket-row-button, .plan-overview-file-ticket)
+  > [data-slot="reference"],
+.plan-overview-row-title,
+.plan-overview-row-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-overview-row-meta,
+.plan-overview-row-note,
+.plan-overview-row-time,
+.plan-overview-not-counted h3 {
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+
+.plan-overview-row-time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .plan-overview-ticket-row:not(:hover, :focus-within) [data-overview-action] {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+:where([data-width~="max-600"]) .plan-overview-row-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

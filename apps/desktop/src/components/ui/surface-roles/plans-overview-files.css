@@ -1,0 +1,7 @@
+[data-overview-file-tile].ui-button {
+  border-radius: var(--radius-card);
+}
+
+[data-overview-file-tile].ui-button:not(:hover) {
+  background: var(--recessed);
+}

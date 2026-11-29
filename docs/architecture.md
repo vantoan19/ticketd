@@ -134,6 +134,28 @@ POSIX process groups. A wrapper process exiting does not prove all tools stopped
 Archive does not stop execution; trash does. Process pooling and a standalone
 always-running service are not selected for the initial design.
 
+### Account usage outside a Chat
+
+The Agents group reads subscription windows through a bounded adapter probe
+independent of the Chat supervisor's running sessions. The response contains
+only the account display name, plan, time of the read, and reported window
+labels, percentages and resets. The desktop holds it in memory and drops stale
+results as the popup rechecks readiness or the account. Usage probes discard
+provider stderr and do not write account or usage data to the Workspace or logs.
+
+Claude Code's packaged bridge checks its installed CLI against the pinned Agent
+SDK pairing. With a compatible binary, the bridge checks for the SDK's
+experimental structured usage method. It sets `skipBehaviors: true` to skip
+local transcript scanning. The isolated SDK query runs with hooks, tools, MCP and
+session persistence disabled, sends no input and closes after the read. Claude
+Code can return cached or partial windows, so the read time records when the
+bridge answered. The experimental method can disappear or return no usable
+windows. A missing result leaves readiness and sign-in to the usual harness
+checks. Claude Code's [status line](https://code.claude.com/docs/en/statusline)
+reports limits only after an API response. The popup can read available
+subscription windows before that response through the
+[Agent SDK usage addition](https://github.com/anthropics/claude-agent-sdk-typescript/blob/main/CHANGELOG.md#03169).
+
 ### Harness registration and Step readers
 
 The plug-in design moves native tool decoding into Step readers in
@@ -1092,6 +1114,8 @@ Reads never write. A read of several statements runs in the read scope (`read_sc
 Record versions are outside the MVP. An editor may send the title, body or Document `updated_at` it last loaded, and the core rejects its save if that value has since changed ([ADR 0015](adr/0015-optional-expected-values-guard-editor-saves.md)); a caller that omits them, such as the CLI, keeps last-successful-write wins. Updates affect only supplied fields, with last-successful-write wins on the same field. Dependencies and tags use explicit additions/removals rather than replacing whole lists. The desktop retains unsaved drafts when saved content changes, indicates that change, and lets the person reload or save over it.
 
 Request IDs prevent repeated execution after a lost response; they do not prevent overwrites by different requests. Successful request outcomes are retained indefinitely in the MVP and included in backups. Replays return original results, not current ticket state.
+
+Plan wrap-up moves require the expected Plan assignment, which can be no Plan. The core checks it in the write transaction. If a move or its retry finds a different assignment, the entire batch rolls back. Retry returns the original outcome for any batch that already committed. Undo restores only tickets whose current assignment matches the move's destination and reports the tickets it skipped.
 
 ## Workspace and persistence
 

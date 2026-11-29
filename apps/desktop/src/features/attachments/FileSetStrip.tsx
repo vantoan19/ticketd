@@ -21,7 +21,7 @@ export function FileSetStrip({
   }, [currentId]);
   return (
     <div className="attachment-set-strip" role="group" aria-label="File set">
-      {files.map((file) => {
+      {files.map((file, index) => {
         const active = file.id === currentId;
         const stored = availability.of(file.id)?.state;
         return (
@@ -33,7 +33,7 @@ export function FileSetStrip({
                 size="card"
                 aria-label={file.display_name}
                 aria-current={active || undefined}
-                onClick={() => onSelect(file)}
+                onClick={() => onSelect(file, index)}
               >
                 <AttachmentThumbnail
                   file={file}

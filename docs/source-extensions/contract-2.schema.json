@@ -143,6 +143,22 @@
         "account"
       ]
     },
+    "ConnectionLink": {
+      "description": "A connector's public website destination for a saved connection.",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "url"
+      ]
+    },
     "ConnectionParams": {
       "type": "object",
       "properties": {
@@ -1680,6 +1696,18 @@
     "SourcePresentation": {
       "type": "object",
       "properties": {
+        "connection_link": {
+          "description": "Website link offered from a saved connection's sync status.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConnectionLink"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "discovery_note": {
           "type": [
             "string",

@@ -46,6 +46,12 @@ export function bridgeDefault(
       };
     case "chat_overview":
       return { needs_you: 0, unread: 0, app_icon: 0, working: 0 };
+    case "plan_flow":
+      return {
+        members: [],
+        work: { lanes: [[], [], []], edges: [], undrawn: 0, tickets: {} },
+        omitted: false,
+      };
     case "ticket_peek_counts":
       return { linked: 0, files: 0 };
     case "ticket_mention_passages":
@@ -81,6 +87,8 @@ export function bridgeDefault(
     case "ticket_history":
     case "list_evidence":
     case "ticket_attachments":
+    case "plan_activity":
+    case "plan_files":
     case "list_attachments":
     case "search_attachments":
     case "finished_attachments":
@@ -150,6 +158,8 @@ export function bridgeDefault(
         recovery: null,
         first_sync: null,
       };
+    case "source_refresh_activity":
+      return { generation: 0, finished: 0, connections: {} };
     case "source_health":
       return { refreshing: false, sources: [] };
     case "preview_publication":
@@ -183,6 +193,8 @@ export function bridgeDefault(
       return null;
     case "restore_points":
       return { points: [], total_bytes: 0 };
+    case "daily_restore_point_status":
+      return { revision: 0, running: false, failure: null };
     case "current_work_documents":
       return { groups: [], finished: 0, unlinked: 0, trashed: 0 };
     case "workspace_info":
