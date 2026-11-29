@@ -78,14 +78,20 @@ export function TagScopeDialog({
   const added = scope.filter((collection) => !original.includes(collection));
   const removed = original.filter((collection) => !scope.includes(collection));
   const conflicts = preview?.conflicts ?? [];
-  const choices =
-    selection && selection.basis === preview?.basis ? selection.values : {};
+  const matchingAttempt = attempt?.basis === preview?.basis ? attempt : null;
+  const choices = matchingAttempt
+    ? Object.fromEntries(
+        matchingAttempt.choices.map(({ reference, tag_id }) => [
+          reference,
+          tag_id,
+        ]),
+      )
+    : selection && selection.basis === preview?.basis
+      ? selection.values
+      : {};
   // Replay the original request after a lost reply, even if a new preview
   // sees the committed scope. A refused request can follow the new preview.
-  const savedAttempt =
-    attempt && (attempt.unconfirmed || attempt.basis === preview?.basis)
-      ? attempt
-      : null;
+  const savedAttempt = attempt?.unconfirmed ? attempt : matchingAttempt;
   const previewChanged = !!(preview && attempt && !savedAttempt);
   const choicesMade = conflicts.filter(
     ({ reference }) => !!choices[reference],

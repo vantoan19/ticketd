@@ -317,83 +317,109 @@ test("Edit scope refreshes stale overlaps, requires new choices, and offers Undo
   expect(within(typeGroup).getByLabelText("Applies to Tickets")).toBeTruthy();
 });
 
-test("a scope preview can be reviewed again when a changed assignment appears after unlock", async () => {
-  const design = { id: "design", name: "design", group_id: type.id };
-  const first = {
-    reference: "document:first",
-    collection: "documents",
-    title: "First Document",
-    trashed: false,
-    candidates: [bug, design],
-  };
-  const second = {
-    ...first,
-    reference: "document:second",
-    title: "Second Document",
-  };
-  let changed = false;
-  let rejectedRequestId = "";
-  invoke.mockImplementation((command, args) => {
-    if (command === "ticket_tag_vocabulary")
-      return Promise.resolve({ ...vocabulary, tags: [bug, design] });
-    if (command === "preview_ticket_tag_move")
-      return Promise.resolve({
-        basis: changed ? "second" : "first",
-        destination_name: "Type",
-        affected_tickets: 0,
-        affected_documents: changed ? 2 : 1,
-        conflicts: changed ? [first, second] : [first],
-      });
-    if (command === "apply_ticket_tag_move") {
-      if (!changed) {
-        changed = true;
-        rejectedRequestId = args.requestId;
-        return Promise.reject({ code: "workspace_locked", message: "locked" });
+test.each(["remain changed", "return to the reviewed state"])(
+  "a scope preview can proceed when assignments %s after unlock",
+  async (assignmentState) => {
+    const reuseAttempt = assignmentState === "return to the reviewed state";
+    const design = { id: "design", name: "design", group_id: type.id };
+    const first = {
+      reference: "document:first",
+      collection: "documents",
+      title: "First Document",
+      trashed: false,
+      candidates: [bug, design],
+    };
+    const second = {
+      ...first,
+      reference: "document:second",
+      title: "Second Document",
+    };
+    let changed = false;
+    let rejectedRequestId = "";
+    invoke.mockImplementation((command, args) => {
+      if (command === "ticket_tag_vocabulary")
+        return Promise.resolve({ ...vocabulary, tags: [bug, design] });
+      if (command === "preview_ticket_tag_move")
+        return Promise.resolve({
+          basis: changed ? "second" : "first",
+          destination_name: "Type",
+          affected_tickets: 0,
+          affected_documents: changed ? 2 : 1,
+          conflicts: changed ? [first, second] : [first],
+        });
+      if (command === "apply_ticket_tag_move") {
+        if (!rejectedRequestId) {
+          changed = true;
+          rejectedRequestId = args.requestId;
+          return Promise.reject({
+            code: "workspace_locked",
+            message: "locked",
+          });
+        }
+        if (reuseAttempt) {
+          expect(args.requestId).toBe(rejectedRequestId);
+          expect(args.basis).toBe("first");
+          expect(args.choices).toEqual([
+            { reference: first.reference, tag_id: design.id },
+          ]);
+        } else {
+          expect(args.requestId).not.toBe(rejectedRequestId);
+          expect(args.basis).toBe("second");
+          expect(args.choices).toEqual([
+            { reference: first.reference, tag_id: bug.id },
+            { reference: second.reference, tag_id: design.id },
+          ]);
+        }
+        return Promise.resolve({
+          destination_name: "Type",
+          affected_tickets: 0,
+          changed_tickets: 0,
+          changed_documents: 2,
+        });
       }
-      expect(args.requestId).not.toBe(rejectedRequestId);
-      expect(args.basis).toBe("second");
-      expect(args.choices).toEqual([
-        { reference: first.reference, tag_id: bug.id },
-        { reference: second.reference, tag_id: design.id },
-      ]);
-      return Promise.resolve({
-        destination_name: "Type",
-        affected_tickets: 0,
-        changed_tickets: 0,
-        changed_documents: 2,
-      });
+      throw new Error(`Unexpected command ${command}`);
+    });
+
+    renderPage();
+    await chooseAction("Type", "Edit scope…");
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Edit scope for Type" }),
+    );
+    fireEvent.click(dialog.getByRole("checkbox", { name: "Documents" }));
+    const firstChoices = within(
+      await dialog.findByRole("radiogroup", { name: first.title }),
+    );
+    fireEvent.click(firstChoices.getByRole("radio", { name: "design" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Apply scope" }));
+    await dialog.findByText(/Another ticketd operation is using the workspace/);
+    act(() => clearWorkspaceFailure());
+
+    const secondChoices = within(
+      await dialog.findByRole("radiogroup", { name: second.title }),
+    );
+    expect(firstChoices.queryByRole("radio", { checked: true })).toBeNull();
+    expect(
+      secondChoices
+        .getByRole("radio", { name: "design" })
+        .hasAttribute("disabled"),
+    ).toBe(false);
+    fireEvent.click(firstChoices.getByRole("radio", { name: "bug" }));
+    fireEvent.click(secondChoices.getByRole("radio", { name: "design" }));
+    if (reuseAttempt) {
+      changed = false;
+      act(() => reportWorkspaceFailure("workspace_locked", "locked again"));
+      act(() => clearWorkspaceFailure());
+      await waitFor(() => expect(dialog.queryByText(second.title)).toBeNull());
+      expect(
+        firstChoices.getByRole("radio", { name: "design", checked: true }),
+      ).toBeTruthy();
+      fireEvent.click(dialog.getByRole("button", { name: "Retry apply" }));
+    } else {
+      fireEvent.click(dialog.getByRole("button", { name: "Apply scope" }));
     }
-    throw new Error(`Unexpected command ${command}`);
-  });
-
-  renderPage();
-  await chooseAction("Type", "Edit scope…");
-  const dialog = within(
-    await screen.findByRole("dialog", { name: "Edit scope for Type" }),
-  );
-  fireEvent.click(dialog.getByRole("checkbox", { name: "Documents" }));
-  const firstChoices = within(
-    await dialog.findByRole("radiogroup", { name: first.title }),
-  );
-  fireEvent.click(firstChoices.getByRole("radio", { name: "design" }));
-  fireEvent.click(dialog.getByRole("button", { name: "Apply scope" }));
-  await dialog.findByText(/Another ticketd operation is using the workspace/);
-  act(() => clearWorkspaceFailure());
-
-  const secondChoices = within(
-    await dialog.findByRole("radiogroup", { name: second.title }),
-  );
-  expect(firstChoices.queryByRole("radio", { checked: true })).toBeNull();
-  expect(
-    secondChoices
-      .getByRole("radio", { name: "design" })
-      .hasAttribute("disabled"),
-  ).toBe(false);
-  fireEvent.click(firstChoices.getByRole("radio", { name: "bug" }));
-  fireEvent.click(secondChoices.getByRole("radio", { name: "design" }));
-  fireEvent.click(dialog.getByRole("button", { name: "Apply scope" }));
-  expect(await screen.findByText("Updated scope for Type")).toBeTruthy();
-});
+    expect(await screen.findByText("Updated scope for Type")).toBeTruthy();
+  },
+);
 
 test("a scope write with a lost reply can recover its Undo after a newer preview", async () => {
   const design = { id: "design", name: "design", group_id: type.id };
