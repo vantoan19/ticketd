@@ -615,7 +615,7 @@ async fn requests_are_checked_before_anything_is_stored() {
 
     let unknown_field = json!({ "command_id": "c", "harness_id": "codex", "folder": null, "links": [], "message": "m", "shell": "rm" });
     assert!(serde_json::from_value::<NewChatInput>(unknown_field).is_err());
-    assert!(serde_json::from_value::<LinkRef>(json!({ "kind": "plan", "id": "p" })).is_err());
+    assert!(serde_json::from_value::<LinkRef>(json!({ "kind": "unknown", "id": "p" })).is_err());
     assert!(serde_json::from_value::<Answer>(json!({ "option_id": 1 })).is_err());
     assert!(serde_json::from_value::<HistorySelection>(json!({ "kind": "everything" })).is_err());
     // A setting is one the bridge names; anything else is refused before the host.

@@ -492,6 +492,71 @@ test.each([
   },
 );
 
+test.each(["Send", "Retry"] as const)(
+  "starting from a Plan after a failed create keeps the Plan selected (%s)",
+  async (action) => {
+    setPreference("notifyChats", false);
+    const chat = createHostChatClient({
+      ...tauriBridge(),
+      listen: async () => () => {},
+      channel: () => undefined,
+    });
+    const create = vi
+      .spyOn(chat, "createChat")
+      .mockRejectedValueOnce(new Error("The first reply was lost"));
+    render(
+      <ChatClientContext value={chat}>
+        <App />
+      </ChatClientContext>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Chats\b/ }));
+    const draft = () => screen.getByRole("region", { name: "New Chat" });
+    const box = () =>
+      within(draft()).getByRole("textbox", {
+        name: "Describe a task or ask a question",
+      });
+    const send = () => within(draft()).getByRole("button", { name: /^Send/ });
+    await screen.findByRole("region", { name: "New Chat" });
+    fireEvent.change(box(), { target: { value: "The earlier request" } });
+    await waitFor(() => expect(send()).toHaveProperty("disabled", false));
+    fireEvent.click(send());
+    await within(draft()).findByRole("button", { name: "Retry" });
+    const earlier = create.mock.calls[0]?.[0];
+    expect(earlier).toMatchObject({
+      links: [],
+      message: "The earlier request",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Launch" }));
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Start a chat with this plan",
+      }),
+    );
+    expect(
+      within(draft()).getByRole("button", { name: "Open the Plan Launch" }),
+    ).toBeTruthy();
+
+    if (action === "Retry") {
+      fireEvent.click(within(draft()).getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+      expect(create.mock.calls[1]?.[0]).toEqual(earlier);
+    } else {
+      fireEvent.change(box(), { target: { value: "Discuss milestones" } });
+      await waitFor(() => expect(send()).toHaveProperty("disabled", false));
+      fireEvent.click(send());
+      await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+      expect(create.mock.calls[1]?.[0]).toMatchObject({
+        links: [{ kind: "plan", id: "e1" }],
+        message: "Discuss milestones",
+      });
+      expect(create.mock.calls[1]?.[0].command_id).not.toBe(
+        earlier?.command_id,
+      );
+    }
+  },
+);
+
 test("the header counts the Plan's tickets and its progress, and Remove from Plan offers Undo", async () => {
   tickets.push({
     id: "4",

@@ -161,10 +161,11 @@ export function NewChat({
     setFolder(path);
     setFolderMissing(false);
   };
-  const [links, setLinks] = useState<LinkedRecord[]>(() => {
-    if (start && "ticket" in start) return [start.ticket];
-    return pendingCreate?.links ?? (start ? [start.plan] : []);
-  });
+  const [links, setLinks] = useState<LinkedRecord[]>(() =>
+    start
+      ? ["ticket" in start ? start.ticket : start.plan]
+      : (pendingCreate?.links ?? []),
+  );
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
   const [probe, setProbe] = useState(0);
   // Suggestions show only while the box is empty. Choosing one refills the box

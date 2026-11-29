@@ -12,7 +12,7 @@ Which shape of Workspace file a ticketd can read. It rises with each change to w
 _Avoid_: schema version
 
 **Chat**:
-A standalone conversation in a workspace, linked to a harness session. It can have optional links to multiple projects, tickets, and Documents without belonging to any one of them.
+A standalone conversation in a workspace, linked to a harness session. It can have optional links to projects, tickets, Documents, and Plans without belonging to any one of them.
 
 **Chat attachment**:
 A local snapshot of an image or file attached to a draft, queued, or sent message in a Chat. The snapshot belongs to that Chat.
