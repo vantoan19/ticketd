@@ -9195,11 +9195,16 @@ test("an empty Ticket folds Activity and R opens its existing composer without l
   ).toHaveProperty("value", "A retained update draft");
 });
 
-test.each(["wide", "compact"])(
-  "returning from Source Control in %s Settings reopens the same Inbox Evidence and rechecks pull requests",
-  async (layout) => {
+test.each([
+  ["wide", "resolves", "while Settings is open"],
+  ["compact", "resolves", "after returning to Inbox"],
+  ["compact", "rejects", "after returning to Inbox"],
+])(
+  "returning from Source Control in %s Settings preserves Inbox Evidence when a pending walk %s %s",
+  async (layout, outcome, timing) => {
     narrowViewport = layout === "compact";
     const ticket = bulkTicket(1, { title: "Review the integration" });
+    const nextTicket = bulkTicket(2, { title: "Review the next update" });
     const timestamp = "2026-11-15T00:00:00Z";
     const entry = {
       id: 201,
@@ -9212,6 +9217,16 @@ test.each(["wide", "compact"])(
       editing_agent: "codex",
       read: true,
     };
+    const entries = [
+      entry,
+      {
+        ...entry,
+        id: 202,
+        reference: nextTicket.reference,
+        title: nextTicket.title,
+        timestamp: "2026-11-14T00:00:00Z",
+      },
+    ];
     const key = { repository: "acme/app", number: 31 };
     const item = {
       id: "linked-pr",
@@ -9224,10 +9239,24 @@ test.each(["wide", "compact"])(
     };
     let signedIn = false;
     let refreshed = false;
+    let deferWalkRead = false;
+    let finishWalkRead: (() => void) | undefined;
     bridge.invoke.mockImplementation(async (command, args) => {
-      if (command === "find_tickets") return [ticket];
-      if (command === "show_ticket") return ticket;
-      if (command === "inbox") return [entry];
+      if (command === "find_tickets") return [ticket, nextTicket];
+      if (command === "show_ticket")
+        return args.reference === nextTicket.reference ? nextTicket : ticket;
+      if (command === "inbox") {
+        if (deferWalkRead) {
+          deferWalkRead = false;
+          await new Promise<void>((resolve, reject) => {
+            finishWalkRead =
+              outcome === "resolves"
+                ? resolve
+                : () => reject(new Error("Inbox read failed"));
+          });
+        }
+        return entries;
+      }
       if (command === "get_github_integration")
         return githubIntegration(signedIn ? "connected" : "not_signed_in");
       if (command === "get_github_host_readiness")
@@ -9276,11 +9305,18 @@ test.each(["wide", "compact"])(
     const entryAction = { name: /T-KQ1.*Review the integration/ };
     await user.click(await screen.findByRole("button", entryAction));
     expect(screen.getByRole("region", { name: "Inbox triage" })).toBeTruthy();
-    await user.click(
-      await screen.findByRole("button", { name: "Open Source Control" }),
-    );
+    expect(screen.getByText("1 of 2")).toBeTruthy();
+    const sourceControl = await screen.findByRole("button", {
+      name: "Open Source Control",
+    });
+    deferWalkRead = true;
+    fireEvent.keyDown(screen.getByRole("button", entryAction), { key: "j" });
+    expect(finishWalkRead).toBeTypeOf("function");
+    await user.click(sourceControl);
     await screen.findByRole("heading", { level: 1, name: "Source Control" });
     expect(screen.queryByRole("region", { name: "Inbox triage" })).toBeNull();
+    if (timing === "while Settings is open")
+      await act(async () => finishWalkRead?.());
     // A login made while in Settings becomes visible to Evidence on recheck.
     signedIn = true;
     if (narrowViewport)
@@ -9290,8 +9326,14 @@ test.each(["wide", "compact"])(
         }),
       );
     await user.click(screen.getByRole("button", { name: "Back to Inbox" }));
+    if (timing === "after returning to Inbox")
+      await act(async () => finishWalkRead?.());
 
     expect(screen.getByRole("region", { name: "Inbox triage" })).toBeTruthy();
+    expect(
+      screen.queryByText("Couldn't load the next Inbox entry."),
+    ).toBeNull();
+    expect(screen.getByText("1 of 2")).toBeTruthy();
     expect(
       screen.getByRole("button", entryAction).closest('[aria-current="true"]'),
     ).toBeTruthy();
@@ -9305,6 +9347,8 @@ test.each(["wide", "compact"])(
         name: "Open Verified integration on GitHub",
       }),
     ).toBeTruthy();
+    await user.keyboard("j");
+    expect(await screen.findByText("2 of 2")).toBeTruthy();
   },
 );
 
