@@ -7,8 +7,10 @@ import type {
   CanUseTool,
   Options,
   PermissionResult,
+  Query,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
 import {
   PROTOCOL_VERSION,
   SDK_CLAUDE_CODE_VERSION,
@@ -26,6 +28,8 @@ import {
   type RejectionCode,
   type SubAgentTaskStatus,
   type ToolOutcome,
+  type UsageReport,
+  type UsageWindow,
 } from "./protocol";
 
 /** Characters kept from the end of one tool result; the host stores the last 1 MiB per output. */
@@ -44,6 +48,8 @@ export interface SdkQuery extends AsyncIterable<unknown> {
     // The SDK lists them as SlashCommand objects: name, description, argumentHint.
     commands?: unknown[];
   }>;
+  accountInfo?: Query["accountInfo"];
+  usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?: Query["usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET"];
   close(): void;
   /** Stops one running task; a `task_notification` with status `stopped` follows. */
   stopTask?(taskId: string): Promise<void>;
@@ -127,6 +133,93 @@ const text = (value: unknown) => (typeof value === "string" ? value : null);
 const number = (value: unknown) => (typeof value === "number" ? value : null);
 const strings = (value: unknown) =>
   Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+
+const resetTimestamp = z.iso.datetime({ offset: true });
+
+function usageWindow(label: string, value: unknown): UsageWindow[] {
+  if (!isObject(value)) return [];
+  const percent = number(value.utilization);
+  if (
+    percent === null ||
+    !Number.isFinite(percent) ||
+    percent < 0 ||
+    percent > 100
+  )
+    return [];
+  const reset = resetTimestamp.safeParse(value.resets_at);
+  const seconds = reset.success
+    ? Math.floor(Date.parse(reset.data) / 1000)
+    : NaN;
+  return [
+    {
+      label,
+      used_percent: percent,
+      resets_at: seconds >= 0 && seconds <= 253402300799 ? seconds : null,
+    },
+  ];
+}
+
+function usageText(value: unknown, maxLength: number) {
+  const candidate = text(value)?.trim();
+  return candidate &&
+    candidate.length <= maxLength &&
+    !/\p{Cc}/u.test(candidate)
+    ? candidate
+    : null;
+}
+
+function usageReport(info: unknown, report: unknown): UsageReport {
+  const account = isObject(info) ? usageText(info.email, 254) : null;
+  const accountPlan = isObject(info)
+    ? usageText(info.subscriptionType, 100)
+    : null;
+  const reportedPlan = isObject(report)
+    ? usageText(report.subscription_type, 100)
+    : null;
+  if (
+    accountPlan &&
+    reportedPlan &&
+    accountPlan.toLowerCase() !== reportedPlan.toLowerCase()
+  )
+    return { state: "unavailable", account: null, plan: null, windows: [] };
+  const plan = reportedPlan ?? accountPlan;
+  const windows: UsageWindow[] = [];
+  if (
+    isObject(report) &&
+    report.rate_limits_available === true &&
+    isObject(report.rate_limits)
+  ) {
+    const limits = report.rate_limits;
+    windows.push(
+      ...usageWindow("Session", limits.five_hour),
+      ...usageWindow("Weekly", limits.seven_day),
+    );
+    const models = new Map<string, UsageWindow>();
+    for (const window of [
+      ...usageWindow("Opus weekly", limits.seven_day_opus),
+      ...usageWindow("Sonnet weekly", limits.seven_day_sonnet),
+    ]) {
+      models.set(window.label.toLowerCase(), window);
+    }
+    if (Array.isArray(limits.model_scoped)) {
+      for (const bucket of limits.model_scoped.filter(isObject)) {
+        const name = usageText(bucket.display_name, 100);
+        if (name) {
+          for (const window of usageWindow(`${name} weekly`, bucket)) {
+            models.set(window.label.toLowerCase(), window);
+          }
+        }
+      }
+    }
+    windows.push(...models.values());
+  }
+  return {
+    state: windows.length ? "reported" : "not_reported",
+    account,
+    plan: plan ? plan.charAt(0).toUpperCase() + plan.slice(1) : null,
+    windows,
+  };
+}
 
 const lineCount = (content: string) =>
   content === "" ? 0 : content.replace(/\n$/, "").split("\n").length;
@@ -230,6 +323,7 @@ export function createBridge(deps: BridgeDeps) {
   let session: Session | undefined;
   let lastGeneration = -1;
   let requestCounter = 0;
+  const probes = new Set<() => void>();
 
   const emit = (body: BridgeEventBody) =>
     deps.emit({ v: PROTOCOL_VERSION, ...body });
@@ -260,6 +354,8 @@ export function createBridge(deps: BridgeDeps) {
         return open(command);
       case "options":
         return void listOptions(command);
+      case "usage":
+        return void readUsage(command);
       default: {
         const current = session;
         if (!current || current.generation !== command.generation) {
@@ -330,47 +426,70 @@ export function createBridge(deps: BridgeDeps) {
   }
 
   /**
-   * The models the installed Claude Code offers, before any session. The SDK is
-   * given a prompt that never yields, so Claude Code initializes and lists its
-   * models but no message reaches a model; the query is closed as soon as it
-   * has answered. Hooks and MCP servers are left out so a check starts nothing.
+   * A read-only query that starts without a Chat or a prompt. Hooks, MCP and
+   * persistence are disabled. Closing the host's input also releases pending probes.
    */
-  async function listOptions(command: Extract<Command, { cmd: "options" }>) {
+  async function probeWithoutPrompt<Result>(
+    executable: string,
+    settings: Partial<Options>,
+    read: (query: SdkQuery) => Promise<Result>,
+  ): Promise<Result> {
     const abort = new AbortController();
-    // An input stream whose first message never comes; it ends on abort.
-    const never = (): AsyncIterable<SDKUserMessage> => ({
+    const end: IteratorResult<SDKUserMessage> = {
+      done: true,
+      value: undefined,
+    };
+    const prompt: AsyncIterable<SDKUserMessage> = {
       [Symbol.asyncIterator]: () => ({
         next: () =>
-          new Promise<IteratorResult<SDKUserMessage>>((resolve) =>
-            abort.signal.addEventListener(
-              "abort",
-              () => resolve({ done: true, value: undefined }),
-              { once: true },
-            ),
-          ),
+          abort.signal.aborted
+            ? Promise.resolve(end)
+            : new Promise((resolve) =>
+                abort.signal.addEventListener("abort", () => resolve(end), {
+                  once: true,
+                }),
+              ),
       }),
+    };
+    const query = deps.query({
+      prompt,
+      options: {
+        pathToClaudeCodeExecutable: executable,
+        abortController: abort,
+        persistSession: false,
+        settingSources: ["user", "project", "local"],
+        settings: { disableAllHooks: true },
+        allowedTools: [],
+        mcpServers: {},
+        strictMcpConfig: true,
+        stderr: deps.diagnostic,
+        ...settings,
+      },
     });
-    let query: SdkQuery | undefined;
+    const close = () => {
+      if (!probes.delete(close)) return;
+      abort.abort();
+      query.close();
+    };
+    probes.add(close);
+    try {
+      return await read(query);
+    } finally {
+      close();
+    }
+  }
+
+  async function listOptions(command: Extract<Command, { cmd: "options" }>) {
     let models: ModelOption[] = [];
     let account: Extract<BridgeEventBody, { event: "options" }>["account"] =
       null;
     let error: string | null = null;
     try {
-      query = deps.query({
-        prompt: never(),
-        options: {
-          pathToClaudeCodeExecutable: command.claude_executable,
-          abortController: abort,
-          persistSession: false,
-          settingSources: ["user", "project", "local"],
-          settings: { disableAllHooks: true },
-          allowedTools: [],
-          mcpServers: {},
-          strictMcpConfig: true,
-          stderr: deps.diagnostic,
-        },
-      });
-      const init = await query.initializationResult();
+      const init = await probeWithoutPrompt(
+        command.claude_executable,
+        {},
+        (query) => query.initializationResult(),
+      );
       models = (init.models ?? []).filter(isObject).flatMap(modelOption);
       const info: unknown = (init as { account?: unknown }).account;
       if (isObject(info))
@@ -382,11 +501,36 @@ export function createBridge(deps: BridgeDeps) {
         };
     } catch (cause) {
       error = errorInfo(cause).message;
-    } finally {
-      abort.abort();
-      query?.close();
     }
     emit({ event: "options", id: command.id, models, account, error });
+  }
+
+  async function readUsage(command: Extract<Command, { cmd: "usage" }>) {
+    let report: UsageReport;
+    try {
+      report = await probeWithoutPrompt(
+        command.claude_executable,
+        // Only the user's sign-in/settings apply to this account-level check.
+        // The usage probe never forwards native stderr or account-bearing errors.
+        { settingSources: ["user"], tools: [], stderr: () => {} },
+        async (query) => {
+          const info = await query.accountInfo?.().catch(() => null);
+          try {
+            const native =
+              await query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?.(
+                { skipBehaviors: true },
+              );
+            return usageReport(info, native);
+          } catch {
+            // Account info comes from the same SDK session independently of limits.
+            return { ...usageReport(info, null), state: "unavailable" };
+          }
+        },
+      );
+    } catch {
+      report = { state: "unavailable", account: null, plan: null, windows: [] };
+    }
+    emit({ event: "usage", id: command.id, ...report });
   }
 
   function open(command: Extract<Command, { cmd: "open" }>) {
@@ -1267,6 +1411,7 @@ export function createBridge(deps: BridgeDeps) {
     /** The host closed stdin or is going away: release the SDK session. */
     shutdown() {
       if (session) endSession(session, "closed", null);
+      probes.forEach((close) => close());
     },
   };
 }

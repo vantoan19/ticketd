@@ -1,5 +1,7 @@
 # CI runs the jobs a change needs, split into shards
 
+[ADR 0033](0033-run-desktop-design-checks-in-a-visual-lane.md) extends the change plan with a visual lane.
+
 ## Decision
 
 A pull request runs the jobs its change needs, and the slow ones run as shards. The required check stays `CI result`, so branch protection does not change.

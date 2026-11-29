@@ -96,7 +96,7 @@ function statusOf(
   return "Connected";
 }
 
-function githubRow(
+export function githubSourceRow(
   integration: GithubIntegration | null,
   now: number,
 ): SourceRow {
@@ -179,6 +179,6 @@ export function sourceRows(
     github ||
     entries.some(({ connector }) => connector.provider === "github")
   )
-    rows.unshift(githubRow(github, now));
+    rows.unshift(githubSourceRow(github, now));
   return rows;
 }

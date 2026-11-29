@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
 import { SettingsView } from "@/features/settings/SettingsView";
 import { SettingsNav } from "@/features/settings/SettingsNav";
 import { SettingsStateProvider } from "@/features/settings/settings-state";
@@ -18,6 +19,7 @@ import { agentSkillsClient } from "@/lib/api/agent-skills";
 import { sourcesClient } from "@/lib/api/sources";
 import { workspaceClient } from "@/lib/api/workspace";
 import { githubSource } from "@/test/source-fixtures";
+import { TestReads } from "@/lib/workspace-reads/testing";
 
 const connected = {
   ...githubSource,
@@ -32,7 +34,11 @@ const connected = {
 };
 
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn().mockResolvedValue(104857600),
+  invoke: vi.fn(async (command: string) =>
+    command === "workspace_instructions"
+      ? { active_guide_id: null, guides: [], trashed_guide: null, topics: [] }
+      : 104857600,
+  ),
 }));
 vi.mock("@/lib/api/workspace", () => ({
   workspaceClient: {
@@ -119,18 +125,22 @@ afterEach(() => {
 function Settings({ initial = "appearance" }: { initial?: SettingsPageId }) {
   const [selected, setSelected] = useState<SettingsPageId>(initial);
   return (
-    <SettingsStateProvider onOpenPage={setSelected}>
-      <SettingsNav
-        selected={selected}
-        onSelect={setSelected}
-        onBack={() => {}}
-      />
-      <SettingsView
-        selected={selected}
-        onSelect={setSelected}
-        onRestore={async () => {}}
-      />
-    </SettingsStateProvider>
+    <TestReads>
+      <RestorePointsProvider>
+        <SettingsStateProvider onOpenPage={setSelected}>
+          <SettingsNav
+            selected={selected}
+            onSelect={setSelected}
+            onBack={() => {}}
+          />
+          <SettingsView
+            selected={selected}
+            onSelect={setSelected}
+            onRestore={async () => {}}
+          />
+        </SettingsStateProvider>
+      </RestorePointsProvider>
+    </TestReads>
   );
 }
 
@@ -159,7 +169,10 @@ test("the nav lists the decided groups and pages in order, with no entry per con
     ["Setup", [expect.stringMatching(/^Set up ticketd \d of 5$/)]],
     ["Preferences", ["Appearance", "Attention"]],
     ["Workspace", ["Workspace sync", "Files", "Backups & export"]],
-    ["AI", ["Command line", "Agent skills", "Agents", "Automations"]],
+    [
+      "AI",
+      ["Command line", "Agent skills", "Agents", "Instructions", "Automations"],
+    ],
     ["Connections", ["Ticket sources"]],
     ["Help", ["Keyboard shortcuts", "Diagnostics", "About"]],
   ]);
@@ -192,6 +205,7 @@ test("every page opens with its title and one job line, and no page says changes
       "Agent skills",
       "Teaches the agents on this computer to use ticketd without being told.",
     ],
+    ["Instructions", "Tell agents how you work in this Workspace."],
     ["Ticket sources", "Bring issues from your other trackers in as tickets."],
     ["Keyboard shortcuts", "Every keyboard shortcut in one list."],
   ];
@@ -464,9 +478,28 @@ test("below 768px Cmd+F opens the nav sheet and focuses the search field in it",
   expect(screen.queryByRole("searchbox")).toBeNull();
   fireEvent.keyDown(window, { key: "f", metaKey: true });
   const sheet = await screen.findByRole("dialog", { name: "Settings" });
-  await vi.waitFor(() =>
-    expect(document.activeElement).toBe(within(sheet).getByRole("searchbox")),
+  await vi.waitFor(() => expect(document.activeElement).toBe(field()));
+  const navItem = within(sheet).getByRole("button", { name: "About" });
+  navItem.focus();
+  expect(fireEvent.keyDown(navItem, { key: "f", metaKey: true })).toBe(false);
+  expect(document.activeElement).toBe(field());
+});
+
+test("Settings leaves Cmd+F to the focused dialog", async () => {
+  onPlatform("MacIntel");
+  render(
+    <>
+      <Settings initial="about" />
+      <div role="dialog" aria-label="Editor">
+        <textarea aria-label="Body" />
+      </div>
+    </>,
   );
+  await act(async () => {});
+  const editor = screen.getByRole("textbox", { name: "Body" });
+  editor.focus();
+  expect(fireEvent.keyDown(editor, { key: "f", metaKey: true })).toBe(true);
+  expect(document.activeElement).toBe(editor);
 });
 
 test("typing in the search field shows the results in place of the page and selects no entry", async () => {

@@ -1235,6 +1235,36 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + trigger backlink_passages_activity_delete
 
 ## 107
++ table attachment_opens
++ column attachment_opens.attachment_id
++ column attachment_opens.last_opened_at
+
+## 108
++ table attachment_pdf_pages
++ column attachment_pdf_pages.attachment_id
++ column attachment_pdf_pages.pages
++ trigger workspace_change_attachment_pdf_pages_DELETE
++ trigger workspace_change_attachment_pdf_pages_INSERT
++ trigger workspace_change_attachment_pdf_pages_UPDATE
+
+## 109
++ table workspace_instructions
++ column chats.workflow_guide
++ column documents.role
++ column workspace_instructions.active_guide_id
++ column workspace_instructions.id
++ column workspace_instructions.trashed_guide_id
++ trigger documents_clear_unavailable_guide
++ trigger sync_capture_workspace_instructions_delete
++ trigger sync_capture_workspace_instructions_insert
++ trigger sync_capture_workspace_instructions_update
++ trigger workspace_change_workspace_instructions_DELETE
++ trigger workspace_change_workspace_instructions_INSERT
++ trigger workspace_change_workspace_instructions_UPDATE
++ trigger workspace_instructions_choose_live_guide
++ unique index documents_one_per_topic
+
+## 110
 + table github_legacy_accounts
 + table github_legacy_repository_rules
 + table github_legacy_status

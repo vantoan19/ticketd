@@ -134,6 +134,28 @@ POSIX process groups. A wrapper process exiting does not prove all tools stopped
 Archive does not stop execution; trash does. Process pooling and a standalone
 always-running service are not selected for the initial design.
 
+### Account usage outside a Chat
+
+The Agents group reads subscription windows through a bounded adapter probe
+independent of the Chat supervisor's running sessions. The response contains
+only the account display name, plan, time of the read, and reported window
+labels, percentages and resets. The desktop holds it in memory and drops stale
+results as the popup rechecks readiness or the account. Usage probes discard
+provider stderr and do not write account or usage data to the Workspace or logs.
+
+Claude Code's packaged bridge checks its installed CLI against the pinned Agent
+SDK pairing. With a compatible binary, the bridge checks for the SDK's
+experimental structured usage method. It sets `skipBehaviors: true` to skip
+local transcript scanning. The isolated SDK query runs with hooks, tools, MCP and
+session persistence disabled, sends no input and closes after the read. Claude
+Code can return cached or partial windows, so the read time records when the
+bridge answered. The experimental method can disappear or return no usable
+windows. A missing result leaves readiness and sign-in to the usual harness
+checks. Claude Code's [status line](https://code.claude.com/docs/en/statusline)
+reports limits only after an API response. The popup can read available
+subscription windows before that response through the
+[Agent SDK usage addition](https://github.com/anthropics/claude-agent-sdk-typescript/blob/main/CHANGELOG.md#03169).
+
 ### Harness registration and Step readers
 
 The plug-in design moves native tool decoding into Step readers in
@@ -418,10 +440,15 @@ rules. Agent attribution never substitutes for Chat identity or permission.
 
 `ticketd-chat-host` builds that context as text from the Chat's current links
 (`context`) and finds the CLI the same way Settings does (`cli`). The text names
-each record, the command that returns it, and the bundled `chat` guide; it holds no
-record content and the host writes nothing into harness settings, skills or hooks.
-When links change, the next new turn of a live session carries the context again,
-and a resumed native session gets it when it differs from what it was last given.
+each linked record, the command that returns it, the bundled `chat` guide, and
+the topics with instructions and their CLI commands. The first recorded
+submission freezes the active workflow guide, or its absence, for that Chat.
+The host carries the Markdown as ordinary message context, with the guide's title
+in the context Step and only the person's input in the transcript. When links
+change, the next new turn of a live session carries the context again, using the
+same guide. A resumed native session gets the context when it differs from what
+it was last given. Automation agent Chats take the same path. See
+[ADR 0032](adr/0032-chats-keep-their-first-workflow-guide.md).
 Agents change records only by running the CLI. At the end of a Turn, the core keeps
 the status moves and Activities attributed to it with the transcript. The host
 starts each harness process with the Chat's ID in `TICKETD_CHAT_ID` (only the ID);
@@ -805,7 +832,10 @@ embedded, Document, draft, Undo and Trash usage from one read snapshot. Literal
 filename/metadata search and in-use/unused filtering run in core before paging;
 current-ticket context ranks related files ahead of recent workspace uploads.
 Ranking never turns linked Document files into direct ticket associations.
-Desktop library and insertion search use this same query as the independent CLI.
+The insertion picker and CLI use this query. The Files view uses
+`Workspace::search_files` to group matches by display name, original filename or
+file ID first, then by matching ticket titles, ticket references and Plan names.
+Filename search within Quarantine keeps its storage scope and recovery actions.
 Display-name changes use `rename_attachment` and the retryable write interface;
 they never rewrite Markdown labels, original filenames, upload outcomes or bytes.
 
@@ -1090,6 +1120,8 @@ Record versions are outside the MVP. An editor may send the title, body or Docum
 
 Request IDs prevent repeated execution after a lost response; they do not prevent overwrites by different requests. Successful request outcomes are retained indefinitely in the MVP and included in backups. Replays return original results, not current ticket state.
 
+Plan wrap-up moves require the expected Plan assignment, which can be no Plan. The core checks it in the write transaction. If a move or its retry finds a different assignment, the entire batch rolls back. Retry returns the original outcome for any batch that already committed. Undo restores only tickets whose current assignment matches the move's destination and reports the tickets it skipped.
+
 ## Workspace and persistence
 
 One default workspace lives in the operating system's application-data directory, outside project checkouts. The database holds tickets, project registrations, Plans, Activities, tags, relationships, ticket history, and successful request outcomes. Project checkout paths locate repositories; they do not select a different database. Multiple selectable workspaces are outside the MVP.
@@ -1196,7 +1228,7 @@ no tracker clock, only a complete listing with no issues in its destination
 can clear the attempt as not created. A listing with issues can still supply
 candidates for review.
 
-Format 107 copies GitHub rules, refresh observations, ticket bindings, and
+Format 110 copies GitHub rules, refresh observations, ticket bindings, and
 original publication context from Source connections. It leaves ticket
 identity and authority in place. When legacy connections overlap, their
 observations remain separate until the account and filters match the selected

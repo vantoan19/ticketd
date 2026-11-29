@@ -16,18 +16,10 @@ export function useClosingOverlayRef<T extends HTMLElement>(
   ]);
   useLayoutEffect(() => {
     if (!element) return;
-    let pointerBeforeClose: string | null = null;
     const update = () => {
-      const closed = element.dataset.state === "closed";
-      element.toggleAttribute("inert", closed);
-      // DismissableLayer writes this inline, above the shared CSS fallback.
-      if (closed) {
-        pointerBeforeClose ??= element.style.getPropertyValue("pointer-events");
-        element.style.setProperty("pointer-events", "none");
-      } else if (pointerBeforeClose !== null) {
-        element.style.setProperty("pointer-events", pointerBeforeClose);
-        pointerBeforeClose = null;
-      }
+      // Inert blocks hit testing during exit. Radix owns the inline pointer
+      // styles that let an open modal receive clicks while it locks the body.
+      element.toggleAttribute("inert", element.dataset.state === "closed");
     };
     update();
     const observer = new MutationObserver(update);

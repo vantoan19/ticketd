@@ -22,6 +22,7 @@ mod github;
 mod github_integration;
 mod presentation;
 mod publication;
+mod refresh_activity;
 mod refresh_control;
 mod repository_routes;
 mod schedule;
@@ -70,8 +71,8 @@ pub use github_integration::{
     GithubReadiness, GithubRepository, GithubRepositoryRule, VerifiedGithubLogin, sign_in_github,
 };
 pub use presentation::{
-    FieldPresentation, IssueName, PullRequestLink, SignInGuidance, SourceDescription,
-    SourcePresentation, SummaryPart, TargetPresentation,
+    ConnectionLink, FieldPresentation, IssueName, PullRequestLink, SignInGuidance,
+    SourceDescription, SourcePresentation, SummaryPart, TargetPresentation,
 };
 pub use publication::{
     ActionKind, AttemptState, CandidateReason, ContentDifference, Eligibility, IneligibleReason,
@@ -79,6 +80,7 @@ pub use publication::{
     PublicationLocalData, PublicationPreview, PublicationReview, PublishOptions, PublishOutcome,
     PublishedIssue, Resolution, ResolutionAction, ResolveOptions,
 };
+pub use refresh_activity::SourceRefreshActivity;
 pub use refresh_control::{RefreshControl, RefreshProgress};
 pub use repository_routes::{SourceRepositoryProject, SourceRepositoryRoute};
 pub use schedule::{Clock, RefreshCoordinator, RefreshPolicy, Run, Skip, SystemClock};
@@ -114,6 +116,17 @@ pub struct SavedSource {
     pub secret_fields: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub session_secret_fields: Vec<String>,
+}
+
+/// Display data from the last verified connection configuration.
+#[derive(Clone, Default, Serialize)]
+pub struct SourceConnectionPresentation {
+    pub target_labels: std::collections::BTreeMap<String, String>,
+    pub open_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_plural: Option<String>,
 }
 
 /// The result of saving: what was stored and the discovery preview it was
@@ -637,6 +650,32 @@ impl Workspace {
         Ok(configured_sources(&self.connection)?
             .into_iter()
             .map(|source| source.saved)
+            .collect())
+    }
+
+    /// Uses the saved check result to label discovery targets without contacting the tracker.
+    pub fn source_connections_with_presentation(
+        &self,
+        engine: &Engine,
+    ) -> Result<Vec<(SavedSource, SourceConnectionPresentation)>, Error> {
+        Ok(configured_sources(&self.connection)?
+            .into_iter()
+            .map(|source| {
+                let target_labels = source.derived.publication.destination_labels;
+                let presentation = if let Ok(connector) = engine.connector(&source.saved.provider) {
+                    connector.connection_presentation(
+                        &source.site,
+                        &source.saved.config,
+                        target_labels,
+                    )
+                } else {
+                    SourceConnectionPresentation {
+                        target_labels,
+                        ..Default::default()
+                    }
+                };
+                (source.saved, presentation)
+            })
             .collect())
     }
 

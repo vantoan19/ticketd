@@ -10,7 +10,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Documents } from "./Documents";
 import { documents } from "./api";
 
-vi.mock("./api", () => ({
+vi.mock("./api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./api")>()),
   documents: {
     currentWork: vi.fn(),
     links: vi.fn().mockResolvedValue([[], []]),

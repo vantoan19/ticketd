@@ -149,6 +149,12 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "agents",
   },
   {
+    title: "Instructions",
+    description: "Tell agents how you work in this Workspace.",
+    keywords: "instructions guide workflow conventions",
+    section: "instructions",
+  },
+  {
     title: "Start ticketd when you sign in",
     description: "Scheduled Automations run only while ticketd is running.",
     keywords:
@@ -214,7 +220,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   {
     title: "Lists",
     description:
-      "In ticket lists and boards, the Inbox, Attachments, Documents and the Workspace graph. A list is one stop for Tab.",
+      "In ticket lists and boards, the Inbox, Files, Documents and the Workspace graph. A list is one stop for Tab.",
     keywords:
       "keyboard shortcuts keys hotkeys arrows enter space select home end divider resize",
     section: "keyboard-shortcuts",

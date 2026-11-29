@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { TestReads } from "@/lib/workspace-reads/testing";
 import {
   act,
   cleanup,
@@ -82,7 +83,9 @@ async function open(
       <ChatProvider>
         <StatusLineRegion>
           <Motion>
-            <ChatsView />
+            <TestReads>
+              <ChatsView />
+            </TestReads>
           </Motion>
         </StatusLineRegion>
       </ChatProvider>

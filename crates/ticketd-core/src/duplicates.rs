@@ -365,18 +365,10 @@ struct Facts {
     held: bool,
 }
 
-/// Orders references by device code, then by counter (`T-KQ9` before `T-KQ10`).
-fn number(reference: &str) -> (&str, i64) {
-    let counter = reference.trim_start_matches(|c: char| !c.is_ascii_digit());
-    (
-        &reference[..reference.len() - counter.len()],
-        counter.parse().unwrap_or(i64::MAX),
-    )
-}
-
 fn by_number(references: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut sorted: Vec<_> = references.into_iter().collect();
-    sorted.sort_by(|a, b| number(a).cmp(&number(b)));
+    sorted
+        .sort_by(|a, b| crate::device::reference_order(a).cmp(&crate::device::reference_order(b)));
     sorted
 }
 

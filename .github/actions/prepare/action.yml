@@ -19,6 +19,9 @@ inputs:
   nextest:
     description: Install the pinned cargo-nextest, which scripts/check rust uses to run the tests in shards.
     default: "false"
+  chromium:
+    description: Install Playwright Chromium and its system dependencies for browser tests.
+    default: "false"
   cache:
     description: >-
       Name of the Rust build this job shares with other jobs (clippy, test, build). Jobs and
@@ -88,6 +91,11 @@ runs:
           node_modules
           apps/*/node_modules
         key: ${{ steps.node-key.outputs.key }}
+
+    - name: Install Playwright Chromium and its system dependencies
+      if: inputs.chromium == 'true'
+      shell: bash
+      run: npm exec --offline -- playwright install --with-deps chromium
 
     - name: Install pinned Rust toolchain
       if: inputs.rust == 'true'

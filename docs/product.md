@@ -193,9 +193,28 @@ opens the graph to understand dependency chains.
   remembered locally.
 - **Ticket detail.** Description, Activities and history, links, hierarchy,
   dependencies, tags, Documents, attachments, evidence, reminder, and Chats.
-- **Plan view.** Member tickets as a List or Board, a Flow view of dependencies,
-  status counts, linked Documents, membership, and archive and reactivation.
-  Dependencies from outside the Plan appear as boundary nodes, not members.
+- **Plan view.** Opening a Plan starts on its Overview, which shows its purpose,
+  progress and linked Documents. Progress updates in one continuous track with
+  proportional status bands. The track opens member tickets beside the Overview
+  and shows status counts above 60 counted tickets. Start chat opens an editable
+  draft about the Plan. Work appears
+  under Needs you, In progress, Ready, Blocked, Held by source and Done. Tickets
+  held by their source still count toward progress. Reviews and active work
+  show the first sentence of their latest update. A paperclip opens attached
+  files. Ready favors tickets that unblock more Plan work and offers Start in
+  Chat while Chats are on. Blocked
+  names what each ticket waits on and folds above three tickets. Done starts
+  folded and keeps Canceled and Duplicate under Not counted. Switch to List,
+  Board or the dependency Flow for other ticket views. Dependencies from outside
+  the Plan appear as boundary nodes. A Plan can be archived and reactivated.
+  List folds Done by default and remembers the choice per Plan on this computer.
+  Shared parent or project labels are hidden when every displayed row has the same one.
+- **Plans.** Two-line rows show progress, current status words, and the latest
+  member change. Plans with reviews come first, then newest changes, with the
+  order held while the page is open. An orange dot marks reviews or a Plan
+  ready to wrap up. Otherwise a blue dot marks Plans that moved since the last
+  look on this computer. The sidebar also marks Plans with reviews. Archived rows
+  show how much work is left and offer Reactivate with Undo.
 - **Editor.** Descriptions, Activities, and Documents edit in place with Markdown
   shortcuts, slash commands, checklists, fenced code, simple GFM tables, and offline
   Mermaid diagrams. Markdown stays canonical, source editing is always available, and
@@ -233,6 +252,10 @@ prints the guide that matches the executable.
 
 - Most data commands print JSON on stdout. Diagnostics go to stderr. Runtime
   failures exit with status 1 and argument validation errors exit with status 2.
+- `ticketd instructions` and `ticketd instructions <topic>` print plain text,
+  like `ticketd skills get` and `ticketd document link`. Agents working in their
+  own terminal read the workflow guide before starting and read topic
+  instructions before that kind of work.
 - Agent mode never prompts. Multiline content comes from `--file`, `--body-file`,
   `--details-file`, or standard input (`-`) so it avoids shell quoting.
 - Agents use the CLI and core. They do not write SQL or treat Markdown exports as the
@@ -294,7 +317,7 @@ change`; an empty value clears it) or by a person in the reader's Edit mode. The
 - Capture opens an editor at once with no required field, autosaves, and creates
   nothing if left empty. Documents opens on **Current work** with pinned items above:
   the Documents of Active Plans and open tickets, one group per Plan, each Plan's spec
-  first, then "Open tickets", with "Finished work" and "No Plan or ticket" closed below
+  first, then "Open tickets" and "Instructions", with "Finished work" and "No Plan or ticket" closed below
   and read when opened. Recent (by recently opened, recently updated, or title) stays one
   click away; the view and which groups are open are remembered on this computer. Tags,
   pins, and links are optional.
@@ -318,6 +341,29 @@ change`; an empty value clears it) or by a person in the reader's Edit mode. The
   `search`, `pin`, `tag`, `trash`, `restore`, `link-ticket`, `create-ticket`, and
   reference queries).
 
+### Workspace instructions
+
+- Settings › AI › Instructions is where a person writes workflow guides and topic
+  instructions. Both are Markdown Documents with an autosaving editor and an
+  Instructions group in Documents.
+- A Workspace can keep several workflow guides, choose one for new Chats and
+  Automation runs, or choose No guide. The first guide is chosen when it is
+  created. New guides start with an editable outline for ticket types, the
+  Workspace's tags, workflows by type, and reporting to ticketd. Duplicating a
+  guide keeps its text in a new Document and leaves the choice as it was.
+- Trashing the chosen guide clears the choice and offers a Restore action.
+  Restoring brings the guide back for a person to choose. Undo immediately after
+  moving the chosen guide to Trash restores it and chooses it again.
+- Tickets, Updates, Documents, Files, Evidence and Plans each have space for one
+  set of instructions with three starter lines. Switching guides leaves topic
+  instructions in place. Agents read the latest instructions before work on
+  that topic. A topic's instructions take precedence over the guide for that
+  work, and the person's task takes precedence over both.
+- Document roles and the Workspace's guide choice sync through Google Drive and
+  S3. Concurrent guide choices appear in Needs review. If two desktops write
+  instructions for the same topic, one Document keeps the role and both keep
+  their content.
+
 ### Activities and activity details
 
 - One chronological ticket feed combines automatic history events and authored
@@ -337,9 +383,39 @@ change`; an empty value clears it) or by a person in the reader's Edit mode. The
 
 A Plan page shows its purpose, linked Documents, progress, and tickets. Set as spec
 selects an existing Document as the Plan's principal long-form entry point without
-copying it. Creating a ticket from inside a Plan makes it a member. The Flow view
-adds and removes blockers and rejects cycles. CLI: the `plan` command group, including
-`spec`, `document`, and `context`.
+copying it. Creating a ticket from inside a Plan makes it a member. Flow shows open
+tickets in Can start, After one step, and Later. Later appears when it has tickets.
+Outside blockers are named on the tickets that wait on them. The CLI's `plan`
+command group includes `spec`, `document`, and `context`.
+
+The Plan Overview shows when a ticket entered its current status and puts
+reviews that unblock the most work first, with longer waits breaking ties.
+The head links to the newest pull request attached as evidence to one of
+the Plan's tickets, when one exists.
+
+An active Plan without tickets shows how to start on Overview, Board, and
+Flow. Add tickets opens the existing ticket picker. With Chat enabled,
+Plan it with an agent opens New Chat with an editable draft that names the
+Plan and mentions its spec Document when available. The person sends the
+message when ready.
+
+An active Plan with tickets shows Ready to wrap up on the Overview when all
+tickets are closed or the only open tickets are waiting solely on tickets
+outside the Plan. Move opens the Plan picker for the remaining tickets.
+Archive Plan acts immediately, with Undo and Retry on the status line.
+
+The Overview's Files section groups direct Attachments by member ticket. Go
+through all opens a single viewer in Overview order. Each file names the
+ticket it came from and offers Open ticket. Archived Plans show the total and
+keep Go through all available.
+
+On an active Plan's Overview, Since you last looked shows the latest change
+for up to five tickets. It includes status changes, tickets joining the Plan,
+and the first sentence of authored updates. Each entry opens its ticket.
+The first successful activity read sets the baseline without showing older
+changes. The last look stays fixed during each visit. Leaving the Plan or
+closing the app saves the latest activity the Overview displayed on this
+computer, so changes that arrive after the display are still new on return.
 
 ### Context graph
 
@@ -408,8 +484,13 @@ display name. The per-file limit is 100 MiB.
 - Files attach to a ticket from its property rail, or insert into any editor as
   Markdown links (`ticketd://attachment/<workspace-id>/<attachment-id>`) by file
   selection, drop, or screenshot paste, with per-file progress, Cancel, and Retry.
-- The Attachments library searches names, filenames, IDs, and sizes, with All files,
-  In use, and Unused filters. Images, video, and audio preview locally. Drag an image or PDF to pan when it extends past the preview. A self-contained HTML report renders read-only and offline in the viewer, a PDF opens as pages with a page number, zoom and Fit, and a log or text file opens with line numbers, Find, Wrap lines and copy (the whole file up to 20 MB, otherwise its last 5 MB, and the viewer says which).
+- **Files** opens on Current work. It groups files from open tickets and Active Plans
+  by Plan, followed by Open tickets. A Document's files are current if the Document
+  belongs to an Active Plan or is linked to an open ticket. Finished work and
+  Unused are folded below. Unused shows its total size and offers Clean up. Recent
+  lists files newest first. Search shows matches by display name, original filename,
+  and file ID first, then the files of matching tickets and Plans. Images, video,
+  and audio preview locally. Drag an image or PDF to pan when it extends past the preview. A self-contained HTML report renders read-only and offline in the viewer, a PDF opens as pages with a page number, zoom and Fit, and a log or text file opens with line numbers, Find, Wrap lines and copy (the whole file up to 20 MB, otherwise its last 5 MB, and the viewer says which).
 - Cleanup is explicit and reversible: unused files move to quarantine, can be
   restored, and are removed only by a confirmed purge that rechecks every protecting
   reference (saved references, drafts, Undo, Trash).
@@ -630,7 +711,7 @@ below applies to both unless it names one.
   ended, the folder is missing, storage is full, offline, slowed down, a changed S3
   service, a missing AWS CLI, or any other failure) the same row carries the cause, says
   what is kept meanwhile ("3 changes are saved here and upload after you sign in") and
-  offers the one fix, the same as the sidebar status line. Below it, Computers lists the
+  offers the one fix, the same as the sidebar Sync status popup. Below it, Computers lists the
   computers that share the Workspace from the device registry as this computer last read
   it: this one first, with Rename…, then the others with their last change and ticket
   codes. A new name reaches the registry on the next run. Options set how often to check
@@ -641,7 +722,7 @@ below applies to both unless it names one.
   the storage (every minute by default), shortly after a save, and on Sync now. Exit
   makes a bounded attempt to upload pending changes. The CLI never contacts the
   storage; its changes upload when the desktop next runs. Local saving continues
-  through outages and expired authorization. The status line and its states work the
+  through outages and expired authorization. The Sync status popup and its states work the
   same for both storages and name the one in use.
 - **Conflicts.** Each desktop compares both sides with its last-synced copy. Different
   fields combine; tags and other sets combine additions and removals. If the same
@@ -713,7 +794,7 @@ Setup, IAM permissions and the lifecycle rule are in
   move a bucket on purpose, Disconnect, then connect again. A Workspace connected
   before this was remembered takes the profile's service the next time sync works.
 - **Ended sign-in.** When the AWS session ends (an IAM Identity Center session lasts
-  8 hours by default), the status line and the Workspace sync page show Sign in to AWS
+  8 hours by default), the Sync status popup and the Workspace sync page show Sign in to AWS
   again, with a Sign in button, and no dialog interrupts the person. Changes keep
   saving on this computer and upload after sign-in. Quitting does not wait on an ended
   session. A profile with static access keys has no session to end.
@@ -731,16 +812,20 @@ Setup, IAM permissions and the lifecycle rule are in
 ### Backup, restore, and export
 
 **Restore points.** The first time the desktop opens each day it saves a restore point
-of the Workspace in the background, checks it as a restore would, and keeps the last 7
-(Back up now in Settings adds one at once, with no file to choose; it counts among the
-7). They are kept on this computer, in a folder beside the Workspace file, and are never
-synced, never part of the Workspace and never inside a sync folder. The Workspace's
+of the Workspace in the background, checks it as a restore would, and keeps the last 7.
+Back up now in Settings or on the sidebar Sync status popup's Backups row adds one at
+once, with no file to choose, and counts among the 7. The Backups row shows the latest
+verified restore point, and its card shows the recent points and opens Backups & export.
+The popup and Settings both show when a daily or manual backup is running. Both show a
+daily backup failure while keeping the latest verified point available. Restore points
+stay on this computer in a folder beside the Workspace file. They are never synced,
+never part of the Workspace and never inside a sync folder. The Workspace's
 retained local files are kept once for all the points that hold them, so seven points
 cost about one copy of the files, and deleting an old point never removes a file a newer
 one needs. The copies saved before a restore or before an update that changes the
 Workspace format are listed with them under a label and are kept besides the 7. A point
 that fails its check is listed as one that can't be restored. Writing a point never
-holds up the window, and Back up now does not wait for it. Restoring one goes through
+holds up the window. Restoring one goes through
 the same review as restoring a file, which stays available as Restore from a file….
 
 `ticketd backup PATH` saves a consistent backup including every retained local file.
@@ -759,6 +844,18 @@ Claude Code, Codex or Antigravity harness with its own sign-in. ticketd detects 
 collect OAuth tokens, proxy model requests, or change billing. Settings › Agents lists
 the agents found on this computer, their readiness, and a fix for a missing sign-in.
 Opening an agent shows its sign-in, its program, and the choices last used in New Chat.
+
+The Agents group in the sidebar Sync status popup shows agent readiness and
+the ticketd skill on this computer. Codex and Claude Code read available
+subscription usage from their installed harness before any Chat starts. The
+row shows the most consumed current window and flags 80% or more. The details
+card shows the reported windows, including model-specific limits where the
+harness supplies them, their resets, and when usage was read. Use the row action
+to check usage again. When the harness has no windows to share, the row reads
+“Not reported.” Claude Code's `/usage` command also shows the limits available
+to that account. Account and usage details stay on this computer. A failed read
+keeps prior usage only when the harness confirms the same account. Antigravity
+shows its setup and skill status with usage marked “Not reported.”
 
 - **Identity.** A Chat is a standalone Workspace conversation that can start without a
   project or ticket and link to several projects, tickets, and Documents without being
@@ -784,6 +881,11 @@ Opening an agent shows its sign-in, its program, and the choices last used in Ne
   recent folders, a Scratch folder, and the system folder chooser. If a Chat's
   folder goes missing, it can continue in another Project checkout or a folder
   chosen through the system chooser.
+- **Workflow guide.** The guide in use goes with the first message of a new Chat,
+  including a Chat with no linked records or a Chat started by an Automation.
+  The Chat keeps that copy for later context sends. The context Step names the
+  guide and the transcript shows the person's own words. Chat context shows
+  whether the same Document's Markdown has changed since.
 - **Codex composer.** Type `$` to find enabled skills for the Chat's folder.
   Choosing a skill inserts its mention into the draft. At the start of a draft,
   `/` offers the model picker and, when available, the permissions picker.
@@ -812,6 +914,9 @@ Opening an agent shows its sign-in, its program, and the choices last used in Ne
   and files together. While a queued message is being edited, its original text and
   files stay saved in the queue and can be reopened after restarting ticketd. Saving
   the edited message replaces the original. Sent files can be saved from Chat history.
+- **Earlier messages.** As you scroll near the top of a Chat, earlier messages
+  load automatically and the message you're reading stays in place. If a page
+  fails to load, the transcript offers Retry.
 - **Working turns.** A turn's progress notes (what the harness says while it
   works) stay in the transcript as lines of its story, and the steps between two
   notes fold into one row each, such as "Read 6 files and ran 3 commands", with

@@ -162,6 +162,21 @@ impl Engine {
         self
     }
 
+    pub(super) fn observe_connection(
+        &self,
+        progress: impl Fn(Option<super::RefreshProgress>) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            connectors: self.connectors.clone(),
+            refresh: Some(
+                self.refresh
+                    .clone()
+                    .unwrap_or_default()
+                    .observe_connection(progress),
+            ),
+        }
+    }
+
     pub(super) fn refresh_control(&self) -> Option<&super::RefreshControl> {
         self.refresh.as_ref()
     }

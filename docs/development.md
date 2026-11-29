@@ -123,6 +123,34 @@ Clippy and tests, and frontend formatting, lint, types, and tests. For prose-onl
 iteration, use `npm exec -- markdownlint-cli2` and Prettier on the changed files;
 the complete check remains the handoff check. Report failures accurately.
 
+### Check the Instructions design
+
+The desktop visual check runs the real app in Playwright with a synthetic
+Workspace and a mocked desktop bridge. It covers Settings, the popup editor,
+Documents, and Chats in light and dark. The CLI and Chat host integration tests
+cover the commands and agent context shown in the explanatory design boards.
+
+```sh
+npm exec -- playwright install chromium
+npm run test:visual
+npm run test:visual -- --width 480
+```
+
+Use `npm exec -- playwright install webkit` and
+`npm run test:visual -- --browser webkit` for a WebKit pass. The runner prints
+the location of a fresh run directory under `target/` or the directory passed
+with `--output`. Each run directory names its browser and viewport width.
+The **Desktop visual checks** CI job uploads both themes as the
+`instructions-visual` artifact, including the available captures when a check
+fails.
+
+When an intended design change alters the layout, update the relevant section
+of [DESIGN.md](../DESIGN.md) and the measurement or interaction in
+[the browser check](../apps/desktop/visual/instructions.mjs). Run the check
+and review the before and after captures in both themes. The rendered geometry
+and console checks determine pass or fail. Keep the screenshots as review
+evidence.
+
 ### Scrub a developer Harness recording
 
 Run the scrubber on a finalized `.wire` file to create a JSONL fixture. New

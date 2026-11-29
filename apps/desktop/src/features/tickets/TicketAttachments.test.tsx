@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { beforeEach, afterEach, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
@@ -568,19 +569,15 @@ test("opening the middle file steps both ways, and Esc returns to the card that 
   const card = await screen.findByRole("button", { name: "beta.log" });
   card.focus();
   await user.click(card);
-  await screen.findByRole("dialog");
-  expect(screen.getByText("2 of 3")).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "Next file" }));
-  expect(
-    await screen.findByRole("heading", { name: "gamma.log" }),
-  ).toBeTruthy();
-  expect(screen.getByText("3 of 3")).toBeTruthy();
+  const viewer = await screen.findByRole("dialog", { name: "beta.log" });
+  expect(within(viewer).getByText("2 of 3")).toBeTruthy();
+  await user.click(within(viewer).getByRole("button", { name: "Next file" }));
+  expect(await screen.findByRole("dialog", { name: "gamma.log" })).toBe(viewer);
+  expect(within(viewer).getByText("3 of 3")).toBeTruthy();
   await user.keyboard("k");
   await user.keyboard("k");
-  expect(
-    await screen.findByRole("heading", { name: "alpha.log" }),
-  ).toBeTruthy();
-  expect(screen.getByText("1 of 3")).toBeTruthy();
+  expect(await screen.findByRole("dialog", { name: "alpha.log" })).toBe(viewer);
+  expect(within(viewer).getByText("1 of 3")).toBeTruthy();
   // The card of the file the viewer was opened from, not the one shown last.
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

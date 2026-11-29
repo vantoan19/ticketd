@@ -981,6 +981,86 @@ fn a_synced_ticket_without_a_connection_uses_its_cached_provider_and_allows_take
 }
 
 #[test]
+fn activity_follows_the_saved_connection_selected_by_the_coordinator() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("workspace.sqlite3");
+    let open = || Workspace::open(&path);
+    let remote = fake_source::FakeSource::default();
+    remote.0.lock().unwrap().account_from_assignee = true;
+    let mut engine = Engine::new();
+    engine.register(Box::new(remote.clone())).unwrap();
+    let mut workspace = open().unwrap();
+    for (account, repository) in [("alice", "owner/alice"), ("bob", "owner/bob")] {
+        workspace
+            .add_source_connection(&engine, "fake", None, None, &values(account, repository))
+            .unwrap();
+    }
+    drop(workspace);
+    let coordinator = RefreshCoordinator::new(
+        std::sync::Arc::new(TestClock::default()),
+        RefreshPolicy::default(),
+    );
+    let activity = coordinator.activity();
+    {
+        let activity = activity.clone();
+        let mut remote = remote.0.lock().unwrap();
+        remote
+            .issues
+            .insert(1, fake_source::issue_in("owner/alice", 1, "First"));
+        remote
+            .issues
+            .insert(2, fake_source::issue_in("owner/bob", 2, "Second"));
+        remote
+            .matching_by_repository
+            .insert("owner/alice".into(), vec![1]);
+        remote
+            .matching_by_repository
+            .insert("owner/bob".into(), vec![2]);
+        remote.before_conversation.insert(
+            1,
+            std::sync::Arc::new({
+                let activity = activity.clone();
+                move || {
+                    assert_eq!(
+                        activity.borrow().connections.keys().collect::<Vec<_>>(),
+                        ["fake"]
+                    );
+                }
+            }),
+        );
+        remote.before_conversation.insert(
+            2,
+            std::sync::Arc::new(move || {
+                assert_eq!(
+                    activity.borrow().connections.keys().collect::<Vec<_>>(),
+                    ["fake-2"]
+                );
+            }),
+        );
+    }
+
+    let Run::Ran(first) = coordinator.tick(&engine, &open).unwrap() else {
+        panic!("first connection must be due on startup");
+    };
+    assert_eq!(first.imported.len(), 1);
+    assert_eq!(activity.borrow().finished, 1);
+    assert!(activity.borrow().connections.is_empty());
+    let second = coordinator
+        .refresh_connection_now(&engine, &open, Some("fake-2"), None)
+        .unwrap();
+    assert_eq!(second.imported.len(), 1);
+    assert_eq!(activity.borrow().finished, 2);
+    assert!(activity.borrow().connections.is_empty());
+
+    remote.0.lock().unwrap().before_conversation.remove(&2);
+    coordinator
+        .refresh_now(&engine, &open, Some(&second.imported[0]))
+        .unwrap();
+    assert_eq!(activity.borrow().finished, 2);
+    assert!(activity.borrow().connections.is_empty());
+}
+
+#[test]
 fn a_staggered_second_connection_runs_while_the_first_is_rate_limited() {
     let remote = fake_source::FakeSource::default();
     remote.0.lock().unwrap().account_from_assignee = true;

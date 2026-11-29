@@ -41,7 +41,7 @@ list, with optional filters per repository. Routing uses the
 [Project remote](0021-route-external-tickets-to-projects-by-project-remote.md).
 Source extensions keep their connections.
 
-Workspace format 107 consolidates GitHub connections without changing ticket
+Workspace format 110 consolidates GitHub connections without changing ticket
 identity or authority. Discovery filters and refresh coverage stay specific to
 each repository. Publication recovery retains the original site, account
 identity, and tracker clock. The format step saves legacy account and rule

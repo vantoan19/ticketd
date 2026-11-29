@@ -13,10 +13,12 @@ mod setup;
 
 pub use crate::sync_files::MAX_FILE_BYTES;
 pub use attachments::{AttachmentAvailability, AttachmentAvailabilityState, AttachmentDownloads};
+pub(crate) use capture::mark_dirty;
 pub(crate) use capture::migrate_source_observation_capture;
 pub use capture::{DirtyRecord, RecordKind};
 pub use engine::{
     SyncChoice, SyncConflict, SyncConflictField, SyncNotice, SyncNoticeKind, SyncResolution,
+    SyncUploadProgress,
 };
 pub(crate) use engine::{migrate_source_state_conflicts, removed_by_sync};
 pub use setup::{

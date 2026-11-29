@@ -318,40 +318,46 @@ try {
   ).click();
   await browser.waitUntil(() => run("show", evidence.reference).trashed, {
     timeout: 10000,
-    timeoutMsg: "Move to Trash did not save",
+    timeoutMsg: "Moving the evidence ticket to Trash did not save",
   });
-  await (
-    await (
-      await browser.$('nav[aria-label="Trash and settings"]')
-    ).$('button[aria-label="Trash"]')
-  ).click();
-  // The previous list can still contain the same row while Trash is loading.
-  // This fixture has exactly one trashed ticket.
-  await browser.waitUntil(
-    () =>
-      browser.execute((reference) => {
-        const rows = document.querySelectorAll(
-          ".ticket-rows button[data-ticket-reference]",
-        );
-        return (
-          rows.length === 1 &&
-          rows[0].getAttribute("data-ticket-reference") === reference
-        );
-      }, evidence.reference),
-    { timeout: 10000, timeoutMsg: "Trash did not show the moved ticket" },
+  const trash = await (
+    await browser.$('nav[aria-label="Workspace controls"]')
+  ).$('button[aria-label="Trash"]');
+  await trash.click();
+  // The outgoing list can still contain the evidence row during navigation.
+  const trashList = await browser.$(
+    '//section[@aria-labelledby="tickets-heading"][.//h1[normalize-space(.)="Trash"]]',
   );
-  await (await ticketRow(evidence.title)).click();
+  await trashList.waitForDisplayed({ timeout: 10000 });
+  const trashedRow = await trashList.$(
+    `.ticket-rows button[data-ticket-reference="${evidence.reference}"]`,
+  );
+  await trashedRow.waitForDisplayed({ timeout: 10000 });
+  await trashedRow.waitForStable({ timeout: 10000 });
+  await trashedRow.waitForClickable({ timeout: 10000 });
+  await trashedRow.click();
+  const trashedReference = await browser.$(
+    'section[aria-labelledby="detail-heading"] #detail-heading',
+  );
+  await trashedReference.waitForDisplayed({ timeout: 10000 });
+  await browser.waitUntil(
+    async () => (await trashedReference.getText()) === evidence.reference,
+    {
+      timeout: 10000,
+      timeoutMsg: "The evidence ticket did not open from the Trash list",
+    },
+  );
   const restoreActions = await ticketActions();
-  await restoreActions.waitForDisplayed({
-    timeout: 10000,
-    timeoutMsg: "The ticket in Trash did not open",
-  });
+  await restoreActions.waitForClickable({ timeout: 10000 });
   await restoreActions.click();
   await (await browser.$('//*[@role="menuitem" and text()="Restore"]')).click();
-  await browser.waitUntil(() => !run("show", evidence.reference).trashed, {
-    timeout: 10000,
-    timeoutMsg: "Restore did not save",
-  });
+  await browser.waitUntil(
+    () => run("show", evidence.reference).trashed === false,
+    {
+      timeout: 10000,
+      timeoutMsg: "Restoring the evidence ticket did not save",
+    },
+  );
   assert.equal(
     run("show", evidence.reference).parent.reference,
     outcome.reference,

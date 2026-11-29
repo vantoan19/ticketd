@@ -4,10 +4,11 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::io::{Read, Write};
 use ticketd_core::{
     ActivityPatch, Availability, BatchOperation, ContextOptions, DocumentPatch, EvidenceInput,
-    EvidenceKind, ProjectRemoteChange, Status, TicketFilter, TicketPatch, Workspace, WriteRequest,
-    WriteResult,
+    EvidenceKind, InstructionTopic, ProjectRemoteChange, Status, TicketFilter, TicketPatch,
+    Workspace, WriteRequest, WriteResult,
 };
 
+mod instructions;
 mod output;
 mod skills;
 mod source_refresh;
@@ -408,6 +409,11 @@ enum DocumentCommand {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Read the workflow guide in use or the current instructions for one topic
+    Instructions {
+        /// Choose tickets, updates, documents, files, evidence or plans
+        topic: Option<InstructionTopic>,
+    },
     /// Manage workspace file snapshots without the desktop running
     Attachment {
         #[command(subcommand)]
@@ -1692,6 +1698,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         return run_source_connection(&mut workspace, &id, operation, output);
     }
     let text = match command {
+        Command::Instructions { topic } => instructions::read(&workspace, topic)?,
         Command::Attachment { command } => attachment_command(&mut workspace, command)?,
         Command::Document { command } => match command {
             DocumentCommand::References { id, offset } => {
@@ -1864,13 +1871,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                         "provide --title, --clear-title, --summary, --body or --body-file".into(),
                     );
                 }
-                match request_id {
-                    None => serde_json::to_string(&workspace.change_document(&id, patch)?)?,
-                    Some(request) => bare(
-                        workspace
-                            .write(Some(&request), WriteRequest::ChangeDocument { id, patch })?,
-                    )?,
-                }
+                bare(workspace.write_from_cli(
+                    request_id.as_deref(),
+                    WriteRequest::ChangeDocument { id, patch },
+                )?)?
             }
         },
         Command::Reminder { command } => match command {
@@ -1954,7 +1958,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         Command::Write { file, request_id } => {
             let input = read_content(None, Some(file))?.ok_or("missing request")?;
             let request: WriteRequest = serde_json::from_str(&input)?;
-            serde_json::to_string(&workspace.write(request_id.as_deref(), request)?)?
+            serde_json::to_string(&workspace.write_from_cli(request_id.as_deref(), request)?)?
         }
         Command::Batch { file } => {
             let reader: Box<dyn Read> = if file == "-" {
@@ -3115,20 +3119,27 @@ fn attachment_command(
             related_ticket,
             limit,
             offset,
-        } => serde_json::to_string(&workspace.search_attachments(
-            &ticketd_core::AttachmentQuery {
-                search,
-                state: match state {
-                    AttachmentStateArg::All => ticketd_core::AttachmentState::All,
-                    AttachmentStateArg::InUse => ticketd_core::AttachmentState::InUse,
-                    AttachmentStateArg::Unused => ticketd_core::AttachmentState::Unused,
-                    AttachmentStateArg::Quarantined => ticketd_core::AttachmentState::Quarantined,
-                },
-                ticket: related_ticket,
-                limit,
-                offset,
-            },
-        )?)?,
+        } => {
+            let rows: Vec<_> = workspace
+                .search_attachments(&ticketd_core::AttachmentQuery {
+                    search,
+                    state: match state {
+                        AttachmentStateArg::All => ticketd_core::AttachmentState::All,
+                        AttachmentStateArg::InUse => ticketd_core::AttachmentState::InUse,
+                        AttachmentStateArg::Unused => ticketd_core::AttachmentState::Unused,
+                        AttachmentStateArg::Quarantined => {
+                            ticketd_core::AttachmentState::Quarantined
+                        }
+                    },
+                    ticket: related_ticket,
+                    limit,
+                    offset,
+                })?
+                .into_iter()
+                .map(output::AttachmentSearchRow::from)
+                .collect();
+            serde_json::to_string(&rows)?
+        }
         AttachmentCommand::Rename {
             id,
             display_name,

@@ -2,7 +2,10 @@ import type { GithubIntegration } from "@/lib/api/github";
 import type { SourceEntry, SourceStatus } from "@/lib/api/sources";
 import type { SyncStatus } from "@/lib/sync-api";
 import type { UpdateSnapshot } from "@/features/updates/client";
-import { connectionState } from "@/features/sync/sync-recovery";
+import {
+  statusRow,
+  workspaceSyncNeedsReview,
+} from "@/features/sync/sync-recovery";
 import { sourceRows } from "@/features/settings/sources/source-rows";
 import type { SettingsSectionId } from "@/features/settings/settings-sections";
 
@@ -56,9 +59,10 @@ export function syncNeedsYou(status: SyncStatus | null): status is SyncStatus {
   return (
     status !== null &&
     status.connection === "connected" &&
-    !!status.recovery &&
-    status.recovery !== "offline" &&
-    status.recovery !== "rate_limited"
+    (workspaceSyncNeedsReview(status) ||
+      (!!status.recovery &&
+        status.recovery !== "offline" &&
+        status.recovery !== "rate_limited"))
   );
 }
 
@@ -97,7 +101,7 @@ export function deriveNeeds(input: NeedInputs): Need[] {
     needs.push({
       kind: "sync",
       page: "workspace-sync",
-      mark: connectionState(input.sync).label,
+      mark: statusRow(input.sync, 0).label,
       opens: true,
     });
   if (input.needsSetup["command-line"])

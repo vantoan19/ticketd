@@ -143,11 +143,14 @@ class FakeQuery {
   }
 }
 
-function harness(writable: () => Promise<void> = async () => {}) {
+function harness(
+  writable: () => Promise<void> = async () => {},
+  configureQuery: (fake: FakeQuery) => FakeQuery = (fake) => fake,
+) {
   const events: BridgeEvent[] = [];
   const queries: FakeQuery[] = [];
   const query: QueryFn = ({ prompt, options }) => {
-    const fake = new FakeQuery(prompt, options);
+    const fake = configureQuery(new FakeQuery(prompt, options));
     queries.push(fake);
     return fake;
   };
@@ -295,6 +298,157 @@ describe("options", () => {
     ]);
     // Nothing was handed to the SDK as a message.
     expect(h.named("input_handed_to_sdk")).toHaveLength(0);
+  });
+});
+
+describe("usage", () => {
+  it("reads plan windows before delivering any input to Claude Code", async () => {
+    const usage = vi.fn(async () => ({
+      subscription_type: "max",
+      rate_limits_available: true,
+      rate_limits: {
+        five_hour: { utilization: 64, resets_at: "2026-11-29T09:00:00Z" },
+        seven_day: { utilization: 31.5, resets_at: null },
+        model_scoped: [{ display_name: "Fable", utilization: 12 }],
+      },
+      session: { total_cost_usd: 0 },
+      behaviors: { private: "unused" },
+    }));
+    let input: Promise<unknown> | undefined;
+    const h = harness(undefined, (fake) => {
+      input = fake.readInput().catch(() => "stream closed without input");
+      return Object.assign(fake, {
+        accountInfo: async () => ({
+          email: "sample@example.com",
+          subscriptionType: "max",
+          organization: "unused",
+        }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: usage,
+      });
+    });
+    await h.send({ cmd: "usage", claude_executable: CLAUDE });
+    expect(h.named("usage")).toEqual([
+      {
+        v: 1,
+        id: "c1",
+        event: "usage",
+        state: "reported",
+        account: "sample@example.com",
+        plan: "Max",
+        windows: [
+          { label: "Session", used_percent: 64, resets_at: 1795942800 },
+          { label: "Weekly", used_percent: 31.5, resets_at: null },
+          { label: "Fable weekly", used_percent: 12, resets_at: null },
+        ],
+      },
+    ]);
+    expect(usage).toHaveBeenCalledWith({ skipBehaviors: true });
+    expect(h.queries[0]?.closed).toBe(true);
+    expect(await input).toBe("stream closed without input");
+  });
+
+  it("reports no windows when this SDK is missing the experimental method", async () => {
+    const h = harness();
+    await h.send({ cmd: "usage", claude_executable: CLAUDE });
+    expect(h.named("usage")).toMatchObject([
+      { state: "not_reported", windows: [] },
+    ]);
+    expect(h.queries[0]?.closed).toBe(true);
+  });
+
+  it("keeps only reported windows and prefers the named model bucket", async () => {
+    const h = harness(undefined, (fake) =>
+      Object.assign(fake, {
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET:
+          async () => ({
+            subscription_type: "pro",
+            rate_limits_available: true,
+            rate_limits: {
+              five_hour: { utilization: null },
+              seven_day: { utilization: -5 },
+              seven_day_sonnet: { utilization: 100 },
+              seven_day_opus: { utilization: 101 },
+              model_scoped: [
+                {
+                  display_name: "Sonnet",
+                  utilization: 83,
+                  resets_at: "2026-11-29T12:00:00+03:00",
+                },
+                {
+                  display_name: "Fable",
+                  utilization: 0,
+                  resets_at: "tomorrow",
+                },
+                { display_name: " ", utilization: 100 },
+              ],
+            },
+          }),
+      }),
+    );
+    await h.send({ cmd: "usage", claude_executable: CLAUDE });
+    expect(h.named("usage")).toMatchObject([
+      {
+        state: "reported",
+        account: null,
+        plan: "Pro",
+        windows: [
+          { label: "Sonnet weekly", used_percent: 83, resets_at: 1795942800 },
+          { label: "Fable weekly", used_percent: 0, resets_at: null },
+        ],
+      },
+    ]);
+  });
+
+  it("keeps account metadata when the signed-in plan does not report limits", async () => {
+    const h = harness(undefined, (fake) =>
+      Object.assign(fake, {
+        accountInfo: async () => ({
+          email: "sample@example.com",
+          subscriptionType: "team",
+        }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET:
+          async () => ({
+            rate_limits_available: false,
+            rate_limits: null,
+          }),
+      }),
+    );
+    await h.send({ cmd: "usage", claude_executable: CLAUDE });
+    expect(h.named("usage")).toMatchObject([
+      {
+        state: "not_reported",
+        account: "sample@example.com",
+        plan: "Team",
+        windows: [],
+      },
+    ]);
+  });
+
+  it("keeps the verified account when usage fails without forwarding the SDK error", async () => {
+    const h = harness(undefined, (fake) =>
+      Object.assign(fake, {
+        accountInfo: async () => ({
+          email: "verified@example.com",
+          subscriptionType: "team",
+        }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => {
+          throw new Error("The request failed for sample@example.com");
+        },
+      }),
+    );
+    await h.send({ cmd: "usage", claude_executable: CLAUDE });
+    expect(h.named("usage")).toEqual([
+      {
+        v: 1,
+        event: "usage",
+        id: "c1",
+        state: "unavailable",
+        account: "verified@example.com",
+        plan: "Team",
+        windows: [],
+      },
+    ]);
+    expect(h.queries[0]?.closed).toBe(true);
   });
 });
 

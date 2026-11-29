@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useEffectEvent,
@@ -30,9 +31,9 @@ export type ChatFeature = {
   workspaceGeneration?: number;
   /** The last clicked Chat notification; `n` rises with each click. */
   openRequest: { request: OpenRequest; n: number } | null;
-  /** The last Chat asked for from a ticket; `n` rises with each request. */
+  /** The last Chat asked for from another view; `n` rises with each request. */
   chatRequest: { request: ChatRequest; n: number } | null;
-  /** Shows a Chat, or New Chat about a ticket, on the Chats screen. */
+  /** Shows a Chat or starts New Chat on the Chats screen. */
   requestChat: (request: ChatRequest) => void;
   replaceWorkspace?: () => void;
 };
@@ -127,6 +128,11 @@ export function useLinkedChats(link: LinkRef | null) {
   };
 }
 
+export type ChatHistoryRead = {
+  loading: boolean;
+  error?: FailureDescription;
+};
+
 /**
  * One open Chat: a snapshot, then the ordered changes after it. A gap or a
  * resync marker reopens the Chat for a fresh snapshot rather than patching
@@ -136,11 +142,9 @@ export function useChat(id: string) {
   const client = useChatClient();
   const [snapshot, setSnapshot] = useState<ChatSnapshot | null>(null);
   const [error, setError] = useState<FailureDescription | null>(null);
-  const [history, setHistory] = useState<{
-    id: string;
-    loading: boolean;
-    error?: FailureDescription;
-  } | null>(null);
+  const [history, setHistory] = useState<
+    (ChatHistoryRead & { id: string }) | null
+  >(null);
   const commands = useRef<{
     loadEarlier: () => void;
     retry: () => void;
@@ -167,7 +171,16 @@ export function useChat(id: string) {
           latest = opened;
           setSnapshot(opened);
           setError(null);
-          setHistory(null);
+          // A reconnect may finish after a failed page. Keep its Retry visible.
+          // A fresh idle state lets the observer check again after any reconnect.
+          setHistory((current) =>
+            !loadEarlier &&
+            opened.earlier &&
+            current?.id === id &&
+            current.error
+              ? current
+              : { id, loading: false },
+          );
 
           let unsubscribe: (() => void) | undefined;
           const stop = () => {
@@ -232,11 +245,12 @@ export function useChat(id: string) {
       stopFeed?.();
     };
   }, [client, id]);
+  const loadEarlier = useCallback(() => commands.current?.loadEarlier(), []);
   return {
     snapshot: snapshot?.chat.id === id ? snapshot : null,
     error,
     retry: () => commands.current?.retry(),
     history: history?.id === id ? history : null,
-    loadEarlier: () => commands.current?.loadEarlier(),
+    loadEarlier,
   };
 }

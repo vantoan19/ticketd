@@ -1,3 +1,4 @@
+import { attachmentBrowseFixture } from "@/test/bridge-defaults";
 import { useState } from "react";
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
@@ -13,6 +14,7 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { syncReview, type Availability } from "@/lib/sync-review-api";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "@/features/attachments/AttachmentLibrary";
 import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
 import { TicketFiles } from "@/features/tickets/TicketFiles";
@@ -66,16 +68,10 @@ beforeEach(() => {
     );
   });
   vi.mocked(invoke).mockImplementation(async (command) => {
-    if (command === "search_attachments")
-      return files.map((attachment) => ({
-        attachment,
-        related: false,
-        usage: {
-          eligible: false,
-          legacy_drafts_pending: false,
-          protections: [],
-        },
-      }));
+    if (command === "browse_attachments")
+      return files.map((attachment) =>
+        attachmentBrowseFixture(attachment, "file"),
+      );
     if (command === "ticket_attachments") return files;
     if (command === "attachment_workspace_id") return "workspace";
     if (command === "sync_settings")
@@ -106,7 +102,8 @@ afterEach(async () => {
 });
 
 test("the library's rows say what is on this desktop and offer Download", async () => {
-  render(<AttachmentLibrary />);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   expect(await screen.findByText(/Not downloaded/)).toBeTruthy();
   expect(
     screen
@@ -213,7 +210,7 @@ test("a download on open that fails says why and leaves Download", async () => {
   mode = "on_open";
   vi.mocked(syncReview.download).mockRejectedValue(new Error("offline"));
   render(<AttachmentPreview target={{ id: "a" }} onClose={() => {}} />);
-  await revealFailureDetails();
+  await revealFailureDetails(await screen.findByRole("alert"));
   expect(screen.getByText("offline")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   expect(syncReview.download).toHaveBeenCalledTimes(1);
@@ -314,6 +311,105 @@ test("a download on open is tried once per file, and its failure stays with the 
   expect(syncReview.download).toHaveBeenCalledTimes(2);
 });
 
+test.each([
+  {
+    scenario:
+      "ignores a settings failure after leaving and returning to the manually downloaded file",
+    revisit: true,
+    manualFile: "a",
+    onOpen: false,
+    downloads: ["a"],
+  },
+  {
+    scenario: "ignores a settings failure during the same manual visit",
+    revisit: false,
+    manualFile: "a",
+    onOpen: false,
+    downloads: ["a"],
+  },
+  {
+    scenario:
+      "skips a second download when settings enable it after a manual download",
+    revisit: false,
+    manualFile: "a",
+    onOpen: true,
+    downloads: ["a"],
+  },
+  {
+    scenario:
+      "downloads the previous file on open even after another file was downloaded manually",
+    revisit: false,
+    manualFile: "b",
+    onOpen: true,
+    downloads: ["b", "a"],
+  },
+])(
+  "a pending automatic download $scenario",
+  async ({ revisit, manualFile, onOpen, downloads }) => {
+    states = states.map((item) =>
+      item.id === "b"
+        ? { ...item, state: "not_downloaded", progress: null }
+        : item,
+    );
+    let resolveSettings!: (settings: unknown) => void;
+    let rejectSettings!: (reason: Error) => void;
+    const settings = new Promise((resolve, reject) => {
+      resolveSettings = resolve;
+      rejectSettings = reject;
+    });
+    const served = vi.mocked(invoke).getMockImplementation()!;
+    let settingsReads = 0;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "sync_settings" && settingsReads++ === 0) return settings;
+      if (command === "attachment_preview") {
+        const shown = files.find(
+          (item) => args && "id" in args && item.id === args.id,
+        );
+        const downloaded =
+          states.find((item) => item.id === shown?.id)?.state === "downloaded";
+        return {
+          attachment: shown,
+          status: downloaded ? "available" : "missing",
+          media_type: "video/mp4",
+          message: null,
+          can_open: downloaded,
+          usage: { total: 0, entries: [], legacy_drafts_pending: false },
+        };
+      }
+      return served(command, args);
+    });
+    vi.mocked(syncReview.download).mockImplementation(async (id) => {
+      states = states.map((item) =>
+        item.id === id
+          ? { ...item, state: "downloaded", progress: null }
+          : item,
+      );
+    });
+    const preview = (id: string) => (
+      <AttachmentPreview target={{ id }} onClose={() => {}} />
+    );
+    const view = render(preview("a"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("sync_settings"));
+    if (revisit) {
+      view.rerender(preview("c"));
+      await screen.findByRole("dialog", { name: "report.md" });
+    }
+    view.rerender(preview(manualFile));
+    fireEvent.click(await screen.findByRole("button", { name: /^Download/ }));
+    const manualName = files.find(({ id }) => id === manualFile)!.display_name;
+    await screen.findByLabelText(manualName, { selector: "video" });
+
+    await act(async () => {
+      if (onOpen) {
+        mode = "on_open";
+        resolveSettings(await served("sync_settings"));
+      } else rejectSettings(new Error("offline"));
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(vi.mocked(syncReview.download).mock.calls.flat()).toEqual(downloads);
+  },
+);
+
 test("availability that cannot be read again keeps what was last known", async () => {
   const ticket = { id: "t", reference: "T-KQ12", trashed: false } as Ticket;
   // Nothing is downloading, so only a change can make availability be read again.
@@ -380,7 +476,7 @@ test("a download the runs gave up on shows Couldn’t download with Retry and De
     expect(
       screen.getByRole<HTMLButtonElement>("button", { name }).disabled,
     ).toBe(true);
-  await revealFailureDetails();
+  await revealFailureDetails(await screen.findByRole("alert"));
   expect(screen.getByText("the storage did not answer")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(syncReview.download).toHaveBeenCalledWith("a"));

@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useSourceConnectionRefresh } from "./useSourceConnectionRefresh";
 import { useTicketBoard } from "./useTicketBoard";
 import { useBoardStatus } from "./useBoardStatus";
 import {
@@ -162,7 +163,7 @@ export function useTicketWorkspace(
   const [sourceCounts, setSourceCounts] = useState<SourceCounts | null>(null);
   // What the core persisted about each source's freshness, and whether a refresh
   // (startup, periodic or explicit) is running. Kept when a read fails, so a
-  // transient error never blanks the footer or claims a refresh succeeded.
+  // transient error never blanks the sync popup or claims a refresh succeeded.
   const [
     {
       health: sourceHealth,
@@ -410,6 +411,10 @@ export function useTicketWorkspace(
       );
     },
     [],
+  );
+  const connectionRefreshes = useSourceConnectionRefresh(
+    sourceHealth.sources,
+    readSourceHealth,
   );
   useEffect(() => {
     void readSourceHealth();
@@ -702,6 +707,7 @@ export function useTicketWorkspace(
     sourceConnectionsChanged,
     sourceRefresh,
     sourceHealth,
+    connectionRefreshes,
     verifiedCredentials,
     sourceHealthReadFailure,
     readSourceHealth,

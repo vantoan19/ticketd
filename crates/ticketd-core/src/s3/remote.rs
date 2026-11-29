@@ -45,6 +45,7 @@ fn subfolder(kind: RemoteKind) -> &'static str {
     match kind {
         RemoteKind::Ticket => "tickets",
         RemoteKind::Document => "documents",
+        RemoteKind::WorkspaceInstructions => "workspace_instructions",
         RemoteKind::Plan => "plans",
         RemoteKind::Project => "projects",
         RemoteKind::Automation => "automations",
@@ -64,6 +65,7 @@ fn extension(kind: RemoteKind) -> &'static str {
         | RemoteKind::Plan
         | RemoteKind::Project
         | RemoteKind::Automation
+        | RemoteKind::WorkspaceInstructions
         | RemoteKind::AutomationAgent => ".md",
     }
 }
@@ -77,6 +79,7 @@ fn content_type(kind: RemoteKind) -> &'static str {
         | RemoteKind::Plan
         | RemoteKind::Project
         | RemoteKind::Automation
+        | RemoteKind::WorkspaceInstructions
         | RemoteKind::AutomationAgent => "text/markdown",
     }
 }

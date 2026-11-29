@@ -3,7 +3,7 @@ title: CLI reference
 description: Find the command for tickets, relationships, Documents, Plans and workspace operations.
 ---
 
-Most workspace commands print JSON on stdout. `ticketd document link TARGET` prints a Markdown link that you can paste into a Document. `ticketd skills get` prints the guide as text. Run `ticketd COMMAND --help` for a command's arguments and flags. On failure, check stderr and the nonzero exit code.
+Most workspace commands print JSON on stdout. `ticketd document link TARGET` prints a Markdown link that you can paste into a Document. `ticketd skills get`, `ticketd instructions` and `ticketd instructions TOPIC` print plain text. Run `ticketd COMMAND --help` for a command's arguments and flags. On failure, check stderr and the nonzero exit code.
 
 ## Tickets
 
@@ -58,12 +58,14 @@ Most workspace commands print JSON on stdout. `ticketd document link TARGET` pri
 | `write FILE` | Execute one JSON write request. With `--request-id`, a retry is safe. |
 | `batch FILE` | Apply a JSON array of operations [atomically](/docs/agents/batches).  |
 
-## Bundled guides and files
+## Guides and files
 
-| Command                                       | Does                                                                  |
-| --------------------------------------------- | --------------------------------------------------------------------- |
-| `skills list`, `skills get`, `skills install` | Read the built-in guides or install the agent discovery skill.        |
-| `attachment`                                  | Add and inspect local file snapshots and authorized Drive references. |
+| Command                                       | Does                                                                                 |
+| --------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `skills list`, `skills get`, `skills install` | Read the built-in guides or install the agent discovery skill.                       |
+| `instructions`                                | Read the workflow guide in use and find topic instructions.                          |
+| `instructions TOPIC`                          | Read current instructions for tickets, updates, documents, files, evidence or plans. |
+| `attachment`                                  | Add and inspect local file snapshots and authorized Drive references.                |
 
 ## Workspace
 

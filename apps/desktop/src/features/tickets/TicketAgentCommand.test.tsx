@@ -58,8 +58,8 @@ test("what the command sends reads as the label and a sub-agent's name opens its
             projects={[]}
             plans={[]}
           />
+          <ChatsView />
         </TestReads>
-        <ChatsView />
       </ChatProvider>
     </ChatClientContext>,
   );

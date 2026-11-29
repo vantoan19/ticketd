@@ -20,7 +20,7 @@ use ticketd_core::{
     sync::{
         AttachmentAvailability, AttachmentDownload, MAX_FILE_BYTES, S3Binding, SetupOptions,
         SyncChoice, SyncConflict, SyncConnection, SyncDevice, SyncItem, SyncNotice, SyncProvider,
-        SyncRecovery, SyncResolution, SyncSettings, SyncStatus,
+        SyncRecovery, SyncResolution, SyncSettings, SyncStatus, SyncUploadProgress,
         remote::{RemoteError, RemoteKey, RemoteKind, RemoteRevision, RemoteStorage},
     },
 };
@@ -243,6 +243,29 @@ fn display(workspace: &Workspace, value: Option<&SyncValue>) -> String {
     }
 }
 
+fn display_guide(workspace: &Workspace, value: Option<&SyncValue>) -> String {
+    let Some(SyncValue::Text(value)) = value else {
+        return "No guide".into();
+    };
+    let (id, trashed) = value
+        .strip_prefix("trashed ")
+        .map_or((value.as_str(), false), |id| (id, true));
+    let title = workspace
+        .show_document(id)
+        .map(|document| {
+            document
+                .title
+                .filter(|title| !title.trim().is_empty())
+                .unwrap_or(document.heading)
+        })
+        .unwrap_or_else(|_| "Guide not downloaded".into());
+    if trashed {
+        format!("{title} (in Trash)")
+    } else {
+        title
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct ConflictSummary {
     kind: SyncKind,
@@ -353,6 +376,13 @@ fn conflict(
         fields,
     } = workspace.sync_conflict(kind, id)?;
     let record = workspace.export_sync_record(kind, &id)?;
+    let label = |value: Option<&SyncValue>| {
+        if kind == SyncKind::WorkspaceInstructions {
+            display_guide(workspace, value)
+        } else {
+            display(workspace, value)
+        }
+    };
     Ok(Conflict {
         kind,
         id,
@@ -365,8 +395,8 @@ fn conflict(
             .into_iter()
             .map(|field| ConflictField {
                 section: section(&record, &field.field),
-                local: display(workspace, field.local.as_ref()),
-                remote: display(workspace, field.remote.as_ref()),
+                local: label(field.local.as_ref()),
+                remote: label(field.remote.as_ref()),
                 local_changed_at: field.local_changed_at,
                 remote_changed_at: field.remote_changed_at,
                 remote_device: field
@@ -1048,19 +1078,37 @@ const STATUS_EVENT: &str = "sync-status";
 /// going offline and an expired sign-in move no change token.
 const STATUS_READ: Duration = Duration::from_secs(2);
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DesktopSyncStatus {
+    #[serde(flatten)]
+    status: SyncStatus,
+    syncing: bool,
+    upload_progress: Option<SyncUploadProgress>,
+}
+
+fn read_desktop_status(scheduler: &Scheduler) -> Outcome<DesktopSyncStatus> {
+    let status = open_workspace()?.sync_status()?;
+    let pass = scheduler.pass_status();
+    Ok(DesktopSyncStatus {
+        status,
+        syncing: pass.running,
+        upload_progress: pass.upload_progress,
+    })
+}
+
 /// Tells the interface the sync status each time it changes, so no view polls it.
 /// It is read when something may have changed it (a local change, a sync command,
 /// a run), every two seconds while connected, and otherwise at the idle fallback.
-pub fn publish_status(app: tauri::AppHandle) {
+pub fn publish_status(app: tauri::AppHandle, scheduler: Arc<Scheduler>) {
     use tauri::Emitter;
     let spawned = std::thread::Builder::new()
         .name("sync-status".into())
         .spawn(move || {
             let mut seen = 0;
-            let mut shown: Option<SyncStatus> = None;
+            let mut shown: Option<DesktopSyncStatus> = None;
             loop {
                 // A failed read keeps what is shown; the next one tries again.
-                if let Ok(status) = open_workspace().and_then(|workspace| workspace.sync_status())
+                if let Ok(status) = read_desktop_status(&scheduler)
                     && shown.as_ref() != Some(&status)
                 {
                     if let Err(error) = app.emit(STATUS_EVENT, &status) {
@@ -1070,7 +1118,7 @@ pub fn publish_status(app: tauri::AppHandle) {
                 }
                 let connected = shown
                     .as_ref()
-                    .is_some_and(|status| status.connection != SyncConnection::NotConnected);
+                    .is_some_and(|status| status.status.connection != SyncConnection::NotConnected);
                 let wait = if connected {
                     STATUS_READ
                 } else {
@@ -1084,8 +1132,8 @@ pub fn publish_status(app: tauri::AppHandle) {
     }
 }
 #[tauri::command(async)]
-pub fn sync_status() -> Outcome<SyncStatus> {
-    Ok(open_workspace()?.sync_status()?)
+pub fn sync_status(host: tauri::State<'_, SyncHost>) -> Outcome<DesktopSyncStatus> {
+    read_desktop_status(&host.scheduler)
 }
 
 /// Wakes the scheduler, whose next look follows what the command changed.
@@ -1356,6 +1404,7 @@ mod tests {
     use super::*;
     use std::io::Cursor;
     use std::sync::PoisonError;
+    use ticketd_core::WriteResult;
     use ticketd_core::sync::{
         SyncNoticeKind,
         remote::{FakeRemote, RemoteOp},
@@ -1448,6 +1497,64 @@ mod tests {
         desks.sync_there();
         desks.sync_here();
         ticket.id
+    }
+
+    #[test]
+    fn a_workflow_guide_review_names_the_chosen_and_trashed_guides() {
+        let mut desks = desks();
+        let mut make = |title: &str| {
+            let WriteResult::Document(guide) = desks
+                .there
+                .write(None, WriteRequest::CreateWorkflowGuide)
+                .unwrap()
+            else {
+                unreachable!("creating a guide returns a Document")
+            };
+            desks
+                .there
+                .change_document(
+                    &guide.id,
+                    DocumentPatch {
+                        title: Some(Some(title.to_owned())),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            guide.id
+        };
+        let original = make("Everyday");
+        let replacement = make("Delivery");
+        desks.sync_there();
+        desks.sync_here();
+
+        desks.there.set_document_trashed(&original, true).unwrap();
+        desks
+            .here
+            .write(
+                None,
+                WriteRequest::ChooseWorkflowGuide {
+                    id: Some(replacement),
+                },
+            )
+            .unwrap();
+        desks.sync_there();
+        desks.sync_here();
+
+        let listed = conflicts(&desks.here).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].kind, SyncKind::WorkspaceInstructions);
+        assert_eq!(listed[0].title, "Workflow guide");
+        let shown = conflict(
+            &desks.here,
+            listed[0].kind,
+            &listed[0].id,
+            Some(&desks.bound),
+        )
+        .unwrap();
+        assert_eq!(shown.fields.len(), 1);
+        assert_eq!(shown.fields[0].field, "guide");
+        assert_eq!(shown.fields[0].local, "Delivery");
+        assert_eq!(shown.fields[0].remote, "Everyday (in Trash)");
     }
 
     #[test]

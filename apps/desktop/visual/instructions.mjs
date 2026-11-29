@@ -1,0 +1,822 @@
+/* global document, getComputedStyle, localStorage, window */
+import assert from "node:assert/strict";
+import { log } from "node:console";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { chromium, webkit } from "playwright";
+import { build, preview } from "vite";
+
+const desktop = path.resolve(import.meta.dirname, "..");
+const target = path.resolve(desktop, "../../target");
+const { values } = parseArgs({
+  options: {
+    browser: { type: "string", default: "chromium" },
+    width: { type: "string", default: "1280" },
+    output: { type: "string" },
+  },
+});
+const width = Number(values.width);
+const browserType = { chromium, webkit }[values.browser];
+assert(browserType, "Choose chromium or webkit");
+assert([1280, 480].includes(width), "Choose a 1280px or 480px viewport");
+
+const named = (scope, role, name) =>
+  scope.getByRole(role, { name, exact: true });
+const button = (scope, name) => named(scope, "button", name);
+const heading = (scope, name) => named(scope, "heading", name);
+const text = (scope, name) => scope.getByText(name, { exact: true });
+
+async function box(locator) {
+  await locator.waitFor({ state: "visible" });
+  const rect = await locator.boundingBox();
+  assert(rect, "Expected a rendered box for " + locator);
+  return rect;
+}
+
+function pixels(actual, expected, description) {
+  assert(
+    Math.abs(actual - expected) <= 0.5,
+    description + ": expected " + expected + "px, got " + actual + "px",
+  );
+}
+
+async function buttonStyle(locator, variant) {
+  assert.equal(await locator.getAttribute("data-variant"), variant);
+  assert.equal(await locator.getAttribute("data-size"), "sm");
+  pixels((await box(locator)).height, 32, variant + " small button height");
+  const shadow = await locator.evaluate(
+    (node) => getComputedStyle(node).boxShadow,
+  );
+  if (variant === "outline")
+    assert.notEqual(shadow, "none", "Outline button edge");
+  else assert.equal(shadow, "none", "Ghost button edge");
+}
+
+async function dot(scope) {
+  const size = await box(
+    scope.locator('[data-slot="status-dot"][data-tone="positive"]'),
+  );
+  pixels(size.width, 6, "Positive status dot width");
+  pixels(size.height, 6, "Positive status dot height");
+}
+
+async function editor(page, name) {
+  const dialog = named(page, "dialog", name);
+  await text(dialog, "Kept in Documents").waitFor();
+  const size = await box(dialog);
+  if (width === 1280) pixels(size.width, 760, "Instructions editor width");
+  else
+    assert(
+      size.x >= 0 && size.x + size.width <= width,
+      "Editor fits the narrow viewport",
+    );
+  const scrim = await page
+    .locator('[data-slot="dialog-overlay"]')
+    .evaluate((node) => {
+      const token = document.createElement("span");
+      token.style.backgroundColor = "var(--scrim-soft)";
+      node.append(token);
+      const appearance = {
+        background: getComputedStyle(node).backgroundColor,
+        softScrim: getComputedStyle(token).backgroundColor,
+      };
+      token.remove();
+      return appearance;
+    });
+  assert.equal(
+    scrim.background,
+    scrim.softScrim,
+    "Instructions editor soft scrim",
+  );
+  return dialog;
+}
+
+async function captureBackdropBlurs(page) {
+  // A hard edge above the dialog tests painted pixels, even when the browser
+  // reports support for a blur it cannot render.
+  const root = page.locator("#root");
+  await root.evaluate((node) => {
+    const probe = document.createElement("div");
+    probe.id = "modal-capture-blur-probe";
+    probe.style.cssText =
+      "position: fixed; left: calc(50% - 48px); top: 12px; width: 96px; height: 64px;" +
+      "z-index: 49; pointer-events: none; background: linear-gradient(90deg, black 50%, white 50%);";
+    node.append(probe);
+  });
+  try {
+    const edge = await page.screenshot({
+      clip: { x: width / 2 - 24, y: 44, width: 48, height: 1 },
+      scale: "css",
+      animations: "disabled",
+    });
+    const samples = await page.evaluate(async (png) => {
+      const image = new window.Image();
+      image.src = "data:image/png;base64," + png;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext("2d");
+      context.drawImage(image, 0, 0);
+      const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+      return [4, 20, 27, 43].map((x) => data[x * 4]);
+    }, edge.toString("base64"));
+    const [left, nearLeft, nearRight, right] = samples;
+    assert(
+      right - left > 100 &&
+        nearLeft - left > 12 &&
+        nearRight > nearLeft &&
+        right - nearRight > 12,
+      `Modal Capture paints a blurred edge (dark to light samples: ${samples.join(", ")})`,
+    );
+    assert.equal(
+      await root.evaluate((node) => getComputedStyle(node).filter),
+      "blur(8px)",
+      "Modal Capture background blur",
+    );
+  } finally {
+    await root
+      .locator("#modal-capture-blur-probe")
+      .evaluate((node) => node.remove());
+  }
+}
+
+async function focusedEditorFrame(page, dialog, capture) {
+  const height = 560;
+  await page.setViewportSize({ width, height });
+  try {
+    const body = named(dialog, "textbox", "Your thought rich text");
+    await body.and(page.locator(":focus-visible")).waitFor();
+    const frame = await body.evaluate((node) => {
+      let viewport = node.parentElement;
+      while (
+        viewport &&
+        !(
+          viewport.scrollHeight > viewport.clientHeight &&
+          /^(auto|scroll)$/.test(getComputedStyle(viewport).overflowY)
+        )
+      )
+        viewport = viewport.parentElement;
+      if (!viewport) return null;
+      viewport.scrollTop = viewport.scrollHeight;
+      const style = getComputedStyle(viewport);
+      const bounds = viewport.getBoundingClientRect();
+      return {
+        outline: style.outlineStyle,
+        width: style.outlineWidth,
+        offset: style.outlineOffset,
+        scrolled: viewport.scrollTop > 0,
+        top: bounds.top,
+        bottom: bounds.bottom,
+      };
+    });
+    assert(frame?.scrolled, "The editor has a scrolled viewport");
+    assert.equal(frame.outline, "solid", "Focus surrounds the visible editor");
+    assert.equal(frame.width, "2px");
+    assert.equal(frame.offset, "-2px");
+    assert(
+      frame.top > 0 && frame.bottom < height,
+      "The focus frame fits in the window",
+    );
+    await capture("I-Guide-focus-scrolled");
+  } finally {
+    await page.setViewportSize({ width, height: 800 });
+  }
+}
+
+async function rows(menu, role, names) {
+  const items = menu.getByRole(role);
+  await named(menu, role, names[0]).waitFor();
+  assert.deepEqual(await items.allTextContents(), names);
+  for (const name of names)
+    pixels(
+      (await box(named(menu, role, name))).height,
+      32,
+      name + " menu row height",
+    );
+}
+
+async function statusLine(page, message) {
+  const line = page.getByRole("status").filter({ hasText: message });
+  await button(line, "Undo").waitFor();
+  // Run the entrance animation while keeping the Undo timer far from expiry.
+  await page.clock.runFor(500);
+  assert.equal(
+    await line.evaluate((node) => getComputedStyle(node).opacity),
+    "1",
+  );
+  const status = await box(line);
+  const pane = await box(page.getByRole("main"));
+  await fontSmoothing(line);
+  pixels(status.height, 40, "Status line height");
+  pixels(
+    status.x + status.width / 2,
+    pane.x + pane.width / 2,
+    "Status line centre",
+  );
+  pixels(
+    pane.y + pane.height - status.y - status.height,
+    8,
+    "Status line bottom inset",
+  );
+}
+
+async function captureTrash(page, capture, trash, board, restore, message) {
+  // Pause before the write so Undo stays visible even on a busy runner.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 30_000);
+  try {
+    await trash.click();
+    await restore.waitFor();
+    await statusLine(page, message);
+    await capture(board);
+  } finally {
+    await page.clock.resume();
+  }
+}
+
+async function fontSmoothing(locator) {
+  const smoothing = await locator.evaluate((node) => {
+    const property = "-webkit-font-smoothing";
+    return globalThis.CSS.supports(property, "antialiased")
+      ? getComputedStyle(node).getPropertyValue(property)
+      : null;
+  });
+  if (smoothing !== null)
+    assert.equal(smoothing, "antialiased", "Settings font smoothing");
+}
+
+async function settings(page, section) {
+  if (width === 480) {
+    await page.getByRole("button", { name: /, Settings sections/ }).click();
+  }
+  const nav = named(page, "navigation", "Settings sections");
+  await nav.waitFor();
+  await fontSmoothing(nav);
+  await button(nav, section).click();
+  const title = heading(page, section);
+  await title.waitFor();
+  await fontSmoothing(title);
+}
+
+async function instructionsLayout(page, guideRowHeight) {
+  if (width !== 1280) return;
+  const header = await box(page.locator(".settings-page-header"));
+  const scroller = page.locator(".settings-page");
+  const contentWidth = await scroller.evaluate((node) => node.clientWidth);
+  const guide = named(page, "region", "Workflow guide");
+  const topics = named(page, "region", "For specific work");
+  const guideBounds = await box(guide);
+  const topicBounds = await box(topics);
+  pixels(header.width, 640, "Settings content measure");
+  pixels(
+    header.x + header.width / 2,
+    (await box(scroller)).x + contentWidth / 2,
+    "Settings column centre in the scroll area",
+  );
+  const panelBar = await box(page.locator(".settings-panel-bar"));
+  pixels(header.y - panelBar.y - panelBar.height, 36, "Settings top padding");
+  pixels(guideBounds.y - header.y - header.height, 32, "Guide section gap");
+  pixels(
+    topicBounds.y - guideBounds.y - guideBounds.height,
+    32,
+    "Topics section gap",
+  );
+  for (const section of [guide, topics]) {
+    const sectionHeader = await box(
+      section.locator('[data-slot="section-header"]'),
+    );
+    const list = await box(section.locator(".settings-list"));
+    pixels(list.x, header.x, "Settings list alignment");
+    pixels(list.width, header.width, "Settings list measure");
+    pixels(
+      list.y - sectionHeader.y - sectionHeader.height,
+      12,
+      "Settings list gap",
+    );
+  }
+  pixels(
+    (await box(guide.locator(".settings-list-row"))).height,
+    guideRowHeight,
+    "Guide row height",
+  );
+  const topicRows = topics.locator(".settings-list-row");
+  assert.equal(await topicRows.count(), 6);
+  for (const row of await topicRows.all()) {
+    pixels((await box(row)).height, 64, "Topic row height");
+  }
+}
+
+async function openNavigation(page) {
+  if (width === 480)
+    await page.getByRole("button", { name: /^Open navigation/ }).click();
+}
+
+async function emptyInstructions(page, capture) {
+  await openNavigation(page);
+  await page.getByRole("button", { name: /^Settings\b/ }).click();
+  await settings(page, "Instructions");
+  await text(page, "No workflow guide yet").waitFor();
+  await button(page, "Write a guide").waitFor();
+  await capture("I-Empty");
+  await instructionsLayout(page, 78);
+
+  const group = named(page, "region", "Workflow guide");
+  const guide = named(page, "dialog", "Workflow guide");
+  await button(group, "Write a guide").click();
+  await text(guide, "Active workflow guide").waitFor();
+  await button(guide, "Workflow guide actions").click();
+  await named(page, "menuitem", "Move to Trash").click();
+  await button(group, "Restore").waitFor();
+  await button(group, "New guide").click();
+  await text(guide, "Active workflow guide").waitFor();
+}
+
+async function keepsGuideMenuOpenWhileEditorLoads(
+  page,
+  group,
+  guide,
+  menu,
+  release,
+) {
+  try {
+    await button(group, "Open").click();
+    await text(guide, "Active workflow guide").waitFor();
+    const body = named(guide, "textbox", "Your thought rich text");
+    const actions = button(guide, "Workflow guide actions");
+    await actions.click();
+    await menu.waitFor();
+    const focusedAction = await menu.evaluate((node) => {
+      const active = document.activeElement;
+      return node.contains(active) && active?.textContent;
+    });
+    assert(focusedAction, "Focus belongs to the open guide menu");
+    assert.equal(await body.count(), 0, "Editor is still loading");
+    release.resolve();
+    await body.waitFor();
+    // The editor's initial focus is scheduled for the frame after it mounts.
+    await page.evaluate(
+      () =>
+        new Promise((done) =>
+          window.requestAnimationFrame(() =>
+            window.requestAnimationFrame(done),
+          ),
+        ),
+    );
+    await menu.waitFor({ timeout: 2000 });
+    assert.equal(
+      await menu.evaluate((node) => {
+        const active = document.activeElement;
+        return node.contains(active) && active?.textContent;
+      }),
+      focusedAction,
+    );
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+    await button(guide, "Close").click();
+    await guide.waitFor({ state: "hidden" });
+  } finally {
+    release.resolve();
+  }
+}
+
+async function currentInstructions(page, capture, release) {
+  const openSettings = page.getByRole("button", { name: /^Settings\b/ });
+  await page.getByRole("main").waitFor();
+  // The canvas's Start here board introduces the feature. In the app the
+  // corresponding starting point is the Workspace with Settings available.
+  await capture("Main");
+  await openNavigation(page);
+  await openSettings.click();
+  await settings(page, "Agents");
+  await text(page, "Claude Code").waitFor();
+  await capture("I-Agents");
+  await settings(page, "Instructions");
+
+  const group = named(page, "region", "Workflow guide");
+  const newGuide = button(group, "New guide");
+  await text(group, "Everyday workflow").waitFor();
+  await capture("I-Try");
+  await instructionsLayout(page, 64);
+  const sectionHeader = group.locator('[data-slot="section-header"]');
+  await buttonStyle(button(sectionHeader, "New guide"), "ghost");
+
+  const menu = page.getByRole("menu");
+  const change = page.getByRole("button", {
+    name: "Change",
+    exact: true,
+    includeHidden: true,
+  });
+  const choose = button(group, "Choose");
+  const noGuide = named(menu, "menuitemradio", "No guide");
+  await buttonStyle(change, "outline");
+  const restingFill = await change.evaluate(
+    (node) => getComputedStyle(node).backgroundColor,
+  );
+  await change.click();
+  await menu.waitFor();
+  await capture("I-Picker");
+  assert.equal(await change.getAttribute("aria-expanded"), "true");
+  assert.equal(
+    await change.evaluate((node) => getComputedStyle(node).backgroundColor),
+    restingFill,
+    "The open workflow guide trigger keeps its outline surface away from the pointer",
+  );
+  await fontSmoothing(menu);
+  const picker = await box(menu);
+  pixels(picker.width, 220, "Workflow guide picker width");
+  if (width === 1280) {
+    const trigger = await box(change);
+    pixels(
+      picker.x + picker.width,
+      trigger.x + trigger.width,
+      "Picker right edge",
+    );
+    pixels(picker.y - trigger.y - trigger.height, 4, "Picker trigger gap");
+  }
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+  await change.and(page.locator(":focus-visible")).waitFor();
+  await change.press("Enter");
+  await menu.getByRole("menuitemradio").and(page.locator(":focus")).waitFor();
+  await rows(menu, "menuitemradio", [
+    "Everyday workflow",
+    "Revised workflow",
+    "No guide",
+  ]);
+  assert.equal(
+    await named(menu, "menuitemradio", "Everyday workflow").getAttribute(
+      "aria-checked",
+    ),
+    "true",
+  );
+  const pickerSeparator = await box(menu.getByRole("separator"));
+  assert(
+    pickerSeparator.y >
+      (await box(named(menu, "menuitemradio", "Revised workflow"))).y,
+  );
+  assert(pickerSeparator.y < (await box(noGuide)).y);
+  await noGuide.click();
+  await text(group, "No guide").waitFor();
+  await choose.waitFor();
+  await capture("I-Off");
+  await choose.click();
+  await named(menu, "menuitemradio", "Everyday workflow").click();
+
+  const guide = named(page, "dialog", "Workflow guide");
+  const topic = named(page, "dialog", "Instructions");
+  await keepsGuideMenuOpenWhileEditorLoads(page, group, guide, menu, release);
+  await button(group, "Open").click();
+  await text(guide, "Active workflow guide").waitFor();
+  await text(guide, "Ticket types").waitFor();
+  await capture("I-Guide-popup");
+  await editor(page, "Workflow guide");
+  await captureBackdropBlurs(page);
+  await dot(guide);
+  await focusedEditorFrame(page, guide, capture);
+  await button(guide, "Edit Markdown source").click();
+  await named(guide, "textbox", "Your thought source")
+    .and(page.locator(":focus"))
+    .waitFor();
+  await button(guide, "Use rich editor").click();
+  await named(guide, "textbox", "Your thought rich text")
+    .and(page.locator(":focus"))
+    .waitFor();
+
+  await button(guide, "Close").click();
+  await guide.waitFor({ state: "hidden" });
+  await change.click();
+  await named(menu, "menuitemradio", "Revised workflow").click();
+  await text(group, "Revised workflow").waitFor();
+  await button(group, "Open").click();
+  await text(guide, "Ticket types").waitFor();
+
+  // The menu board shows the inactive guide after it was stopped.
+  const guideActions = button(guide, "Workflow guide actions");
+  await guideActions.click();
+  await named(menu, "menuitem", "Stop using this guide").click();
+  await button(guide, "Use this guide").waitFor();
+  await guideActions.click();
+  const trash = named(menu, "menuitem", "Move to Trash");
+  await trash.waitFor();
+  await capture("I-Guide-menu");
+  await rows(menu, "menuitem", [
+    "Use this guide",
+    "Duplicate",
+    "Open in Documents",
+    "Move to Trash",
+  ]);
+  const separator = await box(menu.getByRole("separator"));
+  assert(
+    separator.y > (await box(named(menu, "menuitem", "Open in Documents"))).y,
+  );
+  assert(separator.y < (await box(trash)).y);
+  assert.equal(await trash.getAttribute("data-variant"), "destructive");
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+  await button(guide, "Close").click();
+  await guide.waitFor({ state: "hidden" });
+
+  await choose.click();
+  await named(menu, "menuitemradio", "Everyday workflow").click();
+  await text(group, "Everyday workflow").waitFor();
+  await button(group, "Open").click();
+  await text(guide, "Ticket types").waitFor();
+  await guideActions.click();
+  await captureTrash(
+    page,
+    capture,
+    trash,
+    "I-Guide-trashed",
+    text(group, "Everyday workflow was moved to Trash."),
+    "Moved Everyday workflow to Trash",
+  );
+  await button(group, "Restore").click();
+  await choose.click();
+  await named(menu, "menuitemradio", "Everyday workflow").click();
+
+  await button(page, "Open instructions for updates").click();
+  await text(
+    topic,
+    "Post one when you start, find the cause, change direction, get stuck or hand off.",
+  ).waitFor();
+  await button(topic, "Instructions actions").click();
+  const restoreTopic = button(page, "Restore instructions for updates");
+  await captureTrash(
+    page,
+    capture,
+    trash,
+    "I-Topic-trashed",
+    restoreTopic,
+    "Moved Instructions for updates to Trash",
+  );
+  await restoreTopic.click();
+  await button(page, "Open instructions for updates").waitFor();
+  await page
+    .getByRole("status")
+    .filter({ hasText: "Restored Instructions for updates" })
+    .waitFor({ state: "hidden" });
+
+  await newGuide.click();
+  await text(guide, "Tags").waitFor();
+  await capture("I-New-guide");
+  await editor(page, "Workflow guide");
+  assert.equal(
+    await named(guide, "textbox", "Title").inputValue(),
+    "Untitled guide",
+  );
+  await button(guide, "Close").click();
+  await guide.waitFor({ state: "hidden" });
+
+  await button(page, "Add instructions for files").click();
+  await heading(topic, "Instructions for files").waitFor();
+  await text(
+    topic,
+    "Attach before and after screenshots for UI changes.",
+  ).waitFor();
+  await capture("I-Topic-new");
+  await editor(page, "Instructions");
+  await text(
+    topic,
+    "Agents read these right before attaching files.",
+  ).waitFor();
+  await button(topic, "Close").click();
+  await topic.waitFor({ state: "hidden" });
+
+  await button(group, "Open").click();
+  await text(guide, "Active workflow guide").waitFor();
+  await guideActions.click();
+  await trash.click();
+  await button(group, "Restore").waitFor();
+  await choose.click();
+  await named(menu, "menuitemradio", "Revised workflow").click();
+  await text(group, "Revised workflow").waitFor();
+  await button(group, "Open").click();
+  await text(guide, "Active workflow guide").waitFor();
+  await guideActions.click();
+  await named(menu, "menuitem", "Stop using this guide").click();
+  await button(guide, "Use this guide").waitFor();
+  await button(guide, "Close").click();
+  await text(group, "No guide").waitFor();
+  assert.equal(await button(group, "Restore").count(), 0);
+}
+
+async function documentsAndChat(page, capture) {
+  await openNavigation(page);
+  await button(page, "Documents").click();
+  const openTickets = page.getByRole("button", { name: /^Open tickets\s*1$/ });
+  const instructions = page.getByRole("button", { name: /^Instructions\s*4$/ });
+  const unlinked = page.getByRole("button", {
+    name: /^No Plan or ticket\s*1$/,
+  });
+  await instructions.waitFor();
+  assert((await box(openTickets)).y < (await box(instructions)).y);
+  assert((await box(instructions)).y < (await box(unlinked)).y);
+  await button(page, "Everyday workflow").click();
+  const meta = page.locator(".document-meta");
+  await text(meta, "Active workflow guide").waitFor();
+  await heading(page, "Ticket types").waitFor();
+  await capture("I-Documents");
+  await dot(meta);
+
+  if (width === 480) await button(page, "Back to Documents").click();
+  await openNavigation(page);
+  await page
+    .getByRole("navigation", { name: "Workspace views" })
+    .getByRole("button", { name: /^Chats\b/ })
+    .click();
+  if (width === 480) await button(page, "New Chat").click();
+  const guideChip = button(page, "Guide: Everyday workflow");
+  await guideChip.click();
+  const popup = named(page, "dialog", "Workflow guide");
+  const openGuide = button(popup, "Open guide");
+  const openInstructions = button(popup, "Open Instructions");
+  await openGuide.waitFor();
+  await capture("I-New-chat");
+  if (width === 1280)
+    pixels((await box(popup)).width, 280, "New Chat guide popover width");
+  await text(
+    popup,
+    "Workflow guide, sent with your first message. It isn't shown in the Chat.",
+  ).waitFor();
+  await buttonStyle(openGuide, "outline");
+  await buttonStyle(openInstructions, "ghost");
+  pixels(
+    (await box(openGuide)).y,
+    (await box(openInstructions)).y,
+    "New Chat guide buttons share a row",
+  );
+  await openGuide.click();
+  await text(popup, "Active workflow guide").waitFor();
+  await text(popup, "Ticket types").waitFor();
+  await capture("I-Chat-guide");
+  await editor(page, "Workflow guide");
+  await dot(popup);
+  await button(popup, "Close").click();
+  await popup.waitFor({ state: "hidden" });
+
+  if (width === 480) await button(page, "Back to Chats").click();
+  await page
+    .getByRole("button", { name: /^The session expires while/ })
+    .click();
+  await page.getByRole("button", { name: /^Folder Scratch folder/ }).click();
+  const context = named(page, "dialog", "Chat context");
+  const contextGuide = named(context, "region", "Workflow guide");
+  await text(contextGuide, "Everyday workflow").waitFor();
+  await text(
+    contextGuide,
+    "Workflow guide, sent with the first message.",
+  ).waitFor();
+  await capture("I-Chat-context");
+  const actions = await context.getByRole("button").allTextContents();
+  const folder = actions.findIndex((label) => label.startsWith("Open in "));
+  assert(folder >= 0);
+  assert.equal(actions[folder + 1], "Open guide");
+}
+
+await mkdir(target, { recursive: true });
+const outputRoot = values.output ? path.resolve(values.output) : target;
+await mkdir(outputRoot, { recursive: true });
+const output = await mkdtemp(
+  path.join(outputRoot, `instructions-visual-${values.browser}-${width}-`),
+);
+log("Instructions captures: " + output);
+
+const outDir = await mkdtemp(path.join(target, "instructions-assets-"));
+let server, browser;
+try {
+  // Install the in-memory bridge before mounting the normal App. Build all
+  // routes up front so lazy imports can't invalidate optimized dependencies
+  // while a browser is loading an interaction.
+  const configFile = path.join(desktop, "vite.config.ts");
+  await build({
+    root: desktop,
+    configFile,
+    logLevel: "error",
+    build: { outDir, reportCompressedSize: false },
+    plugins: [
+      {
+        name: "ticketd-instructions-visual",
+        transformIndexHtml: {
+          order: "pre",
+          handler: (html) =>
+            html
+              .replace("</head>", '<link rel="icon" href="data:,"></head>')
+              .replace(
+                'src="/src/main.tsx"',
+                'src="/visual/instructions-entry.tsx"',
+              ),
+        },
+      },
+    ],
+  });
+  server = await preview({
+    root: desktop,
+    configFile,
+    logLevel: "warn",
+    build: { outDir },
+    preview: { host: "127.0.0.1", port: 0, strictPort: true },
+  });
+  const origin = "http://127.0.0.1:" + server.httpServer.address().port;
+  browser = await browserType.launch();
+  for (const theme of ["light", "dark"]) {
+    for (const scenario of [
+      emptyInstructions,
+      currentInstructions,
+      documentsAndChat,
+    ]) {
+      const context = await browser.newContext({
+        viewport: { width, height: 800 },
+        colorScheme: theme,
+        reducedMotion: "reduce",
+        timezoneId: "UTC",
+        locale: "en-US",
+        serviceWorkers: "block",
+      });
+      const page = await context.newPage();
+      const errors = [];
+      const release = Promise.withResolvers();
+      if (scenario === currentInstructions) {
+        const editorChunk = /\/assets\/MarkdownEditor-[^/]+\.js$/;
+        await page.route(
+          editorChunk,
+          async (route) => {
+            await release.promise;
+            await route.continue();
+          },
+          { times: 1 },
+        );
+      }
+      page.on("console", (message) => {
+        if (message.type() === "error") errors.push(message.text());
+      });
+      page.on("pageerror", (error) => errors.push(error.message));
+      try {
+        const time = new Date("2026-11-28T16:00:00Z");
+        if (scenario === currentInstructions)
+          await page.clock.install({ time });
+        else await page.clock.setFixedTime(time);
+        await context.addInitScript(
+          ({ theme, empty }) => {
+            localStorage.setItem(
+              "ticketd.preferences",
+              JSON.stringify({
+                theme,
+                setupHidden: true,
+                firstRunComplete: true,
+              }),
+            );
+            window.instructionsFixture = { empty };
+          },
+          { theme, empty: scenario === emptyInstructions },
+        );
+        await page.goto(origin, { waitUntil: "load" });
+        await page.getByRole("main").waitFor();
+        assert.equal(
+          await page.locator("html").getAttribute("data-theme"),
+          theme,
+        );
+
+        const capture = async (board) => {
+          await page.mouse.move(0, 0);
+          await page.evaluate(() => document.fonts.ready);
+          await page.screenshot({
+            path: path.join(output, theme, board + ".png"),
+            animations: "disabled",
+          });
+          log(theme, board);
+          assert.deepEqual(errors, [], "Browser errors");
+        };
+        await scenario(page, capture, release);
+        assert.deepEqual(errors, [], "Browser errors");
+        assert.deepEqual(
+          await page.evaluate(() => window.unknownCommands),
+          [],
+          "Unseeded bridge commands",
+        );
+      } catch (error) {
+        await page
+          .screenshot({
+            path: path.join(output, theme, scenario.name + "-failure.png"),
+            timeout: 3000,
+          })
+          .catch(() => {});
+        throw new Error(
+          theme +
+            " " +
+            scenario.name +
+            " failed" +
+            (errors.length ? ": " + errors.join("\n") : ""),
+          { cause: error },
+        );
+      } finally {
+        release.resolve();
+        await context.close();
+      }
+    }
+  }
+} finally {
+  await browser?.close();
+  await server?.close();
+  await rm(outDir, { recursive: true, force: true });
+}

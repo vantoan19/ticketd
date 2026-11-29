@@ -34,7 +34,12 @@ import "@/features/documents/WorkspaceGraph";
 import "@/features/attachments/AttachmentLibrary";
 import "@/features/automations/AutomationsView";
 import { launch } from "@/components/layout/launch";
-import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
+import {
+  attachmentBrowseFixture,
+  bridgeDefault,
+  unknownCommands,
+} from "@/test/bridge-defaults";
+import { planFlowFixture, planWorkFixture } from "@/test/plan-work-fixture";
 import { syncStatus, syncSettings } from "@/features/sync/sync-fixtures";
 
 class ResizeObserverStub {
@@ -90,7 +95,6 @@ vi.mock("@tauri-apps/api/core", () => ({
       const tickets: unknown[] = await bridge.invoke("find_tickets", args);
       if (args && typeof args === "object" && "projection" in args) {
         const projection = args as {
-          projection: string;
           ids?: string[];
           references?: string[];
         };
@@ -100,17 +104,7 @@ vi.mock("@tauri-apps/api/core", () => ({
             (!projection.references ||
               projection.references.includes(ticket.reference)),
         );
-        return {
-          items: metadata.map((ticket) => ({
-            ...ticket,
-            ...(projection.projection === "flow" && {
-              prerequisites: ticket.prerequisites.slice(0, 50),
-            }),
-          })),
-          omitted:
-            projection.projection === "flow" &&
-            metadata.some((ticket) => ticket.prerequisites.length > 50),
-        };
+        return { items: metadata, omitted: false };
       }
       return tickets.map((ticket) => ({
         ticket,
@@ -208,15 +202,17 @@ test("Settings opens on Set up ticketd while it is unfinished, and on Appearance
   expect(screen.queryByRole("button", { name: /^Set up ticketd/ })).toBeNull();
 });
 
-test("Settings opens on the page that needs the person, ahead of Set up ticketd, with its mark and its line in the sidebar", async () => {
+test("Settings opens on the page that needs the person, ahead of Set up ticketd, with its mark and the sidebar Settings notice", async () => {
   // The default bridge has no ticketd command on this computer.
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  await act(async () => {});
-  expect(
-    screen.getByRole("button", { name: "Set up the command line" }),
-  ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  const settings = await screen.findByRole("button", { name: "Settings" });
+  await waitFor(() =>
+    expect(settings.getAttribute("aria-description")).toBe(
+      "Command needs setup",
+    ),
+  );
+  fireEvent.click(settings);
   expect(
     await screen.findByRole("heading", { level: 1, name: "Command line" }),
   ).toBeTruthy();
@@ -267,30 +263,30 @@ afterEach(() => {
   expect(unknown).toEqual([]);
 });
 
-test("Attachments opens from the existing Context navigation without replacing ticket views", async () => {
+test("Files opens from the existing Context navigation without replacing ticket views", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "Attachments" }));
-  expect(
-    await screen.findByRole("heading", { name: "Attachments" }),
-  ).toBeTruthy();
+  const context = await screen.findByRole("navigation", { name: "Context" });
+  fireEvent.click(within(context).getByRole("button", { name: "Files" }));
+  const files = await screen.findByRole("region", { name: "Files" });
+  expect(within(files).getByRole("heading", { name: "Files" })).toBeTruthy();
   // An empty library says so, with no search over nothing (P9).
-  expect(await screen.findByText("No attachments yet")).toBeTruthy();
+  expect(await within(files).findByText("No files yet")).toBeTruthy();
   expect(screen.queryByRole("searchbox", { name: "Search files" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /^All tickets/ }));
-  expect(screen.queryByRole("heading", { name: "Attachments" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Files" })).toBeNull();
 });
 
-test("Storage settings in the Attachments library opens Settings at Files", async () => {
+test("Files settings opens the upload settings", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "Attachments" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Files" }));
   fireEvent.keyDown(
     await screen.findByRole("button", { name: "More library actions" }),
     { key: "Enter" },
   );
   fireEvent.click(
-    await screen.findByRole("menuitem", { name: "Storage settings" }),
+    await screen.findByRole("menuitem", { name: "Files settings" }),
   );
   const nav = await screen.findByRole("navigation", {
     name: "Settings sections",
@@ -907,11 +903,11 @@ test("Settings' way back names the view it returns to", async () => {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  fireEvent.click(screen.getByRole("button", { name: "Attachments" }));
+  fireEvent.click(screen.getByRole("button", { name: "Files" }));
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   // Shell SH-21: it said "Back to tickets" whatever the origin.
-  fireEvent.click(screen.getByRole("button", { name: "Back to Attachments" }));
-  expect(screen.getByRole("heading", { name: "Attachments" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Back to Files" }));
+  expect(screen.getByRole("heading", { name: "Files" })).toBeTruthy();
 });
 
 test("C opens New ticket from anywhere, but not while typing", async () => {
@@ -921,7 +917,7 @@ test("C opens New ticket from anywhere, but not while typing", async () => {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  fireEvent.click(screen.getByRole("button", { name: "Attachments" }));
+  fireEvent.click(screen.getByRole("button", { name: "Files" }));
   const search = document.createElement("input");
   document.body.append(search);
   fireEvent.keyDown(search, { key: "c" });
@@ -930,7 +926,7 @@ test("C opens New ticket from anywhere, but not while typing", async () => {
   fireEvent.keyDown(document.body, { key: "c" });
   expect(screen.getByRole("dialog", { name: "New ticket" })).toBeTruthy();
   expect(
-    screen.getByRole("heading", { name: "Attachments", hidden: true }),
+    screen.getByRole("heading", { name: "Files", hidden: true }),
   ).toBeTruthy();
 });
 
@@ -960,7 +956,7 @@ test("New ticket opens over the current view instead of switching to Tickets", a
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  fireEvent.click(screen.getByRole("button", { name: "Attachments" }));
+  fireEvent.click(screen.getByRole("button", { name: "Files" }));
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
@@ -968,7 +964,7 @@ test("New ticket opens over the current view instead of switching to Tickets", a
   expect(screen.getByRole("dialog", { name: "New ticket" })).toBeTruthy();
   // Behind the dialog, which hides the rest of the window from the tree.
   expect(
-    screen.getByRole("heading", { name: "Attachments", hidden: true }),
+    screen.getByRole("heading", { name: "Files", hidden: true }),
   ).toBeTruthy();
 });
 
@@ -2358,6 +2354,65 @@ test("the narrow navigation trigger sits in the view's header and gets focus bac
   expect(document.activeElement).toBe(trigger);
 });
 
+test("narrow navigation keeps Sync status open for a backup and closes overlays in order", async () => {
+  narrowViewport = true;
+  bridge.invoke.mockImplementation((command, args) =>
+    command === "save_restore_point"
+      ? {
+          path: "/data/ticketd/restore-points/manual.sqlite3",
+          kind: "manual",
+          saved_at: new Date().toISOString(),
+          size_bytes: 4096,
+          summary: null,
+          problem: null,
+        }
+      : bridgeDefault(command, args),
+  );
+  const user = userEvent.setup();
+  render(<App />);
+  const navigation = await screen.findByRole("button", {
+    name: "Open navigation",
+  });
+  await user.click(navigation);
+  const trigger = screen.getByRole("button", { name: /Sync status:/ });
+  await user.click(trigger);
+  await user.keyboard("{ArrowDown}{ArrowDown}{ArrowRight}");
+  const details = screen.getByRole("region", { name: "Backups details" });
+  expect(details.contains(document.activeElement)).toBe(true);
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("region", { name: "Backups details" })).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Backups" }),
+  );
+
+  await user.click(screen.getByRole("button", { name: "Back up now" }));
+  await waitFor(() =>
+    expect(
+      bridge.invoke.mock.calls.some(
+        ([command]) => command === "save_restore_point",
+      ),
+    ).toBe(true),
+  );
+  screen.getByRole("button", { name: "Backups" }).focus();
+
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(screen.getByRole("dialog", { name: "Navigation" })).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(navigation));
+
+  await user.click(navigation);
+  await user.click(screen.getByRole("button", { name: "Trash" }));
+  expect(await screen.findByRole("heading", { name: "Trash" })).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Open navigation" }));
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  expect(
+    await screen.findByRole("button", { name: /, Settings sections/ }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+});
+
 test("Settings reads fresh data on every visit, checks the CLI at startup and again once opened, and moves focus in and out", async () => {
   hideSetupChecklist();
   vi.useFakeTimers();
@@ -2660,12 +2715,13 @@ test("the source filter narrows list and counts together without a header Refres
   expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
 });
 
-test("the sidebar footer follows persisted source health and keeps the list", async () => {
+test("the sidebar popup follows persisted source health and keeps the list", async () => {
   let health: SourceHealth = {
     refreshing: false,
     sources: [
       {
         provider: "github",
+        connection_id: "github-2",
         last_attempt_at: "2026-02-01T00:10:00Z",
         last_refreshed_at: "2026-02-01T00:00:00Z",
         error: { code: "unavailable", message: "Network is down." },
@@ -2685,6 +2741,7 @@ test("the sidebar footer follows persisted source health and keeps the list", as
         ...githubSource,
         saved: {
           provider: "github",
+          id: "github-2",
           config: { repositories: ["o/r"] },
           account: "octo",
           saved_at: "2026-02-01T00:00:00Z",
@@ -2693,21 +2750,22 @@ test("the sidebar footer follows persisted source health and keeps the list", as
     ],
     source_health: () => health,
   });
-  const footer = screen.getByRole("group", { name: "Ticket sources" });
-  expect(within(footer).getByText("1 source issue")).toBeTruthy();
-  // The failure never empties the list.
+  fireEvent.click(screen.getByRole("button", { name: /Sync status:/ }));
+  const sources = screen.getByRole("region", { name: "Ticket sources" });
+  expect(
+    within(sources).getByRole("button", {
+      name: "GitHub",
+      description: "Unavailable",
+    }),
+  ).toBeTruthy();
+  // The failure keeps the saved ticket list visible.
   expect(screen.getByText("First")).toBeTruthy();
-  // A refresh started elsewhere (startup or periodic) shows up on the next poll.
-  health = { ...health, refreshing: true };
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(2100);
-  });
-  expect(within(footer).getByText("Refreshing GitHub…")).toBeTruthy();
   health = {
     refreshing: false,
     sources: [
       {
         provider: "github",
+        connection_id: "github-2",
         last_attempt_at: "2026-02-01T00:20:00Z",
         last_refreshed_at: "2026-02-01T00:20:00Z",
         error: null,
@@ -2722,8 +2780,9 @@ test("the sidebar footer follows persisted source health and keeps the list", as
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2100);
   });
-  expect(within(footer).queryByText("GitHub unavailable")).toBeNull();
-  expect(within(footer).getByText(/GitHub synced/)).toBeTruthy();
+  expect(
+    within(sources).getByRole("button", { name: "GitHub", description: /ago/ }),
+  ).toBeTruthy();
 });
 
 test("the header counts within a status while J and K walk the whole list", async () => {
@@ -3520,7 +3579,7 @@ test("every icon on the folded rail names itself in a tooltip", async () => {
   const unnamed = within(rail)
     .getAllByRole("button")
     .filter((button) => {
-      // Shell SH-07: Attachments had no tooltip on the folded rail.
+      // Shell SH-07: Files had no tooltip on the folded rail.
       fireEvent.keyDown(document.body, { key: "Tab" });
       act(() => button.focus());
       const shown = screen
@@ -3531,12 +3590,16 @@ test("every icon on the folded rail names itself in a tooltip", async () => {
     })
     .map((button) => button.getAttribute("aria-label") ?? button.textContent);
   expect(unnamed).toEqual([]);
+  const files = within(rail).getByRole("button", { name: "Files" });
+  fireEvent.keyDown(document.body, { key: "Tab" });
+  act(() => files.focus());
+  expect(screen.getByRole("tooltip", { name: "Files" })).toBeTruthy();
 });
 
 test("command palette opens with navigation and returns focus on Escape", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  const opener = await screen.findByRole("button", { name: "Attachments" });
+  const opener = await screen.findByRole("button", { name: "Files" });
   opener.focus();
   fireEvent.keyDown(opener, { key: "k", ctrlKey: true });
   const input = await screen.findByRole(
@@ -3566,6 +3629,26 @@ test("command palette opens with navigation and returns focus on Escape", async 
   await vi.waitFor(() => expect(document.activeElement).toBe(opener));
 });
 
+test("the command palette finds Files by name and by its former name", async () => {
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(<App />);
+  const context = await screen.findByRole("navigation", { name: "Context" });
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  const input = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  fireEvent.change(input, { target: { value: "files" } });
+  expect(screen.getByRole("option", { name: "Files" })).toBeTruthy();
+  fireEvent.change(input, { target: { value: "attachments" } });
+  fireEvent.click(screen.getByRole("option", { name: "Files" }));
+  expect(await screen.findByRole("region", { name: "Files" })).toBeTruthy();
+  expect(
+    within(context)
+      .getByRole("button", { name: "Files" })
+      .getAttribute("aria-current"),
+  ).toBe("page");
+});
+
 test.each([
   ["i", "Inbox"],
   ["a", "All tickets"],
@@ -3574,7 +3657,7 @@ test.each([
 ])("G then %s navigates to %s", async (key, label) => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  await screen.findByRole("button", { name: "Attachments" });
+  await screen.findByRole("button", { name: "Files" });
   fireEvent.keyDown(document.body, { key: "g" });
   fireEvent.keyDown(document.body, { key });
   await vi.waitFor(() =>
@@ -3608,7 +3691,7 @@ test.each(["fv1", "T-FV11", "Unloaded title"])(
       },
     );
     render(<App />);
-    await screen.findByRole("button", { name: "Attachments" });
+    await screen.findByRole("button", { name: "Files" });
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     const input = await screen.findByRole("combobox", {
       name: "Search tickets and destinations",
@@ -3628,7 +3711,7 @@ test.each(["fv1", "T-FV11", "Unloaded title"])(
   },
 );
 
-test.each(["Inbox", "Documents", "Plans", "Settings", "Attachments"])(
+test.each(["Inbox", "Documents", "Plans", "Settings", "Files"])(
   "palette opens over %s and Enter goes to Ready",
   async (view) => {
     bridge.invoke.mockImplementation((command: string) =>
@@ -3753,7 +3836,7 @@ test.each([
   async (interruption) => {
     bridge.invoke.mockImplementation(bridgeDefault);
     render(<App />);
-    await screen.findByRole("button", { name: "Attachments" });
+    await screen.findByRole("button", { name: "Files" });
     fireEvent.keyDown(document.body, { key: "g" });
     fireEvent.keyDown(document.body, interruption);
     fireEvent.keyDown(document.body, { key: "i" });
@@ -3768,7 +3851,7 @@ test.each([
 test("a G sequence expires after one second", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  await screen.findByRole("button", { name: "Attachments" });
+  await screen.findByRole("button", { name: "Files" });
   vi.useFakeTimers();
   fireEvent.keyDown(document.body, { key: "g" });
   await act(async () => vi.advanceTimersByTimeAsync(1001));
@@ -5071,10 +5154,12 @@ test.each(["All tickets", "Plan"])(
       return bridgeDefault(command, args);
     });
     render(<App />);
-    if (view === "Plan")
+    if (view === "Plan") {
       fireEvent.click(
         await screen.findByRole("button", { name: /^Narrow Plan/ }),
       );
+      fireEvent.click(await screen.findByRole("radio", { name: "List" }));
+    }
     const row = await screen.findByRole("button", { name: /Narrow list row/ });
     expect(row.closest("li")?.getAttribute("data-variant")).toBe("ledger");
     expect(within(row).getByText("T-KQ1")).toBeTruthy();
@@ -5325,6 +5410,7 @@ test.each(["project", "Plan"])(
     fireEvent.click(
       await screen.findByRole("button", { name: /^Sticky Plan/ }),
     );
+    fireEvent.click(await screen.findByRole("radio", { name: "List" }));
     const row = await screen.findByRole("button", { name: /First/ });
     fireEvent.click(row);
     await screen.findByRole("textbox", { name: "Title" });
@@ -5366,7 +5452,7 @@ test("checked rows keep their live-update positions through idle until selection
   expect(screen.getByRole("heading", { name: "Done" })).toBeTruthy();
 });
 
-test("Plans cards join full counts, Flow-ordered Ready work, newest update and spec", async () => {
+test("Plans rows show counts, status words and the latest member change", async () => {
   const tickets = [
     bulkTicket(2, {
       title: "Ready second",
@@ -5446,7 +5532,15 @@ test("Plans cards join full counts, Flow-ordered Ready work, newest update and s
             canceled: 1,
             duplicate: 2,
           },
-          members: tickets.map((t) => ({ ...t, project_id: "project" })),
+          members: args.includeMembers === false ? [] : tickets,
+          work_summary: {
+            ready: 2,
+            blocked: 1,
+            wrap_up: false,
+            updated_at: "2026-02-01T00:00:00Z",
+            latest_activity_at: null,
+          },
+          work: planWorkFixture(tickets),
           documents: [
             { id: "spec", heading: "Launch specification", trashed: false },
           ],
@@ -5463,78 +5557,60 @@ test("Plans cards join full counts, Flow-ordered Ready work, newest update and s
   );
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Plans" }));
-  const cards = await screen.findByRole("list", { name: "Active Plans" });
-  expect(await within(cards).findByText("4 of 10 done")).toBeTruthy();
-  expect(within(cards).getByText("1 canceled, not counted")).toBeTruthy();
-  expect(within(cards).getByText("2 duplicates, not counted")).toBeTruthy();
+  const rows = await screen.findByRole("list", { name: "Active Plans" });
+  expect(await within(rows).findByText("4 of 10")).toBeTruthy();
   expect(
-    await within(cards).findByRole("button", { name: /T-KQ9 Ready first/ }),
+    within(rows).getByText("1 in review · 2 in progress · 2 ready · 1 blocked"),
   ).toBeTruthy();
-  expect(within(cards).queryByText("Ready second")).toBeNull();
-  expect(within(cards).getByText("Desktop app")).toBeTruthy();
-  expect(
-    within(cards).getByText("2 ready, 1 blocked", { exact: false }),
-  ).toBeTruthy();
-  expect(within(cards).getByText("Launch specification")).toBeTruthy();
-  expect(cards.querySelector("time")?.getAttribute("datetime")).toBe(
+  expect(within(rows).queryByText("Desktop app")).toBeNull();
+  expect(within(rows).queryByText("Ship together")).toBeNull();
+  expect(within(rows).queryByText("Launch specification")).toBeNull();
+  expect(rows.querySelector("time")?.getAttribute("datetime")).toBe(
     "2026-02-01T00:00:00Z",
   );
   fireEvent.click(
-    within(cards).getByRole("button", { name: /T-KQ9 Ready first/ }),
+    within(rows).getByRole("button", { name: "Open Plan Launch cards" }),
   );
-  expect(await screen.findByRole("heading", { name: "T-KQ9" })).toBeTruthy();
+  expect(
+    await screen.findByRole("heading", { name: "Launch cards" }),
+  ).toBeTruthy();
 });
 
-test("a long Next up title keeps its ticket, Plan and spec separately keyboard reachable", async () => {
-  const title = "A very long next ticket title ".repeat(15).trim();
-  const ticket = bulkTicket(15, { title, availability: "Ready" });
-  const plan = {
-    id: "P-next",
-    name: "Next release",
-    archived: false,
-    spec_document_id: "next-spec",
-  };
+test("the sidebar names a Plan's review count and completion alongside its scope", async () => {
+  const review = { id: "P-review", name: "Review now", archived: false };
+  const working = { id: "P-working", name: "Working now", archived: false };
   bridge.invoke.mockImplementation(
     (command: string, args: Record<string, unknown>) => {
-      if (command === "list_plans") return [plan];
-      if (command === "show_plan")
+      if (command === "list_plans") return [review, working];
+      if (command === "show_plan") {
+        const plan = args.id === review.id ? review : working;
         return {
           plan,
-          counts: counted({ todo: 1 }),
-          members: [ticket],
-          documents: [
-            { id: "next-spec", heading: "Next specification", trashed: false },
-          ],
+          counts: counted({
+            done: 2,
+            in_review: plan === review ? 1 : 0,
+            in_progress: plan === working ? 1 : 0,
+          }),
+          members: [],
         };
-      if (command === "find_tickets") return [ticket];
-      if (command === "show_ticket") return ticket;
+      }
       return bridgeDefault(command, args);
     },
   );
   render(<App />);
-  const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Plans" }));
-  const cards = await screen.findByRole("list", { name: "Active Plans" });
-  const openPlan = within(cards).getByRole("button", {
-    name: "Open Plan Next release",
-  });
-  const next = await within(cards).findByRole("button", {
-    name: `T-KQ15 ${title}`,
-  });
-  openPlan.focus();
-  await user.tab();
-  expect(document.activeElement).toBe(next);
-  expect(within(cards).getByText("Ready", { exact: true })).toBeTruthy();
-  await user.tab();
-  expect(document.activeElement).toBe(
-    within(cards).getByRole("button", { name: "Next specification" }),
-  );
-  await user.tab({ shift: true });
-  await user.keyboard("{Enter}");
-  expect(await screen.findByRole("heading", { name: "T-KQ15" })).toBeTruthy();
-  expect(screen.getByDisplayValue(title)).toBe(
-    screen.getByRole("textbox", { name: "Title" }),
-  );
+  const scopes = await screen.findByRole("navigation", { name: "Plan scopes" });
+  expect(
+    await within(scopes).findByRole("button", {
+      name: review.name,
+      description: "1 in review · 2/3 completed",
+    }),
+  ).toBeTruthy();
+  expect(
+    within(scopes).getByRole("button", {
+      name: working.name,
+      description: "2/3 completed",
+    }),
+  ).toBeTruthy();
 });
 
 test("New Plan is reachable from the palette and its registered page key", async () => {
@@ -5553,27 +5629,23 @@ test("New Plan is reachable from the palette and its registered page key", async
   expect(await screen.findByRole("dialog", { name: "New Plan" })).toBeTruthy();
 });
 
-test("Plans with no Ready work keep canceled-only progress explicit without inventing a time", async () => {
+test("a canceled-only Plan can be archived and has no invented time", async () => {
+  const plan = { id: "P-empty", name: "Stopped work", archived: false };
+  const members = [1, 2].map((number) =>
+    bulkTicket(number, {
+      plan_id: plan.id,
+      status: "Canceled",
+      availability: null,
+      updated_at: null,
+    }),
+  );
   bridge.invoke.mockImplementation(
     (command: string, args: Record<string, unknown>) => {
-      if (command === "list_plans")
-        return [{ id: "P-empty", name: "Stopped work", archived: false }];
-      if (command === "find_tickets")
-        return [
-          bulkTicket(1, {
-            status: "Canceled",
-            availability: null,
-            updated_at: null,
-          }),
-          bulkTicket(2, {
-            status: "Canceled",
-            availability: null,
-            updated_at: null,
-          }),
-        ];
+      if (command === "list_plans") return [plan];
+      if (command === "find_tickets") return members;
       if (command === "show_plan")
         return {
-          plan: { id: "P-empty", name: "Stopped work", archived: false },
+          plan,
           counts: {
             todo: 0,
             in_progress: 0,
@@ -5582,7 +5654,15 @@ test("Plans with no Ready work keep canceled-only progress explicit without inve
             canceled: 2,
             duplicate: 0,
           },
-          members: [],
+          members: args.includeMembers === false ? [] : members,
+          work_summary: {
+            ready: 0,
+            blocked: 0,
+            wrap_up: true,
+            updated_at: null,
+            latest_activity_at: null,
+          },
+          work: planWorkFixture(members, []),
         };
       return bridgeDefault(command, args);
     },
@@ -5590,9 +5670,10 @@ test("Plans with no Ready work keep canceled-only progress explicit without inve
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Plans" }));
   const cards = await screen.findByRole("list", { name: "Active Plans" });
-  expect(await within(cards).findByText("0 of 0 done")).toBeTruthy();
-  expect(await within(cards).findByText("No Ready tickets")).toBeTruthy();
-  expect(within(cards).getByText("2 canceled, not counted")).toBeTruthy();
+  expect(await within(cards).findByText("0 of 0")).toBeTruthy();
+  expect(
+    within(cards).getByText("No open tickets · ready to archive"),
+  ).toBeTruthy();
   expect(cards.querySelector("time")).toBeNull();
   fireEvent.click(
     within(cards).getByRole("button", { name: "Open Plan Stopped work" }),
@@ -5600,9 +5681,16 @@ test("Plans with no Ready work keep canceled-only progress explicit without inve
   expect(
     await screen.findByRole("heading", { name: "Stopped work" }),
   ).toBeTruthy();
+  const wrapUp = await screen.findByRole("region", {
+    name: "Ready to wrap up",
+  });
+  expect(within(wrapUp).getByText("No open tickets remain.")).toBeTruthy();
+  expect(
+    within(wrapUp).getByRole("button", { name: "Archive Plan" }),
+  ).toBeTruthy();
 });
 
-test("Plan page keeps its view switch in the header and summarizes all members", async () => {
+test("Plan keeps its view switch in the header and summarizes all members on Overview", async () => {
   const plan = {
     id: "P-page",
     name: "Board polish",
@@ -5610,6 +5698,10 @@ test("Plan page keeps its view switch in the header and summarizes all members",
     purpose: "Make the board feel stable and fast.",
   };
   const ticket = bulkTicket(1, { plan_id: plan.id, project_id: "desktop" });
+  const members = [
+    ticket,
+    { ...ticket, reference: "T-KQ2", availability: "Ready" },
+  ];
   bridge.invoke.mockImplementation(
     (command: string, args: Record<string, unknown>) => {
       if (command === "list_plans") return [plan];
@@ -5634,10 +5726,8 @@ test("Plan page keeps its view switch in the header and summarizes all members",
         return {
           plan,
           counts: counted({ todo: 3, in_progress: 2, done: 1 }),
-          members: [
-            ticket,
-            { ...ticket, reference: "T-KQ2", availability: "Ready" },
-          ],
+          members,
+          work: planWorkFixture(members),
           documents: [],
         };
       return bridgeDefault(command, args);
@@ -5646,15 +5736,10 @@ test("Plan page keeps its view switch in the header and summarizes all members",
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: /^Board polish/ }));
   expect(await screen.findByText("1 of 6 done")).toBeTruthy();
-  const summary = screen.getByRole("group", { name: "Plan context" });
-  expect(
-    within(summary).getByText("2 in progress · 3 to do, 2 ready"),
-  ).toBeTruthy();
-  expect(
-    within(summary).getByRole("img", {
-      name: "Board polish, 1 of 6 done, 2 moving",
-    }),
-  ).toBeTruthy();
+  const overview = screen.getByRole("region", { name: "Board polish" });
+  expect(within(overview).getByText("2 in progress")).toBeTruthy();
+  expect(within(overview).getByText("2 ready")).toBeTruthy();
+  expect(within(overview).queryByText("0 blocked")).toBeNull();
   const switcher = screen.getByRole("radiogroup", { name: "Plan view" });
   const header = switcher.closest("header");
   expect(
@@ -5666,9 +5751,10 @@ test("Plan page keeps its view switch in the header and summarizes all members",
       switcher,
     );
     expect(switcher.closest("header")).toBe(header);
+    expect(screen.queryByText("1 of 6 done")).toBeNull();
   }
   const row = screen.getByRole("button", { name: /First/ });
-  expect(row.closest("li")?.textContent).toContain("Desktop app");
+  expect(row.closest("li")?.textContent).not.toContain("Desktop app");
   expect(row.closest("li")?.textContent).not.toContain("Board polish");
 });
 
@@ -6306,6 +6392,16 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
           members: tickets,
           documents: [],
         };
+      if (command === "plan_flow")
+        return planFlowFixture(
+          tickets,
+          [["T-KQ15", "T-KQ14"], ["T-KQ1"], ["T-KQ2"]],
+          [
+            { blocker: "T-KQ14", dependent: "T-KQ1" },
+            { blocker: "T-KQ15", dependent: "T-KQ1" },
+            { blocker: "T-KQ1", dependent: "T-KQ2" },
+          ],
+        );
       if (command === "show_ticket")
         return (
           tickets.find((ticket) => ticket.reference === args.reference) ??
@@ -6346,13 +6442,13 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
   fireEvent.click(await screen.findByRole("button", { name: /^Flow example/ }));
   fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
   const flow = await screen.findByRole("region", { name: "Plan Flow" });
-  const now = within(flow).getByRole("region", { name: "Now" });
+  const now = within(flow).getByRole("region", { name: "Can start" });
   expect(
     (await within(now).findAllByRole("button")).map((button) =>
       button.getAttribute("aria-label"),
     ),
   ).toEqual(["T-KQ15 Drop indicator", "T-KQ14 Draggable ghost"]);
-  const next = within(flow).getByRole("region", { name: "Next" });
+  const next = within(flow).getByRole("region", { name: "After one step" });
   const selected = within(next).getByRole("button", {
     name: /T-KQ1 Stable columns/,
   });
@@ -6435,15 +6531,25 @@ test("Flow refuses to invent lanes when a Plan exceeds its bounded member window
           members: tickets.slice(0, Number(args.limit ?? 501)),
           documents: [],
           counts: counted({ todo: 501 }),
+          work_summary: {
+            ready: 501,
+            blocked: 0,
+            wrap_up: false,
+            updated_at: null,
+            latest_activity_at: null,
+          },
         };
+      if (command === "plan_flow")
+        return { members: [], work: null, omitted: true };
       return bridgeDefault(command, args);
     },
   );
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Plans" }));
   const cards = await screen.findByRole("list", { name: "Active Plans" });
-  await within(cards).findByText("Couldn't load next ticket");
-  expect(within(cards).queryByText("No Ready tickets")).toBeNull();
+  expect(await within(cards).findByText("0 of 501")).toBeTruthy();
+  expect(within(cards).getByText("501 ready")).toBeTruthy();
+  expect(within(cards).queryByText("Ready to wrap up")).toBeNull();
   fireEvent.click(
     within(cards).getByRole("button", { name: "Open Plan Bounded flow" }),
   );
@@ -6484,6 +6590,8 @@ test("Flow refuses incomplete blocker metadata instead of calling hidden blocker
         members: args?.includeMembers === false ? [] : [member],
         documents: [],
       };
+    if (command === "plan_flow")
+      return { members: [], work: null, omitted: true };
     return bridgeDefault(command, args);
   });
   render(<App />);
@@ -6532,6 +6640,12 @@ test("Flow loads members beyond the first page before deriving blocking depth", 
           members: tickets,
           documents: [],
         };
+      if (command === "plan_flow")
+        return planFlowFixture(
+          tickets,
+          [tickets.slice(1).map((ticket) => ticket.reference), ["T-KQ1"], []],
+          [{ blocker: "T-KQ52", dependent: "T-KQ1" }],
+        );
       return bridgeDefault(command, args);
     },
   );
@@ -6540,16 +6654,14 @@ test("Flow loads members beyond the first page before deriving blocking depth", 
   fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
   const flow = await screen.findByRole("region", { name: "Plan Flow" });
   expect(
-    await within(within(flow).getByRole("region", { name: "Now" })).findByRole(
-      "button",
-      { name: "T-KQ52 Flow member 52" },
-    ),
+    await within(
+      within(flow).getByRole("region", { name: "Can start" }),
+    ).findByRole("button", { name: "T-KQ52 Flow member 52" }),
   ).toBeTruthy();
   expect(
-    within(within(flow).getByRole("region", { name: "Next" })).getByRole(
-      "button",
-      { name: "T-KQ1 Flow member 1" },
-    ),
+    within(
+      within(flow).getByRole("region", { name: "After one step" }),
+    ).getByRole("button", { name: "T-KQ1 Flow member 1" }),
   ).toBeTruthy();
   expect(within(flow).getByText("Waits on T-KQ52")).toBeTruthy();
 });
@@ -7488,7 +7600,7 @@ test("palette opens a named active Plan through the workspace navigation", async
       : bridgeDefault(command, args),
   );
   render(<App />);
-  await screen.findByRole("button", { name: /Attachments/ });
+  await screen.findByRole("button", { name: "Files" });
   fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
   const input = await screen.findByRole("combobox", {
     name: "Search tickets and destinations",
@@ -7501,6 +7613,11 @@ test("palette opens a named active Plan through the workspace navigation", async
     }),
   );
   expect(screen.queryByRole("dialog", { name: "Go anywhere" })).toBeNull();
+  expect(
+    screen
+      .getByRole("radio", { name: "Overview" })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
 });
 
 test.each(["All tickets", "Plan"])(
@@ -8046,6 +8163,7 @@ test("Documents keeps pin grouping under keyboard focus, exposes exact times and
   );
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Documents" }));
+  await screen.findByRole("button", { name: "Search Documents" });
   const list = () =>
     within(document.querySelector<HTMLElement>(".documents-list-view")!);
   fireEvent.pointerDown(await list().findByRole("button", { name: "More" }), {
@@ -8258,7 +8376,7 @@ test("New Chat exposes its complete current pick before the first message", asyn
   expect(client.created).toHaveLength(0);
 });
 
-test("Attachments folds search in its header and shares the Documents navigator keys and return focus", async () => {
+test("Files folds search in its header and shares the Documents navigator keys and return focus", async () => {
   const files = ["icon.png", "notes.txt"].map((name, index) => ({
     id: `library-${index}`,
     display_name: name,
@@ -8273,27 +8391,24 @@ test("Attachments folds search in its header and shares the Documents navigator 
       command: string,
       args: { id?: string; query?: { search: string } } = {},
     ) => {
+      if (command === "browse_attachments")
+        return files.map((file) => attachmentBrowseFixture(file, "file"));
       if (command === "search_attachments")
-        return files
-          .filter((file) =>
-            file.display_name.includes(args.query?.search ?? ""),
-          )
-          .map((attachment) => ({
-            attachment,
-            related: false,
-            usage: {
-              eligible: false,
-              legacy_drafts_pending: false,
-              protections: [
-                {
-                  kind: "ticket_attachment",
-                  owner: "ticket",
-                  ticket_id: "ticket",
-                  trashed: false,
-                },
-              ],
-            },
-          }));
+        return files.map((attachment) => ({
+          attachment,
+          related: false,
+          usage: {
+            eligible: false,
+            legacy_drafts_pending: false,
+            protections: [],
+          },
+        }));
+      if (command === "search_files") {
+        const names = files
+          .filter(({ display_name }) => display_name.includes("notes"))
+          .map((file) => attachmentBrowseFixture(file, "text"));
+        return { names, homes: [], names_count: names.length, work_count: 0 };
+      }
       if (command === "attachment_preview")
         return {
           attachment: files.find((file) => file.id === args.id),
@@ -8309,17 +8424,18 @@ test("Attachments folds search in its header and shares the Documents navigator 
     },
   );
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "Attachments" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Files" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "icon.png" });
   const header = screen
-    .getByRole("heading", { name: "Attachments" })
+    .getByRole("heading", { name: "Files" })
     .closest("header")!;
   fireEvent.click(within(header).getByRole("button", { name: "Search files" }));
   const search = within(header).getByRole("searchbox", {
     name: "Search files",
   });
   fireEvent.change(search, { target: { value: "notes" } });
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(screen.queryByRole("button", { name: "icon.png" })).toBeNull(),
   );
   fireEvent.keyDown(search, { key: "Escape" });
@@ -8333,18 +8449,27 @@ test("Attachments folds search in its header and shares the Documents navigator 
   fireEvent.keyDown(second, { key: "Enter" });
   const preview = await screen.findByRole("region", { name: "notes.txt" });
   await within(preview).findByText("Launch checklist");
-  fireEvent.click(within(preview).getByRole("button", { name: "Open file" }));
+  const openFile = within(preview).getByRole("button", { name: "Open file" });
+  openFile.focus();
+  fireEvent.click(openFile);
   await vi.waitFor(() =>
     expect(bridge.invoke).toHaveBeenCalledWith("open_attachment", {
       id: "library-1",
     }),
   );
-  fireEvent.click(
-    within(preview).getByRole("button", { name: "Back to Attachments" }),
-  );
+  fireEvent.keyDown(openFile, { key: "Escape" });
+  expect(screen.queryByRole("region", { name: "notes.txt" })).toBeNull();
   expect(document.activeElement).toBe(second);
   fireEvent.keyDown(second, { key: "Enter" });
   const reopened = await screen.findByRole("region", { name: "notes.txt" });
+  fireEvent.keyDown(reopened, { key: "k", ctrlKey: true });
+  const palette = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  fireEvent.change(palette, { target: { value: "attachments" } });
+  expect(screen.getByRole("option", { name: /Back to Files/ })).toBeTruthy();
+  fireEvent.keyDown(palette, { key: "Escape" });
+  await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   fireEvent.keyDown(
     within(reopened).getByRole("heading", { name: "notes.txt" }),
     { key: "." },
@@ -8359,14 +8484,12 @@ test("Attachments folds search in its header and shares the Documents navigator 
   );
   expect(document.activeElement).toBe(second);
   expect(
-    screen.getByText(
-      "Drop files anywhere on a ticket or Document to attach them. They are kept on this computer.",
-    ),
-  ).toBeTruthy();
+    screen.queryByText(/Drop files anywhere on a ticket or Document/),
+  ).toBeNull();
 });
 
 test.each(["missing", "quarantined", "unavailable"])(
-  "Attachments keeps %s recovery and Used in navigation in the preview",
+  "Files keeps %s recovery and Used in navigation in the preview",
   async (state) => {
     let restored = false;
     let retry = false;
@@ -8381,22 +8504,21 @@ test.each(["missing", "quarantined", "unavailable"])(
     });
     const owner = bulkTicket(1, { title: "Attachment owner" });
     bridge.invoke.mockImplementation(
-      (command: string, args: { id?: string; reference?: string } = {}) => {
+      (
+        command: string,
+        args: { id?: string; reference?: string; quarantined?: boolean } = {},
+      ) => {
         if (command === "find_tickets") return [owner];
         if (command === "show_ticket") return owner;
-        if (command === "search_attachments")
-          return [
-            {
-              attachment: file(),
-              related: false,
-              missing: state === "missing",
-              usage: {
-                eligible: false,
-                legacy_drafts_pending: false,
-                protections: [],
-              },
-            },
-          ];
+        if (command === "attachment_browse_counts")
+          return {
+            ...(bridgeDefault(command) as object),
+            quarantined: Number(file().quarantined),
+          };
+        if (command === "browse_attachments")
+          return Boolean(args.quarantined) === file().quarantined
+            ? [attachmentBrowseFixture(file(), "text")]
+            : [];
         if (command === "attachment_preview")
           return {
             attachment: file(),
@@ -8434,7 +8556,18 @@ test.each(["missing", "quarantined", "unavailable"])(
       },
     );
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Attachments" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Files" }));
+    if (state === "quarantined") {
+      fireEvent.pointerDown(
+        await screen.findByRole("button", { name: "More library actions" }),
+        { button: 0, ctrlKey: false },
+      );
+      fireEvent.click(
+        await screen.findByRole("menuitem", { name: /^Quarantine/ }),
+      );
+    } else {
+      fireEvent.click(await screen.findByRole("radio", { name: "Recent" }));
+    }
     fireEvent.click(await screen.findByRole("button", { name: "notes.txt" }));
     const pane = await screen.findByRole("region", { name: "notes.txt" });
     const stage = pane.querySelector(".attachment-preview-stage");
@@ -8466,8 +8599,14 @@ test.each(["missing", "quarantined", "unavailable"])(
       await within(pane).findByText("Recovered preview");
     }
     expect(pane.querySelector(".attachment-preview-stage")).toBe(stage);
+    const details = within(pane).getByRole("button", { name: "Details" });
+    if (details.getAttribute("aria-pressed") !== "true")
+      fireEvent.click(details);
+    const detailsPanel = await within(pane).findByRole("complementary", {
+      name: "Details",
+    });
     fireEvent.click(
-      await within(pane).findByRole("button", {
+      within(detailsPanel).getByRole("button", {
         name: "T-KQ1 · Attachment owner",
       }),
     );
@@ -11150,7 +11289,12 @@ test("pointer Delete removes existing evidence directly and Undo restores its fi
     await screen.findByRole("button", { name: "Actions for Branch" }),
   ).toBeTruthy();
   expect(screen.getByText("feature/retained")).toBeTruthy();
-  expect(screen.getAllByText(/codex/).length).toBeGreaterThan(0);
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "add_evidence",
+    expect.objectContaining({
+      input: expect.objectContaining({ editing_agent: original.editing_agent }),
+    }),
+  );
 });
 
 test("Activity folds recorded changes between authored updates and expands every record in order", async () => {
@@ -11359,25 +11503,32 @@ test("an unknown Plan archive failure keeps raw diagnostics behind Details on th
 test.each([
   ["All tickets", "find_tickets"],
   ["Documents", "recent_documents"],
-  ["Attachments", "search_attachments"],
+  ["Files", "current_work_attachments"],
 ] as const)(
   "%s keeps its initial count unknown through failure and recovers to known empty",
   async (name, read) => {
     let rejectRead: ((reason: unknown) => void) | undefined;
     let failed = false;
+    const started = vi.fn();
     const pending = new Promise((_, reject) => {
       rejectRead = reject;
     });
     bridge.invoke.mockImplementation((command: string, args) => {
       if (command === "workspace_info")
         return { tickets: 14, documents: 0, projects: 0, active_plans: 0 };
-      if (command === read && !failed) return pending;
+      if (command === read && !failed) {
+        started();
+        return pending;
+      }
       return bridgeDefault(command, args);
     });
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name }));
-    const header = screen.getByRole("heading", { name }).closest("header")!;
+    const header = (await screen.findByRole("heading", { name })).closest(
+      "header",
+    )!;
     expect(header.querySelector('[data-slot="count"]')).toBeNull();
+    await waitFor(() => expect(started).toHaveBeenCalled());
     failed = true;
     await act(async () => rejectRead?.(new Error("initial unavailable")));
     const retry = await screen.findByRole("button", { name: "Retry" });
@@ -11389,7 +11540,7 @@ test.each([
   },
 );
 
-test("Plans initial read stays unknown, retries its own failure and preserves known cards", async () => {
+test("Plans initial read stays unknown, retries its own failure and recovers its rows", async () => {
   let rejectRead: ((reason: unknown) => void) | undefined;
   const pending = new Promise((_, reject) => {
     rejectRead = reject;
@@ -11413,7 +11564,9 @@ test("Plans initial read stays unknown, retries its own failure and preserves kn
   );
   fireEvent.click(await screen.findByRole("option", { name: /^Plans/ }));
   expect(screen.queryByText("No Plans yet")).toBeNull();
-  expect(screen.getByRole("status", { name: "Loading Plans" })).toBeTruthy();
+  expect(
+    await screen.findByRole("status", { name: "Loading Plans" }),
+  ).toBeTruthy();
   await act(async () => rejectRead?.(new Error("Plans unavailable")));
   const retry = await screen.findByRole("button", { name: "Retry" });
   expect(screen.queryByText("No Plans yet")).toBeNull();
@@ -11659,7 +11812,7 @@ test("supporting Document open failure survives an unrelated browse success and 
   ).toEqual([{ id: doc.id }, { id: doc.id }]);
 });
 
-test.each(["All tickets", "Plans", "Documents", "Attachments"] as const)(
+test.each(["All tickets", "Plans", "Documents", "Files"] as const)(
   "%s retains known content and counts when a background read fails",
   async (name) => {
     // Documents opens on Current work here, its own read.
@@ -11680,7 +11833,7 @@ test.each(["All tickets", "Plans", "Documents", "Attachments"] as const)(
       "All tickets": "find_tickets",
       Plans: "list_plans",
       Documents: "current_work_documents",
-      Attachments: "search_attachments",
+      Files: "current_work_attachments",
     }[name];
     bridge.invoke.mockImplementation((command: string, args) => {
       if (command === read && fail) throw new Error("Cached read unavailable");
@@ -11704,18 +11857,37 @@ test.each(["All tickets", "Plans", "Documents", "Attachments"] as const)(
           unlinked: 0,
           trashed: 0,
         };
-      if (command === "search_attachments")
-        return [
-          {
-            attachment: file,
-            related: false,
-            usage: {
-              eligible: false,
-              legacy_drafts_pending: false,
-              protections: [],
+      if (command === "current_work_attachments")
+        return {
+          groups: [
+            {
+              plan: null,
+              files: [
+                {
+                  attachment: file,
+                  family: "text",
+                  home: {
+                    kind: "document",
+                    id: "cached-doc",
+                    title: "Cached Document",
+                    plan: null,
+                    spec: false,
+                  },
+                  used_in: 1,
+                  legacy_drafts_pending: false,
+                  pdf_pages: null,
+                  missing: false,
+                  opened: true,
+                  last_opened_at: "2026-11-28T00:00:00.000Z",
+                },
+              ],
             },
-          },
-        ];
+          ],
+          current: 1,
+          finished: 0,
+          unused: 0,
+          unused_size_bytes: 0,
+        };
       return bridgeDefault(command, args);
     });
     vi.useFakeTimers();
@@ -11742,7 +11914,7 @@ test.each(["All tickets", "Plans", "Documents", "Attachments"] as const)(
           "All tickets": "Cached ticket",
           Plans: "Cached Plan",
           Documents: "Cached Document",
-          Attachments: "cached.txt",
+          Files: "cached.txt",
         }[name],
       ).length,
     ).toBeGreaterThan(0);
@@ -11760,7 +11932,10 @@ test("Plan Add tickets returns focus to its opener after keyboard dismissal", as
   });
   render(<App />);
   await user.click(await screen.findByRole("button", { name: /^Focus Plan/ }));
-  const add = await screen.findByRole("button", { name: "Add tickets" });
+  const switcher = await screen.findByRole("radiogroup", { name: "Plan view" });
+  const add = within(switcher.closest("header")!).getByRole("button", {
+    name: "Add tickets",
+  });
   await user.click(add);
   await screen.findByRole("dialog", { name: "Add tickets to Focus Plan" });
   await user.keyboard("{Escape}");
@@ -11957,7 +12132,12 @@ test("Plan multi-add is one retryable atomic request and Undo resumes only unfin
   });
   render(<App />);
   await user.click(await screen.findByRole("button", { name: /^Atomic Plan/ }));
-  await user.click(await screen.findByRole("button", { name: "Add tickets" }));
+  const switcher = await screen.findByRole("radiogroup", { name: "Plan view" });
+  await user.click(
+    within(switcher.closest("header")!).getByRole("button", {
+      name: "Add tickets",
+    }),
+  );
   const dialog = await screen.findByRole("dialog", {
     name: "Add tickets to Atomic Plan",
   });
@@ -12044,18 +12224,8 @@ test("Document History and Attachment Cleanup return keyboard focus to their mou
     )
       return [];
     if (command === "document_version") return [doc.updated_at, false];
-    if (command === "search_attachments")
-      return [
-        {
-          attachment: file,
-          related: false,
-          usage: {
-            eligible: true,
-            protections: [],
-            legacy_drafts_pending: false,
-          },
-        },
-      ];
+    if (command === "browse_attachments")
+      return [attachmentBrowseFixture(file, "text")];
     return bridgeDefault(command, args);
   });
   render(<App />);
@@ -12070,13 +12240,14 @@ test("Document History and Attachment Cleanup return keyboard focus to their mou
   await screen.findByRole("dialog", { name: "History" });
   await user.keyboard("{Escape}");
   await vi.waitFor(() => expect(document.activeElement).toBe(actions));
-  await user.click(screen.getByRole("button", { name: "Attachments" }));
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  await user.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: file.display_name });
   const more = screen.getByRole("button", { name: "More library actions" });
   more.focus();
   await user.keyboard("{Enter}");
   await user.click(
-    await screen.findByRole("menuitem", { name: "Clean up unused files…" }),
+    await screen.findByRole("menuitem", { name: /^Clean up unused files…/ }),
   );
   const dialog = await screen.findByRole("dialog", {
     name: "Clean up unused files",
@@ -12213,18 +12384,8 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
   };
   let fail = true;
   bridge.invoke.mockImplementation((command: string, args) => {
-    if (command === "search_attachments")
-      return [
-        {
-          attachment: file,
-          related: false,
-          usage: {
-            eligible: false,
-            protections: [],
-            legacy_drafts_pending: false,
-          },
-        },
-      ];
+    if (command === "browse_attachments")
+      return [attachmentBrowseFixture(file, "text")];
     if (command === "attachment_preview")
       return {
         attachment: file,
@@ -12246,7 +12407,8 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
     return bridgeDefault(command, args);
   });
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Attachments" }));
+  await user.click(await screen.findByRole("button", { name: "Files" }));
+  await user.click(screen.getByRole("radio", { name: "Recent" }));
   await user.click(
     await screen.findByRole("button", { name: file.display_name }),
   );
@@ -13075,18 +13237,8 @@ test("conditional History, Cleanup and Restore dialogs keep their owner through 
       )
         return [];
       if (command === "document_version") return [doc.updated_at, false];
-      if (command === "search_attachments")
-        return [
-          {
-            attachment: file,
-            related: false,
-            usage: {
-              eligible: true,
-              protections: [],
-              legacy_drafts_pending: false,
-            },
-          },
-        ];
+      if (command === "browse_attachments")
+        return [attachmentBrowseFixture(file, "text")];
       if (command === "restore_points")
         return {
           points: [
@@ -13146,13 +13298,14 @@ test("conditional History, Cleanup and Restore dialogs keep their owner through 
     finishExit(overlay);
     await vi.waitFor(() => expect(history.isConnected).toBe(false));
     await vi.waitFor(() => expect(document.activeElement).toBe(actions));
-    await user.click(screen.getByRole("button", { name: "Attachments" }));
+    await user.click(screen.getByRole("button", { name: "Files" }));
+    await user.click(screen.getByRole("radio", { name: "Recent" }));
     await screen.findByRole("button", { name: file.display_name });
     const more = screen.getByRole("button", { name: "More library actions" });
     more.focus();
     await user.keyboard("{Enter}");
     const cleanupItem = await screen.findByRole("menuitem", {
-      name: "Clean up unused files…",
+      name: /^Clean up unused files…/,
     });
     const cleanupMenu = screen.getByRole("menu");
     await user.click(cleanupItem);
@@ -14244,6 +14397,7 @@ test("a small Plan reaches a matching member after 250 workspace matches without
     archived: false,
   };
   const member = bulkTicket(301, { title: "Needle member", plan_id: plan.id });
+  const flow = planFlowFixture([member], [[member.reference], [], []]);
   const matches = Array.from({ length: 301 }, (_, index) => ({
     id: index === 300 ? member.id : `outside-match-${index}`,
     kind: "ticket",
@@ -14258,6 +14412,7 @@ test("a small Plan reaches a matching member after 250 workspace matches without
     (command: string, args: Record<string, unknown>) => {
       if (command === "list_plans") return [plan];
       if (command === "find_tickets") return [member];
+      if (command === "plan_flow") return flow;
       if (command === "show_plan")
         return {
           plan,
@@ -14292,36 +14447,46 @@ test("a small Plan reaches a matching member after 250 workspace matches without
       return bridgeDefault(command, args);
     },
   );
-  render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: /^Late match Plan/ }),
-  );
-  fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
-  const card = await screen.findByRole("button", {
-    name: "T-KQ301 Needle member",
-  });
-  card.focus();
-  fireEvent.keyDown(card, { key: "G", shiftKey: true });
-  const graph = await screen.findByRole("region", { name: "Workspace graph" });
-  await within(graph).findByText("1 ticket, 0 Documents");
-  fireEvent.click(within(graph).getByRole("button", { name: "Filter" }));
-  fireEvent.change(screen.getByLabelText("Search"), {
-    target: { value: "Needle" },
-  });
-  await within(graph).findByText(
-    /Some matching items are outside this search window/,
-  );
-  expect(searches).toBeLessThanOrEqual(5);
-  fireEvent.click(within(graph).getByRole("button", { name: "Filter" }));
-  fireEvent.click(within(graph).getByRole("button", { name: "Load more" }));
-  await within(graph).findByText("1 ticket, 0 Documents");
-  expect(graph.querySelector('[data-id="301"]')).toBeTruthy();
-  fireEvent.click(within(graph).getByRole("radio", { name: "List" }));
-  expect(
-    within(graph).getByRole("button", { name: "T-KQ301 · Needle member" }),
-  ).toBeTruthy();
-  expect(searches).toBe(7);
-  expect(within(graph).queryByRole("button", { name: "Load more" })).toBeNull();
+  // Paging is the only change in this test. Keep idle polls from replaying the search.
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  try {
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Late match Plan/ }),
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
+    const card = await screen.findByRole("button", {
+      name: "T-KQ301 Needle member",
+    });
+    card.focus();
+    fireEvent.keyDown(card, { key: "G", shiftKey: true });
+    const graph = await screen.findByRole("region", {
+      name: "Workspace graph",
+    });
+    await within(graph).findByText("1 ticket, 0 Documents");
+    fireEvent.click(within(graph).getByRole("button", { name: "Filter" }));
+    fireEvent.change(screen.getByLabelText("Search"), {
+      target: { value: "Needle" },
+    });
+    await within(graph).findByText(
+      /Some matching items are outside this search window/,
+    );
+    expect(searches).toBeLessThanOrEqual(5);
+    fireEvent.click(within(graph).getByRole("button", { name: "Filter" }));
+    fireEvent.click(within(graph).getByRole("button", { name: "Load more" }));
+    await within(graph).findByText("1 ticket, 0 Documents");
+    expect(graph.querySelector('[data-id="301"]')).toBeTruthy();
+    fireEvent.click(within(graph).getByRole("radio", { name: "List" }));
+    expect(
+      within(graph).getByRole("button", { name: "T-KQ301 · Needle member" }),
+    ).toBeTruthy();
+    expect(searches).toBe(7);
+    expect(
+      within(graph).queryByRole("button", { name: "Load more" }),
+    ).toBeNull();
+  } finally {
+    token.mockRestore();
+  }
 });
 
 test.each(["Plan", "Workspace"])(
@@ -14338,6 +14503,11 @@ test.each(["Plan", "Workspace"])(
         plan_id: plan.id,
       }),
     );
+    const flow = planFlowFixture(members, [
+      members.map((ticket) => ticket.reference),
+      [],
+      [],
+    ]);
     const nodes = members.map((ticket) => ({
       id: ticket.id,
       kind: "ticket",
@@ -14353,6 +14523,7 @@ test.each(["Plan", "Workspace"])(
     bridge.invoke.mockImplementation(
       (command: string, args: Record<string, unknown>) => {
         if (command === "list_plans") return [plan];
+        if (command === "plan_flow") return flow;
         if (command === "find_tickets") {
           const f = args.filter as { offset: number; limit: number };
           return members.slice(f.offset, f.offset + f.limit);
@@ -14361,9 +14532,9 @@ test.each(["Plan", "Workspace"])(
           reads++;
           return {
             plan,
-            members: [],
+            members: args.includeMembers === false ? [] : members,
             documents: [],
-            counts: counted({ todo: 260 }),
+            counts: counted({ todo: members.length }),
           };
         }
         if (command === "workspace_graph") {
@@ -15087,7 +15258,7 @@ test("scrolling Inbox group headings preserves the focused triage entry and keyb
 });
 
 test.each(["unavailable", "mixed", "none"])(
-  "Plan Next up distinguishes %s Ready work without contradicting Core counts",
+  "Plan rows describe %s Ready work using Core availability",
   async (state) => {
     const plan = {
       id: "source-next-plan",
@@ -15121,35 +15292,21 @@ test.each(["unavailable", "mixed", "none"])(
         members: [],
         documents: [],
         counts: counted({ todo: members.length }),
+        work_summary: {
+          ready: state === "none" ? 0 : members.length,
+          blocked: state === "none" ? 1 : 0,
+          wrap_up: false,
+          updated_at: null,
+          latest_activity_at: null,
+        },
       },
     });
     fireEvent.click(screen.getByRole("button", { name: "Plans" }));
     const cards = await screen.findByRole("list", { name: "Active Plans" });
-    await within(cards).findByText(`0 of ${members.length} done`);
-    if (state === "unavailable") {
-      expect(
-        await within(cards).findByText("Ready work has unavailable sources"),
-      ).toBeTruthy();
-      expect(within(cards).getByText(/1 ready, 0 blocked/)).toBeTruthy();
-      expect(within(cards).queryByText("No Ready tickets")).toBeNull();
-    } else if (state === "mixed") {
-      expect(
-        await within(cards).findByRole("button", {
-          name: "T-KQ2 Available Ready work",
-        }),
-      ).toBeTruthy();
-      expect(within(cards).getByText(/2 ready, 0 blocked/)).toBeTruthy();
-      expect(
-        within(cards).queryByText("Ready work has unavailable sources"),
-      ).toBeNull();
-    } else {
-      expect(await within(cards).findByText("No Ready tickets")).toBeTruthy();
-      expect(within(cards).getByText(/0 ready, 1 blocked/)).toBeTruthy();
-    }
-    expect(
-      within(cards).queryByRole("button", {
-        name: "T-KQ3 Unavailable Ready work",
-      }),
-    ).toBeNull();
+    expect(within(cards).getByText(`0 of ${members.length}`)).toBeTruthy();
+    const stateLabel =
+      state === "none" ? "1 blocked" : `${members.length} ready`;
+    expect(await within(cards).findByText(stateLabel)).toBeTruthy();
+    expect(within(cards).queryByText("Ready to wrap up")).toBeNull();
   },
 );

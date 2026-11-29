@@ -1,0 +1,4 @@
+{"note":"Synthetic workflow-guide first submission using this harness's existing protocol fixtures."}
+{"client":{"id":"c4","cmd":"submit","generation":7,"submission_id":"sub-1","text":"Workflow guide for this Workspace: Review workflow\n\nFollow this guide for ticketd work. The person's request comes first.\n\nReport the verification result.\n\nEnd of workflow guide.\n\nReview the change."}}
+{"server":{"v":1,"event":"input_handed_to_sdk","generation":7,"submission_id":"sub-1"}}
+{"server":{"v":1,"event":"input_processing","generation":7,"submission_ids":["sub-1"]}}

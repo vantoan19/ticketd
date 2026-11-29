@@ -22,11 +22,11 @@
 /** Every element measured here. Keep in step with the stylesheets' `data-width` rules. */
 export const WIDTH_PANES = [
   ".plan-workspace",
+  ".plan-overview",
   ".ticket-list",
   ".ticket-detail",
   ".chat-pane",
   ".context-view-wrapper",
-  ".attachment-workspace",
   ".cgraph-page",
   ".plan-dependencies",
 ].join(", ");

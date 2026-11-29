@@ -16,7 +16,9 @@ pub use backup_review::{
     AttachmentBackupContent, BackupCheck, BackupInspection, SafetyBackup, SafetyBackupKind,
     WorkspaceSummary,
 };
-pub use restore_points::{RESTORE_POINTS_KEPT, RestorePoint, RestorePointKind, RestorePointList};
+pub use restore_points::{
+    DailyRestorePointOutcome, RESTORE_POINTS_KEPT, RestorePoint, RestorePointKind, RestorePointList,
+};
 mod context;
 mod context_graph;
 mod device;
@@ -41,6 +43,8 @@ pub use duplicates::{
     DependencyChoice, DependencyDecision, DependencyEdge, DuplicateDependencyPreview,
     ReplacementIssue, ReviewMode, WaitingOutcome, WaitingTicket,
 };
+mod instructions;
+pub use instructions::{DocumentRole, InstructionTopic, TopicInstructions, WorkspaceInstructions};
 mod evidence;
 mod failure;
 pub use failure::FailureKind;
@@ -57,7 +61,14 @@ pub use location::{
     workspace_health,
 };
 
+mod plan_activity;
+mod plan_work;
 mod plans;
+pub use plan_activity::{PlanActivity, PlanActivityChange};
+pub use plan_work::{
+    PlanFlow, PlanFlowEdge, PlanFlowMember, PlanFlowTicket, PlanFlowWork, PlanWork,
+    PlanWorkBlocker, PlanWorkGroup, PlanWorkMember, PlanWorkSummary,
+};
 mod retry;
 pub mod source;
 pub mod sync;
@@ -104,7 +115,16 @@ pub use counts::{SidebarCounts, StatusCounts, TicketPeekCounts};
 mod inbox;
 pub use inbox::{AttentionEntry, InboxAttention, InboxEntry, ReminderState, ReviewState};
 mod activities;
+mod attachment_browse;
+pub use attachment_browse::{AttachmentBrowseCounts, AttachmentBrowseSort, AttachmentBrowseType};
 mod attachment_cleanup;
+mod attachment_current_work;
+pub use attachment_current_work::{
+    AttachmentBrowseRow, AttachmentContactSheetSource, AttachmentCurrentWork,
+    AttachmentFilesSearch, AttachmentSearchSource, AttachmentSearchStack, AttachmentWorkGroup,
+};
+mod attachment_home;
+pub use attachment_home::{AttachmentHome, AttachmentHomePlan};
 mod attachment_library;
 pub use attachment_cleanup::AttachmentCleanupReview;
 pub use attachment_cleanup::RemoteAttachmentRemoval;
@@ -126,8 +146,8 @@ mod embedded_attachments;
 pub mod s3;
 pub use attachment_retention::{AttachmentProtection, AttachmentUsage, DraftRetention};
 pub use attachments::{
-    Attachment, AttachmentKind, AttachmentOpenTarget, AttachmentPurgeState,
-    DEFAULT_ATTACHMENT_LIMIT, DISPLAY_NAME_LIMIT, MAX_BACKUP_FILE_BYTES,
+    Attachment, AttachmentFamily, AttachmentKind, AttachmentOpenTarget, AttachmentPurgeState,
+    DEFAULT_ATTACHMENT_LIMIT, DISPLAY_NAME_LIMIT, MAX_BACKUP_FILE_BYTES, PlanTicketFiles,
 };
 mod automation_advance;
 mod automation_agents;
@@ -178,8 +198,9 @@ pub use chats::{
     ChatSession, ChatSessionOrigin, ChatSnapshot, ChatStartPicks, ChatSubAgent, ChatSubAgentRun,
     ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionAttempt, ChatSubmissionIntent,
     ChatSummary, ChatTool, ChatToolState, ChatTurn, ChatTurnOrigin, ChatTurnReceipt,
-    ChatTurnStarter, ChatTurnState, ChatWriteCredit, FolderChat, NewChat, PreparedChatInput,
-    TicketWriteCredits, TicketWritingAgent, sub_agent_title,
+    ChatTurnStarter, ChatTurnState, ChatWorkflowGuide, ChatWorkflowGuideStatus, ChatWriteCredit,
+    FolderChat, NewChat, PreparedChatInput, TicketWriteCredits, TicketWritingAgent,
+    sub_agent_title,
 };
 pub use events::{AUTOMATION_RUN_ID_VARIABLE, WorkspaceActor, WorkspaceEvent, WorkspaceEventType};
 pub use history::{HistoryEntry, Status};
@@ -229,6 +250,16 @@ pub enum Error {
     DocumentChanged(String),
     #[error("document '{0}' was not found")]
     DocumentNotFound(String),
+    #[error("Document '{0}' is not a workflow guide")]
+    NotWorkflowGuide(String),
+    #[error("the title of these topic instructions is fixed")]
+    FixedInstructionsTitle,
+    #[error("manage Workspace instructions in Settings › AI › Instructions")]
+    InstructionsRequireDesktop,
+    #[error(
+        "unknown instructions topic '{0}'; use tickets, updates, documents, files, evidence or plans"
+    )]
+    UnknownInstructionTopic(String),
     #[error("Chat '{0}' was not found")]
     ChatNotFound(String),
     #[error("Chat '{0}' is in trash; restore it before sending")]
@@ -1064,7 +1095,7 @@ fn ticket_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Ticket> {
 mod batch;
 pub use batch::BatchOperation;
 mod ticket_change;
-pub use ticket_change::{SendBackOutcome, TicketChange};
+pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
 
 /// Where the default workspace lives, without creating anything.
 fn default_path_unchecked() -> Result<std::path::PathBuf, Error> {
