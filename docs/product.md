@@ -305,11 +305,14 @@ filters (project, `--unlinked`, Plan, status, tag, `--availability ready|blocked
 
 `ticketd context T-KQ42` returns one consistent read of a ticket with its derived
 availability and tags. Scopes such as `--project`, `--plan`, `--relationships`,
-`--activities`, `--documents`, `--backlinks`, and `--evidence` add related
-information; an omitted scope is absent. Output is bounded and deterministic: lists
-hold at most 20 items, text is truncated with a `truncated` flag, and `next_offset`
+`--activities`, `--documents`, `--backlinks`, `--evidence`, and `--pull-requests` add
+related information; an omitted scope is absent. Output is bounded and deterministic:
+scope pages hold at most 20 items, capped text has a `truncated` flag, and `next_offset`
 says how to fetch more. `plan context` does the same for a Plan. ticketd never returns
 the whole Workspace by default and does not use AI to select context.
+
+The pull request scope reads the device-local observations for the selected
+GitHub CLI account. It includes freshness and the time of the last successful read.
 
 ## Context management
 

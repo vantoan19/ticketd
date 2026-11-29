@@ -1,7 +1,10 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Status, Workspace, relationships, ticket_from_row};
+use crate::{
+    Error, GithubPullRequestRead, GithubPullRequestWatch, Status, Workspace, relationships,
+    ticket_from_row,
+};
 
 const PAGE: usize = 20;
 const TEXT: usize = 4096;
@@ -17,6 +20,9 @@ pub struct ContextOptions {
     pub latest_update: bool,
     #[serde(default)]
     pub evidence: bool,
+    /// The linked GitHub pull requests and their device-local observations.
+    #[serde(default)]
+    pub pull_requests: bool,
     pub backlinks: bool,
     /// The Documents the ticket attaches, mentions in its text or mentions in an update.
     #[serde(default)]
@@ -118,6 +124,31 @@ pub struct ContextEvidence {
     pub updated_at: String,
     pub editing_agent: Option<BoundedText>,
 }
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextPullRequestFreshness {
+    Current,
+    Stale,
+    Missing,
+    Unavailable,
+}
+#[derive(Debug, Serialize)]
+pub struct ContextPullRequest {
+    pub freshness: ContextPullRequestFreshness,
+    #[serde(flatten)]
+    pub watch: GithubPullRequestWatch,
+}
+impl From<GithubPullRequestWatch> for ContextPullRequest {
+    fn from(watch: GithubPullRequestWatch) -> Self {
+        let freshness = match (&watch.observation, &watch.problem) {
+            (Some(_), None) => ContextPullRequestFreshness::Current,
+            (Some(_), Some(_)) => ContextPullRequestFreshness::Stale,
+            (None, None) => ContextPullRequestFreshness::Missing,
+            (None, Some(_)) => ContextPullRequestFreshness::Unavailable,
+        };
+        Self { freshness, watch }
+    }
+}
 /// One entry of the source conversation. Authors here are the source's own
 /// identities; they are never the `editing_agent` of a note.
 #[derive(Debug, Serialize)]
@@ -179,6 +210,8 @@ pub struct TicketContext {
     pub latest_update: Option<Option<ContextLatestUpdate>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub evidence: Option<ContextPage<ContextEvidence>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pull_requests: Option<ContextPage<ContextPullRequest>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backlinks: Option<ContextPage<crate::Backlink>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -382,6 +415,18 @@ impl Workspace {
             } else {
                 None
             };
+            let pull_requests = if options.pull_requests {
+                let watches = self
+                    .linked_pull_requests(reference, GithubPullRequestRead::Cached)?
+                    .into_iter()
+                    .skip(options.offset as usize)
+                    .take(PAGE + 1)
+                    .map(ContextPullRequest::from)
+                    .collect();
+                Some(page(watches, options.offset))
+            } else {
+                None
+            };
             let backlinks = if options.backlinks {
                 Some(page(
                     crate::backlinks::query(tx, reference, PAGE as u32 + 1, options.offset)?,
@@ -485,6 +530,7 @@ impl Workspace {
                 activities,
                 latest_update,
                 evidence,
+                pull_requests,
                 backlinks,
                 documents,
                 source_conversation,

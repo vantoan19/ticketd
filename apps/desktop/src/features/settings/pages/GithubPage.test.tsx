@@ -90,6 +90,50 @@ function open(
     rerender(<Harness selected={selected} />);
 }
 
+test("Source Control rechecks the targeted host and focuses sign-in after stale readiness", async () => {
+  let finishRead: () => void = () => {};
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command !== "get_github_host_readiness") return;
+    return new Promise((resolve) => {
+      finishRead = () => {
+        vi.mocked(getGithubIntegration).mockResolvedValue(signedOut);
+        resolve(signedOut.hosts[0]);
+      };
+    });
+  });
+
+  open(
+    {
+      ...signedOut,
+      hosts: [
+        {
+          host: "github.com",
+          state: "connected",
+          login: "casey",
+          message: null,
+        },
+      ],
+    },
+    "source-control",
+    { githubHost: "github.com" },
+  );
+
+  await screen.findByText("Signed in as casey");
+  expect(invoke).toHaveBeenCalledWith("get_github_host_readiness", {
+    host: "github.com",
+  });
+  finishRead();
+  const signIn = await screen.findByRole("button", { name: "Sign in" });
+  await waitFor(() => expect(document.activeElement).toBe(signIn));
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(
+        ([command]) => command === "get_github_host_readiness",
+      ),
+  ).toHaveLength(1);
+});
+
 test("Source Control focuses the affected host's sign-in with no issue imports", async () => {
   vi.mocked(signInGithub).mockImplementation(async (_host, onCode) => {
     onCode("ABCD-EFGH");
