@@ -160,7 +160,8 @@ Runtime failures exit with status 1 and argument errors with status 2.
   `canceled` and `duplicate` (`plan show` and `plan context` alike). Ticket
   `status` values keep their display spelling, such as `In progress`.
 - A direct write with no record to return prints `{"ok":true}`. This covers
-  `evidence delete`, `activity delete`, `document tag`, `document pin` and `export --file`.
+  `evidence delete`, `activity delete`, `document tag`, `document pin`, `attachment tag`,
+  and `export --file`.
   Direct ticket edits print the changed ticket.
 - Reminders print `{"reference":...,"due_at":...}` from `reminder show`, `set` and
   `snooze`, with `due_at` null when there is none; `reminder dismiss` prints
@@ -277,11 +278,12 @@ between operations.
 ## Ticket tags
 
 `ticketd tag-groups` lists the Workspace's tag groups and their tags. Use each
-tag's `group_id` to find its group. `ticketd show T-KQ1` lists that ticket's
-selected tags by name in `tags`. Applying a grouped tag with `ticketd add-tag
-T-KQ1 design` replaces the ticket's current value from that group. To clear it,
-remove the currently selected tag by name with `ticketd remove-tag`. Ordinary
-tags and Document tags retain their independent assignments.
+tag's `group_id` to find its group and the group's `scope` to see where it applies.
+`ticketd show T-KQ1` lists that ticket's selected tags by name in `tags`. Applying
+a tag from a group scoped to Tickets with `ticketd add-tag T-KQ1 design` replaces
+the ticket's current value from that group. To clear it, remove the currently
+selected tag by name with `ticketd remove-tag`. Tags in groups scoped elsewhere
+are independent choices on tickets.
 
 ## Input limits
 
@@ -493,6 +495,45 @@ Activities mention the ticket, in the same form as `ticketd backlinks T-KQ1`. Fo
 links between any items, `document references ID` lists what an item links to and
 `document incoming ID` lists everything linking to it; `document backlinks ID` lists
 only tickets that mention a Document.
+
+## Document and File tags
+
+`document tags DOCUMENT_ID` and `attachment tags ATTACHMENT_ID` return arrays of
+assigned tag names. Use the Attachment ID returned by `attachment add` or in
+`attachment search` results. A file keeps its tags across all its references.
+
+```sh
+ticketd document tag DOCUMENT_ID research
+ticketd document tags DOCUMENT_ID
+ticketd attachment tag ATTACHMENT_ID reviewed
+ticketd attachment tags ATTACHMENT_ID
+ticketd attachment tag ATTACHMENT_ID reviewed --remove
+```
+
+Both `tag` commands trim and lowercase the given name. Adding a value from
+a group scoped to that collection replaces its previous value. Remove the
+selected tag with `--remove` to clear the group. Repeating an add or remove
+leaves the same assignments.
+
+`document search QUERY`, `document recent`, and `attachment search [QUERY]` accept
+the same tag filters. Repeat `--tag NAME` to require every named tag. Use
+`--tag-group GROUP TAG` for a value from a group that applies to the collection
+and `--no-tag-in-group GROUP` to include items with no value in that group.
+Choices within a group match any selected value. Each selected group, named tag,
+and other filter must match. `--untagged` matches items with no assigned tags.
+Use an empty search string for tag-only Document search. For Attachments, omit
+the search string.
+
+```sh
+ticketd document search "runbook" --tag research
+ticketd document search "" --tag research --tag-group "Review stage" draft
+ticketd document recent --no-tag-in-group "Review stage"
+ticketd attachment search "capture" --tag-group "Review stage" reviewed
+ticketd attachment search --state unused --untagged
+```
+
+The grouped examples use a Workspace group named Review stage scoped to
+Documents and Files.
 
 ## Duplicates
 

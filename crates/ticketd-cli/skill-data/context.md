@@ -51,10 +51,32 @@ kept. Use `document search QUERY --include-support` or `document recent
 --include-support` to include them. `document keep`, linking them to a ticket,
 or designating them as a Plan spec makes them discoverable without changing ID.
 Deleting an originating Activity preserves its Document. Document trash/restore
-and pin/tag commands are available under `document --help`.
+and pin commands are available under `document --help`.
 
 For retryable Activity and Document writes and guarded body edits, load
 `ticketd skills get writes`.
+
+## Document and File tags
+
+```sh
+ticketd document tags DOCUMENT_ID
+ticketd document tag DOCUMENT_ID research
+ticketd document search "" --tag research
+ticketd attachment tags ATTACHMENT_ID
+ticketd attachment tag ATTACHMENT_ID reviewed --remove
+ticketd attachment search "capture" --tag reviewed
+```
+
+Use the file's stable Attachment ID from `attachment search` or `attachment add`.
+Tag names are trimmed and lowercased. Adding a tag replaces the current group
+value if the group applies to that collection. To clear it, remove the selected
+tag by name with `--remove`. Use `tag-groups` to find group names and scope.
+
+On `document recent`, `document search`, and `attachment search`, repeat
+`--tag NAME` to require every named tag. Within a group, match any choice selected
+with `--tag-group GROUP TAG` or the empty choice with `--no-tag-in-group GROUP`.
+Each selected group and named tag must match. `--untagged` matches zero assigned
+tags.
 
 ## Write Documents people can skim
 
