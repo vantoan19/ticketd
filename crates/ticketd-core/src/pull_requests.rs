@@ -9,7 +9,10 @@ pub(crate) use refresh::GithubPullRequestRefresher;
 
 pub use attention::GithubPullRequestAttention;
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Instant,
+};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
@@ -343,7 +346,7 @@ impl Workspace {
         &self,
         scope: TicketPullRequestScope,
         github: &GithubConnector,
-        now: DateTime<Utc>,
+        clock: &dyn Fn() -> DateTime<Utc>,
     ) -> Result<Vec<GithubPullRequestWatch>, Error> {
         let TicketPullRequestScope {
             ticket_id,
@@ -359,7 +362,7 @@ impl Workspace {
                 return Ok(with_problem(
                     keys,
                     pin.as_deref(),
-                    account_problem(&error, pin.as_deref(), now),
+                    account_problem(&error, pin.as_deref(), clock()),
                 ));
             }
         };
@@ -370,7 +373,7 @@ impl Workspace {
             })
             .transpose()?;
         let watches = match account {
-            Some(account) => account.read(&keys, pin.as_deref(), now)?,
+            Some(account) => account.read(&keys, pin.as_deref(), clock())?,
             None => keys.iter().map(|_| CachedWatch::default()).collect(),
         };
         self.present_pull_request_watches(
@@ -378,7 +381,7 @@ impl Workspace {
             pin.as_deref(),
             github,
             fingerprint,
-            now,
+            clock,
             keys.into_iter().zip(watches),
         )
     }
@@ -389,7 +392,7 @@ impl Workspace {
         pin: Option<&str>,
         github: &GithubConnector,
         fingerprint: [u8; 32],
-        now: DateTime<Utc>,
+        clock: &dyn Fn() -> DateTime<Utc>,
         watches: impl IntoIterator<Item = (GithubPullRequest, CachedWatch)>,
     ) -> Result<Vec<GithubPullRequestWatch>, Error> {
         // The GitHub CLI can switch credentials and the ticket can move Projects
@@ -404,10 +407,12 @@ impl Workspace {
                 GithubPullRequestProblem::LoginChanged,
             ));
         }
-        // The transport keeps this pause in memory across cache and refresh reads.
-        let shared_retry = github
-            .pull_request_shared_retry_after()
-            .and_then(|seconds| retry_deadline(seconds, now));
+        // Project the in-memory deadline onto UTC after the credential checks,
+        // sampling the monotonic and wall clocks together.
+        let shared_retry = github.pull_request_shared_retry_until().and_then(|until| {
+            let remaining = until.checked_duration_since(Instant::now())?;
+            clock().checked_add_signed(TimeDelta::from_std(remaining).ok()?)
+        });
         Ok(watches
             .into_iter()
             .map(|(key, cached)| {
@@ -453,7 +458,7 @@ impl Workspace {
         )
     }
 
-    /// Updates due observations on this device and reports whether the cache changed.
+    /// Updates due observations on this device and reports whether a watch read could change.
     pub fn refresh_linked_pull_requests(&self, foreground: Option<&str>) -> Result<bool, Error> {
         self.refresh_linked_pull_requests_with_progress(foreground, || {})
     }

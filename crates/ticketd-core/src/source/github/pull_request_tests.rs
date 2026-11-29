@@ -1181,19 +1181,101 @@ fn a_manual_refresh_joins_the_scheduled_read_of_the_same_linked_pull_request() {
 }
 
 #[test]
+fn scheduled_watches_announce_a_shared_rate_limit_once() {
+    use std::sync::{Arc, atomic::AtomicBool};
+
+    use chrono::{TimeDelta, Utc};
+
+    use crate::pull_requests::GithubPullRequestRefresher;
+
+    for (limited_endpoint, warm) in [("/user", false), ("/graphql", true)] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+        let ticket = linked_ticket(&mut workspace);
+        let started = Utc::now();
+        let elapsed = Arc::new(AtomicUsize::new(0));
+        let clock = elapsed.clone();
+        let refresher = GithubPullRequestRefresher::new(move || {
+            started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
+        });
+        let limit = Arc::new(AtomicBool::new(false));
+        let limited = limit.clone();
+        let limited_calls = Arc::new(AtomicUsize::new(0));
+        let counted = limited_calls.clone();
+        let connector = github("scheduled-pause", move |request: &HttpRequest| {
+            if limited.load(Ordering::Relaxed) && request.url.ends_with(limited_endpoint) {
+                counted.fetch_add(1, Ordering::Relaxed);
+                return Ok(HttpResponse {
+                    status: 429,
+                    headers: [("retry-after".into(), "30".into())].into(),
+                    ..Default::default()
+                });
+            }
+            PrivatePullRequest.send(request, Duration::ZERO)
+        });
+        let foreground = Some(ticket.reference.as_str());
+        if warm {
+            assert!(refresher.tick(&workspace, foreground, &connector).unwrap());
+        }
+        elapsed.store(300, Ordering::Relaxed);
+        limit.store(true, Ordering::Relaxed);
+        assert!(refresher.tick(&workspace, foreground, &connector).unwrap());
+        let cached = refresher
+            .read_ticket(
+                &workspace,
+                &ticket.reference,
+                GithubPullRequestRead::Cached,
+                &connector,
+            )
+            .unwrap()
+            .remove(0);
+        assert_shared_retry(&cached, started + TimeDelta::minutes(5), 30);
+        assert_eq!(cached.observation.is_some(), warm);
+        elapsed.store(305, Ordering::Relaxed);
+        assert!(!refresher.tick(&workspace, foreground, &connector).unwrap());
+        assert_eq!(limited_calls.load(Ordering::Relaxed), 1);
+    }
+}
+
+fn assert_shared_retry(
+    watch: &crate::GithubPullRequestWatch,
+    now: chrono::DateTime<chrono::Utc>,
+    retry_after: i64,
+) -> chrono::DateTime<chrono::Utc> {
+    let Some(crate::GithubPullRequestProblem::RateLimited {
+        retry_at: Some(retry),
+    }) = watch.problem
+    else {
+        panic!("expected a shared retry deadline, got {:?}", watch.problem);
+    };
+    assert!(
+        retry > now && retry <= now + chrono::TimeDelta::seconds(retry_after),
+        "expected a deadline within {retry_after}s of {now}, got {retry}"
+    );
+    retry
+}
+
+#[test]
 fn a_shared_rate_limit_visible_on_cache_reads_does_not_survive_restart() {
     use std::sync::{Arc, atomic::AtomicBool};
 
     use chrono::{TimeDelta, Utc};
 
-    use crate::{GithubPullRequestProblem, pull_requests::GithubPullRequestRefresher};
+    use crate::pull_requests::GithubPullRequestRefresher;
 
     for limited_endpoint in ["/user", "/graphql"] {
         let directory = tempfile::tempdir().unwrap();
         let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
         let ticket = linked_ticket(&mut workspace);
         let now = Utc::now();
-        let refresher = GithubPullRequestRefresher::new(move || now);
+        let elapsed = Arc::new(AtomicUsize::new(0));
+        let clock = elapsed.clone();
+        let refresher = GithubPullRequestRefresher::new(move || {
+            now + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
+        });
+        let lookups_until_advance = Arc::new(AtomicUsize::new(0));
+        let delay = lookups_until_advance.clone();
+        let lookup_clock = elapsed.clone();
         let other = Arc::new(AtomicBool::new(false));
         let active = other.clone();
         let limit = Arc::new(AtomicBool::new(false));
@@ -1204,6 +1286,12 @@ fn a_shared_rate_limit_visible_on_cache_reads_does_not_survive_restart() {
             DEFAULT_API_URL.into(),
             Api::new(
                 move |_, _, _| {
+                    if delay.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| {
+                        remaining.checked_sub(1)
+                    }) == Ok(1)
+                    {
+                        lookup_clock.store(60, Ordering::Relaxed);
+                    }
                     Ok(Secret::new(if active.load(Ordering::Relaxed) {
                         "second-fixture-token"
                     } else {
@@ -1235,22 +1323,28 @@ fn a_shared_rate_limit_visible_on_cache_reads_does_not_survive_restart() {
         let warm = read(&refresher, GithubPullRequestRead::Refresh, &connector);
         assert!(warm.observation.is_some());
         limit.store(true, Ordering::Relaxed);
-        let retry = Some(GithubPullRequestProblem::RateLimited {
-            retry_at: Some(now + TimeDelta::seconds(30)),
-        });
         let limited = read(&refresher, GithubPullRequestRead::Refresh, &connector);
-        assert_eq!(limited.problem, retry);
+        assert_shared_retry(&limited, now, 30);
         assert_eq!(limited.observation, warm.observation);
         let before_cache_read = calls.load(Ordering::Relaxed);
+        // Advance during the final credential recheck, after the sidecar read.
+        lookups_until_advance.store(2, Ordering::Relaxed);
         let reread = read(&refresher, GithubPullRequestRead::Cached, &connector);
-        assert_eq!(reread.problem, retry);
+        let presented_at = now + TimeDelta::minutes(1);
+        assert_shared_retry(&reread, presented_at, 30);
         assert_eq!(reread.observation, warm.observation);
         assert_eq!(reread.attempt_order, warm.attempt_order);
+        assert!(refresher.tick(&workspace, None, &connector).unwrap());
+        assert!(!refresher.tick(&workspace, None, &connector).unwrap());
         other.store(true, Ordering::Relaxed);
         let other_cached = read(&refresher, GithubPullRequestRead::Cached, &connector);
-        assert_eq!(other_cached.problem, retry);
+        assert_shared_retry(&other_cached, presented_at, 30);
         assert!(other_cached.observation.is_none());
         assert_eq!(calls.load(Ordering::Relaxed), before_cache_read);
+
+        let unpaused = github("first-fixture-token", Offline);
+        assert!(refresher.tick(&workspace, None, &unpaused).unwrap());
+        assert!(!refresher.tick(&workspace, None, &unpaused).unwrap());
 
         let restarted = GithubPullRequestRefresher::new(move || now);
         for token in ["first-fixture-token", "second-fixture-token"] {
@@ -1347,7 +1441,7 @@ fn a_new_revision_is_pending_before_later_pages_and_stays_pending_during_backoff
             ..Default::default()
         })
     });
-    let (pending, failure) = std::thread::scope(|threads| {
+    let (pending, failure, response_elapsed) = std::thread::scope(|threads| {
         let refresh = threads.spawn(|| {
             let workspace = Workspace::open(&path).unwrap();
             refresher
@@ -1364,8 +1458,9 @@ fn a_new_revision_is_pending_before_later_pages_and_stays_pending_during_backoff
             .recv_timeout(Duration::from_secs(5))
             .unwrap();
         let pending = read(&workspace, GithubPullRequestRead::Cached, &online());
+        let response_started = std::time::Instant::now();
         release_page.send(()).unwrap();
-        (pending, refresh.join().unwrap())
+        (pending, refresh.join().unwrap(), response_started.elapsed())
     });
     let pending = pending.observation.unwrap();
     assert_ne!(pending.checks, previous.checks);
@@ -1374,13 +1469,11 @@ fn a_new_revision_is_pending_before_later_pages_and_stays_pending_during_backoff
     assert_eq!(checks.revision.as_ref().unwrap().sha, NEXT_SHA);
     assert!(checks.items.is_empty());
     assert_eq!(failure.observation, Some(pending.clone()));
-    let shared_retry_at = started + TimeDelta::seconds(150);
-    assert_eq!(
-        failure.problem,
-        Some(GithubPullRequestProblem::RateLimited {
-            retry_at: Some(shared_retry_at),
-        })
-    );
+    let limited_at = started + TimeDelta::minutes(1);
+    let shared_retry = assert_shared_retry(&failure, limited_at, 90);
+    let earliest_retry =
+        limited_at + TimeDelta::seconds(90) - TimeDelta::from_std(response_elapsed).unwrap();
+    assert!(shared_retry >= earliest_retry);
 
     elapsed.store(119, Ordering::Relaxed);
     let paused = github("rate-fixture", |request: &HttpRequest| {

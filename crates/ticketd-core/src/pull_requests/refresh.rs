@@ -11,7 +11,7 @@ use super::{
     CachedWatch, FOREGROUND_INTERVAL, GithubPullRequest, GithubPullRequestProblem,
     GithubPullRequestRead, GithubPullRequestState, GithubPullRequestWatch,
     PULL_REQUEST_BACKGROUND_INTERVAL, PULL_REQUEST_HOST, account_problem, cache, hides_observation,
-    pull_request_problem, rate_limited, sign_in_problem, with_problem,
+    pull_request_problem, sign_in_problem, with_problem,
 };
 use crate::{
     Error, Status, Workspace, embedded_attachments, relationships,
@@ -32,7 +32,13 @@ type SelectedCredentials = BTreeMap<Option<String>, Fingerprint>;
 #[derive(Default)]
 struct Controls {
     gates: HashMap<Fingerprint, Weak<Mutex<()>>>,
-    selected: HashMap<String, SelectedCredentials>,
+    presented: HashMap<String, ScheduledPresentation>,
+}
+
+#[derive(Default)]
+struct ScheduledPresentation {
+    selected: Option<SelectedCredentials>,
+    shared_retry_until: Option<Instant>,
 }
 
 struct Scope<'a> {
@@ -110,7 +116,8 @@ impl GithubPullRequestRefresher {
         on_progress: &dyn Fn(),
     ) -> Result<bool, Error> {
         let groups = scheduled_links(workspace, foreground)?;
-        if groups.is_empty() {
+        let has_scheduled_links = !groups.is_empty();
+        if !has_scheduled_links && foreground.is_none() {
             return Ok(false);
         }
         let workspace_id = embedded_attachments::workspace_id(&workspace.connection)?;
@@ -158,10 +165,24 @@ impl GithubPullRequestRefresher {
                 .collect::<Vec<_>>();
             changed |= self.refresh_watches(&scope, &mut watches, Trigger::Scheduled, |_| true)?;
         }
-        // A signed-out or switched credential changes what a cache read can show.
+        // Credential switches and shared pauses change what a cache read can show.
+        // Compare the deadline itself so the same pause does not wake Evidence on every tick.
         let mut controls = self.controls.lock().unwrap_or_else(PoisonError::into_inner);
-        let previous = controls.selected.insert(workspace_id, selected.clone());
-        Ok(changed || previous.is_some_and(|previous| previous != selected))
+        let shared_retry_until = github.pull_request_shared_retry_until();
+        let presented = controls.presented.entry(workspace_id).or_default();
+        let credential_changed = if has_scheduled_links {
+            let changed = presented
+                .selected
+                .as_ref()
+                .is_some_and(|last| *last != selected);
+            presented.selected = Some(selected);
+            changed
+        } else {
+            false
+        };
+        let pause_changed = presented.shared_retry_until != shared_retry_until;
+        presented.shared_retry_until = shared_retry_until;
+        Ok(changed || credential_changed || pause_changed)
     }
 
     // Credential scopes preserve access when two tokens carry different repository
@@ -325,10 +346,10 @@ impl GithubPullRequestRefresher {
             let ticket_id = relationships::id(&workspace.connection, reference)?;
             workspace.ticket_pull_request_scope(&ticket_id, 0, usize::MAX)
         })?;
-        let started = self.now();
         if matches!(read, GithubPullRequestRead::Cached) {
-            return workspace.cached_pull_requests(ticket, github, started);
+            return workspace.cached_pull_requests(ticket, github, self.clock.as_ref());
         }
+        let started = self.now();
         let super::TicketPullRequestScope {
             ticket_id,
             pin,
@@ -391,7 +412,7 @@ impl GithubPullRequestRefresher {
             pin,
             github,
             fingerprint,
-            self.now(),
+            self.clock.as_ref(),
             watches,
         )
     }
@@ -480,12 +501,10 @@ impl GithubPullRequestRefresher {
         }
         let attempt = scope.cache.reserve_attempt(started)?;
         plan.commit()?;
+        // Shared pauses are presented from the transport without changing a watch's last attempt.
         let account = match scope.github.verify_pull_request_account(scope.pin) {
             Ok(account) => account,
-            Err(RequestError::SharedRateLimit(seconds)) => {
-                report_transient_problem(watches, needed, rate_limited(Some(seconds), self.now()));
-                return Ok(false);
-            }
+            Err(RequestError::SharedRateLimit(_)) => return Ok(false),
             Err(error) => {
                 let error = error.into_credential_error();
                 let now = self.now();
@@ -523,7 +542,7 @@ impl GithubPullRequestRefresher {
             }
         }
         let mut rate_limit: Option<GithubPullRequestProblem> = None;
-        for (position, &index) in needed.iter().enumerate() {
+        for index in needed {
             let (key, cached) = &mut watches[index];
             let staged = match &rate_limit {
                 Some(_) => Ok(None),
@@ -562,14 +581,7 @@ impl GithubPullRequestRefresher {
                     cached.problem = None;
                 }
                 Ok(None) => cached.problem.clone_from(&rate_limit),
-                Err(RequestError::SharedRateLimit(seconds)) => {
-                    report_transient_problem(
-                        watches,
-                        needed[position..].iter().copied(),
-                        rate_limited(Some(seconds), self.now()),
-                    );
-                    break;
-                }
+                Err(RequestError::SharedRateLimit(_)) => break,
                 Err(error) => {
                     let error = error.into_credential_error();
                     let problem = pull_request_problem(&error, scope.pin, self.now());
