@@ -1179,6 +1179,7 @@ struct UndoSendBackResponse {
     #[serde(flatten)]
     ticket: Ticket,
     notified_chat_id: Option<String>,
+    delivery_unconfirmed: bool,
 }
 
 #[tauri::command]
@@ -1210,12 +1211,17 @@ async fn undo_send_back_in_chat(
             _ => return Err("Unexpected Undo result".into()),
         }
     };
-    let notified_chat_id = chats
+    let (notified_chat_id, delivery_unconfirmed) = match chats
         .review_handoff_after_undo(reference, send_request_id)
-        .await;
+        .await
+    {
+        Ok(chat_id) => (chat_id, false),
+        Err(_) => (None, true),
+    };
     Ok(UndoSendBackResponse {
         ticket,
         notified_chat_id,
+        delivery_unconfirmed,
     })
 }
 

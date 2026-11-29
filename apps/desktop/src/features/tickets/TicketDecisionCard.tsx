@@ -485,6 +485,17 @@ function ReviewHandoffNote({
   onRetry: () => Promise<void>;
 }) {
   const chatId = status && "chat_id" in status ? status.chat_id : null;
+  const statusLine = useRef<HTMLDivElement>(null);
+  const openChat = useRef<HTMLButtonElement>(null);
+  const restoreRetryFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (canRetry) return;
+    if (restoreRetryFocus.current && document.activeElement === document.body) {
+      (openChat.current ?? statusLine.current)?.focus();
+    }
+    restoreRetryFocus.current = false;
+  }, [canRetry]);
+
   let label = "Feedback saved";
   let tone: StatusDotTone = "neutral";
   let detail: string | undefined;
@@ -512,7 +523,7 @@ function ReviewHandoffNote({
   }
   return (
     <div className="ticket-review-handoff">
-      <div role={problem ? "alert" : "status"}>
+      <div ref={statusLine} role={problem ? "alert" : "status"} tabIndex={-1}>
         <p className="ticket-decision-line font-medium">
           <StatusDot tone={tone} />
           {label}
@@ -527,6 +538,7 @@ function ReviewHandoffNote({
         <div className="ticket-decision-row">
           {chatId && (
             <Button
+              ref={openChat}
               variant="outline"
               size="compact"
               onClick={() => onOpen(chatId)}
@@ -538,7 +550,11 @@ function ReviewHandoffNote({
             <Button
               variant="outline"
               size="compact"
-              onClick={() => void onRetry()}
+              onClick={(event) => {
+                restoreRetryFocus.current =
+                  document.activeElement === event.currentTarget;
+                void onRetry();
+              }}
             >
               Retry Chat handoff
             </Button>

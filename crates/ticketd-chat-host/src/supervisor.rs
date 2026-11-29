@@ -1046,6 +1046,11 @@ impl Supervisor {
                 // Unlike a person's immediate send, a review handoff joins the
                 // normal queue, including when it has to open a dormant session.
                 self.queue_start.get_or_insert(QueueStart::ReviewHandoff);
+                if let Some(opening) = &mut self.opening
+                    && opening.origin == ChatSessionOrigin::NativeResume
+                {
+                    opening.require_native_history = true;
+                }
                 self.last_live = None;
                 let _ = reply.send(Ok(()));
             }

@@ -2377,24 +2377,24 @@ impl Chats {
         &self,
         reference: &str,
         send_request_id: &str,
-    ) -> Option<String> {
+    ) -> Outcome<Option<String>> {
         let status = self
-            .workspace()
-            .ok()?
-            .review_handoff_status(reference, send_request_id)
-            .ok()??;
-        match status {
-            ReviewHandoff::Sent { chat_id }
-            | ReviewHandoff::Sending { chat_id }
-            | ReviewHandoff::Uncertain { chat_id } => Some(chat_id),
-            ReviewHandoff::Withdrawn { chat_id } => {
+            .workspace()?
+            .review_handoff_status(reference, send_request_id)?;
+        Ok(match status {
+            Some(
+                ReviewHandoff::Sent { chat_id }
+                | ReviewHandoff::Sending { chat_id }
+                | ReviewHandoff::Uncertain { chat_id },
+            ) => Some(chat_id),
+            Some(ReviewHandoff::Withdrawn { chat_id }) => {
                 if let Some(host) = self.started_host() {
                     let _ = host.notify_changed(&chat_id).await;
                 }
                 None
             }
             _ => None,
-        }
+        })
     }
 
     pub async fn send(&self, chat_id: &str, text: &str, mode: SendMode) -> Outcome<()> {

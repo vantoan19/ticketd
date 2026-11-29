@@ -1224,11 +1224,16 @@ export const client = {
       sendRequestId,
       requestId,
     });
+    const delivery = z
+      .object({
+        notified_chat_id: z.string().nullish(),
+        delivery_unconfirmed: z.boolean().optional(),
+      })
+      .parse(response);
     return {
       ticket: ticketSchema.parse(response),
-      notifiedChat: z
-        .object({ notified_chat_id: z.string().nullish() })
-        .parse(response).notified_chat_id,
+      notifiedChat: delivery.notified_chat_id,
+      deliveryUnconfirmed: delivery.delivery_unconfirmed ?? false,
     };
   },
   async changeTicket(

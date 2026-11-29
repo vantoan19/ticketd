@@ -5120,6 +5120,7 @@ async fn review_handoff_queues_in_order_waits_for_pause_and_can_be_undone() {
             .unwrap();
     assert_eq!(restored.ticket.status, ticketd_core::Status::InReview);
     assert_eq!(restored.notified_chat_id, None);
+    assert!(!restored.delivery_unconfirmed);
     assert_eq!(f.core().chat_queue(&chat).unwrap().len(), 1);
     assert!(
         f.core()
@@ -5135,6 +5136,48 @@ async fn review_handoff_queues_in_order_waits_for_pause_and_can_be_undone() {
     f.chats.resume_queue(&chat).await.unwrap();
     settle().await;
     assert_eq!(f.submitted(), ["first", "Earlier queued input"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn review_handoff_undo_reports_unconfirmed_delivery_after_it_commits() {
+    let f = Fixture::new().await;
+    let id = review_chat(&f).await;
+    let ticket = reviewed_by(&f, Some(&id));
+    f.end_turn().await;
+    return_review(&f, &ticket).await;
+    settle().await;
+
+    let path = f.dir.path().join("workspace.sqlite3");
+    let opened = AtomicBool::new(false);
+    let chats = Chats::new(
+        Arc::new(move || {
+            if opened.swap(true, Ordering::SeqCst) {
+                return Err(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                    None,
+                )
+                .into());
+            }
+            ticketd_core::WorkspaceSession::for_file(&path)?.workspace()
+        }),
+        Vec::new(),
+        Vec::new(),
+        None,
+    );
+    let restored =
+        crate::undo_send_back_in_chat(&chats, &ticket.reference, "return-review", "undo-review")
+            .await
+            .unwrap();
+
+    assert_eq!(restored.ticket.status, ticketd_core::Status::InReview);
+    assert_eq!(restored.notified_chat_id, None);
+    assert!(restored.delivery_unconfirmed);
+    assert!(
+        f.core()
+            .activities(&ticket.reference, 10, 0)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -5314,4 +5357,39 @@ async fn review_handoff_does_not_start_fresh_even_with_earlier_input_queued() {
     )
     .unwrap();
     assert_eq!(delivery["problem"], "The saved history is gone.");
+}
+
+#[tokio::test(start_paused = true)]
+async fn review_handoff_prevents_fresh_fallback_during_native_resume() {
+    let f = Fixture::with_adapter(FakeAdapter::new(
+        &ticketd_core::harnesses::ANTIGRAVITY,
+        Capabilities {
+            steering: Capability::Unknown {
+                reason: "fixture".to_owned(),
+            },
+        },
+    ))
+    .await;
+    let id = review_chat(&f).await;
+    let ticket = reviewed_by(&f, Some(&id));
+    f.end_turn().await;
+
+    let opening = f.fake.hold_next_open();
+    f.fake
+        .fail_next_open(failure(ProblemKind::NativeHistoryUnavailable));
+    let host = f.chats.host().unwrap();
+    let chat = id.clone();
+    let resume = tokio::spawn(async move { host.resume(&chat, ResumeMode::Native).await });
+    f.fake.wait_for_open_attempts(2).await;
+    return_review(&f, &ticket).await;
+    opening.send(()).unwrap();
+
+    assert!(resume.await.unwrap().is_err());
+    assert_eq!(f.fake.opens().len(), 1, "a fresh session must not open");
+    assert_eq!(f.submitted(), ["first"]);
+    assert!(f.core().chat(&id).unwrap().queue_paused);
+    assert!(matches!(
+        f.core().review_handoff_status(&ticket.reference, "return-review").unwrap(),
+        Some(ReviewHandoff::Queued { chat_id }) if chat_id == id
+    ));
 }

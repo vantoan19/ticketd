@@ -104,19 +104,27 @@ export function useTicketReviewDecision(
   useEffect(() => {
     if (!watchHandoff) return;
     let current = true;
-    void client.reviewHandoffStatus(reference, watchHandoff).then(
-      (delivery) => {
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const requestId = watchHandoff;
+    async function readStatus(mayRetry: boolean) {
+      try {
+        const delivery = await client.reviewHandoffStatus(reference, requestId);
         if (current)
           setDecision((prior) =>
-            prior?.kind === "sent back" && prior.requestId === watchHandoff
+            prior?.kind === "sent back" && prior.requestId === requestId
               ? { ...prior, delivery }
               : prior,
           );
-      },
-      () => {},
-    );
+      } catch {
+        if (current && mayRetry) {
+          retryTimer = setTimeout(() => void readStatus(false), 500);
+        }
+      }
+    }
+    void readStatus(true);
     return () => {
       current = false;
+      clearTimeout(retryTimer);
     };
   }, [chatRevision, reference, watchHandoff]);
 
@@ -355,6 +363,7 @@ export function useTicketReviewDecision(
                   undoRequest,
                 ),
                 notifiedChat: undefined,
+                deliveryUnconfirmed: false,
               });
         line.show({
           message: send
@@ -362,7 +371,11 @@ export function useTicketReviewDecision(
             : `Moved ${reference} to Done`,
           ...(undo && {
             undo: async () => {
-              const { ticket: restored, notifiedChat } = await undo();
+              const {
+                ticket: restored,
+                notifiedChat,
+                deliveryUnconfirmed,
+              } = await undo();
               setDecision((current) =>
                 current?.requestId === request ? null : current,
               );
@@ -381,6 +394,10 @@ export function useTicketReviewDecision(
                     label: "Open Chat",
                     run: () => openHandoffChat(notifiedChat),
                   },
+                });
+              } else if (deliveryUnconfirmed) {
+                line.show({
+                  message: `Restored ${reference} to In review. Chat delivery could not be confirmed.`,
                 });
               }
             },
