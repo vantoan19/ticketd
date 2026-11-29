@@ -52,6 +52,7 @@ export function DialogShell({
   primaryVariant = "default",
   cancelLabel = "Cancel",
   blockedReason,
+  blockedReasonId,
   onSubmit,
   onCancel,
   returnFocus,
@@ -95,6 +96,8 @@ export function DialogShell({
   cancelLabel?: string;
   /** Why the primary is unavailable ("Add a title to create."); null once valid. */
   blockedReason: string | null;
+  /** ID for the footer message so a field can reference its validation text. */
+  blockedReasonId?: string;
   onSubmit: () => void;
   /** Cancel only (not Escape or an outside click): discard the draft. */
   onCancel?: () => void;
@@ -133,7 +136,8 @@ export function DialogShell({
   /** Separate a long review from its fixed header while its body scrolls. */
   bodyBoundary?: "none" | "divider";
 }) {
-  const reasonId = useId();
+  const defaultReasonId = useId();
+  const reasonId = blockedReasonId ?? defaultReasonId;
   const blocked = blockedReason !== null;
   const primary = useRef<HTMLButtonElement>(null);
   const dismiss = useRef<HTMLButtonElement>(null);

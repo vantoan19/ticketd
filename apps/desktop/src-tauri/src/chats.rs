@@ -2710,6 +2710,12 @@ impl Chats {
         Ok(host.notify_changed(chat_id).await?)
     }
 
+    pub async fn rename(&self, chat_id: &str, title: &str) -> Outcome<()> {
+        let host = self.host()?;
+        self.workspace()?.set_chat_title(chat_id, Some(title))?;
+        Ok(host.notify_changed(chat_id).await?)
+    }
+
     pub async fn set_retention(&self, chat_id: &str, retention: Retention) -> Outcome<()> {
         let host = self.host()?;
         match retention {

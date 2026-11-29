@@ -2501,6 +2501,69 @@ test("picking messages turns the transcript into the history picker", async () =
   ).toBeTruthy();
 });
 
+test.each(["Chat actions", "Actions for Limiter"])(
+  "renames the open Chat from %s while the agent works",
+  async (opener) => {
+    const client = await open(
+      one({ id: "kept", title: "Limiter", activity: "working" }),
+    );
+    openMenu(opener);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Rename Chat…" }),
+    );
+
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Rename Chat" }),
+    );
+    const field = dialog.getByRole("textbox", { name: "Chat title" });
+    const save = dialog.getByRole("button", { name: "Save name" });
+    expect(field).toHaveProperty("value", "Limiter");
+    fireEvent.change(field, { target: { value: "   " } });
+    expect(save).toHaveProperty("disabled", true);
+    fireEvent.change(field, { target: { value: "First\u2028Second" } });
+    expect(save).toHaveProperty("disabled", true);
+    expect(
+      dialog.getByRole("textbox", {
+        name: "Chat title",
+        description: "Use a single line for the Chat title.",
+      }),
+    ).toBe(field);
+    fireEvent.change(field, { target: { value: " Sign-in rate limiter " } });
+    expect(field.getAttribute("aria-describedby")).toBeNull();
+    fireEvent.click(save);
+
+    expect(
+      await screen.findByRole("heading", { name: "Sign-in rate limiter" }),
+    ).toBeTruthy();
+    expect(
+      await screen.findByRole("button", {
+        name: /Sign-in rate limiter.*Working/,
+      }),
+    ).toBeTruthy();
+    expect((await client.openChat("kept")).chat).toMatchObject({
+      title: "Sign-in rate limiter",
+      activity: "working",
+    });
+  },
+);
+
+test("saving the displayed Chat title still sends a rename", async () => {
+  const client = await open(one({ id: "kept", title: "Limiter" }));
+  const rename = vi.spyOn(client, "rename");
+  openMenu("Chat actions");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Rename Chat…" }),
+  );
+
+  const dialog = await screen.findByRole("dialog", { name: "Rename Chat" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save name" }));
+
+  await waitFor(() => expect(rename).toHaveBeenCalledWith("kept", "Limiter"));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Rename Chat" })).toBeNull(),
+  );
+});
+
 test("archive keeps the work running; trash stops it and restore re-runs nothing", async () => {
   const client = await open(
     one({ id: "kept", title: "Limiter", activity: "working" }),

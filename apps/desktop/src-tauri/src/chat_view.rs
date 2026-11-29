@@ -2644,9 +2644,11 @@ const WORK_ON_LEAD: &str = "Work on ";
 /// word cut ended says so with "…", and a shorter one was never cut). The first
 /// message is read only for these.
 pub(crate) fn title_may_be_cut(chat: &Chat) -> bool {
-    chat.title
-        .as_deref()
-        .is_some_and(|title| title.chars().count() >= TITLE_LIMIT - 1 && !title.ends_with('…'))
+    !chat.title_is_custom
+        && chat
+            .title
+            .as_deref()
+            .is_some_and(|title| title.chars().count() >= TITLE_LIMIT - 1 && !title.ends_with('…'))
 }
 
 /// The first line of a Chat's first message, which its title is made from.
@@ -2671,6 +2673,9 @@ fn names_title(line: &str, title: &str) -> bool {
 /// is cut again at a word. Nothing stored changes.
 pub(crate) fn display_title(chat: &Chat, around: &Surroundings) -> String {
     let stored = title(chat);
+    if chat.title_is_custom {
+        return stored;
+    }
     let Some(chat_title) = chat.title.as_deref() else {
         return stored;
     };
@@ -2998,6 +3003,7 @@ mod tests {
         Chat {
             id: "c1".to_owned(),
             title: None,
+            title_is_custom: false,
             harness: "codex".to_owned(),
             execution_folder: "/work/limiter".to_owned(),
             folder_managed: false,

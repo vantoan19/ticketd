@@ -157,6 +157,7 @@ fn the_commands_a_chat_offers_return_records_as_they_are_now() {
     for expected in [
         concat!("ticketd CLI version: ", env!("CARGO_PKG_VERSION")),
         "Read the linked records before starting",
+        "ticketd chat rename",
         "Write progress back as you go",
         "ticketd change T-1 --status",
         "ticketd activity add T-1",
@@ -167,6 +168,65 @@ fn the_commands_a_chat_offers_return_records_as_they_are_now() {
     ] {
         assert!(guide.contains(expected), "missing {expected:?}");
     }
+}
+
+#[test]
+fn an_agent_can_rename_only_its_current_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = workspace_path(dir.path());
+    let mut workspace = Workspace::open(&path).unwrap();
+    let input = || NewChat {
+        title: Some("Original title".into()),
+        harness: "codex".into(),
+        execution_folder: dir.path().display().to_string(),
+        folder_managed: false,
+        links: Vec::new(),
+    };
+    let current = workspace.create_chat(None, input()).unwrap();
+    let other = workspace.create_chat(None, input()).unwrap();
+    let run = |chat_id: Option<&str>, title: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ticketd"));
+        command
+            .args(["chat", "rename", title])
+            .env("TICKETD_TEST_WORKSPACE", &path)
+            .env_remove(ticketd_core::CHAT_ID_VARIABLE);
+        if let Some(id) = chat_id {
+            command.env(ticketd_core::CHAT_ID_VARIABLE, id);
+        }
+        command.output().unwrap()
+    };
+    let missing = run(None, "New title");
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("from a ticketd Chat"));
+
+    for title in [" ", "Two\nlines", &"x".repeat(1001)] {
+        let invalid = run(Some(&current.id), title);
+        assert_eq!(invalid.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&invalid.stderr).contains("one non-empty line"));
+    }
+    assert_eq!(workspace.chat(&current.id).unwrap(), current);
+
+    let title = "Cache sign-in follow-up";
+    let renamed = run(Some(&current.id), "  Cache sign-in follow-up  ");
+    assert!(renamed.status.success(), "{:?}", renamed.stderr);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&renamed.stdout).unwrap(),
+        json!({"id": current.id, "title": title})
+    );
+    let saved = workspace.chat(&current.id).unwrap();
+    assert_eq!(saved.title.as_deref(), Some(title));
+    assert!(saved.title_is_custom);
+    assert_eq!(workspace.chat(&other.id).unwrap(), other);
+
+    let sequence = workspace.chat_change_sequence().unwrap();
+    assert!(run(Some(&current.id), title).status.success());
+    assert_eq!(workspace.chat_change_sequence().unwrap(), sequence);
+
+    workspace.set_chat_trashed(&current.id, true).unwrap();
+    let trashed = run(Some(&current.id), "A different title");
+    assert_eq!(trashed.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&trashed.stderr).contains("trash"));
+    assert_eq!(workspace.chat(&current.id).unwrap().title, saved.title);
 }
 
 #[test]

@@ -72,6 +72,18 @@ const opened = (subscription = 7) => ({
 });
 
 describe("the desktop Chat client", () => {
+  it("sends the Chat identity and explicit title to the desktop", async () => {
+    const stub = stubBridge();
+    await createHostChatClient(stub.bridge).rename(
+      "c1",
+      "Export retry handling",
+    );
+    expect(stub.invoke).toHaveBeenCalledWith("chat_rename", {
+      chatId: "c1",
+      title: "Export retry handling",
+    });
+  });
+
   it("offers registered checkouts of active Projects", async () => {
     const stub = stubBridge({
       list_projects: [

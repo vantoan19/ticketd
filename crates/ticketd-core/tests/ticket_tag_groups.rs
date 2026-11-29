@@ -488,6 +488,30 @@ fn migrating_format_110_keeps_github_repository_rules_and_refresh_history() {
 }
 
 #[test]
+fn migrating_format_111_keeps_a_custom_chat_title() {
+    let root = tempdir().unwrap();
+    let path = root.path().join("workspace.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 111).unwrap();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "INSERT INTO chats (id, title, title_is_custom, harness, execution_folder)
+             VALUES ('fixture-chat', 'Release planning', 1, 'claude-code', '/work/app')",
+            [],
+        )
+        .unwrap();
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    let group = workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    assert_eq!(workspace.ticket_tag_vocabulary().unwrap().groups, [group]);
+    let chat = workspace.chat("fixture-chat").unwrap();
+    assert_eq!(chat.title.as_deref(), Some("Release planning"));
+    assert!(chat.title_is_custom);
+}
+
+#[test]
 fn grouped_filters_match_rows_status_counts_and_continuation_pages() {
     use ticketd_core::{Status, TicketFilter, TicketOrder, TicketPatch, TicketTagGroupFilter};
 
@@ -684,7 +708,7 @@ fn tag_icons_survive_an_upgrade_and_reopen_and_export_with_the_tag() {
 
     let root = tempdir().unwrap();
     let path = root.path().join("workspace.sqlite3");
-    create_workspace_at_format_version(&path, 112).unwrap();
+    create_workspace_at_format_version(&path, 113).unwrap();
     let mut workspace = Workspace::open(&path).unwrap();
     workspace
         .create_ticket_tag_group("Type", &["bug".into()])

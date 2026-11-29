@@ -3260,6 +3260,7 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_resolve_uncertain,
             chat_commands::chat_check_again,
             chat_commands::chat_set_folder,
+            chat_commands::chat_rename,
             chat_commands::chat_set_retention,
             chat_commands::chat_search_records,
             chat_commands::chat_set_link,

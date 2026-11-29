@@ -839,6 +839,15 @@ pub async fn chat_set_folder(
 }
 
 #[tauri::command]
+pub async fn chat_rename(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    title: String,
+) -> Outcome<()> {
+    bridge.chats.rename(&chat_id, &title).await
+}
+
+#[tauri::command]
 pub async fn chat_set_retention(
     bridge: State<'_, ChatBridge>,
     chat_id: String,

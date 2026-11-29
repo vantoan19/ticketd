@@ -411,6 +411,7 @@ export function createHostChatClient(
       run("chat_resolve_uncertain", { chatId: id, messageId, decision }),
     checkAgain: (id) => run("chat_check_again", { chatId: id }),
     setFolder: (id, path) => run("chat_set_folder", { chatId: id, path }),
+    rename: (id, title) => run("chat_rename", { chatId: id, title }),
     archive: (id) =>
       run("chat_set_retention", { chatId: id, retention: "archive" }),
     unarchive: (id) =>

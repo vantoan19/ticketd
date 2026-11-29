@@ -1356,6 +1356,9 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + trigger workspace_change_github_tracked_status_UPDATE
 
 ## 111
++ column chats.title_is_custom
+
+## 112
 + table ticket_tag_definitions
 + table ticket_tag_groups
 + column ticket_tag_definitions.group_id
@@ -1373,7 +1376,7 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + trigger workspace_change_ticket_tag_groups_INSERT
 + trigger workspace_change_ticket_tag_groups_UPDATE
 
-## 112
+## 113
 + table ticket_tag_appearance
 + column ticket_tag_appearance.other_look
 + column ticket_tag_appearance.singleton
@@ -1384,10 +1387,10 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + trigger workspace_change_ticket_tag_appearance_INSERT
 + trigger workspace_change_ticket_tag_appearance_UPDATE
 
-## 113
+## 114
 + column ticket_tag_definitions.icon
 
-## 114
+## 115
 + table ticket_tag_group_removals
 + table ticket_tag_move_guards
 + table ticket_tag_sync_format

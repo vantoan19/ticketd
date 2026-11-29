@@ -8,7 +8,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, params};
 
-/// Strip tag group schema from a populated fixture representing a format before 111.
+/// Strip tag group schema from a populated fixture representing a format before 112.
 pub fn remove_ticket_tag_group_schema(fixture: &Connection) -> rusqlite::Result<()> {
     fixture.execute_batch(
         "DROP TRIGGER IF EXISTS ticket_tag_sync_format_insert;
@@ -66,6 +66,11 @@ pub fn add_ticket(path: &Path, id: &str, title: &str) {
             params![id, title],
         )
         .unwrap();
+}
+
+/// Remove the custom title flag when reconstructing a fixture from before format 111.
+pub fn remove_chat_custom_title(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute_batch("ALTER TABLE chats DROP COLUMN title_is_custom;")
 }
 
 /// Removes the format-110 tables when a test needs to reconstruct an older
