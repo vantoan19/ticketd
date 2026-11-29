@@ -11,7 +11,7 @@ use super::{
     CachedWatch, FOREGROUND_INTERVAL, GithubPullRequest, GithubPullRequestProblem,
     GithubPullRequestRead, GithubPullRequestState, GithubPullRequestWatch,
     PULL_REQUEST_BACKGROUND_INTERVAL, PULL_REQUEST_HOST, account_problem, cache, hides_observation,
-    pull_request_problem, rate_limited, revoke_account, sign_in_problem, with_problem,
+    pull_request_problem, rate_limited, sign_in_problem, with_problem,
 };
 use crate::{
     Error, Status, Workspace, embedded_attachments, relationships,
@@ -41,6 +41,19 @@ struct Scope<'a> {
     fingerprint: Fingerprint,
     pin: Option<&'a str>,
     on_progress: &'a dyn Fn(),
+}
+
+impl Scope<'_> {
+    fn revoke(
+        &self,
+        watches: &mut [(GithubPullRequest, CachedWatch)],
+        attempt: cache::Attempt,
+        now: DateTime<Utc>,
+    ) -> Result<bool, Error> {
+        let changed = self.cache.revoke(attempt)?;
+        self.cache.reload(watches, self.pin, now)?;
+        Ok(changed)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -368,18 +381,9 @@ impl GithubPullRequestRefresher {
             let gate = self.credential_gate(fingerprint);
             let _guard = gate.lock().unwrap_or_else(PoisonError::into_inner);
             self.refresh_watches(&scope, &mut watches, Trigger::Ticket, needs_check)?;
+            scope.cache.reconcile_revocation(&mut watches, pin)?;
         } else {
-            let state = scope.cache.credential_state()?;
-            for (_, cached) in &mut watches {
-                if state.revoked_at.is_some() {
-                    *cached = CachedWatch {
-                        problem: Some(sign_in_problem(pin)),
-                        ..Default::default()
-                    };
-                } else if cached.problem.is_none() {
-                    cached.problem = state.hold(started);
-                }
-            }
+            scope.cache.reload(&mut watches, pin, started)?;
         }
 
         workspace.present_pull_request_watches(&ticket_id, pin, github, fingerprint, watches)
@@ -472,36 +476,20 @@ impl GithubPullRequestRefresher {
         let account = match scope.github.verify_pull_request_account(scope.pin) {
             Ok(account) => account,
             Err(RequestError::SharedRateLimit(seconds)) => {
-                if state.revoked_at.is_some() {
-                    for (_, cached) in watches {
-                        cached.problem = Some(sign_in_problem(scope.pin));
-                    }
-                } else {
-                    report_transient_problem(
-                        watches,
-                        needed,
-                        rate_limited(Some(seconds), self.now()),
-                    );
-                }
+                report_transient_problem(watches, needed, rate_limited(Some(seconds), self.now()));
                 return Ok(false);
             }
             Err(RequestError::Source(error)) => {
                 let now = self.now();
                 let problem = account_problem(&error, scope.pin, now);
                 if hides_observation(&problem) {
-                    return revoke_account(&scope.cache, watches, problem, attempt);
+                    return scope.revoke(watches, attempt, now);
                 }
                 let retry = retry_at(Some(&problem));
                 scope.cache.remember_hold(
                     retry,
                     retry.is_none().then_some(now + VERIFICATION_RETRY_INTERVAL),
                 )?;
-                if state.revoked_at.is_some() {
-                    for (_, cached) in watches {
-                        cached.problem = Some(sign_in_problem(scope.pin));
-                    }
-                    return Ok(false);
-                }
                 if retry.is_none() {
                     return Ok(report_transient_problem(watches, needed, problem));
                 }
@@ -514,8 +502,9 @@ impl GithubPullRequestRefresher {
             }
         };
 
-        if state.revoked_at.is_some() {
-            scope.cache.remember_recovery(attempt)?;
+        let mut changed = scope.cache.remember_verification(attempt)?;
+        if scope.cache.reconcile_revocation(watches, scope.pin)? {
+            return Ok(changed);
         }
 
         // Compare both the pin and the verified account. The credential namespace
@@ -525,7 +514,6 @@ impl GithubPullRequestRefresher {
                 *cached = CachedWatch::default();
             }
         }
-        let mut changed = false;
         let mut rate_limit: Option<GithubPullRequestProblem> = None;
         for (position, &index) in needed.iter().enumerate() {
             let (key, cached) = &mut watches[index];
@@ -581,9 +569,7 @@ impl GithubPullRequestRefresher {
                         GithubPullRequestProblem::GithubSignIn
                             | GithubPullRequestProblem::ProjectLoginUnavailable
                     ) {
-                        return Ok(
-                            revoke_account(&scope.cache, watches, problem, attempt)? || changed
-                        );
+                        return Ok(scope.revoke(watches, attempt, self.now())? || changed);
                     }
                     if hides_observation(&problem) {
                         cached.observation = None;
@@ -644,7 +630,7 @@ fn save_problem(
     if cached.account_id.is_none() {
         return Ok(false);
     }
-    scope.cache.put(key, cached, attempt)?;
+    scope.cache.put_problem(key, cached, attempt)?;
     *cached = scope.cache.get(key, scope.pin)?;
     Ok(true)
 }

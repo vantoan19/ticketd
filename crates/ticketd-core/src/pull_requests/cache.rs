@@ -112,6 +112,7 @@ pub(super) struct Attempt {
 #[derive(Default)]
 pub(super) struct CredentialState {
     pub(super) revoked_at: Option<DateTime<Utc>>,
+    revoked_through: Option<i64>,
     pub(super) retry_at: Option<DateTime<Utc>>,
     pub(super) verification_retry_at: Option<DateTime<Utc>>,
 }
@@ -187,43 +188,50 @@ impl Account {
                 (None, None, None)
             };
         // An older cache can establish recovery with a successful later observation.
-        let revoked_at = self
+        let (revoked_through, revoked_at) = self
             .cache
             .query_row(
-                "SELECT revoked.* FROM pull_request_revocations AS revoked
-             WHERE credential = ?1 AND attempt_started >= ?2
-               AND NOT EXISTS (
-                 SELECT 1 FROM pull_request_observations
-                 WHERE credential = ?1 AND attempt_started > revoked.attempt_started
-               )",
-                params![self.key, verified.unwrap_or(0)],
-                |row| attempted_at(row, row.get("attempt_started")?),
+                "SELECT revoked.*, attempt_started >= COALESCE(?2, 0) AND (
+                    ?2 IS NOT NULL OR NOT EXISTS (
+                      SELECT 1 FROM pull_request_observations
+                      WHERE credential = ?1 AND attempt_started > revoked.attempt_started
+                    )
+                  ) AS active
+                 FROM pull_request_revocations AS revoked WHERE credential = ?1",
+                params![self.key, verified],
+                |row| {
+                    let order = row.get("attempt_started")?;
+                    let time = if row.get("active")? {
+                        attempted_at(row, order)?
+                    } else {
+                        None
+                    };
+                    Ok((Some(order), time))
+                },
             )
             .optional()?
-            .flatten();
+            .unwrap_or_default();
         Ok(CredentialState {
             revoked_at,
+            revoked_through,
             retry_at: retry.and_then(DateTime::from_timestamp_micros),
             verification_retry_at: verification_retry.and_then(DateTime::from_timestamp_micros),
         })
     }
 
-    pub(super) fn read(
+    pub(super) fn read<'a>(
         &self,
-        keys: &[GithubPullRequest],
+        keys: impl IntoIterator<Item = &'a GithubPullRequest>,
         login: Option<&str>,
         now: DateTime<Utc>,
     ) -> Result<Vec<CachedWatch>, Error> {
         crate::read_scope::run(&self.cache, |_| {
             let state = self.credential_state()?;
             let hold = state.hold(now);
-            keys.iter()
+            keys.into_iter()
                 .map(|key| {
                     if state.revoked_at.is_some() {
-                        return Ok(CachedWatch {
-                            problem: Some(sign_in_problem(login)),
-                            ..Default::default()
-                        });
+                        return Ok(revoked_watch(login));
                     }
                     let mut cached = self.get(key, login)?;
                     if cached.problem.is_none() {
@@ -232,6 +240,51 @@ impl Account {
                     Ok(cached)
                 })
                 .collect()
+        })
+    }
+
+    pub(super) fn reload(
+        &self,
+        watches: &mut [(GithubPullRequest, CachedWatch)],
+        login: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<(), Error> {
+        let latest = self.read(watches.iter().map(|(key, _)| key), login, now)?;
+        for ((_, cached), latest) in watches.iter_mut().zip(latest) {
+            *cached = latest;
+        }
+        Ok(())
+    }
+
+    // A verification can end a revocation without making the observations it
+    // invalidated reusable. Check the cutoff before reusing in-memory watches.
+    pub(super) fn reconcile_revocation(
+        &self,
+        watches: &mut [(GithubPullRequest, CachedWatch)],
+        login: Option<&str>,
+    ) -> Result<bool, Error> {
+        crate::read_scope::run(&self.cache, |_| {
+            let state = self.credential_state()?;
+            if state.revoked_at.is_some() {
+                for (_, cached) in watches {
+                    *cached = revoked_watch(login);
+                }
+                return Ok(true);
+            }
+            if state.revoked_through.is_some() {
+                let sign_in = sign_in_problem(login);
+                for (key, cached) in watches {
+                    let signed_out = cached.problem.as_ref() == Some(&sign_in);
+                    if cached.attempt_order.is_none() && !signed_out {
+                        continue;
+                    }
+                    let latest = self.get(key, login)?;
+                    if signed_out || cached.attempt_order != latest.attempt_order {
+                        *cached = latest;
+                    }
+                }
+            }
+            Ok(false)
         })
     }
 
@@ -256,14 +309,20 @@ impl Account {
         Ok(())
     }
 
-    pub(super) fn remember_recovery(&self, attempt: Attempt) -> Result<(), Error> {
+    pub(super) fn remember_verification(&self, attempt: Attempt) -> Result<bool, Error> {
+        let transaction = self.plan_attempt()?;
+        let previous = self.credential_state()?;
         self.cache.execute(
             "INSERT INTO pull_request_credential_state (credential, verified_at) VALUES (?1, ?2)
              ON CONFLICT(credential) DO UPDATE SET verified_at = excluded.verified_at
              WHERE excluded.verified_at > COALESCE(verified_at, 0)",
             params![self.key, attempt.order],
         )?;
-        Ok(())
+        transaction.commit()?;
+        Ok(previous.revoked_at.is_some()
+            && previous
+                .revoked_through
+                .is_some_and(|order| order < attempt.order))
     }
 
     pub(super) fn get(
@@ -337,22 +396,63 @@ impl Account {
         Ok(rows != 0)
     }
 
+    // An unverified attempt can update the exact row it read, but cannot
+    // recreate an observation that a revocation deleted in the meantime.
+    pub(super) fn put_problem(
+        &self,
+        pr: &GithubPullRequest,
+        cached: &CachedWatch,
+        attempt: Attempt,
+    ) -> Result<(), Error> {
+        let observation = serde_json::to_string(cached)?;
+        self.cache.execute(
+            "UPDATE pull_request_observations
+                SET attempt_started = ?4, observation = ?5, attempted_at = ?6
+              WHERE credential = ?1 AND repository = ?2 AND number = ?3
+                AND attempt_started = ?7 AND attempt_started <= ?4",
+            params![
+                self.key,
+                pr.repository,
+                pr.number,
+                attempt.order,
+                observation,
+                attempt.started.timestamp_micros(),
+                cached.attempt_order,
+            ],
+        )?;
+        Ok(())
+    }
+
     pub(super) fn revoke(&self, attempt: Attempt) -> Result<bool, Error> {
         let transaction = self.cache.unchecked_transaction()?;
+        // A PR request can return a 401 after its own account verification.
+        // Only a strictly newer verification can supersede that 401.
         let revoked = transaction.execute(
             "INSERT INTO pull_request_revocations (credential, attempt_started, attempted_at)
-             VALUES (?1, ?2, ?3)
+             SELECT ?1, ?2, ?3 WHERE ?2 >= COALESCE((
+                 SELECT verified_at FROM pull_request_credential_state WHERE credential = ?1
+             ), 0)
              ON CONFLICT(credential) DO UPDATE SET attempt_started = excluded.attempt_started,
                  attempted_at = excluded.attempted_at
                WHERE excluded.attempt_started > pull_request_revocations.attempt_started",
             params![self.key, attempt.order, attempt.started.timestamp_micros()],
         )?;
-        let removed = transaction.execute(
-            "DELETE FROM pull_request_observations
-               WHERE credential = ?1 AND attempt_started <= ?2",
-            params![self.key, attempt.order],
-        )?;
+        if revoked != 0 {
+            // A later hold can update an old observation's attempt order, but
+            // cannot keep the underlying observation alive through revocation.
+            transaction.execute(
+                "DELETE FROM pull_request_observations WHERE credential = ?1",
+                params![self.key],
+            )?;
+        }
         transaction.commit()?;
-        Ok(revoked > 0 || removed > 0)
+        Ok(revoked != 0)
+    }
+}
+
+fn revoked_watch(login: Option<&str>) -> CachedWatch {
+    CachedWatch {
+        problem: Some(sign_in_problem(login)),
+        ..Default::default()
     }
 }

@@ -475,22 +475,6 @@ impl Workspace {
     }
 }
 
-fn revoke_account(
-    cache: &cache::Account,
-    watches: &mut [(GithubPullRequest, CachedWatch)],
-    problem: GithubPullRequestProblem,
-    attempt: cache::Attempt,
-) -> Result<bool, Error> {
-    let changed = cache.revoke(attempt)?;
-    for (_, cached) in watches {
-        *cached = CachedWatch {
-            problem: Some(problem.clone()),
-            ..Default::default()
-        };
-    }
-    Ok(changed)
-}
-
 fn with_problem(
     keys: impl IntoIterator<Item = GithubPullRequest>,
     pin: Option<&str>,
