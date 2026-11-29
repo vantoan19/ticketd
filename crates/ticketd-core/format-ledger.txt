@@ -1423,3 +1423,6 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + trigger ticket_tag_sync_format_insert
 + trigger ticket_tag_sync_known_group
 + trigger ticket_tag_sync_known_membership
+
+## 116
+(no table, column, trigger or unique index changes)

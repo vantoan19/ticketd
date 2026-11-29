@@ -1091,6 +1091,12 @@ impl ChatHost {
         unconfirmed
     }
 
+    /// Wakes the ordinary queue without bypassing pause, queue order, or a running turn.
+    pub async fn schedule_review_handoff(&self, chat_id: &str) -> Result<(), HostError> {
+        self.check_agent_cleanup(chat_id)?;
+        self.ask(chat_id, Command::ScheduleReviewHandoff).await
+    }
+
     /// Lets queued input dispatch again after Stop or a problem.
     pub async fn resume_queue(&self, chat_id: &str) -> Result<(), HostError> {
         self.ask(chat_id, Command::ResumeQueue).await
