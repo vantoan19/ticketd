@@ -108,6 +108,7 @@ type Selection = {
     | {
         source: AttachmentStack["source"];
         ids?: readonly string[];
+        navigatorFilters?: string;
       }
     | undefined;
 } & (
@@ -146,6 +147,7 @@ function Library({
   const [sort, setSort] = useState<AttachmentBrowseSort>("added");
   const [fileType, setFileType] = useState<AttachmentBrowseType>("all");
   const [tagFilter, setTagFilter] = useState<LibraryTagFilter>();
+  const filtersKey = JSON.stringify([fileType, tagFilter]);
   const [groupedByTag, setGroupedByTag] = useState(false);
   const [quarantined, setQuarantined] = useState(false);
   const [limit, setLimit] = useState(ATTACHMENT_PAGE);
@@ -178,6 +180,7 @@ function Library({
   function contactSetForStack(stack: AttachmentStack) {
     return {
       source: stack.source,
+      navigatorFilters: filtersKey,
       ...((tagFilter || fileType !== "all" || searching) && {
         ids: stack.files.map(({ attachment }) => attachment.id),
       }),
@@ -218,18 +221,12 @@ function Library({
   }, []);
   const expanded = !narrow && openFiles === "expanded";
   const listShown = !selection || (!narrow && (!expanded || sheet !== null));
-  const contactSet = selection?.contactSet;
+  const openedContactSet = selection?.contactSet;
   const currentSet = useAttachmentHomeSet(
-    expanded && !contactSet && !groupedByTag
+    expanded && !openedContactSet && !groupedByTag
       ? (chosenFile?.anchor ?? null)
       : null,
   );
-  const sheetSet = useAttachmentContactSheet(
-    sheet?.source ?? contactSet?.source ?? null,
-    contactSet?.ids,
-  );
-  const sheetRows = sheetSet.value;
-  const sheetHome = sheetRows?.[0]?.home;
   const addTrigger = useRef<HTMLButtonElement>(null);
   const listPane = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -315,7 +312,7 @@ function Library({
   const showRecent = view === "recent" && !searching && !quarantined;
   const showQuarantine = quarantined && !searching;
   const showBrowse = showRecent || showQuarantine;
-  const readNavigator = listShown || groupedByTag || Boolean(contactSet);
+  const readNavigator = listShown || groupedByTag || Boolean(openedContactSet);
   const holdLiveChanges = !tagFilter && listShown && (hovered || listFocused);
   const {
     files: searchFiles,
@@ -419,17 +416,64 @@ function Library({
     ? matches.names_count + matches.work_count
     : undefined;
   const hasSearchFiles = Boolean(searchTotal);
+  const navigatorEntries: readonly AttachmentListEntry[] = showCurrent
+    ? [
+        ...current.groups.flatMap(({ entries }) => entries),
+        ...current.finishedEntries,
+      ]
+    : showRecent
+      ? recentGroups.flatMap(({ entries }) => entries)
+      : searching
+        ? searchWorkEntries
+        : [];
+  const navigatorFiltersChanged =
+    openedContactSet?.navigatorFilters !== undefined &&
+    openedContactSet.navigatorFilters !== filtersKey;
+  // Read the same members the current navigator stack is showing. A set
+  // opened through Home has no navigator origin and keeps its full order.
+  const followsStack =
+    openedContactSet?.navigatorFilters !== undefined &&
+    (navigatorFiltersChanged || openedContactSet.ids !== undefined);
+  const currentStack = followsStack
+    ? navigatorEntries.find(
+        (entry): entry is AttachmentStack =>
+          "files" in entry && entry.id === selection?.stackId,
+      )
+    : undefined;
+  const missingStack = followsStack && !currentStack;
+  const contactSet =
+    currentStack && openedContactSet
+      ? {
+          ...openedContactSet,
+          ids: currentStack.files.map(({ attachment }) => attachment.id),
+        }
+      : openedContactSet;
+  const sheetSet = useAttachmentContactSheet(
+    missingStack ? null : (sheet?.source ?? contactSet?.source ?? null),
+    contactSet?.ids,
+  );
+  const loadingStack = showCurrent
+    ? (!current.work && !current.failure) ||
+      (current.finished.open &&
+        !current.finished.loaded &&
+        !current.finished.failure)
+    : showBrowse
+      ? !browse.loaded && !browse.failure
+      : !known && !error;
+  const sheetRows = missingStack
+    ? loadingStack
+      ? undefined
+      : []
+    : sheetSet.value;
+  const sheetHome = sheetRows?.[0]?.home;
+  const walkFileExcluded =
+    walkFile &&
+    sheetRows &&
+    !sheetRows.some(({ attachment }) => attachment.id === walkFile.id);
+  if (walkFile && (!sheet || walkFileExcluded)) setWalkFile(null);
   function selectSheetTile(file: Attachment) {
     if (!sheet) return;
-    const entries: readonly AttachmentListEntry[] = showCurrent
-      ? [
-          ...current.groups.flatMap(({ entries }) => entries),
-          ...current.finishedEntries,
-        ]
-      : showRecent
-        ? recentGroups.flatMap(({ entries }) => entries)
-        : searchEntries;
-    const stack = entries.find(
+    const stack = navigatorEntries.find(
       (entry): entry is AttachmentStack =>
         "files" in entry &&
         entry.files.some(({ attachment }) => attachment.id === file.id),
@@ -439,7 +483,7 @@ function Library({
     selectFile(file, false, {
       openingRow: sheet.openingRow,
       stackId: sheet.stackId ?? stackId,
-      contactSet: sheet.contactSet ?? { source: sheet.source },
+      contactSet: contactSet ?? { source: sheet.source },
     });
   }
   const hasCurrentFiles = Boolean(
@@ -1215,6 +1259,9 @@ function Library({
                   : sheet.source
               }
               rows={sheetRows}
+              {...(missingStack && {
+                emptyTitle: "This stack is no longer in the results",
+              })}
               failure={sheetSet.failure}
               onRetry={sheetSet.retry}
               onBack={closePreview}
@@ -1290,13 +1337,15 @@ function Library({
           )}
         </section>
       )}
-      {walkFile && sheetRows && (
+      {sheet && walkFile && !walkFileExcluded && (
         <AttachmentPreview
           target={{ id: walkFile.id, initial: walkFile }}
-          browse={{
-            files: sheetRows.map(({ attachment }) => attachment),
-            onSelect: setWalkFile,
-          }}
+          {...(sheetRows && {
+            browse: {
+              files: sheetRows.map(({ attachment }) => attachment),
+              onSelect: setWalkFile,
+            },
+          })}
           onClose={() => setWalkFile(null)}
         />
       )}

@@ -577,6 +577,159 @@ test("a filtered Plan stack opens and walks the same files, then returns focus t
   );
 });
 
+test("changing filters refreshes an open navigator stack and leaves explicit Home complete", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  Element.prototype.scrollIntoView ??= () => {};
+  serveFiles();
+  const serve = vi.mocked(invoke).getMockImplementation()!;
+  const tagged = rows.map((row, index) => ({
+    ...row,
+    tags: index < 4 ? ["release", "review"] : ["release"],
+  }));
+  let finishMemberRead: (() => void) | undefined;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (
+      command === "attachment_contact_sheet" &&
+      args &&
+      "members" in args &&
+      Array.isArray(args.members) &&
+      args.members.length === 4 &&
+      !args.members.includes("0")
+    ) {
+      const result = await serve(command, args);
+      return new Promise((resolve) => {
+        finishMemberRead = () => resolve(result);
+      });
+    }
+    if (command === "ticket_tag_vocabulary") {
+      return {
+        groups: [],
+        tags: ["release", "review"].map((name) => ({
+          id: name,
+          name,
+          group_id: null,
+        })),
+        read_only: false,
+      };
+    }
+    if (command === "current_work_attachments") {
+      const family =
+        args && "fileType" in args
+          ? args.fileType === "pictures"
+            ? "image"
+            : args.fileType === "pdfs"
+              ? "pdf"
+              : null
+          : null;
+      const filter =
+        args && "tagFilter" in args
+          ? (args.tagFilter as { tag_ids?: string[] })
+          : undefined;
+      const files = tagged.filter(
+        (row) =>
+          (!family || row.family === family) &&
+          (filter?.tag_ids?.every((tag) => row.tags.includes(tag)) ?? true),
+      );
+      return {
+        groups: [{ plan: null, files }],
+        current: files.length,
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
+    }
+    return serve(command, args);
+  });
+  const user = userEvent.setup();
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <AttachmentLibrary />
+    </TestReads>,
+  );
+  async function chooseFilter(dimension: string, value: string) {
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    const filters = within(
+      await screen.findByRole("dialog", { name: "Filters" }),
+    );
+    const back = filters.queryByRole("button", { name: "All filters" });
+    if (back) await user.click(back);
+    await user.click(await filters.findByRole("option", { name: dimension }));
+    await user.click(await filters.findByRole("option", { name: value }));
+    await user.click(filters.getByRole("button", { name: "Done" }));
+  }
+  const tiles = () =>
+    within(screen.getByRole("list", { name: "Contact sheet files" }));
+
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Compare release evidence, 5 files",
+    }),
+  );
+  await screen.findByRole("list", { name: "Contact sheet files" });
+  expect(tiles().getAllByRole("button")).toHaveLength(5);
+
+  await chooseFilter("File type", "Pictures");
+  await screen.findByRole("button", {
+    name: "Compare release evidence, 4 files",
+  });
+  await waitFor(() => expect(tiles().getAllByRole("button")).toHaveLength(4));
+  expect(tiles().queryByRole("button", { name: "Release notes" })).toBeNull();
+
+  await chooseFilter("File type", "All types");
+  await waitFor(() => expect(tiles().getAllByRole("button")).toHaveLength(5));
+  await chooseFilter("Other tags", "release");
+  await user.click(screen.getByRole("button", { name: "Go through all" }));
+  const viewer = await screen.findByRole("dialog", { name: "Before light" });
+  tagged[0]!.tags = ["review"];
+  act(() => signal.change());
+  await waitFor(() => expect(finishMemberRead).toBeDefined());
+  expect(screen.getByRole("dialog", { name: "Before light" })).toBe(viewer);
+  await act(async () => finishMemberRead?.());
+  await waitFor(() => expect(viewer.isConnected).toBe(false));
+  tagged[0]!.tags = ["release", "review"];
+  act(() => signal.change());
+  await waitFor(() => expect(tiles().getAllByRole("button")).toHaveLength(5));
+  expect(screen.queryByRole("dialog", { name: "Before light" })).toBeNull();
+
+  await chooseFilter("Other tags", "review");
+  await waitFor(() => expect(tiles().getAllByRole("button")).toHaveLength(4));
+
+  await chooseFilter("File type", "PDFs");
+  await screen.findByText("This stack is no longer in the results");
+  expect(
+    screen.queryByRole("list", { name: "Contact sheet files" }),
+  ).toBeNull();
+  await chooseFilter("File type", "All types");
+  await waitFor(() => expect(tiles().getAllByRole("button")).toHaveLength(4));
+
+  await user.click(tiles().getByRole("button", { name: "Before light" }));
+  const pane = within(screen.getByRole("region", { name: "File preview" }));
+  await pane.findByRole("heading", { name: "Before light" });
+  expect(await pane.findByText("1 of 4")).toBeTruthy();
+  await user.click(
+    screen.getByRole("button", { name: "Remove tag filter review" }),
+  );
+  expect(await pane.findByText("1 of 5")).toBeTruthy();
+  expect(pane.getByRole("heading", { name: "Before light" })).toBeTruthy();
+
+  await user.click(await pane.findByRole("button", { name: /T-KQ12/ }));
+  await screen.findByRole("list", { name: "Contact sheet files" });
+  await chooseFilter("Other tags", "review");
+  await screen.findByRole("button", {
+    name: "Compare release evidence, 4 files",
+  });
+  expect(tiles().getAllByRole("button")).toHaveLength(5);
+  expect(tiles().getByRole("button", { name: "Release notes" })).toBeTruthy();
+});
+
 test("Back focuses the search input when the originating stack is gone", async () => {
   serveFiles();
   render(<AttachmentLibrary />, { wrapper: TestReads });
