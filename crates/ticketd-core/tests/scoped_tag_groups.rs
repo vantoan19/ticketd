@@ -325,6 +325,221 @@ fn files_scope_applies_to_a_file_identity_and_membership_review_keeps_ticket_tag
 }
 
 #[test]
+#[allow(clippy::unwrap_used)]
+fn ordinary_ticket_tags_in_a_files_only_group_do_not_block_undo() {
+    use ticketd_core::{TagCollection, TicketTagMove, TicketTagMoveDestination, TicketTagMoveTag};
+
+    let directory = tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    let group = workspace
+        .create_ticket_tag_group("Phase", &["design".into()])
+        .unwrap();
+    set_scope(
+        &mut workspace,
+        "files scope",
+        &group.id,
+        TagCollection::Files,
+    );
+    let ticket = workspace.create_ticket("Keep both tags").unwrap();
+    workspace.add_tag(&ticket.reference, "bug").unwrap();
+    let tag = workspace
+        .ticket_tag_vocabulary()
+        .unwrap()
+        .tags
+        .into_iter()
+        .find(|tag| tag.name == "bug")
+        .unwrap();
+    apply_move(
+        &mut workspace,
+        "move bug",
+        TicketTagMove {
+            destination: TicketTagMoveDestination::Group { id: group.id },
+            tags: vec![TicketTagMoveTag {
+                id: tag.id,
+                group_id: None,
+            }],
+        },
+        None,
+    );
+
+    workspace.add_tag(&ticket.reference, "design").unwrap();
+    workspace
+        .write(
+            Some("undo move"),
+            ticketd_core::WriteRequest::UndoTicketTagMove {
+                move_request_id: "move bug".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        workspace.show_ticket(&ticket.reference).unwrap().tags,
+        ["bug", "design"]
+    );
+    let vocabulary = workspace.ticket_tag_vocabulary().unwrap();
+    assert!(
+        vocabulary
+            .tags
+            .iter()
+            .any(|tag| tag.name == "bug" && tag.group_id.is_none())
+    );
+}
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn a_document_or_file_source_group_clear_blocks_undo_of_a_reviewed_move() {
+    use ticketd_core::{
+        Error, TagCollection, TicketTagMove, TicketTagMoveDestination, TicketTagMoveTag,
+        WriteRequest,
+    };
+
+    for (collection, edited) in [
+        (TagCollection::Documents, true),
+        (TagCollection::Files, true),
+        (TagCollection::Files, false),
+    ] {
+        let directory = tempdir().unwrap();
+        let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+        let source = workspace
+            .create_ticket_tag_group("Source", &["bug".into(), "chore".into()])
+            .unwrap();
+        let destination = workspace
+            .create_ticket_tag_group("Destination", &["design".into()])
+            .unwrap();
+        set_scope(&mut workspace, "source scope", &source.id, collection);
+        set_scope(
+            &mut workspace,
+            "destination scope",
+            &destination.id,
+            collection,
+        );
+        let item_id = if collection == TagCollection::Documents {
+            workspace.create_document(Some("Review"), "").unwrap().id
+        } else {
+            workspace
+                .import_attachment_bytes("upload", "review.txt", b"review", |_, _| true)
+                .unwrap()
+                .id
+        };
+        let set_tag = |workspace: &mut Workspace, tag, present| {
+            if collection == TagCollection::Documents {
+                workspace.set_document_tag(&item_id, tag, present).unwrap();
+            } else {
+                workspace
+                    .set_attachment_tag(&item_id, tag, present)
+                    .unwrap();
+            }
+        };
+        let saved_tags = |workspace: &Workspace| {
+            if collection == TagCollection::Documents {
+                workspace.document_tags(&item_id).unwrap()
+            } else {
+                workspace.attachment_tags(&item_id).unwrap()
+            }
+        };
+        set_tag(&mut workspace, "bug", true);
+        set_tag(&mut workspace, "design", true);
+        let tag = workspace
+            .ticket_tag_vocabulary()
+            .unwrap()
+            .tags
+            .into_iter()
+            .find(|tag| tag.name == "bug")
+            .unwrap();
+        apply_move(
+            &mut workspace,
+            "move bug",
+            TicketTagMove {
+                destination: TicketTagMoveDestination::Group { id: destination.id },
+                tags: vec![TicketTagMoveTag {
+                    id: tag.id,
+                    group_id: Some(source.id),
+                }],
+            },
+            Some("design"),
+        );
+        assert_eq!(saved_tags(&workspace), ["design"]);
+        if edited {
+            set_tag(&mut workspace, "chore", true);
+            set_tag(&mut workspace, "chore", false);
+        }
+        let undo = workspace.write(
+            Some("undo move"),
+            WriteRequest::UndoTicketTagMove {
+                move_request_id: "move bug".into(),
+            },
+        );
+        if edited {
+            assert!(
+                matches!(undo, Err(Error::TicketTagMoveUndoChanged(_))),
+                "{collection:?} {undo:?}"
+            );
+            assert_eq!(saved_tags(&workspace), ["design"]);
+        } else {
+            undo.unwrap();
+            assert_eq!(saved_tags(&workspace), ["bug", "design"]);
+        }
+    }
+}
+
+fn set_scope(
+    workspace: &mut Workspace,
+    request_id: &str,
+    group_id: &str,
+    collection: ticketd_core::TagCollection,
+) {
+    apply_move(
+        workspace,
+        request_id,
+        ticketd_core::TicketTagMove {
+            destination: ticketd_core::TicketTagMoveDestination::Scope {
+                id: group_id.into(),
+                scope: [collection].into_iter().collect(),
+            },
+            tags: Vec::new(),
+        },
+        None,
+    );
+}
+
+#[allow(clippy::unwrap_used)]
+fn apply_move(
+    workspace: &mut Workspace,
+    request_id: &str,
+    change: ticketd_core::TicketTagMove,
+    keep: Option<&str>,
+) {
+    use ticketd_core::{TicketTagMoveChoice, WriteRequest};
+
+    let preview = workspace.preview_ticket_tag_move(&change).unwrap();
+    let choices = keep
+        .map(|name| {
+            let conflict = &preview.conflicts[0];
+            TicketTagMoveChoice {
+                reference: conflict.reference.clone(),
+                tag_id: conflict
+                    .candidates
+                    .iter()
+                    .find(|tag| tag.name == name)
+                    .unwrap()
+                    .id
+                    .clone(),
+            }
+        })
+        .into_iter()
+        .collect();
+    workspace
+        .write(
+            Some(request_id),
+            WriteRequest::ApplyTicketTagMove {
+                change,
+                basis: preview.basis,
+                choices,
+            },
+        )
+        .unwrap();
+}
+
+#[test]
 fn a_pre_scope_move_cannot_rejoin_a_group_whose_scope_has_expanded() {
     use std::collections::BTreeSet;
     use ticketd_core::{

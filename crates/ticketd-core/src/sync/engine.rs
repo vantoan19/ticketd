@@ -2271,7 +2271,13 @@ impl Workspace {
     ) -> Result<usize, Error> {
         // A record that never synced uploads even if it predates change capture.
         for kind in SyncKind::ALL {
-            if ticket_tags::is_vocabulary(kind) || kind == SyncKind::AttachmentTags {
+            if kind == SyncKind::AttachmentTags {
+                for id in ticket_tags::unsynced_attachment_ids(&self.connection)? {
+                    mark_dirty(&self.connection, RecordKind::AttachmentTags, &id)?;
+                }
+                continue;
+            }
+            if ticket_tags::is_vocabulary(kind) {
                 for id in self.sync_record_ids(kind)? {
                     let exists: bool = self.connection.query_row(
                         "SELECT EXISTS(SELECT 1 FROM sync_files WHERE kind = ?1 AND id = ?2)

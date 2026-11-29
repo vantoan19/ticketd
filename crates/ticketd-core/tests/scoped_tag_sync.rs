@@ -11,6 +11,9 @@ use ticketd_core::{
 mod sync_desks;
 use sync_desks::Devices;
 
+#[path = "support/old_workspace.rs"]
+mod old_workspace;
+
 fn scope(workspace: &mut Workspace, group: &str, collections: &[TagCollection]) {
     let change = TicketTagMove {
         destination: TicketTagMoveDestination::Scope {
@@ -451,6 +454,101 @@ fn a_scoped_layout_keeps_format_eight_when_its_scope_or_groups_are_removed() {
         assert!(text.contains("\"scopes\": {}"));
         assert_eq!(SyncRecord::parse(&text).unwrap(), empty);
     }
+}
+
+#[test]
+fn applying_a_legacy_layout_republishes_the_retained_file_scope() {
+    use std::io::Cursor;
+    use ticketd_core::{
+        SyncRecord,
+        sync::{
+            AttachmentDownload,
+            remote::{RemoteKind, RemoteStorage},
+        },
+    };
+
+    let mut devices = Devices::new(&["Studio"]);
+    let studio = &mut devices.workspaces[0];
+    let group = studio.create_ticket_tag_group("Phase", &[]).unwrap();
+    scope(studio, &group.id, &[TagCollection::Files]);
+    devices.sync(0);
+    let key = devices
+        .versions()
+        .into_keys()
+        .find(|key| key.kind == RemoteKind::TicketTagLayout)
+        .unwrap();
+    let (version, bytes) = devices.desks.file(&key);
+    let mut legacy = SyncRecord::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    let Some(SyncValue::Text(body)) = legacy.fields.get_mut("body") else {
+        unreachable!("layout has a body");
+    };
+    let mut layout: serde_json::Value = serde_json::from_str(body).unwrap();
+    layout.as_object_mut().unwrap().remove("scopes");
+    layout["groups"][0]["name"] = "Stage".into();
+    *body = serde_json::to_string_pretty(&layout).unwrap();
+    let legacy = legacy.to_markdown();
+    assert!(legacy.contains("format: 1\n"));
+    devices
+        .remote
+        .write(
+            &devices.folder,
+            &key,
+            "Ticket tag groups.md",
+            Some(&version),
+            &mut Cursor::new(legacy),
+        )
+        .unwrap();
+
+    devices.sync(0);
+    let (_, published) = devices.desks.file(&key);
+    assert!(
+        std::str::from_utf8(&published)
+            .unwrap()
+            .contains("format: 8\n")
+    );
+    let mut laptop = devices
+        .desks
+        .joined("Laptop", AttachmentDownload::Automatic);
+    laptop.sync_now(&devices.remote).unwrap();
+    let groups = laptop.ticket_tag_vocabulary().unwrap().groups;
+    assert_eq!(groups[0].name, "Stage");
+    assert_eq!(
+        groups[0].scope,
+        [TagCollection::Files].into_iter().collect()
+    );
+    assert_eq!(devices.sync(0).uploaded, 0);
+}
+
+#[test]
+fn sync_publishes_file_tags_saved_before_sidecar_capture() {
+    use ticketd_core::sync::{AttachmentDownload, RecordKind};
+
+    let desks = sync_desks::desks();
+    let path = desks.directory.path().join("Studio");
+    let id = old_workspace::workspace_with_attachment(&path, 117, "review.txt", b"review");
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.execute("INSERT INTO tags (name) VALUES ('review')", [])
+        .unwrap();
+    old.execute(
+        "INSERT INTO attachment_tags (attachment_id, tag_name) VALUES (?1, 'review')",
+        [&id],
+    )
+    .unwrap();
+    drop(old);
+
+    let mut studio = desks.desk("Studio");
+    assert!(
+        !studio
+            .dirty_records()
+            .unwrap()
+            .iter()
+            .any(|record| record.kind == RecordKind::AttachmentTags)
+    );
+    studio.sync_upload_workspace(&desks.remote, "Test").unwrap();
+    studio.sync_now(&desks.remote).unwrap();
+    let mut laptop = desks.joined("Laptop", AttachmentDownload::OnOpen);
+    laptop.sync_now(&desks.remote).unwrap();
+    assert_eq!(laptop.attachment_tags(&id).unwrap(), ["review"]);
 }
 
 #[test]

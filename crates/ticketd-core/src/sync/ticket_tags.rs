@@ -359,14 +359,14 @@ pub(crate) fn migrate_scoped(connection: &Connection) -> Result<(), Error> {
                      ON CONFLICT(ticket_id) DO UPDATE SET scoped_layout = 1;"
                 );
             }
-            format_protection(record).map_or_else(String::new, |(format, _)| {
-                format!(
-                    "INSERT INTO {format} ({id})
-                 SELECT assignment.{id} FROM {table} AS assignment
-                 WHERE {filter}
-                 ON CONFLICT({id}) DO NOTHING;"
-                )
-            })
+            if record == SyncKind::Document {
+                return format!(
+                    "INSERT INTO document_tag_sync_format (document_id)
+                     SELECT assignment.document_id FROM document_tags AS assignment WHERE {filter}
+                     ON CONFLICT(document_id) DO NOTHING;"
+                );
+            }
+            String::new()
         };
         let assigned_group =
             "tag_name IN (SELECT tag_name FROM ticket_tag_definitions WHERE group_id = NEW.id)";
@@ -424,6 +424,17 @@ pub(crate) fn attachment_ids(connection: &Connection) -> Result<Vec<String>, Err
             OR EXISTS (SELECT 1 FROM sync_files WHERE kind = 'attachment_tags' AND id = attachments.id)
             OR EXISTS (SELECT 1 FROM sync_dirty WHERE kind = 'attachment_tags' AND id = attachments.id))
          ORDER BY id"
+    )?.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?)
+}
+
+pub(super) fn unsynced_attachment_ids(connection: &Connection) -> Result<Vec<String>, Error> {
+    Ok(connection.prepare_cached(
+        "SELECT DISTINCT assignment.attachment_id FROM attachment_tags AS assignment
+         JOIN attachments AS attachment ON attachment.id = assignment.attachment_id
+         WHERE attachment.kind = 'local_snapshot'
+           AND NOT EXISTS (SELECT 1 FROM sync_files WHERE kind = 'attachment_tags' AND id = attachment.id)
+           AND NOT EXISTS (SELECT 1 FROM sync_dirty WHERE kind = 'attachment_tags' AND id = attachment.id)
+         ORDER BY assignment.attachment_id"
     )?.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?)
 }
 
@@ -829,6 +840,14 @@ pub(crate) fn apply(
     )?;
     if next.scopes.is_some() {
         connection.execute("UPDATE sync_capture SET scoped_tag_layout = 1", [])?;
+    } else if read(connection, record.kind, &record.id)?.as_ref() != Some(record) {
+        // A legacy revision can change the layout while retaining local scopes.
+        // Publish the resulting layout so new desktops also receive those scopes.
+        mark_dirty(
+            connection,
+            super::engine::dirty_kind(record.kind),
+            &record.id,
+        )?;
     }
     for (collection, id, ticket_requires_scope) in changed {
         let kind = kind(collection);
@@ -862,18 +881,21 @@ pub(super) fn empty_layout() -> SyncRecord {
 /// sticky even when the last value cleared.
 fn format_protection(kind: SyncKind) -> Option<(&'static str, &'static str)> {
     match kind {
-        SyncKind::Ticket => Some(("ticket_tag_sync_format", "ticket_id")),
-        SyncKind::Document => Some(("document_tag_sync_format", "document_id")),
+        SyncKind::Ticket => Some((
+            "INSERT INTO ticket_tag_sync_format (ticket_id) VALUES (?1) ON CONFLICT(ticket_id) DO NOTHING",
+            "SELECT EXISTS(SELECT 1 FROM ticket_tag_sync_format WHERE ticket_id = ?1)",
+        )),
+        SyncKind::Document => Some((
+            "INSERT INTO document_tag_sync_format (document_id) VALUES (?1) ON CONFLICT(document_id) DO NOTHING",
+            "SELECT EXISTS(SELECT 1 FROM document_tag_sync_format WHERE document_id = ?1)",
+        )),
         _ => None,
     }
 }
 
 fn protect_format(connection: &Connection, kind: SyncKind, id: &str) -> Result<(), Error> {
-    if let Some((table, key)) = format_protection(kind) {
-        connection.execute(
-            &format!("INSERT INTO {table} ({key}) VALUES (?1) ON CONFLICT({key}) DO NOTHING"),
-            [id],
-        )?;
+    if let Some((insert, _)) = format_protection(kind) {
+        connection.execute(insert, [id])?;
     }
     Ok(())
 }
@@ -891,12 +913,8 @@ pub(crate) fn read_assignments(
     connection: &Connection,
     record: &mut SyncRecord,
 ) -> Result<(), Error> {
-    if let Some((table, key)) = format_protection(record.kind)
-        && connection.query_row(
-            &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE {key} = ?1)"),
-            [&record.id],
-            |row| row.get::<_, bool>(0),
-        )?
+    if let Some((_, exists)) = format_protection(record.kind)
+        && connection.query_row(exists, [&record.id], |row| row.get::<_, bool>(0))?
     {
         record
             .fields
