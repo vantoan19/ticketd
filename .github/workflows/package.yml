@@ -1,8 +1,8 @@
 name: Package
 
-# Manual builds of the installable packages from main, and the Linux native smoke test on any
-# branch. Kept out of the Quality workflow so its required "CI result" check only has to account
-# for the jobs of the change plan. The Release workflow builds every green main commit.
+# Manual builds of the installable packages from main, and native smoke tests on any branch.
+# Kept out of the Quality workflow so its required "CI result" check only has to account for
+# the jobs of the change plan. The Release workflow builds every green main commit.
 on:
   workflow_dispatch:
     inputs:
@@ -14,6 +14,10 @@ on:
           - distribution
           - linux-distribution
           - native-smoke
+      native-tagging-macos:
+        description: Build a debug macOS app for hands-on tagging verification
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -110,6 +114,12 @@ jobs:
             done
           fi
 
+          tagging_status=0
+          mkdir "$smoke_data/tagging" "$smoke_data/tagging-config"
+          XDG_DATA_HOME="$smoke_data/tagging" XDG_CONFIG_HOME="$smoke_data/tagging-config" \
+            TICKETD_TEST_WORKSPACE="$smoke_data/tagging/workspace.sqlite3" \
+            run_native tests/native/tagging.mjs || tagging_status=$?
+
           export TICKETD_MINIO_NAME="ticketd-native-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           export TICKETD_MINIO_PORT=48736
           minio_started=true
@@ -137,7 +147,7 @@ jobs:
           mkdir "$smoke_data/s3" "$smoke_data/s3-config"
           export TICKETD_TEST_WORKSPACE="$smoke_data/s3/workspace.sqlite3"
           XDG_DATA_HOME="$smoke_data/s3" XDG_CONFIG_HOME="$smoke_data/s3-config" run_native tests/native/sync-s3.mjs
-          exit "$legacy_status"
+          exit "$((legacy_status || tagging_status))"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
@@ -155,6 +165,83 @@ jobs:
           name: native-s3-evidence
           path: native-s3-*.png
           if-no-files-found: ignore
+          retention-days: 7
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: native-tagging-linux-evidence
+          path: native-tagging-*
+          if-no-files-found: ignore
+          retention-days: 7
+
+  native-tagging-windows:
+    if: inputs.target == 'native-smoke'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          rust: true
+          cache: native-tagging-windows
+      - run: npm run build
+      - run: cargo build --locked -p ticketd-desktop -p ticketd-cli
+      - run: cargo install tauri-driver --version 2.1.0 --locked
+      - name: Run native tagging against WebView2
+        shell: pwsh
+        run: ./tests/native/tagging-windows.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: native-tagging-windows-evidence
+          path: native-tagging-*
+          if-no-files-found: ignore
+          retention-days: 7
+
+  native-tagging-macos:
+    if: inputs.target == 'native-smoke' && inputs.native-tagging-macos
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          rust: true
+          cache: native-tagging-macos
+      - name: Build isolated debug CLI and app bundle
+        run: |
+          cargo build --locked -p ticketd-cli
+          npm run desktop -- build --debug --bundles app --config "$PWD/tests/native/tagging-macos.json" -- --locked
+      - name: Archive app and hashes for hands-on verification
+        run: |
+          bundle="$(find "$PWD/target/debug/bundle/macos" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          test -n "$bundle"
+          identifier="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Contents/Info.plist")"
+          test "$identifier" = com.vantoan19.ticketd.tagqa
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist")"
+          stage="$(mktemp -d)"
+          cp target/debug/ticketd "$stage/ticketd"
+          ditto "$bundle" "$stage/ticketd Tag QA.app"
+          (
+            cd "$stage"
+            printf '%s\n' "$GITHUB_SHA" > revision.txt
+            shasum -a 256 ticketd "ticketd Tag QA.app/Contents/MacOS/$executable" > SHA256SUMS
+            tar -czf "$RUNNER_TEMP/native-tagging-macos.tar.gz" revision.txt SHA256SUMS ticketd 'ticketd Tag QA.app'
+          )
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-tagging-macos-debug
+          path: ${{ runner.temp }}/native-tagging-macos.tar.gz
+          if-no-files-found: error
           retention-days: 7
 
   distribution:
