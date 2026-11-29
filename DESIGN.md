@@ -651,7 +651,9 @@ Use the locale's date/time presentation. Show exact time and zone where choosing
 
 Evidence uses the responsive row layout described in [Ticket detail](#7-ticket-detail). A GitHub pull request value reads "example/app #57". A short commit reference has the full hash in its tooltip. Copy and "…" (Edit, Delete) wait in their slot until the row is hovered or focused. Pasting a pull request link into the dialog fills its type and name. Delete removes the record and offers Undo in the status line.
 
-The value is the open action where it is an address; Copy stays available for every value. Do not imply that a pasted pull request URL is connected to live platform status. Keep Edit and Delete subordinate to the evidence itself. With no evidence the section folds away. The context line’s + menu offers Evidence….
+The value is the open action where it is an address. Copy stays available for every value. Keep Edit and Delete subordinate to the evidence itself. With no evidence the section folds away. The context line’s + menu offers Evidence….
+
+The Pull requests group shows the current state of distinct linked github.com pull requests. The title opens GitHub. Open and draft rows show review and checks separately. Use the 28px caption disclosure for their details, with the check panel aligned to the 24px title inset and 32px check rows. Show failures first, then running and queued checks. Name the revision and its check source. Keep review and check controls in place when results change. Escape closes the disclosure in focus and returns focus to its trigger.
 
 ### Duplicate dependency review
 

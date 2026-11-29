@@ -15,6 +15,35 @@
   padding-inline-start: 0;
 }
 
+[data-slot="disclosure"][data-variant="caption"] > .ui-disclosure-trigger {
+  min-height: 28px;
+  padding-inline: 4px;
+  border-radius: var(--radius);
+  color: inherit;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+[data-slot="disclosure"][data-variant="caption"]
+  > .ui-disclosure-trigger
+  > svg {
+  order: 1;
+  width: 12px;
+  height: 12px;
+  transform: rotate(90deg);
+}
+
+[data-slot="disclosure"][data-variant="caption"]
+  > .ui-disclosure-trigger[aria-expanded="true"] {
+  background: var(--hover);
+}
+
+[data-slot="disclosure"][data-variant="caption"]
+  > .ui-disclosure-trigger[aria-expanded="true"]
+  > svg {
+  transform: rotate(-90deg);
+}
+
 /* Disclosure rows (DESIGN.md section 12). Opening: the rows fade in from a soft
    blur one after another, the first seven a stagger step apart and later rows
    with the seventh. Closing: they fade out with the height. These are

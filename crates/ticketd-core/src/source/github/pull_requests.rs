@@ -1,13 +1,70 @@
-use chrono::Utc;
-use serde::Deserialize;
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
-use crate::{GithubPullRequest, GithubPullRequestObservation, GithubPullRequestState};
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use url::Url;
+
+use crate::{
+    GithubPullRequest, GithubPullRequestCheck, GithubPullRequestCheckSource,
+    GithubPullRequestCheckState, GithubPullRequestCheckStatus, GithubPullRequestChecks,
+    GithubPullRequestObservation, GithubPullRequestReview, GithubPullRequestReviewDecision,
+    GithubPullRequestRevision, GithubPullRequestState,
+};
 
 use super::{
-    Api, ConnectionInfo, Connector, DEFAULT_API_URL, GithubConnector, SourceError, response_json,
+    Api, ConnectionInfo, Connector, DEFAULT_API_URL, GithubConnector, SourceError, api::Operation,
+    classify, response_json,
 };
 
 pub(crate) const HOST: &str = "github.com";
+
+const MAX_CHECK_PAGES: usize = 10;
+const READ_DEADLINE: Duration = Duration::from_secs(30);
+
+const CHECK_FIELDS: &str = r#"
+fragment CheckFields on StatusCheckRollupContextConnection {
+  totalCount
+  pageInfo { hasNextPage endCursor }
+  nodes {
+    __typename
+    ... on CheckRun { id name status conclusion permalink }
+    ... on StatusContext { id context state targetUrl }
+  }
+}"#;
+
+const WATCH_QUERY: &str = r#"
+query PullRequestWatch($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      title state isDraft mergedAt closedAt
+      reviewDecision
+      latestOpinionatedReviews(last: 20) { nodes { state submittedAt url author { login } } }
+      headRefOid mergeable
+      potentialMergeCommit { ...RevisionChecks }
+      commits(last: 1) { nodes { commit { ...RevisionChecks } } }
+    }
+  }
+}
+fragment RevisionChecks on Commit {
+  oid
+  statusCheckRollup {
+    id
+    contexts(first: 50) { ...CheckFields }
+  }
+}"#;
+
+const CHECK_PAGE_QUERY: &str = r#"
+query PullRequestCheckPage($id: ID!, $cursor: String!) {
+  node(id: $id) {
+    ... on StatusCheckRollup {
+      contexts(first: 50, after: $cursor) { ...CheckFields }
+    }
+  }
+}"#;
 
 impl GithubConnector {
     pub(crate) fn for_pull_requests() -> Self {
@@ -43,44 +100,390 @@ impl GithubConnector {
         &self,
         key: &GithubPullRequest,
     ) -> Result<GithubPullRequestObservation, SourceError> {
-        let url = format!(
-            "{}/repos/{}/pulls/{}",
-            self.api_url, key.repository, key.number
-        );
-        let response = self.get(&url, "the pull request")?;
-        let pr: PullRequestResponse =
-            serde_json::from_value(response_json(&response)?).map_err(|_| {
-                SourceError::Protocol("GitHub returned an incomplete pull request".into())
-            })?;
-        let (state, ended_at) = match pr.state {
-            PullRequestState::Open if pr.draft => (GithubPullRequestState::Draft, None),
-            PullRequestState::Open => (GithubPullRequestState::Open, None),
-            PullRequestState::Closed if pr.merged => (GithubPullRequestState::Merged, pr.merged_at),
-            PullRequestState::Closed => (GithubPullRequestState::Closed, pr.closed_at),
+        let (owner, name) = key.repository.split_once('/').ok_or_else(incomplete_pr)?;
+        let deadline = Instant::now() + READ_DEADLINE;
+        let response = self.pull_request_graphql(
+            WATCH_QUERY,
+            json!({ "owner": owner, "name": name, "number": key.number }),
+            deadline,
+        )?;
+        let errors = graphql_errors(&response);
+        let pr = match response.pointer("/data/repository/pullRequest") {
+            Some(value) if !value.is_null() => value,
+            _ if errors.iter().any(|error| error["type"] == "FORBIDDEN") => {
+                return Err(SourceError::Forbidden(
+                    "GitHub denied access to the pull request".into(),
+                ));
+            }
+            Some(Value::Null) => return Err(pull_request_not_found()),
+            _ if response.pointer("/data/repository") == Some(&Value::Null)
+                || errors.iter().any(|error| error["type"] == "NOT_FOUND") =>
+            {
+                return Err(pull_request_not_found());
+            }
+            _ => return Err(incomplete_pr()),
         };
+        let lifecycle = PullRequestResponse::deserialize(pr).map_err(|_| incomplete_pr())?;
+        let (state, ended_at) = match lifecycle.state {
+            PullRequestState::Open if lifecycle.is_draft => (GithubPullRequestState::Draft, None),
+            PullRequestState::Open => (GithubPullRequestState::Open, None),
+            PullRequestState::Merged => (GithubPullRequestState::Merged, lifecycle.merged_at),
+            PullRequestState::Closed => (GithubPullRequestState::Closed, lifecycle.closed_at),
+        };
+        let active = lifecycle.state == PullRequestState::Open;
         Ok(GithubPullRequestObservation {
-            title: pr.title,
+            title: lifecycle.title,
             state,
             ended_at,
+            review: if active { review(pr) } else { None },
+            checks: if active {
+                self.revision_checks(pr, errors, deadline)
+            } else {
+                None
+            },
             last_checked_at: Utc::now(),
         })
+    }
+
+    fn pull_request_graphql(
+        &self,
+        query: &str,
+        variables: Value,
+        deadline: Instant,
+    ) -> Result<Value, SourceError> {
+        let body = json!({ "query": format!("{query}{CHECK_FIELDS}"), "variables": variables })
+            .to_string();
+        let response = self.raw_request(
+            Operation::GraphQl,
+            &self.graphql_url(),
+            Some(body.as_bytes()),
+            Some(deadline),
+        )?;
+        response_json(&classify(response, "the pull request")?)
+    }
+
+    fn revision_checks(
+        &self,
+        pr: &Value,
+        errors: &[Value],
+        deadline: Instant,
+    ) -> Option<GithubPullRequestChecks> {
+        let head_sha = git_sha(&pr["headRefOid"])?;
+        let mut checks = GithubPullRequestChecks {
+            head_sha: head_sha.to_owned(),
+            revision: None,
+            status: GithubPullRequestCheckStatus::Unavailable,
+            items: Vec::new(),
+        };
+        let Some((revision, rollup)) = applicable_checks(pr, errors, head_sha) else {
+            return Some(checks);
+        };
+        // A potential merge commit can be absent while GitHub calculates it.
+        // With no reported head checks yet, this is still pending.
+        if rollup.is_none() && pr["potentialMergeCommit"].is_null() && pr["mergeable"] == "UNKNOWN"
+        {
+            checks.status = GithubPullRequestCheckStatus::Pending;
+            return Some(checks);
+        }
+        checks.revision = Some(revision);
+        if let Some(items) = self.complete_check_items(rollup, deadline) {
+            checks.status = check_status(&items);
+            checks.items = items;
+        }
+        Some(checks)
+    }
+
+    fn complete_check_items(
+        &self,
+        rollup: Option<CheckRollup>,
+        deadline: Instant,
+    ) -> Option<Vec<GithubPullRequestCheck>> {
+        let Some(rollup) = rollup else {
+            return Some(Vec::new());
+        };
+        let mut page = rollup.contexts;
+        let total = page.total_count;
+        let mut seen = HashSet::new();
+        let mut items = Vec::new();
+        for number in 1..=MAX_CHECK_PAGES {
+            if page.total_count != total {
+                return None;
+            }
+            for item in page.nodes {
+                let check = item.into_check();
+                if !seen.insert(check.id.clone()) {
+                    return None;
+                }
+                items.push(check);
+            }
+            if !page.page_info.has_next_page {
+                return (items.len() == total).then_some(items);
+            }
+            if number == MAX_CHECK_PAGES || items.len() >= total {
+                return None;
+            }
+            let cursor = page.page_info.end_cursor?;
+            let response = self
+                .pull_request_graphql(
+                    CHECK_PAGE_QUERY,
+                    json!({ "id": rollup.id, "cursor": cursor }),
+                    deadline,
+                )
+                .ok()?;
+            if !graphql_errors(&response).is_empty() {
+                return None;
+            }
+            page = CheckPage::deserialize(response.pointer("/data/node/contexts")?).ok()?;
+        }
+        None
+    }
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum PullRequestState {
+    Open,
+    Closed,
+    Merged,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PullRequestResponse {
+    title: String,
+    state: PullRequestState,
+    is_draft: bool,
+    merged_at: Option<DateTime<Utc>>,
+    closed_at: Option<DateTime<Utc>>,
+}
+
+fn incomplete_pr() -> SourceError {
+    SourceError::Protocol("GitHub returned an incomplete pull request".into())
+}
+
+fn pull_request_not_found() -> SourceError {
+    SourceError::NotFound("the pull request was not found, or the credential cannot see it".into())
+}
+
+fn graphql_errors(response: &Value) -> &[Value] {
+    response["errors"].as_array().map_or(&[], Vec::as_slice)
+}
+
+fn check_field_failed(errors: &[Value], field: &str) -> bool {
+    errors.iter().any(|error| {
+        error
+            .pointer("/path/2")
+            .and_then(Value::as_str)
+            .is_none_or(|name| name == field)
+    })
+}
+
+fn git_sha(value: &Value) -> Option<&str> {
+    value
+        .as_str()
+        .filter(|sha| sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn github_link(value: &Value) -> Option<String> {
+    let url = Url::parse(value.as_str()?).ok()?;
+    (url.scheme() == "https"
+        && url.host_str() == Some(HOST)
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then(|| url.to_string())
+}
+
+fn review(pr: &Value) -> Option<GithubPullRequestReview> {
+    use GithubPullRequestReviewDecision::{Approved, ChangesRequested, Required};
+    let name = pr["reviewDecision"].as_str()?;
+    let decision = match name {
+        "APPROVED" => Approved,
+        "CHANGES_REQUESTED" => ChangesRequested,
+        "REVIEW_REQUIRED" => Required,
+        _ => return None,
+    };
+    let latest = pr
+        .pointer("/latestOpinionatedReviews/nodes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|review| review["state"] == name)
+        .max_by_key(|review| DateTime::<Utc>::deserialize(&review["submittedAt"]).ok());
+    Some(GithubPullRequestReview {
+        decision,
+        reviewer: latest
+            .and_then(|review| review.pointer("/author/login")?.as_str())
+            .map(str::to_owned),
+        submitted_at: latest.and_then(|review| DateTime::deserialize(&review["submittedAt"]).ok()),
+        url: latest.and_then(|review| github_link(&review["url"])),
+    })
+}
+
+fn applicable_checks(
+    pr: &Value,
+    errors: &[Value],
+    head_sha: &str,
+) -> Option<(GithubPullRequestRevision, Option<CheckRollup>)> {
+    // GitHub uses its current test merge iff it has reported checks. Both
+    // candidates are read within the PR snapshot, including for fork heads.
+    let merge = pr.get("potentialMergeCommit")?;
+    if check_field_failed(errors, "potentialMergeCommit") {
+        return None;
+    }
+    if !merge.is_null()
+        && let Some(rollup) = rollup(merge)?
+    {
+        return Some((
+            GithubPullRequestRevision {
+                sha: git_sha(&merge["oid"])?.to_owned(),
+                source: GithubPullRequestCheckSource::TestMerge,
+            },
+            Some(rollup),
+        ));
+    }
+    if check_field_failed(errors, "commits") {
+        return None;
+    }
+    let head = pr.pointer("/commits/nodes/0/commit")?;
+    if git_sha(&head["oid"])? != head_sha {
+        return None;
+    }
+    Some((
+        GithubPullRequestRevision {
+            sha: head_sha.to_owned(),
+            source: GithubPullRequestCheckSource::Head,
+        },
+        rollup(head)?,
+    ))
+}
+
+fn rollup(commit: &Value) -> Option<Option<CheckRollup>> {
+    match commit.get("statusCheckRollup")? {
+        Value::Null => Some(None),
+        value => {
+            let rollup = CheckRollup::deserialize(value).ok()?;
+            if rollup.contexts.total_count > 0 {
+                Some(Some(rollup))
+            } else {
+                (rollup.contexts.nodes.is_empty() && !rollup.contexts.page_info.has_next_page)
+                    .then_some(None)
+            }
+        }
     }
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum PullRequestState {
-    Open,
-    Closed,
+struct CheckRollup {
+    id: String,
+    contexts: CheckPage,
 }
 
 #[derive(Deserialize)]
-struct PullRequestResponse {
-    title: String,
-    state: PullRequestState,
-    #[serde(default)]
-    draft: bool,
-    merged: bool,
-    merged_at: Option<chrono::DateTime<Utc>>,
-    closed_at: Option<chrono::DateTime<Utc>>,
+#[serde(rename_all = "camelCase")]
+struct CheckPage {
+    total_count: usize,
+    nodes: Vec<CheckContext>,
+    page_info: PageInfo,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PageInfo {
+    has_next_page: bool,
+    end_cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "__typename", rename_all_fields = "camelCase")]
+enum CheckContext {
+    CheckRun {
+        id: String,
+        name: String,
+        status: String,
+        conclusion: Option<String>,
+        permalink: Option<Value>,
+    },
+    StatusContext {
+        id: String,
+        context: String,
+        state: String,
+        target_url: Option<Value>,
+    },
+}
+
+impl CheckContext {
+    fn into_check(self) -> GithubPullRequestCheck {
+        use GithubPullRequestCheckState::*;
+        let (id, name, state, url) = match self {
+            Self::CheckRun {
+                id,
+                name,
+                status,
+                conclusion,
+                permalink,
+            } => {
+                let state = match status.as_str() {
+                    "COMPLETED" => match conclusion.as_deref() {
+                        Some("SUCCESS") => Passed,
+                        Some("FAILURE") => Failed,
+                        Some("NEUTRAL") => Neutral,
+                        Some("SKIPPED") => Skipped,
+                        Some("CANCELLED") => Cancelled,
+                        Some("TIMED_OUT") => TimedOut,
+                        Some("ACTION_REQUIRED") => ActionRequired,
+                        Some("STALE") => Stale,
+                        Some("STARTUP_FAILURE") => StartupFailure,
+                        _ => Unknown,
+                    },
+                    "IN_PROGRESS" => Running,
+                    "QUEUED" => Queued,
+                    "WAITING" => Waiting,
+                    "PENDING" | "REQUESTED" => Pending,
+                    _ => Unknown,
+                };
+                (id, name, state, permalink)
+            }
+            Self::StatusContext {
+                id,
+                context,
+                state,
+                target_url,
+            } => {
+                let state = match state.as_str() {
+                    "SUCCESS" => Passed,
+                    "FAILURE" => Failed,
+                    "ERROR" => Error,
+                    "EXPECTED" | "PENDING" => Pending,
+                    _ => Unknown,
+                };
+                (id, context, state, target_url)
+            }
+        };
+        GithubPullRequestCheck {
+            id,
+            name,
+            state,
+            url: url.as_ref().and_then(github_link),
+        }
+    }
+}
+
+fn check_status(items: &[GithubPullRequestCheck]) -> GithubPullRequestCheckStatus {
+    use GithubPullRequestCheckState::*;
+    use GithubPullRequestCheckStatus as Status;
+    let priority = |check: &GithubPullRequestCheck| match check.state {
+        Failed | Cancelled | TimedOut | ActionRequired | Stale | StartupFailure | Error => {
+            (0, Status::Failed)
+        }
+        Running => (1, Status::Running),
+        Pending | Queued | Waiting => (2, Status::Pending),
+        Unknown => (3, Status::Unavailable),
+        Passed | Neutral | Skipped => (4, Status::Passed),
+    };
+    items
+        .iter()
+        .map(priority)
+        .min_by_key(|(priority, _)| *priority)
+        .map_or(Status::NoChecks, |(_, status)| status)
 }

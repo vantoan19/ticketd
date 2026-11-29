@@ -5,7 +5,9 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { OpenEvidence } from "./evidence-test-support";
@@ -164,4 +166,148 @@ test("keeps authored PR evidence usable when GitHub access is lost on refresh", 
     githubHost: "github.com",
     projectId: "project-1",
   });
+});
+
+test("discloses check details for the current revision while the review stays independent", async () => {
+  const time = "2026-11-29T10:00:00Z";
+  const originalSha = "a111111111111111111111111111111111111111";
+  const nextSha = "b222222222222222222222222222222222222222";
+  const url = "https://github.com/upstream/repo/pull/5";
+  const key = { repository: "upstream/repo", number: 5 };
+  const evidence = {
+    id: "a",
+    kind: "pull_request",
+    name: "Saved pull request",
+    value: url,
+    editing_agent: null,
+    created_at: time,
+    updated_at: time,
+  };
+  const build = {
+    id: "run-1",
+    name: "Build",
+    state: "failed",
+    url: `${url}/checks?check_run_id=1`,
+  };
+  const changes = [
+    {
+      status: "failed",
+      head_sha: originalSha,
+      revision: { sha: originalSha, source: "test_merge" },
+      items: [
+        { ...build, id: "run-2", name: "Tests", state: "running" },
+        build,
+        { ...build, id: "run-3", name: "Lint", state: "neutral" },
+      ],
+    },
+    {
+      status: "pending",
+      head_sha: nextSha,
+      revision: { sha: nextSha, source: "head" },
+      items: [{ ...build, id: "run-4", state: "queued" }],
+    },
+    {
+      status: "passed",
+      head_sha: nextSha,
+      revision: { sha: nextSha, source: "head" },
+      items: [{ ...build, id: "run-4", state: "passed" }],
+    },
+    {
+      status: "no_checks",
+      head_sha: nextSha,
+      revision: { sha: nextSha, source: "head" },
+      items: [],
+    },
+  ];
+  let index = 0;
+  bridge.invoke.mockImplementation((command, args) => {
+    if (command === "ticket_evidence_page") {
+      return Promise.resolve({
+        total: 1,
+        ordinary_total: 0,
+        items: [],
+        pull_requests: [{ key, evidence: [evidence] }],
+      });
+    }
+    if (command === "ticket_pull_requests") {
+      if (args.mode === "refresh") index += 1;
+      return Promise.resolve([
+        {
+          key,
+          observation: {
+            title: "Current pull request",
+            state: "open",
+            ended_at: null,
+            last_checked_at: time,
+            review: {
+              decision: "changes_requested",
+              reviewer: "maintainer",
+              submitted_at: time,
+              url: `${url}#pullrequestreview-8`,
+            },
+            checks: changes[index],
+          },
+          problem: null,
+          login: "reader",
+        },
+      ]);
+    }
+    return Promise.resolve(null);
+  });
+
+  const user = userEvent.setup();
+  render(<OpenEvidence reference="T-KQ9" />);
+
+  const review = await screen.findByRole("button", {
+    name: "Changes requested",
+  });
+  review.focus();
+  await user.keyboard("[Space]");
+  expect(await screen.findByText("maintainer")).toBeTruthy();
+  await user.keyboard("[Escape]");
+  expect(review.getAttribute("aria-expanded")).toBe("false");
+
+  const checks = screen.getByRole("button", { name: "1 check failed" });
+  checks.focus();
+  await user.keyboard("[Enter]");
+  expect(await screen.findByText("Test merge commit")).toBeTruthy();
+  expect(screen.getByText(originalSha.slice(0, 7))).toBeTruthy();
+  const reported = within(
+    screen.getByRole("list", { name: "Reported checks" }),
+  );
+  expect(
+    reported.getAllByRole("listitem").map((item) => item.textContent),
+  ).toEqual(["BuildFailed", "TestsRunning"]);
+  const firstCheck = reported.getByRole("button", { name: /Build/ });
+  firstCheck.focus();
+  await user.keyboard("[Escape]");
+  expect(document.activeElement).toBe(checks);
+  expect(checks.getAttribute("aria-expanded")).toBe("false");
+  await user.keyboard("[Enter]");
+
+  const refresh = screen.getByRole("button", { name: "Refresh pull requests" });
+  firstCheck.focus();
+  fireEvent.click(refresh);
+  expect(await screen.findByRole("button", { name: "Checks pending" })).toBe(
+    checks,
+  );
+  expect(document.activeElement).toBe(checks);
+  expect(screen.getByRole("button", { name: "Changes requested" })).toBe(
+    review,
+  );
+  expect(screen.queryByText(originalSha.slice(0, 7))).toBeNull();
+  expect(screen.getByText(nextSha.slice(0, 7))).toBeTruthy();
+  expect(screen.getByText("PR head")).toBeTruthy();
+
+  await user.click(refresh);
+  expect(await screen.findByRole("button", { name: "Checks passed" })).toBe(
+    checks,
+  );
+  expect(screen.getByText(nextSha.slice(0, 7))).toBeTruthy();
+
+  await user.click(refresh);
+  expect(
+    await screen.findByRole("button", { name: "No checks reported" }),
+  ).toBe(checks);
+  expect(screen.queryByRole("list", { name: "Reported checks" })).toBeNull();
 });

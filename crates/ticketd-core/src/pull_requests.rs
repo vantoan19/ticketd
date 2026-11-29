@@ -110,6 +110,86 @@ pub struct GithubPullRequestObservation {
     pub state: GithubPullRequestState,
     pub ended_at: Option<DateTime<Utc>>,
     pub last_checked_at: DateTime<Utc>,
+    #[serde(default)]
+    pub review: Option<GithubPullRequestReview>,
+    #[serde(default)]
+    pub checks: Option<GithubPullRequestChecks>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GithubPullRequestReviewDecision {
+    Approved,
+    ChangesRequested,
+    Required,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GithubPullRequestReview {
+    pub decision: GithubPullRequestReviewDecision,
+    pub reviewer: Option<String>,
+    pub submitted_at: Option<DateTime<Utc>>,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GithubPullRequestCheckStatus {
+    Pending,
+    Running,
+    Failed,
+    Passed,
+    NoChecks,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GithubPullRequestCheckSource {
+    Head,
+    TestMerge,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GithubPullRequestRevision {
+    pub sha: String,
+    pub source: GithubPullRequestCheckSource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GithubPullRequestCheckState {
+    Pending,
+    Queued,
+    Running,
+    Waiting,
+    Passed,
+    Failed,
+    Neutral,
+    Skipped,
+    Cancelled,
+    TimedOut,
+    ActionRequired,
+    Stale,
+    StartupFailure,
+    Error,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GithubPullRequestCheck {
+    pub id: String,
+    pub name: String,
+    pub state: GithubPullRequestCheckState,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GithubPullRequestChecks {
+    pub status: GithubPullRequestCheckStatus,
+    pub head_sha: String,
+    pub revision: Option<GithubPullRequestRevision>,
+    pub items: Vec<GithubPullRequestCheck>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
