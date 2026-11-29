@@ -515,7 +515,7 @@ test("Recent shows each file once its upload commits, even after the Add files p
   expect(browse).toHaveBeenCalledTimes(initialReads + 2);
 });
 
-test("the library opens Files settings from the header menu", async () => {
+test("the library opens Storage settings from the header menu", async () => {
   vi.mocked(invoke).mockImplementation(async (command) =>
     bridgeDefault(command),
   );
@@ -528,7 +528,7 @@ test("the library opens Files settings from the header menu", async () => {
   );
   await screen.findByText("No files yet");
   await openMenu("More library actions");
-  fireEvent.click(screen.getByRole("menuitem", { name: "Files settings" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Storage settings" }));
   expect(settings).toHaveBeenCalledWith("files");
 });
 

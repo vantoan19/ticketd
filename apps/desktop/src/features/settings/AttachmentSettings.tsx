@@ -23,7 +23,7 @@ import { SettingsSection } from "./layout/SettingsSection";
 import { SettingsList, SettingsRow } from "./layout/SettingsList";
 import "./pages/attachments.css";
 
-/** The Files page's content: where new files go, and the Google account they use. */
+/** The Storage page’s attachment settings: where new files go, and the Google account they use. */
 export function AttachmentSettings() {
   const { status, apply } = useSyncStatus();
   const [destination, setDestination] =
@@ -175,11 +175,11 @@ export function AttachmentSettings() {
     configured === false && destination?.kind !== "google_drive";
   return (
     <SettingsSection
-      title="New files"
-      caption="Files you already attached stay where they are."
+      title="New attachments"
+      caption="Existing attachments stay where they are."
     >
       <ChoiceTiles
-        aria-label="New files"
+        aria-label="New attachments"
         value={destination?.kind ?? ""}
         disabled={!destination || busy}
         onValueChange={(kind) => void choose(kind)}

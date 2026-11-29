@@ -281,7 +281,7 @@ test("Files opens from the existing Context navigation without replacing ticket 
   expect(screen.queryByRole("region", { name: "Files" })).toBeNull();
 });
 
-test("Files settings opens the upload settings", async () => {
+test("Storage settings opens worktrees and the upload settings", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Files" }));
@@ -290,13 +290,13 @@ test("Files settings opens the upload settings", async () => {
     { key: "Enter" },
   );
   fireEvent.click(
-    await screen.findByRole("menuitem", { name: "Files settings" }),
+    await screen.findByRole("menuitem", { name: "Storage settings" }),
   );
   const nav = await screen.findByRole("navigation", {
     name: "Settings sections",
   });
   expect(nav.querySelector("[aria-current=page]")?.textContent).toContain(
-    "Files",
+    "Storage",
   );
 });
 

@@ -528,8 +528,9 @@ system's secure store.
   Last-known metadata survives offline and provider failures, and each access failure
   has its own recovery. Removing a reference never deletes the Drive file or changes
   sharing. CLI: `attachment drive-add`, `drive-resolve`, `drive-authorize`.
-- **Uploads.** Settings › Files says where new files go: this computer (works offline,
-  included in backups) or Google Drive (not in backups). Files already attached stay
+- **Uploads.** Settings › Storage lets you choose where new attachments go
+  on this computer (works offline, included in backups) or in Google Drive
+  (not in backups). Files already attached stay
   where they are. Each upload keeps its destination through retry and restart, and a
   provider failure never silently falls back to local storage. Uploads are durable
   operations whose retry verifies provenance, size, and digest. An uploaded copy is not
@@ -917,6 +918,11 @@ shows its setup and skill status with usage marked “Not reported.”
   branch or commit. The branch name is editable. First Send creates the checkout
   and starts the agent there. If creation or launch fails, the prompt stays in
   the draft. Retry uses the checkout already created for that send.
+- **Worktree storage.** Settings › Storage lists the worktrees ticketd created on
+  this computer, including archived Projects. Sort by Size or Last file edit,
+  refresh the measurements or open a checkout folder. Size counts regular files
+  including ignored output. Last file edit uses tracked files and unignored
+  new files.
 - **Workflow guide.** The guide in use goes with the first message of a new Chat,
   including a Chat with no linked records or a Chat started by an Automation.
   The Chat keeps that copy for later context sends. The context Step names the

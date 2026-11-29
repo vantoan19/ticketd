@@ -793,6 +793,12 @@ directory. The Chat saves its worktree ID alongside the existing execution
 folder. The desktop waits for the harness to open in that folder before
 saving the first prompt.
 
+Worktree storage uses the same ownership records, including archived Projects.
+The desktop reads measurements on a background worker. Core measures regular
+file lengths without descending through link or mount boundaries and asks Git
+to classify edit candidates from paths the walk already visited. The desktop
+holds the last completed readings in memory.
+
 List rows and counts follow the `chat-overview` event, which comes from the host and
 not from the workspace poll. Each wake rebuilds only the rows of Chats written
 since the last one or whose live state moved. The desktop starts observing Chat
