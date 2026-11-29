@@ -126,6 +126,7 @@ impl Error {
             | Self::TicketTagMoveUndoChanged(_)
             | Self::TicketTagNotInGroup
             | Self::DocumentChanged(_)
+            | Self::InstructionTargetChanged
             | Self::RequestConflict(_)
             | Self::ConnectSourceChanged
             | Self::ProjectAlreadyHasRemote(_)

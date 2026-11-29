@@ -21,6 +21,46 @@ The topics are `tickets`, `updates`, `documents`, `files`, `evidence`, and
 over the workflow guide for that work. A direct request in the task takes
 precedence over both.
 
+## Edit saved Workspace instructions
+
+With `--json`, the instructions command returns a Document with its exact
+Markdown in `body`, its `id`, and an opaque `revision` for a guarded edit. It
+returns `null` when there is no guide in use or the requested topic has no
+instructions. Use `jq -j` to save the body without adding a newline.
+
+Each export creates a fresh directory for its saved revision and Markdown draft.
+
+```sh
+guide_dir=$(mktemp -d ./ticketd-guide.XXXXXX) &&
+  ticketd instructions --json > "$guide_dir/guide.json" &&
+  jq -e '.id and .revision' "$guide_dir/guide.json" >/dev/null &&
+  jq -j '.body' "$guide_dir/guide.json" > "$guide_dir/guide.md.tmp" &&
+  mv "$guide_dir/guide.md.tmp" "$guide_dir/guide.md"
+```
+
+Once the export succeeds, edit `$guide_dir/guide.md` and save it.
+
+```sh
+ticketd instructions edit "$(jq -r '.id' "$guide_dir/guide.json")" \
+  --expected-revision "$(jq -r '.revision' "$guide_dir/guide.json")" \
+  --body-file "$guide_dir/guide.md"
+```
+
+To edit a topic, read it with `ticketd instructions TOPIC --json` and add
+`--topic TOPIC` to the edit. To edit a particular workflow guide, find its
+Document ID with `ticketd document search`, read it using
+`ticketd instructions --guide DOCUMENT_ID --json`, and add `--guide` to the edit.
+Use `--body-file -` to read replacement Markdown from stdin.
+
+An edit returns the saved Document and its revision. If the revision has
+changed, keep the path to your edited draft and export again to a fresh
+directory. Reconcile your draft with the new `guide.md`, then use the new
+`guide.json` to save. If the guide selection has changed, read the original
+guide by ID to continue editing it.
+
+A Chat that already submitted its first message keeps its original guide.
+The next topic read sees the latest saved Markdown.
+
 ## Create a ticket and verify an update
 
 This example uses a POSIX shell and `jq` to read the JSON results. Start in an
