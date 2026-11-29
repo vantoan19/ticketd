@@ -37,7 +37,7 @@ pub struct GithubPullRequest {
 impl GithubPullRequest {
     pub(crate) fn from_url(value: &str) -> Option<Self> {
         let url = Url::parse(value).ok()?;
-        if url.scheme() != "https"
+        if !matches!(url.scheme(), "http" | "https")
             || url.host_str() != Some(PULL_REQUEST_HOST)
             || url.port().is_some()
             || !url.username().is_empty()

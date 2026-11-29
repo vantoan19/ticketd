@@ -92,6 +92,8 @@ export function LinkedPullRequests({
             const rowId = pullRequestId(link.key);
             const item = link.evidence[0];
             if (!item) return null;
+            const linkedUrl = new URL(item.value);
+            linkedUrl.protocol = "https:";
             const identity = `${link.key.repository} #${link.key.number}`;
             const watch = watches.get(rowId);
             const observation = watch?.observation;
@@ -115,7 +117,7 @@ export function LinkedPullRequests({
                     problem={problem}
                     login={watch.login}
                     hasObservation={Boolean(observation)}
-                    onOpenGithub={() => openLink(item.value)}
+                    onOpenGithub={() => openLink(linkedUrl.href)}
                     onOpenSettings={
                       navigateSettings
                         ? (changeLogin) => {
@@ -140,7 +142,7 @@ export function LinkedPullRequests({
                       size="inline"
                       className="min-h-7 w-fit min-w-0 max-w-full justify-start"
                       aria-label={`Open ${title} on GitHub`}
-                      onClick={() => openLink(item.value)}
+                      onClick={() => openLink(linkedUrl.href)}
                     >
                       <span className="truncate">{title}</span>
                       <ArrowUpRight data-icon="inline-end" />
