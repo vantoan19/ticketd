@@ -476,3 +476,42 @@ test("a grouped ticket tag review offers the named value and the clear choice", 
     ),
   );
 });
+
+test("workflow guide review names both choices and saves the one chosen", async () => {
+  const guide: Conflict = {
+    ...conflict,
+    kind: "workspace_instructions",
+    id: "workspace-instructions",
+    reference: null,
+    title: "Workflow guide",
+    fields: [
+      {
+        ...conflict.fields[0]!,
+        field: "guide",
+        local: "Delivery",
+        remote: "Everyday (in Trash)",
+      },
+    ],
+  };
+  const guideSummary = { ...guide, fields: ["guide"] };
+  vi.mocked(syncReview.conflict).mockResolvedValue(guide);
+  vi.mocked(syncReview.conflicts).mockResolvedValue([guideSummary]);
+  render(<ConflictReview conflict={guideSummary} onClose={onClose} />);
+
+  const other = await screen.findByRole("radio", {
+    name: "Guide in use from Studio desktop: Everyday (in Trash)",
+  });
+  expect(
+    screen.getByRole("radio", {
+      name: "Guide in use from this desktop: Delivery",
+    }),
+  ).toBeTruthy();
+  fireEvent.click(other);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(onClose).toHaveBeenCalled());
+  expect(syncReview.resolve).toHaveBeenCalledWith(
+    { kind: "workspace_instructions", id: "workspace-instructions" },
+    [{ field: "guide", detected_at: shown, choice: "remote" }],
+    expect.any(String),
+  );
+});

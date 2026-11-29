@@ -28,11 +28,16 @@ const childEnv = (extra = {}) => {
 
 const pr = (files, extra = {}) =>
   makePlan({ event: "pull_request", labels: [], files, ...extra });
-const lanes = (plan) => ({ frontend: plan.frontend, rust: plan.rust });
-const NONE = { frontend: false, rust: false };
-const FRONTEND = { frontend: true, rust: false };
-const RUST = { frontend: false, rust: true };
-const BOTH = { frontend: true, rust: true };
+const lanes = (plan) => ({
+  frontend: plan.frontend,
+  rust: plan.rust,
+  visual: plan.visual,
+});
+const NONE = { frontend: false, rust: false, visual: false };
+const FRONTEND = { frontend: true, rust: false, visual: false };
+const RUST = { frontend: false, rust: true, visual: false };
+const DESKTOP = { ...FRONTEND, visual: true };
+const ALL = { frontend: true, rust: true, visual: true };
 
 // One row per line of the table in the agreed design (docs/adr/0023-ci-runs-the-jobs-a-change-needs.md and the Fast CI spec).
 const table = [
@@ -51,10 +56,12 @@ const table = [
   ["benchmarks/cli.py", NONE],
   ["tests/native/install.mjs", NONE],
   ["tests/live/README.md", NONE],
+  // Frontend and desktop visual checks.
+  ["apps/desktop/src/features/tickets/Inbox.tsx", DESKTOP],
+  ["apps/desktop/vite.config.ts", DESKTOP],
+  ["apps/desktop/package.json", DESKTOP],
+  ["apps/desktop/visual/instructions.mjs", DESKTOP],
   // Frontend only.
-  ["apps/desktop/src/features/tickets/Inbox.tsx", FRONTEND],
-  ["apps/desktop/vite.config.ts", FRONTEND],
-  ["apps/desktop/package.json", FRONTEND],
   ["apps/docs/content/docs/install.mdx", FRONTEND],
   ["apps/docs/check-pages.mjs", FRONTEND],
   // The docs site includes the glossary (content/docs/reference/glossary.mdx).
@@ -63,46 +70,46 @@ const table = [
   ["PRIVACY.md", FRONTEND],
   ["THIRD_PARTY_NOTICES.md", NONE],
   ["DESIGN.md", NONE],
-  // Embedded by Rust at compile time: both.
-  ["apps/desktop/src/features/chats/client.ts", BOTH],
-  ["apps/desktop/src/features/chats/Transcript.tsx", BOTH],
-  ["apps/desktop/public/startup-fallback.js", BOTH],
-  // The chat bridge is bundled into the desktop build: both.
-  ["apps/chat-bridge-claude/src/index.ts", BOTH],
-  // Frontend tests and the docs site read files under src-tauri (tauri.conf.json, icons): both.
-  ["apps/desktop/src-tauri/src/lib.rs", BOTH],
-  ["apps/desktop/src-tauri/tauri.conf.json", BOTH],
-  ["apps/desktop/src-tauri/icons/32x32.png", BOTH],
+  // Embedded by Rust at compile time.
+  ["apps/desktop/src/features/chats/client.ts", ALL],
+  ["apps/desktop/src/features/chats/Transcript.tsx", ALL],
+  ["apps/desktop/public/startup-fallback.js", ALL],
+  // The chat bridge is bundled into the desktop build.
+  ["apps/chat-bridge-claude/src/index.ts", ALL],
+  // Frontend tests and the docs site read files under src-tauri (tauri.conf.json, icons).
+  ["apps/desktop/src-tauri/src/lib.rs", ALL],
+  ["apps/desktop/src-tauri/tauri.conf.json", ALL],
+  ["apps/desktop/src-tauri/icons/32x32.png", ALL],
   // Rust only.
   ["crates/ticketd-core/src/lib.rs", RUST],
   ["skills/ticketd/SKILL.md", RUST],
   // Rust tests read these files.
   ["docs/sync-file-format.md", RUST],
   ["docs/source-extensions/contract-2.schema.json", RUST],
-  // Shared configuration: both.
-  ["Cargo.toml", BOTH],
-  ["Cargo.lock", BOTH],
-  ["rust-toolchain.toml", BOTH],
-  ["clippy.toml", BOTH],
-  ["rustfmt.toml", BOTH],
-  [".cargo/config.toml", BOTH],
-  [".config/nextest.toml", BOTH],
-  ["package.json", BOTH],
-  ["package-lock.json", BOTH],
-  [".nvmrc", BOTH],
-  ["eslint.config.js", BOTH],
-  [".prettierrc.json", BOTH],
-  [".prettierignore", BOTH],
-  [".editorconfig", BOTH],
-  [".gitattributes", BOTH],
-  ["scripts/check", BOTH],
-  ["scripts/check.test.mjs", BOTH],
-  ["scripts/ci-plan.mjs", BOTH],
-  [".github/workflows/quality.yml", BOTH],
-  [".github/workflows/pages.yml", BOTH],
-  [".github/actions/prepare/action.yml", BOTH],
-  ["AGENTS.md", BOTH],
-  ["CLAUDE.md", BOTH],
+  // Shared configuration.
+  ["Cargo.toml", ALL],
+  ["Cargo.lock", ALL],
+  ["rust-toolchain.toml", ALL],
+  ["clippy.toml", ALL],
+  ["rustfmt.toml", ALL],
+  [".cargo/config.toml", ALL],
+  [".config/nextest.toml", ALL],
+  ["package.json", ALL],
+  ["package-lock.json", ALL],
+  [".nvmrc", ALL],
+  ["eslint.config.js", ALL],
+  [".prettierrc.json", ALL],
+  [".prettierignore", ALL],
+  [".editorconfig", ALL],
+  [".gitattributes", ALL],
+  ["scripts/check", ALL],
+  ["scripts/check.test.mjs", ALL],
+  ["scripts/ci-plan.mjs", ALL],
+  [".github/workflows/quality.yml", ALL],
+  [".github/workflows/pages.yml", ALL],
+  [".github/actions/prepare/action.yml", ALL],
+  ["AGENTS.md", ALL],
+  ["CLAUDE.md", ALL],
 ];
 
 for (const [file, expected] of table) {
@@ -123,13 +130,13 @@ test("a Markdown file below the root is not a root Markdown file", () => {
 test("a mixed diff takes the union of its lanes", () => {
   assert.deepEqual(
     lanes(pr(["docs/product.md", "apps/desktop/src/app/App.tsx"])),
-    FRONTEND,
+    DESKTOP,
   );
   assert.deepEqual(
     lanes(
       pr(["apps/desktop/src/app/App.tsx", "crates/ticketd-cli/src/main.rs"]),
     ),
-    BOTH,
+    ALL,
   );
   assert.deepEqual(
     lanes(pr(["docs/product.md", "crates/ticketd-cli/src/main.rs"])),
@@ -167,7 +174,7 @@ test("the plan lists at most ten causing paths per lane and counts the rest", ()
 
 test("a path that matches no rule runs everything and is named", () => {
   const plan = pr(["docs/product.md", "mystery/file.txt"]);
-  assert.deepEqual(lanes(plan), BOTH);
+  assert.deepEqual(lanes(plan), ALL);
   assert.match(plan.reason, /no rule/);
   assert.deepEqual(plan.unmatched, ["mystery/file.txt"]);
 });
@@ -179,19 +186,19 @@ test("a git failure runs everything and says so", () => {
     files: null,
     gitError: "bad revision",
   });
-  assert.deepEqual(lanes(plan), BOTH);
+  assert.deepEqual(lanes(plan), ALL);
   assert.match(plan.reason, /git/);
   assert.match(plan.reason, /bad revision/);
 });
 
 test("a missing file list is a failure, never an empty diff", () => {
   const plan = makePlan({ event: "pull_request", labels: [] });
-  assert.deepEqual(lanes(plan), BOTH);
+  assert.deepEqual(lanes(plan), ALL);
 });
 
 test("an empty diff runs everything rather than nothing", () => {
   const plan = pr([]);
-  assert.deepEqual(lanes(plan), BOTH);
+  assert.deepEqual(lanes(plan), ALL);
   assert.match(plan.reason, /no changed files/);
 });
 
@@ -204,19 +211,19 @@ for (const event of [
 ]) {
   test(`a ${event} event runs everything, even for a docs-only diff`, () => {
     const plan = makePlan({ event, labels: [], files: ["docs/product.md"] });
-    assert.deepEqual(lanes(plan), BOTH);
+    assert.deepEqual(lanes(plan), ALL);
     assert.match(plan.reason, new RegExp(event));
   });
 }
 
 test("a push needs no file list at all", () => {
   const plan = makePlan({ event: "push", labels: [], files: null });
-  assert.deepEqual(lanes(plan), BOTH);
+  assert.deepEqual(lanes(plan), ALL);
 });
 
 test("the ci-full label runs everything", () => {
   const plan = pr(["docs/product.md"], { labels: ["bug", "ci-full"] });
-  assert.deepEqual(lanes(plan), BOTH);
+  assert.deepEqual(lanes(plan), ALL);
   assert.match(plan.reason, /ci-full/);
 });
 
@@ -271,12 +278,13 @@ function cli(dir, args, env = {}) {
   return { ...result, outputs };
 }
 
-test("cli: a docs-only pull request publishes both lanes as false", () => {
+test("cli: a docs-only pull request publishes all lanes as false", () => {
   const dir = repo((d) => writeFileSync(path.join(d, "docs/a.md"), "two\n"));
   const result = cli(dir, ["--base", "HEAD^1", "--event", "pull_request"]);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.outputs.frontend, "false");
   assert.equal(result.outputs.rust, "false");
+  assert.equal(result.outputs.visual, "false");
   assert.equal(JSON.parse(result.outputs.plan).reason, null);
 });
 
@@ -288,6 +296,7 @@ test("cli: a Rust change publishes only the Rust lane", () => {
   const result = cli(dir, ["--base", "HEAD^1", "--event", "pull_request"]);
   assert.equal(result.outputs.frontend, "false");
   assert.equal(result.outputs.rust, "true");
+  assert.equal(result.outputs.visual, "false");
 });
 
 test("cli: the event comes from GITHUB_EVENT_NAME and a push runs everything", () => {
@@ -378,6 +387,7 @@ const allSuccess = {
   minio: "success",
   ui: "success",
   pages: "success",
+  visual: "success",
 };
 
 test("verdict: a full run passes when every job succeeded", () => {
@@ -395,6 +405,7 @@ test("verdict: a docs-only run passes when only the fast checks ran", () => {
     minio: "skipped",
     ui: "skipped",
     pages: "skipped",
+    visual: "skipped",
   };
   assert.deepEqual(verdict(needsFor(docsPlan(), results)), {
     ok: true,
@@ -410,6 +421,7 @@ test("verdict: a frontend-only run passes with the Rust lane skipped", () => {
     minio: "skipped",
     ui: "success",
     pages: "success",
+    visual: "success",
   };
   assert.deepEqual(verdict(needsFor(frontendPlan(), results)), {
     ok: true,
@@ -432,6 +444,7 @@ test("verdict: an unplanned job that ran fails, because the plan and the workflo
     minio: "skipped",
     ui: "success",
     pages: "skipped",
+    visual: "skipped",
   };
   assert.equal(verdict(needsFor(docsPlan(), results)).ok, false);
 });
@@ -444,6 +457,7 @@ test("verdict: the Windows Pages check is planned with the frontend lane, so a s
     minio: "skipped",
     ui: "success",
     pages: "skipped",
+    visual: "skipped",
   };
   const { ok, problems } = verdict(needsFor(frontendPlan(), results));
   assert.equal(ok, false);
@@ -458,9 +472,32 @@ test("verdict: the Windows Pages check is planned with the frontend lane, so a s
         minio: "skipped",
         ui: "skipped",
         pages: "success",
+        visual: "success",
       }),
     ).ok,
     false,
+  );
+});
+
+test("verdict: the desktop visual check must run on desktop changes", () => {
+  const results = {
+    ...allSuccess,
+    clippy: "skipped",
+    rust: "skipped",
+    minio: "skipped",
+    visual: "skipped",
+  };
+  assert.match(
+    verdict(needsFor(frontendPlan(), results)).problems.join("\n"),
+    /visual: skipped/,
+  );
+  const sitePlan = pr(["apps/docs/check-pages.mjs"]);
+  assert.equal(verdict(needsFor(sitePlan, results)).ok, true);
+  assert.match(
+    verdict(
+      needsFor(sitePlan, { ...results, visual: "success" }),
+    ).problems.join("\n"),
+    /visual: success/,
   );
 });
 
@@ -478,6 +515,7 @@ test("verdict: a failed or cancelled job always fails, planned or not", () => {
       minio: "skipped",
       ui: result,
       pages: "skipped",
+      visual: "skipped",
     };
     assert.equal(verdict(needsFor(docsPlan(), docsOnly)).ok, false, result);
   }
@@ -502,7 +540,8 @@ test("verdict: an unreadable plan fails instead of skipping everything", () => {
     "",
     "not json",
     "{}",
-    '{"frontend":"true","rust":true}',
+    '{"frontend":"true","rust":true,"visual":true}',
+    '{"frontend":true,"rust":true}',
   ]) {
     needs.plan.outputs.plan = plan;
     assert.equal(verdict(needs).ok, false, plan);
@@ -546,6 +585,10 @@ test("renderPlan lists each job with the paths that caused it", () => {
     text,
     /\| Frontend tests \| yes \| .*apps\/desktop\/src\/app\/App\.tsx/,
   );
+  assert.match(
+    text,
+    /\| Desktop visual checks \| yes \| .*apps\/desktop\/src\/app\/App\.tsx/,
+  );
   assert.match(text, /\| Rust tests \| no \|/);
   assert.match(text, /\| Clippy \| no \|/);
 });
@@ -581,6 +624,7 @@ test("cli result: exits 0 when the plan was followed", () => {
     minio: "skipped",
     ui: "skipped",
     pages: "skipped",
+    visual: "skipped",
   });
   const result = runResult({ NEEDS_JSON: JSON.stringify(needs) });
   assert.equal(result.status, 0, result.stdout + result.stderr);

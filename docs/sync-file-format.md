@@ -1,6 +1,6 @@
 # Sync file format
 
-Workspace sync writes every ticket, Document, Plan, project, Automation and Automation agent as one Markdown file. A Workspace with ticket tag groups or customized tags also writes its group layout and individual tag appearance files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
+Workspace sync writes every ticket, Document, Plan, project, Automation and Automation agent as one Markdown file. A Workspace with ticket tag groups or customized tags also writes its group layout and individual tag appearance files. The Workspace's workflow guide choice has its own file. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
 
 ## Files
 
@@ -8,6 +8,7 @@ Workspace sync writes every ticket, Document, Plan, project, Automation and Auto
 | --------------------- | ------------------------- | ----------------------------------------------------- |
 | Ticket                | `tickets/`                | The Ticket reference and title: `T-KQ43 Fix login.md` |
 | Document              | `documents/`              | The title, or `Untitled.md`                           |
+| Workflow guide choice | `workspace_instructions/` | `Workflow guide.md`                                   |
 | Plan                  | `plans/`                  | The name                                              |
 | Project               | `projects/`               | The name                                              |
 | Automation            | `automations/`            | The name, or `Untitled.md`                            |
@@ -55,8 +56,8 @@ Reproduced with an expired session cookie.
 
 The same record always produces the same bytes, so a file changes only when its record does.
 
-- `kind` comes first, then `format`, then `id`. A Project uses format 4. A ticket with an external source uses format 3. A Document with a `summary` uses format 5. A ticket that has carried a grouped tag value uses format 6, including after its last value clears. A ticketd that does not know the format leaves the file alone. Other records use format 1.
-- Fields appear in the order of the tables below. A field with no value is left out, except that a true-or-false field is always written and a format-6 ticket writes `group_values: []` when it has no group values.
+- `kind` comes first, then `format`, then `id`. A Project uses format 4. A ticket with an external source uses format 3. A Document with only a summary uses format 5. A Document with a role and the workflow guide choice use format 6. A ticket that has carried a grouped tag value uses format 7, including after its last value clears. A ticketd that does not know the format leaves the file alone. Other records use format 1.
+- Fields appear in the order of the tables below. A field with no value is left out, except that a true-or-false field is always written and a format-7 ticket writes `group_values: []` when it has no group values.
 - Every text value is a double-quoted YAML string on one line. A whole number is written bare. Lists are written one item per line, sorted.
 - Times are RFC 3339 instants.
 - A file written to storage also carries comments for readers: `# synced from:` with the name of the desktop that wrote it, and the Ticket reference beside each ticket GUID. Comments are never read back as data; the GUID alone identifies a record.
@@ -108,6 +109,7 @@ Every relationship is written in exactly one file, as the GUID of the other reco
 | Grouped ticket tags               | The tagged ticket: `group_values`                  |
 | Supporting Document               | The Activity: `document`                           |
 | Originating Activity              | The Document: `origin_activity`                    |
+| Workflow guide in use             | The Workspace instructions file: `guide`           |
 
 A file may arrive before a record it names. The relationship is then left out and reported; applying the same file again after the other record arrives completes it. Mentions and links inside Markdown text resolve once their target is present.
 `blocked_since` orders dependencies the same way on every device. When changes from different devices together make a dependency loop, every device removes the dependency in the loop that began last; equal times fall back to the GUIDs. A dependency added by hand without a time counts as the earliest. A loop of parents is broken the same way, by the GUIDs alone.
@@ -120,7 +122,7 @@ A single format-1 `ticket_tag_layout` record has the fixed ID `93833a4b-73e3-4fb
 
 A format-1 `ticket_tag_appearance` record has the tag's stable ID in the header and carries `name`, `color`, an optional `description` and an optional `icon`. The ID is UUID v5 using namespace `e8c8aa24-34c4-4e0a-a898-37456ce30366` and the exact stored tag name in UTF-8. The tag name is trimmed and lowercased at creation and kept when moving between groups. The `icon` field is a JSON string containing a built-in glyph or a base64-encoded static PNG thumbnail of at most 96 by 96 pixels and 48 KiB. One file per tag keeps artwork independently bounded. A cleared icon is represented by absence. Files have no original image path and apply regardless of Attachment download settings.
 
-A format-6 ticket writes each selection as one `<group GUID> <stored tag name>` item in `group_values`. Each group is one field for merge, so a selection and a concurrent clear can conflict. Ordinary ticket tags and all Document tags still merge as sets of names. A format 1–5 ticket represents its selections in the flat `tags` list. The reader interprets the last-synced, local and incoming selections under the current layout before comparing edits, so moving a tag keeps the assignment's identity. If the ticket arrives before its group or a new membership, the merge can use the group ID from the file. The tag can appear in Other tags while membership is pending, or wait for the layout if it still belongs to a different group on this desktop. Each Workspace remembers the groups and memberships it has applied. Files naming a removed group or a previously seen membership follow the current layout.
+A format-7 ticket writes each selection as one `<group GUID> <stored tag name>` item in `group_values`. Each group is one field for merge, so a selection and a concurrent clear can conflict. Ordinary ticket tags and all Document tags still merge as sets of names. A ticket in an earlier format represents its selections in the flat `tags` list. The reader interprets the last-synced, local and incoming selections under the current layout before comparing edits, so moving a tag keeps the assignment's identity. If the ticket arrives before its group or a new membership, the merge can use the group ID from the file. The tag can appear in Other tags while membership is pending, or wait for the layout if it still belongs to a different group on this desktop. Each Workspace remembers the groups and memberships it has applied. Files naming a removed group or a previously seen membership follow the current layout.
 
 A newly selected tag can name a previously seen membership that is absent from the current layout. If the receiving desktop has also changed that group's value, the assignments wait until the listed layout has applied. Other ticket fields still sync. If the layout restores the membership, the competing choices go to Needs review. Otherwise the assignments follow the applied layout.
 
@@ -128,7 +130,7 @@ If a layout would put more than one existing value in a group on a ticket, the d
 
 When a published layout move changes a saved tag's group, sync rewrites the ticket's group values so a newly connected Workspace can read the assignment. If a layout exceeds the file size limit, tickets that depend on the unpublished membership wait while independent tickets and other records can still upload.
 
-Older versions ignore the two vocabulary folders. They can still write tickets in earlier formats and flat Document tags. When an updated desktop applies a grouped value to a ticket, its file moves to format 6 and stays there through a clear or a move to Other tags. Before continuing to edit those tickets from another desktop, update that desktop to a version that reads format 6. Backups keep the vocabulary, artwork and assignments and require a ticketd that reads the backup's Workspace format.
+Older versions ignore the two vocabulary folders. They can still write tickets in earlier formats and flat Document tags. When an updated desktop applies a grouped value to a ticket, its file moves to format 7 and stays there through a clear or a move to Other tags. Before continuing to edit those tickets from another desktop, update that desktop to a version that reads format 7. Backups keep the vocabulary, artwork and assignments and require a ticketd that reads the backup's Workspace format.
 
 ## Fields
 
@@ -149,7 +151,7 @@ Older versions ignore the two vocabulary folders. They can still write tickets i
 | `discovered`         | GUIDs of tickets discovered while working on this one.                 |
 | `duplicate_of`       | GUID of the canonical ticket.                                          |
 | `duplicate_restore`  | The status the ticket returns to when it stops being a duplicate.      |
-| `group_values`       | Format 6. At most one `<group GUID> <stored tag name>` item per group. |
+| `group_values`       | Format 7. At most one `<group GUID> <stored tag name>` item per group. |
 | `tags`               | Lowercase tag names.                                                   |
 | `documents`          | GUIDs of linked Documents.                                             |
 | `attachments`        | GUIDs of attached files.                                               |
@@ -203,18 +205,29 @@ Starts with the line `<!-- ticketd:evidence -->`, then a header only.
 
 ### Document
 
-| Field             | Value                                                         |
-| ----------------- | ------------------------------------------------------------- |
-| `title`           | The explicit title, when the Document has one.                |
-| `summary`         | The author's one-line summary (format 5); left out when none. |
-| `created_at`      | Required.                                                     |
-| `tags`            | Lowercase tag names.                                          |
-| `origin_activity` | GUID of the Activity whose details created the Document.      |
-| `trashed`         | Whether the Document is in Trash.                             |
-| `kept`            | Whether Activity details were kept as a standalone Document.  |
-| `pinned`          | Whether the Document is pinned.                               |
+| Field             | Value                                                                                                                                    |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `title`           | The explicit title, when the Document has one.                                                                                           |
+| `summary`         | The author's one-line summary (format 5); left out when none.                                                                            |
+| `created_at`      | Required.                                                                                                                                |
+| `tags`            | Lowercase tag names.                                                                                                                     |
+| `origin_activity` | GUID of the Activity whose details created the Document.                                                                                 |
+| `trashed`         | Whether the Document is in Trash.                                                                                                        |
+| `kept`            | Whether Activity details were kept as a standalone Document.                                                                             |
+| `pinned`          | Whether the Document is pinned.                                                                                                          |
+| `role`            | One of `workflow_guide`, `tickets`, `updates`, `documents`, `files`, `evidence` or `plans` (format 6). Omitted for an ordinary Document. |
 
-The text after the header is the Document body.
+The text after the header is the Document body. If two Documents claim the same topic, the lower GUID keeps it, including in Trash. The other becomes an ordinary Document and keeps its GUID and content.
+
+### Workspace instructions
+
+The workflow guide choice has `kind: workspace_instructions` and uses the fixed GUID `9d943266-7ac1-491a-ac3f-8244d48f7e14`. The file has no text after the header.
+
+| Field   | Value                                                                                                                                                  |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `guide` | The GUID of the workflow guide in use, or `"trashed <GUID>"` for a guide awaiting Restore. When omitted, there is no guide in use or awaiting Restore. |
+
+The field merges as one value and goes to Needs review when desktops make different choices. The file is first written when the choice changes. A choice waits for its live workflow guide to arrive. Trashing the guide in use clears the choice on each desktop, whichever file arrives first. The Restore action becomes available when the Document's Trash arrives. A plain Restore leaves no guide chosen.
 
 ### Plan
 

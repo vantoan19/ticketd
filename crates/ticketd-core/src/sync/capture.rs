@@ -14,6 +14,7 @@ pub enum RecordKind {
     TicketTagAppearance,
     Ticket,
     Document,
+    WorkspaceInstructions,
     Plan,
     Project,
     Attachment,
@@ -28,6 +29,7 @@ impl RecordKind {
             Self::TicketTagLayout => "ticket_tag_layout",
             Self::TicketTagAppearance => "ticket_tag_appearance",
             Self::Document => "document",
+            Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plan",
             Self::Project => "project",
             Self::Attachment => "attachment",
@@ -44,6 +46,7 @@ impl FromSql for RecordKind {
             "ticket_tag_layout" => Ok(Self::TicketTagLayout),
             "ticket_tag_appearance" => Ok(Self::TicketTagAppearance),
             "document" => Ok(Self::Document),
+            "workspace_instructions" => Ok(Self::WorkspaceInstructions),
             "plan" => Ok(Self::Plan),
             "project" => Ok(Self::Project),
             "attachment" => Ok(Self::Attachment),
@@ -64,7 +67,9 @@ pub struct DirtyRecord {
     pub mark: i64,
 }
 
-use RecordKind::{Attachment, Automation, AutomationAgent, Document, Plan, Project, Ticket};
+use RecordKind::{
+    Attachment, Automation, AutomationAgent, Document, Plan, Project, Ticket, WorkspaceInstructions,
+};
 
 /// Each table holding synced content, the record that owns a row, and the
 /// column holding that record's GUID. A relationship belongs to one record only:
@@ -74,7 +79,7 @@ use RecordKind::{Attachment, Automation, AutomationAgent, Document, Plan, Projec
 /// credentials, whether an Automation is on), indexes derived from bodies, the
 /// bare `tags` vocabulary, and what a tracker refresh rewrites (`source_sync`,
 /// `source_conversation`).
-const CAPTURED: [(&str, RecordKind, &str); 23] = [
+const CAPTURED: [(&str, RecordKind, &str); 24] = [
     ("tickets", Ticket, "id"),
     ("activities", Ticket, "ticket_id"),
     ("evidence", Ticket, "ticket_id"),
@@ -90,6 +95,7 @@ const CAPTURED: [(&str, RecordKind, &str); 23] = [
     ("external_identities", Ticket, "ticket_id"),
     ("external_ownership", Ticket, "ticket_id"),
     ("documents", Document, "id"),
+    ("workspace_instructions", WorkspaceInstructions, "id"),
     ("document_tags", Document, "document_id"),
     ("document_pins", Document, "document_id"),
     ("plans", Plan, "id"),

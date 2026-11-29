@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
 import { ChevronRight } from "lucide-react";
 import { cn } from "cn";
 import { IconTile } from "@/components/ui/icon-tile";
@@ -40,6 +40,7 @@ export function SettingsRow({
   tight = false,
   onOpen,
   openLabel,
+  openButtonRef,
   children,
 }: {
   leading?: ReactNode;
@@ -58,10 +59,13 @@ export function SettingsRow({
   onOpen?: (button: HTMLButtonElement | null) => void;
   /** Names the chevron: "Open Claude Code". */
   openLabel?: string;
+  /** Lets an opened dialog return focus to its row's chevron. */
+  openButtonRef?: Ref<HTMLButtonElement>;
   /** Content under the text; with `stacked` it spans the row. */
   children?: ReactNode;
 }) {
   const openButton = useRef<HTMLButtonElement>(null);
+  useImperativeHandle(openButtonRef, () => openButton.current);
   return (
     <div
       className="settings-list-row"

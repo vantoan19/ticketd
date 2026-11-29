@@ -4,6 +4,23 @@ For every command and option, use `ticketd --help` and command-specific `--help`
 The bundled `ticketd skills get` guide matches your executable version.
 See [installation](install.md) and [development setup](development.md) to get started.
 
+## Read Workspace instructions
+
+Before working in ticketd from your own terminal, run `ticketd instructions`.
+It prints the workflow guide in use as Markdown and lists the topics with
+instructions. Before working on a listed topic, run its command to read the
+latest instructions.
+
+```sh
+ticketd instructions
+ticketd instructions updates
+```
+
+The topics are `tickets`, `updates`, `documents`, `files`, `evidence`, and
+`plans`. Both commands print plain text. Topic instructions take precedence
+over the workflow guide for that work. A direct request in the task takes
+precedence over both.
+
 ## Create a ticket and verify an update
 
 This example uses a POSIX shell and `jq` to read the JSON results. Start in an

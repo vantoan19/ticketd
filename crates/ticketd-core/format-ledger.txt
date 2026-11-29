@@ -1248,6 +1248,23 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + trigger workspace_change_attachment_pdf_pages_UPDATE
 
 ## 109
++ table workspace_instructions
++ column chats.workflow_guide
++ column documents.role
++ column workspace_instructions.active_guide_id
++ column workspace_instructions.id
++ column workspace_instructions.trashed_guide_id
++ trigger documents_clear_unavailable_guide
++ trigger sync_capture_workspace_instructions_delete
++ trigger sync_capture_workspace_instructions_insert
++ trigger sync_capture_workspace_instructions_update
++ trigger workspace_change_workspace_instructions_DELETE
++ trigger workspace_change_workspace_instructions_INSERT
++ trigger workspace_change_workspace_instructions_UPDATE
++ trigger workspace_instructions_choose_live_guide
++ unique index documents_one_per_topic
+
+## 110
 + table ticket_tag_definitions
 + table ticket_tag_groups
 + column ticket_tag_definitions.group_id
@@ -1265,7 +1282,7 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + trigger workspace_change_ticket_tag_groups_INSERT
 + trigger workspace_change_ticket_tag_groups_UPDATE
 
-## 110
+## 111
 + table ticket_tag_appearance
 + column ticket_tag_appearance.other_look
 + column ticket_tag_appearance.singleton
@@ -1276,10 +1293,10 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + trigger workspace_change_ticket_tag_appearance_INSERT
 + trigger workspace_change_ticket_tag_appearance_UPDATE
 
-## 111
+## 112
 + column ticket_tag_definitions.icon
 
-## 112
+## 113
 + table ticket_tag_group_removals
 + table ticket_tag_move_guards
 + table ticket_tag_sync_format

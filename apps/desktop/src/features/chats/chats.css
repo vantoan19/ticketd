@@ -1447,8 +1447,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The Chat context popover (header button and composer count): 280px, four
-   groups split by a hairline: folder, harness, context, then destinations. */
+/* The Chat context popover body groups folder, harness, guide, and context.
+   Destinations use the shared footer. */
 .chat-pop {
   display: flex;
   flex-direction: column;
@@ -1543,6 +1543,9 @@
 .chat-pop [data-recheck] {
   align-self: flex-start;
   margin: 4px 0 -6px -8px;
+}
+.chat-pop-guide > small {
+  margin-top: 4px;
 }
 .chat-pop-context-head {
   display: flex;

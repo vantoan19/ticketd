@@ -74,7 +74,7 @@ import {
 } from "./api";
 import { DocumentEditor, type DocumentReading } from "./DocumentEditor";
 import { useWorkspaceChange } from "@/lib/workspace-change";
-import "./documents.css";
+import { WorkflowGuideReader } from "@/features/instructions/WorkflowGuideDocument";
 
 /**
  * Every page from the first up to `offset`, in order: "Show 50 more" appends
@@ -181,7 +181,9 @@ export function Documents({
   const [showTrash, setShowTrash] = useState(false);
   const sorted = view === "recent" && sort !== "opened";
   const [work, setWork] = useState<CurrentWork | null>(null);
-  // Plan groups and Open tickets start open. The two folds of old work start closed.
+  // The badge can move while the navigator holds the existing row order.
+  const [currentGuideId, setCurrentGuideId] = useState<string | null>();
+  // Plan groups, Open tickets and Instructions start open. The two folds of old work start closed.
   const { isOpen: groupOpen, setOpen: setGroupOpen } =
     useGroupFolds("documentGroups");
   const finishedOpen = groupOpen("finished", false);
@@ -190,6 +192,10 @@ export function Documents({
   const [allOffset, setAllOffset] = useState(0);
   const [allLoaded, setAllLoaded] = useState(false);
   const [selected, setSelected] = useState<Document | null>(null);
+  const Reader =
+    selected?.role?.kind === "workflow_guide"
+      ? WorkflowGuideReader
+      : DocumentEditor;
   // Documents opened since the list was read: their rows lose the unread dot at once.
   const [openedHere, setOpenedHere] = useState<ReadonlySet<string>>(new Set());
   // Reader identity and failure outlive unrelated successful navigator reads.
@@ -315,6 +321,11 @@ export function Documents({
         // A newer refresh owns the answer, whether this one succeeded or failed.
         if (request !== refreshRequest.current) return;
         const w = "value" in read ? read.value : null;
+        if (w)
+          setCurrentGuideId(
+            w.instructions?.find((doc) => doc.active_workflow_guide)?.id ??
+              null,
+          );
         setPins(p);
         // Rows hold still while the person is on the list, but only for a background
         // refresh: an explicit change of Show update details applies at once.
@@ -567,9 +578,18 @@ export function Documents({
     ? results.filter((doc) => !matchesTitle(doc.heading, query))
     : [];
   const ranked = wordSearch ? [...titleHits, ...bodyHits] : results;
-  // Current work: the Plan groups in order, then Open tickets, with the two folds last.
-  const groups = work?.groups ?? [];
-  const groupKey = (plan: { id: string } | null) => plan?.id ?? "open-tickets";
+  // Current work: Plan groups, Open tickets, then Instructions, with the two folds last.
+  const groups = (work?.groups ?? []).map(({ plan, documents }) => ({
+    key: plan?.id ?? "open-tickets",
+    label: plan?.name ?? "Open tickets",
+    documents,
+  }));
+  if (work?.instructions?.length)
+    groups.push({
+      key: "instructions",
+      label: "Instructions",
+      documents: work.instructions,
+    });
   const currentCount = groups.reduce(
     (sum, group) => sum + group.documents.length,
     0,
@@ -596,7 +616,7 @@ export function Documents({
         ? [
             ...groupPins,
             ...groups.flatMap((group) =>
-              groupOpen(groupKey(group.plan)) ? group.documents : [],
+              groupOpen(group.key) ? group.documents : [],
             ),
             ...finished.rows,
             ...unlinked.rows,
@@ -605,7 +625,7 @@ export function Documents({
   if (!showTrash && !searching && view === "current") {
     rovingItems.push(...groupPins.map((doc) => doc.id));
     for (const group of groups) {
-      const key = groupKey(group.plan);
+      const key = group.key;
       rovingItems.push(`group:${key}`);
       if (groupOpen(key)) rovingItems.push(...group.documents.map((d) => d.id));
     }
@@ -717,9 +737,19 @@ export function Documents({
       {items.map((doc, index) => {
         const pinned = pins.some((p) => p.id === doc.id);
         const date = doc.updated_at ? listTime(doc.updated_at) : "";
-        const context = grouped
-          ? groupRowContext(doc)
-          : documentRowContext(doc);
+        const activeGuide =
+          !inTrash &&
+          (currentGuideId === undefined
+            ? doc.active_workflow_guide
+            : currentGuideId === doc.id);
+        const context =
+          doc.role?.kind === "workflow_guide"
+            ? activeGuide
+              ? "Active workflow guide"
+              : "Workflow guide"
+            : grouped
+              ? groupRowContext(doc)
+              : documentRowContext(doc);
         const duplicate = renderedDocumentIds.has(doc.id);
         renderedDocumentIds.add(doc.id);
         const row = roving.item(doc.id, duplicate);
@@ -982,18 +1012,12 @@ export function Documents({
           />
         )
       )}
-      {groups.map((group) => {
-        const key = groupKey(group.plan);
+      {groups.map(({ key, label, documents }) => {
         const open = groupOpen(key);
         return (
           <div key={key} className="documents-group-block">
-            {groupHeader(
-              key,
-              group.plan?.name ?? "Open tickets",
-              group.documents.length,
-              open,
-            )}
-            {open && list(group.documents, { grouped: true })}
+            {groupHeader(key, label, documents.length, open)}
+            {open && list(documents, { grouped: key !== "instructions" })}
           </div>
         );
       })}
@@ -1428,9 +1452,10 @@ export function Documents({
         </article>
       )}
       {selected && (
-        <DocumentEditor
+        <Reader
           key={selected.id}
           initial={selected}
+          onAction={readerAction}
           {...(reading && { reading })}
           active={active}
           pinned={pins.some((p) => p.id === selected.id)}
@@ -1503,7 +1528,7 @@ export function Documents({
               )}
             </>
           )}
-        </DocumentEditor>
+        </Reader>
       )}
       {capture && (
         <DocumentEditor

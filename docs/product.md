@@ -263,6 +263,10 @@ prints the guide that matches the executable.
 
 - Most data commands print JSON on stdout. Diagnostics go to stderr. Runtime
   failures exit with status 1 and argument validation errors exit with status 2.
+- `ticketd instructions` and `ticketd instructions <topic>` print plain text,
+  like `ticketd skills get` and `ticketd document link`. Agents working in their
+  own terminal read the workflow guide before starting and read topic
+  instructions before that kind of work.
 - Agent mode never prompts. Multiline content comes from `--file`, `--body-file`,
   `--details-file`, or standard input (`-`) so it avoids shell quoting.
 - Agents use the CLI and core. They do not write SQL or treat Markdown exports as the
@@ -324,7 +328,7 @@ change`; an empty value clears it) or by a person in the reader's Edit mode. The
 - Capture opens an editor at once with no required field, autosaves, and creates
   nothing if left empty. Documents opens on **Current work** with pinned items above:
   the Documents of Active Plans and open tickets, one group per Plan, each Plan's spec
-  first, then "Open tickets", with "Finished work" and "No Plan or ticket" closed below
+  first, then "Open tickets" and "Instructions", with "Finished work" and "No Plan or ticket" closed below
   and read when opened. Recent (by recently opened, recently updated, or title) stays one
   click away; the view and which groups are open are remembered on this computer. Tags,
   pins, and links are optional.
@@ -347,6 +351,29 @@ change`; an empty value clears it) or by a person in the reader's Edit mode. The
 - CLI: the `document` command group (`create`, `show`, `read`, `change`, `recent`,
   `search`, `pin`, `tag`, `trash`, `restore`, `link-ticket`, `create-ticket`, and
   reference queries).
+
+### Workspace instructions
+
+- Settings › AI › Instructions is where a person writes workflow guides and topic
+  instructions. Both are Markdown Documents with an autosaving editor and an
+  Instructions group in Documents.
+- A Workspace can keep several workflow guides, choose one for new Chats and
+  Automation runs, or choose No guide. The first guide is chosen when it is
+  created. New guides start with an editable outline for ticket types, the
+  Workspace's tags, workflows by type, and reporting to ticketd. Duplicating a
+  guide keeps its text in a new Document and leaves the choice as it was.
+- Trashing the chosen guide clears the choice and offers a Restore action.
+  Restoring brings the guide back for a person to choose. Undo immediately after
+  moving the chosen guide to Trash restores it and chooses it again.
+- Tickets, Updates, Documents, Files, Evidence and Plans each have space for one
+  set of instructions with three starter lines. Switching guides leaves topic
+  instructions in place. Agents read the latest instructions before work on
+  that topic. A topic's instructions take precedence over the guide for that
+  work, and the person's task takes precedence over both.
+- Document roles and the Workspace's guide choice sync through Google Drive and
+  S3. Concurrent guide choices appear in Needs review. If two desktops write
+  instructions for the same topic, one Document keeps the role and both keep
+  their content.
 
 ### Activities and activity details
 
@@ -856,6 +883,11 @@ shows its setup and skill status with usage marked “Not reported.”
   recent folders, a Scratch folder, and the system folder chooser. If a Chat's
   folder goes missing, it can continue in another Project checkout or a folder
   chosen through the system chooser.
+- **Workflow guide.** The guide in use goes with the first message of a new Chat,
+  including a Chat with no linked records or a Chat started by an Automation.
+  The Chat keeps that copy for later context sends. The context Step names the
+  guide and the transcript shows the person's own words. Chat context shows
+  whether the same Document's Markdown has changed since.
 - **Codex composer.** Type `$` to find enabled skills for the Chat's folder.
   Choosing a skill inserts its mention into the draft. At the start of a draft,
   `/` offers the model picker and, when available, the permissions picker.

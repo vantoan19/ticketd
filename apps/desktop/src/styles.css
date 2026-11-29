@@ -185,6 +185,7 @@
      step above the panel so they never share its fill. */
   --popover: var(--surface);
   --scrim-soft: #17171714;
+  --scrim-blur: 8px;
   --popover-foreground: var(--foreground);
   /* Hover on selectable rows and cards: quieter than the --accent selection. */
   --hover: #f7f7f7;
@@ -494,6 +495,7 @@
   --surface: #171717;
   --popover: #1f1f1f;
   --scrim-soft: #00000066;
+  --scrim-blur: 8px;
   --hover: #1f1f1f;
   --tooltip: #2e2e2e;
   --tooltip-foreground: #ededed;
@@ -788,11 +790,11 @@
 .ui-button-link:hover {
   text-decoration: underline;
 }
-/* Pressed toggles and open triggers: the accent fill with primary text, never
-   the inverted primary fill (DESIGN.md section 6, state matrix). */
+/* Pressed toggles and open triggers use the accent fill. An outline trigger
+   can retain its surface while open (DESIGN.md section 11). */
 .ui-button-outline[aria-pressed="true"],
 .ui-button-ghost[aria-pressed="true"],
-.ui-button-outline[data-state="open"],
+.ui-button-outline[data-state="open"]:where(:not([data-open-fill="surface"])),
 .ui-button-ghost[data-state="open"] {
   color: var(--foreground);
   background: var(--accent);
@@ -3689,10 +3691,21 @@ kbd,
   background: var(--popover);
   overflow: hidden;
 }
-/* Open and close come from the shared dialog and its scrim (dialog.tsx); the
-   palette only sets its own size and soft scrim color. */
-.ui-overlay:has(+ .ui-dialog[data-size="palette"]) {
+/* The palette and modal Capture use the shared dialog motion and soft scrim. */
+.ui-overlay:has(+ .ui-dialog[data-size="palette"]),
+.ui-overlay[data-surface="modal-capture"] {
   background: var(--scrim-soft);
+}
+/* WebKit can leave a backdrop filter unpainted. Blur the app underneath
+   Capture directly, outside the portalled scrim, dialog, and menus. */
+body:has(> .ui-overlay[data-surface="modal-capture"]) > #root {
+  transition: filter var(--dur-exit) var(--ease-in);
+}
+body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
+  > #root {
+  filter: blur(var(--scrim-blur));
+  transition-duration: var(--dur-3);
+  transition-timing-function: var(--ease-out);
 }
 @keyframes palette-scrim {
   from {
@@ -4568,13 +4581,16 @@ kbd,
 
 /* S06 and S09 share the shell while retaining their own fixed bands. */
 .ui-dialog[data-surface="create"],
-.ui-dialog[data-surface="capture"] {
+.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"]) {
   --dialog-top: 96px;
   box-shadow: var(--shadow-modal);
 }
-.ui-dialog[data-surface="capture"] {
+.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"]) {
   width: min(560px, calc(100vw - 32px));
   background: var(--popover);
+}
+.ui-dialog[data-surface="modal-capture"] {
+  width: min(760px, calc(100vw - 32px));
 }
 :where(.ui-dialog[data-surface="create"]) {
   /* Excluding size properties cancels the glide; theme colors still win. */
@@ -4644,43 +4660,75 @@ kbd,
   font-size: var(--text-title);
   line-height: var(--text-title-line);
 }
-.ui-input[data-variant="capture-title"] {
-  height: 26px;
+.ui-input[data-variant="capture-title"],
+.capture-fixed-title {
+  font-weight: 600;
   font-size: var(--text-reading);
   line-height: var(--text-reading-line);
 }
+.ui-input[data-variant="capture-title"] {
+  height: 26px;
+}
 .create-description .markdown-editor,
-.ui-dialog[data-surface="capture"] .markdown-editor {
+.ui-dialog[data-surface="capture"] .markdown-editor,
+.ui-dialog[data-surface="modal-capture"] .markdown-editor {
   --text-editor: var(--text-doc);
   --text-editor-line: var(--text-doc-line);
   box-shadow: none;
   background: transparent;
 }
 .create-description .rich-document,
-.ui-dialog[data-surface="capture"] .rich-document {
+.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
+  .rich-document {
   padding: 0;
   min-height: 24px;
 }
-.ui-dialog[data-surface="capture"] .dialog-shell-compact-header {
+.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
+  .dialog-shell-compact-header {
   height: 40px;
   padding-left: 16px;
 }
-.ui-dialog[data-surface="capture"] .dialog-shell-compact-actions {
+.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
+  .dialog-shell-compact-actions {
   top: 4px;
 }
-.ui-dialog[data-surface="capture"] .dialog-shell-body {
+.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
+  .dialog-shell-body {
   padding: 2px 20px 18px;
 }
-.ui-dialog[data-surface="capture"] .dialog-shell-footer {
+.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
+  .dialog-shell-footer {
   min-height: 48px;
   padding: 8px 12px 8px 16px;
 }
-.ui-dialog[data-surface="capture"] .document-main {
+.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
+  .document-main {
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 0;
   min-width: 0;
+}
+/* The modal's editable body scrolls below the title and meta line. Its
+   inset focus outline stays in sight when the prose extends past the fold. */
+.ui-dialog[data-surface="modal-capture"] .document-main {
+  overflow: visible;
+}
+.ui-dialog[data-surface="modal-capture"] .document-body {
+  min-height: 0;
+  overflow: auto;
+  margin-inline: -4px;
+  padding: 2px 4px;
+  border-radius: var(--radius);
+}
+.ui-dialog[data-surface="modal-capture"]
+  .document-body:has(.rich-document:focus-visible) {
+  outline: 2px solid var(--input-focus);
+  outline-offset: -2px;
+}
+.ui-dialog[data-surface="modal-capture"]
+  .markdown-editor:has(.rich-document:focus-visible) {
+  outline: none;
 }
 .ui-badge-linked {
   display: inline-flex;
@@ -4700,7 +4748,7 @@ kbd,
   height: 12px;
 }
 
-.ui-dialog[data-surface="capture"]
+.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
   .dialog-shell-compact-header
   [data-slot="dialog-title"] {
   display: inline-flex;
@@ -4709,11 +4757,14 @@ kbd,
   color: var(--muted-foreground);
   font-size: var(--text-caption);
 }
-.ui-dialog[data-surface="capture"] [data-slot="dialog-title"] svg {
+.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
+  [data-slot="dialog-title"]
+  svg {
   width: 14px;
   height: 14px;
 }
-.ui-dialog[data-surface="capture"] .dialog-shell-note {
+.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
+  .dialog-shell-note {
   display: flex;
   justify-content: flex-end;
   align-items: center;
@@ -4823,7 +4874,8 @@ kbd,
   .sidebar-nav li {
     flex-shrink: 0;
   }
-  .ui-dialog[data-surface="capture"] .dialog-shell-compact-header {
+  .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
+    .dialog-shell-compact-header {
     height: 48px;
   }
   .floating-edit-bar {
@@ -4833,7 +4885,8 @@ kbd,
     top: 2px;
     max-width: calc(100% - 154px);
   }
-  .ui-dialog[data-surface="capture"] .dialog-shell-compact-actions {
+  .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
+    .dialog-shell-compact-actions {
     top: 2px;
   }
   .dialog-shell-compact-actions > .document-status {

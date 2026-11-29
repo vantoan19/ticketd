@@ -23,6 +23,16 @@ Only direct `ticketd create` infers a project from the current directory.
 where supported. Tickets without a project are valid. Keep returned ticket
 references and entity IDs; names and directory names are not substitutes for IDs.
 
+## Read Workspace instructions
+
+Run `ticketd instructions` before ticketd work in your own terminal. In a
+ticketd Chat, use any workflow guide sent with the first message.
+
+Before a listed kind of work, run `ticketd instructions <topic>` for the latest
+instructions. Use `updates` for Activities and `files` for attachments. Topic
+instructions take precedence over the workflow guide for that work. A direct
+request in the task comes first.
+
 ## Load a topic guide at its gate
 
 This guide covers connecting and the shared contracts below. Before the action
@@ -47,7 +57,9 @@ returned values. Each example illustrates an operation, not a required sequence.
   `write` returns a `kind`/`value` envelope; ordinary commands usually return the
   bare object or array. `list/search --latest-update` wrap each ticket with its
   latest authored update in a sibling `latest_update`; the wrapped ticket has no
-  `latest_update` of its own. `document link` prints Markdown text. A write with no record to return, such as `evidence delete`,
+  `latest_update` of its own. `document link` prints a Markdown link, and
+  `skills get`, `instructions` and `instructions <topic>` print plain text.
+  A write with no record to return, such as `evidence delete`,
   `activity delete`, `document tag` or `document pin`, prints `{"ok":true}`. Status counts
   always use the keys `todo`, `in_progress`, `in_review`, `done`, `canceled` and
   `duplicate`; ticket `status` values keep their display spelling, such as

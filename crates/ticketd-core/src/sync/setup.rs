@@ -835,6 +835,9 @@ fn item(connection: &Connection, kind: RecordKind, id: &str) -> Result<Option<Sy
             "SELECT NULL, tag_name FROM ticket_tag_definitions WHERE id = ?1"
         }
         RecordKind::Document => "SELECT NULL, COALESCE(title, '') FROM documents WHERE id = ?1",
+        RecordKind::WorkspaceInstructions => {
+            "SELECT NULL, 'Workflow guide' FROM workspace_instructions WHERE id = ?1"
+        }
         RecordKind::Plan => "SELECT NULL, name FROM plans WHERE id = ?1",
         RecordKind::Project => "SELECT NULL, name FROM projects WHERE id = ?1",
         RecordKind::Automation => "SELECT NULL, name FROM automations WHERE id = ?1",
@@ -1201,7 +1204,17 @@ impl Workspace {
             pending_total = count(
                 connection,
                 &format!(
-                    "SELECT COUNT(*) FROM sync_dirty d WHERE d.id NOT IN ({HELD_FILE_IDS}) AND ((d.kind = 'ticket' AND d.id IN (SELECT id FROM tickets)) OR (d.kind = 'document' AND d.id IN (SELECT id FROM documents)) OR (d.kind = 'plan' AND d.id IN (SELECT id FROM plans)) OR (d.kind = 'project' AND d.id IN (SELECT id FROM projects)) OR (d.kind = 'automation' AND d.id IN (SELECT id FROM automations)) OR (d.kind = 'automation_agent' AND d.id IN (SELECT id FROM automation_agents)) OR d.kind = 'ticket_tag_layout' OR (d.kind = 'ticket_tag_appearance' AND d.id IN (SELECT id FROM ticket_tag_definitions)))"
+                    "SELECT COUNT(*) FROM sync_dirty d WHERE d.id NOT IN ({HELD_FILE_IDS}) AND (
+                        (d.kind = 'ticket' AND d.id IN (SELECT id FROM tickets))
+                        OR (d.kind = 'document' AND d.id IN (SELECT id FROM documents))
+                        OR (d.kind = 'plan' AND d.id IN (SELECT id FROM plans))
+                        OR (d.kind = 'project' AND d.id IN (SELECT id FROM projects))
+                        OR (d.kind = 'automation' AND d.id IN (SELECT id FROM automations))
+                        OR (d.kind = 'automation_agent' AND d.id IN (SELECT id FROM automation_agents))
+                        OR (d.kind = 'workspace_instructions' AND d.id IN (SELECT id FROM workspace_instructions))
+                        OR d.kind = 'ticket_tag_layout'
+                        OR (d.kind = 'ticket_tag_appearance' AND d.id IN (SELECT id FROM ticket_tag_definitions))
+                    )"
                 ),
             )? + attachments.len() as u64;
             let room = PENDING_PAGE - pending_uploads.len();

@@ -1,5 +1,6 @@
 import type { ProjectSourceSetup } from "@/features/projects/ConnectProjectSource";
 import { modifierKeyLabel } from "@/lib/platform";
+import { useDraftRecoveryGeneration } from "@/lib/draft-recovery-context";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   SEARCH_INPUT_ID,
@@ -23,6 +24,7 @@ import { BackupsExportPage } from "@/features/settings/pages/BackupsExportPage";
 import { CommandLinePage } from "@/features/settings/pages/CommandLinePage";
 import { DiagnosticsPage } from "@/features/settings/pages/DiagnosticsPage";
 import { FilesPage } from "@/features/settings/pages/FilesPage";
+import { InstructionsPage } from "@/features/settings/pages/InstructionsPage";
 import { WorkspaceSyncPage } from "@/features/settings/pages/WorkspaceSyncPage";
 import { KeyboardShortcutsPage } from "@/features/settings/pages/KeyboardShortcutsPage";
 import { SearchPage } from "@/features/settings/pages/SearchPage";
@@ -88,6 +90,7 @@ export function SettingsView({
   // under an open page, so source pages (the only ones kept mounted) start over
   // afterwards.
   const [restores, setRestores] = useState(0);
+  const recoveryGeneration = useDraftRecoveryGeneration();
   const replaced = async () => {
     setRestores((count) => count + 1);
     await onRestore();
@@ -136,7 +139,12 @@ export function SettingsView({
       }
     }
     function onKeyDown(event: KeyboardEvent) {
-      if (!isFindShortcut(event)) return;
+      if (!isFindShortcut(event) || event.defaultPrevented) return;
+      const dialog =
+        event.target instanceof Element
+          ? event.target.closest("[role=dialog], [role=alertdialog]")
+          : null;
+      if (dialog && !dialog.hasAttribute("data-settings-nav-sheet")) return;
       event.preventDefault();
       onSelect?.("search");
       if (mobile && !document.getElementById(SEARCH_INPUT_ID))
@@ -172,6 +180,9 @@ export function SettingsView({
       {selected === "agent-skills" && <AgentSkillsPage />}
       {selected === "agents" && (
         <AgentsPage onOpen={(id) => onSelect?.(agentPageId(id))} />
+      )}
+      {selected === "instructions" && (
+        <InstructionsPage key={recoveryGeneration} />
       )}
       {selected.startsWith("agent:") && (
         <AgentPage

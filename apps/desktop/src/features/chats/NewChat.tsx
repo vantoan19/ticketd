@@ -58,6 +58,7 @@ import { chatStartPrompt, type ChatStart } from "@/features/chats/ticket-chat";
 import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
 import { suggestionFill } from "@/features/chats/suggestion-fill";
 import { Suggestions } from "@/features/chats/Suggestions";
+import { NewChatGuide } from "@/features/chats/NewChatGuide";
 import { NewChatControls } from "@/features/chats/ComposerControls";
 import {
   NO_PICK,
@@ -679,6 +680,7 @@ export function NewChat({
                   );
                 }}
               />
+              <NewChatGuide input={input} />
             </div>
           </div>
           <div>

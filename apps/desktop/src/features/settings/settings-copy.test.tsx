@@ -23,19 +23,26 @@ import { TestReads } from "@/lib/workspace-reads/testing";
 import { githubSource } from "@/test/source-fixtures";
 
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn().mockImplementation(async (command: string) =>
-    command === "attachment_upload_destination"
-      ? {
-          kind: "google_drive",
-          destination: {
-            connection_id: "account",
-            folder_id: "folder",
-            resource_key: null,
-          },
-          folder_name: "Specs",
-        }
-      : 104857600,
-  ),
+  invoke: vi.fn().mockImplementation(async (command: string) => {
+    if (command === "workspace_instructions")
+      return {
+        active_guide_id: null,
+        guides: [],
+        trashed_guide: null,
+        topics: [],
+      };
+    if (command === "attachment_upload_destination")
+      return {
+        kind: "google_drive",
+        destination: {
+          connection_id: "account",
+          folder_id: "folder",
+          resource_key: null,
+        },
+        folder_name: "Specs",
+      };
+    return 104857600;
+  }),
 }));
 vi.mock("@/lib/api/workspace", () => ({
   workspaceClient: {

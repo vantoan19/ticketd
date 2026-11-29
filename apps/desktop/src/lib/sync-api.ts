@@ -14,6 +14,7 @@ const pendingItemSchema = z.object({
   kind: z.enum([
     "ticket",
     "document",
+    "workspace_instructions",
     "plan",
     "project",
     "automation_agent",
@@ -38,6 +39,7 @@ const reviewItemSchema = z.object({
   kind: z.enum([
     "ticket",
     "document",
+    "workspace_instructions",
     "plan",
     "project",
     "automation_agent",

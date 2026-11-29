@@ -108,6 +108,7 @@ fn files_live_in_a_visible_folder_identified_by_properties_with_readable_names()
     assert_eq!(blob["appProperties"]["ticketdKind"], "attachment");
     for name in [
         "documents",
+        "workspace_instructions",
         "plans",
         "projects",
         "automations",
@@ -117,7 +118,7 @@ fn files_live_in_a_visible_folder_identified_by_properties_with_readable_names()
     ] {
         assert_eq!(named(name)["parents"], json!([root["id"]]));
     }
-    assert_eq!(items.len(), 12, "one folder, nine subfolders and two files");
+    assert_eq!(items.len(), 13, "one folder, ten subfolders and two files");
 }
 
 #[test]
@@ -142,7 +143,7 @@ fn an_expired_access_token_is_renewed_once_and_a_withdrawn_grant_asks_to_reconne
         put(&remote, &key("b"), None, b"b"),
         Err(RemoteError::Unauthorized)
     );
-    assert_eq!(sim.items().len(), 11, "nothing was written or removed");
+    assert_eq!(sim.items().len(), 12, "nothing was written or removed");
 }
 
 #[test]
@@ -168,8 +169,8 @@ fn listings_and_revisions_follow_every_page() {
     assert_eq!(listed, ["b", "c", "d", "e", "paged"]);
     assert_eq!(
         sim.count("GET", "pageToken="),
-        10,
-        "four more pages of ten folders, six more of fourteen folder entries"
+        12,
+        "five more pages of eleven folders, seven more of fifteen folder entries"
     );
     let revisions = remote.revisions(FOLDER, &ticket).unwrap();
     assert_eq!(revisions.len(), 5);

@@ -22,6 +22,13 @@ export function bridgeDefault(
       return { kind: "local" };
     case "attachment_upload_limit":
       return 104857600;
+    case "workspace_instructions":
+      return {
+        active_guide_id: null,
+        guides: [],
+        trashed_guide: null,
+        topics: [],
+      };
     case "workspace_location":
       return "/tmp/ticketd-test/workspace.sqlite3";
     case "attachment_workspace_id":

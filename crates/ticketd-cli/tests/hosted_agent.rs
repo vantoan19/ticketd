@@ -9,7 +9,10 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use ticketd_chat_host::{cli::CliStatus, context};
-use ticketd_core::{ChatLink, ChatLinkKind, DocumentPatch, NewChat, TicketPatch, Workspace};
+use ticketd_core::{
+    ChatLink, ChatLinkKind, DocumentPatch, InstructionTopic, NewChat, TicketPatch, Workspace,
+    WriteRequest, WriteResult,
+};
 
 fn workspace_path(directory: &Path) -> PathBuf {
     directory.join("workspace.sqlite3")
@@ -42,6 +45,21 @@ fn refused(directory: &Path, args: &[&str]) -> String {
     let output = invoke(directory, args);
     assert_eq!(output.status.code(), Some(1), "{args:?}");
     String::from_utf8(output.stderr).unwrap()
+}
+
+fn cli() -> CliStatus {
+    CliStatus {
+        found: true,
+        on_path: true,
+        path: Some(env!("CARGO_BIN_EXE_ticketd").into()),
+        version: Some(env!("CARGO_PKG_VERSION").into()),
+        version_matches: Some(true),
+        workspace_path: None,
+        workspace_matches: Some(true),
+        app_version: env!("CARGO_PKG_VERSION").into(),
+        app_workspace_path: None,
+        suggested_directory: String::new(),
+    }
 }
 
 /// The commands a context block offers, each as the arguments after `ticketd`.
@@ -95,19 +113,7 @@ fn the_commands_a_chat_offers_return_records_as_they_are_now() {
             },
         )
         .unwrap();
-    let cli = CliStatus {
-        found: true,
-        on_path: true,
-        path: Some(env!("CARGO_BIN_EXE_ticketd").into()),
-        version: Some(env!("CARGO_PKG_VERSION").into()),
-        version_matches: Some(true),
-        workspace_path: None,
-        workspace_matches: Some(true),
-        app_version: env!("CARGO_PKG_VERSION").into(),
-        app_workspace_path: None,
-        suggested_directory: String::new(),
-    };
-    let block = context::for_chat(&workspace, &chat.id, &cli).unwrap();
+    let block = context::for_chat(&workspace, &chat.id, &cli()).unwrap();
 
     // A person changes the linked records after the Chat was created.
     workspace
@@ -161,6 +167,54 @@ fn the_commands_a_chat_offers_return_records_as_they_are_now() {
     ] {
         assert!(guide.contains(expected), "missing {expected:?}");
     }
+}
+
+#[test]
+fn an_unlinked_chat_names_commands_for_the_latest_topic_instructions() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(workspace_path(dir.path())).unwrap();
+    let WriteResult::Document(topic) = workspace
+        .write(
+            None,
+            WriteRequest::CreateTopicInstructions {
+                topic: InstructionTopic::Updates,
+            },
+        )
+        .unwrap()
+    else {
+        panic!("expected instructions for updates");
+    };
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: dir.path().display().to_string(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    let block = context::for_chat(&workspace, &chat.id, &cli()).unwrap();
+    let commands = offered_commands(&block);
+    assert_eq!(
+        commands,
+        [vec!["instructions".to_owned(), "updates".to_owned()]]
+    );
+    assert!(!block.contains("Two sentences:"));
+
+    workspace
+        .change_document(
+            &topic.id,
+            DocumentPatch {
+                body: Some("Include the current review status.".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let args: Vec<_> = commands[0].iter().map(String::as_str).collect();
+    assert!(text(dir.path(), &args).contains("Include the current review status."));
 }
 
 #[test]

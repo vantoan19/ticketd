@@ -37,7 +37,7 @@ use ticketd_core::{
     Evidence, EvidenceInput, InboxEntry, LatestUpdate, MetadataSelection, Plan, PlanTicketMove,
     PlanView, Project, ProjectArchiveOutcome, ProjectRemoteChange, SidebarCounts, Status,
     StatusCounts, Ticket, TicketChange, TicketFilter, TicketPatch, Workspace, WorkspaceGraph,
-    WorkspaceGraphRequest, WorkspaceInfo, WriteRequest, WriteResult,
+    WorkspaceGraphRequest, WorkspaceInfo, WorkspaceInstructions, WriteRequest, WriteResult,
     source::{ExtensionRegistry, RefreshControl, RefreshProgress},
 };
 
@@ -179,6 +179,95 @@ fn open_workspace() -> Result<ticketd_core::WorkspaceGuard, ticketd_core::Error>
 fn workspace_session() -> Result<std::sync::Arc<ticketd_core::WorkspaceSession>, ticketd_core::Error>
 {
     SESSION.session(Workspace::open_default)
+}
+
+#[tauri::command(async)]
+fn create_topic_instructions(
+    topic: ticketd_core::InstructionTopic,
+    request_id: String,
+) -> Result<Document, BridgeFailure> {
+    match open_workspace().and_then(|mut w| {
+        w.write(
+            Some(&request_id),
+            WriteRequest::CreateTopicInstructions { topic },
+        )
+    })? {
+        WriteResult::Document(document) => Ok(document),
+        _ => Err("Unexpected topic instructions result".into()),
+    }
+}
+
+#[tauri::command(async)]
+fn workspace_instructions() -> Result<WorkspaceInstructions, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.instructions())
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn create_workflow_guide(request_id: String) -> Result<Document, BridgeFailure> {
+    match open_workspace()
+        .and_then(|mut w| w.write(Some(&request_id), WriteRequest::CreateWorkflowGuide))?
+    {
+        WriteResult::Document(document) => Ok(document),
+        _ => Err("Unexpected workflow guide result".into()),
+    }
+}
+
+#[tauri::command(async)]
+fn choose_workflow_guide(id: Option<String>, request_id: String) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| w.write(Some(&request_id), WriteRequest::ChooseWorkflowGuide { id }))
+        .map(|_| ())
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn stop_workflow_guide(id: String, request_id: String) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| w.write(Some(&request_id), WriteRequest::StopWorkflowGuide { id }))
+        .map(|_| ())
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn duplicate_workflow_guide(id: String, request_id: String) -> Result<Document, BridgeFailure> {
+    match open_workspace().and_then(|mut w| {
+        w.write(
+            Some(&request_id),
+            WriteRequest::DuplicateWorkflowGuide { id },
+        )
+    })? {
+        WriteResult::Document(document) => Ok(document),
+        _ => Err("Unexpected workflow guide result".into()),
+    }
+}
+
+#[tauri::command(async)]
+fn trash_workflow_guide(id: String, request_id: String) -> Result<bool, BridgeFailure> {
+    match open_workspace()
+        .and_then(|mut w| w.write(Some(&request_id), WriteRequest::TrashWorkflowGuide { id }))?
+    {
+        WriteResult::WorkflowGuideTrashed { was_active } => Ok(was_active),
+        _ => Err("Unexpected workflow guide Trash result".into()),
+    }
+}
+
+#[tauri::command(async)]
+fn undo_trash_workflow_guide(
+    id: String,
+    was_active: bool,
+    request_id: String,
+) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| {
+            w.write(
+                Some(&request_id),
+                WriteRequest::UndoTrashWorkflowGuide { id, was_active },
+            )
+        })
+        .map(|_| ())
+        .map_err(BridgeFailure::from)
 }
 
 #[tauri::command(async)]
@@ -2921,6 +3010,14 @@ pub fn run() -> Result<(), tauri::Error> {
             context_link_markdown,
             document_context_links,
             ticket_from_document,
+            create_topic_instructions,
+            workspace_instructions,
+            create_workflow_guide,
+            choose_workflow_guide,
+            stop_workflow_guide,
+            duplicate_workflow_guide,
+            trash_workflow_guide,
+            undo_trash_workflow_guide,
             recent_documents,
             keep_document,
             pinned_documents,

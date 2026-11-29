@@ -37,7 +37,11 @@ pub fn bare(result: WriteResult) -> Result<String, Failure> {
         WriteResult::Following(value) | WriteResult::InboxRead(value) => {
             serde_json::to_string(&value)?
         }
-        WriteResult::Reminder(None) | WriteResult::Deleted => ok(),
+        WriteResult::WorkflowGuideChosen(value) => serde_json::to_string(&value)?,
+        WriteResult::WorkflowGuideTrashed { was_active } => serde_json::to_string(&was_active)?,
+        WriteResult::Reminder(None) | WriteResult::Deleted | WriteResult::WorkflowGuideStopped => {
+            ok()
+        }
     })
 }
 

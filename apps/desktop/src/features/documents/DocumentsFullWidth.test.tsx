@@ -29,7 +29,8 @@ vi.mock("@/lib/sync-review-api", () => ({
     restore: vi.fn(),
   },
 }));
-vi.mock("./api", () => ({
+vi.mock("./api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./api")>()),
   documents: {
     links: vi.fn().mockResolvedValue([[], []]),
     row: vi.fn(),

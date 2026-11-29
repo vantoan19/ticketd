@@ -281,7 +281,7 @@ fn rewriting_a_flat_ticket_with_the_same_competing_value_keeps_group_review() {
     assert!(String::from_utf8(bytes).unwrap().contains("tags: [bug]"));
 
     let grouped = original
-        .replace("format: 1\n", "format: 6\n")
+        .replace("format: 1\n", "format: 7\n")
         .replace("A legacy classification", "Renamed elsewhere")
         .replacen(
             "trashed: false",
@@ -612,7 +612,7 @@ fn a_ticket_arriving_before_its_layout_retains_its_value_and_stays_protected_aft
         .desks
         .file(&RemoteKey::new(RemoteKind::Ticket, &classified.id));
     let file = String::from_utf8(bytes).unwrap();
-    assert!(file.contains("format: 6\n"));
+    assert!(file.contains("format: 7\n"));
     assert!(file.contains("group_values: []\n"));
     assert_eq!(devices.desks.file(&ordinary_key), ordinary_file);
 }

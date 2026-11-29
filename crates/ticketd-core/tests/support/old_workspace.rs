@@ -1,4 +1,5 @@
-//! Helpers for fixtures that exercise older Workspace formats.
+//! Fixtures for older Workspace formats. Prefer the real migration ladder and seed with
+//! SQL that is valid at the chosen format version.
 // Each test file includes this module and uses some of its helpers, so the rest look
 // unused in that file.
 #![allow(dead_code)]
@@ -7,7 +8,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, params};
 
-/// Strip tag group schema from a populated fixture representing a format before 109.
+/// Strip tag group schema from a populated fixture representing a format before 110.
 pub fn remove_ticket_tag_group_schema(fixture: &Connection) -> rusqlite::Result<()> {
     fixture.execute_batch(
         "DROP TRIGGER IF EXISTS ticket_tag_sync_format_insert;
@@ -65,4 +66,17 @@ pub fn add_ticket(path: &Path, id: &str, title: &str) {
             params![id, title],
         )
         .unwrap();
+}
+
+/// Remove the Instructions schema from a current test fixture being shaped
+/// into a backup or sync Workspace from before format 109.
+pub fn remove_workspace_instructions(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute_batch(
+        "DROP TRIGGER documents_clear_unavailable_guide;
+         DROP INDEX documents_role;
+         DROP INDEX documents_one_per_topic;
+         DROP TABLE workspace_instructions;
+         ALTER TABLE documents DROP COLUMN role;
+         ALTER TABLE chats DROP COLUMN workflow_guide;",
+    )
 }

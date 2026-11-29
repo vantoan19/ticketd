@@ -43,6 +43,7 @@ const driveIcon = (
 const KINDS: Record<SyncPendingItem["kind"], string> = {
   ticket: "Ticket",
   document: "Document",
+  workspace_instructions: "Workflow guide",
   plan: "Plan",
   project: "Project",
   automation_agent: "Agent",

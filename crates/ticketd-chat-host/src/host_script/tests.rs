@@ -1,9 +1,68 @@
 //! One proving test per harness: real fixtures, the real adapter, supervisor and core.
 
-use super::{Fixture, HostScript, fixture};
+use super::{Builder, Fixture, HostScript, fixture};
 use crate::attention::Rank;
 use crate::{InteractionAnswer, QuestionAnswer};
-use ticketd_core::ChatTurnState;
+use ticketd_core::{ChatTurnState, DocumentPatch, WriteRequest, WriteResult};
+
+#[tokio::test(start_paused = true)]
+async fn claude_receives_the_guide_in_the_first_user_message() {
+    first_message_with_guide(HostScript::claude().process([
+        fixture!("claude", "handshake"),
+        fixture!("claude", "workflow_guide"),
+    ]))
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn codex_receives_the_guide_in_the_first_user_message() {
+    first_message_with_guide(HostScript::codex().process([
+        fixture!("codex", "handshake"),
+        fixture!("codex", "workflow_guide"),
+    ]))
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn antigravity_receives_the_guide_in_the_first_user_message() {
+    first_message_with_guide(
+        HostScript::antigravity().process([fixture!("antigravity", "workflow_guide")]),
+    )
+    .await;
+}
+
+async fn first_message_with_guide(builder: Builder) {
+    let mut h = builder.start();
+    let mut core = h.core();
+    let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
+    else {
+        panic!("expected a workflow guide");
+    };
+    core.change_document(
+        &guide.id,
+        DocumentPatch {
+            title: Some(Some("Review workflow".into())),
+            body: Some("Report the verification result.".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    h.send("Review the change.").await;
+    h.play_all().await;
+    h.finish().await;
+    let transcript = h.transcript();
+    assert!(
+        transcript
+            .iter()
+            .any(|line| line == "you: Review the change.")
+    );
+    assert!(
+        !transcript
+            .iter()
+            .any(|line| line.contains("Report the verification result."))
+    );
+}
 
 #[tokio::test(start_paused = true)]
 async fn claude_asks_for_a_permission_then_a_question_and_records_both_answers() {

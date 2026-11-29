@@ -144,6 +144,7 @@ fn attachment_preview_backups_inspect_and_restore_with_their_chat_data() {
         std::fs::copy(&source, &backup).unwrap();
         let fixture = Connection::open(&backup).unwrap();
         old_workspace::remove_ticket_tag_group_schema(&fixture).unwrap();
+        old_workspace::remove_workspace_instructions(&fixture).unwrap();
         fixture
             .execute_batch(
                 "DROP TRIGGER backlink_passages_activity_delete;

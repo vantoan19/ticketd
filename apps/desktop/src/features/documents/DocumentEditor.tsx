@@ -1,11 +1,13 @@
 import { useDialogPresence } from "@/components/ui/use-dialog-presence";
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useMemo,
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import {
   CloudCheck,
@@ -29,6 +31,7 @@ import {
   Trash2,
   Undo2,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import {
   readCaptureTextDraft,
@@ -52,6 +55,7 @@ import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -86,6 +90,7 @@ import { DocumentPicker } from "@/features/tickets/DocumentPicker";
 import { documentLinkMarkdown } from "./document-link";
 import { documents, type Document, type DocumentSummary } from "./api";
 import { DocumentMeta } from "./DocumentMeta";
+import { topicCopy } from "@/features/instructions/topic-copy";
 import { readingMinutes } from "./reading-time";
 import { DocumentDetails } from "./DocumentDetails";
 import { LinkedItems } from "./DocumentLinked";
@@ -104,6 +109,7 @@ import {
   useDraftRecovery,
 } from "@/lib/draft-recovery-context";
 import { useRecordSyncState } from "@/features/sync/record-sync";
+import "./documents.css";
 
 /**
  * A Document reads in the workspace; Capture uses the shared shell's floating
@@ -112,6 +118,8 @@ import { useRecordSyncState } from "@/features/sync/record-sync";
  */
 function DocumentSurface({
   capture,
+  modalCapture,
+  initialFocus,
   open,
   onExitComplete,
   onClose,
@@ -123,6 +131,8 @@ function DocumentSurface({
 }: {
   footer: ReactNode;
   capture: boolean;
+  modalCapture: ModalCapture | undefined;
+  initialFocus: RefObject<HTMLElement | null> | undefined;
   open: boolean;
   onExitComplete: () => void;
   /** Submit: save, then close. */
@@ -142,9 +152,14 @@ function DocumentSurface({
       onOpenChange={(open) => {
         if (!open) onDismiss();
       }}
-      title="New Document"
-      variant="capture"
+      title={modalCapture?.title ?? "New Document"}
+      {...(modalCapture && { titleIcon: modalCapture.icon })}
+      variant={modalCapture ? "modal-capture" : "capture"}
+      {...(initialFocus && { initialFocus })}
       headerActions={note}
+      {...(modalCapture?.resolveReturnFocus && {
+        resolveReturnFocus: modalCapture.resolveReturnFocus,
+      })}
       footerLeading={footer}
       primaryLabel={null}
       blockedReason={null}
@@ -267,10 +282,40 @@ export type DocumentReading = {
   onFocused: () => void;
   onStep: (id: string, direction: "previous" | "next") => void;
 };
+/** Run an action with the saved Document. A failed save cancels the action. */
+export type ModalCaptureAfterSave = (
+  action: (document: Document) => void,
+) => void;
+
+type ModalCapture = {
+  title: string;
+  icon: LucideIcon;
+  /** Shown between the title and the editor. */
+  metadata?: ReactNode | ((afterSave: ModalCaptureAfterSave) => ReactNode);
+  feedback?: ReactNode;
+  readOnlyTitle?: boolean;
+  /** The saved starting outline is fresh, so show the first-edit prompt. */
+  newlyCreated?: boolean;
+  resolveReturnFocus?: () => HTMLElement | null;
+  headerActions?: (afterSave: ModalCaptureAfterSave) => ReactNode;
+};
+
+function ModalCaptureActions({
+  render,
+  afterSave,
+}: {
+  render: (afterSave: ModalCaptureAfterSave) => ReactNode;
+  afterSave: ModalCaptureAfterSave;
+}) {
+  return render(afterSave);
+}
+
 type DocumentEditorProps = {
   initial: Document | null;
   reading?: DocumentReading;
+  modalCapture?: ModalCapture;
   onClose: () => void;
+  onSaved?: (document: Document) => void;
   currentTicket?: string | null;
   onOpenDocument?: (id: string) => void;
   onOpenTicket?: (reference: string) => void;
@@ -281,6 +326,14 @@ type DocumentEditorProps = {
   /** Reader header pin toggle; omitted when the host cannot pin. */
   pinned?: boolean;
   onTogglePin?: () => void;
+  workflowGuide?: {
+    menuItem: ReactNode;
+    setTrashed: (
+      target: Pick<DocumentSummary, "id" | "heading">,
+      trashed: boolean,
+      requestId: string,
+    ) => Promise<Document | undefined>;
+  };
   /** Bumped by the host (sidebar "Documents") to ask the reader to save and return to the list. */
   closeRequest?: number;
   /** Label of the reader's footer button; the Documents list says where it returns to. */
@@ -301,7 +354,9 @@ export function DocumentEditor(props: DocumentEditorProps) {
 function RecoveredDocumentEditor({
   initial,
   reading,
+  modalCapture,
   onClose,
+  onSaved,
   currentTicket,
   onOpenDocument,
   onOpenTicket,
@@ -310,11 +365,21 @@ function RecoveredDocumentEditor({
   active = true,
   pinned = false,
   onTogglePin,
+  workflowGuide,
   closeRequest = 0,
   backLabel = "Back to work",
   preferReturnCrumb = false,
   children,
 }: DocumentEditorProps) {
+  const reader = modalCapture ? null : initial;
+  const capture = reader === null;
+  const initialEditorFocus = useRef<HTMLDivElement>(null);
+  // The dialog holds focus here until the lazy editor is ready. If a person
+  // has already moved focus to another field or a menu, leave it there.
+  const focusBodyOnLoad = useCallback(
+    () => initialEditorFocus.current === window.document.activeElement,
+    [],
+  );
   const { conflicts } = useConflicts();
   const needsReview = conflicts.some(
     (item) => item.kind === "document" && item.id === initial?.id,
@@ -333,15 +398,13 @@ function RecoveredDocumentEditor({
   const workspaceRevision = useWorkspaceChange();
   const [focusRequest, setFocusRequest] = useState(0);
   const refocusEditor = () => setFocusRequest((value) => value + 1);
-  const [writing, setWriting] = useState(
-    initial === null || recovered !== null,
-  );
+  const [writing, setWriting] = useState(capture || recovered !== null);
   // The heading line the title already shows, kept out of the editor while editing
   // and put back in front of what is typed, so the saved text never changes.
   const [hiddenHead, setHiddenHead] = useState(() => {
-    if (!recovered || !initial) return "";
+    if (!recovered || !reader) return "";
     const { body, title } = recovered.draft;
-    const stripped = withoutDerivedHeading(body, title, initial.heading);
+    const stripped = withoutDerivedHeading(body, title, reader.heading);
     return body.slice(0, body.length - stripped.length);
   });
   const [ticketTitle, setTicketTitle] = useState("");
@@ -368,10 +431,10 @@ function RecoveredDocumentEditor({
   const linksRequest = useRef(0);
   const rowRequest = useRef(0);
   const refreshLinks = () => {
-    if (initial) {
+    if (reader) {
       const request = ++linksRequest.current;
       void documents
-        .links(initial.id)
+        .links(reader.id)
         .then((next) => {
           if (request !== linksRequest.current) return;
           const key = JSON.stringify(next);
@@ -383,20 +446,18 @@ function RecoveredDocumentEditor({
           if (request === linksRequest.current)
             setLinkError(describeFailure(error, "load the connections"));
         });
-    }
-    if (initial) {
-      const request = ++rowRequest.current;
+      const rowRead = ++rowRequest.current;
       void documents
-        .row(initial.id)
+        .row(reader.id)
         .then((next) => {
-          if (request !== rowRequest.current) return;
+          if (rowRead !== rowRequest.current) return;
           const key = JSON.stringify(next);
           if (key === rowKey.current) return;
           rowKey.current = key;
           setRow(next);
         })
         .catch((error: unknown) => {
-          if (request === rowRequest.current)
+          if (rowRead === rowRequest.current)
             setLinkError(describeFailure(error, "load the connections"));
         });
     }
@@ -407,7 +468,7 @@ function RecoveredDocumentEditor({
   });
   useEffect(() => {
     refreshLinksRef.current();
-  }, [initial]);
+  }, [reader]);
   const [title, setTitle] = useState(
     recovered?.draft.title ?? initial?.title ?? "",
   );
@@ -418,9 +479,16 @@ function RecoveredDocumentEditor({
     recovered?.draft.summary ?? initial?.summary ?? "",
   );
   const [status, setStatus] = useState(
-    initial ? "Saved on this computer" : "Start writing. We’ll save as you go.",
+    initial && !modalCapture?.newlyCreated
+      ? "Saved on this computer"
+      : "Start writing. We’ll save as you go.",
   );
   const [savedDocument, setSavedDocument] = useState(initial);
+  const latestDocument = useRef(initial);
+  const rememberDocument = (document: Document) => {
+    latestDocument.current = document;
+    setSavedDocument(document);
+  };
   const [trashed, setTrashed] = useState(initial?.trashed ?? false);
   const [transitioning, setTransitioning] = useState(false);
   const transition = useRef<{ trashed: boolean; requestId: string } | null>(
@@ -586,36 +654,46 @@ function RecoveredDocumentEditor({
   );
   const ticketRequest = useRef<{ title: string; id: string } | null>(null);
   const creatingTicket = useRef(false);
-  const closeRequested = useRef(false);
-  const afterSave = useRef<(() => void) | null>(null);
+  const deferredAction = useRef<{
+    run: () => void;
+    keepDraftOnFailure: boolean;
+  } | null>(null);
   const finish = () => {
-    const action = afterSave.current ?? close.current;
-    afterSave.current = null;
-    closeRequested.current = false;
-    action();
+    const action = deferredAction.current;
+    deferredAction.current = null;
+    action?.run();
   };
-  const presence = useDialogPresence(onClose, !initial);
-  const close = useRef(initial ? onClose : presence.close);
+  const presence = useDialogPresence(onClose, capture);
+  const close = useRef(capture ? presence.close : onClose);
   useEffect(() => {
-    close.current = initial ? onClose : presence.close;
-  }, [initial, onClose, presence.close]);
+    close.current = capture ? presence.close : onClose;
+  }, [capture, onClose, presence.close]);
   const finishTransition = async () => {
     if (!transition.current || !id.current) return;
     setTransitioning(true);
     try {
-      const result = await documents.setTrashed(
-        id.current,
-        transition.current.trashed,
-        transition.current.requestId,
-      );
-      applyTrashed(result.trashed);
-      lastVersion.current = `${result.updated_at}|${result.trashed}`;
+      const intent = transition.current;
+      const result =
+        role?.kind === "workflow_guide" && workflowGuide
+          ? await workflowGuide.setTrashed(
+              { id: id.current, heading },
+              intent.trashed,
+              intent.requestId,
+            )
+          : await documents.setTrashed(
+              id.current,
+              intent.trashed,
+              intent.requestId,
+            );
+      const movedToTrash = result?.trashed ?? intent.trashed;
+      applyTrashed(movedToTrash);
+      lastVersion.current = `${result?.updated_at ?? revision.current}|${movedToTrash}`;
       transition.current = null;
       failedTransition.current = null;
       setFailed(false);
-      setStatus(result.trashed ? "Moved to Trash" : "Restored");
+      setStatus(movedToTrash ? "Moved to Trash" : "Restored");
       // A draft kept while the Document was in Trash can be saved now.
-      if (!result.trashed) void save();
+      if (!movedToTrash) void save();
     } catch (error) {
       failedTransition.current = transition.current;
       transition.current = null;
@@ -636,7 +714,7 @@ function RecoveredDocumentEditor({
     if (saving.current || externalRef.current) return;
     if (trashedRef.current && id.current) {
       // Writes to a Document in Trash fail; don't let that block Restore or closing.
-      if (closeRequested.current) finish();
+      if (deferredAction.current) finish();
       return;
     }
     const snapshot = draft.current;
@@ -648,7 +726,7 @@ function RecoveredDocumentEditor({
       snapshot.suggestion !== saved.current.suggestion;
     if (!pending.current && !titleChanged && !summaryChanged && !bodyChanged) {
       if (transition.current) void finishTransition();
-      else if (closeRequested.current) finish();
+      else if (deferredAction.current) finish();
       return;
     }
     if (
@@ -657,7 +735,7 @@ function RecoveredDocumentEditor({
       !snapshot.title.trim() &&
       !snapshot.body.trim()
     ) {
-      if (closeRequested.current) finish();
+      if (deferredAction.current) finish();
       return;
     }
     const request = pending.current ?? {
@@ -701,7 +779,7 @@ function RecoveredDocumentEditor({
       id.current = result.id;
       revision.current = result.updated_at;
       lastVersion.current = `${result.updated_at}|${result.trashed}`;
-      setSavedDocument(result);
+      rememberDocument(result);
       saved.current = {
         ...request.snapshot,
         title: storedTitle(request.snapshot.title),
@@ -715,6 +793,7 @@ function RecoveredDocumentEditor({
       await persistRecovery();
       saving.current = false;
       setStatus("Saved on this computer");
+      onSaved?.(result);
       if (!initial && fallbackWorkspace.current)
         void clearCaptureTextDraft(fallbackWorkspace.current).catch(() => {});
       refreshLinks();
@@ -726,15 +805,13 @@ function RecoveredDocumentEditor({
       )
         void save();
       else if (transition.current) void finishTransition();
-      else if (closeRequested.current) finish();
+      else if (deferredAction.current) finish();
     } catch (error) {
       window.clearTimeout(slow);
       saving.current = false;
-      const leaving = closeRequested.current
-        ? (afterSave.current ?? close.current)
-        : null;
-      closeRequested.current = false;
-      afterSave.current = null;
+      const action = deferredAction.current;
+      deferredAction.current = null;
+      const leaving = action?.keepDraftOnFailure ? action.run : null;
       transition.current = null;
       if (toFailure(error).kind === "conflict" && id.current) {
         // The stored Document moved on since it was loaded: keep the draft and let
@@ -784,7 +861,7 @@ function RecoveredDocumentEditor({
    */
   const reconcile = (document: Document) => {
     applyTrashed(document.trashed);
-    setSavedDocument(document);
+    rememberDocument(document);
     const currentSuggestion = saved.current.suggestion;
     const link = currentSuggestion
       ? `[${currentSuggestion}](ticketd://ticket/${currentSuggestion})`
@@ -941,8 +1018,7 @@ function RecoveredDocumentEditor({
         return;
       }
     }
-    closeRequested.current = false;
-    afterSave.current = null;
+    deferredAction.current = null;
     action();
   };
   const leave = (action: () => void) => {
@@ -951,11 +1027,20 @@ function RecoveredDocumentEditor({
       void leaveKeepingDraft(action);
       return;
     }
-    afterSave.current = action;
-    closeRequested.current = true;
+    deferredAction.current = { run: action, keepDraftOnFailure: true };
     void save();
   };
   const navigate = (action: () => void) => leave(action);
+  const runAfterSave: ModalCaptureAfterSave = (action) => {
+    if (trashedRef.current || blockWhileConflicted()) return;
+    deferredAction.current = {
+      run: () => {
+        if (latestDocument.current) action(latestDocument.current);
+      },
+      keepDraftOnFailure: false,
+    };
+    void save();
+  };
   const requestCloseRef = useRef(() => {});
   const requestClose = () => leave(() => close.current());
   useEffect(() => {
@@ -983,7 +1068,20 @@ function RecoveredDocumentEditor({
     else void save();
   };
   const locked = trashed || transitioning;
-  const capture = !initial;
+  const role = row ? row.role : reader?.role;
+  const roleMetadata =
+    role?.kind === "instructions" ? (
+      `Read before ${topicCopy[role.topic].before}`
+    ) : role?.kind === "workflow_guide" ? (
+      !trashed && row?.active_workflow_guide ? (
+        <>
+          <StatusDot tone="positive" size={6} />
+          Active workflow guide
+        </>
+      ) : (
+        "Workflow guide"
+      )
+    ) : undefined;
   const heading =
     title.trim() ||
     savedDocument?.heading ||
@@ -1059,7 +1157,7 @@ function RecoveredDocumentEditor({
   // E edits the Document in view, unless typing or another surface has focus.
   const editTrigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!initial) return;
+    if (!reader) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "e" || event.metaKey || event.ctrlKey || event.altKey)
         return;
@@ -1078,7 +1176,7 @@ function RecoveredDocumentEditor({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [initial, active]);
+  }, [reader, active]);
   const titleValue = title || (head ? heading : "");
   const changeTitle = (value: string) => {
     draft.current = { ...draft.current, title: value };
@@ -1102,7 +1200,7 @@ function RecoveredDocumentEditor({
       aria-label="Title"
       rows={1}
       placeholder="Title"
-      readOnly={locked || restoringCapture}
+      readOnly={locked || restoringCapture || role?.kind === "instructions"}
       value={titleValue}
       onChange={(event) =>
         changeTitle(event.target.value.replace(/[\r\n]+/g, " "))
@@ -1147,7 +1245,7 @@ function RecoveredDocumentEditor({
         </>
       ) : (
         <>
-          {isSaved && <Check aria-hidden="true" />}
+          {isSaved && !modalCapture && <Check aria-hidden="true" />}
           {capture && isSaved ? "Saved" : status}
         </>
       )}
@@ -1192,8 +1290,7 @@ function RecoveredDocumentEditor({
               variant="ghost"
               size="sm"
               onClick={() => {
-                closeRequested.current = false;
-                afterSave.current = null;
+                deferredAction.current = null;
                 void recovery.put(recoveryOwner, null, []).catch(() => {});
                 if (!initial && fallbackWorkspace.current)
                   void clearCaptureTextDraft(fallbackWorkspace.current).catch(
@@ -1431,7 +1528,7 @@ function RecoveredDocumentEditor({
       )}
     </>
   );
-  const readerFeedback = (
+  const editorFeedback = (
     <>
       {saveError}
       {external && (
@@ -1444,6 +1541,7 @@ function RecoveredDocumentEditor({
           </AlertDescription>
           <AlertActions>
             <Button
+              type="button"
               variant="outline"
               onClick={() => {
                 setDiscarded(draft.current);
@@ -1466,6 +1564,7 @@ function RecoveredDocumentEditor({
               Reload saved content
             </Button>
             <Button
+              type="button"
               variant="outline"
               onClick={() => {
                 saved.current = external;
@@ -1487,6 +1586,7 @@ function RecoveredDocumentEditor({
         <Alert role="status" size="compact">
           <AlertDescription>Your draft was discarded.</AlertDescription>
           <Button
+            type="button"
             variant="outline"
             onClick={() => {
               draft.current = discarded;
@@ -1503,9 +1603,13 @@ function RecoveredDocumentEditor({
       )}
     </>
   );
+  const captureFeedback =
+    capture && (saveError || external || discarded) && editorFeedback;
   return (
     <DocumentSurface
       capture={capture}
+      modalCapture={modalCapture}
+      initialFocus={modalCapture ? initialEditorFocus : undefined}
       open={presence.dialog.open}
       onExitComplete={presence.dialog.onExitComplete}
       onClose={requestClose}
@@ -1538,11 +1642,24 @@ function RecoveredDocumentEditor({
         <>
           {statusLine}
           {capture && <span ref={setSessionHost} />}
+          {modalCapture?.headerActions && (
+            <ModalCaptureActions
+              render={modalCapture.headerActions}
+              afterSave={runAfterSave}
+            />
+          )}
         </>
       }
-      error={capture && saveError}
+      error={
+        (captureFeedback || modalCapture?.feedback) && (
+          <>
+            {captureFeedback}
+            {modalCapture?.feedback}
+          </>
+        )
+      }
     >
-      {initial && (
+      {reader && (
         <header className="document-bar" data-expanded={expanded || undefined}>
           {reading && expanded && (
             <span className="document-show-list">
@@ -1696,6 +1813,13 @@ function RecoveredDocumentEditor({
                         if (panel) event.preventDefault();
                       }}
                     >
+                      {!locked &&
+                        role?.kind === "workflow_guide" &&
+                        workflowGuide && (
+                          <DropdownMenuGroup>
+                            {workflowGuide.menuItem}
+                          </DropdownMenuGroup>
+                        )}
                       <DropdownMenuItem onSelect={() => setPanel("details")}>
                         <Info aria-hidden="true" />
                         Details
@@ -1728,7 +1852,7 @@ function RecoveredDocumentEditor({
                       {onOpenGraph && (
                         <DropdownMenuItem
                           onSelect={() =>
-                            navigate(() => onOpenGraph(initial.id))
+                            navigate(() => onOpenGraph(reader.id))
                           }
                         >
                           <Network aria-hidden="true" />
@@ -1779,17 +1903,17 @@ function RecoveredDocumentEditor({
           {markdownExport.element}
         </header>
       )}
-      {initial && historyOpen && (
+      {reader && historyOpen && (
         <RecordHistory
           kind="document"
-          id={initial.id}
+          id={reader.id}
           subtitle={heading}
           onClose={() => setHistoryOpen(false)}
           onRestored={refreshStored}
         />
       )}
       {/* The ticks come before the text in the tab order (right after the bar); they are positioned, so they stay where they are drawn. */}
-      {initial &&
+      {reader &&
         !writing &&
         scroller &&
         !railShown &&
@@ -1848,12 +1972,13 @@ function RecoveredDocumentEditor({
             )}
           </DocumentRail>
         )}
-        {initial && <NeedsReviewNotice kind="document" id={initial.id} />}
+        {reader && <NeedsReviewNotice kind="document" id={reader.id} />}
         {trashed && (
           <div className="document-trash-notice">
             <Alert role="status" size="compact">
               <AlertDescription>In Trash</AlertDescription>
               <Button
+                type="button"
                 variant="outline"
                 size="sm"
                 disabled={transitioning}
@@ -1864,7 +1989,7 @@ function RecoveredDocumentEditor({
             </Alert>
           </div>
         )}
-        {initial &&
+        {reader &&
           (writing ? (
             // The title edits in place at the heading's size, without a box.
             <div className="document-title" data-value={titleValue}>
@@ -1873,11 +1998,12 @@ function RecoveredDocumentEditor({
           ) : (
             <h1 className="document-title">{heading}</h1>
           ))}
-        {initial && (
+        {reader && (
           // Reading metadata stays in place; editing tools float outside the body.
           <>
             <DocumentMeta
               row={row}
+              role={roleMetadata}
               updatedAt={updatedAt}
               minutes={readingMinutes(readSource)}
               storage={(isSaved || reviewRequired) && statusLine}
@@ -1924,10 +2050,10 @@ function RecoveredDocumentEditor({
             )}
           </>
         )}
-        {initial && (writing || saveError || external || discarded) && (
+        {reader && (writing || saveError || external || discarded) && (
           <FloatingEditBar
             feedback={
-              saveError || external || discarded ? readerFeedback : null
+              saveError || external || discarded ? editorFeedback : null
             }
             status={
               failed && !external ? (
@@ -1970,14 +2096,32 @@ function RecoveredDocumentEditor({
             </Button>
           </p>
         )}
-        {capture && titleInput}
+        {capture &&
+          (modalCapture?.readOnlyTitle ? (
+            <h3 className="capture-fixed-title">{heading}</h3>
+          ) : (
+            titleInput
+          ))}
+        {modalCapture?.metadata && (
+          <div className="document-meta">
+            {typeof modalCapture.metadata === "function" ? (
+              <ModalCaptureActions
+                render={modalCapture.metadata}
+                afterSave={runAfterSave}
+              />
+            ) : (
+              modalCapture.metadata
+            )}
+          </div>
+        )}
         <div
           className="document-body"
-          {...(initial &&
+          {...(modalCapture && { ref: initialEditorFocus, tabIndex: -1 })}
+          {...(reader &&
             !writing &&
-            chatSource(heading, { kind: "document", id: initial.id }))}
+            chatSource(heading, { kind: "document", id: reader.id }))}
         >
-          {!initial || writing ? (
+          {capture || writing ? (
             <LazyMarkdownEditor
               recoveryOwner={recoveryOwner}
               attachmentTicketReference={currentTicket}
@@ -1995,9 +2139,10 @@ function RecoveredDocumentEditor({
                 capture ? "Write a thought…" : "Write — type / for blocks"
               }
               readOnly={locked || restoringCapture}
-              autoFocus={capture}
+              autoFocus={modalCapture ? focusBodyOnLoad : capture}
               chrome={capture ? "compact" : "floating"}
               chromeHost={sessionHost}
+              showAttachmentButton={!modalCapture}
               {...(!capture && { onEscape: () => setEditing(false) })}
               focusRequest={focusRequest}
             />
@@ -2029,7 +2174,7 @@ function RecoveredDocumentEditor({
                   }
                   source={readSource}
                   headings={outline}
-                  folding={initial ? folds : undefined}
+                  folding={reader ? folds : undefined}
                   select={
                     onOpenTicket
                       ? (reference) => navigate(() => onOpenTicket(reference))
@@ -2041,7 +2186,7 @@ function RecoveredDocumentEditor({
           )}
         </div>
 
-        {initial && (
+        {reader && (
           <aside className="document-end" aria-label="Document details">
             {linkError && (
               <FailureAlert

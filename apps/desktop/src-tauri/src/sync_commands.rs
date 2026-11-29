@@ -256,6 +256,29 @@ fn tag_icon_display(value: &SyncValue) -> (String, Option<String>) {
     ("Icon".into(), None)
 }
 
+fn display_guide(workspace: &Workspace, value: Option<&SyncValue>) -> String {
+    let Some(SyncValue::Text(value)) = value else {
+        return "No guide".into();
+    };
+    let (id, trashed) = value
+        .strip_prefix("trashed ")
+        .map_or((value.as_str(), false), |id| (id, true));
+    let title = workspace
+        .show_document(id)
+        .map(|document| {
+            document
+                .title
+                .filter(|title| !title.trim().is_empty())
+                .unwrap_or(document.heading)
+        })
+        .unwrap_or_else(|_| "Guide not downloaded".into());
+    if trashed {
+        format!("{title} (in Trash)")
+    } else {
+        title
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct ConflictSummary {
     kind: SyncKind,
@@ -424,6 +447,9 @@ fn conflict(
                     let text = match (label, value) {
                         (Some(group), None) => format!("No {}", group.to_lowercase()),
                         (Some(_), Some(SyncValue::Text(tag))) => tag.clone(),
+                        _ if kind == SyncKind::WorkspaceInstructions => {
+                            display_guide(workspace, value)
+                        }
                         _ => display(workspace, value),
                     };
                     (text, None)
@@ -1445,6 +1471,7 @@ mod tests {
     use super::*;
     use std::io::Cursor;
     use std::sync::PoisonError;
+    use ticketd_core::WriteResult;
     use ticketd_core::sync::{
         SyncNoticeKind,
         remote::{FakeRemote, RemoteOp},
@@ -1537,6 +1564,64 @@ mod tests {
         desks.sync_there();
         desks.sync_here();
         ticket.id
+    }
+
+    #[test]
+    fn a_workflow_guide_review_names_the_chosen_and_trashed_guides() {
+        let mut desks = desks();
+        let mut make = |title: &str| {
+            let WriteResult::Document(guide) = desks
+                .there
+                .write(None, WriteRequest::CreateWorkflowGuide)
+                .unwrap()
+            else {
+                unreachable!("creating a guide returns a Document")
+            };
+            desks
+                .there
+                .change_document(
+                    &guide.id,
+                    DocumentPatch {
+                        title: Some(Some(title.to_owned())),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            guide.id
+        };
+        let original = make("Everyday");
+        let replacement = make("Delivery");
+        desks.sync_there();
+        desks.sync_here();
+
+        desks.there.set_document_trashed(&original, true).unwrap();
+        desks
+            .here
+            .write(
+                None,
+                WriteRequest::ChooseWorkflowGuide {
+                    id: Some(replacement),
+                },
+            )
+            .unwrap();
+        desks.sync_there();
+        desks.sync_here();
+
+        let listed = conflicts(&desks.here).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].kind, SyncKind::WorkspaceInstructions);
+        assert_eq!(listed[0].title, "Workflow guide");
+        let shown = conflict(
+            &desks.here,
+            listed[0].kind,
+            &listed[0].id,
+            Some(&desks.bound),
+        )
+        .unwrap();
+        assert_eq!(shown.fields.len(), 1);
+        assert_eq!(shown.fields[0].field, "guide");
+        assert_eq!(shown.fields[0].local, "Delivery");
+        assert_eq!(shown.fields[0].remote, "Everyday (in Trash)");
     }
 
     #[test]

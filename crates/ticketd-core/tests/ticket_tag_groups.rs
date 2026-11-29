@@ -406,6 +406,45 @@ fn migrating_format_108_preserves_attachment_metadata_and_initializes_ticket_tag
 }
 
 #[test]
+fn migrating_format_109_keeps_the_active_workflow_guide() {
+    let root = tempdir().unwrap();
+    let path = root.path().join("workspace.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 109).unwrap();
+    let guide_id = "7e8a3a77-a86d-4e65-8591-4f1a88473fac";
+    let legacy = rusqlite::Connection::open(&path).unwrap();
+    legacy
+        .execute(
+            "INSERT INTO entities (id, kind) VALUES (?1, 'document')",
+            [guide_id],
+        )
+        .unwrap();
+    legacy
+        .execute(
+            "INSERT INTO documents (id, title, body, role)
+             VALUES (?1, 'Existing guide', 'Keep these instructions.', 'workflow_guide')",
+            [guide_id],
+        )
+        .unwrap();
+    legacy
+        .execute(
+            "UPDATE workspace_instructions SET active_guide_id = ?1",
+            [guide_id],
+        )
+        .unwrap();
+    drop(legacy);
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    let guide = workspace.active_workflow_guide().unwrap().unwrap();
+    assert_eq!(guide.id, guide_id);
+    assert_eq!(guide.body, "Keep these instructions.");
+    let group = workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    assert_eq!(workspace.ticket_tag_vocabulary().unwrap().groups, [group]);
+    assert_eq!(workspace.active_workflow_guide().unwrap(), Some(guide));
+}
+
+#[test]
 fn grouped_filters_match_rows_status_counts_and_continuation_pages() {
     use ticketd_core::{Status, TicketFilter, TicketOrder, TicketPatch, TicketTagGroupFilter};
 
@@ -602,7 +641,7 @@ fn tag_icons_survive_an_upgrade_and_reopen_and_export_with_the_tag() {
 
     let root = tempdir().unwrap();
     let path = root.path().join("workspace.sqlite3");
-    create_workspace_at_format_version(&path, 110).unwrap();
+    create_workspace_at_format_version(&path, 111).unwrap();
     let mut workspace = Workspace::open(&path).unwrap();
     workspace
         .create_ticket_tag_group("Type", &["bug".into()])
