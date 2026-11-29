@@ -57,6 +57,11 @@ export function SavedItemTagPicker({
     choice: TicketTagChoice;
   } | null>(null);
   const saving = useRef(false);
+  const popover = useRef<HTMLDivElement>(null);
+  const focusSearch = () =>
+    popover.current
+      ?.querySelector<HTMLInputElement>('[role="combobox"]')
+      ?.focus();
   const choices =
     vocabulary && !read.failure
       ? ticketTagChoices(
@@ -103,6 +108,7 @@ export function SavedItemTagPicker({
     >
       <PopoverTrigger asChild>{children}</PopoverTrigger>
       <PopoverContent
+        ref={popover}
         variant="list"
         align="start"
         side={side}
@@ -112,8 +118,12 @@ export function SavedItemTagPicker({
           label="Tag choices"
           searchPlaceholder="Search tags…"
           groups={choices.map(
-            ({ change, color, artwork, selected: _selected, ...choice }) => ({
-              ...choice,
+            ({ change, color, artwork, value, label, group, groupId }) => ({
+              value,
+              label,
+              ...(change.kind === "group"
+                ? { ...(group && { group }), ...(groupId && { groupId }) }
+                : { group: "Other tags", groupId: "ordinary-tags" }),
               disabled: vocabulary?.read_only ?? true,
               icon: (
                 <TagChoiceIcon
@@ -142,14 +152,20 @@ export function SavedItemTagPicker({
           <FailureAlert
             size="compact"
             failure={read.failure}
-            onRetry={() => void read.retry()}
+            onRetry={() => {
+              focusSearch();
+              void read.retry();
+            }}
           />
         )}
         {error && (
           <FailureAlert
             size="compact"
             failure={error.failure}
-            onRetry={() => void select(error.choice)}
+            onRetry={() => {
+              focusSearch();
+              void select(error.choice);
+            }}
           />
         )}
       </PopoverContent>
