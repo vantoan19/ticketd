@@ -1217,6 +1217,7 @@ fn local_view(
                 ticket_tags::project_local(connection, &mut applied, base)?;
             }
             let wanted = projected_copy(connection, wanted)?;
+            ticket_tags::align_pending_tag_aliases(connection, &mut applied, &mut local, &wanted)?;
             merge_records(Some(&applied), &local, &wanted).0
         }
         (Some(applied), Some(wanted)) => merge_records(Some(applied), &local, wanted).0,
@@ -1605,7 +1606,7 @@ impl Workspace {
             {
                 stored.base = None;
             }
-            let projected = if kind == SyncKind::Ticket {
+            let mut projected = if kind == SyncKind::Ticket {
                 let incoming = projected_copy(&workspace.connection, &remote)?;
                 let base = stored
                     .base
@@ -1616,12 +1617,21 @@ impl Workspace {
             } else {
                 None
             };
+            let mut local = local_view(&workspace.connection, kind, id, &stored)?;
+            if let (Some(local), Some((incoming, Some(base)))) = (&mut local, &mut projected) {
+                ticket_tags::align_pending_tag_aliases(
+                    &workspace.connection,
+                    base,
+                    local,
+                    incoming,
+                )?;
+            }
             let (incoming, base) = projected
                 .as_ref()
                 .map_or((&remote, stored.base.as_ref()), |(incoming, base)| {
                     (incoming, base.as_ref())
                 });
-            let (merged, conflicts) = match local_view(&workspace.connection, kind, id, &stored)? {
+            let (merged, conflicts) = match local {
                 Some(local) => {
                     if legacy_github_id
                         .as_deref()

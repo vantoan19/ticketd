@@ -635,6 +635,44 @@ pub(super) fn project_local(
     project_ticket(connection, record, pending)
 }
 
+/// Compare a retained flat tag with its previous assignment by name while
+/// keeping the group values available for scalar conflict review.
+pub(super) fn align_pending_tag_aliases(
+    connection: &Connection,
+    base: &mut SyncRecord,
+    local: &mut SyncRecord,
+    incoming: &SyncRecord,
+) -> Result<(), Error> {
+    let Some(SyncValue::Set(ordinary)) = incoming.fields.get("tags") else {
+        return Ok(());
+    };
+    let pending = pending_group_values(connection, incoming)?;
+    if pending.is_empty() {
+        return Ok(());
+    }
+    for tag in ordinary {
+        let Some(group) = ticket_tag_groups::group_of(connection, tag)? else {
+            continue;
+        };
+        if !pending.contains_key(&group) {
+            continue;
+        }
+        let field = group_field(&group);
+        let value = SyncValue::Text(tag.clone());
+        for record in [&mut *base, &mut *local] {
+            if record.fields.get(&field) == Some(&value)
+                && let SyncValue::Set(tags) = record
+                    .fields
+                    .entry("tags".into())
+                    .or_insert_with(|| SyncValue::Set(BTreeSet::new()))
+            {
+                tags.insert(tag.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn pending_group_values(
     connection: &Connection,
     record: &SyncRecord,

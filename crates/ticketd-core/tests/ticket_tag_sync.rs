@@ -979,9 +979,31 @@ fn a_saved_group_value_stays_in_review_against_a_clear_of_a_pending_value() {
 
 #[test]
 fn delayed_layout_preserves_an_ordinary_tag_sharing_a_pending_group_slot() {
+    sync_tag_move_after_delayed_layout(DesignAssignment::AddAfterMove);
+}
+
+#[test]
+fn keeping_a_tag_before_its_move_preserves_it_beside_the_new_group_value() {
+    sync_tag_move_after_delayed_layout(DesignAssignment::Keep);
+}
+
+#[test]
+fn clearing_a_tag_before_its_move_does_not_restore_it_as_ordinary() {
+    sync_tag_move_after_delayed_layout(DesignAssignment::Clear);
+}
+
+#[derive(Clone, Copy)]
+enum DesignAssignment {
+    AddAfterMove,
+    Keep,
+    Clear,
+}
+
+fn sync_tag_move_after_delayed_layout(design_assignment: DesignAssignment) {
     use ticketd_core::{
-        TicketPatch, TicketTagMove, TicketTagMoveDestination, TicketTagMoveTag, WriteRequest,
-        sync::remote::RemoteKind,
+        SyncKind, SyncValue, TicketPatch, TicketTagMove, TicketTagMoveDestination,
+        TicketTagMoveTag, WriteRequest,
+        sync::{SyncChoice, SyncResolution, remote::RemoteKind},
     };
 
     let mut devices = Devices::new(&["Studio", "Laptop"]);
@@ -992,8 +1014,19 @@ fn delayed_layout_preserves_an_ordinary_tag_sharing_a_pending_group_slot() {
     studio
         .create_ticket_tag_group("Area", &["bug".into()])
         .unwrap();
+    let ticket = (!matches!(design_assignment, DesignAssignment::AddAfterMove)).then(|| {
+        let ticket = studio.create_ticket("Classified").unwrap();
+        studio.add_tag(&ticket.reference, "design").unwrap();
+        ticket
+    });
     devices.sync(0);
     devices.sync(1);
+    let cleared = matches!(design_assignment, DesignAssignment::Clear);
+    if cleared {
+        devices.workspaces[1]
+            .remove_tag(&ticket.as_ref().unwrap().reference, "design")
+            .unwrap();
+    }
 
     let studio = &mut devices.workspaces[0];
     let vocabulary = studio.ticket_tag_vocabulary().unwrap();
@@ -1026,7 +1059,7 @@ fn delayed_layout_preserves_an_ordinary_tag_sharing_a_pending_group_slot() {
             )
             .unwrap();
     }
-    let ticket = studio.create_ticket("Classified").unwrap();
+    let ticket = ticket.unwrap_or_else(|| studio.create_ticket("Classified").unwrap());
     studio.add_tag(&ticket.reference, "bug").unwrap();
     studio.add_tag(&ticket.reference, "design").unwrap();
     studio
@@ -1064,12 +1097,44 @@ fn delayed_layout_preserves_an_ordinary_tag_sharing_a_pending_group_slot() {
         .tags;
     let retried_notices = devices.workspaces[1].sync_notices().unwrap();
     devices.sync(1);
+    if cleared {
+        let laptop = &mut devices.workspaces[1];
+        assert!(
+            laptop
+                .show_ticket(&ticket.reference)
+                .unwrap()
+                .tags
+                .is_empty()
+        );
+        let review = laptop.sync_conflict(SyncKind::Ticket, &ticket.id).unwrap();
+        assert_eq!(review.fields.len(), 1);
+        let field = &review.fields[0];
+        assert_eq!(field.local, None);
+        assert_eq!(field.remote, Some(SyncValue::Text("bug".into())));
+        laptop
+            .resolve_sync_conflict(
+                SyncKind::Ticket,
+                &ticket.id,
+                &[SyncResolution {
+                    field: field.field.clone(),
+                    detected_at: field.detected_at.clone(),
+                    choice: SyncChoice::Remote,
+                }],
+            )
+            .unwrap();
+        devices.sync(1);
+    }
     devices.sync(0);
 
+    let expected: &[&str] = if cleared {
+        &["bug"]
+    } else {
+        &["bug", "design"]
+    };
     for workspace in &devices.workspaces {
         assert_eq!(
             workspace.show_ticket(&ticket.reference).unwrap().tags,
-            ["bug", "design"]
+            expected
         );
         let vocabulary = workspace.ticket_tag_vocabulary().unwrap();
         let bug = vocabulary
@@ -1087,8 +1152,9 @@ fn delayed_layout_preserves_an_ordinary_tag_sharing_a_pending_group_slot() {
         assert!(workspace.sync_notices().unwrap().is_empty());
         assert!(workspace.sync_conflicts().unwrap().is_empty());
     }
-    assert_eq!(first_tags, ["design"]);
-    assert_eq!(retried_tags, ["design"]);
+    let waiting: &[&str] = if cleared { &[] } else { &["design"] };
+    assert_eq!(first_tags, waiting);
+    assert_eq!(retried_tags, waiting);
     assert!(retried_notices.is_empty());
 }
 
