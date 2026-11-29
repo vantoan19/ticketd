@@ -8,6 +8,7 @@ import {
 import { DraftRecoveryProvider } from "@/lib/draft-recovery";
 import type { Ticket } from "@/lib/api/client";
 import type { SourceHealth } from "@/lib/api/sources";
+import type { StorageWorktree } from "@/lib/api/worktree-storage";
 import {
   reportWorkspaceFailure,
   clearWorkspaceFailure,
@@ -282,7 +283,12 @@ test("Files opens from the existing Context navigation without replacing ticket 
 });
 
 test("Storage settings opens worktrees and the upload settings", async () => {
-  bridge.invoke.mockImplementation(bridgeDefault);
+  const worktrees: StorageWorktree[] = [];
+  bridge.invoke.mockImplementation((command, args) =>
+    command === "worktree_storage_list"
+      ? worktrees
+      : bridgeDefault(command, args),
+  );
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Files" }));
   fireEvent.keyDown(
@@ -298,6 +304,18 @@ test("Storage settings opens worktrees and the upload settings", async () => {
   expect(nav.querySelector("[aria-current=page]")?.textContent).toContain(
     "Storage",
   );
+  expect(await screen.findByText("No worktrees yet.")).toBeTruthy();
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "worktree_storage_list",
+    undefined,
+  );
+  const uploads = screen.getByRole("radiogroup", { name: "New attachments" });
+  expect(
+    await within(uploads).findByRole("radio", {
+      name: /^This computer/,
+      checked: true,
+    }),
+  ).toBeTruthy();
 });
 
 async function openManageMenu(label: string, item: string) {
