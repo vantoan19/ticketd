@@ -6131,3 +6131,87 @@ async fn native_only_recovery_opens_an_empty_session_when_native_history_is_miss
         .collect::<Vec<_>>();
     assert_eq!(texts, ["prior input", "next input"]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_worktree_is_protected_during_startup_idle_and_unconfirmed_exit() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let mut core = f.core();
+    let source = f._dir.path().join("repo");
+    std::fs::create_dir(&source).unwrap();
+    for args in [
+        &["init", "-b", "main"][..],
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--allow-empty",
+            "--no-gpg-sign",
+            "-m",
+            "first",
+        ],
+    ] {
+        let output = std::process::Command::new("git")
+            .current_dir(&source)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    core.create_project("Project", source.to_str().unwrap())
+        .unwrap();
+    let checkout = core
+        .create_managed_worktree(
+            "36735a8f-02bc-4ea5-9f9b-f7bde0fb4a85".parse().unwrap(),
+            &source,
+            None,
+            &ticketd_core::NewManagedWorktree {
+                base_ref: "main".into(),
+                branch: "ticketd/live".into(),
+            },
+        )
+        .unwrap();
+    core.set_chat_execution_folder(&f.chat.id, checkout.path.to_str().unwrap(), false)
+        .unwrap();
+
+    let removal = core.claim_managed_worktree_removal(checkout.id).unwrap();
+    assert!(f.host.resume(&f.chat.id, ResumeMode::Native).await.is_err());
+    assert!(f.fake.opens().is_empty());
+    drop(removal);
+
+    let starting = f.fake.hold_next_open();
+    let host = f.host.clone();
+    let id = f.chat.id.clone();
+    let opened = tokio::spawn(async move { host.resume(&id, ResumeMode::Native).await });
+    f.fake.wait_for_open_attempts(1).await;
+    assert!(core.managed_worktree_in_use(checkout.id).unwrap());
+    starting.send(()).unwrap();
+    opened.await.unwrap().unwrap();
+    assert!(core.claim_managed_worktree_removal(checkout.id).is_err());
+
+    f.fake.set_close_outcome(CloseOutcome::Unconfirmed {
+        reason: "still alive".to_owned(),
+    });
+    let closing = f.fake.hold_next_close();
+    let mut reaped = f.fake.runtime_dropped();
+    let host = f.host.clone();
+    let stopped = tokio::spawn(async move { host.stop_all(StopReason::Quit).await });
+    settle().await;
+    assert!(core.claim_managed_worktree_removal(checkout.id).is_err());
+    closing.send(()).unwrap();
+    assert_eq!(stopped.await.unwrap().len(), 1);
+    assert!(core.claim_managed_worktree_removal(checkout.id).is_err());
+
+    f.fake
+        .set_close_outcome(CloseOutcome::Confirmed { exit_code: None });
+    tokio::time::timeout(Duration::from_secs(10), reaped.changed())
+        .await
+        .expect("the host should observe exit after retrying cleanup")
+        .unwrap();
+    core.claim_managed_worktree_removal(checkout.id).unwrap();
+}

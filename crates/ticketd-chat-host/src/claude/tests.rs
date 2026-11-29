@@ -1223,7 +1223,7 @@ async fn the_built_bridge_answers_hello() {
     assert!(event["sdk_claude_code_version"].is_string());
     // Closing its input makes the bridge exit.
     drop(io.stdin);
-    assert_eq!(io.child.wait().await, Some(0));
+    assert_eq!(io.child.wait().await.unwrap(), Some(0));
 }
 
 #[test]

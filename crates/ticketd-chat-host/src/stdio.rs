@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use ticketd_core::ManagedWorktreeUse;
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt,
 };
@@ -24,6 +25,16 @@ pub(crate) const MAX_STDERR_TAIL_BYTES: usize = 8 * 1024;
 const MAX_VERSION_OUTPUT_BYTES: usize = 64 * 1024;
 const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
+tokio::task_local! {
+    /// Carries the supervisor's admission to the real child owner, including a
+    /// child spawned before an adapter's handshake fails.
+    pub(crate) static OPENING_WORKTREE: Option<ManagedWorktreeUse>;
+}
+
+pub(crate) fn opening_worktree_use() -> Option<ManagedWorktreeUse> {
+    OPENING_WORKTREE.try_with(Clone::clone).ok().flatten()
+}
+
 pub(crate) type Reader = Box<dyn AsyncRead + Send + Unpin>;
 pub(crate) type Writer = Box<dyn AsyncWrite + Send + Unpin>;
 
@@ -31,7 +42,7 @@ pub(crate) type Writer = Box<dyn AsyncWrite + Send + Unpin>;
 #[async_trait]
 pub(crate) trait ChildProcess: Send {
     /// Waits for the process to exit. Repeated calls report the same exit code.
-    async fn wait(&mut self) -> Option<i32>;
+    async fn wait(&mut self) -> io::Result<Option<i32>>;
     async fn kill(&mut self);
 }
 
@@ -320,13 +331,14 @@ pub(crate) fn spawn_configured(
     if let Some(recording) = recording {
         command.current_dir(recording.work());
     }
-    let mut child = command.spawn()?;
+    let mut process = Process::new(command.spawn()?, opening_worktree_use());
+    let child = process.child()?;
     let missing = || io::Error::other("the process has no standard streams");
     let io = Io {
         stdin: Box::new(child.stdin.take().ok_or_else(missing)?),
         stdout: Box::new(child.stdout.take().ok_or_else(missing)?),
         stderr: child.stderr.take().map(|stderr| Box::new(stderr) as Reader),
-        child: Box::new(Process(child)),
+        child: Box::new(process),
     };
     #[cfg(all(debug_assertions, unix))]
     if let Some(recording) = recording {
@@ -457,17 +469,59 @@ fn hide_console(command: &mut Command) {
     let _ = command;
 }
 
-struct Process(Child);
+pub(crate) struct Process {
+    child: Option<Child>,
+    worktree_use: Option<ManagedWorktreeUse>,
+}
+
+impl Process {
+    pub(crate) fn new(child: Child, worktree_use: Option<ManagedWorktreeUse>) -> Self {
+        Self {
+            child: Some(child),
+            worktree_use,
+        }
+    }
+
+    pub(crate) fn child(&mut self) -> io::Result<&mut Child> {
+        self.child
+            .as_mut()
+            .ok_or_else(|| io::Error::other("the child process is unavailable"))
+    }
+
+    pub(crate) async fn exit_status(&mut self) -> io::Result<std::process::ExitStatus> {
+        let status = self.child()?.wait().await?;
+        self.worktree_use = None;
+        Ok(status)
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        // An adapter can lose contact or fail its open after spawning. Keep the
+        // shared claim in the reaper even if nobody still owns its protocol pipes.
+        let (Some(usage), Some(mut child)) = (self.worktree_use.take(), self.child.take()) else {
+            return;
+        };
+        let _ = child.start_kill();
+        tokio::spawn(async move {
+            let _usage = usage;
+            while child.wait().await.is_err() {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        });
+    }
+}
 
 #[async_trait]
 impl ChildProcess for Process {
-    async fn wait(&mut self) -> Option<i32> {
-        self.0.wait().await.ok().and_then(|status| status.code())
+    async fn wait(&mut self) -> io::Result<Option<i32>> {
+        Ok(self.exit_status().await?.code())
     }
 
     async fn kill(&mut self) {
-        // A process that already exited needs no kill.
-        let _ = self.0.kill().await;
+        if let Ok(child) = self.child() {
+            let _ = child.start_kill();
+        }
     }
 }
 
@@ -511,8 +565,8 @@ async fn close_process(
         child.lock().await.wait().await
     });
     match exited.await {
-        Ok(exit_code) => Some(exit_code),
-        Err(_) => {
+        Ok(Ok(exit_code)) => Some(exit_code),
+        Ok(Err(_)) | Err(_) => {
             child.lock().await.kill().await;
             None
         }
@@ -556,7 +610,9 @@ pub(crate) async fn runtime_lost(
     *stdin.lock().await = None;
     let exit_code = timeout(EXIT_OBSERVATION, async { child.lock().await.wait().await })
         .await
-        .unwrap_or(None);
+        .ok()
+        .and_then(Result::ok)
+        .flatten();
     EventKind::RuntimeLost {
         exit_code,
         diagnostics: stderr.readable(),
@@ -835,7 +891,7 @@ mod tests {
                     io.stdout.read_to_end(&mut echoed).await.expect("receive");
                     assert_eq!(echoed, prompt);
                     drop(io.stdout);
-                    assert_eq!(io.child.wait().await, Some(0));
+                    assert_eq!(io.child.wait().await.unwrap(), Some(0));
 
                     let deadline = std::time::Instant::now() + Duration::from_secs(2);
                     while pending.exists() && std::time::Instant::now() < deadline {
@@ -913,7 +969,7 @@ mod tests {
                     io.stdout.read_to_end(&mut echoed).await.expect("receive");
                     assert_eq!(echoed, STIMULUS);
                     drop(io.stdout);
-                    assert_eq!(io.child.wait().await, Some(0));
+                    assert_eq!(io.child.wait().await.unwrap(), Some(0));
                 }
                 if mode == "enabled" {
                     std::fs::hard_link(&workspace, directory.join("linked-workspace.sqlite3"))

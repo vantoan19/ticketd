@@ -54,10 +54,13 @@ struct ScriptedChild {
 
 #[async_trait]
 impl ChildProcess for ScriptedChild {
-    async fn wait(&mut self) -> Option<i32> {
+    async fn wait(&mut self) -> std::io::Result<Option<i32>> {
         let mut exit = self.exit.subscribe();
-        let code = exit.wait_for(Option::is_some).await;
-        code.ok().and_then(|code| *code).flatten()
+        let code = exit
+            .wait_for(Option::is_some)
+            .await
+            .map_err(std::io::Error::other)?;
+        Ok(code.flatten())
     }
 
     /// A killed process exits without a code.

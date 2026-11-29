@@ -202,6 +202,7 @@ struct FinishedOpen {
 
 struct Runtime {
     generation: RuntimeGeneration,
+    worktree_use: Option<ticketd_core::ManagedWorktreeUse>,
     /// Unique per process, so record IDs derived from native IDs never collide with
     /// those of an earlier runtime or an earlier run of ticketd.
     run: String,
@@ -236,6 +237,7 @@ enum QueueStart {
 
 struct Opening {
     generation: RuntimeGeneration,
+    worktree_use: Option<ticketd_core::ManagedWorktreeUse>,
     origin: ChatSessionOrigin,
     native_session: Option<NativeSessionId>,
     preamble: Option<String>,
@@ -2593,6 +2595,26 @@ impl Supervisor {
             }
             return;
         };
+        let folder = PathBuf::from(&chat.execution_folder);
+        let worktree_use = match self.core(|core| core.acquire_managed_worktree_use(&folder)) {
+            Ok(usage) => usage,
+            Err(error) => {
+                let problem = Problem {
+                    kind: crate::ProblemKind::Other,
+                    message: error.to_string(),
+                    detail: None,
+                    resets_at: None,
+                };
+                self.pause(ChatProblem::OpenFailed {
+                    problem: problem.clone(),
+                    native_resume: origin == ChatSessionOrigin::NativeResume,
+                });
+                if let Some(reply) = reply {
+                    let _ = reply.send(Err(HostError::Harness(problem)));
+                }
+                return;
+            }
+        };
         // Read for every session. A resumed native session is given it only when it
         // differs from what the Chat's sessions were last given (see `on_opened`).
         let source = self.context.clone();
@@ -2613,7 +2635,7 @@ impl Supervisor {
         let mut request = OpenRequest {
             generation,
             chat_id: chat.id.clone(),
-            working_directory: PathBuf::from(&chat.execution_folder),
+            working_directory: folder,
             // The person's picks for this session, new or resumed; what the Chat ran
             // with before is in `recorded_settings`.
             settings: self.start_settings.clone(),
@@ -2629,6 +2651,7 @@ impl Supervisor {
         let open_done = self.open_done.clone();
         let chat_span = self.span.clone();
         let lifecycle = self.lifecycle.clone();
+        let worker_use = worktree_use.clone();
         let worker = tokio::spawn(
             async move {
                 // Reading the context runs the CLI and can take seconds: off the async threads.
@@ -2646,7 +2669,9 @@ impl Supervisor {
                     return;
                 }
                 let chat_id = request.chat_id.clone();
-                let result = adapter.open(request).await;
+                let result = crate::stdio::OPENING_WORKTREE
+                    .scope(worker_use.clone(), adapter.open(request))
+                    .await;
                 let (accepted, received) = oneshot::channel();
                 let runtime = result.as_ref().ok().map(|opened| opened.runtime.clone());
                 let _ = open_done.send(FinishedOpen {
@@ -2661,7 +2686,7 @@ impl Supervisor {
                     if let Some(runtime) = runtime
                         && bounded_close(runtime.as_ref()).await.is_some()
                     {
-                        lifecycle.retire_runtime(&chat_id, runtime, true);
+                        lifecycle.retire_runtime(&chat_id, runtime, true, worker_use);
                     }
                     lifecycle.release_pending_open_cleanup(&chat_id);
                     let _ = done.send(Done::OpenCleanupComplete);
@@ -2671,6 +2696,7 @@ impl Supervisor {
         );
         self.opening = Some(Opening {
             generation,
+            worktree_use,
             origin,
             native_session,
             preamble,
@@ -2767,7 +2793,11 @@ impl Supervisor {
             let _ = self.settle_runtime_loss();
             return None;
         };
-        let (handle, generation) = (runtime.handle.clone(), runtime.generation);
+        let (handle, generation, worktree_use) = (
+            runtime.handle.clone(),
+            runtime.generation,
+            runtime.worktree_use.clone(),
+        );
         if let Some(active) = &self.active {
             let request = InterruptRequest {
                 generation,
@@ -2805,9 +2835,13 @@ impl Supervisor {
         }
         self.runtime_gone(TurnEnding::StoppedByTicketd(why), false);
         if let Some(reason) = &unconfirmed {
-            if permission_restart || self.unattended.is_some() {
-                self.lifecycle
-                    .retire_runtime(&self.chat_id, handle, self.unattended.is_some());
+            if permission_restart || self.unattended.is_some() || worktree_use.is_some() {
+                self.lifecycle.retire_runtime(
+                    &self.chat_id,
+                    handle,
+                    self.unattended.is_some() || worktree_use.is_some(),
+                    worktree_use,
+                );
             }
             if permission_restart {
                 self.notice(
@@ -2925,12 +2959,16 @@ impl Supervisor {
         self.keep_unanswered_permission();
         self.record(Vec::new());
         if let Some(runtime) = self.runtime.take()
-            && self.unattended.is_some()
             && !self.closing
+            && (self.unattended.is_some() || runtime.worktree_use.is_some())
         {
-            // Shutdown still needs to confirm the agent exited after event loss.
-            self.lifecycle
-                .retire_runtime(&self.chat_id, runtime.handle, true);
+            // Losing the protocol does not prove the process has exited.
+            self.lifecycle.retire_runtime(
+                &self.chat_id,
+                runtime.handle,
+                true,
+                runtime.worktree_use,
+            );
         }
         if self.closing {
             // `stop_runtime` settles what was open, with its own reason.
@@ -3638,6 +3676,7 @@ impl Supervisor {
                 };
                 self.runtime = Some(Runtime {
                     generation,
+                    worktree_use: opening.worktree_use,
                     run: Uuid::new_v4().to_string(),
                     handle: opened.runtime,
                     events: opened.events,
@@ -5646,7 +5685,7 @@ mod tests {
         let runtime = supervisor.runtime.take().unwrap();
         let lifecycle = supervisor.lifecycle.clone();
         lifecycle.hold_pending_open_cleanup(&chat.id);
-        lifecycle.retire_runtime(&chat.id, runtime.handle, true);
+        lifecycle.retire_runtime(&chat.id, runtime.handle, true, None);
         lifecycle.release_pending_open_cleanup(&chat.id);
 
         let (send, mut reply) = oneshot::channel();
