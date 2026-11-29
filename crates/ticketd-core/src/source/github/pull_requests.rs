@@ -33,7 +33,7 @@ fragment CheckFields on StatusCheckRollupContextConnection {
   nodes {
     __typename
     ... on CheckRun {
-      id name externalId status conclusion permalink startedAt
+      id name status conclusion permalink startedAt
       checkSuite {
         app { id slug }
         createdAt updatedAt
@@ -577,7 +577,6 @@ enum CheckContext {
     CheckRun {
         id: String,
         name: String,
-        external_id: Option<String>,
         status: String,
         conclusion: Option<String>,
         permalink: Option<Value>,
@@ -632,10 +631,6 @@ enum CheckIdentity<'a> {
         event: Option<&'a str>,
         name: &'a str,
     },
-    App {
-        app: &'a str,
-        external_id: &'a str,
-    },
     StatusContext(&'a str),
 }
 
@@ -649,26 +644,20 @@ impl CheckContext {
     fn identity(&self) -> Option<CheckIdentity<'_>> {
         match self {
             Self::CheckRun {
-                name,
-                external_id,
-                check_suite,
-                ..
+                name, check_suite, ..
             } => {
                 let suite = check_suite.as_ref()?;
                 let app = &suite.app.as_ref()?.id;
-                match &suite.workflow_run {
-                    Some(run) => Some(CheckIdentity::Workflow {
-                        app,
-                        workflow: &run.workflow.id,
-                        execution: run.run_number,
-                        event: run.event.as_deref(),
-                        name,
-                    }),
-                    None => Some(CheckIdentity::App {
-                        app,
-                        external_id: external_id.as_deref().filter(|id| !id.is_empty())?,
-                    }),
-                }
+                // Integrators can reuse an external reference across separate
+                // checks, even when the checks have the same name.
+                let run = suite.workflow_run.as_ref()?;
+                Some(CheckIdentity::Workflow {
+                    app,
+                    workflow: &run.workflow.id,
+                    execution: run.run_number,
+                    event: run.event.as_deref(),
+                    name,
+                })
             }
             Self::StatusContext { context, .. } => Some(CheckIdentity::StatusContext(context)),
         }

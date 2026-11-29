@@ -638,7 +638,7 @@ function pullRequest(value: string, sources: readonly SourceEntry[]) {
     return null;
   }
   if (
-    url.protocol !== "https:" ||
+    (url.protocol !== "https:" && url.protocol !== "http:") ||
     url.username ||
     url.password ||
     url.search ||
@@ -658,14 +658,15 @@ function pullRequest(value: string, sources: readonly SourceEntry[]) {
     return null;
   const recognized =
     (url.host === "github.com" && segment === "pull") ||
-    sources.some(({ connector }) => {
-      const link = connector.presentation?.pull_request_link;
-      return (
-        link &&
-        link.host === url.host &&
-        link.segment === segment?.toLowerCase()
-      );
-    });
+    (url.protocol === "https:" &&
+      sources.some(({ connector }) => {
+        const link = connector.presentation?.pull_request_link;
+        return (
+          link &&
+          link.host === url.host &&
+          link.segment === segment?.toLowerCase()
+        );
+      }));
   return recognized
     ? { repository: `${owner}/${project}`, number, host: url.host }
     : null;

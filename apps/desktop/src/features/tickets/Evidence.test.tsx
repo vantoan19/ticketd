@@ -247,6 +247,20 @@ test("Add evidence stays disabled with its reason until name and evidence are fi
   ).toBeTruthy();
 });
 
+test("pasting an HTTP GitHub pull request link recognizes it as watchable", () => {
+  render(<OpenEvidence reference="T-KQ1" />);
+  fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
+  fireEvent.change(screen.getByLabelText("Pull request URL"), {
+    target: { value: "http://github.com/example/app/pull/42" },
+  });
+  expect(screen.getByLabelText("Name")).toHaveProperty("value", "PR #42");
+  expect(
+    screen.getByText(
+      "After saving, Ticketd checks this pull request with your GitHub CLI login.",
+    ),
+  ).toBeTruthy();
+});
+
 test("Cancel discards the draft but Escape keeps it", async () => {
   render(<OpenEvidence reference="T-KQ1" />);
   fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));

@@ -68,6 +68,64 @@ const HEAD_SHA: &str = "a111111111111111111111111111111111111111";
 const MERGE_SHA: &str = "b222222222222222222222222222222222222222";
 const NEXT_SHA: &str = "c333333333333333333333333333333333333333";
 
+#[test]
+fn http_github_evidence_is_watched_with_its_https_equivalent() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let http = "http://github.com:80/upstream/repo/pull/5/files?diff=split#diff-a";
+    for value in [
+        http,
+        "http://git.example.com/upstream/repo/pull/5",
+        "http://github.com:8080/upstream/repo/pull/5",
+        "http://user:password@github.com/upstream/repo/pull/5",
+        "http://github.com/upstream/repo/issues/5",
+    ] {
+        workspace
+            .add_evidence(
+                &ticket.reference,
+                EvidenceInput {
+                    kind: EvidenceKind::PullRequest,
+                    name: "Saved link".into(),
+                    value: value.into(),
+                    editing_agent: None,
+                },
+            )
+            .unwrap();
+    }
+
+    let page = workspace
+        .evidence_view_page(&ticket.reference, 10, 0)
+        .unwrap();
+    assert_eq!(page.ordinary_total, 4);
+    assert_eq!(page.pull_requests.len(), 1);
+    let link = &page.pull_requests[0];
+    assert_eq!(link.evidence.len(), 2);
+    assert!(link.evidence.iter().any(|item| item.value == http));
+    let connector = github("fixture", |request: &HttpRequest| {
+        if request.url == "https://api.github.com/user" {
+            return Ok(json_response(json!({"login": "reader", "id": 41})));
+        }
+        assert_eq!(request.url, "https://api.github.com/graphql");
+        let body: Value = serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+        assert_eq!(
+            body["variables"],
+            json!({"owner": "upstream", "name": "repo", "number": 5})
+        );
+        Ok(pull_request_response(Value::Null))
+    });
+    let watches = workspace
+        .read_linked_pull_requests(
+            &ticket.reference,
+            GithubPullRequestRead::Refresh,
+            &connector,
+        )
+        .unwrap();
+    assert_eq!(watches.len(), 1);
+    assert_eq!(watches[0].key, link.key);
+    assert!(watches[0].observation.is_some());
+}
+
 fn linked_ticket(workspace: &mut Workspace) -> Ticket {
     let ticket = workspace.create_ticket("Work").unwrap();
     workspace
@@ -407,6 +465,55 @@ fn a_rerun_supersedes_its_old_failure_without_hiding_same_named_checks() {
             "third-party"
         ]
     );
+}
+
+#[test]
+fn an_external_build_reference_does_not_supersede_distinct_checks() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let connector = github("fixture", |request: &HttpRequest| {
+        if request.url.ends_with("/user") {
+            return Ok(json_response(json!({"login": "reader", "id": 41})));
+        }
+        let run = |id, name, started, conclusion| {
+            json!({
+                "__typename": "CheckRun", "id": id, "name": name, "externalId": "build-123",
+                "status": "COMPLETED", "conclusion": conclusion, "permalink": null,
+                "startedAt": started, "checkSuite": {"app": {"id": "ci-app"}}
+            })
+        };
+        Ok(pull_request_response(json!({
+            "oid": MERGE_SHA,
+            "statusCheckRollup": rollup(&[
+                run("test", "Test", "2026-11-29T09:05:00Z", "FAILURE"),
+                run("lint-linux", "Lint", "2026-11-29T09:10:00Z", "SUCCESS"),
+                run("lint-macos", "Lint", "2026-11-29T09:15:00Z", "SUCCESS"),
+            ])
+        })))
+    });
+    let watches = workspace
+        .read_linked_pull_requests(
+            &ticket.reference,
+            GithubPullRequestRead::Refresh,
+            &connector,
+        )
+        .unwrap();
+    let checks = watches[0]
+        .observation
+        .as_ref()
+        .unwrap()
+        .checks
+        .as_ref()
+        .unwrap();
+    assert_eq!(checks.status, GithubPullRequestCheckStatus::Failed);
+    let mut visible = checks
+        .items
+        .iter()
+        .map(|check| check.id.as_str())
+        .collect::<Vec<_>>();
+    visible.sort_unstable();
+    assert_eq!(visible, ["lint-linux", "lint-macos", "test"]);
 }
 
 #[test]

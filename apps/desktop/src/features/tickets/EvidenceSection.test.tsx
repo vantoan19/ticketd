@@ -15,13 +15,19 @@ import type { GithubPullRequestWatch } from "@/lib/api/github-pull-requests";
 import { OpenEvidence } from "./evidence-test-support";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
+const opener = vi.hoisted(() => ({ openUrl: vi.fn(async () => {}) }));
 vi.mock("@tauri-apps/api/core", () => bridge);
 vi.mock("@tauri-apps/api/event", () => ({ listen: bridge.listen }));
+vi.mock("@tauri-apps/plugin-opener", () => ({
+  ...opener,
+  revealItemInDir: vi.fn(),
+}));
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
   bridge.invoke.mockReset();
   bridge.listen.mockReset();
+  opener.openUrl.mockClear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -79,7 +85,7 @@ test("keeps authored PR evidence usable when access is lost during a refresh", a
     id: "a",
     kind: "pull_request",
     name: "Saved pull request",
-    value: "https://github.com/upstream/repo/pull/5",
+    value: "http://github.com:80/upstream/repo/pull/5/files?diff=split#diff-a",
     editing_agent: null,
     created_at: time,
     updated_at: time,
@@ -191,8 +197,14 @@ test("keeps authored PR evidence usable when access is lost during a refresh", a
   expect(screen.queryByText("Verified private title")).toBeNull();
   expect(screen.queryByText("Draft")).toBeNull();
   expect(screen.getByText(/reader.*can’t read this pull request/)).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Open on GitHub" })).toBeTruthy();
   expect(document.activeElement).toBe(refresh);
+  for (const name of ["Open Saved pull request on GitHub", "Open on GitHub"]) {
+    fireEvent.click(screen.getByRole("button", { name }));
+  }
+  expect(opener.openUrl.mock.calls).toEqual([
+    ["https://github.com/upstream/repo/pull/5/files?diff=split#diff-a"],
+    ["https://github.com/upstream/repo/pull/5/files?diff=split#diff-a"],
+  ]);
   await waitFor(() => expect(finishRevalidation).toBeDefined());
   await act(async () => finishRevalidation?.());
 
