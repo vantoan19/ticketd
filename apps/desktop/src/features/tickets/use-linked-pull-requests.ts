@@ -53,11 +53,17 @@ function mergeConcurrentWatches(cached: Watches, refreshed: Watches) {
       watches.set(id, fromCache.problem ? fromCache : fromRefresh);
       recheck = true;
     } else {
-      // A completed refresh wins a timestamp tie with its staged cache entry.
-      const cachedIsNewer = checkedLater(
-        fromCache.observation.last_checked_at,
-        fromRefresh.observation.last_checked_at,
-      );
+      // The cache orders attempts even if the wall clock moves backwards.
+      // A completed refresh wins a tie with its staged cache entry.
+      const cacheOrder = fromCache.attempt_order;
+      const refreshOrder = fromRefresh.attempt_order;
+      const cachedIsNewer =
+        cacheOrder != null && refreshOrder != null
+          ? BigInt(cacheOrder) > BigInt(refreshOrder)
+          : checkedLater(
+              fromCache.observation.last_checked_at,
+              fromRefresh.observation.last_checked_at,
+            );
       watches.set(id, cachedIsNewer ? fromCache : fromRefresh);
     }
   }

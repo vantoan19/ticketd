@@ -397,9 +397,18 @@ test("discloses check details for the current revision while the review stays in
   expect(screen.queryByRole("list", { name: "Reported checks" })).toBeNull();
 });
 
-test.each(["cache", "refresh"] as const)(
-  "retains the latest observation for each pull request when %s finishes first",
-  async (first) => {
+test.each([
+  { first: "cache", timeOrder: "submillisecond timestamps", corrected: false },
+  {
+    first: "refresh",
+    timeOrder: "submillisecond timestamps",
+    corrected: false,
+  },
+  { first: "cache", timeOrder: "a corrected wall clock", corrected: true },
+  { first: "refresh", timeOrder: "a corrected wall clock", corrected: true },
+] as const)(
+  "retains the latest observation for each pull request with $timeOrder when $first finishes first",
+  async ({ first, corrected }) => {
     const time = "2026-11-29T10:00:00Z";
     const links = [5, 6].map((number) => ({
       key: { repository: "upstream/repo", number },
@@ -419,9 +428,11 @@ test.each(["cache", "refresh"] as const)(
       number: number,
       title: string,
       checked = time,
+      order?: string,
     ): GithubPullRequestWatch {
       return {
         key: { repository: "upstream/repo", number },
+        attempt_order: order,
         observation: {
           title,
           state: "open",
@@ -434,11 +445,21 @@ test.each(["cache", "refresh"] as const)(
     }
     const initial = [watch(5, "Cached five"), watch(6, "Cached six")] as const;
     const afterProgress = [
-      watch(5, "Current five", "2026-11-29T10:01:00.1239Z"),
+      watch(
+        5,
+        "Current five",
+        corrected ? "2026-11-29T09:59:00Z" : "2026-11-29T10:01:00.1239Z",
+        corrected ? "9007199254740993" : undefined,
+      ),
       initial[1],
     ];
     const afterRefresh = [
-      watch(5, "Older five", "2026-11-29T10:01:00.1231Z"),
+      watch(
+        5,
+        "Older five",
+        "2026-11-29T10:01:00.1231Z",
+        corrected ? "9007199254740992" : undefined,
+      ),
       watch(6, "Current six", "2026-11-29T10:01:00Z"),
     ];
     let observationsChanged: (() => void) | undefined;

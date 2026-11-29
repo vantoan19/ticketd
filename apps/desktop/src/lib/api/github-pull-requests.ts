@@ -76,6 +76,7 @@ const checksSchema = z.object({
 
 const watchSchema = z.object({
   key: githubPullRequestSchema,
+  attempt_order: z.string().regex(/^\d+$/).nullish(),
   observation: z
     .object({
       title: z.string(),
