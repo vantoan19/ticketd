@@ -194,7 +194,27 @@ jobs:
       - run: cargo install tauri-driver --version 2.1.0 --locked
       - name: Run native tagging against WebView2
         shell: pwsh
-        run: ./tests/native/tagging-windows.ps1
+        run: |
+          # WebView2 150+ discards EdgeDriver's startup flags in elevated hosts.
+          # https://github.com/tauri-apps/wry/issues/1782
+          $gsudoDir = Join-Path $env:RUNNER_TEMP 'gsudo-2.6.1'
+          New-Item -ItemType Directory $gsudoDir | Out-Null
+          $archive = Join-Path $gsudoDir 'gsudo.portable.zip'
+          Invoke-WebRequest -Uri 'https://github.com/gerardog/gsudo/releases/download/v2.6.1/gsudo.portable.zip' -OutFile $archive
+          $expected = '21130bf178d7b9891207f00bff56f05b6b363ce9cec7b2d084e45fb12ee51f44'
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) { throw 'gsudo SHA256 mismatch.' }
+          Expand-Archive $archive $gsudoDir
+
+          $account = [Security.Principal.WindowsIdentity]::GetCurrent()
+          $grant = '*{0}:(OI)(CI)M' -f $account.User.Value
+          icacls $env:GITHUB_WORKSPACE /grant $grant
+          if ($LASTEXITCODE -ne 0) { throw 'Could not make the QA checkout writable at medium integrity.' }
+          $env:TICKETD_SMOKE_DATA = Join-Path $env:RUNNER_TEMP ('tagging-' + [guid]::NewGuid())
+          New-Item -ItemType Directory $env:TICKETD_SMOKE_DATA | Out-Null
+          icacls $env:TICKETD_SMOKE_DATA /grant $grant
+          if ($LASTEXITCODE -ne 0) { throw 'Could not make the QA fixture folder writable at medium integrity.' }
+          & (Join-Path $gsudoDir 'x64/gsudo.exe') --integrity Medium pwsh -NoProfile -File ./tests/native/tagging-windows.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Windows native tagging exited with status $LASTEXITCODE." }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:

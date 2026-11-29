@@ -7,6 +7,7 @@ const {
   TICKETD_SMOKE_CLI: cli,
   TICKETD_SMOKE_DESKTOP: application,
   TICKETD_TEST_WORKSPACE: workspace,
+  TICKETD_SMOKE_WEBVIEW_PROFILE: userDataFolder,
 } = process.env;
 const seedOnly = process.argv[2] === "--seed-only";
 assert(process.argv.length === (seedOnly ? 3 : 2), "Expected only --seed-only");
@@ -135,8 +136,11 @@ if (seedOnly) process.exit(0);
 
 const { remote } = await import("webdriverio");
 const controls = 'nav[aria-label="Workspace controls"]';
-const reader = 'article[aria-label="Document reader"]';
+// The opening state is a separate article with an accessible label.
+const reader = "article.document-workspace";
 const details = 'aside[aria-label="Details"] section[aria-label="Tags"]';
+const documentTagTrigger = `${reader} .document-tag-controls button[aria-haspopup="dialog"]`;
+const fileTagTrigger = `${details} button[aria-haspopup="dialog"]`;
 const groupForm = "input#ticket-tag-group-name";
 const picker = '[role="dialog"][aria-label="Edit tags"]';
 const tagSearch = `${picker} input[role="combobox"]`;
@@ -145,8 +149,8 @@ const tagOverflowButton = 'button[aria-label^="Show "][aria-label$=" tags"]';
 const filterDialog = '[role="dialog"][aria-label="Filters"]';
 const timeout = 15000;
 
-const named = (role, label) =>
-  `//*[@role="${role}" and normalize-space(.)="${label}"]`;
+const named = (role, label, dialog) =>
+  `${dialog ? `//*[@role="dialog" and @aria-label="${dialog}"]` : ""}//*[@role="${role}" and normalize-space(.)="${label}"]`;
 const settingsPage = (id) =>
   `nav[aria-label="Settings sections"] button[data-responsive-navigation="settings-section:${id}"]`;
 
@@ -154,7 +158,11 @@ const settingsPage = (id) =>
 const documentRow = (id = fixture.document) =>
   `button[data-document-row="${id}"]`;
 const fileRow = (name = unusedImage) =>
-  `section[aria-label="Files"] li[data-library-tag-row] button[aria-label="${name}"]`;
+  `section[aria-label="Files"] ${fileRowButton(name)}`;
+const fileRowButton = (name) =>
+  `button[data-attachment-id][aria-label="${name}"]`;
+const fileTag = (name) =>
+  `//aside[@aria-label="Details"]//section[@aria-label="Tags"]//*[@data-tag-size="property" and normalize-space(.)="${name}"]`;
 
 async function visible(browser, selector, shown = true) {
   const element = await browser.$(selector);
@@ -169,6 +177,22 @@ async function click(browser, selector) {
     { timeout, timeoutMsg: `Could not click ${selector}` },
   );
   await element.click();
+}
+
+async function waitForFocus(browser, element, timeoutMsg) {
+  await browser.waitUntil(() => element.isFocused(), { timeout, timeoutMsg });
+}
+
+async function openTagPicker(browser, trigger, label) {
+  const button = await visible(browser, trigger);
+  await browser.waitUntil(async () => (await button.getText()) === label, {
+    timeout,
+    timeoutMsg: `The tag picker trigger should say ${label}`,
+  });
+  await click(browser, trigger);
+  const input = await visible(browser, tagSearch);
+  await waitForFocus(browser, input, "The tag picker should focus its search");
+  return input;
 }
 
 async function expectTags(browser, collection, id, names) {
@@ -192,9 +216,18 @@ async function withDesktop(scenario) {
     hostname: "127.0.0.1",
     port: 4444,
     logLevel: "error",
-    capabilities: { "tauri:options": { application } },
+    // A failed session can leave an app process and its WebView2 profile open.
+    connectionRetryCount: 0,
+    capabilities: {
+      "tauri:options": {
+        application,
+        ...(userDataFolder && { webviewOptions: { userDataFolder } }),
+      },
+    },
   });
   try {
+    const viewport = await browser.execute(() => [innerWidth, innerHeight]);
+    console.log(`Native viewport ${viewport.join(" × ")}`);
     await scenario(browser);
   } catch (error) {
     try {
@@ -278,8 +311,9 @@ async function selectFilters(browser, dimensions) {
   await click(browser, 'button[aria-label="Filters"]');
   await visible(browser, filterDialog);
   for (const [dimension, ...choices] of dimensions) {
-    await click(browser, named("option", dimension));
-    for (const choice of choices) await click(browser, named("option", choice));
+    await click(browser, named("option", dimension, "Filters"));
+    for (const choice of choices)
+      await click(browser, named("option", choice, "Filters"));
     if (choices.length)
       await click(browser, `${filterDialog} button[aria-label="All filters"]`);
   }
@@ -296,7 +330,9 @@ async function clearFilters(browser) {
 
 async function groupBy(browser, label) {
   await click(browser, 'button[aria-label="Display"]');
-  await click(browser, named("menuitemradio", label));
+  const option = named("menuitemradio", label);
+  await click(browser, option);
+  await visible(browser, option, false);
 }
 
 async function expectGroupedRows(browser, library, total, row, count) {
@@ -382,7 +418,7 @@ async function checkFileBrowsing(browser) {
     browser,
     "Files",
     "1 file",
-    `button[aria-label="${linkedImage}"]`,
+    fileRowButton(linkedImage),
     2,
   );
   await expectImage(browser, linkedImage);
@@ -391,7 +427,7 @@ async function checkFileBrowsing(browser) {
     browser,
     "Files",
     "0 files",
-    `button[aria-label="${linkedImage}"]`,
+    fileRowButton(linkedImage),
     0,
   );
   await searchLibrary(browser, "files", "diagram");
@@ -399,7 +435,7 @@ async function checkFileBrowsing(browser) {
     browser,
     "Files",
     "1 file",
-    `button[aria-label="${linkedImage}"]`,
+    fileRowButton(linkedImage),
     2,
   );
   await browser.saveScreenshot("native-tagging-file-filter-dark.png");
@@ -431,7 +467,7 @@ async function checkOverflow(browser) {
   await browser.saveScreenshot("native-tagging-document-overflow-light.png");
   await browser.keys(["Escape"]);
   await visible(browser, overflow, false);
-  assert(await more.isFocused(), "Closing overflow did not return focus");
+  await waitForFocus(browser, more, "Closing overflow did not return focus");
   await more.waitForClickable({ timeout });
   await more.click();
   await visible(browser, overflow);
@@ -462,6 +498,7 @@ async function openFileDetails(browser) {
       browser,
       'section[aria-label="File preview"] button[aria-label="Details"]',
     );
+  await visible(browser, details);
 }
 
 await withDesktop(async (browser) => {
@@ -471,16 +508,10 @@ await withDesktop(async (browser) => {
   await checkOverflow(browser);
   await click(browser, documentRow());
 
-  const editTrigger = `//article[@aria-label="Document reader"]//button[normalize-space(.)="Edit tags"]`;
-  await click(browser, editTrigger);
-  const search = await visible(browser, tagSearch);
-  await browser.waitUntil(() => search.isFocused(), {
-    timeout,
-    timeoutMsg: "The Document picker should focus its search",
-  });
-  await visible(browser, named("option", original));
+  const search = await openTagPicker(browser, documentTagTrigger, "Edit tags");
+  await visible(browser, named("option", original, "Edit tags"));
   await search.setValue(replacement);
-  await visible(browser, named("option", replacement));
+  await visible(browser, named("option", replacement, "Edit tags"));
   await browser.keys(["ArrowDown"]);
   await browser.keys(["Enter"]);
   await expectTags(browser, "document", fixture.document, revisedTags);
@@ -493,8 +524,15 @@ await withDesktop(async (browser) => {
     `${reader} button[aria-label="Remove tag ${original}"]`,
     false,
   );
-  await search.clearValue();
-  await click(browser, named("option", "No qa stage"));
+  // Let the controlled field receive a native input event when clearing it.
+  await waitForFocus(
+    browser,
+    search,
+    "Typing a tag should retain search focus",
+  );
+  await browser.keys(["Control", "a"]);
+  await browser.keys(["Backspace"]);
+  await click(browser, named("option", "No qa stage", "Edit tags"));
   await expectTags(browser, "document", fixture.document, ordinary);
   await visible(
     browser,
@@ -503,8 +541,9 @@ await withDesktop(async (browser) => {
   );
   await browser.keys(["Escape"]);
   await visible(browser, picker, false);
-  assert(
-    await (await browser.$(editTrigger)).isFocused(),
+  await waitForFocus(
+    browser,
+    await browser.$(documentTagTrigger),
     "Closing the picker did not return focus",
   );
   console.log(
@@ -515,11 +554,8 @@ await withDesktop(async (browser) => {
   await setTheme(browser, "Dark");
   await checkFileBrowsing(browser);
   await openFileDetails(browser);
-  await click(
-    browser,
-    `//aside[@aria-label="Details"]//button[normalize-space(.)="Add tags"]`,
-  );
-  await click(browser, named("option", original));
+  await openTagPicker(browser, fileTagTrigger, "Add tags");
+  await click(browser, named("option", original, "Edit tags"));
   await expectTags(browser, "attachment", fixture.unusedImage, [original]);
   await browser.keys(["Escape"]);
   await visible(browser, picker, false);
@@ -529,15 +565,8 @@ await withDesktop(async (browser) => {
   assert.deepEqual(run("attachment", "tags", fixture.unusedImage), [
     replacement,
   ]);
-  await visible(
-    browser,
-    `//aside[@aria-label="Details"]//*[text()="${replacement}"]`,
-  );
-  await visible(
-    browser,
-    `//aside[@aria-label="Details"]//*[text()="${original}"]`,
-    false,
-  );
+  await visible(browser, fileTag(replacement));
+  await visible(browser, fileTag(original), false);
   await expectImage(browser, unusedImage);
   await browser.saveScreenshot("native-tagging-file-details-dark.png");
   console.log(
@@ -547,16 +576,11 @@ await withDesktop(async (browser) => {
 
 await withDesktop(async (browser) => {
   await openFileDetails(browser);
-  await visible(
-    browser,
-    `//aside[@aria-label="Details"]//*[text()="${replacement}"]`,
-  );
-  await click(
-    browser,
-    `//aside[@aria-label="Details"]//button[normalize-space(.)="Edit tags"]`,
-  );
-  await click(browser, named("option", "No qa stage"));
+  await visible(browser, fileTag(replacement));
+  await openTagPicker(browser, fileTagTrigger, "Edit tags");
+  await click(browser, named("option", "No qa stage", "Edit tags"));
   await expectTags(browser, "attachment", fixture.unusedImage, []);
+  await visible(browser, fileTag(replacement), false);
   console.log(
     "File tags remained visible after desktop reopen and could be cleared from Details",
   );
