@@ -2,6 +2,9 @@
 //! the status model, through the shared-core interface against the fake storage.
 #![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
 
+#[path = "support/old_workspace.rs"]
+mod old_workspace;
+
 use std::io::Cursor;
 use std::path::PathBuf;
 
