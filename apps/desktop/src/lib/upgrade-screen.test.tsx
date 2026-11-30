@@ -95,6 +95,8 @@ test("a normal launch shows the app and no upgrade screen", async () => {
 test("an upgrade that finishes within 300 ms never shows the screen", async () => {
   await start();
   await send({ revision: 2, state: "backing_up", percent: 10 }, 299);
+  // Until then the window is its themed canvas, not the app.
+  expect(screen.queryByText("App content")).toBeNull();
   expect(screen.queryByText("Upgrading your workspace")).toBeNull();
   await send({ revision: 3, state: "done" }, 1000);
   expect(screen.queryByText("Upgrading your workspace")).toBeNull();
@@ -110,6 +112,8 @@ test("backing up shows step 1 with its percent, and replaces the app", async () 
   const bar = screen.getByRole("progressbar", { name: "Backup progress" });
   expect(bar.getAttribute("aria-valuenow")).toBe("42");
   expect(screen.getByText("42%")).toBeTruthy();
+  // The changing percent is not re-announced; the progressbar carries the value.
+  expect(screen.getByText("42%").getAttribute("aria-hidden")).toBe("true");
   const first = screen.getByText("Back up your workspace").closest("li");
   expect(first?.getAttribute("aria-current")).toBe("step");
   expect(screen.queryByText("App content")).toBeNull();

@@ -103,3 +103,37 @@ fn a_new_workspace_reports_nothing() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(observed_open(&dir.path().join("new.sqlite3")), Vec::new());
 }
+
+#[test]
+fn an_open_held_off_by_another_process_reports_waiting_before_its_upgrade() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    std::fs::copy(fixture(55), &path).unwrap();
+    unpack_fixture(&path);
+    // What another process holds while it migrates or restores this Workspace.
+    let mut lock_name = path.canonicalize().unwrap().into_os_string();
+    lock_name.push(".lock");
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_name)
+        .unwrap();
+    fs2::FileExt::lock_exclusive(&lock).unwrap();
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let opener = std::thread::spawn({
+        let path = path.clone();
+        move || Workspace::open_observed(&path, &|state| tx.send(state).unwrap()).map(|_| ())
+    });
+    let timeout = std::time::Duration::from_secs(60);
+    assert_eq!(rx.recv_timeout(timeout).unwrap(), UpgradeState::Waiting);
+    drop(lock);
+    opener.join().unwrap().unwrap();
+
+    let after: Vec<_> = rx.try_iter().collect();
+    assert_eq!(after.first(), Some(&UpgradeState::NeedsUpgrade));
+    assert_eq!(after.last(), Some(&UpgradeState::Done));
+    assert!(!after.contains(&UpgradeState::Waiting));
+}

@@ -104,7 +104,7 @@ impl UpgradeStore {
                 failure: BridgeFailure::coded(error.kind().code(), error.to_string()),
                 backup_path: Some(backup.display().to_string()),
             }),
-            Err(error @ Error::Backup(_)) => self.set(UpgradeProgress::Failed {
+            Err(error @ Error::PreMigrationBackup { .. }) => self.set(UpgradeProgress::Failed {
                 failure: BridgeFailure::coded(error.kind().code(), error.to_string()),
                 backup_path: None,
             }),
@@ -155,11 +155,23 @@ mod tests {
         );
 
         store.reset();
-        store.opened::<()>(&Err(Error::Backup("disk full".into())));
+        store.opened::<()>(&Err(Error::PreMigrationBackup {
+            workspace: "up.db".into(),
+            source: std::sync::Arc::new(Error::Directory(std::io::ErrorKind::StorageFull.into())),
+        }));
         let failed = shown(&store);
         assert_eq!(failed["state"], "failed");
         assert!(failed["backup_path"].is_null());
+        assert_eq!(failed["failure"]["code"], "disk_full");
         assert_eq!(failed["revision"], 4);
+    }
+
+    #[test]
+    fn waiting_for_another_process_is_not_a_failed_backup() {
+        let store = UpgradeStore::new();
+        store.observe(UpgradeState::Waiting);
+        store.opened::<()>(&Err(Error::Backup("another ticketd is migrating".into())));
+        assert_eq!(shown(&store)["state"], "idle");
     }
 
     #[test]

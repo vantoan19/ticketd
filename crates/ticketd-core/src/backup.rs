@@ -339,25 +339,32 @@ pub(crate) fn save_snapshot_packed(
         Ok(())
     });
     drop(destination);
-    if matches!(packing, Packing::Linked) && staged_store.exists() {
-        let published = result.and_then(|()| {
-            std::fs::rename(&staged_store, linked_store(path)).map_err(Error::Directory)
-        });
-        if published.is_err() {
-            let _ = std::fs::remove_dir_all(&staged_store);
-        }
-        published?;
-    } else {
+    let mut published_store = None;
+    let published = (|| -> Result<(), Error> {
         result?;
-    }
-    staged.as_file().sync_all()?;
-    staged.persist_noclobber(path).map_err(|error| {
-        if error.error.kind() == std::io::ErrorKind::AlreadyExists {
-            Error::FileExists(path.to_path_buf())
-        } else {
-            Error::Directory(error.error)
+        if matches!(packing, Packing::Linked) && staged_store.exists() {
+            let store = linked_store(path);
+            std::fs::rename(&staged_store, &store).map_err(Error::Directory)?;
+            published_store = Some(store);
         }
-    })?;
+        staged.as_file().sync_all()?;
+        staged.persist_noclobber(path).map_err(|error| {
+            if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+                Error::FileExists(path.to_path_buf())
+            } else {
+                Error::Directory(error.error)
+            }
+        })?;
+        Ok(())
+    })();
+    if published.is_err() {
+        // Links in a store pin attachment bytes: a failed snapshot leaves none.
+        let _ = std::fs::remove_dir_all(&staged_store);
+        if let Some(store) = published_store {
+            let _ = std::fs::remove_dir_all(store);
+        }
+    }
+    published?;
     crate::backup_archive::sync_directory(parent)
 }
 
@@ -437,5 +444,46 @@ mod tests {
             .query_row("SELECT count(*) FROM chat_notices", [], |row| row.get(0))
             .unwrap();
         assert_eq!(notices, 0, "the copy must retain the earlier snapshot");
+    }
+
+    #[test]
+    fn a_linked_snapshot_that_fails_to_publish_leaves_no_files_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace_path = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&workspace_path).unwrap();
+        workspace
+            .import_attachment_bytes("req", "kept.txt", b"kept bytes", |_, _| true)
+            .unwrap();
+        // More than one copy step, so the target can appear while the snapshot is made.
+        workspace
+            .connection
+            .execute_batch("CREATE TABLE padding AS SELECT zeroblob(10 * 1024 * 1024)")
+            .unwrap();
+        let target = dir.path().join("snapshot.sqlite3");
+        DURING_COPY.set(Some(Box::new({
+            let target = target.clone();
+            move || std::fs::write(target, b"someone else").unwrap()
+        })));
+        let root = crate::backup_archive::attachment_root(&workspace_path);
+        let result = save_snapshot_packed(
+            &workspace.connection,
+            &root,
+            &target,
+            false,
+            &Packing::Linked,
+            None,
+        );
+        assert!(
+            DURING_COPY.take().is_none(),
+            "the target was made during the copy"
+        );
+        assert!(matches!(result, Err(Error::FileExists(_))), "{result:?}");
+        assert_eq!(std::fs::read(&target).unwrap(), b"someone else");
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".files"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
     }
 }

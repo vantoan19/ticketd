@@ -459,6 +459,9 @@ function RecoveryHost({ children }: { children: ReactNode }) {
         onRetry={retryOpen}
       />
     );
+  // Until the screen shows (300 ms), the window is its themed canvas: not the app, which
+  // would only be replaced. A finished upgrade that never showed goes straight to the app.
+  if (upgrade && isRunning(upgrade) && upgrade.state !== "done") return null;
   if (!recovery.ready && failure !== null && upgradeKnown)
     return <RecoveryScreen reason={failure} onRetry={retryOpen} />;
   // The legacy-draft review is workspace-level and lasting, so it takes the

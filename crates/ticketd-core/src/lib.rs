@@ -307,6 +307,17 @@ pub enum Error {
     Chat(String),
     #[error("backup or restore failed: {0}")]
     Backup(String),
+    /// The copy saved before a format migration could not be made, so nothing was migrated.
+    /// Shared (`Arc`) so a session can keep the failure for callers queued behind it.
+    #[error(
+        "backup or restore failed: cannot create a pre-migration backup for {}: {source}; check available disk space and directory permissions, then retry",
+        workspace.display()
+    )]
+    PreMigrationBackup {
+        workspace: std::path::PathBuf,
+        #[source]
+        source: std::sync::Arc<Error>,
+    },
     #[error(
         "cannot save a complete safety copy of the current workspace: {source}. The current workspace is unchanged. Repair missing current files, or restore the complete backup separately with `ticketd restore-workspace <backup> --target <new-database-path>`; this does not switch the desktop workspace"
     )]
@@ -738,7 +749,7 @@ fn wait_for_migration_lock(deadline: Instant) -> Result<(), Error> {
 }
 
 /// Where opening an old Workspace stands. A failed upgrade is the error `open` returns:
-/// [`Error::Migration`] carries the backup path, [`Error::Backup`] the cause. Opening a
+/// [`Error::Migration`] carries the backup path, [`Error::PreMigrationBackup`] the cause. Opening a
 /// current-format Workspace reports nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpgradeState {
@@ -959,9 +970,11 @@ impl Workspace {
                         Self::migration_backup(&connection, path, &|percent| {
                             tell(UpgradeState::BackingUp { percent });
                         })
-                        .map_err(|source| {
-                        Error::Backup(format!("cannot create a pre-migration backup for {}: {source}; check available disk space and directory permissions, then retry", path.display()))
-                    })?)
+                        .map_err(|source| Error::PreMigrationBackup {
+                            workspace: path.to_path_buf(),
+                            source: std::sync::Arc::new(source),
+                        })?,
+                    )
                 } else {
                     None
                 };

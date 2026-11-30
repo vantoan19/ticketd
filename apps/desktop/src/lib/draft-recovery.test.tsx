@@ -113,7 +113,6 @@ test("an unwritable workspace at startup shows a styled error state with Retry",
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-
 test("Retry on the recovery screen clears the remembered failure before the startup reads run again", async () => {
   const calls: string[] = [];
   let readable = false;

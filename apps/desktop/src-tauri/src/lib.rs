@@ -189,8 +189,10 @@ fn open_workspace() -> Result<ticketd_core::WorkspaceGuard, ticketd_core::Error>
 /// The startup recovery screen's Retry: open the workspace again after a failed upgrade.
 #[tauri::command(async)]
 fn retry_workspace_open() {
-    SESSION.retry();
+    // Reset first: once the failure is released a command may start the open, and a later
+    // reset would overwrite its live progress.
     UPGRADE.reset();
+    SESSION.retry();
 }
 
 /// The desktop's warm session, for work that replaces the workspace file.

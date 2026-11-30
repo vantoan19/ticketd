@@ -7,8 +7,14 @@ use ticketd_core::{Error, Workspace, WorkspaceGuard, WorkspaceSession};
 
 /// A failed upgrade or its backup, kept so callers queued behind it do not repeat the backup.
 enum UpgradeFailure {
-    Migration { backup: PathBuf, reason: String },
-    Backup(String),
+    Migration {
+        backup: PathBuf,
+        reason: String,
+    },
+    Backup {
+        workspace: PathBuf,
+        source: Arc<Error>,
+    },
 }
 
 struct State {
@@ -32,9 +38,11 @@ impl Session {
 
     /// Forget a failed upgrade so the next caller opens the workspace again.
     pub(crate) fn retry(&self) {
-        if let Ok(mut state) = self.state.lock() {
-            state.failed_upgrade = None;
-        }
+        // A poisoned lock still guards a valid state: the retry must not be ignored.
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .failed_upgrade = None;
     }
 
     /// The core session, initializing the workspace on first use.
@@ -56,7 +64,10 @@ impl Session {
                     backup: backup.clone(),
                     source: Box::new(Error::Path(reason.clone())),
                 },
-                UpgradeFailure::Backup(message) => Error::Backup(message.clone()),
+                UpgradeFailure::Backup { workspace, source } => Error::PreMigrationBackup {
+                    workspace: workspace.clone(),
+                    source: Arc::clone(source),
+                },
             });
         }
         let workspace = initialize().inspect_err(|error| {
@@ -68,7 +79,10 @@ impl Session {
                     backup: backup.clone(),
                     reason: source.to_string(),
                 }),
-                Error::Backup(message) => Some(UpgradeFailure::Backup(message.clone())),
+                Error::PreMigrationBackup { workspace, source } => Some(UpgradeFailure::Backup {
+                    workspace: workspace.clone(),
+                    source: Arc::clone(source),
+                }),
                 _ => None,
             };
         })?;
@@ -123,7 +137,10 @@ mod tests {
         let calls = std::cell::Cell::new(0);
         let failing = || {
             calls.set(calls.get() + 1);
-            Err(Error::Backup("disk full".into()))
+            Err(Error::PreMigrationBackup {
+                workspace: "up.db".into(),
+                source: Arc::new(Error::Path("disk full".into())),
+            })
         };
         let session = Session::new();
         let first = session.session(failing).err().unwrap().to_string();
@@ -132,6 +149,34 @@ mod tests {
         session.retry();
         assert!(session.session(failing).is_err());
         assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    fn waiting_for_another_process_is_not_kept_as_a_failed_backup() {
+        let calls = std::cell::Cell::new(0);
+        let timed_out = || {
+            calls.set(calls.get() + 1);
+            Err(Error::Backup("another ticketd is migrating".into()))
+        };
+        let session = Session::new();
+        assert!(session.session(timed_out).is_err());
+        assert!(session.session(timed_out).is_err());
+        assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    fn retry_works_after_a_panic_poisoned_the_lock() {
+        let session = Session::new();
+        let _ = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _held = session.state.lock().unwrap();
+                    panic!("poison");
+                })
+                .join()
+        });
+        session.retry();
+        assert!(session.state.lock().is_err());
     }
 
     #[test]

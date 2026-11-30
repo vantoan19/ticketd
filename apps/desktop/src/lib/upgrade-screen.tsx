@@ -40,7 +40,6 @@ function Progressing({
           </p>
         ) : (
           <div className="upgrade-steps">
-            {" "}
             <Steps variant="settings" label="Upgrade steps">
               <Step
                 title="Back up your workspace"
@@ -50,7 +49,10 @@ function Progressing({
                   backingUp && (
                     <span className="upgrade-step-trail">
                       <Progress aria-label="Backup progress" value={percent} />
-                      <span className="upgrade-step-percent text-xs leading-4 tabular-nums text-muted-foreground">
+                      <span
+                        aria-hidden="true"
+                        className="upgrade-step-percent text-xs leading-4 tabular-nums text-muted-foreground"
+                      >
                         {percent}%
                       </span>
                     </span>
