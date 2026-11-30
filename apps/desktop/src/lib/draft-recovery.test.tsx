@@ -113,6 +113,30 @@ test("an unwritable workspace at startup shows a styled error state with Retry",
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+
+test("Retry on the recovery screen clears the remembered failure before the startup reads run again", async () => {
+  const calls: string[] = [];
+  let readable = false;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    calls.push(command);
+    if (command === "draft_retentions" && !readable)
+      throw new Error("workspace upgrade failed");
+    if (command === "draft_cutover_pending") return false;
+    return [];
+  });
+  render(
+    <DraftRecoveryProvider>
+      <p>App content</p>
+    </DraftRecoveryProvider>,
+  );
+  await screen.findByRole("alert");
+  readable = true;
+  calls.length = 0;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByText("App content");
+  expect(calls[0]).toBe("retry_workspace_open");
+  expect(calls).toContain("draft_retentions");
+});
 test("views mount while recovery loads; editor hosts wait for it, and both startup reads start together", async () => {
   const pending: Record<string, (value: unknown) => void> = {};
   vi.mocked(invoke).mockImplementation(

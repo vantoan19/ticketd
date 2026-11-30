@@ -5,10 +5,10 @@ use std::sync::{Arc, Mutex};
 
 use ticketd_core::{Error, Workspace, WorkspaceGuard, WorkspaceSession};
 
-/// A failed upgrade, kept so callers queued behind it do not repeat its backup.
-struct UpgradeFailure {
-    backup: PathBuf,
-    reason: String,
+/// A failed upgrade or its backup, kept so callers queued behind it do not repeat the backup.
+enum UpgradeFailure {
+    Migration { backup: PathBuf, reason: String },
+    Backup(String),
 }
 
 struct State {
@@ -51,20 +51,26 @@ impl Session {
             return Ok(Arc::clone(session));
         }
         if let Some(failure) = state.failed_upgrade.as_ref() {
-            return Err(Error::Migration {
-                backup: failure.backup.clone(),
-                source: Box::new(Error::Path(failure.reason.clone())),
+            return Err(match failure {
+                UpgradeFailure::Migration { backup, reason } => Error::Migration {
+                    backup: backup.clone(),
+                    source: Box::new(Error::Path(reason.clone())),
+                },
+                UpgradeFailure::Backup(message) => Error::Backup(message.clone()),
             });
         }
         let workspace = initialize().inspect_err(|error| {
-            // Only a failed upgrade is kept: it already wrote a backup. Other failures,
-            // such as a folder that is not there yet, are cheap to try again.
-            if let Error::Migration { backup, source } = error {
-                state.failed_upgrade = Some(UpgradeFailure {
+            // Only a failed upgrade or its backup is kept: the next attempt would write
+            // another backup. Other failures, such as a folder that is not there yet,
+            // are cheap to try again.
+            state.failed_upgrade = match error {
+                Error::Migration { backup, source } => Some(UpgradeFailure::Migration {
                     backup: backup.clone(),
                     reason: source.to_string(),
-                });
-            }
+                }),
+                Error::Backup(message) => Some(UpgradeFailure::Backup(message.clone())),
+                _ => None,
+            };
         })?;
         let found = WorkspaceSession::for_file(workspace.workspace_info()?.path)?;
         state.session = Some(Arc::clone(&found));
@@ -110,6 +116,22 @@ mod tests {
         session.retry();
         assert!(session.session(failing).is_err());
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_failed_backup_is_kept_until_retry() {
+        let calls = std::cell::Cell::new(0);
+        let failing = || {
+            calls.set(calls.get() + 1);
+            Err(Error::Backup("disk full".into()))
+        };
+        let session = Session::new();
+        let first = session.session(failing).err().unwrap().to_string();
+        let second = session.session(failing).err().unwrap().to_string();
+        assert_eq!((calls.get(), first), (1, second));
+        session.retry();
+        assert!(session.session(failing).is_err());
+        assert_eq!(calls.get(), 2);
     }
 
     #[test]
