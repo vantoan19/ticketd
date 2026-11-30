@@ -13,11 +13,9 @@ import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { failureText } from "@/lib/api/describe-failure";
 import {
   ticketTagColors,
-  ticketTagGlyphs,
   ticketTagGroupsClient,
   type TicketTag,
   type TicketTagColor,
-  type TicketTagGlyph,
   type TicketTagIcon,
 } from "@/lib/api/ticket-tag-groups";
 import {
@@ -36,7 +34,9 @@ const glyphNames = {
   sparkles: "Sparkles",
   flask_conical: "Flask",
   wrench: "Wrench",
-} satisfies Record<TicketTagGlyph, string>;
+};
+// The picker (T-AX206) will offer every catalog glyph; until then, the five this page always had.
+const glyphOptions = Object.keys(glyphNames) as (keyof typeof glyphNames)[];
 
 const iconButtonClass =
   "grid size-7 shrink-0 place-items-center rounded-(--radius-segment) text-secondary-foreground [&_.ticket-tag-marker]:text-inherit data-[state=checked]:bg-(--recessed) data-[state=checked]:inset-ring-1 data-[state=checked]:inset-ring-(--control-boundary) focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60";
@@ -224,9 +224,7 @@ export function TagAppearancePage({
               value={iconValue}
               disabled={!!blocked}
               onValueChange={(value) => {
-                const glyph = ticketTagGlyphs.find(
-                  (option) => option === value,
-                );
+                const glyph = glyphOptions.find((option) => option === value);
                 if (glyph) void saveIcon({ kind: "builtin", glyph });
                 else if (value === "none") void saveIcon(null);
               }}
@@ -240,7 +238,7 @@ export function TagAppearancePage({
               >
                 <Ban size={16} aria-hidden />
               </RadioGroup.Item>
-              {ticketTagGlyphs.map((glyph) => (
+              {glyphOptions.map((glyph) => (
                 <RadioGroup.Item
                   key={glyph}
                   value={glyph}

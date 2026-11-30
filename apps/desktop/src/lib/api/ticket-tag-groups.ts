@@ -10,18 +10,12 @@ export const ticketTagColors = [
   "teal",
   "purple",
 ] as const;
-export const ticketTagGlyphs = [
-  "bug",
-  "pen_tool",
-  "sparkles",
-  "flask_conical",
-  "wrench",
-] as const;
 export const ticketTagLooks = ["dot", "outline", "tint", "solid"] as const;
 const colorSchema = z.enum(ticketTagColors);
 const lookSchema = z.enum(ticketTagLooks);
 
-const glyphSchema = z.enum(ticketTagGlyphs);
+/** A built-in glyph's stored name; newer versions may add names this one cannot draw. */
+const glyphSchema = z.string().regex(/^[a-z0-9_]{1,64}$/);
 const iconSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("builtin"), glyph: glyphSchema }),
   z.object({ kind: z.literal("image"), png: z.string() }),

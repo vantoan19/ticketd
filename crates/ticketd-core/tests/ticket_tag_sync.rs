@@ -276,7 +276,7 @@ fn two_desktops_can_customize_the_same_ordinary_tag_for_the_first_time() {
     studio.add_tag(&ticket.reference, "bug").unwrap();
     let tag = studio.ticket_tag_vocabulary().unwrap().tags.remove(0);
     let icon = TicketTagIcon::Builtin {
-        glyph: TicketTagGlyph::Bug,
+        glyph: TicketTagGlyph::new("satellite_dish").unwrap(),
     };
     devices.sync(0);
     devices.sync(1);

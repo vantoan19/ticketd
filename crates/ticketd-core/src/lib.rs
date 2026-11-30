@@ -494,6 +494,8 @@ pub enum Error {
     TicketTagNotFound,
     #[error("a tag description must be one line, up to {max} characters")]
     InvalidTicketTagDescription { max: usize },
+    #[error("a tag glyph name must be 1 to 64 lowercase letters, digits or underscores")]
+    InvalidTicketTagGlyph,
     #[error("the tag image must be a valid static PNG thumbnail up to 96 pixels per side")]
     InvalidTicketTagImage,
     #[error("the name of this group changed to '{0}'; review it before renaming")]

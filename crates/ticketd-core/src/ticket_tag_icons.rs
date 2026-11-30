@@ -5,14 +5,38 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TicketTagGlyph {
-    Bug,
-    PenTool,
-    Sparkles,
-    FlaskConical,
-    Wrench,
+/// The stored name of a built-in glyph: snake_case, 1 to 64 characters of `[a-z0-9_]`.
+///
+/// Any well-formed name is accepted, including ones this version cannot draw, so a device
+/// can sync a glyph that a newer version added; the desktop draws a plain tag for them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct TicketTagGlyph(String);
+
+impl TicketTagGlyph {
+    pub fn new(name: &str) -> Result<Self, Error> {
+        let well_formed = (1..=64).contains(&name.len())
+            && name
+                .bytes()
+                .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_'));
+        if well_formed {
+            Ok(Self(name.into()))
+        } else {
+            Err(Error::InvalidTicketTagGlyph)
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for TicketTagGlyph {
+    type Error = Error;
+
+    fn try_from(name: String) -> Result<Self, Error> {
+        Self::new(&name)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
