@@ -5601,7 +5601,13 @@ async fn first_send_retries_a_failed_launch_in_the_same_owned_worktree() {
 
     let mut changed = input.clone();
     changed.message = "A different prompt".to_owned();
-    assert_eq!(f.chats.create(changed).await.unwrap_err().code, "conflict");
+    let mismatch = f.chats.create(changed).await.unwrap_err();
+    assert!(
+        mismatch
+            .message
+            .contains("already used for different content"),
+        "{mismatch:?}"
+    );
     let mut fresh = input.clone();
     fresh.command_id = uuid::Uuid::new_v4().to_string();
     assert_eq!(
@@ -5616,8 +5622,14 @@ async fn first_send_retries_a_failed_launch_in_the_same_owned_worktree() {
     settle().await;
     assert_eq!(f.submitted(), ["Keep this prompt"]);
     assert_eq!(
-        f.fake.opens().last().unwrap().working_directory,
-        owned[0].path
+        f.fake
+            .opens()
+            .last()
+            .unwrap()
+            .working_directory
+            .canonicalize()
+            .unwrap(),
+        owned[0].path.canonicalize().unwrap()
     );
     assert_eq!(
         f.core().chat_worktree_id(&retried.chat_id).unwrap(),
