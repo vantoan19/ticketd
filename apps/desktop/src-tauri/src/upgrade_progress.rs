@@ -5,7 +5,6 @@
 //! runs, and a page that subscribes late still finds the current state.
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-use tauri::{AppHandle, Emitter};
 use ticketd_core::{Error, UpgradeState};
 
 use crate::BridgeFailure;
@@ -43,7 +42,9 @@ pub(crate) struct UpgradeSnapshot {
 
 pub(crate) struct UpgradeStore {
     current: Mutex<UpgradeSnapshot>,
-    app: OnceLock<AppHandle>,
+    /// Sends a change to the window. A callback rather than the app handle, so the state
+    /// and its tests do not link the webview runtime.
+    emit: OnceLock<Box<dyn Fn(UpgradeSnapshot) + Send + Sync>>,
 }
 
 impl UpgradeStore {
@@ -53,13 +54,13 @@ impl UpgradeStore {
                 revision: 0,
                 progress: UpgradeProgress::Idle,
             }),
-            app: OnceLock::new(),
+            emit: OnceLock::new(),
         }
     }
 
-    /// Emit changes to this app's window from now on.
-    pub(crate) fn attach(&self, app: AppHandle) {
-        let _ = self.app.set(app);
+    /// Send each change to `emit` from now on.
+    pub(crate) fn attach(&self, emit: impl Fn(UpgradeSnapshot) + Send + Sync + 'static) {
+        let _ = self.emit.set(Box::new(emit));
     }
 
     fn lock(&self) -> MutexGuard<'_, UpgradeSnapshot> {
@@ -79,10 +80,8 @@ impl UpgradeStore {
             current.progress = progress;
             current.clone()
         };
-        if let Some(app) = self.app.get()
-            && let Err(error) = app.emit(UPGRADE_EVENT, next)
-        {
-            tracing::warn!(%error, "could not publish workspace upgrade state");
+        if let Some(emit) = self.emit.get() {
+            emit(next);
         }
     }
 

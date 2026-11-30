@@ -3183,7 +3183,14 @@ pub fn run() -> Result<(), tauri::Error> {
             start_periodic_refresh(coordinator, refresh_registry);
             pull_request_refresh::start(app.handle().clone());
             start_reminder_timer(open_workspace);
-            UPGRADE.attach(app.handle().clone());
+            let handle = app.handle().clone();
+            UPGRADE.attach(move |snapshot| {
+                if let Err(error) =
+                    tauri::Emitter::emit(&handle, upgrade_progress::UPGRADE_EVENT, snapshot)
+                {
+                    tracing::warn!(%error, "could not publish workspace upgrade state");
+                }
+            });
             restore_points::start(app.handle().clone(), open_workspace);
             sync_commands::publish_status(app.handle().clone(), std::sync::Arc::clone(&sync));
             sync.start(started, sync_commands::at_launch);
