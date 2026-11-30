@@ -220,6 +220,12 @@ opens the graph to understand dependency chains.
   afresh. Places last for the session on this computer only: a new launch starts
   clean, and nothing is synced. A ticket that was deleted, trashed or restored
   meanwhile drops out of its place quietly.
+- **Files and Documents keep their place.** Files keeps Current work or Recent,
+  its search, and the open file preview with the list's scroll. Documents keeps
+  the open Document and its scroll. Coming back from another view shows them as
+  you left them; choosing Documents while you are in it returns to its list. Like
+  the ticket views, these last for the session on this computer only. A file or
+  Document that was deleted meanwhile drops out of its place quietly.
 - **Plan view.** Opening a Plan starts on its Overview, which shows its purpose,
   progress and linked Documents. Progress updates in one continuous track with
   proportional status bands. The track opens member tickets beside the Overview

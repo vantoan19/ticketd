@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { PlaceStore } from "@/app/navigation";
 import { Archive, File, Paperclip, Plus, Search, SearchX } from "lucide-react";
 import { FilterChip } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -60,6 +61,7 @@ import {
   isLibraryRowTagEscape,
   useLibraryTagDisplay,
 } from "@/features/tags/library-tags";
+import { FILES_PLACE_KEY, freshFilesPlace } from "./files-place";
 import { AttachmentCleanup } from "./AttachmentCleanup";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentPicker } from "./AttachmentPicker";
@@ -119,14 +121,21 @@ type Selection = {
 export function AttachmentLibrary({
   onCommandsChange,
   onOpenPlan,
+  places,
 }: {
   onCommandsChange?: (commands: AttachmentCommands | null) => void;
   onOpenPlan?: (id: string) => void;
+  /** Where Files keeps its place for the session, as it unmounts on leave. */
+  places?: PlaceStore;
 }) {
   return (
     <div className="attachment-library-host">
       <StatusLineRegion>
-        <Library onCommandsChange={onCommandsChange} onOpenPlan={onOpenPlan} />
+        <Library
+          onCommandsChange={onCommandsChange}
+          onOpenPlan={onOpenPlan}
+          places={places}
+        />
       </StatusLineRegion>
     </div>
   );
@@ -135,15 +144,20 @@ export function AttachmentLibrary({
 function Library({
   onCommandsChange,
   onOpenPlan,
+  places,
 }: {
   onCommandsChange: ((commands: AttachmentCommands | null) => void) | undefined;
   onOpenPlan: ((id: string) => void) | undefined;
+  places: PlaceStore | undefined;
 }) {
   const statusLine = useStatusLine();
   const openSettings = useContext(SettingsNavigation);
-  const [view, setView] = useState<"current" | "recent">("current");
-  const [search, setSearch] = useState("");
-  const [searching, setSearching] = useState(false);
+  const [start] = useState(
+    () => places?.recall("attachments", FILES_PLACE_KEY) ?? freshFilesPlace,
+  );
+  const [view, setView] = useState(start.view);
+  const [search, setSearch] = useState(start.search);
+  const [searching, setSearching] = useState(start.searching);
   const [sort, setSort] = useState<AttachmentBrowseSort>("added");
   const [fileType, setFileType] = useState<AttachmentBrowseType>("all");
   const [tagFilter, setTagFilter] = useState<LibraryTagFilter>();
@@ -156,7 +170,16 @@ function Library({
   const [cleanup, setCleanup] = useState(false);
   const [purging, setPurging] = useState<Attachment | null>(null);
   const [removing, setRemoving] = useState<Attachment | null>(null);
-  const [selection, setSelection] = useState<Selection | null>(null);
+  const [selection, setSelection] = useState<Selection | null>(
+    start.open
+      ? {
+          kind: "file",
+          file: start.open,
+          anchor: start.open.id,
+          renameRequest: 0,
+        }
+      : null,
+  );
   const chosenFile = selection?.kind === "file" ? selection : null;
   const sheet = selection?.kind === "sheet" ? selection : null;
   const selected = chosenFile?.file ?? null;
@@ -300,6 +323,18 @@ function Library({
     onCommandsChange?.(commands);
     return () => onCommandsChange?.(null);
   }, [commands, onCommandsChange]);
+  // Files unmounts when you leave, so the place is written as the person works.
+  const scrolled = useRef(start.scroll);
+  const scrollRestored = useRef(false);
+  useEffect(() => {
+    places?.remember("attachments", FILES_PLACE_KEY, {
+      view,
+      searching,
+      search,
+      open: selected,
+      scroll: scrolled.current,
+    });
+  }, [places, view, searching, search, selected]);
   const [hovered, setHovered] = useState(false);
   const [listFocused, setListFocused] = useState(false);
   const wrote = useWrote();
@@ -1056,6 +1091,13 @@ function Library({
     : showBrowse
       ? browse.loaded
       : known;
+  // The list scrolls back once, when it first has its rows to scroll over.
+  useLayoutEffect(() => {
+    if (scrollRestored.current || !listShown || !scopeKnown || !list.current)
+      return;
+    scrollRestored.current = true;
+    list.current.scrollTop = scrolled.current;
+  }, [listShown, scopeKnown]);
   const resultCount =
     showCurrent && current.work
       ? current.work.current + current.finishedCount + current.unusedCount
@@ -1235,7 +1277,20 @@ function Library({
             )}
           </div>
         )}
-        <div className="attachment-list-scroll" ref={list}>
+        <div
+          className="attachment-list-scroll"
+          ref={list}
+          onScroll={(event) => {
+            if (!scrollRestored.current) return;
+            scrolled.current = event.currentTarget.scrollTop;
+            const place = places?.recall("attachments", FILES_PLACE_KEY);
+            if (place)
+              places?.remember("attachments", FILES_PLACE_KEY, {
+                ...place,
+                scroll: scrolled.current,
+              });
+          }}
+        >
           {countRead.failure && (
             <FailureAlert
               failure={countRead.failure}
@@ -1331,6 +1386,7 @@ function Library({
                   : undefined
               }
               onClose={closePreview}
+              onMissing={() => setSelection(null)}
               onCommandsChange={setPreviewCommands}
               onChanged={changed}
               menuItems={fileActions(selected, true)}
