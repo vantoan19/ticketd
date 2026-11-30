@@ -82,7 +82,7 @@ function DateValue({ edit }: { edit: string | null }) {
   const date = new Date(edit);
   return (
     <Tooltip content={formatDateTime(edit)}>
-      <time dateTime={edit}>
+      <time dateTime={edit} tabIndex={0}>
         {date.toLocaleDateString(undefined, {
           month: "short",
           day: "numeric",
@@ -95,7 +95,7 @@ function DateValue({ edit }: { edit: string | null }) {
   );
 }
 
-function rowStatus(reading: Reading, pending: boolean) {
+function folderStatus(reading: Reading) {
   switch (reading.worktree.availability) {
     case "moved":
       return "Folder moved";
@@ -104,15 +104,17 @@ function rowStatus(reading: Reading, pending: boolean) {
     case "missing":
       return "Folder unavailable";
     case "available":
-      if (reading.measurement === null) return "Folder unavailable";
-      if (pending || reading.measurement === undefined) return null;
-      if (values(reading).stale) return "Previous reading";
-      if (reading.measurement.size_bytes === null)
-        return "Measurement unavailable";
-      if (!reading.measurement.size_complete) return "Partial measurement";
-      if (!reading.measurement.edit_complete) return "Edit time unavailable";
-      return null;
+      return reading.measurement === null ? "Folder unavailable" : null;
   }
+}
+
+function measurementStatus(reading: Reading, pending: boolean) {
+  if (pending || !reading.measurement) return null;
+  if (values(reading).stale) return "Previous reading";
+  if (reading.measurement.size_bytes === null) return "Measurement unavailable";
+  if (!reading.measurement.size_complete) return "Partial measurement";
+  if (!reading.measurement.edit_complete) return "Edit time unavailable";
+  return null;
 }
 
 export function WorktreeStorage() {
@@ -311,11 +313,18 @@ export function WorktreeStorage() {
               {ordered.map((reading) => {
                 const { worktree } = reading;
                 const { bytes, edit, partial } = values(reading);
+                const folderUnavailable = folderStatus(reading);
+                const usage =
+                  worktree.in_use === true
+                    ? "In use"
+                    : worktree.in_use === null && !folderUnavailable
+                      ? "Usage unknown"
+                      : null;
                 const status = [
                   worktree.project_name,
                   worktree.project_archived ? "Archived" : null,
-                  worktree.in_use ? "In use" : null,
-                  rowStatus(reading, pending),
+                  usage,
+                  folderUnavailable ?? measurementStatus(reading, pending),
                 ]
                   .filter(Boolean)
                   .join(" · ");
@@ -323,7 +332,7 @@ export function WorktreeStorage() {
                   <tr key={worktree.id}>
                     <th scope="row">
                       <Tooltip content={worktree.path}>
-                        <div className="worktree-storage-truncate">
+                        <div className="worktree-storage-truncate" tabIndex={0}>
                           {worktree.branch}
                         </div>
                       </Tooltip>
@@ -339,8 +348,10 @@ export function WorktreeStorage() {
                       {bytes === null ? (
                         <span className="worktree-storage-muted">—</span>
                       ) : (
-                        <Tooltip content={`${bytes.toLocaleString()} bytes`}>
-                          <span>
+                        <Tooltip
+                          content={`${partial ? "At least " : ""}${bytes.toLocaleString()} bytes`}
+                        >
+                          <span tabIndex={0}>
                             {partial && "≥ "}
                             {formatBytes(
                               bytes,
@@ -384,10 +395,8 @@ export function WorktreeStorage() {
                           >
                             <DropdownMenuGroup>
                               <DropdownMenuItem
-                                disabled={
-                                  worktree.availability !== "available" ||
-                                  reading.measurement === null
-                                }
+                                disabled={folderUnavailable !== null}
+                                reason={folderUnavailable}
                                 onSelect={() => void openFolder(worktree.id)}
                               >
                                 <FolderOpen aria-hidden="true" />

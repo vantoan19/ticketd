@@ -10,7 +10,7 @@ const rowSchema = lazySchema(() =>
     availability: z.enum(["available", "missing", "moved", "unverified"]),
     project_name: z.string().nullable(),
     project_archived: z.boolean(),
-    in_use: z.boolean().default(false),
+    in_use: z.boolean().nullable(),
   }),
 );
 const measurementSchema = lazySchema(() =>

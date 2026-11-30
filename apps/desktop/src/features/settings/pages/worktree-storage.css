@@ -7,6 +7,8 @@
 
 .worktree-storage-table {
   width: 100%;
+  /* Keep the flexible Worktree column readable as the sidebar folds. */
+  min-inline-size: 352px;
   table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;

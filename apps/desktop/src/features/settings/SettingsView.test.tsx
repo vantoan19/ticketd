@@ -16,6 +16,7 @@ import { SettingsView } from "@/features/settings/SettingsView";
 import { loadPreferences } from "@/lib/preferences";
 import { workspaceClient } from "@/lib/api/workspace";
 import { cliClient } from "@/lib/api/cli";
+import { formatDateTime } from "@/lib/format";
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi
     .fn()
@@ -226,6 +227,7 @@ test("Location, Backups and Export are one page in that order", async () => {
 test("Storage compares owned worktrees and opens a checkout folder", async () => {
   const fast = "57cbd258-751d-414b-b381-3ff3bf4311a3";
   const big = "2c151da4-6ab4-4a43-8c8c-6ae5aadb7ece";
+  const missing = "3ae0f40c-aa9c-4ca0-8178-5c6d20787ce7";
   vi.mocked(invoke).mockImplementation(async (command) => {
     switch (command) {
       case "worktree_storage_list":
@@ -237,6 +239,7 @@ test("Storage compares owned worktrees and opens a checkout folder", async () =>
             availability: "available",
             project_name: "Current",
             project_archived: false,
+            in_use: null,
           },
           {
             id: big,
@@ -245,6 +248,16 @@ test("Storage compares owned worktrees and opens a checkout folder", async () =>
             availability: "available",
             project_name: "Example",
             project_archived: true,
+            in_use: false,
+          },
+          {
+            id: missing,
+            path: "/workspace/moved",
+            branch: "moved-work",
+            availability: "moved",
+            project_name: "Example",
+            project_archived: false,
+            in_use: null,
           },
         ];
       case "worktree_storage_measure":
@@ -281,6 +294,30 @@ test("Storage compares owned worktrees and opens a checkout folder", async () =>
   expect(rows()[0]?.textContent).toContain("large-build");
   expect(rows()[0]?.textContent).toContain("Archived");
   expect(rows()[1]?.textContent).toContain("12 B");
+  expect(rows()[1]?.textContent).toContain("Usage unknown");
+
+  const tooltipOnFocus = async (element: HTMLElement, text: string) => {
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => element.focus());
+    expect(document.activeElement).toBe(element);
+    expect((await screen.findByRole("tooltip")).textContent).toBe(text);
+    act(() => element.blur());
+  };
+  await tooltipOnFocus(
+    within(table).getByText("large-build"),
+    "/workspace/big",
+  );
+  await tooltipOnFocus(
+    within(table).getByText("1.0 KB"),
+    `${(1039).toLocaleString()} bytes`,
+  );
+  const exactDate = "2026-11-25T15:10:00Z";
+  const time = table.querySelector<HTMLElement>(
+    `time[datetime="${exactDate}"]`,
+  );
+  expect(time).not.toBeNull();
+  expect(time?.tabIndex).toBe(0);
+  if (time) await tooltipOnFocus(time, formatDateTime(exactDate));
   fireEvent.click(
     within(table).getByRole("button", { name: "Last file edit" }),
   );
@@ -298,6 +335,16 @@ test("Storage compares owned worktrees and opens a checkout folder", async () =>
   expect(invoke).toHaveBeenCalledWith("worktree_storage_open_folder", {
     id: fast,
   });
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  fireEvent.keyDown(
+    within(table).getByRole("button", { name: "Actions for moved-work" }),
+    { key: "Enter" },
+  );
+  const disabled = await screen.findByRole("menuitem", {
+    name: /^Open folder/,
+  });
+  expect(disabled.getAttribute("aria-disabled")).toBe("true");
+  expect(within(disabled).getByText("Folder moved")).toBeTruthy();
 });
 
 test("Storage keeps last readings during a refresh and identifies incomplete results", async () => {
@@ -311,6 +358,7 @@ test("Storage keeps last readings during a refresh and identifies incomplete res
       availability: "available",
       project_name: "Example",
       project_archived: false,
+      in_use: false,
     },
     {
       id: newPartial,
@@ -319,6 +367,7 @@ test("Storage keeps last readings during a refresh and identifies incomplete res
       availability: "available",
       project_name: "Example",
       project_archived: false,
+      in_use: false,
     },
   ];
   let finishRefresh: (result: unknown) => void = () => {};
@@ -406,6 +455,7 @@ test("Storage clears ignored-file approval when removal needs a fresh review", a
             availability: "available",
             project_name: "Example",
             project_archived: false,
+            in_use: false,
           },
           {
             id: next,
@@ -414,6 +464,7 @@ test("Storage clears ignored-file approval when removal needs a fresh review", a
             availability: "available",
             project_name: "Example",
             project_archived: false,
+            in_use: false,
           },
         ];
       case "worktree_storage_measure":
@@ -518,7 +569,7 @@ test("Storage explains active use and retries a Git refusal after a fresh review
           commit: "324fcc2",
           size_bytes: 21,
           clean: true,
-          ignored_paths: [],
+          ignored_paths: inUse ? ["dist/"] : [],
           related_chats: ["Review the rollout"],
           blocker: inUse ? "active_use" : null,
           review: inUse ? null : `preview-${++previews}`,
@@ -549,6 +600,11 @@ test("Storage explains active use and retries a Git refusal after a fresh review
     /A Chat or Automation is using this worktree/,
   );
   expect(within(dialog).getByText("Review the rollout")).toBeTruthy();
+  expect(within(dialog).getByText("dist/")).toBeTruthy();
+  expect(
+    within(dialog).queryByText("Ignored files will be deleted"),
+  ).toBeNull();
+  expect(within(dialog).queryByRole("checkbox")).toBeNull();
   expect(
     within(dialog).queryByRole("button", { name: "Remove worktree" }),
   ).toBeNull();

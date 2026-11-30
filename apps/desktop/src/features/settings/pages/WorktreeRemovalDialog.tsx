@@ -100,6 +100,7 @@ export function WorktreeRemovalDialog({
   const blocked = state.kind === "preview" && blocker !== null;
   const retry = state.kind === "stale" || state.kind === "failed";
   const ready = state.kind === "preview" && !!preview?.review && !blocker;
+  const canDelete = ready || state.kind === "removing";
 
   function reload() {
     setAcknowledged(false);
@@ -169,7 +170,10 @@ export function WorktreeRemovalDialog({
         if (!next) onClose();
       }}
       title={blocked ? `Can’t remove ${branch}` : `Remove ${branch}?`}
-      {...(ready && { description: "This deletes the local checkout folder." })}
+      {...(canDelete && {
+        description:
+          "This deletes the local checkout folder. Stop any other programs using the folder first.",
+      })}
       primaryLabel={
         retry
           ? "Review again"
@@ -206,7 +210,9 @@ export function WorktreeRemovalDialog({
       )}
       {ignored.length > 0 && (
         <div className="grid gap-2 border-b border-border pb-4">
-          <p className="text-sm font-medium">Ignored files will be deleted</p>
+          <p className="text-sm font-medium">
+            {canDelete ? "Ignored files will be deleted" : "Ignored files"}
+          </p>
           <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
             {ignored.map((path) => (
               <li key={path} className="min-w-0 wrap-anywhere">
@@ -214,15 +220,19 @@ export function WorktreeRemovalDialog({
               </li>
             ))}
           </ul>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={acknowledged}
-              disabled={state.kind === "removing"}
-              onChange={(event) => setAcknowledged(event.currentTarget.checked)}
-            />
-            Delete these ignored files
-          </label>
+          {canDelete && (
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={acknowledged}
+                disabled={state.kind === "removing"}
+                onChange={(event) =>
+                  setAcknowledged(event.currentTarget.checked)
+                }
+              />
+              Delete these ignored files
+            </label>
+          )}
         </div>
       )}
       <dl className="worktree-removal-details text-sm">

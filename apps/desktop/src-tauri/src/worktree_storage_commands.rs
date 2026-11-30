@@ -16,7 +16,7 @@ pub struct StorageWorktree {
     worktree: ManagedWorktree,
     project_name: Option<String>,
     project_archived: bool,
-    in_use: bool,
+    in_use: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -40,10 +40,11 @@ pub async fn worktree_storage_list() -> Result<Vec<StorageWorktree>, BridgeFailu
             .map(|worktree| {
                 let project = projects.get(&worktree.project_id);
                 StorageWorktree {
-                    in_use: worktree.availability == WorktreeAvailability::Available
-                        && workspace
-                            .managed_worktree_in_use(worktree.id)
-                            .unwrap_or(false),
+                    in_use: if worktree.availability == WorktreeAvailability::Available {
+                        workspace.managed_worktree_in_use(worktree.id).ok()
+                    } else {
+                        None
+                    },
                     project_name: project.map(|(name, _)| name.clone()),
                     project_archived: project.is_some_and(|(_, archived)| *archived),
                     worktree,
