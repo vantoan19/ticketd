@@ -52,17 +52,36 @@ export function acceptanceSection(markdown: string) {
   return { start, end, done, total };
 }
 
-/** Unchecked tasks the author explicitly lists under Open checks in a report. */
-export function openReviewChecks(markdown: string): string[] {
+/** A review can display a plain Open checks section as status labels. */
+export function reviewCheckSummary(markdown: string) {
   const found = section(markdown, (title) => title === "open checks");
   const checks: string[] = [];
-  if (found) {
-    visit({ type: "root", children: found.children }, "listItem", (item) => {
-      const label = item.children[0];
-      if (item.checked !== false || label?.type !== "paragraph") return;
-      const text = toString(label).replace(/\s+/g, " ").trim();
-      if (text) checks.push(text);
-    });
-  }
-  return checks;
+  if (!found) return { checks, summary: markdown };
+
+  visit({ type: "root", children: found.children }, "listItem", (item) => {
+    const label = item.children[0];
+    if (item.checked !== false || label?.type !== "paragraph") return;
+    const text = toString(label).replace(/\s+/g, " ").trim();
+    if (text) checks.push(text);
+  });
+
+  // Rich labels, checked items and other authored blocks stay in the report.
+  const plain = found.children.every(
+    (block) =>
+      block.type === "list" &&
+      block.children.every((item) => {
+        const label = item.children[0];
+        return (
+          item.checked === false &&
+          item.children.length === 1 &&
+          label?.type === "paragraph" &&
+          label.children.every((part) => part.type === "text")
+        );
+      }),
+  );
+  const summary =
+    plain && checks.length
+      ? markdown.slice(0, found.start) + markdown.slice(found.end)
+      : markdown;
+  return { checks, summary };
 }

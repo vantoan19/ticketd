@@ -43,7 +43,7 @@ import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
-import { acceptanceSection, openReviewChecks } from "./acceptance-section";
+import { acceptanceSection, reviewCheckSummary } from "./acceptance-section";
 import { withoutBom } from "./mention-passage";
 import { useOpenTicket } from "./open-ticket";
 import { AgentContext } from "./ticket-agent-context";
@@ -689,10 +689,12 @@ function TicketReport({
   const completeBrief =
     full.value?.brief ??
     (update?.brief.truncated ? undefined : update?.brief.text);
-  const checks = useMemo(
-    () => (review && completeBrief ? openReviewChecks(completeBrief) : []),
+  const reviewChecks = useMemo(
+    () =>
+      review && completeBrief ? reviewCheckSummary(completeBrief) : undefined,
     [review, completeBrief],
   );
+  const source = reviewChecks?.summary ?? completeBrief ?? update?.brief.text;
   const editingHarness = useEditingHarness();
   const name =
     (update && updateAuthor(update)) ??
@@ -723,12 +725,11 @@ function TicketReport({
       )}
       {update ? (
         <div className="ticket-decision-report">
-          <Clamp key={update.activity_id} lines={4}>
-            <MarkdownDocument
-              source={completeBrief ?? update.brief.text}
-              select={select}
-            />
-          </Clamp>
+          {source?.trim() && (
+            <Clamp key={update.activity_id} lines={4}>
+              <MarkdownDocument source={source} select={select} />
+            </Clamp>
+          )}
           {full.failure && (
             <FailureState
               size="inline"
@@ -754,7 +755,7 @@ function TicketReport({
       <TicketReviewProof
         onEvidence={onEvidence}
         review={review}
-        openChecks={checks}
+        openChecks={reviewChecks?.checks ?? []}
       />
     </>
   );
