@@ -678,7 +678,7 @@ test("an externally completed issue shows its closure time above its description
   ).toBeTruthy();
 });
 
-test("a GitHub row shows a compact source badge without a repository alias", () => {
+test("a GitHub row shows a compact source badge and reveals the full reference on keyboard focus", async () => {
   render(
     <TestReads>
       <TicketList
@@ -709,6 +709,13 @@ test("a GitHub row shows a compact source badge without a repository alias", () 
   ).toBeTruthy();
   expect(pills[0]?.querySelector(".github-mark")).toBeTruthy();
   expect(pills[0]?.querySelector("span[aria-hidden]")?.textContent).toBe("#98");
+
+  const row = screen.getByRole("button", { name: /Imported issue/ });
+  fireEvent.keyDown(row, { key: "Tab" });
+  fireEvent.focus(row);
+  expect((await screen.findByRole("tooltip")).textContent).toContain(
+    "Owned by GitHub: acme/api#98",
+  );
 });
 
 test("a GitHub badge keeps its mark when a short issue number is unavailable", () => {

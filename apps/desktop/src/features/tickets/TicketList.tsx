@@ -750,14 +750,27 @@ export function TicketList({
   );
 }
 
+function sourceRowButton(anchor: HTMLElement) {
+  return anchor.closest("button");
+}
+
 /** The owner of an externally owned ticket; a local ticket has no pill. */
-export function SourcePill({ ticket }: { ticket: Ticket }) {
+export function SourcePill({
+  ticket,
+  showOnRowFocus = false,
+}: {
+  ticket: Ticket;
+  showOnRowFocus?: boolean;
+}) {
   const source = externalSource(ticket);
   if (!source) return null;
   const isGithub = source.provider === "github";
   const label = isGithub ? source.number : sourceReference(source).label;
   return (
-    <Tooltip content={`Owned by ${source.provider_name}: ${source.display}`}>
+    <Tooltip
+      content={`Owned by ${source.provider_name}: ${source.display}`}
+      {...(isGithub && showOnRowFocus ? { focusTarget: sourceRowButton } : {})}
+    >
       <Badge
         variant="source"
         size={isGithub ? "sm" : "default"}
@@ -842,7 +855,7 @@ const RowFace = memo(function RowFace({
         <Tooltip content={ticket.title} overflowOnly>
           <span className="ticket-title">{ticket.title}</span>
         </Tooltip>
-        <SourcePill ticket={ticket} />
+        <SourcePill ticket={ticket} showOnRowFocus={!details.prAttention} />
       </span>
       {details.navigator ? (
         <RowTime ticket={ticket} navigator trashView={details.trashView} />
