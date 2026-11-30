@@ -569,6 +569,9 @@ function TicketListBody({
               <m.div
                 key="list"
                 className="ticket-scroll"
+                onScroll={(event) =>
+                  workspace.rememberScroll(event.currentTarget.scrollTop)
+                }
                 // The rows glide from where they were on screen, not from
                 // where they sat before the list scrolled.
                 layoutScroll
