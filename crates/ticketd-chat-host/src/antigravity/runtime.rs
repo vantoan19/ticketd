@@ -1209,7 +1209,7 @@ pub(super) async fn probe_login(io: Io) -> LoginState {
     let login = timeout(CHECK_TIMEOUT, read)
         .await
         .unwrap_or(LoginState::Unknown);
-    if let Some(connection) = guard.0.take() {
+    if let Some(connection) = guard.0.as_ref() {
         connection
             .close(
                 ADAPTER_CLOSE_TIMEOUT,
@@ -1218,6 +1218,7 @@ pub(super) async fn probe_login(io: Io) -> LoginState {
             )
             .await;
     }
+    guard.0 = None;
     login
 }
 
