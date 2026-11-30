@@ -121,9 +121,35 @@ fn source(input: &EvidenceInput) -> Option<String> {
                 host => provenance::label(host),
             }
         }
-        EvidenceKind::Worktree => provenance::short_folder(std::path::Path::new(&input.value)),
+        EvidenceKind::Worktree => Some(worktree_label(&input.value)),
         EvidenceKind::Branch | EvidenceKind::Commit | EvidenceKind::Verification => None,
     }
+}
+
+// Only a single display label travels. Older evidence can contain paths from
+// another platform or any text that would have passed the editable field.
+pub(crate) fn worktree_label(value: &str) -> String {
+    let value = value.trim();
+    let file_uri = value
+        .get(..7)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("file://"))
+        .and_then(|_| value.get(7..));
+    let path = file_uri.unwrap_or(value);
+    let drive = path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        && path.as_bytes().get(1) == Some(&b':');
+    let leaf = if drive { &path[2..] } else { path };
+    let leaf = if file_uri.is_some() && !leaf.starts_with(['/', '\\']) && !drive {
+        leaf.split_once(['/', '\\']).map_or("", |(_, path)| path)
+    } else {
+        leaf
+    };
+    let leaf = leaf
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next();
+    leaf.and_then(provenance::label)
+        .filter(|label| label != "." && label != "..")
+        .unwrap_or_else(|| "Worktree".into())
 }
 
 fn columns() -> String {

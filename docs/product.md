@@ -754,6 +754,11 @@ below applies to both unless it names one.
   unencrypted, and the live SQLite
   database is never synchronized. Inbox read state, checkout paths, credentials, source
   settings, window layout, drafts, and upload queues stay local.
+- **Recorded work.** Other desktops can read saved Activities, status history and
+  available evidence. Origin details include known actors and short device and checkout
+  labels from the time of the work. A Worktree's full local path stays on the computer
+  that recorded it. Chats, tool output, live work indicators, and controls for approvals,
+  replies, and stops stay on the Chat's host.
 - **Setup.** Settings › Workspace sync takes four steps. First the person says whether
   this computer starts a Workspace or joins one; Start is the default when this computer
   holds tickets or Documents, Join when it is empty, and Join says what it would replace.

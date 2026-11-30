@@ -60,7 +60,7 @@ const EXPORTED: &[(&str, &str)] = &[
     ),
     (
         "ticket_history",
-        "number, ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id",
+        "number, ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id, sync_snapshot",
     ),
     (
         "evidence",

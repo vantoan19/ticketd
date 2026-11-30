@@ -1,6 +1,6 @@
 # Sync file format
 
-Workspace sync writes every ticket, Document, Plan, project, Automation and Automation agent as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's workflow guide choice has its own file. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
+Workspace sync writes every ticket, Document, Plan, project, Automation and Automation agent as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's workflow guide choice and recorded creation origins have their own files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
 
 ## Files
 
@@ -16,6 +16,7 @@ Workspace sync writes every ticket, Document, Plan, project, Automation and Auto
 | Ticket tag layout       | `ticket_tag_layouts/`     | `Ticket tag groups.md`                                |
 | Ticket tag appearance   | `ticket_tag_appearances/` | The stored tag name                                   |
 | Managed Attachment tags | `attachment_tags/`        | The Attachment GUID with a `.md` extension            |
+| Record origin           | `record_origins/`         | The record kind and origin GUID                       |
 
 The file name is a readable label. Characters a file system or a Drive listing would not show as typed (`/ \ : * ? " < > |` and control characters) are dropped, each run of them and of spaces becomes one space, and a name longer than 80 characters is cut at a word and ends with `…`. It changes when the title does, may repeat, and is never used to find a record. A record's identity is its GUID, which never changes: it is the `id` field of the header, and ticketd also sets it as a property on the Drive file, which is how a file is found. A file that has no such property, such as one created by hand in the folder, is not a record.
 
@@ -61,7 +62,7 @@ The same record always produces the same bytes, so a file changes only when its 
 - Fields appear in the order of the tables below. A field with no value is left out, except that a true-or-false field is always written and a file that carries grouped tags writes `group_values: []` when none are assigned.
 - Every text value is a double-quoted YAML string on one line. A whole number is written bare. Lists are written one item per line, sorted.
 - Times are RFC 3339 instants.
-- A file written to storage also carries comments for readers: `# synced from:` with the name of the desktop that wrote it, and the Ticket reference beside each ticket GUID. Comments are never read back as data; the GUID alone identifies a record.
+- A file written to storage also carries `# synced from:` with the writing desktop's name and Ticket references beside ticket GUIDs. A ticket can carry a `# status origin:` comment with the GUID of the recorded transition that set its current status. The ordinary header fields and file identity are independent of these comments.
 - The text after the header is the record's Markdown followed by one line break.
 - A text line that starts with `<!-- ticketd:` is written with a leading backslash, and one leading backslash is removed when reading, so text can never be mistaken for a section marker.
 - Lines end with a line feed. Line breaks inside the Markdown text are kept as they are.
@@ -207,6 +208,38 @@ Starts with the line `<!-- ticketd:evidence -->`, then a header only.
 | `name`, `value`            | Required, not blank.                                              |
 | `created_at`, `updated_at` | Required.                                                         |
 | `agent`                    | The editing agent.                                                |
+
+Worktree values are written as short labels, using the folder name for a path. The
+computer that recorded the Worktree keeps its full local value.
+
+### Record origin
+
+Format 1 `record_origin` files share the creation facts of Activities, status changes,
+Implementation evidence, Documents, managed Attachments, and explicit ticket links to
+Documents or managed Attachments. Each fact has its own stable `id`. A second attach
+action for the same ticket and item has another ID. Repeated delivery keeps the same fact.
+The item and the fact can arrive in either order.
+
+| Field            | Meaning                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------- |
+| `record_kind`    | `activity`, `status`, `evidence`, `attachment`, `attachment_link`, `document`, or `document_link` |
+| `record_id`      | The item GUID. For `status`, this is the same as the origin GUID.                                 |
+| `ticket_id`      | The ticket GUID for a status, Activity, evidence, or explicit ticket link                         |
+| `created_at`     | The time the item or link was recorded                                                            |
+| `actor`          | Short author or agent label when known                                                            |
+| `device_label`   | Short name of the originating desktop when known                                                  |
+| `checkout_label` | Short checkout or worktree folder label when known                                                |
+| `channel`        | `command_line`, `desktop`, or `automation` when known                                             |
+| `source_label`   | Short item source label when known                                                                |
+| `from_status`    | Previous status, required for a status origin                                                     |
+| `to_status`      | New status, required for a status origin                                                          |
+
+These files have no body. Labels have at most 80 characters, with no path separators or
+control characters. Older versions skip the separate record kind and ignore the status
+origin comment when reading the ordinary ticket file. Current status comes from the
+ticket's `status` field. A desktop initially shows a status change observed through that
+field and replaces it in the Activity feed when the exact recorded transition arrives.
+An older writer's status changes have no origin comment and remain visible.
 
 ### Document
 

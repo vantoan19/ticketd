@@ -116,7 +116,10 @@ links. Each row has a stable `id`, a `kind`, a `record_id` and a nullable
 `ticket_id`. It keeps `created_at` and the known `actor`, short
 `device_label` and `checkout_label`, `channel` and `source_label`. Status
 facts also keep `from_status` and `to_status`. A `ticket_history` row's nullable
-`origin_id` identifies the corresponding fact. Reattaching an item creates a
+`origin_id` identifies the corresponding fact. `sync_snapshot` is 1 on a current
+status change applied by Workspace sync and 0 on other rows. An original status
+change from another device is exported in `record_origins` and can be read even
+when no corresponding local history row exists. Reattaching an item creates a
 new link fact for the same ticket and item. Earlier workspaces keep the facts
 they already recorded and can have empty origin fields. Origin rows contain
 short labels, with local Chat and checkout locations kept in their own records.

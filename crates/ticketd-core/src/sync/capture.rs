@@ -21,6 +21,7 @@ pub enum RecordKind {
     Attachment,
     Automation,
     AutomationAgent,
+    RecordOrigin,
 }
 
 impl RecordKind {
@@ -37,6 +38,7 @@ impl RecordKind {
             Self::Attachment => "attachment",
             Self::Automation => "automation",
             Self::AutomationAgent => "automation_agent",
+            Self::RecordOrigin => "record_origin",
         }
     }
 }
@@ -55,6 +57,7 @@ impl FromSql for RecordKind {
             "attachment" => Ok(Self::Attachment),
             "automation" => Ok(Self::Automation),
             "automation_agent" => Ok(Self::AutomationAgent),
+            "record_origin" => Ok(Self::RecordOrigin),
             _ => Err(rusqlite::types::FromSqlError::InvalidType),
         }
     }
@@ -158,6 +161,17 @@ fn mark(kind: &str, row: &str, owner: &str) -> String {
          INSERT INTO sync_dirty (kind, id, mark) VALUES ('{kind}', {row}.{owner}, (SELECT marks FROM sync_capture))
          ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;"
     )
+}
+
+pub(crate) fn migrate_record_origin_capture(connection: &Connection) -> Result<(), Error> {
+    let mark = mark(RecordKind::RecordOrigin.as_str(), "NEW", "id");
+    connection.execute_batch(&format!(
+        "CREATE TRIGGER sync_capture_record_origins_insert AFTER INSERT ON record_origins
+         WHEN (SELECT applying FROM sync_capture) = 0
+          AND EXISTS (SELECT 1 FROM portable_record_origins WHERE id = NEW.id)
+         BEGIN {mark} END;"
+    ))?;
+    Ok(())
 }
 
 /// Format version 84: an update that leaves a ticket row as it was no longer marks the

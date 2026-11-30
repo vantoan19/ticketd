@@ -352,7 +352,7 @@ pub(crate) fn feed(
             UNION ALL
             SELECT 0, number, kind, NULL, timestamp, NULL, editing_agent,
                    from_value, to_value, NULL, {status_origin}
-              FROM ticket_history h WHERE ticket_id=?1
+              FROM visible_ticket_history h WHERE ticket_id=?1
          ) ORDER BY reported_at DESC, kind DESC, seq DESC LIMIT ?2 OFFSET ?3"
     ))?;
     Ok(statement
