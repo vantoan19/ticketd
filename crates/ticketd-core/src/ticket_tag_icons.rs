@@ -29,6 +29,14 @@ impl TicketTagGlyph {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Whether a released ticketd could already read this glyph in a synced file.
+    pub(crate) fn is_legacy(&self) -> bool {
+        matches!(
+            self.0.as_str(),
+            "bug" | "pen_tool" | "sparkles" | "flask_conical" | "wrench"
+        )
+    }
 }
 
 impl TryFrom<String> for TicketTagGlyph {

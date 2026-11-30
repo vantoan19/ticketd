@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::harnesses::{HARNESS_DESCRIPTORS, UnattendedSupport, descriptor};
 use crate::{
-    DocumentRole, Error, Status, Workspace, document_links, history,
+    DocumentRole, Error, Status, TicketTagIcon, Workspace, document_links, history,
     inbox::LOCAL_PERSON,
     instructions, source,
     sync::{RecordKind, mark_dirty, ticket_tags},
@@ -108,6 +108,9 @@ const FILE_FORMAT_WITH_GROUP_VALUES: i64 = 7;
 /// is left alone until this desktop runs a ticketd that reads it.
 const FILE_FORMAT_WITH_SCOPED_TAGS: i64 = 8;
 const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_SCOPED_TAGS;
+/// A tag appearance whose icon is a built-in glyph beyond the first five. Format 8 is the lowest
+/// no released ticketd reads, so reusing it adds no new number.
+const FILE_FORMAT_WITH_TAG_GLYPHS: i64 = FILE_FORMAT_WITH_SCOPED_TAGS;
 
 /// The records kept as sections of their ticket's file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -794,6 +797,12 @@ fn validate(block: Block, format: i64, id: &str, fields: &Fields) -> Result<(), 
     }
 }
 
+fn has_new_glyph(fields: &Fields) -> bool {
+    text(fields, "icon")
+        .and_then(|icon| serde_json::from_str::<TicketTagIcon>(icon).ok())
+        .is_some_and(|icon| matches!(icon, TicketTagIcon::Builtin { glyph } if !glyph.is_legacy()))
+}
+
 /// A line of text that would read as file structure and is therefore written escaped.
 fn structural(line: &str) -> bool {
     line.trim_start_matches('\\').starts_with("<!-- ticketd:")
@@ -832,6 +841,12 @@ fn write_block(out: &mut String, block: Block, id: &str, fields: &Fields, labels
         }
         Block::Record(SyncKind::Document) if grouped => FILE_FORMAT_WITH_SCOPED_TAGS,
         Block::Record(SyncKind::Project) => FILE_FORMAT_WITH_PROJECT_ARCHIVE,
+        // A released ticketd rejects a glyph outside its five as a mistake and replaces the file;
+        // a format it does not read makes it leave the file alone. The format follows the icon,
+        // so a legacy glyph or no icon returns to format 1.
+        Block::Record(SyncKind::TicketTagAppearance) if has_new_glyph(fields) => {
+            FILE_FORMAT_WITH_TAG_GLYPHS
+        }
         Block::Record(SyncKind::Ticket) if fields.contains_key(ticket_tags::SCOPED_TICKET) => {
             FILE_FORMAT_WITH_SCOPED_TAGS
         }

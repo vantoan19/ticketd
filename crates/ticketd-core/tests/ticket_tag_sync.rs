@@ -2108,3 +2108,54 @@ fn a_synced_tag_record_with_a_malformed_glyph_is_rejected_and_an_unknown_one_is_
     // A name a newer version added is kept, to be drawn as a plain tag.
     assert!(SyncRecord::parse(&glyph("satellite_dish")).is_ok());
 }
+
+#[test]
+fn a_glyph_a_released_ticketd_cannot_read_is_written_in_a_format_it_leaves_alone() {
+    use ticketd_core::{
+        SyncRecord,
+        sync::remote::{RemoteKey, RemoteKind},
+    };
+
+    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    let studio = &mut devices.workspaces[0];
+    let ticket = studio.create_ticket("Fix Settings").unwrap();
+    studio.add_tag(&ticket.reference, "bug").unwrap();
+    let tag = studio.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    let key = RemoteKey::new(RemoteKind::TicketTagAppearance, &tag.id);
+    let icon = |name: &str| TicketTagIcon::Builtin {
+        glyph: TicketTagGlyph::new(name).unwrap(),
+    };
+    let published = |devices: &Devices| String::from_utf8(devices.desks.file(&key).1).unwrap();
+
+    for legacy in ["bug", "pen_tool", "sparkles", "flask_conical", "wrench"] {
+        devices.workspaces[0]
+            .update_ticket_tag_icon(&tag.id, Some(&icon(legacy)))
+            .unwrap();
+        devices.sync(0);
+        assert!(published(&devices).contains("format: 1\n"), "{legacy}");
+    }
+
+    devices.workspaces[0]
+        .update_ticket_tag_icon(&tag.id, Some(&icon("satellite_dish")))
+        .unwrap();
+    devices.sync(0);
+    let file = published(&devices);
+    assert!(file.contains("format: 8\n"));
+    devices.sync(1);
+    let applied = devices.workspaces[1]
+        .ticket_tag_vocabulary()
+        .unwrap()
+        .tags
+        .remove(0);
+    assert_eq!(applied.icon, Some(icon("satellite_dish")));
+
+    // A file a pre-release build wrote at format 1 is still read.
+    assert!(SyncRecord::parse(&file.replace("format: 8\n", "format: 1\n")).is_ok());
+
+    // The format follows the icon, so it is not sticky.
+    devices.workspaces[0]
+        .update_ticket_tag_icon(&tag.id, Some(&icon("bug")))
+        .unwrap();
+    devices.sync(0);
+    assert!(published(&devices).contains("format: 1\n"));
+}
