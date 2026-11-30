@@ -273,7 +273,7 @@ function TrackedWork({
             {ended && (
               <IconButton
                 label={`Dismiss interrupted work by ${agentName(other)}`}
-                className="ticket-work-trailing"
+                className="ms-auto"
                 size="icon-sm"
                 disabled={dismissing !== null}
                 onClick={() => void dismiss(ended.id)}
