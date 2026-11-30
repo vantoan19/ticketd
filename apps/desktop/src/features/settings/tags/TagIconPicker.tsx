@@ -186,8 +186,8 @@ export function TagIconPicker({
             value={active}
             onValueChange={setActive}
             onKeyDown={(event) => moveInGrid(event, setActive)}
-            filter={(_value, search, keywords) =>
-              (keywords ?? []).some((word) =>
+            filter={(value, search, keywords) =>
+              [value, ...(keywords ?? [])].some((word) =>
                 word.toLowerCase().includes(search.trim().toLowerCase()),
               )
                 ? 1

@@ -115,6 +115,16 @@ test("search finds a glyph by keyword, highlights the first match and Enter pick
   expect(screen.queryByLabelText("Search icons")).toBeNull();
 });
 
+test("search also finds a glyph by its stored name", async () => {
+  const { search } = await opened();
+  fireEvent.change(search, { target: { value: "  Pen_Tool " } });
+  expect(
+    screen
+      .getAllByRole("option")
+      .map((option) => option.getAttribute("aria-label")),
+  ).toEqual(["Pen nib"]);
+});
+
 test("a search with no match says so and keeps Upload image in the footer", async () => {
   const { search } = await opened();
   fireEvent.change(search, { target: { value: "zebra" } });
