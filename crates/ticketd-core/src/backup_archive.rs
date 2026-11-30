@@ -15,6 +15,10 @@ const CONTAINER_VERSION: i64 = 1;
 /// Attachment files are in a `files` folder beside the backup, one file per distinct content
 /// and shared by every restore point there. Only restore points use it: see `restore_points`.
 const SHARED_CONTAINER_VERSION: i64 = 2;
+/// Attachment files are hard links in a `<backup>.files` folder beside the backup, named by their
+/// SHA-256: the backup is as complete as version 2 but costs no copy of any attachment. Only the
+/// copy saved before a format migration uses it, and it restores only on this computer.
+const LINKED_CONTAINER_VERSION: i64 = 3;
 /// Where restore points keep attachment files, named by their SHA-256.
 pub(crate) const SHARED_FILES_FOLDER: &str = "files";
 
@@ -203,7 +207,12 @@ pub(crate) fn pack_external(
     connection: &Connection,
     files: Vec<(String, PathBuf)>,
     store: &Path,
+    kind: ExternalFiles,
 ) -> Result<(), Error> {
+    let version = match kind {
+        ExternalFiles::Copied => SHARED_CONTAINER_VERSION,
+        ExternalFiles::Linked => LINKED_CONTAINER_VERSION,
+    };
     let has_attachments = table_exists(connection, "attachments")?
         && connection.query_row("SELECT EXISTS(SELECT 1 FROM attachments)", [], |r| {
             r.get::<_, bool>(0)
@@ -215,7 +224,7 @@ pub(crate) fn pack_external(
     let tx = connection.unchecked_transaction()?;
     tx.execute_batch(&format!(
         "CREATE TABLE ticketd_backup_container(version INTEGER NOT NULL, inventory_sha256 TEXT NOT NULL);
-         INSERT INTO ticketd_backup_container VALUES ({SHARED_CONTAINER_VERSION}, '');
+         INSERT INTO ticketd_backup_container VALUES ({version}, '');
          CREATE TABLE ticketd_backup_files(path TEXT NOT NULL UNIQUE, size_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, data BLOB NOT NULL);"
     ))?;
     for (relative, source) in files {
@@ -231,6 +240,9 @@ pub(crate) fn pack_external(
         let shared = store.join(&hash);
         if kept_unchanged(&shared, size, &hash) {
             // The same bytes are already kept for an earlier point.
+        } else if kind == ExternalFiles::Linked && fs::hard_link(&path, &shared).is_ok() {
+            // Retained files are never written in place, only moved or deleted, and a link
+            // keeps the bytes through either. Where linking fails the file is copied below.
         } else {
             input.seek(SeekFrom::Start(0))?;
             let mut staged = tempfile::NamedTempFile::new_in(store)?;
@@ -260,6 +272,15 @@ pub(crate) fn pack_external(
     validate(connection)
 }
 
+/// How [`pack_external`] puts a file into the store.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExternalFiles {
+    /// A copy, once per distinct content.
+    Copied,
+    /// A hard link, or a copy where the file system cannot link.
+    Linked,
+}
+
 /// Whether `shared` already holds these bytes: the right length is not enough, as a file
 /// damaged in place would be reused by every later point and fail each one's check. One
 /// that cannot be read counts as not kept, and is written again.
@@ -274,14 +295,25 @@ fn kept_unchanged(shared: &Path, size: u64, hash: &str) -> bool {
         .is_ok_and(|(read, found)| read == size && found == hash)
 }
 
-/// The folder a restore point keeps its attachment files in: `files`, beside the point.
-fn shared_files(connection: &Connection) -> Result<PathBuf, Error> {
-    connection
-        .path()
-        .map(Path::new)
-        .and_then(Path::parent)
+/// The folder a backup keeps its attachment files in outside itself: `files` beside a restore
+/// point, `<backup>.files` for a copy saved before a migration.
+fn shared_files(connection: &Connection, version: i64) -> Result<PathBuf, Error> {
+    let file = connection.path().map(Path::new).ok_or_else(|| {
+        Error::Backup("a backup with attachment files outside it must be a file".into())
+    })?;
+    if version == LINKED_CONTAINER_VERSION {
+        return Ok(linked_store(file));
+    }
+    file.parent()
         .map(|folder| folder.join(SHARED_FILES_FOLDER))
         .ok_or_else(|| Error::Backup("a restore point must be a file".into()))
+}
+
+/// The folder of hard links that belongs to the pre-migration copy `backup`.
+pub(crate) fn linked_store(backup: &Path) -> PathBuf {
+    let mut name = backup.as_os_str().to_os_string();
+    name.push(".files");
+    PathBuf::from(name)
 }
 
 /// A retained file too big for a backup. Name the Attachment and say what to do: the backup
@@ -322,7 +354,13 @@ pub(crate) fn container_version(connection: &Connection) -> Result<Option<i64>, 
         connection.query_row("SELECT version FROM ticketd_backup_container", [], |r| {
             r.get(0)
         })?;
-    if version != CONTAINER_VERSION && version != SHARED_CONTAINER_VERSION {
+    if ![
+        CONTAINER_VERSION,
+        SHARED_CONTAINER_VERSION,
+        LINKED_CONTAINER_VERSION,
+    ]
+    .contains(&version)
+    {
         return Err(Error::Backup(format!(
             "unsupported attachment backup container version {version}; update ticketd"
         )));
@@ -334,7 +372,7 @@ pub(crate) fn validate(connection: &Connection) -> Result<(), Error> {
     let version = container_version(connection)?;
     let packaged = version.is_some();
     // A restore point's bytes are in files, which `visit_files` has just read to the end.
-    let held = if version == Some(SHARED_CONTAINER_VERSION) {
+    let held = if version.is_some_and(|v| v != CONTAINER_VERSION) {
         ""
     } else {
         " AND length(data)=?2"
@@ -436,10 +474,9 @@ fn inventory_digest(connection: &Connection) -> Result<String, Error> {
 }
 
 fn visit_files(connection: &Connection, destination: Option<&Path>) -> Result<(), Error> {
-    let shared = if container_version(connection)? == Some(SHARED_CONTAINER_VERSION) {
-        Some(shared_files(connection)?)
-    } else {
-        None
+    let shared = match container_version(connection)? {
+        Some(version) if version != CONTAINER_VERSION => Some(shared_files(connection, version)?),
+        _ => None,
     };
     let mut query = connection.prepare(
         "SELECT rowid, path, size_bytes, sha256 FROM ticketd_backup_files ORDER BY path",
