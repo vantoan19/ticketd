@@ -1,7 +1,4 @@
-use std::{
-    io::Write,
-    path::{Path, PathBuf},
-};
+use std::{io::Write, path::Path};
 
 use rusqlite::types::ValueRef;
 use serde_json::{Map, Value};
@@ -544,22 +541,13 @@ fn hide_managed_worktree_folders(
     connection: &rusqlite::Connection,
     chats: &mut [Value],
 ) -> Result<(), Error> {
-    let mut statement = connection.prepare("SELECT path FROM managed_worktrees")?;
-    let managed = statement
-        .query_map([], |row| {
-            let path: String = row.get(0)?;
-            Ok(crate::restore::reported_path(PathBuf::from(path)))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    if managed.is_empty() {
-        return Ok(());
-    }
+    let is_worktree_folder = crate::managed_worktrees::local_worktree_folder_filter(connection)?;
     for chat in chats {
-        if let Some(folder) = chat["execution_folder"].as_str() {
-            let folder = crate::restore::reported_path(PathBuf::from(folder));
-            if managed.iter().any(|root| folder.starts_with(root)) {
-                chat["execution_folder"] = Value::Null;
-            }
+        if chat["execution_folder"]
+            .as_str()
+            .is_some_and(|folder| is_worktree_folder(Path::new(folder)))
+        {
+            chat["execution_folder"] = Value::Null;
         }
     }
     Ok(())

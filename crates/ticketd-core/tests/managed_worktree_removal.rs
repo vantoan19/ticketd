@@ -241,6 +241,60 @@ fn portable_export_keeps_chat_history_and_omits_managed_checkout_metadata() {
 }
 
 #[test]
+fn portable_export_hides_a_nested_worktree_alias_and_preserves_an_ordinary_folder() {
+    let temp = TempDir::new().unwrap();
+    let (mut workspace, source, checkout) = removal_fixture(&temp);
+    std::fs::create_dir(checkout.path.join("nested")).unwrap();
+    let alias = temp.path().join("linked-folder");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&checkout.path, &alias).unwrap();
+    #[cfg(windows)]
+    {
+        let path = checkout.path.to_str().unwrap();
+        let target = path.strip_prefix(r"\\?\").unwrap_or(path);
+        let output = Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/j"])
+            .arg(&alias)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "could not create junction: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let aliased_folder = alias.join("nested");
+
+    for (folder, expected) in [
+        (aliased_folder.as_path(), serde_json::Value::Null),
+        (&source, serde_json::json!(source.to_str().unwrap())),
+    ] {
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "claude-code".into(),
+                    execution_folder: folder.to_str().unwrap().into(),
+                    folder_managed: false,
+                    links: vec![],
+                },
+            )
+            .unwrap();
+        assert_eq!(chat.execution_folder, folder.to_str().unwrap());
+        let export = workspace.export().unwrap();
+        let saved_chat = export["chats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|saved| saved["id"] == chat.id)
+            .unwrap();
+        assert_eq!(saved_chat["execution_folder"], expected);
+    }
+}
+
+#[test]
 fn removal_recovers_after_git_succeeds_before_the_receipt_is_saved() {
     let temp = TempDir::new().unwrap();
     let (workspace, source, checkout) = removal_fixture(&temp);

@@ -22,14 +22,54 @@ pub struct WorktreeStorageMeasurement {
     pub edit_complete: bool,
 }
 
-fn tracked_paths(root: &Path) -> io::Result<HashSet<Vec<u8>>> {
-    let git = git_command(root)
-        .args(["ls-files", "--cached", "-z"])
-        .output()?;
-    if !git.status.success() {
-        return Err(io::Error::other("Git could not read the tracked paths"));
+struct TrackedPaths {
+    paths: HashSet<Vec<u8>>,
+    ignore_case: bool,
+}
+
+impl TrackedPaths {
+    fn read(root: &Path) -> io::Result<Self> {
+        let setting = git_command(root)
+            .args([
+                "config",
+                "--type=bool",
+                "--default=false",
+                "--get",
+                "core.ignorecase",
+            ])
+            .output()?;
+        if !setting.status.success() {
+            return Err(io::Error::other(
+                "Git could not read checkout case matching",
+            ));
+        }
+        let ignore_case = setting.stdout.trim_ascii() == b"true";
+        let git = git_command(root)
+            .args(["ls-files", "--cached", "-z"])
+            .output()?;
+        if !git.status.success() {
+            return Err(io::Error::other("Git could not read the tracked paths"));
+        }
+        // Git's case-insensitive index lookup folds ASCII bytes.
+        let paths = nul_paths(&git.stdout)
+            .map(|path| {
+                if ignore_case {
+                    path.to_ascii_lowercase()
+                } else {
+                    path.to_vec()
+                }
+            })
+            .collect();
+        Ok(Self { paths, ignore_case })
     }
-    Ok(nul_paths(&git.stdout).map(<[u8]>::to_vec).collect())
+
+    fn contains(&self, path: &[u8]) -> bool {
+        if self.ignore_case && path.iter().any(u8::is_ascii_uppercase) {
+            self.paths.contains(&path.to_ascii_lowercase())
+        } else {
+            self.paths.contains(path)
+        }
+    }
 }
 
 fn nul_paths(output: &[u8]) -> impl Iterator<Item = &[u8]> {
@@ -93,7 +133,7 @@ fn newest_unignored(
 }
 
 pub(super) fn measure(root: &Path) -> WorktreeStorageMeasurement {
-    let tracked = tracked_paths(root);
+    let tracked = TrackedPaths::read(root);
     let mut edit_complete = tracked.is_ok();
     let mut size_complete = true;
     let mut size = 0u64;
@@ -153,5 +193,56 @@ pub(super) fn measure(root: &Path) -> WorktreeStorageMeasurement {
         size_complete,
         last_file_edit,
         edit_complete,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)] // Disposable Git fixture and timestamp assertions.
+mod tests {
+    use super::*;
+    use std::{
+        fs::{self, File},
+        time::{Duration, UNIX_EPOCH},
+    };
+
+    #[test]
+    fn last_edit_matches_the_git_index_after_a_case_only_rename() {
+        let checkout = tempfile::tempdir().unwrap();
+        let root = checkout.path();
+        let git = |args: &[&str]| {
+            let output = git_command(root).args(args).output().unwrap();
+            assert!(
+                output.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            output.stdout
+        };
+        git(&["init", "-q"]);
+        let older = root.join(".gitignore");
+        fs::write(&older, "*.log\n").unwrap();
+        let tracked = root.join("report.log");
+        let moved = root.join("renaming");
+        let renamed = root.join("REPORT.log");
+        fs::write(&tracked, "tracked despite ignore rules").unwrap();
+        git(&["add", "-f", "report.log"]);
+        fs::rename(&tracked, &moved).unwrap();
+        fs::rename(&moved, &renamed).unwrap();
+        assert_eq!(git(&["ls-files", "-z"]), b"report.log\0");
+
+        for (path, seconds) in [(&older, 1_700_000_000), (&renamed, 1_700_000_100)] {
+            File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+                .unwrap();
+        }
+        for (ignore_case, expected) in [("true", 1_700_000_100), ("false", 1_700_000_000)] {
+            git(&["config", "core.ignorecase", ignore_case]);
+            let storage = measure(root);
+            assert!(storage.edit_complete);
+            assert_eq!(storage.last_file_edit.unwrap().timestamp(), expected);
+        }
     }
 }

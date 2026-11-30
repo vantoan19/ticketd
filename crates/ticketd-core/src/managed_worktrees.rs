@@ -401,6 +401,62 @@ impl StoredWorktree {
 const RECORDS: &str =
     "SELECT id, project_id, ticket_id, path, branch, creation, ready FROM managed_worktrees";
 
+/// Recognize device-local execution folders when writing a portable export.
+pub(crate) fn local_worktree_folder_filter(
+    connection: &Connection,
+) -> Result<impl Fn(&Path) -> bool, Error> {
+    let mut query = connection.prepare(RECORDS)?;
+    let folders = query
+        .query_map([], StoredWorktree::read)?
+        .map(|row| {
+            let stored = StoredWorktree::decode(row?)?;
+            let path = crate::restore::reported_path(stored.worktree.path);
+            let identity = stored
+                .creation
+                .removed_branch
+                .is_none()
+                .then_some(stored.creation.folder_identity);
+            Ok((path, identity))
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    #[cfg(target_os = "linux")]
+    let mounts = (!folders.is_empty())
+        .then(|| linux_mounts::LinuxMounts::read().ok())
+        .flatten();
+
+    Ok(move |folder: &Path| {
+        if folders.is_empty() {
+            return false;
+        }
+        let reported = crate::restore::reported_path(folder.to_owned());
+        if folders.iter().any(|(root, _)| reported.starts_with(root)) {
+            return true;
+        }
+        let Ok(canonical) = folder.canonicalize() else {
+            return false;
+        };
+        if canonical
+            .ancestors()
+            .filter_map(|path| FileIdentity::read(path).ok())
+            .any(|ancestor| {
+                folders
+                    .iter()
+                    .any(|(_, identity)| identity.as_ref() == Some(&ancestor))
+            })
+        {
+            return true;
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(mounts) = &mounts {
+            return folders.iter().any(|(root, identity)| {
+                identity.as_ref().is_some_and(|known| known.matches(root))
+                    && mounts.aliases_inside(&canonical, root)
+            });
+        }
+        false
+    })
+}
+
 impl Workspace {
     fn registered_worktree_source(&self, path: &Path) -> Result<Option<(Project, PathBuf)>, Error> {
         let Ok(source) = path.canonicalize() else {
