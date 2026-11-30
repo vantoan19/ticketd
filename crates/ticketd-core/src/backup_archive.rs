@@ -295,9 +295,14 @@ pub(crate) fn pack_external(
         let shared = store.join(&hash);
         if kept_unchanged(&shared, size, &hash) {
             // The same bytes are already kept for an earlier point.
-        } else if kind == ExternalFiles::Linked && fs::hard_link(&path, &shared).is_ok() {
-            // Retained files are never written in place, only moved or deleted, and a link
-            // keeps the bytes through either. Where linking fails the file is copied below.
+        } else if kind == ExternalFiles::Linked
+            && !crate::attachments::natively_openable(&relative)
+            && fs::hard_link(&path, &shared).is_ok()
+        {
+            // Ticketd never writes retained files in place, only moves or deletes them, and a
+            // link keeps the bytes through either. A file handed to an application to open
+            // may be saved in place, which would change the backup too: it is copied below,
+            // as is any file the file system cannot link.
         } else {
             input.seek(SeekFrom::Start(0))?;
             let mut staged = tempfile::NamedTempFile::new_in(store)?;

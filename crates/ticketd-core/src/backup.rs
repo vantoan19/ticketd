@@ -245,8 +245,11 @@ impl Workspace {
     }
 }
 
+/// Length of the random part of a staged file's name, so cleanup matches only what staging makes.
+const STAGE_RANDOM: usize = 8;
+
 /// Remove link folders a killed backup of `workspace` left beside it: a staged
-/// `<workspace>.pre-migration-stage-*.files` folder with its staged file, and a
+/// `<workspace>.pre-migration-stage-<8 random characters>.files` folder with its staged file, and a
 /// `<workspace>.pre-migration-*.files` folder whose backup file is not there. The caller holds
 /// this workspace's migration lock, so its staged names are stale; nothing else in the folder,
 /// including another workspace's staged files, is ours.
@@ -267,7 +270,10 @@ fn remove_stale_link_folders(workspace: &Path) {
         if !name.starts_with(&owned) || !entry.path().is_dir() {
             continue;
         }
-        if name.starts_with(&staged) {
+        let generated = backup.strip_prefix(&staged).is_some_and(|random| {
+            random.len() == STAGE_RANDOM && random.bytes().all(|b| b.is_ascii_alphanumeric())
+        });
+        if generated {
             let _ = std::fs::remove_dir_all(entry.path());
             let _ = std::fs::remove_file(folder.join(backup));
         } else if !folder.join(backup).exists() {
@@ -322,7 +328,10 @@ pub(crate) fn save_snapshot_packed(
         ));
     }
     let staged = match packing {
-        Packing::Linked(prefix) => tempfile::Builder::new().prefix(prefix).tempfile_in(parent),
+        Packing::Linked(prefix) => tempfile::Builder::new()
+            .prefix(prefix)
+            .rand_bytes(STAGE_RANDOM)
+            .tempfile_in(parent),
         _ => tempfile::NamedTempFile::new_in(parent),
     }
     .map_err(|e| crate::path_error("destination folder", parent, e))?;
@@ -502,8 +511,8 @@ mod tests {
         let make = |name: &str| std::fs::create_dir(dir.path().join(name)).unwrap();
         let orphan = format!("workspace.sqlite3{PRE_MIGRATION_MARKER}a.sqlite3.files");
         let kept = format!("workspace.sqlite3{PRE_MIGRATION_MARKER}b.sqlite3");
-        let own = format!("workspace.sqlite3{PRE_MIGRATION_MARKER}stage-A");
-        let neighbour = format!("other.sqlite3{PRE_MIGRATION_MARKER}stage-B");
+        let own = format!("workspace.sqlite3{PRE_MIGRATION_MARKER}stage-Ab3dE9xZ");
+        let neighbour = format!("other.sqlite3{PRE_MIGRATION_MARKER}stage-Qw8Rt2Lm");
         for staged in [&own, &neighbour, &".tmpfoo".to_string()] {
             std::fs::write(dir.path().join(staged), b"staged").unwrap();
             make(&format!("{staged}.files"));
@@ -512,6 +521,10 @@ mod tests {
         make(&format!("{kept}.files"));
         std::fs::write(dir.path().join(&kept), b"backup").unwrap();
         make("notes.files");
+        // A workspace named like a staged file, with its completed backup, is not stale.
+        let lookalike = format!("workspace.sqlite3{PRE_MIGRATION_MARKER}stage-copy.sqlite3");
+        std::fs::write(dir.path().join(&lookalike), b"backup").unwrap();
+        make(&format!("{lookalike}.files"));
 
         Workspace::migration_backup(&workspace.connection, &path, &|_| {}).unwrap();
 
@@ -521,6 +534,39 @@ mod tests {
         assert!(exists(&format!("{neighbour}.files")) && exists(&neighbour));
         assert!(exists(".tmpfoo.files") && exists(".tmpfoo"));
         assert!(exists(&format!("{kept}.files")) && exists("notes.files"));
+        assert!(exists(&format!("{lookalike}.files")) && exists(&lookalike));
+    }
+
+    #[test]
+    fn a_migration_backup_copies_files_an_application_may_open_and_links_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let mut import = |request: &str, name: &str, bytes: &[u8]| {
+            let attachment = workspace
+                .import_attachment_bytes(request, name, bytes, |_, _| true)
+                .unwrap();
+            crate::backup_archive::attachment_root(&path)
+                .join(&attachment.id)
+                .join("bytes")
+                .join(name)
+        };
+        let text = import("r1", "note.txt", b"original text");
+        let binary = import("r2", "data.bin", b"original bin");
+
+        let backup = Workspace::migration_backup(&workspace.connection, &path, &|_| {}).unwrap();
+
+        // An editor that saves in place changes the file it was given.
+        std::fs::write(&text, b"edited text!").unwrap();
+        std::fs::write(&binary, b"edited bin!!").unwrap();
+        let kept: Vec<Vec<u8>> = std::fs::read_dir(crate::backup_archive::linked_store(&backup))
+            .unwrap()
+            .map(|entry| std::fs::read(entry.unwrap().path()).unwrap())
+            .collect();
+        assert!(kept.contains(&b"original text".to_vec()), "{kept:?}");
+        assert!(!kept.contains(&b"edited text!".to_vec()));
+        // A file nothing opens is linked: the link shows what was written through the original.
+        assert!(kept.contains(&b"edited bin!!".to_vec()), "{kept:?}");
     }
 
     #[test]
