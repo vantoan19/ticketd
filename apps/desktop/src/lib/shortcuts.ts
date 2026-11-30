@@ -88,7 +88,6 @@ export const SHORTCUTS = [
         ["Mod", "Enter"],
         "Run the Inbox entry’s suggested action",
       ],
-      ["inbox-open", ["Enter"], "Open the approval in Chat"],
       ["inbox-read", ["E"], "Mark the Inbox entry read or unread"],
       ["inbox-reply", ["R"], "Reply to the Inbox entry on its Ticket"],
       ["inbox-remind", ["H"], "Snooze or remind me about the Inbox Ticket"],

@@ -192,23 +192,21 @@ test("Chats and Automations are available with a saved experimental opt-out", as
   expect(await screen.findByRole("list", { name: "Agents" })).toBeTruthy();
 });
 
-test("the sidebar entry says how many Chats wait and opens them", async () => {
+test("a waiting Chat counts in the Inbox, and the Chats entry opens the list", async () => {
   const client = createMockChatClient({ chats: [waitingChat()] });
   app(client);
-  const entry = await screen.findByRole("button", {
-    name: "Chats, 1 waiting",
+  const inbox = await screen.findByRole("button", {
+    name: "Inbox, 1 needs you",
   });
+  // The Chats entry counts what runs, never what waits: nothing is counted twice.
+  const entry = screen.getByRole("button", { name: "Chats" });
   fireEvent.click(entry);
   expect(entry.getAttribute("aria-current")).toBe("page");
   expect(await screen.findByRole("list", { name: "Chats" })).toBeTruthy();
 
   // Answered elsewhere: the indicator follows the host, not the workspace poll.
   await act(() => client.stop("c1"));
-  expect(
-    await within(
-      screen.getByRole("navigation", { name: "Workspace views" }),
-    ).findByRole("button", { name: "Chats" }),
-  ).toBeTruthy();
+  await waitFor(() => expect(inbox.getAttribute("aria-label")).toBe("Inbox"));
 
   fireEvent.click(screen.getByRole("button", { name: "Search or jump to…" }));
   fireEvent.click(await screen.findByRole("option", { name: "New Chat" }));

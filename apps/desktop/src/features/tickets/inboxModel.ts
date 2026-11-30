@@ -6,6 +6,8 @@ import { progressBrief } from "./progress-brief";
 export type { Entry } from "@/lib/api/inbox";
 import type { Entry } from "@/lib/api/inbox";
 import type { Ticket } from "@/lib/api/client";
+import type { ChatStatus } from "@/features/chats/client";
+import { needsYou as chatNeedsYou } from "@/features/chats/model";
 
 /**
  * Why the Ticket an Inbox entry names cannot be changed, or null when it can:
@@ -169,10 +171,11 @@ export function attentionGroup(
     : "Updates";
 }
 
-export function approvalChats<
-  T extends { status: { rank: string }; tickets: { reference: string }[] },
->(chats: T[]): T[] {
-  return chats.filter((chat) => chat.status.rank === "approval");
+/** Chats waiting on the person: the Chat overview's own rule, not a second one. */
+export function waitingChats<T extends { status: ChatStatus }>(
+  chats: T[],
+): T[] {
+  return chats.filter((chat) => chatNeedsYou(chat.status));
 }
 
 /** Exact host transition identity for an explicitly restored review, without rewriting attribution. */
