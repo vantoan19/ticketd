@@ -2140,7 +2140,9 @@ fn a_glyph_a_released_ticketd_cannot_read_is_written_in_a_format_it_leaves_alone
         .unwrap();
     devices.sync(0);
     let file = published(&devices);
-    assert!(file.contains("format: 8\n"));
+    // v0.2.0-rc.5 (the base) reads up to format 8 with only the five glyphs, so a format it
+    // reads would let it reject the glyph and replace the file. 9 is the first it leaves alone.
+    assert!(file.contains("format: 9\n"));
     devices.sync(1);
     let applied = devices.workspaces[1]
         .ticket_tag_vocabulary()
@@ -2149,8 +2151,11 @@ fn a_glyph_a_released_ticketd_cannot_read_is_written_in_a_format_it_leaves_alone
         .remove(0);
     assert_eq!(applied.icon, Some(icon("satellite_dish")));
 
-    // A file a pre-release build wrote at format 1 is still read.
-    assert!(SyncRecord::parse(&file.replace("format: 8\n", "format: 1\n")).is_ok());
+    // A file a pre-release build wrote at format 1 or 8 is still read.
+    for earlier in [1, 8] {
+        let earlier = file.replace("format: 9\n", &format!("format: {earlier}\n"));
+        assert!(SyncRecord::parse(&earlier).is_ok(), "{earlier}");
+    }
 
     // The format follows the icon, so it is not sticky.
     devices.workspaces[0]

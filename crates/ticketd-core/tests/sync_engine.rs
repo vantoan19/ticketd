@@ -1461,10 +1461,10 @@ fn the_same_field_changed_on_two_devices_converges_in_every_order() {
 fn a_file_from_a_newer_ticketd_is_skipped_and_never_overwritten_until_it_can_be_read() {
     // A higher format number, with or without what else this version does not know.
     for (header, section) in [
-        ("format: 9\n", ""),
-        ("format: 9\nmood: \"happy\"\n", ""),
+        ("format: 10\n", ""),
+        ("format: 10\nmood: \"happy\"\n", ""),
         (
-            "format: 9\n",
+            "format: 10\n",
             "<!-- ticketd:mood -->\n---\nid: 7f33311b-1b2b-4f9a-bf08-6d61634da325\n---\nhappy\n",
         ),
     ] {
