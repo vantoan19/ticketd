@@ -16,8 +16,8 @@ checked before it commits. Step bodies stay beside the domain code whose tables
 they create.
 
 A backup is validated against a scratch migration. `check_backup` builds the
-backup's format version in memory and requires every table, column, trigger and
-unique index created there to exist in the backup, matching by name. Extra
+backup's format version in memory and requires every table, column, trigger,
+view and unique index created there to exist in the backup, matching by name. Extra
 objects are allowed, and ordinary indexes and SQLite's own objects are skipped.
 Unique indexes are compared because they enforce invariants (one active
 Automation run per ticket and Automation, one active Turn per Chat, one open

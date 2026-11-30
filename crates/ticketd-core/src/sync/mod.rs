@@ -15,8 +15,8 @@ pub(crate) mod ticket_tags;
 pub use crate::sync_files::MAX_FILE_BYTES;
 pub use attachments::{AttachmentAvailability, AttachmentAvailabilityState, AttachmentDownloads};
 pub(crate) use capture::mark_dirty;
-pub(crate) use capture::migrate_source_observation_capture;
 pub use capture::{DirtyRecord, RecordKind};
+pub(crate) use capture::{migrate_record_origin_capture, migrate_source_observation_capture};
 pub use engine::{
     SyncChoice, SyncConflict, SyncConflictField, SyncNotice, SyncNoticeKind, SyncResolution,
     SyncUploadProgress,

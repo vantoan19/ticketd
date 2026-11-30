@@ -7,6 +7,7 @@ use rusqlite::{Connection, Row, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::sync_files::{self, SyncRecord};
 use crate::{Error, Workspace, change_token, format, history};
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
@@ -45,6 +46,20 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
+    pub(crate) const ALL: [Self; 7] = [
+        Self::Activity,
+        Self::Status,
+        Self::Evidence,
+        Self::Attachment,
+        Self::AttachmentLink,
+        Self::Document,
+        Self::DocumentLink,
+    ];
+
+    pub(crate) fn parse(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.key() == key)
+    }
+
     fn key(self) -> &'static str {
         match self {
             Self::Activity => "activity",
@@ -54,6 +69,19 @@ impl Kind {
             Self::AttachmentLink => "attachment_link",
             Self::Document => "document",
             Self::DocumentLink => "document_link",
+        }
+    }
+}
+
+impl OriginChannel {
+    pub(crate) const KEYS: &[&str] = &["command_line", "desktop", "automation"];
+
+    fn parse(key: &str) -> Option<Self> {
+        match key {
+            "command_line" => Some(Self::CommandLine),
+            "desktop" => Some(Self::Desktop),
+            "automation" => Some(Self::Automation),
+            _ => None,
         }
     }
 }
@@ -79,6 +107,16 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     )?;
     format::add_column_if_missing(connection, "ticket_history", "origin_id", "TEXT")?;
     change_token::track(connection, "record_origins")
+}
+
+pub(crate) fn migrate_sync(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "CREATE VIEW portable_record_origins AS
+         SELECT o.* FROM record_origins o WHERE o.kind NOT IN ('attachment', 'attachment_link')
+            OR EXISTS (SELECT 1 FROM attachments a WHERE a.id = o.record_id AND a.kind = 'local_snapshot');",
+    )?;
+    history::migrate_synced_status_history(connection)?;
+    crate::sync::migrate_record_origin_capture(connection)
 }
 
 // Origin labels are single display components. Neither free-form configuration
@@ -200,8 +238,68 @@ pub(crate) fn projection(kind: Kind, record_id: &str, ticket_id: &str) -> String
                     'channel', o.channel, 'source_label', o.source_label)
             FROM record_origins o WHERE o.kind = '{}' AND o.record_id = {record_id}
                AND o.ticket_id IS {ticket_id}
-            ORDER BY o.created_at {order}, o.rowid {order} LIMIT 1)",
+            ORDER BY o.created_at {order}, o.id {order} LIMIT 1)",
         kind.key()
+    )
+}
+
+pub(crate) fn validate_sync_record(record: &SyncRecord) -> Result<(), Error> {
+    let field = |name| sync_files::text(&record.fields, name);
+    let kind = field("record_kind").and_then(Kind::parse).ok_or_else(|| {
+        Error::SyncFile("field 'record_kind' must name an attributable record".into())
+    })?;
+    let scoped = !matches!(kind, Kind::Attachment | Kind::Document);
+    if scoped != field("ticket_id").is_some() {
+        return Err(Error::SyncFile(
+            "field 'ticket_id' must be present for an origin tied to a ticket".into(),
+        ));
+    }
+    let (from, to) = (field("from_status"), field("to_status"));
+    if matches!(kind, Kind::Status) {
+        if field("record_id") != Some(&record.id) || from.is_none() || to.is_none() || from == to {
+            return Err(Error::SyncFile(
+                "a status origin must identify its own transition between different statuses"
+                    .into(),
+            ));
+        }
+    } else if from.is_some() || to.is_some() {
+        return Err(Error::SyncFile(
+            "only a status origin can carry a status transition".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn apply_sync_record(connection: &Connection, record: &SyncRecord) -> Result<(), Error> {
+    if let Some(existing) = sync_files::find_record(connection, record.kind, &record.id)? {
+        return if existing == *record {
+            Ok(())
+        } else {
+            Err(Error::SyncFile("a record origin cannot be edited".into()))
+        };
+    }
+    let field = |name| sync_files::text(&record.fields, name);
+    let required = |name| {
+        field(name).ok_or_else(|| Error::SyncFile(format!("a record origin is missing '{name}'")))
+    };
+    let kind = Kind::parse(required("record_kind")?)
+        .ok_or_else(|| Error::SyncFile("unknown kind of record origin".into()))?;
+    let origin = RecordOrigin {
+        id: record.id.clone(),
+        created_at: required("created_at")?.to_owned(),
+        actor: field("actor").map(str::to_owned),
+        device_label: field("device_label").map(str::to_owned),
+        checkout_label: field("checkout_label").map(str::to_owned),
+        channel: field("channel").and_then(OriginChannel::parse),
+        source_label: field("source_label").map(str::to_owned),
+    };
+    save(
+        connection,
+        kind,
+        required("record_id")?,
+        field("ticket_id"),
+        &origin,
+        field("from_status").zip(field("to_status")),
     )
 }
 
