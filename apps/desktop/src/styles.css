@@ -1410,7 +1410,7 @@ body:has([data-slot="dialog-overlay"])
 .recovery-screen {
   display: grid;
   min-height: 100vh;
-  padding: 48px 16px;
+  padding: calc(48px + var(--window-bar)) 16px 48px;
   background: var(--background);
   color: var(--foreground);
   place-items: start center;
