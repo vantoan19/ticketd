@@ -180,8 +180,13 @@ function TrackedWork({
   onDismiss: (id: string) => Promise<void>;
 }) {
   const { requestChat } = useChatFeature();
-  const [dismissing, setDismissing] = useState(false);
+  const [dismissing, setDismissing] = useState<string | null>(null);
   const interrupted = work.state === "interrupted";
+  async function dismiss(id: string) {
+    setDismissing(id);
+    await onDismiss(id);
+    setDismissing(null);
+  }
   return (
     <>
       <div className="ticket-agent-content" role="status" aria-atomic="true">
@@ -235,40 +240,50 @@ function TrackedWork({
             <IconButton
               label="Dismiss"
               size="icon-sm"
-              disabled={dismissing}
-              onClick={async () => {
-                setDismissing(true);
-                await onDismiss(work.id);
-                setDismissing(false);
-              }}
+              disabled={dismissing !== null}
+              onClick={() => void dismiss(work.id)}
             >
               <X aria-hidden="true" />
             </IconButton>
           </div>
         )}
       </div>
-      {others.map((other) => (
-        <div className="ticket-decision-row" key={other.id}>
-          <Button
-            variant="ghost"
-            size="compact"
-            onClick={() =>
-              requestChat(openAgentChat(agentTarget(other), reference, true))
-            }
-          >
-            <HarnessMark
-              harness={other.harness_id}
-              name={other.harness_name}
-              decorative
-            />
-            {agentName(other)}
-          </Button>
-          <span className="ticket-decision-byline">
-            {other.work?.state === "interrupted" && "Interrupted · "}
-            {other.work?.task ?? other.title}
-          </span>
-        </div>
-      ))}
+      {others.map((other) => {
+        const ended = other.work?.state === "interrupted" && other.work;
+        return (
+          <div className="ticket-decision-row" key={other.id}>
+            <Button
+              variant="ghost"
+              size="compact"
+              onClick={() =>
+                requestChat(openAgentChat(agentTarget(other), reference, true))
+              }
+            >
+              <HarnessMark
+                harness={other.harness_id}
+                name={other.harness_name}
+                decorative
+              />
+              {agentName(other)}
+            </Button>
+            <span className="ticket-decision-byline">
+              {ended && "Interrupted · "}
+              {other.work?.task ?? other.title}
+            </span>
+            {ended && (
+              <IconButton
+                label={`Dismiss interrupted work by ${agentName(other)}`}
+                className="ticket-work-trailing"
+                size="icon-sm"
+                disabled={dismissing !== null}
+                onClick={() => void dismiss(ended.id)}
+              >
+                <X aria-hidden="true" />
+              </IconButton>
+            )}
+          </div>
+        );
+      })}
     </>
   );
 }

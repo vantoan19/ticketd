@@ -250,6 +250,67 @@ async fn codex_pickup_follows_the_worker_and_a_retry_preserves_one_record() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_interrupted_worker_leaves_the_other_worker_and_their_activities_intact() {
+    const FIRST: &str = "exec-00000000-0000-4000-8000-000000000005";
+    const SECOND: &str = "exec-00000000-0000-4000-8000-000000000008";
+    let mut h = HostScript::codex()
+        .process([
+            fixture!("codex", "handshake"),
+            fixture!("codex", "sub_agent_stop_one"),
+        ])
+        .start();
+    let mut core = h.core();
+    let ticket = core.create_ticket("Review the rate limiter").unwrap();
+    let reference = ticket.reference.as_str();
+    h.send("Start two sub-agents on the slow checks and wait for them")
+        .await;
+    h.play_to("two sub-agents run commands").await;
+
+    let first = work(
+        &h,
+        Some(FIRST),
+        &["work", "start", reference, "--task", "Review tests"],
+    );
+    let second = work(
+        &h,
+        Some(SECOND),
+        &["work", "start", reference, "--task", "Review API docs"],
+    );
+    let ambiguous = work(
+        &h,
+        None,
+        &["work", "start", reference, "--task", "Check the edge case"],
+    );
+    assert_eq!(ambiguous["worker"]["kind"], "unidentified_sub_agent");
+    assert_eq!(core.visible_ticket_work().unwrap().len(), 3);
+
+    h.stop_sub_agent(first["worker"]["native_id"].as_str().unwrap())
+        .await;
+    h.play_to("the first sub-agent was stopped").await;
+    let first_id = first["attempt_id"].as_str().unwrap();
+    let second_id = second["attempt_id"].as_str().unwrap();
+    let visible = core.visible_ticket_work().unwrap();
+    assert!(
+        visible
+            .iter()
+            .any(|work| work.id == first_id && work.state == TicketWorkState::Interrupted)
+    );
+    assert!(
+        visible
+            .iter()
+            .any(|work| work.id == second_id && work.state == TicketWorkState::Working)
+    );
+    core.dismiss_ticket_work(first_id).unwrap();
+    assert_eq!(core.visible_ticket_work().unwrap().len(), 2);
+    assert_eq!(core.activities(reference, 100, 0).unwrap().len(), 3);
+
+    h.play_all().await;
+    h.finish().await;
+    assert!(core.visible_ticket_work().unwrap().is_empty());
+    assert_eq!(core.show_ticket(reference).unwrap().status, ticket.status);
+}
+
 fn work(h: &HostScript, key: Option<&str>, arguments: &[&str]) -> serde_json::Value {
     let output = run_ticketd(h, key, arguments);
     assert!(
