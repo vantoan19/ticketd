@@ -488,51 +488,63 @@ test("a scope write with a lost reply can recover its Undo after a newer preview
   expect(await screen.findByText("Restored scope for Type")).toBeTruthy();
 });
 
-test("a removed tag group offers Close and refreshes the list instead of retrying its scope write", async () => {
-  let removed = false;
-  invoke.mockImplementation((command) => {
-    if (command === "ticket_tag_vocabulary")
-      return Promise.resolve(
-        removed ? { ...vocabulary, groups: [area], tags: [] } : vocabulary,
-      );
-    if (command === "preview_ticket_tag_move")
-      return removed
-        ? Promise.reject({ code: "not_found", message: "Group was removed" })
-        : Promise.resolve({
-            basis: "before-removal",
-            destination_name: "Type",
-            scope_before: ["tickets"],
-            affected_tickets: 0,
-            conflicts: [],
-          });
-    if (command === "apply_ticket_tag_move") {
-      removed = true;
-      return Promise.reject({
-        code: "not_found",
-        message: "Group was removed",
-      });
-    }
-    throw new Error(`Unexpected command ${command}`);
-  });
+test.each(["preview", "apply"])(
+  "a tag group removed during scope %s offers Close and refreshes the list",
+  async (missingDuring) => {
+    let removed = false;
+    invoke.mockImplementation((command) => {
+      if (command === "ticket_tag_vocabulary")
+        return Promise.resolve(
+          removed ? { ...vocabulary, groups: [area], tags: [] } : vocabulary,
+        );
+      if (command === "preview_ticket_tag_move") {
+        if (missingDuring === "preview") removed = true;
+        return removed
+          ? Promise.reject({ code: "not_found", message: "Group was removed" })
+          : Promise.resolve({
+              basis: "before-removal",
+              destination_name: "Type",
+              scope_before: ["tickets"],
+              affected_tickets: 0,
+              conflicts: [],
+            });
+      }
+      if (command === "apply_ticket_tag_move") {
+        removed = true;
+        return Promise.reject({
+          code: "not_found",
+          message: "Group was removed",
+        });
+      }
+      throw new Error(`Unexpected command ${command}`);
+    });
 
-  renderPage();
-  await chooseAction("Type", "Edit scope…");
-  const dialog = within(
-    await screen.findByRole("dialog", { name: "Edit scope for Type" }),
-  );
-  fireEvent.click(dialog.getByRole("checkbox", { name: "Documents" }));
-  await dialog.findByText(/Existing values in.*Documents/);
-  fireEvent.click(dialog.getByRole("button", { name: "Apply scope" }));
-  const close = await dialog.findByRole("button", { name: "Close" });
-  expect(dialog.queryByRole("button", { name: "Retry apply" })).toBeNull();
-  expect(
-    dialog
-      .getByRole("button", { name: "Apply scope" })
-      .hasAttribute("disabled"),
-  ).toBe(true);
-  fireEvent.click(close);
-  expect(await screen.findByRole("region", { name: "Area" })).toBeTruthy();
-  await waitFor(() =>
-    expect(screen.queryByRole("region", { name: "Type" })).toBeNull(),
-  );
-});
+    renderPage();
+    await chooseAction("Type", "Edit scope…");
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Edit scope for Type" }),
+    );
+    fireEvent.click(dialog.getByRole("checkbox", { name: "Documents" }));
+    if (missingDuring === "apply") {
+      await dialog.findByText(/Existing values in.*Documents/);
+      fireEvent.click(dialog.getByRole("button", { name: "Apply scope" }));
+    }
+    const close = await dialog.findByRole("button", { name: "Close" });
+    expect(dialog.queryByRole("button", { name: "Retry apply" })).toBeNull();
+    expect(
+      dialog
+        .getByRole("button", { name: "Apply scope" })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+    fireEvent.click(close);
+    expect(await screen.findByRole("region", { name: "Area" })).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Type" })).toBeNull(),
+    );
+    expect(
+      invoke.mock.calls.filter(
+        ([command]) => command === "apply_ticket_tag_move",
+      ),
+    ).toHaveLength(missingDuring === "apply" ? 1 : 0);
+  },
+);

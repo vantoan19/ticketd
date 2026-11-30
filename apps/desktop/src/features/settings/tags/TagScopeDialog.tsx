@@ -213,7 +213,6 @@ export function TagScopeDialog({
           missingGroup: true,
         });
         setReadAttempt((attempt) => attempt + 1);
-        onRefresh();
       } else {
         if (!isWorkspaceCode(failure.kind)) {
           setAttempt({ ...submission, unconfirmed: true });
@@ -259,7 +258,9 @@ export function TagScopeDialog({
       footerNote={conflicts.length ? choiceProgress : undefined}
       error={(previewChanged ? "" : error) || previewError}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (open) return;
+        onClose();
+        if (previewFailure?.missingGroup) onRefresh();
       }}
       onSubmit={() => void apply()}
       returnFocus={opener}
