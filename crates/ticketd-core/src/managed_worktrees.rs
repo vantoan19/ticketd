@@ -13,6 +13,7 @@ use crate::{Chat, Error, Project, Workspace};
 
 #[cfg(target_os = "linux")]
 mod linux_mounts;
+mod pending;
 mod removal;
 mod usage;
 pub use removal::{WorktreeRemovalBlocker, WorktreeRemovalOutcome, WorktreeRemovalPreview};
@@ -66,7 +67,7 @@ struct Creation {
     removing_branch: Option<String>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(PartialEq, Eq, Deserialize, Serialize)]
 struct AdminIdentity {
     path: PathBuf,
     identity: FileIdentity,
@@ -707,7 +708,7 @@ impl Workspace {
             }
             ensure_branch(worktree, creation)?;
             let git_destination = crate::restore::reported_path(worktree.path.clone());
-            checked_git(
+            let added = checked_git(
                 &creation.source,
                 &[
                     "worktree",
@@ -718,9 +719,26 @@ impl Workspace {
                     &worktree.branch,
                 ],
                 "could not create the worktree; check that the checkout folder is writable and the branch is free, then retry",
-            )?;
+            );
+            if let Err(cause) = added {
+                if let Ok(admin) = pending_admin(worktree, creation) {
+                    creation.admin = Some(admin);
+                    self.connection.execute(
+                        "UPDATE managed_worktrees SET creation = ?2 WHERE id = ?1",
+                        params![id.to_string(), serde_json::to_string(creation)?],
+                    )?;
+                }
+                return Err(cause);
+            }
         }
-        let admin = verify_pending(worktree, creation)?;
+        let admin = match verify_pending(worktree, creation) {
+            Ok(admin) => admin,
+            Err(_) => {
+                let admin = pending_admin(worktree, creation)?;
+                pending::populate(worktree, creation, &admin)?;
+                verify_pending(worktree, creation)?
+            }
+        };
         self.finish_worktree(&mut stored, admin)
     }
 
@@ -856,22 +874,48 @@ fn validate_reservation(worktree: &ManagedWorktree, creation: &Creation) -> Resu
     Ok(())
 }
 
-fn verify_pending(worktree: &ManagedWorktree, creation: &Creation) -> Result<AdminIdentity, Error> {
+fn pending_admin(worktree: &ManagedWorktree, creation: &Creation) -> Result<AdminIdentity, Error> {
     validate_reservation(worktree, creation)?;
     let admin = linked_admin(&worktree.path, &creation.repository)?;
     let full_branch = format!("refs/heads/{}", worktree.branch);
-    if current_ref(&worktree.path, "HEAD")?.as_deref() != Some(&full_branch)
+    if creation
+        .admin
+        .as_ref()
+        .is_some_and(|recorded| recorded != &admin)
+        || current_ref(&worktree.path, "HEAD")?.as_deref() != Some(&full_branch)
         || !owns_branch(&worktree.path, worktree, creation, &full_branch)?
-        || !output(&checked_git(
-            &worktree.path,
-            &["status", "--porcelain", "--untracked-files=no"],
-            "could not verify the new checkout",
-        )?)?
-        .is_empty()
     {
         return Err(error(
-            "the checkout at the reserved folder is incomplete or has changed. Check its Git status before retrying",
+            "the linked checkout at the reserved folder changed. Restore the original checkout or choose another folder",
         ));
+    }
+    Ok(admin)
+}
+
+fn verify_pending(worktree: &ManagedWorktree, creation: &Creation) -> Result<AdminIdentity, Error> {
+    let admin = pending_admin(worktree, creation)?;
+    if !checked_git(
+        &worktree.path,
+        &[
+            "--no-optional-locks",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.ignoreStat=false",
+            "-c",
+            "core.trustctime=true",
+            "-c",
+            "core.checkStat=default",
+            "status",
+            "--porcelain",
+            "--untracked-files=no",
+        ],
+        "could not verify the new checkout",
+    )?
+    .stdout
+    .is_empty()
+    {
+        return Err(pending::incomplete());
     }
     Ok(admin)
 }

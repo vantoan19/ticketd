@@ -276,6 +276,103 @@ fn interruption_after_git_registered_the_checkout_reconciles_on_retry() {
     assert_eq!(workspace.managed_worktrees().unwrap(), [retried]);
 }
 
+#[cfg(unix)]
+#[test]
+fn retry_populates_only_missing_files_in_a_registered_pending_checkout() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    repository(&source);
+    fs::write(source.join("second.txt"), "second").unwrap();
+    git(&source, &["add", "second.txt"]);
+    git(
+        &source,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--no-gpg-sign",
+            "-m",
+            "Add another file",
+        ],
+    );
+    let hook = source.join(".git/hooks/post-checkout");
+    fs::write(
+        &hook,
+        "#!/bin/sh\nrm second.txt \"$(git rev-parse --git-path index)\" || exit 2\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let db = temp.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    workspace
+        .create_project("Example", source.to_str().unwrap())
+        .unwrap();
+    let id = Uuid::new_v4();
+    let options = NewManagedWorktree {
+        base_ref: "main".to_owned(),
+        branch: "ticketd/partial".to_owned(),
+    };
+    assert!(
+        workspace
+            .create_managed_worktree(id, &source, None, &options)
+            .is_err()
+    );
+    fs::remove_file(hook).unwrap();
+    let registration = git(&source, &["worktree", "list", "--porcelain"]);
+    let registered = registration
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .nth(1)
+        .unwrap();
+    let checkout = Path::new(registered);
+    let tracked = checkout.join("tracked.txt");
+    let missing = checkout.join("second.txt");
+    assert_eq!(fs::read_to_string(&tracked).unwrap(), "first");
+    assert!(!missing.exists());
+    assert!(!Path::new(&git(checkout, &["rev-parse", "--git-path", "index"])).exists());
+
+    let workspace = Workspace::open(&db).unwrap();
+    assert!(workspace.managed_worktrees().unwrap().is_empty());
+    fs::write(&tracked, "changes to preserve").unwrap();
+    assert!(
+        workspace
+            .create_managed_worktree(id, &source, None, &options)
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&tracked).unwrap(), "changes to preserve");
+    assert!(!missing.exists());
+    fs::write(&tracked, "first").unwrap();
+
+    let untracked = checkout.join("keep.txt");
+    fs::write(&untracked, "untracked data").unwrap();
+    assert!(
+        workspace
+            .create_managed_worktree(id, &source, None, &options)
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&untracked).unwrap(), "untracked data");
+    assert!(!missing.exists());
+    fs::rename(untracked, temp.path().join("saved-keep")).unwrap();
+
+    let restored = workspace
+        .create_managed_worktree(id, &source, None, &options)
+        .unwrap();
+    assert_eq!(restored.path, checkout);
+    assert_eq!(fs::read_to_string(&tracked).unwrap(), "first");
+    assert_eq!(fs::read_to_string(&missing).unwrap(), "second");
+    assert_eq!(git(checkout, &["status", "--porcelain"]), "");
+    assert_eq!(
+        git(&source, &["worktree", "list", "--porcelain"]),
+        registration
+    );
+    assert_eq!(workspace.managed_worktrees().unwrap(), [restored]);
+}
+
 #[test]
 fn worktree_use_and_removal_exclude_one_another_across_workspace_handles() {
     let temp = TempDir::new().unwrap();

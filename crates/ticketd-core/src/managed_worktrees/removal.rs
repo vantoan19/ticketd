@@ -301,14 +301,11 @@ fn inspect_git(
     preview: &mut WorktreeRemovalPreview,
 ) -> Result<GitReview, WorktreeRemovalBlocker> {
     use WorktreeRemovalBlocker::{
-        DetachedHead, FilesystemBoundary, GitLocked, GitUnavailable, LocalChanges, Unverified,
+        DetachedHead, GitLocked, GitUnavailable, LocalChanges, Unverified,
     };
     let root = &stored.worktree.path;
-    if !boundary::is_on_parent_mount(root).map_err(|_| FilesystemBoundary)? {
-        return Err(FilesystemBoundary);
-    }
     // Guard Git itself against unexpected mounts and nested Git metadata.
-    let (size, _) = filesystem_state(root, &HashSet::new())?;
+    let size = check_checkout_boundaries(root)?;
     preview.size_bytes = Some(size);
     let registration = git_registration(&stored.creation, root)
         .map_err(|_| GitUnavailable)?
@@ -328,7 +325,8 @@ fn inspect_git(
     {
         return Err(Unverified);
     }
-    check_git_activity(&stored.creation, &reference)?;
+    let admin = &stored.creation.admin.as_ref().ok_or(Unverified)?.path;
+    check_git_activity(&stored.creation, admin, &reference)?;
     check_index(root)?;
     let git = checked_git(
         root,
@@ -473,9 +471,12 @@ fn git_registration(creation: &Creation, root: &Path) -> Result<Option<Registrat
     Ok(found)
 }
 
-fn check_git_activity(creation: &Creation, reference: &str) -> Result<(), WorktreeRemovalBlocker> {
-    use WorktreeRemovalBlocker::{GitLocked, GitOperation, GitUnavailable, Unverified};
-    let admin = &creation.admin.as_ref().ok_or(Unverified)?.path;
+pub(super) fn check_git_activity(
+    creation: &Creation,
+    admin: &Path,
+    reference: &str,
+) -> Result<(), WorktreeRemovalBlocker> {
+    use WorktreeRemovalBlocker::{GitLocked, GitOperation, GitUnavailable};
     let ref_lock = creation.repository.join(format!("{reference}.lock"));
     for lock in [
         admin.join("locked"),
@@ -508,7 +509,7 @@ fn check_git_activity(creation: &Creation, reference: &str) -> Result<(), Worktr
     Ok(())
 }
 
-fn check_index(root: &Path) -> Result<(), WorktreeRemovalBlocker> {
+pub(super) fn check_index(root: &Path) -> Result<(), WorktreeRemovalBlocker> {
     use WorktreeRemovalBlocker::{GitUnavailable, HiddenIndexChanges, UnsupportedSubmodule};
     let index = checked_git(
         root,
@@ -551,6 +552,14 @@ fn display_path(path: &[u8]) -> String {
         }
     }
     display
+}
+
+pub(super) fn check_checkout_boundaries(root: &Path) -> Result<u64, WorktreeRemovalBlocker> {
+    use WorktreeRemovalBlocker::FilesystemBoundary;
+    if !boundary::is_on_parent_mount(root).map_err(|_| FilesystemBoundary)? {
+        return Err(FilesystemBoundary);
+    }
+    filesystem_state(root, &HashSet::new()).map(|(size, _)| size)
 }
 
 fn filesystem_state(
