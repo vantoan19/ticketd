@@ -76,6 +76,9 @@ pub struct TicketAgentView {
     pub approval: Option<RequestView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub question: Option<RequestView>,
+    /// The live request still belongs to the ticket of a completed attempt.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub request_after_finish: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub work: Option<WorkView>,
 }
@@ -149,6 +152,7 @@ impl Facts {
                 .requests
                 .get(&native)
                 .and_then(|asks| asks.question.clone()),
+            request_after_finish: false,
             work: None,
             sub_agent: native,
             model,
@@ -162,6 +166,15 @@ impl Facts {
         let native = work.worker.sub_agent();
         let sub_agent =
             native.and_then(|id| self.sub_agents.iter().find(|record| record.native_id == id));
+        if work.state == TicketWorkState::Finished {
+            let owner = match native {
+                Some(_) => Some(sub_agent?),
+                None => None,
+            };
+            let mut view = self.view(owner)?;
+            view.request_after_finish = true;
+            return (view.approval.is_some() || view.question.is_some()).then_some(view);
+        }
         let unidentified = work.worker == TicketWorkWorker::UnidentifiedSubAgent;
         let working = work.state == TicketWorkState::Working;
         if working && native.is_none() && !self.main_runs() {
@@ -190,6 +203,7 @@ impl Facts {
             doing: None,
             approval: asks.and_then(|asks| asks.approval.clone()),
             question: asks.and_then(|asks| asks.question.clone()),
+            request_after_finish: false,
             work: Some(WorkView {
                 id: work.id.clone(),
                 task: work.task.clone(),
@@ -243,19 +257,30 @@ impl<'a> Reader<'a> {
         live: &'a HashMap<String, ChatLive>,
         summarize: &'a Summarize<'a>,
     ) -> Outcome<Self> {
-        let owners = workspace
-            .active_ticket_work_owners()?
-            .into_iter()
-            .filter(|(_, worker)| *worker != TicketWorkWorker::UnidentifiedSubAgent)
-            .map(|(chat, worker)| (chat, worker.sub_agent().map(str::to_owned)))
+        let focus = workspace.active_ticket_work_focus()?;
+        let owners = focus
+            .iter()
+            .map(|work| {
+                (
+                    work.chat_id.clone(),
+                    work.worker.sub_agent().map(str::to_owned),
+                )
+            })
             .collect();
+        let mut work = workspace.visible_ticket_work()?;
+        work.extend(focus.into_iter().filter(|attempt| {
+            attempt.state == TicketWorkState::Finished
+                && live
+                    .get(&attempt.chat_id)
+                    .is_some_and(|chat| !chat.interactions.is_empty())
+        }));
         Ok(Self {
             workspace,
             chats,
             live,
             summarize,
             facts: HashMap::new(),
-            work: workspace.visible_ticket_work()?,
+            work,
             owners,
         })
     }

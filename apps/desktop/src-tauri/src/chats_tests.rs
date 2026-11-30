@@ -4350,7 +4350,7 @@ fn a_failed_background_action_logs_the_chat_and_the_kind_but_not_the_failure_tex
 
 use crate::ticket_agents::TicketAgentView;
 use ticketd_chat_host::{NativeSubAgentId, SubAgentOutcome, SubAgentStart};
-use ticketd_core::{ChatObservation, ChatOwner, ChatPlannedWrite, ChatToolState};
+use ticketd_core::{ChatObservation, ChatOwner, ChatPlannedWrite, ChatToolState, TicketWorkAction};
 
 impl Fixture {
     /// A Chat linked to `ticket_id` whose first turn runs.
@@ -4822,6 +4822,78 @@ async fn a_linked_sub_agents_question_in_the_digest_names_the_exact_live_request
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_handoff_approval_after_finish_stays_on_the_latest_explicit_ticket() {
+    let f = Fixture::new().await;
+    let mut core = f.core();
+    let linked = core.create_ticket("Initial fix").unwrap();
+    let handoff = core.create_ticket("Review the related fix").unwrap();
+    let chat = f.linked_chat(&linked.id).await;
+    core.act_for_chat(&chat).unwrap();
+    for ticket in [&linked, &handoff] {
+        core.record_ticket_work(
+            &ticket.reference,
+            TicketWorkAction::Start,
+            "Verify the fix",
+            None,
+        )
+        .unwrap();
+        core.record_ticket_work(
+            &ticket.reference,
+            TicketWorkAction::Finish,
+            "Checks passed",
+            None,
+        )
+        .unwrap();
+    }
+    assert!(f.chats.ticket_agents_digest().unwrap().is_empty());
+
+    let command = "Record the separate review status";
+    f.emit(EventKind::InteractionRequested(InteractionRequest {
+        request: NativeRequestId::new("handoff-approval"),
+        turn: Some(turn()),
+        owner: None,
+        item: None,
+        kind: InteractionKind::Approval {
+            description: command.to_owned(),
+            reason: None,
+            decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
+        },
+        detail: None,
+    }))
+    .await;
+
+    assert!(f.agents(&linked.id).is_empty());
+    let agents = f.agents(&handoff.id);
+    assert_eq!(
+        agents.len(),
+        1,
+        "the finished focus still owns its pending approval"
+    );
+    assert_eq!(agents[0].chat_id, chat);
+    assert!(agents[0].request_after_finish);
+    assert!(agents[0].work.is_none());
+    let approval = agents[0].approval.as_ref().unwrap();
+    assert_eq!(approval.summary, command);
+    assert_eq!(
+        f.chats.ticket_agents_digest().unwrap(),
+        [(handoff.id, agents.clone())]
+    );
+
+    f.chats
+        .answer(
+            &chat,
+            &approval.id,
+            Answer::Choice {
+                option_id: "allow".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    settle().await;
+    assert!(f.chats.ticket_agents_digest().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_unrelated_sub_agents_approval_is_not_added_to_a_ticket_another_one_wrote_to() {
     let f = Fixture::new().await;
     let ticket = f.core().create_ticket("Rate limiter").unwrap();
@@ -4934,6 +5006,7 @@ fn an_approval_comes_first_then_chat_by_chat_main_agent_before_its_sub_agents() 
         started_at: started.to_owned(),
         doing: None,
         question: None,
+        request_after_finish: false,
         work: None,
         approval: approval.then(|| crate::ticket_agents::RequestView {
             id: "request".to_owned(),

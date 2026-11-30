@@ -42,7 +42,8 @@ export function showsTrackedWork(state: TicketAgentState | null) {
   return (
     state?.kind === "interrupted" ||
     (state?.kind === "working" && state.agents.some((agent) => agent.work)) ||
-    (state?.kind === "request" && Boolean(state.agent?.work))
+    (state?.kind === "request" &&
+      Boolean(state.agent?.work || state.agent?.request_after_finish))
   );
 }
 

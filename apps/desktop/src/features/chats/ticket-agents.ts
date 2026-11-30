@@ -37,6 +37,7 @@ export const ticketAgentSchema = z.object({
     .object({ id: z.string().optional(), summary: z.string() })
     .nullish(),
   question: z.object({ id: z.string(), summary: z.string() }).nullish(),
+  request_after_finish: z.boolean().optional(),
   work: z
     .object({
       id: z.string(),

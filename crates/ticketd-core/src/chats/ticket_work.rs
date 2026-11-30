@@ -466,16 +466,19 @@ impl Workspace {
             .optional()?)
     }
 
-    /// Workers whose active runtime has explicitly chosen its ticket or ended its
-    /// attempt. Their Chat links and ordinary receipts no longer infer placement.
-    pub fn active_ticket_work_owners(&self) -> Result<Vec<(String, TicketWorkWorker)>, Error> {
+    /// The most recent explicit focus of each identified worker still in its
+    /// turn or run. A finished attempt can still anchor a later request.
+    pub fn active_ticket_work_focus(&self) -> Result<Vec<TicketWorkAttempt>, Error> {
         self.read(|connection| {
-            let mut stmt = connection.connection.prepare(&format!(
-                "SELECT DISTINCT w.chat_id, w.worker FROM ticket_work_attempts w {JOINS}
-                 WHERE ({LIFETIME}) IN ('active', 'running')"
-            ))?;
-            let rows = stmt.query_map([], |row| Ok((row.get(0)?, worker_from_row(row, 1)?)))?;
-            Ok(rows.collect::<Result<_, _>>()?)
+            attempts(
+                &connection.connection,
+                &format!(
+                    "({LIFETIME}) IN ('active', 'running') AND w.worker_key NOT LIKE 'unknown:%'
+                     AND w.rowid = (SELECT MAX(latest.rowid) FROM ticket_work_attempts latest
+                                    WHERE latest.chat_id = w.chat_id AND latest.worker_key = w.worker_key)"
+                ),
+                None,
+            )
         })
     }
 
