@@ -91,7 +91,7 @@ export type TicketListPosition = {
   total: number;
   statusGroup?: { index: number; total: number; status: string };
 };
-function markReady(
+export function markReady(
   mention: FollowedMention | null,
   reference: string | null,
 ): FollowedMention | null {

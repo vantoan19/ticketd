@@ -307,6 +307,9 @@ export function ChatsView({
   if (openRequest && seenOpen !== openRequest.n) {
     setSeenOpen(openRequest.n);
     setScope(openRequest.request.retention);
+    // The Chat may already be open with a ticket beside it, which would keep
+    // the requested Chat hidden where the two do not fit.
+    setBeside(null);
     setOpen({
       kind: "chat",
       id: openRequest.request.chat_id,
@@ -323,6 +326,7 @@ export function ChatsView({
     const request = chatRequest.request;
     if (request.kind === "open") {
       setScope(request.retention);
+      setBeside(null);
       setOpen({
         kind: "chat",
         id: request.chatId,
