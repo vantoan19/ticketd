@@ -22,6 +22,14 @@ struct UsageLock {
     directory: PathBuf,
 }
 
+impl Drop for UsageLock {
+    fn drop(&mut self) {
+        // A concurrent child can hold this file open between fork and exec.
+        // Release the lock even if that child's descriptor is still open.
+        let _ = fs2::FileExt::unlock(&self.file);
+    }
+}
+
 /// Evidence for a child which could outlive the ticketd process that started it.
 #[derive(Debug)]
 pub struct ManagedWorktreeChild {
@@ -85,7 +93,7 @@ impl ManagedWorktreeChild {
 /// Excludes startup and other removal attempts until removal is reconciled.
 #[derive(Debug)]
 pub struct ManagedWorktreeRemovalClaim {
-    _lock: File,
+    _lock: UsageLock,
 }
 
 impl Workspace {
@@ -97,10 +105,9 @@ impl Workspace {
         let Some(root) = self.local_usage_root(&stored)? else {
             return Ok(false);
         };
-        let lock = usage_file(&root, id)?;
-        if !try_lock(fs2::FileExt::try_lock_exclusive(&lock.file))? {
+        let Some(lock) = try_usage_lock(&root, id, fs2::FileExt::try_lock_exclusive)? else {
             return Ok(true);
-        }
+        };
         child_may_be_live(&lock.directory)
     }
 
@@ -116,12 +123,11 @@ impl Workspace {
         let root = self
             .local_usage_root(&stored)?
             .ok_or_else(|| error("the worktree does not belong to this Workspace folder"))?;
-        let lock = usage_file(&root, id)?;
-        if !try_lock(fs2::FileExt::try_lock_exclusive(&lock.file))? {
+        let Some(lock) = try_usage_lock(&root, id, fs2::FileExt::try_lock_exclusive)? else {
             return Err(error(
                 "a Chat or Automation is using this worktree, or removal is already in progress",
             ));
-        }
+        };
         if child_may_be_live(&lock.directory)? {
             return Err(error(
                 "ticketd could not confirm that a worktree process exited",
@@ -130,7 +136,7 @@ impl Workspace {
         let mut worktree = stored.worktree;
         worktree.verify(&stored.creation);
         worktree.require_available()?;
-        Ok(ManagedWorktreeRemovalClaim { _lock: lock.file })
+        Ok(ManagedWorktreeRemovalClaim { _lock: lock })
     }
 
     /// Takes a shared claim for the actual working directory, including an alias
@@ -182,12 +188,13 @@ impl Workspace {
             let Some(root) = self.local_usage_root(&stored)? else {
                 continue;
             };
-            let lock = usage_file(&root, stored.worktree.id)?;
-            if !try_lock(fs2::FileExt::try_lock_shared(&lock.file))? {
+            let Some(lock) =
+                try_usage_lock(&root, stored.worktree.id, fs2::FileExt::try_lock_shared)?
+            else {
                 return Err(error(
                     "this worktree is being removed. Try again, or pick another folder",
                 ));
-            }
+            };
             stored.worktree.verify(&stored.creation);
             stored.worktree.require_available()?;
             if canonical.as_ref() != folder.canonicalize().ok().as_ref() || !folder.is_dir() {
@@ -211,7 +218,11 @@ impl Workspace {
     }
 }
 
-fn usage_file(root: &Path, id: Uuid) -> Result<UsageLock, Error> {
+fn try_usage_lock(
+    root: &Path,
+    id: Uuid,
+    acquire: fn(&File) -> io::Result<()>,
+) -> Result<Option<UsageLock>, Error> {
     let directory = root.join(format!(".use-{id}"));
     match fs::create_dir(&directory) {
         Ok(()) => {}
@@ -231,7 +242,13 @@ fn usage_file(root: &Path, id: Uuid) -> Result<UsageLock, Error> {
         .truncate(false)
         .open(directory.join("claim.lock"))
         .map_err(|cause| error(format!("could not open the worktree usage lock: {cause}")))?;
-    Ok(UsageLock { file, directory })
+    match acquire(&file) {
+        Ok(()) => Ok(Some(UsageLock { file, directory })),
+        Err(cause) if cause.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+            Ok(None)
+        }
+        Err(cause) => Err(error(format!("could not lock worktree use: {cause}"))),
+    }
 }
 
 fn child_may_be_live(directory: &Path) -> Result<bool, Error> {
@@ -287,12 +304,28 @@ fn process_is_gone(pid: u32) -> bool {
     processes.process(current).is_some() && processes.process(target).is_none()
 }
 
-fn try_lock(result: io::Result<()>) -> Result<bool, Error> {
-    match result {
-        Ok(()) => Ok(true),
-        Err(cause) if cause.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
-            Ok(false)
-        }
-        Err(cause) => Err(error(format!("could not lock worktree use: {cause}"))),
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(clippy::unwrap_used)] // Lock fixture setup and assertions.
+    fn final_use_releases_the_lock_while_an_inherited_descriptor_is_open() {
+        let root = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4();
+        let lock = try_usage_lock(root.path(), id, fs2::FileExt::try_lock_shared)
+            .unwrap()
+            .unwrap();
+        // A process between fork and exec can still hold the same open file.
+        let inherited = lock.file.try_clone().unwrap();
+        let usage = ManagedWorktreeUse(Arc::new(vec![lock]));
+        let runtime = usage.clone();
+        let try_removal = || try_usage_lock(root.path(), id, fs2::FileExt::try_lock_exclusive);
+
+        drop(usage);
+        assert!(try_removal().unwrap().is_none());
+        drop(runtime);
+        assert!(try_removal().unwrap().is_some());
+        drop(inherited);
     }
 }
