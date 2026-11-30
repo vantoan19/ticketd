@@ -405,33 +405,6 @@ impl Account {
         Ok(rows != 0)
     }
 
-    // An unverified attempt can update the exact row it read, but cannot
-    // recreate an observation that a revocation deleted in the meantime.
-    pub(super) fn put_problem(
-        &self,
-        pr: &GithubPullRequest,
-        cached: &CachedWatch,
-        attempt: Attempt,
-    ) -> Result<(), Error> {
-        let observation = serde_json::to_string(cached)?;
-        self.cache.execute(
-            "UPDATE pull_request_observations
-                SET attempt_started = ?4, observation = ?5, attempted_at = ?6
-              WHERE credential = ?1 AND repository = ?2 AND number = ?3
-                AND attempt_started = ?7 AND attempt_started <= ?4",
-            params![
-                self.key,
-                pr.repository,
-                pr.number,
-                attempt.order,
-                observation,
-                attempt.started.timestamp_micros(),
-                cached.attempt_order,
-            ],
-        )?;
-        Ok(())
-    }
-
     pub(super) fn revoke(&self, attempt: Attempt) -> Result<bool, Error> {
         let transaction = self.cache.unchecked_transaction()?;
         // A PR request can return a 401 after its own account verification.

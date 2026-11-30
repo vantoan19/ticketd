@@ -10,8 +10,8 @@ use rusqlite::params;
 use super::{
     CachedWatch, FOREGROUND_INTERVAL, GithubPullRequest, GithubPullRequestProblem,
     GithubPullRequestRead, GithubPullRequestState, GithubPullRequestWatch,
-    PULL_REQUEST_BACKGROUND_INTERVAL, PULL_REQUEST_HOST, account_problem, cache, hides_observation,
-    pull_request_problem, sign_in_problem, with_problem,
+    PULL_REQUEST_BACKGROUND_INTERVAL, PULL_REQUEST_HOST, account_problem, apply_rate_limit, cache,
+    hides_observation, pull_request_problem, sign_in_problem, with_problem,
 };
 use crate::{
     Error, Status, Workspace, embedded_attachments, relationships,
@@ -39,6 +39,7 @@ struct Controls {
 struct ScheduledPresentation {
     selected: Option<SelectedCredentials>,
     shared_retry_until: Option<Instant>,
+    credential_retry_until: HashMap<Fingerprint, Instant>,
 }
 
 struct Scope<'a> {
@@ -165,10 +166,16 @@ impl GithubPullRequestRefresher {
                 .collect::<Vec<_>>();
             changed |= self.refresh_watches(&scope, &mut watches, Trigger::Scheduled, |_| true)?;
         }
-        // Credential switches and shared pauses change what a cache read can show.
-        // Compare the deadline itself so the same pause does not wake Evidence on every tick.
+        // Compare the deadlines themselves so the same pause only wakes Evidence once.
         let mut controls = self.controls.lock().unwrap_or_else(PoisonError::into_inner);
         let shared_retry_until = github.pull_request_shared_retry_until();
+        let credential_retry_until = selected
+            .values()
+            .filter_map(|fingerprint| {
+                let until = github.pull_request_retry_until(Some(fingerprint))?;
+                (Some(until) > shared_retry_until).then_some((*fingerprint, until))
+            })
+            .collect();
         let presented = controls.presented.entry(workspace_id).or_default();
         let credential_changed = if has_scheduled_links {
             let changed = presented
@@ -180,8 +187,10 @@ impl GithubPullRequestRefresher {
         } else {
             false
         };
-        let pause_changed = presented.shared_retry_until != shared_retry_until;
+        let pause_changed = presented.shared_retry_until != shared_retry_until
+            || presented.credential_retry_until != credential_retry_until;
         presented.shared_retry_until = shared_retry_until;
+        presented.credential_retry_until = credential_retry_until;
         Ok(changed || credential_changed || pause_changed)
     }
 
@@ -468,36 +477,23 @@ impl GithubPullRequestRefresher {
                 }
                 return Ok(false);
             }
-            if matches!(problem, GithubPullRequestProblem::GithubUnavailable) {
-                report_transient_problem(watches, needed, problem);
-                return Ok(false);
-            }
-            needed.retain(|&index| {
-                let (_, cached) = &mut watches[index];
-                if cached.account_id.is_none() {
-                    cached.problem = Some(problem.clone());
-                    false
-                } else {
-                    cached.problem.as_ref() != Some(&problem)
+            if let Some(retry) = retry_at(Some(&problem)) {
+                for index in needed {
+                    apply_rate_limit(&mut watches[index].1.problem, retry);
                 }
-            });
-            if needed.is_empty() {
-                return Ok(false);
+            } else {
+                report_transient_problem(watches, needed, problem);
             }
-            let attempt = scope.cache.reserve_attempt(started)?;
-            let mut changed = false;
-            for index in needed {
-                let (key, cached) = &mut watches[index];
-                changed |= save_problem(scope, key, cached, problem.clone(), attempt)?;
-            }
-            plan.commit()?;
-            return Ok(changed);
+            return Ok(false);
         }
 
         // A scheduled check needs both verification and a PR read. Wait for
-        // enough budget for both and for any shared transport pause to end.
+        // enough budget for both and for the selected credential's effective pause to end.
         if matches!(trigger, Trigger::Scheduled)
-            && (scope.github.pull_request_shared_retry_until().is_some()
+            && (scope
+                .github
+                .pull_request_retry_until(Some(&scope.fingerprint))
+                .is_some()
                 || !self.has_budget(scope.fingerprint, 2))
         {
             return Ok(false);
@@ -520,13 +516,10 @@ impl GithubPullRequestRefresher {
                     retry,
                     retry.is_none().then_some(now + VERIFICATION_RETRY_INTERVAL),
                 )?;
-                if retry.is_none() {
+                if retry.is_some() {
+                    scope.cache.reload(watches, scope.pin, now)?;
+                } else {
                     changed |= report_transient_problem(watches, needed, problem);
-                    return Ok(changed);
-                }
-                for index in needed {
-                    let (key, cached) = &mut watches[index];
-                    changed |= save_problem(scope, key, cached, problem.clone(), attempt)?;
                 }
                 return Ok(changed);
             }
@@ -544,22 +537,28 @@ impl GithubPullRequestRefresher {
                 *cached = CachedWatch::default();
             }
         }
-        let mut rate_limit: Option<GithubPullRequestProblem> = None;
+        let mut rate_limit = None;
         for index in needed {
             let (key, cached) = &mut watches[index];
-            let staged = match &rate_limit {
-                Some(_) => Ok(None),
-                None if matches!(trigger, Trigger::Scheduled)
-                    && !self.has_budget(scope.fingerprint, 1) =>
-                {
-                    break;
-                }
-                None => scope.github.read_pull_request(key).map(Some),
-            };
+            if let Some(retry) = rate_limit {
+                // Another process may have completed a read since this attempt began.
+                let latest = scope.cache.get(key, scope.pin)?;
+                *cached = if latest.account_id == account.account_id {
+                    latest
+                } else {
+                    CachedWatch::default()
+                };
+                apply_rate_limit(&mut cached.problem, retry);
+                continue;
+            }
+            if matches!(trigger, Trigger::Scheduled) && !self.has_budget(scope.fingerprint, 1) {
+                break;
+            }
+            let staged = scope.github.read_pull_request(key);
             cached.login = Some(account.account.clone());
             cached.account_id = account.account_id.clone();
             let result = match staged {
-                Ok(Some(mut staged)) => {
+                Ok(mut staged) => {
                     if staged.needs_check_pages() && revision_changed(cached, &staged.observation) {
                         staged.observation.last_checked_at = self.now();
                         cached.observation = Some(staged.observation.clone());
@@ -572,18 +571,16 @@ impl GithubPullRequestRefresher {
                         changed = true;
                         (scope.on_progress)();
                     }
-                    staged.complete(scope.github).map(Some)
+                    staged.complete(scope.github)
                 }
-                Ok(None) => Ok(None),
                 Err(error) => Err(error),
             };
             match result {
-                Ok(Some(mut observed)) => {
+                Ok(mut observed) => {
                     observed.last_checked_at = self.now();
                     cached.observation = Some(observed);
                     cached.problem = None;
                 }
-                Ok(None) => cached.problem.clone_from(&rate_limit),
                 Err(RequestError::SharedRateLimit(_)) => break,
                 Err(error) => {
                     let error = error.into_credential_error();
@@ -598,12 +595,19 @@ impl GithubPullRequestRefresher {
                     if hides_observation(&problem) {
                         cached.observation = None;
                     }
-                    if let Some(retry) = retry_at(Some(&problem)) {
-                        // The watch readback below also announces the new hold.
-                        scope.cache.remember_hold(Some(retry), None)?;
-                        rate_limit = Some(problem.clone());
+                    match problem {
+                        GithubPullRequestProblem::RateLimited {
+                            retry_at: Some(retry),
+                        } => {
+                            // The watch readback below also announces the new hold.
+                            scope.cache.remember_hold(Some(retry), None)?;
+                            rate_limit = Some(retry);
+                            apply_rate_limit(&mut cached.problem, retry);
+                        }
+                        GithubPullRequestProblem::RateLimited { retry_at: None }
+                            if cached.problem.as_ref().is_some_and(hides_observation) => {}
+                        problem => cached.problem = Some(problem),
                     }
-                    cached.problem = Some(problem);
                 }
             }
             cached.awaiting_check_pages = false;
@@ -641,21 +645,4 @@ fn revision_changed(cached: &CachedWatch, next: &super::GithubPullRequestObserva
     let incoming = next.checks.as_ref();
     previous.map(|checks| (&checks.head_sha, &checks.revision))
         != incoming.map(|checks| (&checks.head_sha, &checks.revision))
-}
-
-/// An unverified scope may report a problem; only verified observations are persisted.
-fn save_problem(
-    scope: &Scope<'_>,
-    key: &GithubPullRequest,
-    cached: &mut CachedWatch,
-    problem: GithubPullRequestProblem,
-    attempt: cache::Attempt,
-) -> Result<bool, Error> {
-    cached.problem = Some(problem);
-    if cached.account_id.is_none() {
-        return Ok(false);
-    }
-    scope.cache.put_problem(key, cached, attempt)?;
-    *cached = scope.cache.get(key, scope.pin)?;
-    Ok(true)
 }

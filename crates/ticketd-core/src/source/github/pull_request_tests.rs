@@ -1283,6 +1283,281 @@ fn assert_shared_retry(
 }
 
 #[test]
+fn scheduled_watches_skip_verification_for_a_selected_graphql_primary_pause() {
+    use std::sync::Arc;
+
+    use chrono::{TimeDelta, Utc};
+
+    use super::api::{Operation, RequestError};
+    use crate::{TicketPatch, pull_requests::GithubPullRequestRefresher, source::Engine};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let started = Utc::now();
+    let elapsed = Arc::new(AtomicUsize::new(0));
+    let clock = Arc::clone(&elapsed);
+    let refresher = GithubPullRequestRefresher::new(move || {
+        started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
+    });
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&calls);
+    let api = Api::new(
+        |_, pin, _| Ok(Secret::new(pin.unwrap_or("active"))),
+        move |request: &HttpRequest| {
+            let endpoint = request.url.strip_prefix(DEFAULT_API_URL).unwrap();
+            let (_, authorization) = request
+                .headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+                .unwrap();
+            recorded
+                .lock()
+                .unwrap()
+                .push((authorization.clone(), endpoint.to_owned()));
+            if request.body.is_none() && endpoint == "/graphql" {
+                return Ok(HttpResponse {
+                    status: 403,
+                    headers: [("x-ratelimit-remaining".into(), "0".into())].into(),
+                    ..Default::default()
+                });
+            }
+            if authorization == "Bearer pinned" && endpoint == "/user" {
+                return Ok(json_response(json!({"login": "pinned", "id": 42})));
+            }
+            PrivatePullRequest.send(request, Duration::ZERO)
+        },
+    );
+    let connector = GithubConnector::using_api(DEFAULT_API_URL.into(), api.clone());
+    let foreground = Some(ticket.reference.as_str());
+    assert!(refresher.tick(&workspace, foreground, &connector).unwrap());
+    // A different workflow spends this credential's GraphQL quota.
+    assert!(matches!(
+        api.request(
+            "github.com",
+            &format!("{DEFAULT_API_URL}/graphql"),
+            Operation::GraphQl,
+            None,
+            None
+        ),
+        Err(RequestError::Source(
+            crate::source::SourceError::RateLimited { .. }
+        ))
+    ));
+
+    elapsed.store(5, Ordering::Relaxed);
+    assert!(refresher.tick(&workspace, foreground, &connector).unwrap());
+    assert!(!refresher.tick(&workspace, foreground, &connector).unwrap());
+    let paused = refresher
+        .read_ticket(
+            &workspace,
+            &ticket.reference,
+            GithubPullRequestRead::Cached,
+            &connector,
+        )
+        .unwrap()
+        .remove(0);
+    assert_shared_retry(&paused, started + TimeDelta::seconds(5), 60);
+    assert!(paused.observation.is_some());
+
+    // The same selection shows the pause clearing when the transport drops its deadline.
+    let cleared = github("active", Offline);
+    assert!(refresher.tick(&workspace, foreground, &cleared).unwrap());
+    assert!(!refresher.tick(&workspace, foreground, &cleared).unwrap());
+
+    elapsed.store(300, Ordering::Relaxed);
+    assert!(refresher.tick(&workspace, foreground, &connector).unwrap());
+    assert!(!refresher.tick(&workspace, foreground, &connector).unwrap());
+    assert_eq!(
+        calls.lock().unwrap().len(),
+        3,
+        "no scheduled verification during the pause"
+    );
+
+    let pinned_path = directory.path().join("pinned");
+    std::fs::create_dir(&pinned_path).unwrap();
+    let project = workspace
+        .create_project("Pinned", pinned_path.to_str().unwrap())
+        .unwrap();
+    let pinned = linked_ticket(&mut workspace);
+    workspace
+        .change_ticket(
+            &pinned.reference,
+            TicketPatch {
+                project_id: Some(Some(project.id.clone())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut engine = Engine::new();
+    engine
+        .register(Box::new(GithubConnector::using_api(
+            DEFAULT_API_URL.into(),
+            api,
+        )))
+        .unwrap();
+    workspace
+        .set_github_project_login(&engine, &project.id, "github.com", Some("pinned"))
+        .unwrap();
+    let before_pinned_refresh = calls.lock().unwrap().len();
+    assert!(refresher.tick(&workspace, foreground, &connector).unwrap());
+    assert!(!refresher.tick(&workspace, foreground, &connector).unwrap());
+    assert_eq!(
+        calls.lock().unwrap()[before_pinned_refresh..],
+        [
+            ("Bearer pinned".into(), "/user".into()),
+            ("Bearer pinned".into(), "/graphql".into()),
+        ]
+    );
+
+    refresher
+        .read_ticket(
+            &workspace,
+            &ticket.reference,
+            GithubPullRequestRead::Refresh,
+            &connector,
+        )
+        .unwrap();
+    assert_eq!(
+        calls.lock().unwrap()[before_pinned_refresh + 2..],
+        [("Bearer active".into(), "/user".into())],
+        "an explicit refresh still verifies access"
+    );
+}
+
+#[test]
+fn a_primary_pause_preserves_access_denials_for_unattempted_pull_requests() {
+    use std::sync::Arc;
+
+    use chrono::{TimeDelta, Utc};
+
+    use crate::{GithubPullRequestProblem, pull_requests::GithubPullRequestRefresher};
+
+    for limited_endpoint in ["/user", "/graphql"] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+        let ticket = linked_ticket(&mut workspace);
+        let started = Utc::now();
+        let elapsed = Arc::new(AtomicUsize::new(0));
+        let clock = Arc::clone(&elapsed);
+        let refresher = GithubPullRequestRefresher::new(move || {
+            started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
+        });
+        let denied = github("rate-limit-access", |request: &HttpRequest| {
+            if request.url.ends_with("/user") {
+                return PrivatePullRequest.send(request, Duration::ZERO);
+            }
+            Ok(HttpResponse {
+                status: 404,
+                ..Default::default()
+            })
+        });
+        let original = refresher
+            .read_ticket(
+                &workspace,
+                &ticket.reference,
+                GithubPullRequestRead::Refresh,
+                &denied,
+            )
+            .unwrap()
+            .remove(0);
+        assert_eq!(
+            original.problem,
+            Some(GithubPullRequestProblem::AccessDenied)
+        );
+        assert!(original.attempt_order.is_some());
+
+        for number in [7, 6] {
+            workspace
+                .add_evidence(
+                    &ticket.reference,
+                    EvidenceInput {
+                        kind: EvidenceKind::PullRequest,
+                        name: format!("PR {number}"),
+                        value: format!("https://github.com/upstream/repo/pull/{number}"),
+                        editing_agent: None,
+                    },
+                )
+                .unwrap();
+        }
+        let limited = github("rate-limit-access", move |request: &HttpRequest| {
+            if request.url.ends_with("/graphql") {
+                let body: Value = serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+                assert_eq!(body["variables"]["number"], 6);
+            }
+            if request.url.ends_with(limited_endpoint) {
+                return Ok(HttpResponse {
+                    status: 403,
+                    headers: [("x-ratelimit-remaining".into(), "0".into())].into(),
+                    ..Default::default()
+                });
+            }
+            PrivatePullRequest.send(request, Duration::ZERO)
+        });
+        let read = |mode, github: &GithubConnector| {
+            refresher
+                .read_ticket(&workspace, &ticket.reference, mode, github)
+                .unwrap()
+        };
+        elapsed.store(15, Ordering::Relaxed);
+        let failed = read(GithubPullRequestRead::Refresh, &limited);
+        let held = github("rate-limit-access", Offline);
+        for watches in [
+            failed,
+            read(GithubPullRequestRead::Cached, &held),
+            read(GithubPullRequestRead::Refresh, &held),
+        ] {
+            assert_eq!(watches[0].key.number, 6);
+            assert_eq!(watches[1].key.number, 7);
+            assert!(matches!(
+                watches[0].problem,
+                Some(GithubPullRequestProblem::RateLimited { .. })
+            ));
+            assert!(matches!(
+                watches[1].problem,
+                Some(GithubPullRequestProblem::RateLimited { .. })
+            ));
+            assert_eq!(watches[1].attempt_order, None);
+            assert_eq!(watches[2].key, original.key);
+            assert_eq!(watches[2].problem, original.problem);
+            assert_eq!(watches[2].attempt_order, original.attempt_order);
+            assert!(watches[2].observation.is_none());
+        }
+
+        elapsed.store(76, Ordering::Relaxed);
+        let expired = read(GithubPullRequestRead::Cached, &held);
+        assert!(expired[1].problem.is_none());
+        assert_eq!(expired[2].problem, original.problem);
+        if limited_endpoint == "/graphql" {
+            let directly_limited = github("rate-limit-access", |request: &HttpRequest| {
+                if request.url.ends_with("/graphql") {
+                    let body: Value =
+                        serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+                    if body["variables"]["number"] == 5 {
+                        return Ok(HttpResponse {
+                            status: 403,
+                            headers: [("x-ratelimit-remaining".into(), "0".into())].into(),
+                            ..Default::default()
+                        });
+                    }
+                }
+                PrivatePullRequest.send(request, Duration::ZERO)
+            });
+            let retried = read(GithubPullRequestRead::Refresh, &directly_limited);
+            assert_eq!(retried[2].problem, original.problem);
+            assert_ne!(retried[2].attempt_order, original.attempt_order);
+            assert!(retried[2].observation.is_none());
+            elapsed.store(137, Ordering::Relaxed);
+        }
+        let online = github("rate-limit-access", PrivatePullRequest);
+        let recovered = read(GithubPullRequestRead::Refresh, &online);
+        assert!(recovered[2].observation.is_some());
+        assert!(recovered[2].problem.is_none());
+        assert_ne!(recovered[2].attempt_order, original.attempt_order);
+    }
+}
+
+#[test]
 fn a_scheduled_primary_pause_updates_a_finished_tickets_cached_watch() {
     use std::sync::Arc;
 

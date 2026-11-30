@@ -737,17 +737,19 @@ mod tests {
 
     #[test]
     fn a_combined_rate_limit_tracks_shared_retry_and_primary_reset() {
+        let epoch_seconds = || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+        };
+        let primary_reset = epoch_seconds() + 600;
         let calls = Arc::new(AtomicUsize::new(0));
         let counted = calls.clone();
         let api = Api::new(
             |_, account, _| Ok(Secret::new(account.unwrap_or("selected-fixture-token"))),
             move |_: &HttpRequest| {
                 Ok(if counted.fetch_add(1, Ordering::Relaxed) == 0 {
-                    let primary_reset = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap()
-                        .as_secs()
-                        + 600;
                     HttpResponse {
                         status: 200,
                         headers: [
@@ -766,47 +768,65 @@ mod tests {
                 })
             },
         );
-        let request = |account| {
-            api.for_account(account)
-                .for_workflow("github.com")
-                .unwrap()
-                .request(
-                    "github.com",
-                    "https://api.github.com/graphql",
-                    Operation::GraphQl,
-                    Some(b"{}"),
-                    None,
-                )
-        };
-        assert!(matches!(
-            request(None).map_err(SourceError::from),
-            Err(SourceError::RateLimited {
-                retry_after_secs: Some(599..=600),
-            })
-        ));
-        let unbound = api
-            .clone()
-            .with_request_budget(|_| panic!("a paused request must not spend its budget"));
-        assert!(matches!(
-            unbound.request(
-                "github.com",
+        let host = "github.com";
+        let selected = api.for_workflow(host).unwrap();
+        let other = api
+            .for_account(Some("other-fixture-token"))
+            .for_workflow(host)
+            .unwrap();
+        let request = |api: &Api| {
+            api.request(
+                host,
                 "https://api.github.com/graphql",
                 Operation::GraphQl,
                 Some(b"{}"),
                 None,
-            ),
-            Err(RequestError::CombinedRateLimit {
-                primary: 599..=600,
-                shared: 29..=30,
-            })
-        ));
+            )
+        };
+        let primary_seconds = || primary_reset.saturating_sub(epoch_seconds()).max(1);
+        let most_seconds = primary_seconds();
+        let initial = request(&selected).map_err(SourceError::from);
+        let expected = primary_seconds()..=most_seconds;
         assert!(matches!(
-            request(Some("other-fixture-token")),
-            Err(RequestError::SharedRateLimit(29..=30))
+            initial,
+            Err(SourceError::RateLimited {
+                retry_after_secs: Some(seconds),
+            }) if expected.contains(&seconds)
+        ));
+
+        let bucket = (host.to_owned(), "graphql");
+        let (primary_until, shared_until) = {
+            let state = api.state.lock().unwrap();
+            let limits = &state.limits[&bucket];
+            let fingerprint = selected.credential_fingerprint().unwrap();
+            (limits.primary[&fingerprint], limits.shared.unwrap())
+        };
+        let remaining = |until: Instant, before, after| {
+            retry_seconds(until.saturating_duration_since(after))
+                ..=retry_seconds(until.saturating_duration_since(before))
+        };
+        let unbound = api
+            .clone()
+            .with_request_budget(|_| panic!("a paused request must not spend its budget"));
+        let before = Instant::now();
+        let combined = request(&unbound);
+        let after = Instant::now();
+        assert!(matches!(
+            combined,
+            Err(RequestError::CombinedRateLimit { primary, shared })
+                if remaining(primary_until, before, after).contains(&primary)
+                    && remaining(shared_until, before, after).contains(&shared)
+        ));
+        let before = Instant::now();
+        let shared = request(&other);
+        let after = Instant::now();
+        assert!(matches!(
+            shared,
+            Err(RequestError::SharedRateLimit(seconds))
+                if remaining(shared_until, before, after).contains(&seconds)
         ));
         assert_eq!(calls.load(Ordering::Relaxed), 1);
 
-        let bucket = ("github.com".to_owned(), "graphql");
         api.state
             .lock()
             .unwrap()
@@ -814,9 +834,9 @@ mod tests {
             .get_mut(&bucket)
             .unwrap()
             .shared = Some(Instant::now() - Duration::from_secs(1));
-        assert!(request(Some("other-fixture-token")).is_ok());
+        assert!(request(&other).is_ok());
         assert!(matches!(
-            request(None),
+            request(&selected),
             Err(RequestError::Source(SourceError::RateLimited { .. }))
         ));
         assert_eq!(calls.load(Ordering::Relaxed), 2);
