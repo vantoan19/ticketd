@@ -972,7 +972,11 @@ impl Workspace {
                         })
                         .map_err(|source| Error::PreMigrationBackup {
                             workspace: path.to_path_buf(),
-                            source: std::sync::Arc::new(source),
+                            source: std::sync::Arc::new(match source {
+                                // Its own text already says "backup or restore failed".
+                                Error::Backup(reason) => Error::Path(reason),
+                                other => other,
+                            }),
                         })?,
                     )
                 } else {

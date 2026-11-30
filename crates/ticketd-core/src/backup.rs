@@ -228,12 +228,16 @@ impl Workspace {
             pages * database_page_size(connection)? + 2 * retained,
             report,
         );
+        let stage = format!(
+            "{}{PRE_MIGRATION_MARKER}stage-",
+            workspace.file_name().unwrap_or_default().to_string_lossy()
+        );
         save_snapshot_packed(
             connection,
             &root,
             &path,
             false,
-            &Packing::Linked,
+            &Packing::Linked(&stage),
             Some(&meter),
         )?;
         meter.finish();
@@ -241,15 +245,17 @@ impl Workspace {
     }
 }
 
-/// Remove link folders a killed backup left beside `workspace`: every `.tmp*.files` folder
-/// with its paired staged file, and a `<workspace>.pre-migration-*.files` folder whose backup
-/// file is not there. Only names this code creates; the caller holds the migration lock. An
-/// unpaired `.tmp*` file is left alone: restore points stage the same way and may be live.
+/// Remove link folders a killed backup of `workspace` left beside it: a staged
+/// `<workspace>.pre-migration-stage-*.files` folder with its staged file, and a
+/// `<workspace>.pre-migration-*.files` folder whose backup file is not there. The caller holds
+/// this workspace's migration lock, so its staged names are stale; nothing else in the folder,
+/// including another workspace's staged files, is ours.
 fn remove_stale_link_folders(workspace: &Path) {
     let (Some(folder), Some(file)) = (workspace.parent(), workspace.file_name()) else {
         return;
     };
     let owned = format!("{}{PRE_MIGRATION_MARKER}", file.to_string_lossy());
+    let staged = format!("{owned}stage-");
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
     };
@@ -258,15 +264,13 @@ fn remove_stale_link_folders(workspace: &Path) {
         let Some(backup) = name.strip_suffix(".files") else {
             continue;
         };
-        if !entry.path().is_dir() {
+        if !name.starts_with(&owned) || !entry.path().is_dir() {
             continue;
         }
-        if backup.starts_with(".tmp") {
-            // Only a pre-migration backup stages links, under the exclusive migration lock:
-            // every such folder, and the staged file it pairs with, is stale.
+        if name.starts_with(&staged) {
             let _ = std::fs::remove_dir_all(entry.path());
             let _ = std::fs::remove_file(folder.join(backup));
-        } else if name.starts_with(&owned) && !folder.join(backup).exists() {
+        } else if !folder.join(backup).exists() {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
@@ -279,8 +283,9 @@ pub(crate) enum Packing<'a> {
     /// In this folder, shared with other snapshots: a restore point.
     Shared(&'a Path),
     /// As hard links in a folder of its own beside the snapshot, which costs no copy: the
-    /// copy saved before a format migration. It restores only on this computer.
-    Linked,
+    /// copy saved before a format migration. It restores only on this computer. The prefix
+    /// names the staged files, which belong to the workspace being migrated.
+    Linked(&'a str),
 }
 
 /// Publish only a fully written single-file snapshot; never clobber another file.
@@ -316,8 +321,11 @@ pub(crate) fn save_snapshot_packed(
             "save the backup outside managed attachment storage".into(),
         ));
     }
-    let staged = tempfile::NamedTempFile::new_in(parent)
-        .map_err(|e| crate::path_error("destination folder", parent, e))?;
+    let staged = match packing {
+        Packing::Linked(prefix) => tempfile::Builder::new().prefix(prefix).tempfile_in(parent),
+        _ => tempfile::NamedTempFile::new_in(parent),
+    }
+    .map_err(|e| crate::path_error("destination folder", parent, e))?;
     let mut destination = Connection::open(staged.path())?;
     // Byte-restoring reference writes take only the SQLite writer lock. Freeze them
     // while pinning the database snapshot and capturing the matching file inventory.
@@ -341,7 +349,7 @@ pub(crate) fn save_snapshot_packed(
             snapshot,
             &mut destination,
             meter,
-            matches!(packing, Packing::Linked),
+            matches!(packing, Packing::Linked(_)),
         )?;
         Ok(files)
     })?;
@@ -350,12 +358,13 @@ pub(crate) fn save_snapshot_packed(
     }
     // Links are made beside the staged file, and move to the final name before the file does.
     let staged_store = linked_store(staged.path());
+    let had_files = !files.is_empty();
     let result = match packing {
         Packing::Embedded => pack(&destination, files),
         Packing::Shared(store) => {
             pack_external(&destination, files, store, ExternalFiles::Copied, meter)
         }
-        Packing::Linked => pack_external(
+        Packing::Linked(_) => pack_external(
             &destination,
             files,
             &staged_store,
@@ -374,10 +383,17 @@ pub(crate) fn save_snapshot_packed(
     let mut published_store = None;
     let published = (|| -> Result<(), Error> {
         result?;
-        if matches!(packing, Packing::Linked) && staged_store.exists() {
-            let store = linked_store(path);
-            std::fs::rename(&staged_store, &store).map_err(Error::Directory)?;
-            published_store = Some(store);
+        if matches!(packing, Packing::Linked(_)) {
+            if staged_store.exists() {
+                let store = linked_store(path);
+                std::fs::rename(&staged_store, &store).map_err(Error::Directory)?;
+                published_store = Some(store);
+            } else if had_files {
+                // Never publish a backup without the files it was made to keep.
+                return Err(Error::Backup(
+                    "the folder holding the backup's attachment links is missing".into(),
+                ));
+            }
         }
         staged.as_file().sync_all()?;
         staged.persist_noclobber(path).map_err(|error| {
@@ -486,9 +502,12 @@ mod tests {
         let make = |name: &str| std::fs::create_dir(dir.path().join(name)).unwrap();
         let orphan = format!("workspace.sqlite3{PRE_MIGRATION_MARKER}a.sqlite3.files");
         let kept = format!("workspace.sqlite3{PRE_MIGRATION_MARKER}b.sqlite3");
-        std::fs::write(dir.path().join(".tmpX"), b"staged").unwrap();
-        std::fs::write(dir.path().join(".tmpY"), b"staged").unwrap();
-        make(".tmpX.files");
+        let own = format!("workspace.sqlite3{PRE_MIGRATION_MARKER}stage-A");
+        let neighbour = format!("other.sqlite3{PRE_MIGRATION_MARKER}stage-B");
+        for staged in [&own, &neighbour, &".tmpfoo".to_string()] {
+            std::fs::write(dir.path().join(staged), b"staged").unwrap();
+            make(&format!("{staged}.files"));
+        }
         make(&orphan);
         make(&format!("{kept}.files"));
         std::fs::write(dir.path().join(&kept), b"backup").unwrap();
@@ -497,9 +516,11 @@ mod tests {
         Workspace::migration_backup(&workspace.connection, &path, &|_| {}).unwrap();
 
         let exists = |name: &str| dir.path().join(name).exists();
-        assert!(!exists(".tmpX.files") && !exists(&orphan));
+        assert!(!exists(&format!("{own}.files")) && !exists(&own) && !exists(&orphan));
+        // Another workspace's staged pair, and a folder that is not ours, stay.
+        assert!(exists(&format!("{neighbour}.files")) && exists(&neighbour));
+        assert!(exists(".tmpfoo.files") && exists(".tmpfoo"));
         assert!(exists(&format!("{kept}.files")) && exists("notes.files"));
-        assert!(!exists(".tmpX") && exists(".tmpY"));
     }
 
     #[test]
@@ -526,7 +547,7 @@ mod tests {
             &root,
             &target,
             false,
-            &Packing::Linked,
+            &Packing::Linked("snapshot.sqlite3.stage-"),
             None,
         );
         assert!(

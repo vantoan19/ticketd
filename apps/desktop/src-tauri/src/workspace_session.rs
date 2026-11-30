@@ -38,11 +38,13 @@ impl Session {
 
     /// Forget a failed upgrade so the next caller opens the workspace again.
     pub(crate) fn retry(&self) {
-        // A poisoned lock still guards a valid state: the retry must not be ignored.
+        // A poisoned lock still guards a valid state: the retry must not be ignored, and
+        // it is the person's way out, so the next caller may take the lock again.
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .failed_upgrade = None;
+        self.state.clear_poison();
     }
 
     /// The core session, initializing the workspace on first use.
@@ -165,8 +167,17 @@ mod tests {
     }
 
     #[test]
-    fn retry_works_after_a_panic_poisoned_the_lock() {
+    fn retry_after_a_panic_poisoned_the_lock_lets_the_open_run_again() {
+        let calls = std::cell::Cell::new(0);
+        let failing = || {
+            calls.set(calls.get() + 1);
+            Err(Error::PreMigrationBackup {
+                workspace: "up.db".into(),
+                source: Arc::new(Error::Path("disk full".into())),
+            })
+        };
         let session = Session::new();
+        assert!(session.session(failing).is_err());
         let _ = std::thread::scope(|scope| {
             scope
                 .spawn(|| {
@@ -176,7 +187,8 @@ mod tests {
                 .join()
         });
         session.retry();
-        assert!(session.state.lock().is_err());
+        assert!(session.session(failing).is_err());
+        assert_eq!(calls.get(), 2);
     }
 
     #[test]
