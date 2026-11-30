@@ -1,6 +1,7 @@
 //! The device-local record of which linked checkouts ticketd created.
 use std::{
     fs::{self, File},
+    io::Read,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
@@ -274,6 +275,32 @@ fn admin_target(admin: &Path) -> Result<PathBuf, Error> {
     Ok(admin.join(target.trim_end_matches(['\r', '\n'])))
 }
 
+fn checkout_admin(folder: &Path) -> Option<PathBuf> {
+    let git_file = folder.join(".git");
+    let metadata = fs::symlink_metadata(&git_file).ok()?;
+    // Git accepts gitfiles up to 1 MiB. Bound this read on the Chat status path.
+    const MAX_GITFILE_BYTES: u64 = 1024 * 1024;
+    if !metadata.is_file() || metadata.len() > MAX_GITFILE_BYTES {
+        return None;
+    }
+    let mut contents = String::new();
+    File::open(git_file)
+        .ok()?
+        .take(MAX_GITFILE_BYTES + 1)
+        .read_to_string(&mut contents)
+        .ok()?;
+    if contents.len() as u64 > MAX_GITFILE_BYTES {
+        return None;
+    }
+    let target = contents
+        .trim_end_matches(['\r', '\n'])
+        .strip_prefix("gitdir: ")?;
+    if target.is_empty() {
+        return None;
+    }
+    folder.join(target).canonicalize().ok()
+}
+
 impl ManagedWorktree {
     fn verify(&mut self, creation: &Creation) {
         self.availability = self.availability(creation);
@@ -328,7 +355,7 @@ impl ManagedWorktree {
             && creation.folder_identity.matches(&self.path)
             && creation.repository_identity.matches(&creation.repository)
             && admin.identity.matches(&admin.path)
-            && fs::symlink_metadata(self.path.join(".git")).is_ok_and(|entry| entry.is_file())
+            && checkout_admin(&self.path).as_ref() == Some(&admin.path)
             && admin_target(&admin.path)
                 .and_then(|target| Ok(target.canonicalize()?))
                 .is_ok_and(|target| target == self.path.join(".git"))
@@ -462,14 +489,13 @@ impl Workspace {
         let Ok(source) = path.canonicalize() else {
             return Ok(None);
         };
-        let Some(project) = self.project_for_folder(&source)? else {
-            return Ok(None);
-        };
-        Ok(project
-            .paths
-            .iter()
-            .any(|path| Path::new(path) == source)
-            .then_some((project, source)))
+        Ok(self
+            .list_projects()?
+            .into_iter()
+            .find(|project| {
+                !project.archived && project.paths.iter().any(|path| Path::new(path) == source)
+            })
+            .map(|project| (project, source)))
     }
 
     /// The refs this registered checkout can provide without fetching.
@@ -685,6 +711,15 @@ impl Workspace {
         if fs2::FileExt::try_lock_exclusive(&lock).is_err() {
             return Ok(None);
         }
+        let Some(current) = self.stored_worktree(stored.worktree.id)? else {
+            return Ok(None);
+        };
+        stored = current;
+        if stored.ready {
+            self.reconcile_interrupted_removal(&mut stored)?;
+            stored.worktree.verify(&stored.creation);
+            return Ok(Some(stored.worktree));
+        }
         let Ok(admin) = verify_pending(&stored.worktree, &stored.creation) else {
             return Ok(None);
         };
@@ -697,13 +732,18 @@ impl Workspace {
         admin: AdminIdentity,
     ) -> Result<ManagedWorktree, Error> {
         stored.creation.admin = Some(admin);
-        self.connection.execute(
-            "UPDATE managed_worktrees SET ready = 1, creation = ?2 WHERE id = ?1",
+        let finished = self.connection.execute(
+            "UPDATE managed_worktrees SET ready = 1, creation = ?2 WHERE id = ?1 AND ready = 0",
             params![
                 stored.worktree.id.to_string(),
                 serde_json::to_string(&stored.creation)?
             ],
         )?;
+        if finished != 1 {
+            return Err(error(
+                "the worktree record changed during checkout. Retry from New Chat",
+            ));
+        }
         stored.worktree.availability = WorktreeAvailability::Available;
         Ok(stored.worktree.clone())
     }
@@ -800,6 +840,9 @@ impl Workspace {
                 }
                 return Err(cause);
             }
+            // A successful post-checkout hook can deliberately edit files.
+            let admin = pending_admin(worktree, creation)?;
+            return self.finish_worktree(&mut stored, admin);
         }
         let admin = match verify_pending(worktree, creation) {
             Ok(admin) => admin,
@@ -964,6 +1007,7 @@ fn pending_admin(worktree: &ManagedWorktree, creation: &Creation) -> Result<Admi
 
 fn verify_pending(worktree: &ManagedWorktree, creation: &Creation) -> Result<AdminIdentity, Error> {
     let admin = pending_admin(worktree, creation)?;
+    pending::check_git_activity(worktree, creation, &admin)?;
     if !checked_git(
         &worktree.path,
         &[

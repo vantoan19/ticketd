@@ -76,6 +76,7 @@ const previewSchema = lazySchema(() =>
         "missing",
         "moved",
         "removed",
+        "partial_removal",
         "detached_head",
         "git_locked",
         "git_operation",
@@ -93,6 +94,7 @@ const removalSchema = lazySchema(() =>
     z.object({ kind: z.literal("removed"), branch: z.string() }),
     z.object({ kind: z.literal("review_again") }),
     z.object({ kind: z.literal("git_refused"), details: z.string() }),
+    z.object({ kind: z.literal("partial_removal"), details: z.string() }),
   ]),
 );
 

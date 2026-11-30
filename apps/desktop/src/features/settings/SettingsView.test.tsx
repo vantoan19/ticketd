@@ -714,3 +714,72 @@ test("Storage explains active use and retries a Git refusal after a fresh review
     expect(document.activeElement?.contains(empty)).toBe(true),
   );
 });
+
+test("Storage checks a partially removed checkout after its remaining files are moved", async () => {
+  const id = "bdd28079-9362-451b-bd97-9a92064236b2";
+  const path = "/workspace/cleanup";
+  let blocker: "partial_removal" | "removed" | null = null;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "worktree_storage_list":
+        return [
+          {
+            id,
+            path,
+            branch: "cleanup",
+            availability: "available",
+            project_name: "Example",
+            project_archived: false,
+            in_use: false,
+          },
+        ];
+      case "worktree_storage_measure":
+        return [];
+      case "worktree_storage_preview_removal":
+        return {
+          path,
+          branch: "cleanup",
+          commit: null,
+          size_bytes: null,
+          clean: null,
+          ignored_paths: [],
+          related_chats: [],
+          blocker,
+          review: blocker === null ? "preview" : null,
+        };
+      case "worktree_storage_remove":
+        blocker = "partial_removal";
+        return { kind: "partial_removal", details: "Permission denied" };
+      case "attachment_upload_destination":
+        return { kind: "local" };
+      default:
+        return undefined;
+    }
+  });
+  render(<SettingsView selected="files" onRestore={async () => {}} />);
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "Actions for cleanup" }),
+    { key: "Enter" },
+  );
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Review removal…" }),
+  );
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.click(
+    await dialog.findByRole("button", { name: "Remove worktree" }),
+  );
+  await dialog.findByText("Files remain in the checkout folder");
+  fireEvent.click(dialog.getByRole("button", { name: "Check folder again" }));
+  await dialog.findByText(/move the folder to a safe location/);
+  expect(dialog.queryByRole("button", { name: "Remove worktree" })).toBeNull();
+
+  blocker = "removed";
+  fireEvent.click(dialog.getByRole("button", { name: "Check folder again" }));
+  await screen.findByText("Removed cleanup. Branch kept.");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "worktree_storage_remove"),
+  ).toHaveLength(1);
+});

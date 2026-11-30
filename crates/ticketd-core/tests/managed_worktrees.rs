@@ -6,20 +6,9 @@ use tempfile::TempDir;
 use ticketd_core::{NewManagedWorktree, Workspace};
 use uuid::Uuid;
 
-fn git(path: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(path)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
-}
+#[path = "support/worktree_git.rs"]
+mod worktree_git;
+use worktree_git::git;
 
 #[test]
 fn a_first_send_creates_the_chosen_ref_once_and_ownership_survives_reopening() {
@@ -119,6 +108,49 @@ fn repository(path: &Path) {
             "-m",
             "first",
         ],
+    );
+}
+
+#[test]
+fn nested_checkout_uses_its_exact_active_project_registration() {
+    let temp = TempDir::new().unwrap();
+    let outer = temp.path().join("outer");
+    let nested = outer.join("nested");
+    repository(&outer);
+    repository(&nested);
+    let mut workspace = Workspace::open(temp.path().join("workspace.sqlite3")).unwrap();
+    workspace
+        .create_project("A outer", outer.to_str().unwrap())
+        .unwrap();
+    let project = workspace
+        .create_project("B nested", nested.to_str().unwrap())
+        .unwrap();
+    git(&nested, &["branch", "nested-release"]);
+
+    let choices = workspace.worktree_branch_choices(&nested).unwrap().unwrap();
+    assert!(
+        choices
+            .local_branches
+            .contains(&"nested-release".to_owned())
+    );
+    let worktree = workspace
+        .create_managed_worktree(
+            Uuid::new_v4(),
+            &nested,
+            None,
+            &NewManagedWorktree {
+                base_ref: "nested-release".into(),
+                branch: "ticketd/nested".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(worktree.project_id, project.id);
+    workspace.set_project_archived(&project.id, true).unwrap();
+    assert!(
+        workspace
+            .worktree_branch_choices(&nested)
+            .unwrap()
+            .is_none()
     );
 }
 
@@ -310,6 +342,55 @@ fn a_moved_or_replaced_worktree_cannot_be_reused_by_a_first_send_retry() {
 
 #[cfg(unix)]
 #[test]
+fn successful_checkout_preserves_changes_from_a_post_checkout_hook() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    repository(&source);
+    let hooks = source.join(".git/hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("post-checkout");
+    fs::write(&hook, "#!/bin/sh\nprintf configured > tracked.txt\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    git(
+        &source,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+
+    let db = temp.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    workspace
+        .create_project("Example", source.to_str().unwrap())
+        .unwrap();
+    let options = NewManagedWorktree {
+        base_ref: "main".into(),
+        branch: "ticketd/configured".into(),
+    };
+    let id = Uuid::new_v4();
+    let checkout = workspace
+        .create_managed_worktree(id, &source, None, &options)
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(checkout.path.join("tracked.txt")).unwrap(),
+        "configured"
+    );
+    assert_eq!(
+        git(&checkout.path, &["status", "--porcelain"]),
+        "M tracked.txt"
+    );
+    drop(workspace);
+    assert_eq!(
+        Workspace::open(&db)
+            .unwrap()
+            .create_managed_worktree(id, &source, None, &options)
+            .unwrap(),
+        checkout
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn interruption_after_git_registered_the_checkout_reconciles_on_retry() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -423,6 +504,29 @@ fn retry_populates_only_missing_files_in_a_registered_pending_checkout() {
 
     let workspace = Workspace::open(&db).unwrap();
     assert!(workspace.managed_worktrees().unwrap().is_empty());
+
+    for (reason, expected) in [
+        ("initializing", "initialization lock"),
+        ("deliberate fixture lock", "worktree is locked"),
+    ] {
+        git(
+            &source,
+            &["worktree", "lock", "--reason", reason, registered],
+        );
+        let error = workspace
+            .create_managed_worktree(id, &source, None, &options)
+            .unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+        assert!(!missing.exists());
+        let locked = git(&source, &["worktree", "list", "--porcelain"]);
+        assert!(
+            locked
+                .lines()
+                .any(|line| line == format!("locked {reason}"))
+        );
+        git(&source, &["worktree", "unlock", registered]);
+    }
+
     fs::write(&tracked, "changes to preserve").unwrap();
     assert!(
         workspace

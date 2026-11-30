@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -17,7 +17,7 @@ type Review =
   | { kind: "loading" }
   | { kind: "preview" | "removing" | "stale"; preview: WorktreeRemovalPreview }
   | {
-      kind: "failed";
+      kind: "failed" | "partial";
       failure: FailureDescription;
       preview: WorktreeRemovalPreview | null;
     };
@@ -36,6 +36,8 @@ const blockerText: Record<
   moved:
     "The checkout moved. Restore it to its original folder to review removal.",
   removed: "This checkout has already been removed.",
+  partial_removal:
+    "Git removed the checkout registration. Review the remaining files, move the folder to a safe location, then check again.",
   detached_head:
     "Git has a detached HEAD. Check out a local branch to keep the commits before removing the worktree.",
   git_locked:
@@ -68,6 +70,7 @@ export function WorktreeRemovalDialog({
   const [state, setState] = useState<Review>({ kind: "loading" });
   const [review, setReview] = useState(0);
   const [acknowledged, setAcknowledged] = useState(false);
+  const notifyRemoved = useEffectEvent(onRemoved);
   const id = worktree.id;
 
   useEffect(() => {
@@ -75,7 +78,12 @@ export function WorktreeRemovalDialog({
     let current = true;
     void worktreeStorage.previewRemoval(id).then(
       (preview) => {
-        if (current) setState({ kind: "preview", preview });
+        if (!current) return;
+        if (preview.blocker === "removed" && preview.branch) {
+          notifyRemoved(preview.branch);
+        } else {
+          setState({ kind: "preview", preview });
+        }
       },
       (reason: unknown) => {
         if (current)
@@ -98,7 +106,8 @@ export function WorktreeRemovalDialog({
       ? state.preview.ignored_paths
       : [];
   const blocked = state.kind === "preview" && blocker !== null;
-  const retry = state.kind === "stale" || state.kind === "failed";
+  const partial = state.kind === "partial" || blocker === "partial_removal";
+  const retry = state.kind === "stale" || state.kind === "failed" || partial;
   const ready = state.kind === "preview" && !!preview?.review && !blocker;
   const canDelete = ready || state.kind === "removing";
 
@@ -143,6 +152,19 @@ export function WorktreeRemovalDialog({
               action: "retry",
             },
           });
+          break;
+        case "partial_removal":
+          setState({
+            kind: "partial",
+            preview: { ...preview, clean: null, size_bytes: null },
+            failure: {
+              code: "failed",
+              title: "Files remain in the checkout folder",
+              sentence: blockerText.partial_removal,
+              details: result.details,
+              action: "retry",
+            },
+          });
       }
     } catch (reason) {
       setAcknowledged(false);
@@ -175,11 +197,13 @@ export function WorktreeRemovalDialog({
           "This deletes the local checkout folder. Stop any other programs using the folder first.",
       })}
       primaryLabel={
-        retry
-          ? "Review again"
-          : ready || state.kind === "removing"
-            ? "Remove worktree"
-            : null
+        partial
+          ? "Check folder again"
+          : retry
+            ? "Review again"
+            : ready || state.kind === "removing"
+              ? "Remove worktree"
+              : null
       }
       primaryVariant={retry ? "default" : "destructive"}
       blockedReason={blockedReason}
@@ -202,7 +226,9 @@ export function WorktreeRemovalDialog({
           </AlertDescription>
         </Alert>
       )}
-      {state.kind === "failed" && <FailureAlert failure={state.failure} />}
+      {(state.kind === "failed" || state.kind === "partial") && (
+        <FailureAlert failure={state.failure} />
+      )}
       {blocker && (
         <Alert presentation="callout">
           <AlertDescription>{blockerText[blocker]}</AlertDescription>

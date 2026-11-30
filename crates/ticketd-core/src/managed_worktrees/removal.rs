@@ -33,6 +33,7 @@ pub enum WorktreeRemovalBlocker {
     Missing,
     Moved,
     Removed,
+    PartialRemoval,
     DetachedHead,
     GitLocked,
     GitOperation,
@@ -61,6 +62,7 @@ pub enum WorktreeRemovalOutcome {
     Removed { branch: String },
     ReviewAgain,
     GitRefused { details: String },
+    PartialRemoval { details: String },
 }
 
 impl Workspace {
@@ -69,7 +71,8 @@ impl Workspace {
         &self,
         id: Uuid,
     ) -> Result<WorktreeRemovalPreview, Error> {
-        let stored = self.removal_record(id)?;
+        let mut stored = self.removal_record(id)?;
+        self.reconcile_interrupted_removal(&mut stored)?;
         let (mut preview, git_review) = self.inspect_removal(&stored)?;
         if let Some(git_review) = git_review {
             match git_review.fingerprint(&stored) {
@@ -134,11 +137,17 @@ impl Workspace {
         if let Some(branch) = self.finish_removal_if_absent(&mut stored)? {
             return Ok(WorktreeRemovalOutcome::Removed { branch });
         }
-        let (preview, Some(git_review)) = self.inspect_removal(&stored)? else {
+        let (preview, git_review) = self.inspect_removal(&stored)?;
+        if preview.blocker == Some(WorktreeRemovalBlocker::PartialRemoval) {
+            return Ok(WorktreeRemovalOutcome::PartialRemoval {
+                details: String::new(),
+            });
+        }
+        let Some(git_review) = git_review else {
             return Ok(WorktreeRemovalOutcome::ReviewAgain);
         };
         // Save intent before Git can remove the checkout or its administration data.
-        stored.creation.removing_branch = preview.branch;
+        let prior_intent = std::mem::replace(&mut stored.creation.removing_branch, preview.branch);
         self.save_removal_receipt(&stored)?;
 
         // Git's own safety check excludes ignored files. Check reviewed file data
@@ -147,7 +156,7 @@ impl Workspace {
             .fingerprint(&stored)
             .is_ok_and(|(_, fingerprint)| fingerprint == review);
         if !fresh || (!git_review.ignored.is_empty() && !acknowledge_ignored) {
-            stored.creation.removing_branch = None;
+            stored.creation.removing_branch = prior_intent;
             self.save_removal_receipt(&stored)?;
             if !fresh {
                 return Ok(WorktreeRemovalOutcome::ReviewAgain);
@@ -163,6 +172,11 @@ impl Workspace {
             .map_err(|cause| error(format!("could not run Git to remove the worktree: {cause}")))?;
         if let Some(branch) = self.finish_removal_if_absent(&mut stored)? {
             return Ok(WorktreeRemovalOutcome::Removed { branch });
+        }
+        if self.removal_leftover(&stored)? {
+            return Ok(WorktreeRemovalOutcome::PartialRemoval {
+                details: String::from_utf8_lossy(&result.stderr).trim().to_owned(),
+            });
         }
         if !result.status.success() {
             if stored.worktree.availability(&stored.creation) == WorktreeAvailability::Available {
@@ -196,21 +210,13 @@ impl Workspace {
         &self,
         stored: &mut StoredWorktree,
     ) -> Result<Option<String>, Error> {
-        let (Some(branch), Some(admin)) =
-            (&stored.creation.removing_branch, &stored.creation.admin)
-        else {
+        let Some(branch) = &stored.creation.removing_branch else {
             return Ok(None);
         };
         let path = &stored.worktree.path;
-        if !stored
-            .creation
-            .repository_identity
-            .matches(&stored.creation.repository)
+        if !absent(path).unwrap_or(false)
+            || !self.removal_registration_absent(stored)?
             || !absent(path).unwrap_or(false)
-            || !absent(&admin.path).unwrap_or(false)
-            || !matches!(git_registration(&stored.creation, path), Ok(None))
-            || !absent(path).unwrap_or(false)
-            || !absent(&admin.path).unwrap_or(false)
         {
             return Ok(None);
         }
@@ -219,6 +225,36 @@ impl Workspace {
         stored.creation.removed_branch = Some(branch.clone());
         self.save_removal_receipt(stored)?;
         Ok(Some(branch))
+    }
+
+    fn removal_leftover(&self, stored: &StoredWorktree) -> Result<bool, Error> {
+        let path = &stored.worktree.path;
+        let is_original = || {
+            stored.creation.folder_identity.matches(path)
+                && path.canonicalize().as_ref().ok() == Some(path)
+        };
+        Ok(stored.creation.removing_branch.is_some()
+            && is_original()
+            && self.removal_registration_absent(stored)?
+            && is_original())
+    }
+
+    fn removal_registration_absent(&self, stored: &StoredWorktree) -> Result<bool, Error> {
+        let creation = &stored.creation;
+        let Some(admin) = &creation.admin else {
+            return Ok(false);
+        };
+        let path = &stored.worktree.path;
+        let local_root = self.worktree_root_path()?;
+        let missing_admin = || {
+            local_root.canonicalize().ok().as_deref() == path.parent()
+                && creation.repository_identity.matches(&creation.repository)
+                && absent(&admin.path).unwrap_or(false)
+        };
+        Ok(stored.ready
+            && missing_admin()
+            && matches!(git_registration(creation, path), Ok(None))
+            && missing_admin())
     }
 
     fn save_removal_receipt(&self, stored: &StoredWorktree) -> Result<(), Error> {
@@ -243,7 +279,7 @@ impl Workspace {
     ) -> Result<(WorktreeRemovalPreview, Option<GitReview>), Error> {
         let mut preview = WorktreeRemovalPreview {
             path: stored.worktree.path.clone(),
-            branch: None,
+            branch: stored.creation.removed_branch.clone(),
             commit: None,
             size_bytes: None,
             clean: None,
@@ -252,6 +288,11 @@ impl Workspace {
             blocker: None,
             review: None,
         };
+        if self.removal_leftover(stored)? {
+            preview.branch = stored.creation.removing_branch.clone();
+            preview.blocker = Some(WorktreeRemovalBlocker::PartialRemoval);
+            return Ok((preview, None));
+        }
         let available = stored.ready
             && self.worktree_root_path()?.canonicalize().ok().as_deref() == preview.path.parent();
         preview.blocker = match stored.worktree.availability(&stored.creation) {

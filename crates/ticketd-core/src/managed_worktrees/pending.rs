@@ -6,7 +6,10 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-use super::{AdminIdentity, Creation, ManagedWorktree, error, git_command, pending_admin, removal};
+use super::{
+    AdminIdentity, Creation, ManagedWorktree, WorktreeRemovalBlocker, error, git_command,
+    pending_admin, removal,
+};
 use crate::Error;
 
 pub(super) fn incomplete() -> Error {
@@ -15,14 +18,51 @@ pub(super) fn incomplete() -> Error {
     )
 }
 
+pub(super) fn check_git_activity(
+    worktree: &ManagedWorktree,
+    creation: &Creation,
+    admin: &AdminIdentity,
+) -> Result<(), Error> {
+    let reference = format!("refs/heads/{}", worktree.branch);
+    removal::check_git_activity(creation, &admin.path, &reference).map_err(|blocker| {
+        if blocker != WorktreeRemovalBlocker::GitLocked {
+            return incomplete();
+        }
+        let lock = admin.path.join("locked");
+        let metadata = fs::symlink_metadata(&lock);
+        if metadata
+            .as_ref()
+            .is_ok_and(|entry| entry.is_file() && entry.len() <= 14)
+            && fs::read_to_string(lock)
+                .is_ok_and(|reason| reason.trim_end_matches(['\r', '\n']) == "initializing")
+        {
+            // Git stores only a reason, with no owner to check. An explicit
+            // worktree lock can use the same reason as an interrupted add.
+            return error(format!(
+                "Git’s initialization lock is still present at {}. Confirm the checkout command has stopped and the lock was not set deliberately. Preserve any local files, then run git worktree unlock with this folder path before retrying",
+                worktree.path.display()
+            ));
+        }
+        if metadata.is_ok() {
+            return error(format!(
+                "the Git worktree is locked at {}. Ask whoever locked it to unlock it when it is safe, then retry",
+                worktree.path.display()
+            ));
+        }
+        error(format!(
+            "Git metadata is locked at {}. Let Git finish, or check the lock with the repository owner, then retry",
+            worktree.path.display()
+        ))
+    })
+}
+
 pub(super) fn populate(
     worktree: &ManagedWorktree,
     creation: &Creation,
     admin: &AdminIdentity,
 ) -> Result<(), Error> {
     let root = &worktree.path;
-    let reference = format!("refs/heads/{}", worktree.branch);
-    removal::check_git_activity(creation, &admin.path, &reference).map_err(|_| incomplete())?;
+    check_git_activity(worktree, creation, admin)?;
     removal::check_checkout_boundaries(root).map_err(|_| incomplete())?;
 
     let index = admin.path.join("index");
@@ -70,7 +110,7 @@ pub(super) fn populate(
     if pending_admin(worktree, creation)? != *admin {
         return Err(incomplete());
     }
-    removal::check_git_activity(creation, &admin.path, &reference).map_err(|_| incomplete())?;
+    check_git_activity(worktree, creation, admin)?;
 
     if let Some(input) = missing {
         // checkout-index without --force refuses to overwrite a path that
