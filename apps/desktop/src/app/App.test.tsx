@@ -16118,7 +16118,7 @@ test("Files comes back on Recent with its preview open, and a file deleted meanw
   });
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Files" }));
-  await user.click(screen.getByRole("radio", { name: "Recent" }));
+  await user.click(await screen.findByRole("radio", { name: "Recent" }));
   await user.click(await screen.findByRole("button", { name: "kept.txt" }));
   await screen.findByText("Kept preview");
   const list = document.querySelector(".attachment-list-scroll")!;
