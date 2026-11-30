@@ -382,35 +382,95 @@ fn removal_explains_local_changes_operations_and_lost_identity() {
 #[cfg(unix)]
 #[test]
 fn removal_reports_git_refusal_and_can_retry_after_a_fresh_review() {
-    use std::os::unix::fs::PermissionsExt;
-    let temp = TempDir::new().unwrap();
-    let (workspace, _, checkout) = removal_fixture(&temp);
-    let review = || {
-        workspace
-            .preview_managed_worktree_removal(checkout.id)
-            .unwrap()
-            .review
-            .unwrap()
-    };
-    let first = review();
-    if rustix::process::geteuid().is_root() {
+    use std::{env, fs, os::unix::fs::PermissionsExt};
+
+    const FIXTURE_ROOT: &str = "TICKETD_TEST_WORKTREE_REMOVAL_RACE";
+    if let Some(root) = env::var_os(FIXTURE_ROOT) {
+        let temp = TempDir::new_in(root).unwrap();
+        let (workspace, _, checkout) = removal_fixture(&temp);
+        let preview = || {
+            workspace
+                .preview_managed_worktree_removal(checkout.id)
+                .unwrap()
+        };
+        let first = preview().review.unwrap();
+        let result = workspace
+            .remove_managed_worktree(checkout.id, &first, false)
+            .unwrap();
+        assert!(
+            matches!(result, WorktreeRemovalOutcome::GitRefused { details } if !details.is_empty())
+        );
+        assert_eq!(
+            preview().blocker,
+            Some(WorktreeRemovalBlocker::LocalChanges)
+        );
+        assert_eq!(workspace.managed_worktrees().unwrap().len(), 1);
+        fs::remove_file(checkout.path.join("arrived-during-removal")).unwrap();
+        let next = preview().review.unwrap();
+        assert!(matches!(
+            workspace
+                .remove_managed_worktree(checkout.id, &next, false)
+                .unwrap(),
+            WorktreeRemovalOutcome::Removed { .. }
+        ));
         return;
     }
-    let permissions = std::fs::metadata(&checkout.path).unwrap().permissions();
-    std::fs::set_permissions(&checkout.path, std::fs::Permissions::from_mode(0o555)).unwrap();
-    let failure = workspace.remove_managed_worktree(checkout.id, &first, false);
-    std::fs::set_permissions(&checkout.path, permissions).unwrap();
+
+    // Wrap just this test's Git subprocess. The wrapper introduces a file
+    // after ticketd's last check, then real Git decides whether removal is safe.
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let git = root.join("git");
+    fs::write(
+        &git,
+        r#"#!/bin/sh
+previous=
+operation=
+for argument in "$@"; do
+    if [ "$previous" = worktree ] && [ "$argument" = remove ]; then
+        operation=remove
+    fi
+    previous="$argument"
+done
+if [ "$operation" = remove ] && [ ! -e "$TICKETD_TEST_WORKTREE_REMOVAL_RACE/attempted" ]; then
+    case "$previous" in
+        "$TICKETD_TEST_WORKTREE_REMOVAL_RACE"/*) ;;
+        *) exit 2 ;;
+    esac
+    : > "$TICKETD_TEST_WORKTREE_REMOVAL_RACE/attempted"
+    : > "$previous/arrived-during-removal"
+fi
+exec "$TICKETD_TEST_REMOVAL_REAL_GIT" "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(git, fs::Permissions::from_mode(0o755)).unwrap();
+    let original_path = env::var_os("PATH").unwrap();
+    let path =
+        env::join_paths(std::iter::once(root.clone()).chain(env::split_paths(&original_path)))
+            .unwrap();
+    let real_git = Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .unwrap();
+    assert!(real_git.status.success());
+    let real_git = String::from_utf8(real_git.stdout).unwrap();
+    let outcome = Command::new(env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "removal_reports_git_refusal_and_can_retry_after_a_fresh_review",
+        ])
+        .env("PATH", path)
+        .env(FIXTURE_ROOT, &root)
+        .env("TICKETD_TEST_REMOVAL_REAL_GIT", real_git.trim_end())
+        .output()
+        .unwrap();
     assert!(
-        matches!(failure.unwrap(), WorktreeRemovalOutcome::GitRefused { details } if !details.is_empty())
+        outcome.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&outcome.stdout),
+        String::from_utf8_lossy(&outcome.stderr)
     );
-    assert!(checkout.path.exists());
-    assert_eq!(workspace.managed_worktrees().unwrap().len(), 1);
-    assert!(matches!(
-        workspace
-            .remove_managed_worktree(checkout.id, &review(), false)
-            .unwrap(),
-        WorktreeRemovalOutcome::Removed { .. }
-    ));
 }
 
 #[cfg(unix)]
