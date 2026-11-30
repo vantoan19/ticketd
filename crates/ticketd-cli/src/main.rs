@@ -4,8 +4,8 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::io::{Read, Write};
 use ticketd_core::{
     ActivityPatch, Availability, BatchOperation, ContextOptions, DocumentPatch, EvidenceInput,
-    EvidenceKind, ProjectRemoteChange, Status, TicketFilter, TicketPatch, TicketTagGroupFilter,
-    TicketWorkAction, Workspace, WriteRequest, WriteResult,
+    EvidenceKind, LibraryTagFilter, ProjectRemoteChange, Status, TagCollection, TicketFilter,
+    TicketPatch, TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest, WriteResult,
 };
 
 mod instructions;
@@ -107,6 +107,8 @@ enum AttachmentCommand {
         /// Prioritize related files without flattening Document ownership
         #[arg(long)]
         related_ticket: Option<String>,
+        #[command(flatten)]
+        tag_filter: LibraryTagFilterArgs,
         /// Return at most this many results (0-1000)
         #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(0..=1000))]
         limit: u32,
@@ -172,6 +174,15 @@ enum AttachmentCommand {
     },
     /// Inspect a workspace attachment by stable ID
     Inspect { id: String },
+    /// List a file's tags by Attachment ID
+    Tags { id: String },
+    /// Add a tag by Attachment ID (or remove with --remove)
+    Tag {
+        id: String,
+        tag: String,
+        #[arg(long)]
+        remove: bool,
+    },
     /// Last-known Drive metadata and opaque connection handle; no network needed
     DriveInfo { id: String },
     /// Compare current metadata with uploaded-copy provenance; never downloads bytes
@@ -331,6 +342,8 @@ enum DocumentCommand {
     Keep { id: String },
     /// List recently opened or changed Documents
     Recent {
+        #[command(flatten)]
+        tag_filter: LibraryTagFilterArgs,
         #[arg(long)]
         include_support: bool,
         /// Return at most this many results (1-100)
@@ -341,9 +354,10 @@ enum DocumentCommand {
     },
     /// Search Document titles and bodies
     Search {
+        /// Text to search for, or an empty string for tag-only search
         query: String,
-        #[arg(long)]
-        tag: Option<String>,
+        #[command(flatten)]
+        tag_filter: LibraryTagFilterArgs,
         #[arg(long)]
         include_support: bool,
         /// Return at most this many results (1-100)
@@ -689,6 +703,9 @@ enum Command {
         latest_update: bool,
         #[arg(long)]
         evidence: bool,
+        /// Include device-local observations of linked GitHub pull requests
+        #[arg(long)]
+        pull_requests: bool,
         #[arg(long)]
         backlinks: bool,
         /// The Documents attached to the ticket with `document link-ticket`
@@ -1016,44 +1033,23 @@ enum AvailabilityArg {
 }
 
 #[derive(Args)]
-struct FindArgs {
-    /// Only tickets linked to this project ID
-    #[arg(long, conflicts_with = "unlinked")]
-    project: Option<String>,
-    #[arg(long)]
-    unlinked: bool,
-    /// Only tickets in this Plan ID
-    #[arg(long)]
-    plan: Option<String>,
-    #[arg(long, value_parser = parse_status)]
-    status: Option<Status>,
+struct TagFilterArgs {
     /// Require every supplied tag (AND); repeat --tag for multiple tags
     #[arg(long)]
     tag: Vec<String>,
     /// Match a tag in a group by name; repeat for more choices or groups
     #[arg(long, num_args = 2, value_names = ["GROUP", "TAG"], allow_hyphen_values = true)]
     tag_group: Vec<String>,
-    /// Include tickets with no value in the named group; repeat for more groups
+    /// Include items with no value in the named group; repeat for more groups
     #[arg(long, value_name = "GROUP")]
     no_tag_in_group: Vec<String>,
-    #[arg(long, value_enum)]
-    availability: Option<AvailabilityArg>,
-    /// Include the named parent ticket and its subtickets
-    #[arg(long)]
-    family: Option<String>,
-    /// Only tickets owned by a given provider, or only local ones (local)
-    #[arg(long)]
-    source: Option<String>,
-    /// Return at most this many results (1-100)
-    #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=100))]
-    limit: u32,
-    #[arg(long, default_value_t = 0)]
-    offset: u32,
 }
-impl FindArgs {
+
+impl TagFilterArgs {
     fn tag_group_filters(
         &self,
         workspace: &Workspace,
+        collection: TagCollection,
     ) -> Result<Vec<TicketTagGroupFilter>, Box<dyn std::error::Error>> {
         if self.tag_group.is_empty() && self.no_tag_in_group.is_empty() {
             return Ok(Vec::new());
@@ -1080,6 +1076,18 @@ impl FindArgs {
                 .ok_or_else(|| {
                     format!("unknown tag group '{group_name}'; see ticketd tag-groups")
                 })?;
+            if !group.applies_to(collection) {
+                let collection = match collection {
+                    TagCollection::Tickets => "Tickets",
+                    TagCollection::Documents => "Documents",
+                    TagCollection::Files => "Files",
+                };
+                return Err(format!(
+                    "tag group '{}' does not apply to {collection}; see ticketd tag-groups",
+                    group.name
+                )
+                .into());
+            }
             let filter = filters
                 .entry(&group.id)
                 .or_insert_with(|| TicketTagGroupFilter {
@@ -1106,7 +1114,62 @@ impl FindArgs {
         }
         Ok(filters.into_values().collect())
     }
+}
 
+#[derive(Args)]
+struct LibraryTagFilterArgs {
+    #[command(flatten)]
+    tags: TagFilterArgs,
+    /// Match only items with no assigned tags
+    #[arg(long)]
+    untagged: bool,
+}
+
+impl LibraryTagFilterArgs {
+    fn filter(
+        self,
+        workspace: &Workspace,
+        collection: TagCollection,
+    ) -> Result<LibraryTagFilter, Box<dyn std::error::Error>> {
+        let tag_groups = self.tags.tag_group_filters(workspace, collection)?;
+        Ok(LibraryTagFilter {
+            tags: self.tags.tag,
+            tag_groups,
+            untagged: self.untagged,
+            ..LibraryTagFilter::default()
+        })
+    }
+}
+
+#[derive(Args)]
+struct FindArgs {
+    /// Only tickets linked to this project ID
+    #[arg(long, conflicts_with = "unlinked")]
+    project: Option<String>,
+    #[arg(long)]
+    unlinked: bool,
+    /// Only tickets in this Plan ID
+    #[arg(long)]
+    plan: Option<String>,
+    #[arg(long, value_parser = parse_status)]
+    status: Option<Status>,
+    #[command(flatten)]
+    tag_filter: TagFilterArgs,
+    #[arg(long, value_enum)]
+    availability: Option<AvailabilityArg>,
+    /// Include the named parent ticket and its subtickets
+    #[arg(long)]
+    family: Option<String>,
+    /// Only tickets owned by a given provider, or only local ones (local)
+    #[arg(long)]
+    source: Option<String>,
+    /// Return at most this many results (1-100)
+    #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=100))]
+    limit: u32,
+    #[arg(long, default_value_t = 0)]
+    offset: u32,
+}
+impl FindArgs {
     fn filter(
         self,
         workspace: &Workspace,
@@ -1128,14 +1191,16 @@ impl FindArgs {
                 .into());
             }
         }
-        let tag_groups = self.tag_group_filters(workspace)?;
+        let tag_groups = self
+            .tag_filter
+            .tag_group_filters(workspace, TagCollection::Tickets)?;
         Ok(TicketFilter {
             query,
             project: self.project,
             unlinked: self.unlinked,
             plan: self.plan,
             status: self.status,
-            tags: self.tag,
+            tags: self.tag_filter.tag,
             tag_groups,
             availability: self.availability.map(|a| match a {
                 AvailabilityArg::Ready => Availability::Ready,
@@ -1914,26 +1979,28 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 bare(workspace.write(None, WriteRequest::KeepDocument { id })?)?
             }
             DocumentCommand::Recent {
+                tag_filter,
                 limit,
                 offset,
                 include_support,
-            } => serde_json::to_string(&workspace.recent_documents_including_support(
+            } => serde_json::to_string(&workspace.recent_documents_filtered(
                 limit,
                 offset,
                 include_support,
+                &tag_filter.filter(&workspace, TagCollection::Documents)?,
             )?)?,
             DocumentCommand::Search {
                 query,
-                tag,
+                tag_filter,
                 include_support,
                 limit,
                 offset,
-            } => serde_json::to_string(&workspace.search_documents_including_support(
+            } => serde_json::to_string(&workspace.search_documents_filtered(
                 &query,
-                tag.as_deref(),
                 limit,
                 offset,
                 include_support,
+                &tag_filter.filter(&workspace, TagCollection::Documents)?,
             )?)?,
             DocumentCommand::Pins { limit, offset } => {
                 serde_json::to_string(&workspace.pinned_documents(limit, offset)?)?
@@ -2584,6 +2651,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             activities,
             latest_update,
             evidence,
+            pull_requests,
             backlinks,
             documents,
             conversation,
@@ -2597,6 +2665,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 activities,
                 latest_update,
                 evidence,
+                pull_requests,
                 backlinks,
                 documents,
                 conversation,
@@ -3288,24 +3357,29 @@ fn attachment_command(
             search,
             state,
             related_ticket,
+            tag_filter,
             limit,
             offset,
         } => {
             let rows: Vec<_> = workspace
-                .search_attachments(&ticketd_core::AttachmentQuery {
-                    search,
-                    state: match state {
-                        AttachmentStateArg::All => ticketd_core::AttachmentState::All,
-                        AttachmentStateArg::InUse => ticketd_core::AttachmentState::InUse,
-                        AttachmentStateArg::Unused => ticketd_core::AttachmentState::Unused,
-                        AttachmentStateArg::Quarantined => {
-                            ticketd_core::AttachmentState::Quarantined
-                        }
+                .search_attachments_filtered(
+                    &ticketd_core::AttachmentQuery {
+                        search,
+                        state: match state {
+                            AttachmentStateArg::All => ticketd_core::AttachmentState::All,
+                            AttachmentStateArg::InUse => ticketd_core::AttachmentState::InUse,
+                            AttachmentStateArg::Unused => ticketd_core::AttachmentState::Unused,
+                            AttachmentStateArg::Quarantined => {
+                                ticketd_core::AttachmentState::Quarantined
+                            }
+                        },
+                        ticket: related_ticket,
+                        limit,
+                        offset,
                     },
-                    ticket: related_ticket,
-                    limit,
-                    offset,
-                })?
+                    ticketd_core::AttachmentBrowseType::All,
+                    &tag_filter.filter(workspace, TagCollection::Files)?,
+                )?
                 .into_iter()
                 .map(output::AttachmentSearchRow::from)
                 .collect();
@@ -3436,6 +3510,11 @@ fn attachment_command(
             None => workspace.attachments(limit, offset)?,
         })?,
         AttachmentCommand::Inspect { id } => serde_json::to_string(&workspace.attachment(&id)?)?,
+        AttachmentCommand::Tags { id } => serde_json::to_string(&workspace.attachment_tags(&id)?)?,
+        AttachmentCommand::Tag { id, tag, remove } => {
+            workspace.set_attachment_tag(&id, &tag, !remove)?;
+            ok()
+        }
         AttachmentCommand::DriveInfo { id } => {
             serde_json::to_string(&workspace.drive_reference(&id)?)?
         }

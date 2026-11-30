@@ -7,6 +7,7 @@ import {
 } from "@/test/source-fixtures";
 import { DraftRecoveryProvider } from "@/lib/draft-recovery";
 import type { Ticket } from "@/lib/api/client";
+import * as pullRequestApi from "@/lib/api/github-pull-requests";
 import type { SourceHealth } from "@/lib/api/sources";
 import {
   reportWorkspaceFailure,
@@ -285,10 +286,9 @@ test("Files settings opens the upload settings", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Files" }));
-  fireEvent.keyDown(
-    await screen.findByRole("button", { name: "More library actions" }),
-    { key: "Enter" },
-  );
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Display" }), {
+    key: "Enter",
+  });
   fireEvent.click(
     await screen.findByRole("menuitem", { name: "Files settings" }),
   );
@@ -5267,6 +5267,84 @@ test.each(["All tickets", "Plan"])(
   },
 );
 
+test("a compact ticket row reports both PR reasons and opens from the keyboard", async ({
+  onTestFinished,
+}) => {
+  const previousToken = bridge.token.next;
+  bridge.token.next = () => 0;
+  const listeners = new Set<() => void>();
+  const subscription = vi
+    .spyOn(pullRequestApi, "listenForPullRequestObservations")
+    .mockImplementation(async (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    });
+  onTestFinished(() => {
+    subscription.mockRestore();
+    bridge.token.next = previousToken;
+  });
+  ticketListWidth = 480;
+  const tickets = [
+    bulkTicket(1, { title: "Failed and reviewed", tags: ["backend"] }),
+    bulkTicket(2, { title: "No PR attention" }),
+  ];
+  const expires = new Date(Date.now() + 60_000).toISOString();
+  const reason =
+    "Checks failed on 1 pull request. Changes requested on 2 pull requests.";
+  let settled = false;
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "find_tickets") return tickets;
+    if (command === "show_ticket") return tickets[0];
+    if (command === "ticket_pull_request_attention") {
+      expect(args).toEqual({ references: ["T-KQ1", "T-KQ2"] });
+      if (settled) return [];
+      return [
+        {
+          reference: "T-KQ1",
+          checks_failed_until: [expires],
+          changes_requested_until: [expires, expires],
+        },
+      ];
+    }
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  const affected = await screen.findByRole("button", {
+    name: /Failed and reviewed/,
+    description: reason,
+  });
+  const clear = screen.getByRole("button", { name: /No PR attention/ });
+  expect(affected.closest("li")?.getAttribute("data-variant")).toBe("ledger");
+  expect(within(affected).getByText("Checks failed")).toBeTruthy();
+  expect(within(affected).queryByText("Changes requested")).toBeNull();
+  expect(within(clear).queryByText("Checks failed")).toBeNull();
+  affected.focus();
+  fireEvent.keyDown(affected, { key: "j" });
+  expect(document.activeElement).toBe(clear);
+  fireEvent.keyDown(clear, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(affected);
+  fireEvent.keyDown(affected, { key: "Enter" });
+  await screen.findByRole("textbox", { name: "Title" });
+  expect(affected.closest("li")?.getAttribute("data-variant")).toBe(
+    "navigator",
+  );
+  expect(
+    screen.getByRole("button", {
+      name: /Failed and reviewed/,
+      description: reason,
+      pressed: true,
+    }),
+  ).toBe(affected);
+
+  settled = true;
+  act(() => listeners.forEach((listener) => listener()));
+  await waitFor(() => {
+    expect(within(affected).queryByText("Checks failed")).toBeNull();
+  });
+});
+
 test("a property drill-in highlights its current clearing value instead of the first project", async () => {
   const current = bulkTicket(1, {
     reference: "T-FV1",
@@ -8299,10 +8377,13 @@ test("Documents keeps pin grouping under keyboard focus, exposes exact times and
   await screen.findByRole("button", { name: "Search Documents" });
   const list = () =>
     within(document.querySelector<HTMLElement>(".documents-list-view")!);
-  fireEvent.pointerDown(await list().findByRole("button", { name: "More" }), {
-    button: 0,
-    ctrlKey: false,
-  });
+  fireEvent.pointerDown(
+    await list().findByRole("button", { name: "Display" }),
+    {
+      button: 0,
+      ctrlKey: false,
+    },
+  );
   fireEvent.click(await screen.findByRole("menuitem", { name: /^Trash/ }));
   fireEvent.click(await screen.findByRole("button", { name: "Linked guide" }));
   expect(
@@ -8333,6 +8414,10 @@ test("Documents keeps pin grouping under keyboard focus, exposes exact times and
   );
   fireEvent.click(list().getByRole("button", { name: "Back to Documents" }));
   fireEvent.click(await screen.findByRole("radio", { name: "Recent" }));
+  // Release the navigator's held browse rows after restoring from Trash.
+  act(() =>
+    within(reader).getByRole("button", { name: "Document actions" }).focus(),
+  );
   const row = await screen.findByRole("button", { name: "Linked guide" });
   const navigator = row.closest(".documents-list-view") as HTMLElement;
   const order = () =>
@@ -8692,7 +8777,7 @@ test.each(["missing", "quarantined", "unavailable"])(
     fireEvent.click(await screen.findByRole("button", { name: "Files" }));
     if (state === "quarantined") {
       fireEvent.pointerDown(
-        await screen.findByRole("button", { name: "More library actions" }),
+        await screen.findByRole("button", { name: "Display" }),
         { button: 0, ctrlKey: false },
       );
       fireEvent.click(
@@ -8894,7 +8979,7 @@ test("empty Ticket evidence adds, removes, and restores through Undo", async () 
   fireEvent.change(within(dialog).getByLabelText("Name"), {
     target: { value: "Review" },
   });
-  fireEvent.change(within(dialog).getByLabelText("URL, reference, or path"), {
+  fireEvent.change(within(dialog).getByLabelText("Pull request URL"), {
     target: { value: "example/app#42" },
   });
   fireEvent.click(within(dialog).getByRole("button", { name: "Add evidence" }));
@@ -9115,6 +9200,164 @@ test("an empty Ticket folds Activity and R opens its existing composer without l
     screen.getByRole("textbox", { name: "New update source" }),
   ).toHaveProperty("value", "A retained update draft");
 });
+
+test.each([
+  ["wide", "resolves", "while Settings is open"],
+  ["compact", "resolves", "after returning to Inbox"],
+  ["compact", "rejects", "after returning to Inbox"],
+])(
+  "returning from Source Control in %s Settings preserves Inbox Evidence when a pending walk %s %s",
+  async (layout, outcome, timing) => {
+    narrowViewport = layout === "compact";
+    const ticket = bulkTicket(1, { title: "Review the integration" });
+    const nextTicket = bulkTicket(2, { title: "Review the next update" });
+    const timestamp = "2026-11-15T00:00:00Z";
+    const entry = {
+      id: 201,
+      reference: ticket.reference,
+      title: ticket.title,
+      kind: "status",
+      from_value: "In progress",
+      to_value: "In review",
+      timestamp,
+      editing_agent: "codex",
+      read: true,
+    };
+    const entries = [
+      entry,
+      {
+        ...entry,
+        id: 202,
+        reference: nextTicket.reference,
+        title: nextTicket.title,
+        timestamp: "2026-11-14T00:00:00Z",
+      },
+    ];
+    const key = { repository: "acme/app", number: 31 };
+    const item = {
+      id: "linked-pr",
+      kind: "pull_request",
+      name: "Integration pull request",
+      value: "https://github.com/acme/app/pull/31",
+      editing_agent: null,
+      created_at: timestamp,
+      updated_at: timestamp,
+    };
+    let signedIn = false;
+    let refreshed = false;
+    let deferWalkRead = false;
+    let finishWalkRead: (() => void) | undefined;
+    bridge.invoke.mockImplementation(async (command, args) => {
+      if (command === "find_tickets") return [ticket, nextTicket];
+      if (command === "show_ticket")
+        return args.reference === nextTicket.reference ? nextTicket : ticket;
+      if (command === "inbox") {
+        if (deferWalkRead) {
+          deferWalkRead = false;
+          await new Promise<void>((resolve, reject) => {
+            finishWalkRead =
+              outcome === "resolves"
+                ? resolve
+                : () => reject(new Error("Inbox read failed"));
+          });
+        }
+        return entries;
+      }
+      if (command === "get_github_integration")
+        return githubIntegration(signedIn ? "connected" : "not_signed_in");
+      if (command === "get_github_host_readiness")
+        return githubIntegration(signedIn ? "connected" : "not_signed_in")
+          .hosts[0];
+      if (command === "set_foreground_pull_request_ticket") return;
+      if (command === "ticket_evidence_page")
+        return {
+          items: [],
+          total: 1,
+          ordinary_total: 0,
+          pull_requests: [{ key, evidence: [item] }],
+        };
+      if (command === "ticket_pull_requests") {
+        if (
+          signedIn &&
+          args.reference === ticket.reference &&
+          args.mode === "refresh"
+        )
+          refreshed = true;
+        return [
+          {
+            key,
+            login: refreshed ? "octo" : null,
+            problem: refreshed ? null : { kind: "github_sign_in" },
+            observation: refreshed
+              ? {
+                  title: "Verified integration",
+                  state: "open",
+                  last_checked_at: timestamp,
+                  ended_at: null,
+                }
+              : null,
+          },
+        ];
+      }
+      return bridgeDefault(command, args);
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    if (narrowViewport)
+      await user.click(
+        await screen.findByRole("button", { name: "Open navigation" }),
+      );
+    await user.click(screen.getByRole("button", { name: /^Inbox/ }));
+    const entryAction = { name: /T-KQ1.*Review the integration/ };
+    await user.click(await screen.findByRole("button", entryAction));
+    expect(screen.getByRole("region", { name: "Inbox triage" })).toBeTruthy();
+    expect(screen.getByText("1 of 2")).toBeTruthy();
+    const sourceControl = await screen.findByRole("button", {
+      name: "Open Source Control",
+    });
+    deferWalkRead = true;
+    fireEvent.keyDown(screen.getByRole("button", entryAction), { key: "j" });
+    expect(finishWalkRead).toBeTypeOf("function");
+    await user.click(sourceControl);
+    await screen.findByRole("heading", { level: 1, name: "Source Control" });
+    expect(screen.queryByRole("region", { name: "Inbox triage" })).toBeNull();
+    if (timing === "while Settings is open")
+      await act(async () => finishWalkRead?.());
+    // A login made while in Settings becomes visible to Evidence on recheck.
+    signedIn = true;
+    if (narrowViewport)
+      await user.click(
+        screen.getByRole("button", {
+          name: /Source Control, Settings sections/,
+        }),
+      );
+    await user.click(screen.getByRole("button", { name: "Back to Inbox" }));
+    if (timing === "after returning to Inbox")
+      await act(async () => finishWalkRead?.());
+
+    expect(screen.getByRole("region", { name: "Inbox triage" })).toBeTruthy();
+    expect(
+      screen.queryByText("Couldn't load the next Inbox entry."),
+    ).toBeNull();
+    expect(screen.queryByText("Couldn't load the Inbox.")).toBeNull();
+    expect(screen.getByText("1 of 2")).toBeTruthy();
+    expect(
+      screen.getByRole("button", entryAction).closest('[aria-current="true"]'),
+    ).toBeTruthy();
+    const evidence = screen.getByRole("heading", {
+      level: 2,
+      name: /^Evidence/,
+    });
+    await waitFor(() => expect(document.activeElement).toBe(evidence));
+    expect(
+      await screen.findByRole("button", {
+        name: "Open Verified integration on GitHub",
+      }),
+    ).toBeTruthy();
+    await user.keyboard("j");
+    expect(await screen.findByText("2 of 2")).toBeTruthy();
+  },
+);
 
 test("Inbox triage accepts review with Undo, keeps the reading queue still, and uses the folded Activity composer", async () => {
   await import("@/features/markdown/MarkdownEditor");
@@ -12376,7 +12619,7 @@ test("Document History and Attachment Cleanup return keyboard focus to their mou
   await user.click(screen.getByRole("button", { name: "Files" }));
   await user.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: file.display_name });
-  const more = screen.getByRole("button", { name: "More library actions" });
+  const more = screen.getByRole("button", { name: "Display" });
   more.focus();
   await user.keyboard("{Enter}");
   await user.click(
@@ -13434,7 +13677,7 @@ test("conditional History, Cleanup and Restore dialogs keep their owner through 
     await user.click(screen.getByRole("button", { name: "Files" }));
     await user.click(screen.getByRole("radio", { name: "Recent" }));
     await screen.findByRole("button", { name: file.display_name });
-    const more = screen.getByRole("button", { name: "More library actions" });
+    const more = screen.getByRole("button", { name: "Display" });
     more.focus();
     await user.keyboard("{Enter}");
     const cleanupItem = await screen.findByRole("menuitem", {
@@ -14969,7 +15212,7 @@ test.each(["old first", "new first", "new focus"])(
       render(<App />);
       const nav = await screen.findByRole("button", { name: "Documents" });
       await user.click(nav);
-      await user.click(await screen.findByRole("button", { name: "More" }));
+      await user.click(await screen.findByRole("button", { name: "Display" }));
       await user.click(await screen.findByRole("menuitem", { name: /^Trash/ }));
       await screen.findByRole("button", { name: "Restore Alpha" });
       version++;

@@ -3,6 +3,13 @@
 .attachment-rows {
   list-style: none;
 }
+.attachment-mrow-time {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .attachment-mrow-main {
   text-align: start;
 }

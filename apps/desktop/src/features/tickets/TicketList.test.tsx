@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Ticket } from "@/lib/api/client";
 import { TicketList } from "./TicketList";
 import type { RowScope } from "./ticket-row";
 import { TestReads } from "@/lib/workspace-reads/testing";
-import userEvent from "@testing-library/user-event";
 import { ticketAgentFixtures } from "@/features/chats/ticket-agent-fixtures";
 import {
   ChatFeatureContext,
@@ -124,6 +124,51 @@ test("opens a worker from the List state and keeps the ticket opening action", a
     retention: "active",
   });
 });
+
+test.each([null, "T-KQ1"])(
+  "ticket rows show both pull request attention reasons on keyboard focus (selected: %s)",
+  async (selected) => {
+    const until = new Date(Date.now() + 60_000).toISOString();
+    bridge.invoke.mockImplementation((command) =>
+      command === "ticket_pull_request_attention"
+        ? [
+            {
+              reference: "T-KQ2",
+              checks_failed_until: [until],
+              changes_requested_until: [until, until],
+            },
+          ]
+        : [],
+    );
+    const user = userEvent.setup();
+    renderList(
+      [
+        ticket(),
+        ticket({ id: "2", reference: "T-KQ2", title: "Linked review" }),
+      ],
+      { selected },
+    );
+    const description =
+      "Checks failed on 1 pull request. Changes requested on 2 pull requests.";
+    const first = screen.getByRole("button", { name: /First ticket/ });
+    const affected = await screen.findByRole("button", {
+      name: /Linked review/,
+      description,
+    });
+    expect(affected.tabIndex).toBe(-1);
+
+    await user.tab();
+    expect(document.activeElement).toBe(first);
+    await user.keyboard("j");
+    expect(document.activeElement).toBe(affected);
+    expect((await screen.findByRole("tooltip")).textContent).toBe(description);
+    expect(affected.tabIndex).toBe(0);
+    expect(first.tabIndex).toBe(-1);
+    await user.keyboard("[Escape]");
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(document.activeElement).toBe(affected);
+  },
+);
 
 test("names an unfinished prerequisite on a blocked Todo ticket", () => {
   renderList([

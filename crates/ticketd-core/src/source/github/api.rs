@@ -11,7 +11,8 @@ use sha2::{Digest, Sha256};
 use super::{
     SourceError,
     credentials::Secret,
-    gh, request_headers, request_is_limited, retry_after,
+    gh, primary_reset_after, request_headers, request_is_limited, response_message,
+    retry_after_header,
     transport::{HttpRequest, HttpResponse, HttpTransport, Method, UreqTransport},
 };
 
@@ -47,9 +48,59 @@ impl Operation {
 
 #[derive(Default)]
 struct Shared {
-    limits: HashMap<(String, &'static str), Instant>,
+    limits: HashMap<(String, &'static str), RateLimits>,
     entries: VecDeque<(CacheKey, CacheEntry)>,
     bytes: usize,
+}
+
+#[derive(Default)]
+struct RateLimits {
+    primary: HashMap<[u8; 32], Instant>,
+    shared: Option<Instant>,
+}
+
+#[derive(Debug)]
+pub(crate) enum RequestError {
+    Source(SourceError),
+    SharedRateLimit(u64),
+    CombinedRateLimit { primary: u64, shared: u64 },
+    LocalPrimaryRateLimit { primary: u64, shared: Option<u64> },
+}
+
+impl RequestError {
+    // A PR hold can persist the credential's primary reset. The shared pause stays in Api.
+    pub(crate) fn into_credential_error(self) -> SourceError {
+        match self {
+            Self::CombinedRateLimit { primary, .. }
+            | Self::LocalPrimaryRateLimit { primary, .. } => SourceError::RateLimited {
+                retry_after_secs: Some(primary),
+            },
+            error => error.into(),
+        }
+    }
+}
+
+impl From<SourceError> for RequestError {
+    fn from(error: SourceError) -> Self {
+        Self::Source(error)
+    }
+}
+
+impl From<RequestError> for SourceError {
+    fn from(error: RequestError) -> Self {
+        match error {
+            RequestError::Source(error) => error,
+            RequestError::SharedRateLimit(seconds) => Self::RateLimited {
+                retry_after_secs: Some(seconds),
+            },
+            RequestError::CombinedRateLimit { primary, shared } => Self::RateLimited {
+                retry_after_secs: Some(primary.max(shared)),
+            },
+            RequestError::LocalPrimaryRateLimit { primary, shared } => Self::RateLimited {
+                retry_after_secs: Some(primary.max(shared.unwrap_or(0))),
+            },
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -136,6 +187,8 @@ fn response_forbids_storage(response: &HttpResponse) -> bool {
 type TokenLookup =
     dyn Fn(&str, Option<&str>, Duration) -> Result<Secret, SourceError> + Send + Sync;
 
+type RequestBudget = dyn Fn(Instant) -> Result<(), SourceError> + Send + Sync;
+
 #[derive(Clone)]
 pub(super) struct Api {
     lookup: Arc<TokenLookup>,
@@ -143,6 +196,7 @@ pub(super) struct Api {
     state: Arc<Mutex<Shared>>,
     credential: Option<(Arc<Secret>, [u8; 32])>,
     account: Option<String>,
+    request_budget: Option<Arc<RequestBudget>>,
 }
 
 impl Api {
@@ -159,6 +213,7 @@ impl Api {
             state: Arc::default(),
             credential: None,
             account: None,
+            request_budget: None,
         }
     }
 
@@ -166,6 +221,14 @@ impl Api {
         static API: OnceLock<Api> = OnceLock::new();
         API.get_or_init(|| Self::new(gh::token, UreqTransport::new()))
             .clone()
+    }
+
+    pub(super) fn with_request_budget(
+        mut self,
+        budget: impl Fn(Instant) -> Result<(), SourceError> + Send + Sync + 'static,
+    ) -> Self {
+        self.request_budget = Some(Arc::new(budget));
+        self
     }
 
     pub(super) fn for_account(&self, account: Option<&str>) -> Self {
@@ -196,6 +259,12 @@ impl Api {
         Ok(scoped)
     }
 
+    pub(super) fn credential_fingerprint(&self) -> Option<[u8; 32]> {
+        self.credential
+            .as_ref()
+            .map(|(_, fingerprint)| *fingerprint)
+    }
+
     fn credential(
         &self,
         host: &str,
@@ -216,11 +285,11 @@ impl Api {
         operation: Operation,
         body: Option<&[u8]>,
         deadline: Option<Instant>,
-    ) -> Result<HttpResponse, SourceError> {
+    ) -> Result<HttpResponse, RequestError> {
         let now = Instant::now();
         let stop = deadline.map_or(now + TIMEOUT, |deadline| (now + TIMEOUT).min(deadline));
         let bucket = (host.to_owned(), operation.bucket(endpoint));
-        self.check_rate_limit(&bucket)?;
+        // Resolve the token first so a shared pause can't mask its primary reset.
         let (token, fingerprint) = self.credential(host, request_timeout(stop, operation)?)?;
         let cache_key =
             (operation == Operation::Read && !endpoint.ends_with("/user")).then(|| CacheKey {
@@ -256,7 +325,11 @@ impl Api {
 
         let mut backoffs = [Duration::from_millis(250), Duration::from_secs(1)].into_iter();
         loop {
-            self.check_rate_limit(&bucket)?;
+            self.check_rate_limit(&bucket, &fingerprint)?;
+            if let Some(budget) = &self.request_budget {
+                budget(stop)?;
+                self.check_rate_limit(&bucket, &fingerprint)?;
+            }
             let timeout = request_timeout(stop, operation)?;
             let result = self.transport.send(&request, timeout);
             let retry = match &result {
@@ -282,20 +355,54 @@ impl Api {
                 }
                 .with_detail(error)
             })?;
-            if request_is_limited(&response) || graphql_rate_limit(&response, operation) {
-                let seconds = retry_after(&response).unwrap_or(RATE_LIMIT_FALLBACK).max(1);
-                if let Ok(mut state) = self.state.lock()
-                    && let Some(reset) = Instant::now().checked_add(Duration::from_secs(seconds))
+            let graphql_limit = graphql_rate_limit(&response, operation);
+            let provider_limited = request_is_limited(&response) || graphql_limit.is_some();
+            let (primary, shared) = if provider_limited {
+                let primary = (response.header("x-ratelimit-remaining") == Some("0")).then(|| {
+                    primary_reset_after(&response)
+                        .unwrap_or(RATE_LIMIT_FALLBACK)
+                        .max(1)
+                });
+                let retry_after = retry_after_header(&response);
+                let secondary = retry_after.is_some()
+                    || matches!(graphql_limit, Some(GraphqlRateLimit::Secondary))
+                    || response_message(&response)
+                        .is_some_and(|message| is_secondary_limit(&message.to_ascii_lowercase()));
+                let shared = (primary.is_none() || secondary)
+                    .then(|| retry_after.unwrap_or(RATE_LIMIT_FALLBACK).max(1));
+                (primary, shared)
+            } else if (200..300).contains(&response.status) || response.status == 304 {
+                // A successful response can spend the last of the credential's primary quota.
+                (
+                    primary_reset_after(&response).filter(|seconds| *seconds > 0),
+                    None,
+                )
+            } else {
+                (None, None)
+            };
+            if (primary.is_some() || shared.is_some())
+                && let Ok(mut state) = self.state.lock()
+            {
+                let limits = state.limits.entry(bucket.clone()).or_default();
+                let now = Instant::now();
+                if let Some(reset) =
+                    primary.and_then(|seconds| now.checked_add(Duration::from_secs(seconds)))
                 {
-                    state
-                        .limits
-                        .entry(bucket)
+                    limits
+                        .primary
+                        .entry(fingerprint)
                         .and_modify(|until| *until = (*until).max(reset))
                         .or_insert(reset);
                 }
-                return Err(SourceError::RateLimited {
-                    retry_after_secs: Some(seconds),
-                });
+                if let Some(retry) =
+                    shared.and_then(|seconds| now.checked_add(Duration::from_secs(seconds)))
+                {
+                    // The secondary pause belongs to the host and bucket in this process.
+                    limits.shared = limits.shared.max(Some(retry));
+                }
+            }
+            if provider_limited {
+                rate_limit_result(primary, shared)?;
             }
             if response.status == 304 {
                 let cached = cached.as_ref().ok_or_else(|| {
@@ -323,18 +430,64 @@ impl Api {
         }
     }
 
-    fn check_rate_limit(&self, bucket: &(String, &'static str)) -> Result<(), SourceError> {
+    pub(super) fn retry_until(
+        &self,
+        host: &str,
+        endpoint: &str,
+        operation: Operation,
+        fingerprint: Option<&[u8; 32]>,
+    ) -> Option<Instant> {
+        let state = self.state.lock().ok()?;
+        let limits = state
+            .limits
+            .get(&(host.to_owned(), operation.bucket(endpoint)))?;
+        limits
+            .shared
+            .max(fingerprint.and_then(|key| limits.primary.get(key).copied()))
+    }
+
+    fn check_rate_limit(
+        &self,
+        bucket: &(String, &'static str),
+        fingerprint: &[u8; 32],
+    ) -> Result<(), RequestError> {
         if let Ok(mut state) = self.state.lock() {
             let now = Instant::now();
-            state.limits.retain(|_, until| *until > now);
-            if let Some(until) = state.limits.get(bucket) {
-                return Err(SourceError::RateLimited {
-                    retry_after_secs: Some(until.duration_since(now).as_secs().max(1)),
-                });
+            state.limits.retain(|_, limits| {
+                limits.primary.retain(|_, until| *until > now);
+                limits.shared = limits.shared.filter(|until| *until > now);
+                !limits.primary.is_empty() || limits.shared.is_some()
+            });
+            if let Some(limits) = state.limits.get(bucket) {
+                let seconds = |until: Instant| retry_seconds(until.duration_since(now));
+                let shared = limits.shared.map(seconds);
+                if let Some(primary) = limits.primary.get(fingerprint).copied().map(seconds) {
+                    return Err(RequestError::LocalPrimaryRateLimit { primary, shared });
+                }
+                if let Some(shared) = shared {
+                    return Err(RequestError::SharedRateLimit(shared));
+                }
             }
         }
         Ok(())
     }
+}
+
+fn rate_limit_result(primary: Option<u64>, shared: Option<u64>) -> Result<(), RequestError> {
+    match (primary, shared) {
+        (Some(primary), Some(shared)) => Err(RequestError::CombinedRateLimit { primary, shared }),
+        (Some(seconds), None) => Err(SourceError::RateLimited {
+            retry_after_secs: Some(seconds),
+        }
+        .into()),
+        (None, Some(seconds)) => Err(RequestError::SharedRateLimit(seconds)),
+        (None, None) => Ok(()),
+    }
+}
+
+fn retry_seconds(wait: Duration) -> u64 {
+    wait.as_secs()
+        .saturating_add(u64::from(wait.subsec_nanos() > 0))
 }
 
 fn request_timeout(stop: Instant, operation: Operation) -> Result<Duration, SourceError> {
@@ -349,22 +502,36 @@ fn request_timeout(stop: Instant, operation: Operation) -> Result<Duration, Sour
     Ok(timeout)
 }
 
-fn graphql_rate_limit(response: &HttpResponse, operation: Operation) -> bool {
-    operation == Operation::GraphQl
-        && serde_json::from_slice::<serde_json::Value>(&response.body)
-            .ok()
-            .and_then(|value| {
-                Some(value.get("errors")?.as_array()?.iter().any(|error| {
-                    error.get("type").and_then(serde_json::Value::as_str) == Some("RATE_LIMITED")
-                        || error
-                            .get("message")
-                            .and_then(serde_json::Value::as_str)
-                            .is_some_and(|message| {
-                                message.to_ascii_lowercase().contains("rate limit")
-                            })
-                }))
-            })
-            .unwrap_or(false)
+enum GraphqlRateLimit {
+    Secondary,
+    Other,
+}
+
+fn is_secondary_limit(message: &str) -> bool {
+    message.contains("secondary rate limit")
+}
+
+fn graphql_rate_limit(response: &HttpResponse, operation: Operation) -> Option<GraphqlRateLimit> {
+    if operation != Operation::GraphQl {
+        return None;
+    }
+    let value = serde_json::from_slice::<serde_json::Value>(&response.body).ok()?;
+    let mut limit = None;
+    for error in value.get("errors")?.as_array()? {
+        let message = error
+            .get("message")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_ascii_lowercase);
+        if message.as_deref().is_some_and(is_secondary_limit) {
+            return Some(GraphqlRateLimit::Secondary);
+        }
+        if error.get("type").and_then(serde_json::Value::as_str) == Some("RATE_LIMITED")
+            || message.is_some_and(|message| message.contains("rate limit"))
+        {
+            limit = Some(GraphqlRateLimit::Other);
+        }
+    }
+    limit
 }
 
 #[cfg(test)]
@@ -374,6 +541,22 @@ mod tests {
 
     fn credential(_: &str, _: Option<&str>, _: Duration) -> Result<Secret, SourceError> {
         Ok(Secret::new("fixture-token"))
+    }
+
+    fn epoch_seconds() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    }
+
+    fn remaining_seconds(
+        until: Instant,
+        before: Instant,
+        after: Instant,
+    ) -> std::ops::RangeInclusive<u64> {
+        retry_seconds(until.saturating_duration_since(after))
+            ..=retry_seconds(until.saturating_duration_since(before))
     }
 
     #[test]
@@ -534,9 +717,7 @@ mod tests {
         );
         assert!(matches!(
             result,
-            Err(SourceError::RateLimited {
-                retry_after_secs: Some(RATE_LIMIT_FALLBACK)
-            })
+            Err(RequestError::SharedRateLimit(RATE_LIMIT_FALLBACK))
         ));
     }
 
@@ -548,11 +729,7 @@ mod tests {
             Ok(if counted.fetch_add(1, Ordering::Relaxed) == 0 {
                 HttpResponse {
                     status: 403,
-                    headers: [
-                        ("x-ratelimit-remaining".into(), "0".into()),
-                        ("retry-after".into(), "30".into()),
-                    ]
-                    .into(),
+                    headers: [("x-ratelimit-remaining".into(), "0".into())].into(),
                     ..Default::default()
                 }
             } else {
@@ -566,9 +743,9 @@ mod tests {
             |host, endpoint, operation| api.request(host, endpoint, operation, None, None);
         assert!(matches!(
             request("github.com", "https://api.github.com/user", Operation::Read),
-            Err(SourceError::RateLimited {
-                retry_after_secs: Some(30)
-            })
+            Err(RequestError::Source(SourceError::RateLimited {
+                retry_after_secs: Some(RATE_LIMIT_FALLBACK)
+            }))
         ));
         assert!(matches!(
             request(
@@ -576,7 +753,7 @@ mod tests {
                 "https://api.github.com/repos/o/r/issues",
                 Operation::Write
             ),
-            Err(SourceError::RateLimited { .. })
+            Err(RequestError::LocalPrimaryRateLimit { shared: None, .. })
         ));
         assert_eq!(calls.load(Ordering::Relaxed), 1);
         assert!(
@@ -596,5 +773,299 @@ mod tests {
             .is_ok()
         );
         assert_eq!(calls.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn a_successful_last_page_pauses_its_credential_after_returning_the_page() {
+        const FIRST_PAGE: &[u8] = br#"{"data":{"node":{"pageInfo":{"hasNextPage":true}}}}"#;
+        const LAST_PAGE: &[u8] = br#"{"data":{"node":{"pageInfo":{"hasNextPage":false}}}}"#;
+        let primary_reset = epoch_seconds() + 600;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let budget = Arc::new(AtomicUsize::new(0));
+        let spent = budget.clone();
+        let api = Api::new(
+            |_, account, _| Ok(Secret::new(account.unwrap_or("selected-fixture-token"))),
+            move |_: &HttpRequest| {
+                let (remaining, body) = match counted.fetch_add(1, Ordering::Relaxed) {
+                    0 | 2 => ("1", FIRST_PAGE),
+                    1 => ("0", LAST_PAGE),
+                    _ => panic!("unexpected GraphQL request"),
+                };
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: [
+                        ("x-ratelimit-remaining".into(), remaining.into()),
+                        ("x-ratelimit-reset".into(), primary_reset.to_string()),
+                    ]
+                    .into(),
+                    body: body.to_vec(),
+                })
+            },
+        )
+        .with_request_budget(move |_| {
+            spent.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        });
+        let host = "github.com";
+        let endpoint = "https://api.github.com/graphql";
+        let selected = api.for_workflow(host).unwrap();
+        let other = api
+            .for_account(Some("other-fixture-token"))
+            .for_workflow(host)
+            .unwrap();
+        let request =
+            |api: &Api| api.request(host, endpoint, Operation::GraphQl, Some(b"{}"), None);
+        assert_eq!(request(&selected).unwrap().body, FIRST_PAGE);
+
+        let wall_before = epoch_seconds();
+        let before = Instant::now();
+        assert_eq!(request(&selected).unwrap().body, LAST_PAGE);
+        let after = Instant::now();
+        let wall_after = epoch_seconds();
+        let until = api
+            .retry_until(
+                host,
+                endpoint,
+                Operation::GraphQl,
+                selected.credential_fingerprint().as_ref(),
+            )
+            .unwrap();
+        let earliest = before + Duration::from_secs(primary_reset.saturating_sub(wall_after));
+        let latest = after + Duration::from_secs(primary_reset.saturating_sub(wall_before));
+        assert!((earliest..=latest).contains(&until));
+
+        let before = Instant::now();
+        let paused = request(&selected);
+        let after = Instant::now();
+        assert!(matches!(
+            paused,
+            Err(RequestError::LocalPrimaryRateLimit { primary, shared: None })
+                if remaining_seconds(until, before, after).contains(&primary)
+        ));
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        assert_eq!(budget.load(Ordering::Relaxed), 2);
+        assert_eq!(request(&other).unwrap().body, FIRST_PAGE);
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+        assert_eq!(budget.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn a_successful_response_uses_the_provider_clock_for_the_primary_reset() {
+        const SERVER_DATE: &str = "Sun, 06 Nov 1994 08:49:37 GMT";
+        const SERVER_EPOCH: u64 = 784_111_777;
+        const WAIT: Duration = Duration::from_secs(600);
+        const LAST_PAGE: &[u8] = br#"{"data":{"node":{"pageInfo":{"hasNextPage":false}}}}"#;
+        let primary_reset = SERVER_EPOCH + WAIT.as_secs();
+        assert!(primary_reset < epoch_seconds());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let api = Api::new(
+            |_, account, _| Ok(Secret::new(account.unwrap_or("selected-fixture-token"))),
+            move |_: &HttpRequest| {
+                Ok(if counted.fetch_add(1, Ordering::Relaxed) == 0 {
+                    HttpResponse {
+                        status: 200,
+                        headers: [
+                            ("date".into(), SERVER_DATE.into()),
+                            ("x-ratelimit-remaining".into(), "0".into()),
+                            ("x-ratelimit-reset".into(), primary_reset.to_string()),
+                        ]
+                        .into(),
+                        body: LAST_PAGE.to_vec(),
+                    }
+                } else {
+                    HttpResponse {
+                        status: 200,
+                        ..Default::default()
+                    }
+                })
+            },
+        );
+        let host = "github.com";
+        let endpoint = "https://api.github.com/graphql";
+        let selected = api.for_workflow(host).unwrap();
+        let other = api
+            .for_account(Some("other-fixture-token"))
+            .for_workflow(host)
+            .unwrap();
+        let request =
+            |api: &Api| api.request(host, endpoint, Operation::GraphQl, Some(b"{}"), None);
+
+        let before = Instant::now();
+        assert_eq!(request(&selected).unwrap().body, LAST_PAGE);
+        let after = Instant::now();
+        let until = api
+            .retry_until(
+                host,
+                endpoint,
+                Operation::GraphQl,
+                selected.credential_fingerprint().as_ref(),
+            )
+            .unwrap();
+        assert!((before + WAIT..=after + WAIT).contains(&until));
+
+        let selected =
+            selected.with_request_budget(|_| panic!("a paused request must not spend its budget"));
+        assert!(matches!(
+            request(&selected),
+            Err(RequestError::LocalPrimaryRateLimit { shared: None, .. })
+        ));
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert!(request(&other).is_ok());
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn a_combined_rate_limit_tracks_shared_retry_and_primary_reset() {
+        let primary_reset = epoch_seconds() + 600;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let api = Api::new(
+            |_, account, _| Ok(Secret::new(account.unwrap_or("selected-fixture-token"))),
+            move |_: &HttpRequest| {
+                Ok(if counted.fetch_add(1, Ordering::Relaxed) == 0 {
+                    HttpResponse {
+                        status: 200,
+                        headers: [
+                            ("date".into(), "invalid date".into()),
+                            ("x-ratelimit-remaining".into(), "0".into()),
+                            ("x-ratelimit-reset".into(), primary_reset.to_string()),
+                            ("retry-after".into(), "30".into()),
+                        ]
+                        .into(),
+                        body: br#"{"errors":[{"type":"RATE_LIMITED"}]}"#.to_vec(),
+                    }
+                } else {
+                    HttpResponse {
+                        status: 200,
+                        ..Default::default()
+                    }
+                })
+            },
+        );
+        let host = "github.com";
+        let selected = api.for_workflow(host).unwrap();
+        let other = api
+            .for_account(Some("other-fixture-token"))
+            .for_workflow(host)
+            .unwrap();
+        let request = |api: &Api| {
+            api.request(
+                host,
+                "https://api.github.com/graphql",
+                Operation::GraphQl,
+                Some(b"{}"),
+                None,
+            )
+        };
+        let primary_seconds = || primary_reset.saturating_sub(epoch_seconds()).max(1);
+        let most_seconds = primary_seconds();
+        let initial = request(&selected);
+        let expected = primary_seconds()..=most_seconds;
+        assert!(matches!(
+            &initial,
+            Err(RequestError::CombinedRateLimit { primary, shared: 30 }) if expected.contains(primary)
+        ));
+        assert!(matches!(
+            initial.map_err(SourceError::from),
+            Err(SourceError::RateLimited {
+                retry_after_secs: Some(seconds),
+            }) if expected.contains(&seconds)
+        ));
+
+        let bucket = (host.to_owned(), "graphql");
+        let (primary_until, shared_until) = {
+            let state = api.state.lock().unwrap();
+            let limits = &state.limits[&bucket];
+            let fingerprint = selected.credential_fingerprint().unwrap();
+            (limits.primary[&fingerprint], limits.shared.unwrap())
+        };
+        let unbound = api
+            .clone()
+            .with_request_budget(|_| panic!("a paused request must not spend its budget"));
+        let before = Instant::now();
+        let combined = request(&unbound);
+        let after = Instant::now();
+        assert!(matches!(
+            combined,
+            Err(RequestError::LocalPrimaryRateLimit { primary, shared: Some(shared) })
+                if remaining_seconds(primary_until, before, after).contains(&primary)
+                    && remaining_seconds(shared_until, before, after).contains(&shared)
+        ));
+        let before = Instant::now();
+        let shared = request(&other);
+        let after = Instant::now();
+        assert!(matches!(
+            shared,
+            Err(RequestError::SharedRateLimit(seconds))
+                if remaining_seconds(shared_until, before, after).contains(&seconds)
+        ));
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+        api.state
+            .lock()
+            .unwrap()
+            .limits
+            .get_mut(&bucket)
+            .unwrap()
+            .shared = Some(Instant::now() - Duration::from_secs(1));
+        assert!(request(&other).is_ok());
+        assert!(matches!(
+            request(&selected),
+            Err(RequestError::LocalPrimaryRateLimit { shared: None, .. })
+        ));
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn a_primary_limit_pauses_only_the_selected_credential() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let api = Api::new(
+            |_, account, _| {
+                Ok(Secret::new(match account {
+                    Some("other") => "second-fixture-token",
+                    _ => "first-fixture-token",
+                }))
+            },
+            move |_: &HttpRequest| {
+                Ok(if counted.fetch_add(1, Ordering::Relaxed) == 0 {
+                    HttpResponse {
+                        status: 200,
+                        headers: [("x-ratelimit-remaining".into(), "0".into())].into(),
+                        body: br#"{"errors":[{"type":"RATE_LIMITED"}]}"#.to_vec(),
+                    }
+                } else {
+                    HttpResponse {
+                        status: 200,
+                        ..Default::default()
+                    }
+                })
+            },
+        );
+        let request = |account| {
+            api.for_account(account)
+                .for_workflow("github.com")
+                .unwrap()
+                .request(
+                    "github.com",
+                    "https://api.github.com/graphql",
+                    Operation::GraphQl,
+                    Some(b"{}"),
+                    None,
+                )
+        };
+
+        assert!(matches!(
+            request(Some("first")),
+            Err(RequestError::Source(SourceError::RateLimited { .. }))
+        ));
+        assert!(request(Some("other")).is_ok());
+        assert!(matches!(
+            request(None),
+            Err(RequestError::LocalPrimaryRateLimit { shared: None, .. })
+        ));
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
     }
 }

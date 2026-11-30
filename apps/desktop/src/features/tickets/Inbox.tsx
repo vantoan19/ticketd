@@ -56,6 +56,8 @@ import { PaneHeader } from "@/components/ui/list-header";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { RunNavigation } from "@/features/automations/navigation";
+import { DocumentNavigation } from "@/features/documents/navigation";
+import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
 import { compactAgo, formatDateTime, formatTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { inboxClient } from "@/lib/api/inbox";
@@ -419,9 +421,9 @@ function SyncRow({
       current={false}
       arriving={arriving}
       disabledReason={disabledReason ?? null}
-      opens={!!(entry.conflict || entry.reference)}
+      opens={!!(entry.conflict || entry.reference || entry.target)}
       wrap={entry.file ?? false}
-      markLabel={`Mark ${entry.reference ?? "Drive file"} ${entry.conflict ? "review" : "notice"} ${entry.read ? "unread" : "read"}`}
+      markLabel={`Mark ${entry.reference ?? (entry.target ? entry.title : "Drive file")} ${entry.conflict ? "review" : "notice"} ${entry.read ? "unread" : "read"}`}
       onOpen={() => {
         if (!entry.read) mark(true);
         open();
@@ -437,6 +439,7 @@ function SyncRow({
  * read in a row without leaving the Inbox.
  */
 export function Inbox(props: {
+  active?: boolean;
   revision: number;
   select: (reference: string | null, noteId?: string) => void;
   onBrowse: () => void;
@@ -455,10 +458,12 @@ export function Inbox(props: {
 }
 
 function InboxContent({
+  active = true,
   revision,
   select,
   selected = null,
 }: {
+  active?: boolean;
   revision: number;
   select: (reference: string | null, noteId?: string) => void;
   /** Opens the ticket list, where tickets can be followed. */
@@ -496,11 +501,22 @@ function InboxContent({
   const more = hidden.length > 0;
   const [navigationError, setNavigationError] =
     useState<FailureDescription | null>(null);
+  // Pausing the Inbox invalidates walks even if it resumes before they finish.
+  const activeVisit = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    if (!active) return;
+    activeVisit.current = Symbol();
+    return () => {
+      activeVisit.current = null;
+    };
+  }, [active]);
   const error = navigationError ?? attention.error;
   const loading = attention.loading;
   const openRun = useContext(RunNavigation);
   const sync = useSyncEntries(revision);
   const [reviewing, setReviewing] = useState<ConflictSummary | null>(null);
+  const [previewFile, setPreviewFile] = useState<string | null>(null);
+  const openDocument = useContext(DocumentNavigation);
   const reload = attention.reload;
   const blocked = editingBlockedReason(useWorkspaceState());
   const { pending, perform } = useInboxAction(
@@ -702,35 +718,37 @@ function InboxContent({
     }
   }
   async function walk(direction: 1 | -1) {
+    const visit = activeVisit.current;
+    if (visit === null) return;
+    const isCurrentVisit = () => activeVisit.current === visit;
     const selected = triage?.selection;
     const index = selected
       ? queue.findIndex((entry) => triageId(entry) === triageId(selected))
       : -1;
     const next = queue[index < 0 ? 0 : index + direction];
-    {
-      try {
-        const fresh = (await attention.readLatest?.()) ?? attention;
-        if (next) openSelection(next, fresh);
-        else {
-          setHeld(fresh);
-          setHeldSync(sync.entries);
-          setHeldTime(liveNow);
-        }
-      } catch (reason) {
-        setNavigationError(
-          describeFailure(reason, "load the next Inbox entry"),
-        );
+    try {
+      const fresh = (await attention.readLatest?.(isCurrentVisit)) ?? attention;
+      if (!isCurrentVisit()) return;
+      if (next) openSelection(next, fresh);
+      else {
+        setHeld(fresh);
+        setHeldSync(sync.entries);
+        setHeldTime(liveNow);
       }
+    } catch (reason) {
+      if (!isCurrentVisit()) return;
+      setNavigationError(describeFailure(reason, "load the next Inbox entry"));
     }
   }
   useEffect(() => {
-    if (!triage) return;
+    if (!triage || !active) return;
     return onInboxAction((action) => {
       if (action === "next") void walk(1);
       else if (action === "previous") void walk(-1);
     });
   });
   useLayoutEffect(() => {
+    if (!active) return;
     triage?.registerWalk(walk);
     const selected = triage?.selection;
     const index = selected
@@ -744,7 +762,7 @@ function InboxContent({
     );
   });
   useEffect(() => {
-    if (!triage) return;
+    if (!triage || !active) return;
     const key = (event: KeyboardEvent) => {
       const target = event.target;
       if (
@@ -976,6 +994,10 @@ function InboxContent({
                       mark={(read) => void markSync([e.id], read)}
                       open={() => {
                         if (e.conflict) setReviewing(e.conflict);
+                        else if (e.target?.kind === "document")
+                          openDocument?.(e.target.id, "Back to Inbox");
+                        else if (e.target?.kind === "attachment_tags")
+                          setPreviewFile(e.target.id);
                         else if (e.reference) {
                           // This Ticket replaces the entry read before it:
                           // that entry's triage card and Chat do not stay.
@@ -1068,6 +1090,13 @@ function InboxContent({
                 : null;
               setPages(pages + 1);
             }}
+          />
+        )}
+        {previewFile && (
+          <AttachmentPreview
+            target={{ id: previewFile }}
+            showDetailsOnOpen
+            onClose={() => setPreviewFile(null)}
           />
         )}
         {reviewing && (

@@ -1,4 +1,5 @@
 import { recordOriginSchema } from "@/lib/api/provenance";
+import { githubPullRequestSchema } from "./github-pull-requests";
 import { latestUpdateSchema } from "./progress";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { z } from "zod";
@@ -443,14 +444,23 @@ const evidenceSchema = lazySchema(() =>
     origin: recordOriginSchema.nullish(),
   }),
 );
+const linkedPullRequestSchema = lazySchema(() =>
+  z.object({
+    key: githubPullRequestSchema,
+    evidence: z.array(evidenceSchema).min(1),
+  }),
+);
 const evidencePageSchema = lazySchema(() =>
   z.object({
     items: z.array(evidenceSchema),
     total: z.number().int().nonnegative(),
     proof: z.array(evidenceSchema).default([]),
+    ordinary_total: z.number().int().nonnegative().optional(),
+    pull_requests: z.array(linkedPullRequestSchema).default([]),
   }),
 );
 export type Evidence = z.infer<typeof evidenceSchema>;
+export type LinkedPullRequest = z.infer<typeof linkedPullRequestSchema>;
 export type EvidenceInput = Pick<
   Evidence,
   "kind" | "name" | "value" | "editing_agent"

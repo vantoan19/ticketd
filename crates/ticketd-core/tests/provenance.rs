@@ -94,6 +94,12 @@ fn activity_and_evidence_keep_their_original_author_location_and_source() {
             },
         )
         .unwrap();
+    let linked = workspace
+        .evidence_view_page(&ticket.reference, 10, 0)
+        .unwrap();
+    assert_eq!(linked.pull_requests[0].evidence[0].origin, evidence.origin);
+    assert_eq!(linked.proof[0].origin, evidence.origin);
+
     workspace
         .edit_evidence(
             &ticket.reference,
@@ -280,7 +286,7 @@ fn linked_files_and_documents_preserve_source_and_the_independent_link_actions()
 fn an_older_edited_record_keeps_its_known_editor_without_gaining_an_origin() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
-    ticketd_core::create_workspace_at_format_version(&path, 117).unwrap();
+    ticketd_core::create_workspace_at_format_version(&path, 119).unwrap();
     {
         let connection = rusqlite::Connection::open(&path).unwrap();
         connection.execute(

@@ -1,3 +1,4 @@
+import type { LibraryTagFilter } from "@/lib/api/library-tag-filter";
 import { useEffect, useState } from "react";
 import {
   attachments,
@@ -44,6 +45,7 @@ export function useAttachmentSearch(
   enabled = true,
   searchWork = false,
   fileType: AttachmentBrowseType = "all",
+  tagFilter?: LibraryTagFilter,
 ) {
   const incomingRevision = useWorkspaceChange();
   const [revision, setRevision] = useState(incomingRevision);
@@ -57,21 +59,21 @@ export function useAttachmentSearch(
     const timer = window.setTimeout(() => setQuery(search), SEARCH_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [query, search]);
+  const criteria = JSON.stringify([state, fileType, tagFilter]);
   const key = JSON.stringify([
     query,
-    state,
+    criteria,
     ticket,
     limit,
     revision,
     refresh,
     searchWork,
-    fileType,
   ]);
   const [result, setResult] = useState<{
     files: AttachmentSearchResult[];
     matches: AttachmentFilesSearch | null;
     key: string | null;
-    answered: { search: string; state: AttachmentState; limit: number };
+    answered: { search: string; criteria: string; limit: number };
     known: boolean;
     error: FailureDescription | null;
   }>({
@@ -79,13 +81,13 @@ export function useAttachmentSearch(
     matches: null,
     key: null,
     known: false,
-    answered: { search, state, limit },
+    answered: { search, criteria, limit },
     error: null,
   });
   useEffect(() => {
     if (!enabled) return;
     let current = true;
-    const answered = { search: query, state, limit };
+    const answered = { search: query, criteria, limit };
     const term = searchTerm(query).trim();
     // A pasted link still finds its stable ID and can reach quarantined files.
     const request =
@@ -94,13 +96,17 @@ export function useAttachmentSearch(
       term === query.trim() &&
       state !== "quarantined"
         ? attachments
-            .searchFiles(term, state, limit, fileType)
+            .searchFiles(term, state, limit, fileType, tagFilter)
             .then((matches) => ({
               files: [],
               matches,
             }))
         : attachments
-            .search({ search: term, state, ticket, offset: 0, limit }, fileType)
+            .search(
+              { search: term, state, ticket, offset: 0, limit },
+              fileType,
+              tagFilter,
+            )
             .then((files) => ({ files, matches: null }));
     void request.then(
       (answer) => {
@@ -111,7 +117,7 @@ export function useAttachmentSearch(
         if (current)
           setResult((previous) => ({
             ...previous,
-            ...(previous.answered.state === state
+            ...(previous.answered.criteria === criteria
               ? {}
               : { answered, files: [], matches: null, known: false }),
             key,
@@ -122,21 +128,32 @@ export function useAttachmentSearch(
     return () => {
       current = false;
     };
-  }, [query, state, ticket, limit, key, enabled, searchWork, fileType]);
-  const sameState = result.answered.state === state;
-  const matches = searchWork && sameState ? result.matches : null;
+  }, [
+    query,
+    state,
+    ticket,
+    limit,
+    key,
+    enabled,
+    searchWork,
+    fileType,
+    tagFilter,
+    criteria,
+  ]);
+  const sameCriteria = result.answered.criteria === criteria;
+  const matches = searchWork && sameCriteria ? result.matches : null;
   return {
-    files: sameState ? result.files : [],
+    files: sameCriteria ? result.files : [],
     matches,
-    known: sameState && result.known,
-    error: sameState ? result.error : null,
+    known: sameCriteria && result.known,
+    error: sameCriteria ? result.error : null,
     answered: result.answered,
-    loading: !sameState || result.key === null,
+    loading: !sameCriteria || result.key === null,
     pending: result.key !== key || query !== search,
     more: matches
       ? matches.names.length < matches.names_count ||
         matches.homes.reduce((count, home) => count + home.files.length, 0) <
           matches.work_count
-      : sameState && result.files.length >= result.answered.limit,
+      : sameCriteria && result.files.length >= result.answered.limit,
   };
 }

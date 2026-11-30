@@ -28,6 +28,7 @@ use crate::{
 pub enum SyncKind {
     TicketTagLayout,
     TicketTagAppearance,
+    AttachmentTags,
     Project,
     Document,
     WorkspaceInstructions,
@@ -39,9 +40,10 @@ pub enum SyncKind {
 }
 
 impl SyncKind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
+        Self::AttachmentTags,
         Self::Project,
         Self::Document,
         Self::WorkspaceInstructions,
@@ -57,6 +59,7 @@ impl SyncKind {
             Self::Project => "project",
             Self::TicketTagLayout => "ticket_tag_layout",
             Self::TicketTagAppearance => "ticket_tag_appearance",
+            Self::AttachmentTags => "attachment_tags",
             Self::Document => "document",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plan",
@@ -76,6 +79,7 @@ impl SyncKind {
             Self::Project => "projects",
             Self::TicketTagLayout => "ticket_tag_layouts",
             Self::TicketTagAppearance => "ticket_tag_appearances",
+            Self::AttachmentTags => "attachment_tags",
             Self::Document => "documents",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plans",
@@ -102,7 +106,8 @@ const FILE_FORMAT_WITH_DOCUMENT_ROLE: i64 = 6;
 const FILE_FORMAT_WITH_GROUP_VALUES: i64 = 7;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_GROUP_VALUES;
+const FILE_FORMAT_WITH_SCOPED_TAGS: i64 = 8;
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_SCOPED_TAGS;
 
 /// The records kept as sections of their ticket's file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -424,7 +429,7 @@ impl Block {
 
 /// The header fields of a block, and whether Markdown text follows its header.
 fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + Clone, bool) {
-    let (fields, has_body) = match block {
+    let (fields, has_body): (&[Field], bool) = match block {
         Block::Record(SyncKind::Ticket) => (TICKET, true),
         Block::Record(SyncKind::Document) if format >= FILE_FORMAT_WITH_DOCUMENT_SUMMARY => {
             (DOCUMENT_WITH_SUMMARY, true)
@@ -434,6 +439,7 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Record(SyncKind::Plan) => (PLAN, true),
         Block::Record(SyncKind::TicketTagLayout) => (&[] as &[Field], true),
         Block::Record(SyncKind::TicketTagAppearance) => (TICKET_TAG_APPEARANCE, false),
+        Block::Record(SyncKind::AttachmentTags) => (&[("tags", Type::Tags, false)], false),
         Block::Record(SyncKind::Project) => (PROJECT, false),
         Block::Record(SyncKind::AutomationAgent) => (AUTOMATION_AGENT, true),
         Block::Record(SyncKind::Automation) => (AUTOMATION, true),
@@ -459,9 +465,10 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         }
         _ => &[],
     };
-    let group_values: &[Field] = match block {
-        Block::Record(SyncKind::Ticket) if format >= FILE_FORMAT_WITH_GROUP_VALUES => GROUP_VALUES,
-        _ => &[],
+    let group_values = if reads_group_values(block, format) {
+        GROUP_VALUES
+    } else {
+        &[]
     };
     (
         fields
@@ -471,6 +478,15 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
             .chain(group_values),
         has_body,
     )
+}
+
+fn reads_group_values(block: Block, format: i64) -> bool {
+    match block {
+        Block::Record(SyncKind::Ticket) => format >= FILE_FORMAT_WITH_GROUP_VALUES,
+        Block::Record(SyncKind::Document) => format >= FILE_FORMAT_WITH_SCOPED_TAGS,
+        Block::Record(SyncKind::AttachmentTags) => true,
+        _ => false,
+    }
 }
 
 /// A set-valued field stored as rows of `table`: `owner` is the record whose file
@@ -524,6 +540,9 @@ fn relation(kind: SyncKind, field: &str) -> Option<Relation> {
             "attachments",
         ),
         (SyncKind::Document, "tags") => ("document_tags", "document_id", "tag_name", None, "tags"),
+        (SyncKind::AttachmentTags, "tags") => {
+            ("attachment_tags", "attachment_id", "tag_name", None, "tags")
+        }
         (SyncKind::Plan, "documents") => (
             "plan_documents",
             "plan_id",
@@ -735,7 +754,7 @@ fn check(name: &str, kind: Type, value: &SyncValue) -> Result<(), Error> {
 
 fn validate(block: Block, format: i64, id: &str, fields: &Fields) -> Result<(), Error> {
     let (mut schema, has_body) = shape(block, format);
-    let is_ticket = matches!(block, Block::Record(SyncKind::Ticket));
+    let grouped = reads_group_values(block, format);
     let block = block.name();
     if !is_guid(id) {
         return Err(bad(format!(
@@ -744,10 +763,14 @@ fn validate(block: Block, format: i64, id: &str, fields: &Fields) -> Result<(), 
         )));
     }
     for (name, value) in fields {
-        if is_ticket
-            && format >= FILE_FORMAT_WITH_GROUP_VALUES
-            && (name == ticket_tags::GROUP_VALUES || ticket_tags::group_id(name).is_some())
+        if matches!(block, "ticket")
+            && format >= FILE_FORMAT_WITH_SCOPED_TAGS
+            && name == ticket_tags::SCOPED_TICKET
         {
+            ticket_tags::validate_choice(name, value)?;
+            continue;
+        }
+        if grouped && (name == ticket_tags::GROUP_VALUES || ticket_tags::group_id(name).is_some()) {
             ticket_tags::validate_choice(name, value)?;
             continue;
         }
@@ -797,16 +820,22 @@ fn quote(text: &str) -> String {
 type Labels = BTreeMap<String, String>;
 
 fn write_block(out: &mut String, block: Block, id: &str, fields: &Fields, labels: &Labels) {
+    let grouped = fields.contains_key(ticket_tags::GROUP_VALUES)
+        || fields
+            .keys()
+            .any(|field| ticket_tags::group_id(field).is_some());
     let format = match block {
-        Block::Record(SyncKind::Project) => FILE_FORMAT_WITH_PROJECT_ARCHIVE,
-        Block::Record(SyncKind::Ticket)
-            if fields.contains_key(ticket_tags::GROUP_VALUES)
-                || fields
-                    .keys()
-                    .any(|field| ticket_tags::group_id(field).is_some()) =>
+        Block::Record(SyncKind::TicketTagLayout)
+            if ticket_tags::has_scopes(text(fields, "body")) =>
         {
-            FILE_FORMAT_WITH_GROUP_VALUES
+            FILE_FORMAT_WITH_SCOPED_TAGS
         }
+        Block::Record(SyncKind::Document) if grouped => FILE_FORMAT_WITH_SCOPED_TAGS,
+        Block::Record(SyncKind::Project) => FILE_FORMAT_WITH_PROJECT_ARCHIVE,
+        Block::Record(SyncKind::Ticket) if fields.contains_key(ticket_tags::SCOPED_TICKET) => {
+            FILE_FORMAT_WITH_SCOPED_TAGS
+        }
+        Block::Record(SyncKind::Ticket) if grouped => FILE_FORMAT_WITH_GROUP_VALUES,
         Block::Record(SyncKind::WorkspaceInstructions) => FILE_FORMAT_WITH_DOCUMENT_ROLE,
         Block::Record(SyncKind::Ticket) if fields.contains_key("source_provider") => {
             FILE_FORMAT_WITH_TYPED_SOURCE
@@ -1201,6 +1230,7 @@ impl SyncRecord {
             SyncKind::Document => field("title").to_owned(),
             SyncKind::TicketTagLayout => "Ticket tag groups".into(),
             SyncKind::TicketTagAppearance => field("name").to_owned(),
+            SyncKind::AttachmentTags => self.id.clone(),
             SyncKind::WorkspaceInstructions => "Workflow guide".to_owned(),
             SyncKind::Plan
             | SyncKind::Project
@@ -1225,7 +1255,7 @@ impl SyncRecord {
         for (part, block) in blocks(file)? {
             let (mut entries, body) = read_block(&block)?;
             match (part, &mut record) {
-                (Some(kind), Some(SyncRecord { parts, .. })) => {
+                (Some(kind), Some((SyncRecord { parts, .. }, _))) => {
                     let (id, fields) = typed(Block::Part(kind), LATEST_FILE_FORMAT, entries, body)?;
                     parts.push(SyncPart { kind, id, fields });
                 }
@@ -1289,18 +1319,23 @@ impl SyncRecord {
                         fields,
                         parts: Vec::new(),
                     };
-                    if kind == SyncKind::Ticket && format >= FILE_FORMAT_WITH_GROUP_VALUES {
+                    if reads_group_values(block, format) {
                         ticket_tags::decode_values(&mut next)?;
                     }
-                    record = Some(next);
+                    if kind == SyncKind::Ticket && format >= FILE_FORMAT_WITH_SCOPED_TAGS {
+                        next.fields
+                            .insert(ticket_tags::SCOPED_TICKET.into(), SyncValue::Flag(true));
+                    }
+                    record = Some((next, format));
                 }
             }
         }
-        let mut record = record.ok_or_else(|| bad("a sync file must start with a '---' line"))?;
+        let (mut record, format) =
+            record.ok_or_else(|| bad("a sync file must start with a '---' line"))?;
         record.parts.sort_by(|a, b| a.order().cmp(&b.order()));
         record.validate()?;
-        if ticket_tags::is_vocabulary(record.kind) {
-            ticket_tags::canonicalize(&mut record)?;
+        if record.kind == SyncKind::TicketTagLayout {
+            ticket_tags::canonicalize_layout(&mut record, format >= FILE_FORMAT_WITH_SCOPED_TAGS)?;
         }
         Ok((record, legacy_github_id))
     }
@@ -1548,10 +1583,13 @@ fn read_record(c: &Connection, kind: SyncKind, id: &str) -> Result<Option<SyncRe
     if ticket_tags::is_vocabulary(kind) {
         return ticket_tags::read(c, kind, id);
     }
+    if kind == SyncKind::AttachmentTags {
+        return ticket_tags::read_attachment(c, id);
+    }
     let mut record = read_record_before_source_presentation(c, kind, id)?;
     if let Some(record) = &mut record {
-        if record.kind == SyncKind::Ticket {
-            ticket_tags::read_ticket(c, record)?;
+        if ticket_tags::collection(record.kind).is_some() {
+            ticket_tags::read_assignments(c, record)?;
         }
         if record.fields.contains_key("source_provider") {
             for values in rows(
@@ -1587,7 +1625,9 @@ fn read_record_before_source_presentation(
         "SELECT due_at FROM ticket_reminders WHERE ticket_id = ?1 AND person = '{LOCAL_PERSON}'"
     );
     let queries: &[(&str, &[&str])] = match kind {
-        SyncKind::TicketTagLayout | SyncKind::TicketTagAppearance => return Ok(None),
+        SyncKind::TicketTagLayout | SyncKind::TicketTagAppearance | SyncKind::AttachmentTags => {
+            return Ok(None);
+        }
         SyncKind::Project => &[(
             "SELECT name, archived FROM projects WHERE id = ?1",
             &["name", "archived"],
@@ -1697,7 +1737,8 @@ fn read_record_before_source_presentation(
         | SyncKind::Plan
         | SyncKind::Ticket
         | SyncKind::TicketTagLayout
-        | SyncKind::TicketTagAppearance => {}
+        | SyncKind::TicketTagAppearance
+        | SyncKind::AttachmentTags => {}
     }
     let mut parts = Vec::new();
     if kind == SyncKind::Ticket {
@@ -1956,7 +1997,9 @@ impl Apply<'_> {
                 )?;
             }
             SyncKind::Automation => crate::automations::create_arrived(c, id)?,
-            SyncKind::TicketTagLayout | SyncKind::TicketTagAppearance => {
+            SyncKind::TicketTagLayout
+            | SyncKind::TicketTagAppearance
+            | SyncKind::AttachmentTags => {
                 return Err(bad("a vocabulary record must be applied as a whole"));
             }
         }
@@ -2281,7 +2324,8 @@ impl Apply<'_> {
         .transpose()?;
         let (schema, _) = shape(Block::Record(record.kind), LATEST_FILE_FORMAT);
         for name in schema.map(|field| field.0).chain(["body"]) {
-            if record.kind == SyncKind::Ticket && matches!(name, "tags" | ticket_tags::GROUP_VALUES)
+            if ticket_tags::collection(record.kind).is_some()
+                && matches!(name, "tags" | ticket_tags::GROUP_VALUES)
             {
                 continue;
             }
@@ -2302,8 +2346,8 @@ impl Apply<'_> {
                 }
             }
         }
-        if record.kind == SyncKind::Ticket {
-            let assignments = ticket_tags::ticket_assignments(c, record, &mut self.missing)?;
+        if let Some(collection) = ticket_tags::collection(record.kind) {
+            let assignments = ticket_tags::assignments(c, record, collection, &mut self.missing)?;
             if let Some(tags) = relation(record.kind, "tags") {
                 tags.replace(c, &record.id, &assignments)?;
             }
@@ -2376,7 +2420,8 @@ impl Apply<'_> {
                 | SyncKind::AutomationAgent
                 | SyncKind::Automation
                 | SyncKind::TicketTagLayout
-                | SyncKind::TicketTagAppearance => {}
+                | SyncKind::TicketTagAppearance
+                | SyncKind::AttachmentTags => {}
             }
         }
         if matches!(
@@ -2429,6 +2474,9 @@ impl Workspace {
         if ticket_tags::is_vocabulary(kind) {
             return ticket_tags::ids(&self.connection, kind);
         }
+        if kind == SyncKind::AttachmentTags {
+            return ticket_tags::attachment_ids(&self.connection);
+        }
         let mut statement = self
             .connection
             .prepare(&format!("SELECT id FROM {} ORDER BY id", kind.table()))?;
@@ -2450,9 +2498,10 @@ impl Workspace {
                 Error::NotFound(format!("Workspace instructions {id}"))
             }
             SyncKind::Plan => Error::PlanNotFound(id.to_owned()),
-            SyncKind::Ticket | SyncKind::TicketTagLayout | SyncKind::TicketTagAppearance => {
-                Error::NotFound(id.to_owned())
-            }
+            SyncKind::Ticket
+            | SyncKind::TicketTagLayout
+            | SyncKind::TicketTagAppearance
+            | SyncKind::AttachmentTags => Error::NotFound(id.to_owned()),
             SyncKind::AutomationAgent => Error::AutomationAgentNotFound(id.to_owned()),
             SyncKind::Automation => Error::AutomationNotFound(id.to_owned()),
         })
@@ -2501,6 +2550,25 @@ impl Workspace {
             }
             if ticket_tags::is_vocabulary(record.kind) {
                 return ticket_tags::apply(transaction, record);
+            }
+            if record.kind == SyncKind::AttachmentTags {
+                if !ticket_tags::managed_attachment(transaction, &record.id)? {
+                    return Ok(vec![MissingTarget {
+                        field: "attachment".into(),
+                        id: record.id.clone(),
+                    }]);
+                }
+                let mut missing = Vec::new();
+                let assignments = ticket_tags::assignments(
+                    transaction,
+                    record,
+                    crate::TagCollection::Files,
+                    &mut missing,
+                )?;
+                if let Some(tags) = relation(record.kind, "tags") {
+                    tags.replace(transaction, &record.id, &assignments)?;
+                }
+                return Ok(missing);
             }
             let mut apply = Apply {
                 c: transaction,
@@ -2560,6 +2628,7 @@ mod tests {
     const FORMAT_1: &str = "\
 ticket_tag_layout:
 ticket_tag_appearance: name color description icon
+attachment_tags: tags group_values
 project: name
 document: title created_at tags origin_activity trashed kept pinned
 plan: name archived spec documents
@@ -2598,7 +2667,8 @@ automation: name trashed
             "source_provider_name source_provider_icon_svg\n",
             "source_provider_name source_provider_icon_svg group_values\n",
         );
-        assert_eq!(LATEST_FILE_FORMAT, 7);
+        let format_8 = format_7.replace("pinned role\n", "pinned role group_values\n");
+        assert_eq!(LATEST_FILE_FORMAT, 8);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -2607,6 +2677,7 @@ automation: name trashed
             (5, format_5.as_str()),
             (6, format_6.as_str()),
             (7, format_7.as_str()),
+            (8, format_8.as_str()),
         ] {
             let parts = [SyncPartKind::Activity, SyncPartKind::Evidence];
             let blocks = SyncKind::ALL

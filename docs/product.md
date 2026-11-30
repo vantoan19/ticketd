@@ -78,11 +78,17 @@ See [in-app updates](install.md#in-app-updates).
 - There is one work-item type: **ticket**. Tags such as bug, research, or feature
   provide categories; there is no mandatory issue-type system. Tags come from a
   shared Workspace vocabulary and are independent of other relationships.
-- Settings › Workspace › Tags can give one or more ticket tags a group such as
-  Type. A ticket can have one value from each group and any number of ordinary
-  tags. Choosing a different value replaces the current one. Choosing the empty
-  value clears that group. The ticket offers Undo after saving either change.
-  Document tags stay flat.
+- Settings › Workspace › Tags manages shared tags for Tickets, Documents, and Files.
+  It shows each tag's usage by collection. A group such as Type applies to the
+  selected collections. Items in those collections can have one value from the
+  group. Choosing a different value replaces the current one, and choosing the
+  empty value clears that group. Each tag remains independently assignable
+  outside the group's scope. Existing groups start with Tickets selected.
+- Expanding scope or moving tags into a group previews overlapping assignments.
+  Choose the value each affected item keeps before applying. A stale review
+  refreshes before saving. Removing scope keeps all assignments. The status line
+  offers Undo for reviewed changes and identifies the item if a later assignment
+  makes restoration unsafe.
 - A workspace tag can use a built-in glyph or an uploaded image. The desktop
   keeps a static thumbnail with the tag, shows the icon on compact ticket
   surfaces, and keeps the tag's name in settings, pickers and filters.
@@ -311,11 +317,14 @@ filters (project, `--unlinked`, Plan, status, tag, `--availability ready|blocked
 
 `ticketd context T-KQ42` returns one consistent read of a ticket with its derived
 availability and tags. Scopes such as `--project`, `--plan`, `--relationships`,
-`--activities`, `--documents`, `--backlinks`, and `--evidence` add related
-information; an omitted scope is absent. Output is bounded and deterministic: lists
-hold at most 20 items, text is truncated with a `truncated` flag, and `next_offset`
+`--activities`, `--documents`, `--backlinks`, `--evidence`, and `--pull-requests` add
+related information; an omitted scope is absent. Output is bounded and deterministic:
+scope pages hold at most 20 items, capped text has a `truncated` flag, and `next_offset`
 says how to fetch more. `plan context` does the same for a Plan. ticketd never returns
 the whole Workspace by default and does not use AI to select context.
+
+The pull request scope reads the device-local observations for the selected
+GitHub CLI account. It includes freshness and the time of the last successful read.
 
 ## Context management
 
@@ -342,6 +351,12 @@ change`; an empty value clears it) or by a person in the reader's Edit mode. The
   word) first, then **Inside Documents** with the matching passage under the title. The
   words are marked with a fill and an underline, each group shows its count, and the
   search field shows the total.
+- **Filters** applies within the selected view or search. Each selected ordinary
+  tag is required, and each active tag group accepts any checked value, including
+  its empty choice. **Untagged** finds Documents with zero assignments.
+  **Display → Group by tag** keeps the view, search, filters and matching
+  selection. A Document appears under each of its tags, or under **Untagged**.
+  The result count counts each Document once.
 - Reading a long Document: an outline of its headings opens from the right edge, and
   each h2 and h3 can be folded to its first sentence, one at a time or with Fold all
   in the outline. Folds are kept per Document on this computer, never change the
@@ -498,8 +513,15 @@ Canceled blockers never satisfy their dependents. CLI: `mark-duplicate`,
 
 People and agents attach named evidence to a ticket: pull request URLs, commits,
 branches, worktree paths, and verification results. CLI: `ticketd evidence add`,
-`edit`, `delete`, and `list`; `context --evidence`. Evidence is explicit; ticketd does
-not synchronize with branches, worktrees, or CI.
+`edit`, `delete`, and `list`; `context --evidence`.
+
+The **Pull requests** group in Evidence shows the status of linked github.com
+pull requests readable by the selected GitHub CLI account. Open and draft
+pull requests show GitHub’s review decision and the checks for the current
+revision. GitHub uses the test merge commit when it reports checks and the PR
+head otherwise. Open a check or review in GitHub for details or to take action.
+The authored evidence link follows the ticket in Workspace sync. Each device
+reads and keeps its own observations.
 
 ### Local attachments
 
@@ -517,6 +539,15 @@ display name. The per-file limit is 100 MiB.
   lists files newest first. Search shows matches by display name, original filename,
   and file ID first, then the files of matching tickets and Plans. Images, video,
   and audio preview locally. Drag an image or PDF to pan when it extends past the preview. A self-contained HTML report renders read-only and offline in the viewer, a PDF opens as pages with a page number, zoom and Fit, and a log or text file opens with line numbers, Find, Wrap lines and copy (the whole file up to 20 MB, otherwise its last 5 MB, and the viewer says which).
+- File tags belong to the Attachment identity and appear wherever the same file
+  is used. They can be assigned to unused snapshots and Google Drive references
+  and survive quarantine and restore. A new snapshot starts untagged.
+- Files combines text search, file type and the same tag filters as Documents.
+  **Group by tag** shows individual files under each assigned tag or **Untagged**.
+  The count uses Attachment identity, so reuse and multiple tags count once.
+  Plan and Recent views build filtered stacks from the matching files. Their
+  contact sheet and preview controls walk that set. Opening the home from a
+  file's header shows its complete set.
 - Cleanup is explicit and reversible: unused files move to quarantine, can be
   restored, and are removed only by a confirmed purge that rechecks every protecting
   reference (saved references, drafts, Undo, Trash).
@@ -566,18 +597,22 @@ system's secure store.
 
 ### Ticket sources
 
-GitHub Issues is built in as one integration per device. It uses the GitHub
-CLI login for each repository host. Settings › Ticket sources shows one GitHub
-row, the sign-in state for its hosts and the repository list. Each repository
-has its own assignee and label filters. To use an Enterprise host for the first
-repository, choose **Add a repository**, enter its host and any nondefault
-port, then choose **Check sign-in**. Sign in opens the browser and shows the
-one-time code. Open a repository to choose a different login already signed
-into the GitHub CLI for its Project, or choose **Use active login** to clear
-that choice. Projects without an import rule appear under **Project logins**.
-Removing a repository stops
-import and refresh for its tickets, which keep their last synced content and
-local work. Adding it again resumes refresh of the existing tickets.
+Settings › Source Control shows the active GitHub CLI login for each
+configured host. Sign in opens the browser and shows the one-time code in
+ticketd. Under **Project logins**, an active Project with a GitHub host can
+choose a different login already signed into the GitHub CLI for that host.
+**Use active login** clears that choice. The same logins serve issue imports
+and linked pull requests. You can link a `github.com` pull request in a
+ticket’s Evidence with zero issue import repositories.
+
+GitHub Issues is built in as one integration per device. Open the GitHub row
+in Settings › Ticket sources to manage repositories, assignee and label
+filters, and refresh. Its sign-in summary links to Source Control. To use an
+Enterprise host for the first repository, choose **Add a repository**, enter
+its host and any nondefault port, then choose **Check sign-in**. Removing a
+repository stops import and refresh for its tickets, which keep their last
+synced content and local work. Adding it again resumes refresh of the
+existing tickets.
 Linear ships with the desktop app as a ticket source extension. Extensions use the same ticket authority and refresh
 workflows as GitHub. [External ticket authority](adr/0006-external-ticket-authority.md)
 
@@ -713,7 +748,10 @@ below applies to both unless it names one.
 
 - **Storage.** One visible folder, in Drive or under a prefix in the bucket, holds one
   Markdown file per ticket, Document, Plan, and project; a ticket's Activities and evidence are sections of its file.
-  Attachments are ordinary files. Content is stored unencrypted, and the live SQLite
+  Managed Attachment tags travel as metadata and are available when the file is set to
+  download on demand. Google Drive references and their tags stay on the device
+  that holds them. Managed Attachment bytes are ordinary files. Content is stored
+  unencrypted, and the live SQLite
   database is never synchronized. Inbox read state, checkout paths, credentials, source
   settings, window layout, drafts, and upload queues stay local.
 - **Setup.** Settings › Workspace sync takes four steps. First the person says whether
@@ -751,16 +789,17 @@ below applies to both unless it names one.
   through outages and expired authorization. The Sync status popup and its states work the
   same for both storages and name the one in use.
 - **Conflicts.** Each desktop compares both sides with its last-synced copy. Different
-  fields combine. Each ticket tag group is its own field, and changing a group to
-  no value counts as a change. Ordinary ticket tags, Document tags and other sets
-  combine additions and removals. If the same field changed on both, the local
+  fields combine. Each applicable tag group on a Ticket, Document or managed file
+  is its own field. Clearing a choice counts as a change. Ordinary tags and
+  other sets combine additions and removals. If the same field changed on both, the local
   value is kept and the record is marked Needs review, with a side-by-side
   comparison (also reachable from the inbox). Text is never merged automatically. A dependency loop formed by two desktops drops the later
   dependency everywhere, with a notice. No conflict copies are created.
-- **Ticket tag vocabulary.** Group order, membership, appearance and uploaded
-  thumbnails travel with the Workspace. If a group move and its ticket choices
-  arrive separately, sync waits to apply the move until the choices fit. The
-  Inbox names a ticket if its choices still need attention.
+- **Tag vocabulary.** Group order, membership, scope, appearance and uploaded
+  thumbnails travel with the Workspace. If a layout change and its reviewed
+  choices arrive separately, sync waits to apply the layout until the choices
+  fit. The Inbox names the affected Ticket, Document or file if its choices
+  still need attention.
 - **Deletion.** Sync never deletes a record; Trash is a synced field. A missing file or
   failed authorization is never a deletion, and unreadable or newer-format files are
   skipped with a Needs attention notice.
@@ -865,7 +904,9 @@ the same review as restoring a file, which stays available as Restore from a fil
 a separate database). The desktop offers the same review and restore, and missing or
 damaged bytes block restoration before the current Workspace changes. `ticketd export`
 writes a portable JSON snapshot, and `ticketd export-markdown` writes Markdown with
-files ([export](export.md)). Backups and exports never contain credentials or remote
+files. Backups preserve tag assignments and group scope. The Markdown bundle
+manifest includes the saved Document's tags and the tags of known files in the
+bundle ([export](export.md)). Backups and exports never contain credentials or remote
 file bytes.
 
 ### Native Chats

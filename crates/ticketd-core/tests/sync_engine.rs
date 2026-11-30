@@ -1460,16 +1460,19 @@ fn the_same_field_changed_on_two_devices_converges_in_every_order() {
 #[test]
 fn a_file_from_a_newer_ticketd_is_skipped_and_never_overwritten_until_it_can_be_read() {
     // A higher format number, with or without what else this version does not know.
-    for (from, to) in [
-        ("format: 1\n", "format: 8\n"),
-        ("format: 1\n", "format: 8\nmood: \"happy\"\n"),
-        ("format: 1\n", "format: 8\n---\n<!-- ticketd:mood -->\n"),
+    for (header, section) in [
+        ("format: 9\n", ""),
+        ("format: 9\nmood: \"happy\"\n", ""),
+        (
+            "format: 9\n",
+            "<!-- ticketd:mood -->\n---\nid: 7f33311b-1b2b-4f9a-bf08-6d61634da325\n---\nhappy\n",
+        ),
     ] {
         let mut devices = devices();
         let reference = devices.shared_ticket("Login");
         let id = devices.workspaces[0].show_ticket(&reference).unwrap().id;
         let (_, synced) = devices.remote_text(RemoteKind::Ticket, &id);
-        let newer = synced.replacen(from, to, 1);
+        let newer = synced.replacen("format: 1\n", header, 1) + section;
         assert_ne!(newer, synced);
         devices.hand_edit(RemoteKind::Ticket, &id, &newer);
 
@@ -1479,9 +1482,9 @@ fn a_file_from_a_newer_ticketd_is_skipped_and_never_overwritten_until_it_can_be_
             .unwrap();
         let report = devices.sync(1);
 
-        assert_eq!(report.uploaded, 0, "{to}");
+        assert_eq!(report.uploaded, 0, "{newer}");
         // Held back, not on its way anywhere: the status leaves it out.
-        assert_eq!(report.pending, 0, "{to}");
+        assert_eq!(report.pending, 0, "{newer}");
         assert_eq!(devices.workspaces[1].dirty_records().unwrap().len(), 1);
         assert_eq!(devices.remote_text(RemoteKind::Ticket, &id).1, newer);
         let notices = devices.workspaces[1].sync_notices().unwrap();
@@ -1493,10 +1496,10 @@ fn a_file_from_a_newer_ticketd_is_skipped_and_never_overwritten_until_it_can_be_
         // which is when this desktop may have been updated.
         let read = downloads(&devices);
         devices.sync(1);
-        assert_eq!(downloads(&devices), read, "{to}");
+        assert_eq!(downloads(&devices), read, "{newer}");
         devices.workspaces[1] = devices.desks.launched_again(NAMES[1]);
         devices.sync(1);
-        assert_eq!(downloads(&devices), read + 1, "{to}");
+        assert_eq!(downloads(&devices), read + 1, "{newer}");
         assert_eq!(devices.workspaces[1].sync_notices().unwrap().len(), 1);
 
         // Once the file reads again, what was changed meanwhile is merged and sent.

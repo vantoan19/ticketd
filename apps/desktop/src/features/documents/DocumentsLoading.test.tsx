@@ -3,7 +3,7 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
+  render as rtlRender,
   screen,
   waitFor,
   within,
@@ -12,6 +12,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Documents } from "./Documents";
 import { documents, type CurrentWork, type DocumentSummary } from "./api";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+
+import type { ReactElement } from "react";
+import { TestReads } from "@/lib/workspace-reads/testing";
+
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: TestReads });
 
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
@@ -93,7 +98,7 @@ const page = (version = 0) => (
 );
 const renderDocuments = () => render(page());
 const openMenu = () =>
-  fireEvent.pointerDown(screen.getByRole("button", { name: "More" }), {
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Display" }), {
     button: 0,
     ctrlKey: false,
   });
@@ -166,7 +171,7 @@ it("ignores a fold that answers after Show update details changed", async () => 
   );
   renderDocuments();
   await waitFor(() =>
-    expect(documents.finished).toHaveBeenCalledWith(0, false),
+    expect(documents.finished).toHaveBeenCalledWith(0, false, undefined),
   );
   await toggleUpdateDetails();
   await screen.findByRole("button", { name: "With details" });

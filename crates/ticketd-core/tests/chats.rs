@@ -131,13 +131,9 @@ fn review_keeps_the_recorded_result_during_concurrent_progress_in_the_same_cycle
         host.latest_update(reference).unwrap().unwrap().activity_id,
         update.activity.id
     );
-    assert_eq!(
-        host.latest_review_report(reference)
-            .unwrap()
-            .unwrap()
-            .activity_id,
-        outcome.activity.id
-    );
+    let review_report = host.latest_review_report(reference).unwrap().unwrap();
+    assert_eq!(review_report.activity_id, outcome.activity.id);
+    assert_eq!(review_report.origin, outcome.activity.origin);
 
     host.change_ticket(reference, patch(Status::InProgress))
         .unwrap();

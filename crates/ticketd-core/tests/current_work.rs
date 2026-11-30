@@ -2,7 +2,8 @@
 
 use std::{thread::sleep, time::Duration};
 use ticketd_core::{
-    CurrentWork, InstructionTopic, Status, TicketPatch, Workspace, WriteRequest, WriteResult,
+    CurrentWork, InstructionTopic, LibraryTagFilter, Status, TicketPatch, Workspace, WriteRequest,
+    WriteResult,
 };
 
 fn open_workspace() -> (tempfile::TempDir, Workspace) {
@@ -394,4 +395,37 @@ fn recent_can_be_sorted_by_title() {
         .map(|d| d.heading)
         .collect();
     assert_eq!(titles, ["Apple", "banana", "Cherry"]);
+}
+
+#[test]
+fn trash_badge_counts_only_documents_matching_the_library_filter() {
+    let (_dir, mut workspace) = open_workspace();
+    let red = document(&mut workspace, "Red");
+    let blue = document(&mut workspace, "Blue");
+    let live = document(&mut workspace, "Still live");
+    workspace.set_document_tag(&red, "review", true).unwrap();
+    workspace.set_document_tag(&live, "review", true).unwrap();
+    for id in [&red, &blue] {
+        workspace.set_document_trashed(id, true).unwrap();
+    }
+    let filter = LibraryTagFilter {
+        tags: vec!["review".into()],
+        ..Default::default()
+    };
+
+    assert_eq!(workspace.current_work(false).unwrap().trashed, 2);
+    let matching = workspace
+        .trashed_documents_filtered(50, 0, &filter)
+        .unwrap();
+    assert_eq!(
+        matching.iter().map(|row| &row.id).collect::<Vec<_>>(),
+        [&red]
+    );
+    assert_eq!(
+        workspace
+            .current_work_filtered(false, &filter)
+            .unwrap()
+            .trashed,
+        1
+    );
 }

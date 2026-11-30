@@ -563,7 +563,7 @@ test("Finished work and Unused load on opening, page in, and offer Clean up", as
   });
   expect(finishedFold.getAttribute("aria-expanded")).toBe("false");
   expect(unusedFold.getAttribute("aria-expanded")).toBe("false");
-  const more = screen.getByRole("button", { name: "More library actions" });
+  const more = screen.getByRole("button", { name: "Display" });
   fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
   const menu = await screen.findByRole("menu");
   expect(

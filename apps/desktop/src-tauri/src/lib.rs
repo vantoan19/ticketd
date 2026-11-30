@@ -17,6 +17,7 @@ mod drive_commands;
 mod folder_probe;
 mod github_commands;
 mod notification_permission;
+mod pull_request_refresh;
 mod restore_points;
 #[cfg(test)]
 mod runtime_trace;
@@ -275,15 +276,26 @@ fn undo_trash_workflow_guide(
 fn recent_documents(
     offset: u32,
     include_support: bool,
+    tag_filter: Option<ticketd_core::LibraryTagFilter>,
 ) -> Result<Vec<DocumentSummary>, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.recent_documents_including_support(50, offset, include_support))
+        .and_then(|w| {
+            w.recent_documents_filtered(
+                50,
+                offset,
+                include_support,
+                &tag_filter.unwrap_or_default(),
+            )
+        })
         .map_err(BridgeFailure::from)
 }
 #[tauri::command(async)]
-fn pinned_documents(offset: u32) -> Result<Vec<DocumentSummary>, BridgeFailure> {
+fn pinned_documents(
+    offset: u32,
+    tag_filter: Option<ticketd_core::LibraryTagFilter>,
+) -> Result<Vec<DocumentSummary>, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.pinned_documents(50, offset))
+        .and_then(|w| w.pinned_documents_filtered(50, offset, &tag_filter.unwrap_or_default()))
         .map_err(BridgeFailure::from)
 }
 #[tauri::command(async)]
@@ -292,16 +304,13 @@ fn search_documents(
     tag: Option<String>,
     offset: u32,
     include_support: bool,
+    tag_filter: Option<ticketd_core::LibraryTagFilter>,
 ) -> Result<Vec<DocumentSearchResult>, BridgeFailure> {
     open_workspace()
         .and_then(|w| {
-            w.search_documents_including_support(
-                &query,
-                tag.as_deref(),
-                50,
-                offset,
-                include_support,
-            )
+            let mut filter = tag_filter.unwrap_or_default();
+            filter.tags.extend(tag);
+            w.search_documents_filtered(&query, 50, offset, include_support, &filter)
         })
         .map_err(BridgeFailure::from)
 }
@@ -328,57 +337,164 @@ fn document_tags(id: String) -> Result<Vec<String>, BridgeFailure> {
         .map_err(BridgeFailure::from)
 }
 #[tauri::command(async)]
-fn set_document_tag(id: String, tag: String, present: bool) -> Result<(), BridgeFailure> {
+fn set_document_tag(
+    id: String,
+    tag: String,
+    present: bool,
+    ordinary_only: Option<bool>,
+) -> Result<(), BridgeFailure> {
     open_workspace()
-        .and_then(|mut w| w.set_document_tag(&id, &tag, present))
+        .and_then(|mut workspace| {
+            if ordinary_only.unwrap_or_default() {
+                workspace.set_document_ordinary_tag(&id, &tag, present)
+            } else {
+                workspace.set_document_tag(&id, &tag, present)
+            }
+        })
         .map_err(BridgeFailure::from)
 }
+#[tauri::command(async)]
+fn set_document_tag_group_value(
+    id: String,
+    group_id: String,
+    expected_tag_id: Option<String>,
+    next_tag_id: Option<String>,
+) -> Result<Vec<String>, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| {
+            workspace.set_document_tag_group_value(
+                &id,
+                &group_id,
+                expected_tag_id.as_deref(),
+                next_tag_id.as_deref(),
+            )
+        })
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn attachment_tags(id: String) -> Result<Vec<String>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.attachment_tags(&id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn set_attachment_tag(
+    id: String,
+    tag: String,
+    present: bool,
+    ordinary_only: Option<bool>,
+) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| {
+            if ordinary_only.unwrap_or_default() {
+                workspace.set_attachment_ordinary_tag(&id, &tag, present)
+            } else {
+                workspace.set_attachment_tag(&id, &tag, present)
+            }
+        })
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn set_attachment_tag_group_value(
+    id: String,
+    group_id: String,
+    expected_tag_id: Option<String>,
+    next_tag_id: Option<String>,
+) -> Result<Vec<String>, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| {
+            workspace.set_attachment_tag_group_value(
+                &id,
+                &group_id,
+                expected_tag_id.as_deref(),
+                next_tag_id.as_deref(),
+            )
+        })
+        .map_err(BridgeFailure::from)
+}
+
 #[tauri::command(async)]
 fn all_documents(
     offset: u32,
     include_support: bool,
+    tag_filter: Option<ticketd_core::LibraryTagFilter>,
 ) -> Result<Vec<DocumentSummary>, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.all_documents_page(50, offset, include_support))
+        .and_then(|w| {
+            w.all_documents_filtered(50, offset, include_support, &tag_filter.unwrap_or_default())
+        })
         .map_err(BridgeFailure::from)
 }
 #[tauri::command(async)]
-fn current_work_documents(include_support: bool) -> Result<CurrentWork, BridgeFailure> {
+fn current_work_documents(
+    include_support: bool,
+    tag_filter: Option<ticketd_core::LibraryTagFilter>,
+) -> Result<CurrentWork, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.current_work(include_support))
+        .and_then(|w| w.current_work_filtered(include_support, &tag_filter.unwrap_or_default()))
         .map_err(BridgeFailure::from)
 }
 #[tauri::command(async)]
 fn finished_documents(
     offset: u32,
     include_support: bool,
+    tag_filter: Option<ticketd_core::LibraryTagFilter>,
 ) -> Result<Vec<DocumentSummary>, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.finished_documents_page(50, offset, include_support))
+        .and_then(|w| {
+            w.finished_documents_filtered(
+                50,
+                offset,
+                include_support,
+                &tag_filter.unwrap_or_default(),
+            )
+        })
         .map_err(BridgeFailure::from)
 }
 #[tauri::command(async)]
 fn unlinked_documents(
     offset: u32,
     include_support: bool,
+    tag_filter: Option<ticketd_core::LibraryTagFilter>,
 ) -> Result<Vec<DocumentSummary>, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.unlinked_documents_page(50, offset, include_support))
+        .and_then(|w| {
+            w.unlinked_documents_filtered(
+                50,
+                offset,
+                include_support,
+                &tag_filter.unwrap_or_default(),
+            )
+        })
         .map_err(BridgeFailure::from)
 }
 #[tauri::command(async)]
 fn documents_by_title(
     offset: u32,
     include_support: bool,
+    tag_filter: Option<ticketd_core::LibraryTagFilter>,
 ) -> Result<Vec<DocumentSummary>, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.documents_by_title_page(50, offset, include_support))
+        .and_then(|w| {
+            w.documents_by_title_filtered(
+                50,
+                offset,
+                include_support,
+                &tag_filter.unwrap_or_default(),
+            )
+        })
         .map_err(BridgeFailure::from)
 }
 #[tauri::command(async)]
-fn trashed_documents(offset: u32) -> Result<Vec<DocumentSummary>, BridgeFailure> {
+fn trashed_documents(
+    offset: u32,
+    tag_filter: Option<ticketd_core::LibraryTagFilter>,
+) -> Result<Vec<DocumentSummary>, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.trashed_documents_page(50, offset))
+        .and_then(|w| w.trashed_documents_filtered(50, offset, &tag_filter.unwrap_or_default()))
         .map_err(BridgeFailure::from)
 }
 #[tauri::command(async)]
@@ -1243,9 +1359,18 @@ fn list_evidence(reference: String, offset: u32) -> Result<Vec<Evidence>, Bridge
 fn ticket_evidence_page(
     reference: String,
     offset: u32,
-) -> Result<ticketd_core::EvidencePage, BridgeFailure> {
+) -> Result<ticketd_core::EvidenceViewPage, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.evidence_page(&reference, 50, offset))
+        .and_then(|w| w.evidence_view_page(&reference, 50, offset))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn ticket_pull_request_attention(
+    references: Vec<String>,
+) -> Result<Vec<ticketd_core::GithubPullRequestAttention>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.ticket_pull_request_attention(&references))
         .map_err(BridgeFailure::from)
 }
 
@@ -2948,6 +3073,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ActiveRefreshes::default(),
         ))
         .manage(sources.clone())
+        .manage(pull_request_refresh::ForegroundTicket::default())
         .manage(github_commands::GithubSignIns::default())
         .manage(github_commands::GithubReadinessChecks::default())
         .manage(sync_commands::SyncHost {
@@ -3046,6 +3172,7 @@ pub fn run() -> Result<(), tauri::Error> {
             agent_skills::refresh_at_launch();
             publish_source_refresh_activity(app.handle().clone(), coordinator.activity());
             start_periodic_refresh(coordinator, refresh_registry);
+            pull_request_refresh::start(app.handle().clone());
             start_reminder_timer(open_workspace);
             restore_points::start(app.handle().clone(), open_workspace);
             sync_commands::publish_status(app.handle().clone(), std::sync::Arc::clone(&sync));
@@ -3054,6 +3181,13 @@ pub fn run() -> Result<(), tauri::Error> {
                 guard_menu_quit(app.handle())?;
             }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            use tauri::Manager;
+
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(false)) {
+                pull_request_refresh::clear_foreground(window.app_handle());
+            }
         })
         .on_menu_event(|app, event| {
             if event.id() == QUIT_MENU_ID {
@@ -3133,6 +3267,7 @@ pub fn run() -> Result<(), tauri::Error> {
             attachment_commands::attachment_home_set,
             attachment_commands::attachment_contact_sheet,
             attachment_commands::browse_attachments,
+            attachment_commands::attachment_stack_page,
             attachment_commands::attachment_browse_counts,
             attachment_commands::finished_attachments,
             attachment_commands::unused_attachments,
@@ -3183,6 +3318,10 @@ pub fn run() -> Result<(), tauri::Error> {
             set_document_pin,
             document_tags,
             set_document_tag,
+            set_document_tag_group_value,
+            attachment_tags,
+            set_attachment_tag,
+            set_attachment_tag_group_value,
             all_documents,
             trashed_documents,
             current_work_documents,
@@ -3303,6 +3442,10 @@ pub fn run() -> Result<(), tauri::Error> {
             workspace_change_token,
             list_evidence,
             ticket_evidence_page,
+            ticket_pull_request_attention,
+            pull_request_refresh::classify_github_pull_request,
+            pull_request_refresh::ticket_pull_requests,
+            pull_request_refresh::set_foreground_pull_request_ticket,
             add_evidence,
             edit_evidence,
             delete_evidence,

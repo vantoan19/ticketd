@@ -276,3 +276,86 @@ fn pdf_page_counts_are_remembered_for_one_local_snapshot() {
         Some(25)
     );
 }
+
+#[test]
+fn file_rows_keep_tags_through_reuse_rename_and_quarantine() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let file = import(&mut workspace, "Release.txt", b"approved");
+    let first = workspace.create_ticket("Prepare release").unwrap();
+    let second = workspace.create_ticket("Share release").unwrap();
+
+    workspace
+        .set_attachment_tag(&file.id, "review", true)
+        .unwrap();
+    workspace
+        .set_attachment_tag(&file.id, "ship \"today\"", true)
+        .unwrap();
+    let tags = ["review", "ship \"today\""];
+    assert_eq!(
+        workspace.unused_attachments_page(10, 0).unwrap()[0].tags,
+        tags
+    );
+
+    for ticket in [&first, &second] {
+        workspace
+            .set_ticket_attachment(&ticket.reference, &file.id, true)
+            .unwrap();
+    }
+    assert_eq!(
+        workspace.current_work_attachments().unwrap().groups[0].files[0].tags,
+        tags
+    );
+    workspace
+        .set_ticket_attachment(&first.reference, &file.id, false)
+        .unwrap();
+    workspace
+        .rename_attachment(&file.id, "Announcement")
+        .unwrap();
+    assert_eq!(
+        workspace.attachment_home_set(&file.id).unwrap()[0].tags,
+        tags
+    );
+    assert_eq!(
+        workspace
+            .search_files("Announcement", AttachmentState::All, 10)
+            .unwrap()
+            .names[0]
+            .tags,
+        tags
+    );
+
+    workspace
+        .set_ticket_attachment(&second.reference, &file.id, false)
+        .unwrap();
+    workspace.quarantine_attachment(&file.id).unwrap();
+    assert_eq!(
+        workspace
+            .browse_attachments(Type::All, Sort::Added, true, 10, 0)
+            .unwrap()[0]
+            .tags,
+        tags
+    );
+    assert_eq!(
+        workspace
+            .search_attachments(&ticketd_core::AttachmentQuery {
+                state: AttachmentState::Quarantined,
+                ..Default::default()
+            })
+            .unwrap()[0]
+            .tags,
+        tags
+    );
+
+    workspace.restore_attachment(&file.id).unwrap();
+    let revision = workspace
+        .import_attachment_bytes("new-revision", "Release.txt", b"revised", |_, _| true)
+        .unwrap();
+    let rows = workspace
+        .browse_attachments(Type::All, Sort::Added, false, 10, 0)
+        .unwrap();
+    assert_eq!(rows[0].attachment.id, revision.id);
+    assert!(rows[0].tags.is_empty());
+    assert_eq!(rows[1].attachment.id, file.id);
+    assert_eq!(rows[1].tags, tags);
+}

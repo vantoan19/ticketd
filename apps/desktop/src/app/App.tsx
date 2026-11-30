@@ -86,7 +86,11 @@ import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider"
 import { SyncStatusProvider } from "@/features/sync/SyncStatusProvider";
 import { useSyncNavigation } from "@/features/sync/sync-status";
 import { TicketNavigation } from "@/features/tickets/navigation";
-import { SettingsNavigation } from "@/lib/settings-navigation";
+import {
+  SettingsNavigation,
+  type NavigateSettings,
+  type SourceControlTarget,
+} from "@/lib/settings-navigation";
 import type { SyncProvider } from "@/lib/sync-api";
 import {
   SetupActionsContext,
@@ -296,11 +300,20 @@ function AppContent() {
   const [settingsSection, setSettingsPage] =
     useState<SettingsPageId>("appearance");
   const [syncSetupProvider, setSyncSetupProvider] = useState<SyncProvider>();
+  const [sourceControlTarget, setSourceControlTarget] =
+    useState<SourceControlTarget>();
   // A page asked for by an old name opens the page that replaced it.
   const setSettingsSection = useCallback(
-    (page: SettingsPageId | LegacySettingsPageId) => {
-      setSettingsPage(resolveSettingsPage(page));
+    (
+      page: SettingsPageId | LegacySettingsPageId,
+      target?: SourceControlTarget,
+    ) => {
+      const nextPage = resolveSettingsPage(page);
+      setSettingsPage(nextPage);
       setSyncSetupProvider(undefined);
+      setSourceControlTarget(
+        nextPage === "source-control" ? target : undefined,
+      );
     },
     [],
   );
@@ -327,13 +340,36 @@ function AppContent() {
   // Settings replaces the sidebar; Back to tickets returns to the view it left.
   const [viewBeforeSettings, setViewBeforeSettings] =
     useState<typeof view>("tickets");
+  // Evidence recovery returns to the same Inbox reading position.
+  const [inboxPausedForEvidence, setInboxPausedForEvidence] = useState(false);
+  const preserveInbox = view === "settings" && inboxPausedForEvidence;
   // Leaving Settings unmounts its navigation, so focus returns to the sidebar
   // entry that opened it.
   const returnToSettingsEntry = useRef(false);
+  const settingsEvidenceOrigin = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (view !== "settings" && returnToSettingsEntry.current) {
       returnToSettingsEntry.current = false;
-      document.getElementById("sidebar-settings")?.focus();
+      const evidence = settingsEvidenceOrigin.current;
+      settingsEvidenceOrigin.current = null;
+      // A compact Settings sheet restores focus as it leaves. Let that finish
+      // before returning to the original ticket's Evidence and rechecking it.
+      const focusSidebar = () =>
+        document.getElementById("sidebar-settings")?.focus();
+      const frame = evidence
+        ? requestAnimationFrame(() => {
+            if (
+              !evidence.isConnected ||
+              evidence.closest('[hidden], [inert], [aria-hidden="true"]')
+            ) {
+              focusSidebar();
+              return;
+            }
+            evidence.focus();
+            window.dispatchEvent(new Event("ticketd:recheck-pull-requests"));
+          })
+        : null;
+      if (frame === null) focusSidebar();
       // The sidebar comes back under a pointer that has not moved: the row it
       // happens to rest on shows no hover fill until the pointer moves, so only
       // the current view reads as selected (LIVE2-12).
@@ -344,7 +380,10 @@ function AppContent() {
         document.removeEventListener("pointermove", release, true);
       };
       document.addEventListener("pointermove", release, true);
-      return release;
+      return () => {
+        if (frame !== null) cancelAnimationFrame(frame);
+        release();
+      };
     }
   }, [view]);
   const [attachmentCommands, setAttachmentCommands] =
@@ -365,7 +404,7 @@ function AppContent() {
     const page = navSectionOf(settingsSection);
     if (page && page !== "setup") setPreference("settingsPage", page);
   }, [view, settingsSection]);
-  const openView = (next: typeof view) => {
+  const openView = (next: typeof view, evidence?: HTMLElement) => {
     if (next === "documents") {
       // Sidebar "Documents" returns to the list, not to where a reader came from.
       // The reader stays mounted while hidden, so ask it to close from any view.
@@ -374,6 +413,8 @@ function AppContent() {
       setDocumentListRequest((count) => count + 1);
     }
     if (next === "settings" && view !== "settings") {
+      settingsEvidenceOrigin.current = evidence ?? null;
+      setInboxPausedForEvidence(view === "inbox" && evidence !== undefined);
       setViewBeforeSettings(view);
       setSettingsSection(
         initialSettingsPage({
@@ -836,6 +877,8 @@ function AppContent() {
   // selection, the opened pages and a failed bulk change describe the old one.
   // The report reloads the list through the shared version.
   const replaceWorkspace = async () => {
+    setInboxPausedForEvidence(false);
+    settingsEvidenceOrigin.current = null;
     setProjectSource(null);
     setSelected(null);
     clearOpened();
@@ -970,10 +1013,20 @@ function AppContent() {
           setWorkspaceGraphPlan(options?.workspacePlan ?? null);
           navigate({ graph: isWorkspaceGraph ? "__workspace__" : id });
         }}
-        settings={(page) => {
-          // Opening Settings starts on Appearance, so choose the page after.
-          openView("settings");
-          setSettingsSection(page);
+        settings={(page, target) => {
+          const evidence =
+            view !== "settings" && page === "source-control" && target
+              ? [
+                  ...document.querySelectorAll<HTMLElement>(
+                    "#ticket-evidence-heading",
+                  ),
+                ].find(
+                  (heading) =>
+                    !heading.closest('[hidden], [inert], [aria-hidden="true"]'),
+                )
+              : undefined;
+          openView("settings", evidence);
+          setSettingsSection(page, target);
         }}
       >
         <TicketNavigation.Provider
@@ -1496,6 +1549,9 @@ function AppContent() {
                                         <SettingsView
                                           selected={settingsSection}
                                           syncSetupProvider={syncSetupProvider}
+                                          sourceControlTarget={
+                                            sourceControlTarget
+                                          }
                                           onSelect={setSettingsSection}
                                           onOpenAutomations={() =>
                                             setView("automations")
@@ -1771,6 +1827,7 @@ function AppContent() {
                                       <TicketListSync value={patchTicket}>
                                         <InboxTriageProvider
                                           active={view === "inbox"}
+                                          preserveSelection={preserveInbox}
                                           onSelectionChange={setInboxSelection}
                                         >
                                           <TicketWorkspaceView
@@ -1806,9 +1863,11 @@ function AppContent() {
                                             inboxTarget={inboxTarget}
                                             // The Inbox is a triage split: entries open
                                             // beside it, without leaving the view (S6).
-                                            {...(view === "inbox" && {
+                                            {...((view === "inbox" ||
+                                              preserveInbox) && {
                                               inbox: (
                                                 <Inbox
+                                                  active={view === "inbox"}
                                                   revision={revision}
                                                   selected={workspace.selected}
                                                   onBrowse={() =>
@@ -1897,7 +1956,7 @@ function ShellNavigation({
   children,
 }: {
   graph: ContextType<typeof ContextGraphNavigation>;
-  settings: (page: SettingsPageId) => void;
+  settings: NavigateSettings;
   /** What Set up ticketd starts outside Settings. */
   setup: SetupActions;
   children: ReactNode;

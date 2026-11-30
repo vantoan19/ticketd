@@ -51,6 +51,7 @@ fn subfolder(kind: RemoteKind) -> &'static str {
         RemoteKind::Automation => "automations",
         RemoteKind::AutomationAgent => "automation_agents",
         RemoteKind::TicketTagLayout => "ticket_tag_layouts",
+        RemoteKind::AttachmentTags => "attachment_tags",
         RemoteKind::TicketTagAppearance => "ticket_tag_appearances",
         RemoteKind::Attachment => "attachments",
         RemoteKind::Devices => "devices",
@@ -70,6 +71,7 @@ fn extension(kind: RemoteKind) -> &'static str {
         | RemoteKind::WorkspaceInstructions
         | RemoteKind::AutomationAgent
         | RemoteKind::TicketTagLayout
+        | RemoteKind::AttachmentTags
         | RemoteKind::TicketTagAppearance => ".md",
     }
 }
@@ -86,6 +88,7 @@ fn content_type(kind: RemoteKind) -> &'static str {
         | RemoteKind::WorkspaceInstructions
         | RemoteKind::AutomationAgent
         | RemoteKind::TicketTagLayout
+        | RemoteKind::AttachmentTags
         | RemoteKind::TicketTagAppearance => "text/markdown",
     }
 }

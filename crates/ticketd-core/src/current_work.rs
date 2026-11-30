@@ -2,8 +2,8 @@
 //! (GLOSSARY.md, Current work), Workspace instructions, and counts for the two closed groups.
 
 use crate::documents::{DocumentSummary, summary_columns, summary_from_row};
-use crate::{Error, Workspace};
-use rusqlite::params;
+use crate::{Error, LibraryTagFilter, TagCollection, Workspace};
+use rusqlite::params_from_iter;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -33,7 +33,7 @@ pub struct CurrentWork {
     pub finished: u32,
     /// Documents with no Plan and no ticket (tickets in Trash do not count).
     pub unlinked: u32,
-    /// Documents in Trash.
+    /// Documents in Trash matching the active filter.
     pub trashed: u32,
 }
 
@@ -59,14 +59,24 @@ impl Workspace {
     /// [`finished_documents_page`](Self::finished_documents_page) and
     /// [`unlinked_documents_page`](Self::unlinked_documents_page).
     pub fn current_work(&self, include_support: bool) -> Result<CurrentWork, Error> {
+        self.current_work_filtered(include_support, &LibraryTagFilter::default())
+    }
+
+    pub fn current_work_filtered(
+        &self,
+        include_support: bool,
+        filter: &LibraryTagFilter,
+    ) -> Result<CurrentWork, Error> {
         self.read(|_| {
+            let mut values = vec![include_support.into()];
+            let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
             let classified = classified();
             let mut statement = self.connection.prepare(&format!(
-                "SELECT id, updated_at, coalesce(own_plan, ticket_plan), open_ticket OR own_plan IS NOT NULL, linked FROM ({classified})"
+                "SELECT id, updated_at, coalesce(own_plan, ticket_plan), open_ticket OR own_plan IS NOT NULL, linked FROM ({classified}{tags})"
             ))?;
             let mut current: Vec<(String, String, Option<String>)> = Vec::new();
             let (mut finished, mut unlinked) = (0u32, 0u32);
-            for row in statement.query_map([include_support], |row| {
+            for row in statement.query_map(params_from_iter(values), |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
@@ -84,9 +94,11 @@ impl Workspace {
                     unlinked += 1;
                 }
             }
+            let mut trash_values = Vec::new();
+            let trash_tags = filter.conditions(TagCollection::Documents, "d", &mut trash_values)?;
             let trashed: u32 = self.connection.query_row(
-                "SELECT count(*) FROM documents WHERE trashed = 1",
-                [],
+                &format!("SELECT count(*) FROM documents d WHERE d.trashed = 1{trash_tags}"),
+                params_from_iter(trash_values),
                 |row| row.get(0),
             )?;
             let mut plans: HashMap<String, (CurrentWorkPlan, Option<String>)> = HashMap::new();
@@ -165,11 +177,13 @@ impl Workspace {
                             .cmp(&b.plan.as_ref().map(|p| (&p.name, &p.id)))
                     })
             });
+            let mut values = Vec::new();
+            let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
             let mut statement = self.connection.prepare(&format!(
-                "SELECT {columns} FROM documents d WHERE d.trashed = 0 AND d.role IS NOT NULL ORDER BY d.role = 'workflow_guide' DESC, d.updated_at DESC, d.id"
+                "SELECT {columns} FROM documents d WHERE d.trashed = 0 AND d.role IS NOT NULL{tags} ORDER BY d.role = 'workflow_guide' DESC, d.updated_at DESC, d.id"
             ))?;
             let instructions = statement
-                .query_map([], |row| summary_from_row(row, None))?
+                .query_map(params_from_iter(values), |row| summary_from_row(row, None))?
                 .collect::<Result<_, _>>()?;
             Ok(CurrentWork {
                 groups: groups.into_iter().map(|(_, group)| group).collect(),
@@ -189,11 +203,27 @@ impl Workspace {
         offset: u32,
         include_support: bool,
     ) -> Result<Vec<DocumentSummary>, Error> {
+        self.finished_documents_filtered(
+            limit,
+            offset,
+            include_support,
+            &LibraryTagFilter::default(),
+        )
+    }
+
+    pub fn finished_documents_filtered(
+        &self,
+        limit: u32,
+        offset: u32,
+        include_support: bool,
+        filter: &LibraryTagFilter,
+    ) -> Result<Vec<DocumentSummary>, Error> {
         self.classified_page(
             "open_ticket = 0 AND own_plan IS NULL AND linked = 1",
             limit,
             offset,
             include_support,
+            filter,
         )
     }
 
@@ -204,7 +234,22 @@ impl Workspace {
         offset: u32,
         include_support: bool,
     ) -> Result<Vec<DocumentSummary>, Error> {
-        self.classified_page("linked = 0", limit, offset, include_support)
+        self.unlinked_documents_filtered(
+            limit,
+            offset,
+            include_support,
+            &LibraryTagFilter::default(),
+        )
+    }
+
+    pub fn unlinked_documents_filtered(
+        &self,
+        limit: u32,
+        offset: u32,
+        include_support: bool,
+        filter: &LibraryTagFilter,
+    ) -> Result<Vec<DocumentSummary>, Error> {
+        self.classified_page("linked = 0", limit, offset, include_support, filter)
     }
 
     fn classified_page(
@@ -213,16 +258,17 @@ impl Workspace {
         limit: u32,
         offset: u32,
         include_support: bool,
+        filter: &LibraryTagFilter,
     ) -> Result<Vec<DocumentSummary>, Error> {
+        let mut values = vec![include_support.into(), limit.min(100).into(), offset.into()];
+        let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
         let classified = classified();
         let columns = summary_columns();
         let mut statement = self.connection.prepare(&format!(
-            "SELECT {columns} FROM documents d JOIN ({classified}) c ON c.id = d.id WHERE {condition} ORDER BY d.updated_at DESC, d.id LIMIT ?2 OFFSET ?3"
+            "SELECT {columns} FROM documents d JOIN ({classified}{tags}) c ON c.id = d.id WHERE {condition} ORDER BY d.updated_at DESC, d.id LIMIT ?2 OFFSET ?3"
         ))?;
         Ok(statement
-            .query_map(params![include_support, limit.min(100), offset], |row| {
-                summary_from_row(row, None)
-            })?
+            .query_map(params_from_iter(values), |row| summary_from_row(row, None))?
             .collect::<Result<_, _>>()?)
     }
 
@@ -234,15 +280,30 @@ impl Workspace {
         offset: u32,
         include_support: bool,
     ) -> Result<Vec<DocumentSummary>, Error> {
+        self.documents_by_title_filtered(
+            limit,
+            offset,
+            include_support,
+            &LibraryTagFilter::default(),
+        )
+    }
+
+    pub fn documents_by_title_filtered(
+        &self,
+        limit: u32,
+        offset: u32,
+        include_support: bool,
+        filter: &LibraryTagFilter,
+    ) -> Result<Vec<DocumentSummary>, Error> {
+        let mut values = vec![limit.min(100).into(), offset.into(), include_support.into()];
+        let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
         let columns = summary_columns();
         let heading = crate::documents::HEADING;
         let mut statement = self.connection.prepare(&format!(
-            "SELECT {columns} FROM documents d WHERE d.trashed = 0 AND (?3 OR d.originating_activity_id IS NULL OR d.kept = 1) ORDER BY lower({heading}), d.id LIMIT ?1 OFFSET ?2"
+            "SELECT {columns} FROM documents d WHERE d.trashed = 0 AND (?3 OR d.originating_activity_id IS NULL OR d.kept = 1){tags} ORDER BY lower({heading}), d.id LIMIT ?1 OFFSET ?2"
         ))?;
         Ok(statement
-            .query_map(params![limit.min(100), offset, include_support], |row| {
-                summary_from_row(row, None)
-            })?
+            .query_map(params_from_iter(values), |row| summary_from_row(row, None))?
             .collect::<Result<_, _>>()?)
     }
 }

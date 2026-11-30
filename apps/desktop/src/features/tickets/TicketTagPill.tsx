@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip } from "@/components/ui/tooltip";
 import { TagChoiceIcon } from "./TagChoiceIcon";
@@ -12,13 +13,17 @@ export function TicketTagPill({
   measure = false,
   iconSurface,
   keyboard = true,
+  onActivate,
+  action,
 }: {
   tag: TicketTagDisplay;
-  size?: "compact" | "property" | "navigator";
+  size?: "compact" | "property" | "navigator" | "reader" | "library";
   disclosure?: "none" | "hover" | "focus";
   measure?: boolean;
   iconSurface?: TagIconSurface;
   keyboard?: boolean;
+  onActivate?: { label: string; run: () => void };
+  action?: ReactNode;
 }) {
   const named = disclosure !== "none";
   const look = tag.color === "neutral" ? "quiet" : tag.look;
@@ -58,23 +63,8 @@ export function TicketTagPill({
       </Tooltip>
     );
   }
-  const pill = (
-    <Badge
-      variant="ticket-tag"
-      data-tag-color={tag.color}
-      data-tag-look={look}
-      data-tag-size={size}
-      role={named && tag.group ? "img" : undefined}
-      aria-label={named && tag.group ? label : undefined}
-      aria-description={named ? (tag.description ?? undefined) : undefined}
-      tabIndex={
-        disclosure === "focus" && tag.description
-          ? keyboard
-            ? 0
-            : -1
-          : undefined
-      }
-    >
+  const labelContents = (
+    <>
       {(tag.icon || (look !== "quiet" && look !== "solid")) && (
         <TagChoiceIcon color={tag.color} icon={tag.icon} size="pill" />
       )}
@@ -84,6 +74,40 @@ export function TicketTagPill({
       >
         {measure ? null : tag.name}
       </span>
+      {action}
+    </>
+  );
+  const pill = (
+    <Badge
+      variant="ticket-tag"
+      data-tag-color={tag.color}
+      data-tag-look={look}
+      data-tag-size={size}
+      asChild={!!onActivate}
+      {...(!onActivate && {
+        role: named && tag.group && !action ? "img" : undefined,
+        "aria-label": named && tag.group && !action ? label : undefined,
+        tabIndex:
+          disclosure === "focus" && tag.description
+            ? keyboard
+              ? 0
+              : -1
+            : undefined,
+      })}
+      aria-description={named ? (tag.description ?? undefined) : undefined}
+    >
+      {onActivate ? (
+        <button
+          type="button"
+          tabIndex={keyboard ? 0 : -1}
+          aria-label={onActivate.label}
+          onClick={onActivate.run}
+        >
+          {labelContents}
+        </button>
+      ) : (
+        labelContents
+      )}
     </Badge>
   );
   if (!named || (!tag.group && !tag.description)) return pill;

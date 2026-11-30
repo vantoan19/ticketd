@@ -15,13 +15,16 @@ the whole subfolder when sharing, so relative file links remain usable.
 The JSON result and manifest have `format_version: 1`, `status` (`complete` or
 `partial`), `directory`, `markdown_path`, `manifest_path`, and `attachments`.
 The CLI result gives the created directory; the portable manifest uses `.` so
-its paths continue to resolve after the bundle moves.
+its paths continue to resolve after the bundle moves. A saved Document includes
+its assigned tag names in `document_tags`. Raw Markdown, selections and tickets
+omit that field.
 Each attachment entry records its `uri`, nullable `attachment_id`, `display_name`,
 nullable `kind` (`local_snapshot`, `external_reference`, or `uploaded_copy`), nullable
-`original_filename`, and exactly one result: relative `path`,
+`original_filename`, assigned `tags` when known and nonempty, and exactly one result: relative `path`,
 `external_url`, or an actionable `omission`. Missing/foreign references preserve
 their readable Markdown links and cause `partial`; consumers must inspect status
-even when the command succeeds. Files with the same name get identity-prefixed,
+even when the command succeeds. Tags for a known file are included even when
+its bytes are unavailable or represented by a provider link. Files with the same name get identity-prefixed,
 portable filenames (letters and digits of any script are kept; characters that are
 unsafe in a path, spaces and other punctuation become `_`, and a name over 120 bytes
 is cut from the end, keeping its extension); repeated identities share copied bytes. Code examples are
@@ -54,6 +57,8 @@ that provenance, export reports an omission and `partial`, preserving the
 reference instead of treating the copy as a complete current-source link export.
 
 Desktop ticket headers and Document readers offer **Export Markdown with files**.
+The Document reader uses its current Markdown body, including drafts, and reads
+the assigned tags from the saved Document.
 The shared editor exports selected rich/source content, or its current full
 Markdown when nothing is selected, without saving or changing its draft.
 Source selections carry only the reference definitions they use, including when
@@ -91,8 +96,11 @@ and the `source_configurations` array because they describe local source connect
 Version 2 renamed notes to `activities` and efforts to `plans` and added Documents
 and their related arrays.
 `plan_documents` associates Plan IDs with Document IDs; `ticket_documents` associates ticket IDs with the Document IDs a person attached to the ticket's context (as opposed to Documents its description mentions); `plans.spec_document_id` selects an associated primary spec.
-`document_tags.tag_name` also refers to `tags.name`; `document_pins` and
-`document_opens` refer to Document IDs. The full-text index is derived from
+`document_tags` and `attachment_tags` pair the Document or Attachment ID with
+a `tag_name` from `tags`. The `ticket_tag_groups.scope` bitmask uses 1 for
+Tickets, 2 for Documents, and 4 for Files. Group membership lives in
+`ticket_tag_definitions`. `document_pins` and `document_opens` refer to
+Document IDs. The full-text index is derived from
 Document titles and Markdown bodies and is not exported. Ticket `reference` is its stable Ticket reference (`T-KQ43`); `number` is only the local creation order.
 Optional values are null; `trashed` and `archived` are integers 0 or 1. History
 values are recorded strings, with their meaning determined by `kind`. Each

@@ -12,6 +12,7 @@ use crate::{Error, Workspace};
 pub enum RecordKind {
     TicketTagLayout,
     TicketTagAppearance,
+    AttachmentTags,
     Ticket,
     Document,
     WorkspaceInstructions,
@@ -28,6 +29,7 @@ impl RecordKind {
             Self::Ticket => "ticket",
             Self::TicketTagLayout => "ticket_tag_layout",
             Self::TicketTagAppearance => "ticket_tag_appearance",
+            Self::AttachmentTags => "attachment_tags",
             Self::Document => "document",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plan",
@@ -45,6 +47,7 @@ impl FromSql for RecordKind {
             "ticket" => Ok(Self::Ticket),
             "ticket_tag_layout" => Ok(Self::TicketTagLayout),
             "ticket_tag_appearance" => Ok(Self::TicketTagAppearance),
+            "attachment_tags" => Ok(Self::AttachmentTags),
             "document" => Ok(Self::Document),
             "workspace_instructions" => Ok(Self::WorkspaceInstructions),
             "plan" => Ok(Self::Plan),

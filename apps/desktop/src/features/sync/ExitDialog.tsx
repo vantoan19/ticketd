@@ -31,6 +31,7 @@ const ICONS: Record<SyncPendingItem["kind"], LucideIcon> = {
   ticket_tag_appearance: Tags,
   automation: Workflow,
   attachment: Paperclip,
+  attachment_tags: Tags,
 };
 
 /** `count` is how many uploads wait; `pending` may list only the first of them. */

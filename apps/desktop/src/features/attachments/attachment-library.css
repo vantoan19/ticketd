@@ -47,6 +47,30 @@
   gap: 8px;
   padding-inline: 10px;
 }
+.attachment-workspace[data-narrow]
+  .attachment-list-pane
+  > [data-slot="pane-header"][data-collapsed] {
+  gap: 4px;
+  padding-inline: 8px;
+}
+.attachment-workspace[data-narrow]
+  .attachment-list-pane
+  > [data-slot="pane-header"][data-collapsed]
+  [data-slot="segmented-control"] {
+  max-width: 100%;
+}
+.attachment-workspace[data-narrow]
+  .attachment-list-pane
+  > [data-slot="pane-header"][data-collapsed]
+  [role="radio"] {
+  padding-inline: 6px;
+}
+.attachment-workspace[data-narrow]
+  .attachment-list-pane
+  > [data-slot="pane-header"][data-collapsed]
+  .ui-shell-notice-slot:empty {
+  display: none;
+}
 .attachment-list-pane > [data-slot="pane-header"][data-title-editor] {
   padding-inline: 8px;
 }
@@ -144,6 +168,52 @@
   gap: 12px;
   width: 100%;
   padding: 8px 10px;
+}
+.attachment-mrow.ui-item {
+  --library-row-tags-width: min(58%, 176px);
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  gap: 0 8px;
+  align-content: center;
+  padding: 8px 10px;
+}
+.attachment-mrow > .attachment-mrow-main {
+  grid-area: 1 / 1 / -1 / -1;
+  grid-template-columns: subgrid;
+  grid-template-rows: subgrid;
+  gap: inherit;
+  padding: 0;
+}
+.attachment-mrow-main > .file-thumb {
+  grid-area: 1 / 1 / -1 / 2;
+}
+.attachment-mrow .attachment-mrow-text {
+  display: contents;
+}
+.attachment-mrow .attachment-mrow-name {
+  grid-area: 1 / 2 / 2 / 3;
+}
+.attachment-mrow .attachment-mrow-caption {
+  grid-area: 2 / 2 / 3 / -1;
+  align-self: center;
+}
+.attachment-mrow:has(.attachment-mrow-tag-lane) .attachment-mrow-caption {
+  max-width: calc(100% - var(--library-row-tags-width));
+}
+.attachment-mrow-time {
+  grid-area: 1 / 3 / 2 / 4;
+  align-self: start;
+}
+.attachment-mrow-tag-lane {
+  display: flex;
+  grid-area: 2 / 2 / 3 / -1;
+  align-items: center;
+  min-width: 0;
+  pointer-events: none;
+}
+.attachment-mrow-tag-lane > * {
+  pointer-events: auto;
 }
 .attachment-mrow-text {
   display: flex;

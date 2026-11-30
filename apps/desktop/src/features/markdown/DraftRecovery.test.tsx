@@ -70,6 +70,8 @@ function bridge(
       records.set(String(draft.owner), saved);
       return saved;
     }
+    if (command === "ticket_tag_vocabulary")
+      return { groups: [], tags: [], read_only: false };
     if (other) return other(command, args);
     if (command === "save_document" || command === "edit_activity")
       throw new Error("Database busy");
@@ -292,6 +294,7 @@ test("Document Reload preserves the independently recoverable discarded draft un
     <DraftRecoveryProvider>
       <DocumentEditor initial={initial} onClose={vi.fn()} />
     </DraftRecoveryProvider>,
+    { wrapper: TestReads },
   );
   fireEvent.click(
     await screen.findByRole("button", { name: "Reload saved content" }),
@@ -355,6 +358,7 @@ test("recovered Document editing hides its repeated heading while retaining the 
     <DraftRecoveryProvider>
       <DocumentEditor initial={initial} onClose={vi.fn()} />
     </DraftRecoveryProvider>,
+    { wrapper: TestReads },
   );
   const editor = await screen.findByRole("textbox", {
     name: "Document rich text",
@@ -379,6 +383,7 @@ test("a failed Document capture keeps canonical recovery and its original create
     <DraftRecoveryProvider>
       <DocumentEditor initial={null} onClose={vi.fn()} />
     </DraftRecoveryProvider>,
+    { wrapper: TestReads },
   );
   await typeSource(
     "Your thought",
@@ -401,6 +406,7 @@ test("a failed Document capture keeps canonical recovery and its original create
     <DraftRecoveryProvider>
       <DocumentEditor initial={null} onClose={vi.fn()} />
     </DraftRecoveryProvider>,
+    { wrapper: TestReads },
   );
   expect(
     (await screen.findByRole("textbox", { name: "Your thought rich text" }))

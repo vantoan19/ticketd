@@ -122,7 +122,7 @@ _Avoid_: Cloud sync, backup
 A device's own copy of a synced record as it was when that device last synchronized it. When a record changed both locally and in the sync storage, each side is compared with this copy to tell which fields each side changed. The copies are kept while a device is disconnected, so reconnecting to the same folder merges the same way.
 
 **Needs review**:
-The state of a synced record whose same field was changed on two devices. The local value is kept until the person chooses or edits the value in a comparison of the conflicting fields. Changes to different fields, including different ticket tag groups, combine without review. Ordinary ticket tags and Document tags combine as sets.
+The state of a synced record whose same field was changed on two devices. The local value is kept until the person chooses or edits the value in a comparison of the conflicting fields. Changes to different fields, including different applicable tag groups on a ticket, Document or managed Attachment, combine without review. Ordinary tags combine as sets.
 
 **Parent ticket**:
 A ticket whose outcome is broken into subtickets. It may be Done while subtickets remain open, and completing all subtickets does not necessarily fulfill its own outcome.
@@ -272,10 +272,10 @@ An automatic record of changes to a ticket's status, relationships, project or P
 A checkable item within a ticket's Markdown content, without independent status or dependencies. Unchecked items do not prevent ticket completion.
 
 **Tag**:
-A label from a shared Workspace vocabulary used to classify tickets across projects and Plans. A ticket may have multiple tags independently of its other relationships. Documents use flat tag assignments.
+A label from a shared Workspace vocabulary used to classify tickets, Documents, and Attachments independently of their other relationships. A tag shares its name, color, icon, and description across the Workspace.
 
 **Tag group**:
-A named set of Workspace tags from which each ticket can select zero or one value. A ticket tag belongs to at most one group. Type is an example of a group name.
+A named set of Workspace tags. An item can have zero or one value from each group that applies to its collection. Other collections can assign each tag in the group independently. A tag belongs to at most one group. Type is an example of a group name.
 
 **Followed ticket**:
 A ticket a person has explicitly selected to receive changes about in their attention inbox. Following is personal to that person.
@@ -316,3 +316,6 @@ A logged fact that something in the Workspace changed (for example a tag added t
 
 **Implementation evidence**:
 Named material associated with a ticket that locates its implementation or records verification, such as a pull request, commit, branch, worktree, or verification result.
+
+**Linked pull request**:
+A hosted pull request associated with a ticket through its Implementation evidence.

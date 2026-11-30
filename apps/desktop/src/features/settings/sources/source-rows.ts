@@ -1,5 +1,5 @@
 import type { GithubIntegration } from "@/lib/api/github";
-import { lastGithubRefresh } from "./github-repositories";
+import { githubRepositoryHost, lastGithubRefresh } from "./github-repositories";
 import type { SourceEntry, SourceStatus } from "@/lib/api/sources";
 import { relativeDateTime } from "@/lib/format";
 
@@ -103,7 +103,7 @@ export function githubSourceRow(
   const repositories = integration?.repositories ?? [];
   const hosts = integration?.hosts ?? [];
   const repoHosts = new Set(
-    repositories.map((row) => row.repository.split("/")[0]?.toLowerCase()),
+    repositories.map((row) => githubRepositoryHost(row.repository)),
   );
   const relevant = hosts.filter(({ host }) =>
     repoHosts.has(host.toLowerCase()),

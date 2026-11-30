@@ -58,3 +58,20 @@ export function actorAction(
   const location = originLocation(origin);
   return location ? `${action} on ${location}` : null;
 }
+
+export function evidenceOriginParts(evidence: {
+  origin?: RecordOrigin | null | undefined;
+  editing_agent: string | null;
+  created_at: string;
+  updated_at: string;
+}) {
+  const { origin, editing_agent, created_at, updated_at } = evidence;
+  return [
+    origin?.source_label,
+    actorAction("Added", origin) ??
+      (editing_agent &&
+        (created_at === updated_at
+          ? `Added by ${editing_agent}`
+          : `Last edited by ${editing_agent}`)),
+  ];
+}

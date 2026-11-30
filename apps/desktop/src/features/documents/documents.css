@@ -58,7 +58,7 @@
    field gets that room too. */
 .documents-list-head
   .ui-pane-header[data-title-editor]
-  .ui-pane-header-actions:has(> .ui-shell-notice-slot:empty) {
+  .ui-pane-header-actions:has(> .ui-shell-notice-slot:empty:only-child) {
   display: none;
 }
 /* 4px above the first group and 16px under the last row, as the board's list. */
@@ -158,15 +158,19 @@
   align-items: center;
   height: 16px;
   margin: 2px 0 0;
-  overflow: hidden;
 }
-/* The time's key-focus ring fits inside the 16px line (which clips): its box takes 4px of
-   padding, cancelled by a negative margin so the text stays where it is. */
+.document-list-context {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
 .document-list-meta time {
+  flex: none;
   padding-inline: 4px;
   margin-inline: -4px;
 }
-.document-list-meta [role="img"] {
+.document-list-context [role="img"] {
   display: flex;
   flex: none;
 }
@@ -175,6 +179,14 @@
   position: absolute;
   right: 4px;
   bottom: 4px;
+}
+.document-list [data-has-tag-preview] .document-list-pin {
+  bottom: auto;
+  top: 4px;
+}
+.document-list [data-has-tag-preview] > [data-restore] {
+  bottom: auto;
+  top: 4px;
 }
 .document-list-pin {
   pointer-events: none;
@@ -475,7 +487,7 @@
   visibility: hidden;
 }
 /* The words of a part are one run of text, so a space between them is a word space. */
-.document-meta .ui-button {
+.document-meta-item .ui-button {
   display: inline;
   gap: 0;
   font-size: inherit;
@@ -491,19 +503,20 @@
 .document-meta-name {
   color: var(--foreground);
 }
-.document-meta .document-tags {
+.document-tag-controls {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
-  padding: 0;
-  margin: 0;
+  min-width: 0;
+}
+.document-meta .document-tags {
+  /* The list stays accessible while its pills wrap alongside the edit action. */
+  display: contents;
 }
 .document-meta .document-tags li {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  height: 24px;
-  padding-left: 8px;
   max-width: 100%;
 }
 .document-status {

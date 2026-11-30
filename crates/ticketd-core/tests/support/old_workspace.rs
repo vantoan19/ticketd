@@ -11,7 +11,19 @@ use rusqlite::{Connection, params};
 /// Strip tag group schema from a populated fixture representing a format before 112.
 pub fn remove_ticket_tag_group_schema(fixture: &Connection) -> rusqlite::Result<()> {
     fixture.execute_batch(
-        "ALTER TABLE sync_files DROP COLUMN displaced_tag_assignments;
+        "DROP TRIGGER IF EXISTS sync_capture_ticket_tags_scope;
+         DROP TRIGGER IF EXISTS sync_capture_document_tags_scope;
+         DROP TRIGGER IF EXISTS sync_capture_attachment_tags_scope;
+         DROP TRIGGER IF EXISTS sync_capture_document_tags_membership;
+         DROP TRIGGER IF EXISTS sync_capture_attachment_tags_membership;
+         DROP TRIGGER IF EXISTS ticket_scoped_tag_format_insert;
+         DROP TRIGGER IF EXISTS ticket_scoped_tag_format_membership;
+         DROP TRIGGER IF EXISTS ticket_tag_sync_known_group_insert;
+         DROP TRIGGER IF EXISTS ticket_tag_sync_known_group_scope;
+         DROP TRIGGER IF EXISTS document_tag_sync_format_insert;
+         DROP TABLE IF EXISTS document_tag_sync_format;
+         ALTER TABLE sync_capture DROP COLUMN scoped_tag_layout;
+         ALTER TABLE sync_files DROP COLUMN displaced_tag_assignments;
          DROP TRIGGER IF EXISTS ticket_tag_sync_format_insert;
          DROP TRIGGER IF EXISTS ticket_tag_sync_known_group;
          DROP TRIGGER IF EXISTS ticket_tag_sync_known_membership;
@@ -26,6 +38,14 @@ pub fn remove_ticket_tag_group_schema(fixture: &Connection) -> rusqlite::Result<
          DROP TRIGGER IF EXISTS ticket_tag_move_guard_delete;
          DROP TABLE IF EXISTS ticket_tag_move_guards;
          DROP TRIGGER ticket_tag_one_value;
+         DROP TRIGGER IF EXISTS document_tag_one_value;
+         DROP TRIGGER IF EXISTS attachment_tag_one_value;
+         DROP TRIGGER IF EXISTS scoped_tag_move_guard_ticket_tags_insert;
+         DROP TRIGGER IF EXISTS scoped_tag_move_guard_ticket_tags_delete;
+         DROP TRIGGER IF EXISTS scoped_tag_move_guard_document_tags_insert;
+         DROP TRIGGER IF EXISTS scoped_tag_move_guard_document_tags_delete;
+         DROP TABLE IF EXISTS attachment_tags;
+         DROP TABLE IF EXISTS scoped_tag_move_guards;
          DROP INDEX ticket_tags_by_name;
          DROP TABLE ticket_tag_appearance;
          DROP TABLE ticket_tag_definitions;

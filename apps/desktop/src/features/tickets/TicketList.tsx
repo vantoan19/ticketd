@@ -77,6 +77,11 @@ import { liveTicketAgents } from "@/features/chats/ticket-agents";
 import { useTicketAgentDigest } from "@/features/chats/use-ticket-agents";
 import { TicketAgentPicker } from "./TicketAgentSignal";
 import { linkedTicketSignal } from "./ticket-agent-state";
+import { PullRequestAttentionFlag } from "./PullRequestAttentionFlag";
+import {
+  usePullRequestAttention,
+  type PullRequestAttention,
+} from "./use-pull-request-attention";
 
 /** The rows a cascade moves, and the rest that mounted with them and stay still. */
 type Mounted = {
@@ -224,6 +229,7 @@ export function TicketList({
     bulkSelection,
     scopeKey,
   );
+  const pullRequestAttention = usePullRequestAttention(sticky.tickets);
   // A held row shows the newest copy known of its Ticket. Only the open
   // Ticket's row that the list dropped follows its read; no other row, and the
   // list otherwise, re-renders for a Ticket's read.
@@ -456,6 +462,20 @@ export function TicketList({
                 keyboard={ticket.id === tabStop}
               />
             );
+            const needsSyncReview = needsReview.has(ticket.id);
+            const chat = ticketChats.get(ticket.reference);
+            const projectedAttention = pullRequestAttention.get(
+              ticket.reference,
+            );
+            const prAttention =
+              projectedAttention &&
+              !needsSyncReview &&
+              !hasAgentSignal &&
+              !chat &&
+              !externalSource(ticket)?.unavailable
+                ? projectedAttention
+                : undefined;
+            const descriptionId = `ticket-pr-attention-${ticket.id}`;
             const details = {
               ticket,
               scope,
@@ -463,9 +483,10 @@ export function TicketList({
               simple,
               navigator,
               trashView,
-              needsReview: needsReview.has(ticket.id),
+              needsReview: needsSyncReview,
               hasAgentSignal,
-              chat: ticketChats.get(ticket.reference),
+              chat,
+              prAttention,
               reminder: attention?.reminders.get(ticket.reference),
             };
             return (
@@ -550,7 +571,11 @@ export function TicketList({
                     data-status={ticket.status}
                     aria-pressed={ticket.reference === selected}
                     aria-describedby={
-                      navigator ? `ticket-caption-${ticket.id}` : undefined
+                      prAttention
+                        ? descriptionId
+                        : navigator
+                          ? `ticket-caption-${ticket.id}`
+                          : undefined
                     }
                     tabIndex={ticket.id === tabStop ? 0 : -1}
                     onClick={(event) => {
@@ -633,6 +658,11 @@ export function TicketList({
                       {...details}
                       grouped={Boolean(grouping && !singleStatus)}
                     />
+                    {prAttention && (
+                      <span hidden id={descriptionId}>
+                        {prAttention.description}
+                      </span>
+                    )}
                   </button>
                   {navigator && (
                     <RowDetails
@@ -743,6 +773,7 @@ type RowFaceProps = {
   hasAgentSignal: boolean;
   chat: ChatSummary | undefined;
   reminder: string | null | undefined;
+  prAttention: PullRequestAttention | undefined;
 };
 
 /**
@@ -822,6 +853,7 @@ function RowDetails({
   workPicker,
   chat,
   reminder,
+  prAttention,
 }: {
   ticket: Ticket;
   scope: RowScope;
@@ -837,6 +869,7 @@ function RowDetails({
   workPicker?: ReactNode;
   chat: ChatSummary | undefined;
   reminder: string | null | undefined;
+  prAttention: PullRequestAttention | undefined;
 }) {
   const now = useNow();
   const state = readiness(ticket);
@@ -851,25 +884,27 @@ function RowDetails({
   const harness = editingHarness(update?.editing_agent);
   const due = reminder && Date.parse(reminder) <= now;
   const live = linkedTicketSignal(chat);
-  const label = needsReview
-    ? "Needs review"
-    : unavailable
-      ? "Source unavailable"
-      : live === "approval"
-        ? "Approval needed"
-        : live === "question"
-          ? "Needs reply"
-          : live === "working"
-            ? "Working"
-            : state.kind === "blocked"
-              ? readinessLabel(state)
-              : due
-                ? "Reminder due"
-                : readyForReview(ticket)
-                  ? "Ready for review"
-                  : duplicate?.kind === "duplicate"
-                    ? duplicate.label
-                    : "";
+  const label =
+    prAttention?.label ??
+    (needsReview
+      ? "Needs review"
+      : unavailable
+        ? "Source unavailable"
+        : live === "approval"
+          ? "Approval needed"
+          : live === "question"
+            ? "Needs reply"
+            : live === "working"
+              ? "Working"
+              : state.kind === "blocked"
+                ? readinessLabel(state)
+                : due
+                  ? "Reminder due"
+                  : readyForReview(ticket)
+                    ? "Ready for review"
+                    : duplicate?.kind === "duplicate"
+                      ? duplicate.label
+                      : "");
   return (
     <>
       {navigator ? (
@@ -914,13 +949,22 @@ function RowDetails({
           <span
             className="ticket-navigator-summary"
             id={`ticket-caption-${ticket.id}`}
-            aria-label={!hasAgentSignal && label ? label : undefined}
+            aria-label={
+              !hasAgentSignal && !prAttention && label ? label : undefined
+            }
           >
-            {!hasAgentSignal &&
+            {prAttention ? (
+              <PullRequestAttentionFlag
+                attention={prAttention}
+                labelClassName="truncate"
+              />
+            ) : (
+              !hasAgentSignal &&
               (label ||
                 (update
                   ? `${update.editing_agent ?? "You"} · ${progressBrief(update.brief.text)}`
-                  : contextLabel))}
+                  : contextLabel))
+            )}
           </span>
           <span className="ticket-row-time" aria-hidden>
             {visibleAge(ticket, now, true, trashView)}
@@ -929,8 +973,16 @@ function RowDetails({
       ) : (
         <>
           {!hasAgentSignal && (
-            <span className="ticket-row-state" aria-label={label || undefined}>
-              {label && (
+            <span
+              className="ticket-row-state"
+              aria-label={prAttention ? undefined : label || undefined}
+            >
+              {prAttention ? (
+                <PullRequestAttentionFlag
+                  attention={prAttention}
+                  labelClassName="ticket-row-state-label"
+                />
+              ) : label ? (
                 <Tooltip content={label}>
                   <span
                     className={`ticket-row-state-content ${label === "Working" ? "text-foreground" : label === "Approval needed" || state.kind === "blocked" ? "text-status-blocked" : ""}`}
@@ -969,7 +1021,7 @@ function RowDetails({
                     )}
                   </span>
                 </Tooltip>
-              )}
+              ) : null}
             </span>
           )}
           <span className="ticket-row-context" data-kind={context?.kind}>
