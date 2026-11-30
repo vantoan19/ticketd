@@ -54,6 +54,8 @@ const DETAIL_PANEL_STYLE = {
 /** Split mode is measured on the content panel; below 880px the ticket replaces its list. */
 const STACK_MIN_WIDTH = 880;
 const BOARD_SPLIT: Layout = { list: 44, detail: 56 };
+/** The list pane's starting width in px, by split; a Plan's holds its folded header (DESIGN.md section 10). */
+const LIST_WIDTH = { inbox: 392, plan: 400, list: 360, board: 360 } as const;
 
 /**
  * Arranges the list and detail panes and the split, expanded, and narrow
@@ -184,16 +186,23 @@ export function TicketWorkspaceView({
   });
   const boardSplit = useDefaultLayout({ id: "ticketd.workspace.board.v1" });
   const inboxSplit = useDefaultLayout({ id: "ticketd.workspace.inbox.v1" });
-  const splitMode = inboxMode ? "inbox" : ticketLayout;
+  const planSplit = useDefaultLayout({ id: "ticketd.workspace.plan.v1" });
+  const splitMode = inboxMode
+    ? "inbox"
+    : scopedPlan && ticketLayout === "list"
+      ? "plan"
+      : ticketLayout;
   const groupRef = useGroupRef();
   const listPanelRef = usePanelRef();
-  const activeSplit = useRef<"inbox" | "list" | "board">(splitMode);
+  const activeSplit = useRef<keyof typeof LIST_WIDTH>(splitMode);
   const splitLayouts = useRef<{
     list: Layout | undefined;
+    plan: Layout | undefined;
     inbox: Layout | undefined;
     board: Layout;
   }>({
     list: listSplit.defaultLayout,
+    plan: planSplit.defaultLayout,
     inbox: inboxSplit.defaultLayout,
     board: boardSplit.defaultLayout ?? BOARD_SPLIT,
   });
@@ -203,7 +212,7 @@ export function TicketWorkspaceView({
     const layout = splitLayouts.current[splitMode];
     // Change the library's layout without remounting the detail editor or board scrollers.
     if (layout) groupRef.current?.setLayout(layout);
-    else listPanelRef.current?.resize(splitMode === "inbox" ? 392 : 360);
+    else listPanelRef.current?.resize(LIST_WIDTH[splitMode]);
   }, [splitMode, groupRef, listPanelRef]);
   const focusPane = useRef<"detail" | { reference: string | null } | null>(
     null,
@@ -357,6 +366,31 @@ export function TicketWorkspaceView({
     setNarrowDetail(true);
     setExpanded(true);
   }
+  // With a ticket open beside the list, the Plan's header is that pane's first
+  // row, level with the ticket's header; otherwise it spans the whole panel.
+  const besideList =
+    mode === "split" && !narrow && !board && !overviewPlan && !dependenciesOpen;
+  const planHeader = scopedPlan && !inboxMode && (
+    <PlanHeader
+      key={scopedPlan.id}
+      plan={scopedPlan}
+      plans={workspace.plans}
+      state={planState}
+      mode={
+        overviewPlan
+          ? "overview"
+          : dependenciesOpen
+            ? "dependencies"
+            : workspace.layout
+      }
+      onModeChange={setPlanMode}
+      onShowTicketView={() => setPlanView("tickets")}
+      compact={besideList}
+      controls={
+        <PlanListControls workspace={workspace} filtersMenu={filtersMenu} />
+      }
+    />
+  );
   return (
     <Visibility hidden={hidden}>
       <div
@@ -365,29 +399,7 @@ export function TicketWorkspaceView({
         hidden={hidden}
         data-plan={scopedPlan ? "" : undefined}
       >
-        {scopedPlan && !inboxMode && (
-          <PlanHeader
-            key={scopedPlan.id}
-            plan={scopedPlan}
-            plans={workspace.plans}
-            state={planState}
-            mode={
-              overviewPlan
-                ? "overview"
-                : dependenciesOpen
-                  ? "dependencies"
-                  : workspace.layout
-            }
-            onModeChange={setPlanMode}
-            onShowTicketView={() => setPlanView("tickets")}
-            controls={
-              <PlanListControls
-                workspace={workspace}
-                filtersMenu={filtersMenu}
-              />
-            }
-          />
-        )}
+        {!besideList && planHeader}
         {dependenciesOpen && (
           <PlanFlow
             key={`flow:${scopedPlan.id}`}
@@ -431,7 +443,9 @@ export function TicketWorkspaceView({
               ? inboxSplit.defaultLayout
               : splitMode === "board"
                 ? (boardSplit.defaultLayout ?? BOARD_SPLIT)
-                : listSplit.defaultLayout
+                : splitMode === "plan"
+                  ? planSplit.defaultLayout
+                  : listSplit.defaultLayout
           }
           onLayoutChanged={(layout, meta) => {
             const mode = activeSplit.current;
@@ -443,7 +457,9 @@ export function TicketWorkspaceView({
                 ? inboxSplit
                 : mode === "board"
                   ? boardSplit
-                  : listSplit
+                  : mode === "plan"
+                    ? planSplit
+                    : listSplit
               ).onLayoutChanged(layout, meta);
           }}
           hidden={hidden || Boolean(dependenciesOpen && !inboxMode)}
@@ -457,7 +473,7 @@ export function TicketWorkspaceView({
                 ? 480
                 : undefined
             }
-            defaultSize={inboxMode ? 392 : 360}
+            defaultSize={LIST_WIDTH[splitMode]}
           >
             {inbox ??
               (overviewPlan ? (
@@ -489,6 +505,7 @@ export function TicketWorkspaceView({
                   planState={planState}
                   projectNotice={projectNotice}
                   {...(scopedPlan && { filtersMenu })}
+                  planHeader={besideList ? planHeader : null}
                   onCreate={onCreate}
                   onOpen={(reference) => {
                     if (workspace.layout === "board")
