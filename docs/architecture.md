@@ -800,9 +800,10 @@ the claim through confirmed exit. The lock is outside the checkout. Per-child
 markers let a later desktop detect processes that survived the host. The host
 tracks the Claude bridge, which reserves a separate marker just before starting
 native Claude Code. The bridge publishes the native PID and retires its marker
-after confirmed exit or launch refusal. On Linux and macOS a marker with a boot
-ID can be retired when the same host has rebooted. Unknown process evidence
-otherwise continues to block removal.
+after confirmed exit or launch refusal. For a standard Codex npm installation,
+worktree sessions supervise its native app-server directly. On Linux and macOS
+a marker with a boot ID can be retired when the same host has rebooted.
+Unknown process evidence otherwise continues to block removal.
 
 Worktree storage uses the same ownership records, including archived Projects.
 The desktop reads measurements on a background worker. Core measures regular
@@ -814,10 +815,13 @@ Removal reviews check the repository's linked registration, filesystem
 boundaries, Git activity and index, and the files Git reports as ignored. The
 review proves the checkout and current branch at a specific commit. The core records removal intent under the exclusive usage claim. It compares
 a final filesystem snapshot, including ignored regular file contents, after
-the Git checks and just before running Git's standard worktree removal. After
-interruption it verifies that the exact checkout path, administration directory
-and Git registration are all absent before completing the removal receipt.
-That receipt still holds the original checkout path and Chat attribution.
+the Git checks and just before running Git's standard worktree removal. The
+removal marker protects the checkout while Git may still be running after the
+desktop exits. Recovery completes the receipt after verifying that the checkout
+path, administration directory, and Git registration are all absent. If Git
+removed the registration but left files, Storage directs the person to review
+and move the remaining folder before checking again. The receipt retains the
+original checkout path and Chat attribution.
 Git's own removal check covers tracked changes and unignored files. Programs
 outside ticketd can still change ignored files between the final scan and Git
 removal, so stop those programs before reviewing the checkout.
