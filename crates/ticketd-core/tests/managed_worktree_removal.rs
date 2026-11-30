@@ -385,6 +385,39 @@ fn removal_rechecks_ignored_paths_branch_and_worktree_use() {
 }
 
 #[test]
+fn removal_requires_review_when_ignored_bytes_change_at_the_same_size_and_edit_time() {
+    use std::fs::{self, FileTimes};
+    let temp = TempDir::new().unwrap();
+    let (workspace, source, checkout) = removal_fixture(&temp);
+    fs::write(source.join(".git/info/exclude"), "dist/\n").unwrap();
+    fs::create_dir(checkout.path.join("dist")).unwrap();
+    let file = checkout.path.join("dist/output");
+    fs::write(&file, "first").unwrap();
+    let modified = fs::metadata(&file).unwrap().modified().unwrap();
+    let review = workspace
+        .preview_managed_worktree_removal(checkout.id)
+        .unwrap()
+        .review
+        .unwrap();
+
+    fs::write(&file, "later").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_times(FileTimes::new().set_modified(modified))
+        .unwrap();
+    assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), modified);
+    assert_eq!(
+        workspace
+            .remove_managed_worktree(checkout.id, &review, true)
+            .unwrap(),
+        WorktreeRemovalOutcome::ReviewAgain
+    );
+    assert_eq!(fs::read_to_string(file).unwrap(), "later");
+}
+
+#[test]
 fn removal_explains_local_changes_operations_and_lost_identity() {
     let temp = TempDir::new().unwrap();
     let (workspace, source, checkout) = removal_fixture(&temp);
@@ -450,7 +483,7 @@ fn removal_explains_local_changes_operations_and_lost_identity() {
 #[cfg(unix)]
 #[test]
 fn removal_reports_git_refusal_and_can_retry_after_a_fresh_review() {
-    use std::{env, fs, os::unix::fs::PermissionsExt};
+    use std::{env, fs};
 
     const FIXTURE_ROOT: &str = "TICKETD_TEST_WORKTREE_REMOVAL_RACE";
     if let Some(root) = env::var_os(FIXTURE_ROOT) {
@@ -484,13 +517,10 @@ fn removal_reports_git_refusal_and_can_retry_after_a_fresh_review() {
         return;
     }
 
-    // Wrap just this test's Git subprocess. The wrapper introduces a file
-    // after ticketd's last check, then real Git decides whether removal is safe.
-    let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
-    let git = root.join("git");
-    fs::write(
-        &git,
+    // Real Git checks for untracked data that arrives after ticketd's last scan.
+    run_with_git_wrapper(
+        "removal_reports_git_refusal_and_can_retry_after_a_fresh_review",
+        FIXTURE_ROOT,
         r#"#!/bin/sh
 previous=
 operation=
@@ -510,9 +540,72 @@ if [ "$operation" = remove ] && [ ! -e "$TICKETD_TEST_WORKTREE_REMOVAL_RACE/atte
 fi
 exec "$TICKETD_TEST_REMOVAL_REAL_GIT" "$@"
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(git, fs::Permissions::from_mode(0o755)).unwrap();
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn removal_requires_review_for_ignored_data_that_arrives_during_git_checks() {
+    use std::{env, fs};
+    const FIXTURE_ROOT: &str = "TICKETD_TEST_LATE_IGNORED_ROOT";
+    if let Some(root) = env::var_os(FIXTURE_ROOT) {
+        let root = Path::new(&root);
+        let temp = TempDir::new_in(root).unwrap();
+        let (workspace, source, checkout) = removal_fixture(&temp);
+        fs::write(source.join(".git/info/exclude"), "dist/\n").unwrap();
+        fs::create_dir(checkout.path.join("dist")).unwrap();
+        fs::write(checkout.path.join("dist/first"), "reviewed").unwrap();
+        let preview = workspace
+            .preview_managed_worktree_removal(checkout.id)
+            .unwrap();
+        assert_eq!(preview.ignored_paths, ["dist/"]);
+        fs::write(root.join("armed"), checkout.path.to_str().unwrap()).unwrap();
+        assert_eq!(
+            workspace
+                .remove_managed_worktree(checkout.id, &preview.review.unwrap(), true)
+                .unwrap(),
+            WorktreeRemovalOutcome::ReviewAgain
+        );
+        assert_eq!(
+            fs::read_to_string(checkout.path.join("dist/late")).unwrap(),
+            "new data"
+        );
+        return;
+    }
+
+    run_with_git_wrapper(
+        "removal_requires_review_for_ignored_data_that_arrives_during_git_checks",
+        FIXTURE_ROOT,
+        r#"#!/bin/sh
+case " $* " in
+    *" status --porcelain=v1 "*)
+        armed="$TICKETD_TEST_LATE_IGNORED_ROOT/armed"
+        if [ -f "$armed" ]; then
+            "$TICKETD_TEST_REMOVAL_REAL_GIT" "$@" || exit $?
+            checkout=$(cat "$armed") || exit 2
+            case "$checkout" in
+                "$TICKETD_TEST_LATE_IGNORED_ROOT"/*) ;;
+                *) exit 2 ;;
+            esac
+            rm "$armed"
+            printf "new data" > "$checkout/dist/late"
+            exit $?
+        fi
+        ;;
+esac
+exec "$TICKETD_TEST_REMOVAL_REAL_GIT" "$@"
+"#,
+    );
+}
+
+#[cfg(unix)]
+fn run_with_git_wrapper(test: &str, fixture_root: &str, script: &str) {
+    use std::{env, fs, os::unix::fs::PermissionsExt};
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let wrapper = root.join("git");
+    fs::write(&wrapper, script).unwrap();
+    fs::set_permissions(wrapper, fs::Permissions::from_mode(0o755)).unwrap();
     let original_path = env::var_os("PATH").unwrap();
     let path =
         env::join_paths(std::iter::once(root.clone()).chain(env::split_paths(&original_path)))
@@ -524,12 +617,9 @@ exec "$TICKETD_TEST_REMOVAL_REAL_GIT" "$@"
     assert!(real_git.status.success());
     let real_git = String::from_utf8(real_git.stdout).unwrap();
     let outcome = Command::new(env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "removal_reports_git_refusal_and_can_retry_after_a_fresh_review",
-        ])
+        .args(["--exact", test])
         .env("PATH", path)
-        .env(FIXTURE_ROOT, &root)
+        .env(fixture_root, &root)
         .env("TICKETD_TEST_REMOVAL_REAL_GIT", real_git.trim_end())
         .output()
         .unwrap();

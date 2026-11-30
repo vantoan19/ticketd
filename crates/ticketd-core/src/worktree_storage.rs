@@ -38,7 +38,7 @@ fn nul_paths(output: &[u8]) -> impl Iterator<Item = &[u8]> {
         .filter(|path| !path.is_empty())
 }
 
-fn git_path(path: &Path) -> Option<Vec<u8>> {
+pub(super) fn git_path(path: &Path) -> Option<Vec<u8>> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
@@ -105,8 +105,11 @@ pub(super) fn measure(root: &Path) -> WorktreeStorageMeasurement {
             path.file_name()
                 .is_none_or(|name| !name.eq_ignore_ascii_case(".git"))
         },
+        |_| false,
         |path, entry| match entry {
-            boundary::Entry::File { bytes, modified } => {
+            boundary::Entry::File {
+                bytes, modified, ..
+            } => {
                 size_complete &= size.checked_add(bytes).is_some();
                 size = size.saturating_add(bytes);
                 if let Ok(tracked) = &tracked {

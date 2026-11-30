@@ -1,12 +1,19 @@
 //! Visit a checkout's own entries without descending through filesystem boundaries.
 
-use std::{io, path::Path};
+use std::{
+    fs::File,
+    io::{self, Read},
+    path::Path,
+};
+
+use sha2::{Digest, Sha256};
 
 pub(crate) enum Entry {
     Directory,
     File {
         bytes: u64,
         modified: Option<(i64, u32)>,
+        contents: Option<[u8; 32]>,
     },
     Symlink,
     #[cfg(windows)]
@@ -30,6 +37,7 @@ mod native {
         relative: &Path,
         boundary: &Mount,
         include: &impl Fn(&Path) -> bool,
+        hash_file: &impl Fn(&Path) -> bool,
         visit: &mut impl FnMut(&Path, Entry),
     ) -> io::Result<()> {
         for entry in Dir::read_from(dir)? {
@@ -48,12 +56,26 @@ mod native {
             if !include(&path) {
                 continue;
             }
-            let kind = classify(dir, name, boundary).unwrap_or(Entry::Unreadable);
+            let mut kind = classify(dir, name, boundary).unwrap_or(Entry::Unreadable);
+            if let Entry::File {
+                bytes,
+                ref mut contents,
+                ..
+            } = kind
+                && hash_file(&path)
+            {
+                match open_regular(dir, name, boundary)
+                    .and_then(|mut file| digest_contents(&mut file, bytes))
+                {
+                    Ok(digest) => *contents = Some(digest),
+                    Err(_) => kind = Entry::Unreadable,
+                }
+            }
             if matches!(kind, Entry::Directory) {
                 match child_directory(dir, name, boundary) {
                     Ok(Some(child)) => {
                         visit(&path, kind);
-                        if scan(&child, &path, boundary, include, visit).is_err() {
+                        if scan(&child, &path, boundary, include, hash_file, visit).is_err() {
                             visit(&path, Entry::Unreadable);
                         }
                     }
@@ -74,6 +96,11 @@ mod native {
         Ok(child_directory(&parent, &name, &root_mount(&parent)?)?.is_some())
     }
 
+    const FILE_FLAGS: OFlags = OFlags::RDONLY
+        .union(OFlags::NOFOLLOW)
+        .union(OFlags::NONBLOCK)
+        .union(OFlags::CLOEXEC);
+
     const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
         .union(OFlags::DIRECTORY)
         .union(OFlags::NOFOLLOW)
@@ -82,11 +109,19 @@ mod native {
     pub(super) fn walk(
         root: &Path,
         include: impl Fn(&Path) -> bool,
+        hash_file: impl Fn(&Path) -> bool,
         mut visit: impl FnMut(&Path, Entry),
     ) -> io::Result<()> {
         let dir = std::fs::File::from(fs::open(root, DIRECTORY_FLAGS, Mode::empty())?);
         let mount = root_mount(&dir)?;
-        scan(&dir, Path::new(""), &mount, &include, &mut visit)
+        scan(
+            &dir,
+            Path::new(""),
+            &mount,
+            &include,
+            &hash_file,
+            &mut visit,
+        )
     }
 
     #[cfg(target_os = "linux")]
@@ -126,6 +161,7 @@ mod native {
         Ok(match FileType::from_raw_mode(stat.stx_mode.into()) {
             FileType::RegularFile if stat.stx_mask & Flags::SIZE.bits() != 0 => Entry::File {
                 bytes: stat.stx_size,
+                contents: None,
                 modified: (stat.stx_mask & Flags::MTIME.bits() != 0)
                     .then_some((stat.stx_mtime.tv_sec, stat.stx_mtime.tv_nsec)),
             },
@@ -134,6 +170,18 @@ mod native {
             FileType::Symlink => Entry::Symlink,
             _ => Entry::Special,
         })
+    }
+
+    #[cfg(target_os = "linux")]
+    fn open_regular(dir: &File, name: &CStr, _mount: &Mount) -> io::Result<File> {
+        Ok(fs::openat2(
+            dir,
+            name,
+            FILE_FLAGS,
+            Mode::empty(),
+            fs::ResolveFlags::NO_XDEV | fs::ResolveFlags::NO_SYMLINKS,
+        )?
+        .into())
     }
 
     #[cfg(target_os = "linux")]
@@ -179,6 +227,7 @@ mod native {
         Ok(match FileType::from_raw_mode(stat.st_mode) {
             FileType::RegularFile => Entry::File {
                 bytes: u64::try_from(stat.st_size).map_err(io::Error::other)?,
+                contents: None,
                 modified: u32::try_from(stat.st_mtime_nsec)
                     .ok()
                     .map(|nanos| (stat.st_mtime, nanos)),
@@ -187,6 +236,16 @@ mod native {
             FileType::Symlink => Entry::Symlink,
             _ => Entry::Special,
         })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn open_regular(dir: &File, name: &CStr, mount: &Mount) -> io::Result<File> {
+        let file = File::from(fs::openat(dir, name, FILE_FLAGS, Mode::empty())?);
+        let file_mount = root_mount(&file)?;
+        if file_mount.filesystem.filesystem_id() != mount.filesystem.filesystem_id() {
+            return Err(io::Error::other("the file crossed a filesystem boundary"));
+        }
+        Ok(file)
     }
 
     #[cfg(target_os = "macos")]
@@ -213,6 +272,8 @@ mod native {
     };
 
     const REPARSE_POINT: u32 = 0x400;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_SHARE_READ: u32 = 1;
 
     fn volume(path: &Path) -> io::Result<u64> {
         match file_id::get_high_res_file_id(path)? {
@@ -235,8 +296,6 @@ mod native {
 
     fn open_directory(path: &Path) -> io::Result<File> {
         const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        const FILE_SHARE_READ: u32 = 1;
         const FILE_SHARE_WRITE: u32 = 2;
         // Keep a handle without FILE_SHARE_DELETE while enumerating the path,
         // so its ancestor cannot be renamed and replaced by a junction.
@@ -252,6 +311,18 @@ mod native {
         Ok(dir)
     }
 
+    fn open_regular(path: &Path) -> io::Result<File> {
+        let file = File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        if file.metadata()?.file_attributes() & REPARSE_POINT != 0 {
+            return Err(io::Error::other("expected an ordinary file"));
+        }
+        Ok(file)
+    }
+
     fn classify(metadata: &Metadata) -> Entry {
         if metadata.file_type().is_symlink() {
             Entry::Symlink
@@ -262,6 +333,7 @@ mod native {
         } else if metadata.is_file() {
             Entry::File {
                 bytes: metadata.len(),
+                contents: None,
                 modified: metadata.modified().ok().and_then(|_| {
                     // FILETIME uses 100 ns ticks since 1601, including times before 1970.
                     const UNIX_EPOCH_SECONDS: i64 = 11_644_473_600;
@@ -281,6 +353,7 @@ mod native {
         relative: &Path,
         mounted_volume: u64,
         include: &impl Fn(&Path) -> bool,
+        hash_file: &impl Fn(&Path) -> bool,
         visit: &mut impl FnMut(&Path, Entry),
     ) -> io::Result<()> {
         let path = root.join(relative);
@@ -304,9 +377,21 @@ mod native {
             match fs::symlink_metadata(entry.path()).as_ref().map(classify) {
                 Ok(Entry::Directory) => {
                     visit(&child, Entry::Directory);
-                    if scan(root, &child, mounted_volume, include, visit).is_err() {
+                    if scan(root, &child, mounted_volume, include, hash_file, visit).is_err() {
                         visit(&child, Entry::Unreadable);
                     }
+                }
+                Ok(Entry::File {
+                    bytes, modified, ..
+                }) if hash_file(&child) => {
+                    let kind = open_regular(&entry.path())
+                        .and_then(|mut file| digest_contents(&mut file, bytes))
+                        .map_or(Entry::Unreadable, |digest| Entry::File {
+                            bytes,
+                            modified,
+                            contents: Some(digest),
+                        });
+                    visit(&child, kind);
                 }
                 Ok(kind) => visit(&child, kind),
                 Err(_) => visit(&child, Entry::Unreadable),
@@ -318,20 +403,50 @@ mod native {
     pub(super) fn walk(
         root: &Path,
         include: impl Fn(&Path) -> bool,
+        hash_file: impl Fn(&Path) -> bool,
         mut visit: impl FnMut(&Path, Entry),
     ) -> io::Result<()> {
         let _dir = open_directory(root)?;
         let mounted_volume = volume(root)?;
-        scan(root, Path::new(""), mounted_volume, &include, &mut visit)
+        scan(
+            root,
+            Path::new(""),
+            mounted_volume,
+            &include,
+            &hash_file,
+            &mut visit,
+        )
     }
 }
 
 pub(crate) fn walk(
     root: &Path,
     include: impl Fn(&Path) -> bool,
+    hash_file: impl Fn(&Path) -> bool,
     visit: impl FnMut(&Path, Entry),
 ) -> io::Result<()> {
-    native::walk(root, include, visit)
+    native::walk(root, include, hash_file, visit)
+}
+
+fn digest_contents(file: &mut File, length: u64) -> io::Result<[u8; 32]> {
+    let before = file.metadata()?;
+    if !before.is_file() || before.len() != length {
+        return Err(io::Error::other("the file changed before it could be read"));
+    }
+    let mut digest = Sha256::new();
+    let count = io::copy(&mut file.take(length.saturating_add(1)), &mut digest)?;
+    let after = file.metadata()?;
+    if count != length || before.modified()? != after.modified()? {
+        return Err(io::Error::other("the file changed while it was being read"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (before.ctime(), before.ctime_nsec()) != (after.ctime(), after.ctime_nsec()) {
+            return Err(io::Error::other("the file changed while it was being read"));
+        }
+    }
+    Ok(digest.finalize().into())
 }
 
 fn parent_and_name(root: &Path) -> io::Result<(&Path, &std::ffi::OsStr)> {

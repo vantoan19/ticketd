@@ -1,6 +1,7 @@
 //! A fresh review authorizes removal of one verified, idle checkout.
 
 use std::{
+    collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
     process::Command,
@@ -17,7 +18,10 @@ use super::{
 };
 use crate::{
     Error, Workspace,
-    worktree_storage::boundary::{self, Entry},
+    worktree_storage::{
+        self,
+        boundary::{self, Entry},
+    },
 };
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -66,7 +70,16 @@ impl Workspace {
         id: Uuid,
     ) -> Result<WorktreeRemovalPreview, Error> {
         let stored = self.removal_record(id)?;
-        let mut preview = self.inspect_removal(&stored)?;
+        let (mut preview, git_review) = self.inspect_removal(&stored)?;
+        if let Some(git_review) = git_review {
+            match git_review.fingerprint(&stored) {
+                Ok((size, review)) => {
+                    preview.size_bytes = Some(size);
+                    preview.review = Some(review);
+                }
+                Err(blocker) => preview.blocker = Some(blocker),
+            }
+        }
         if preview.blocker.is_none() {
             match self.managed_worktree_in_use(id) {
                 Ok(false) => {}
@@ -121,41 +134,31 @@ impl Workspace {
         if let Some(branch) = self.finish_removal_if_absent(&mut stored)? {
             return Ok(WorktreeRemovalOutcome::Removed { branch });
         }
-        let preview = self.inspect_removal(&stored)?;
-        if preview.blocker.is_some() || preview.review.as_deref() != Some(review) {
+        let (preview, Some(git_review)) = self.inspect_removal(&stored)? else {
             return Ok(WorktreeRemovalOutcome::ReviewAgain);
-        }
-        if !preview.ignored_paths.is_empty() && !acknowledge_ignored {
+        };
+        // Save intent before Git can remove the checkout or its administration data.
+        stored.creation.removing_branch = preview.branch;
+        self.save_removal_receipt(&stored)?;
+
+        // Git's own safety check excludes ignored files. Check reviewed file data
+        // after the last Git probe and receipt write, with the usage claim held.
+        let fresh = git_review
+            .fingerprint(&stored)
+            .is_ok_and(|(_, fingerprint)| fingerprint == review);
+        if !fresh || (!git_review.ignored.is_empty() && !acknowledge_ignored) {
+            stored.creation.removing_branch = None;
+            self.save_removal_receipt(&stored)?;
+            if !fresh {
+                return Ok(WorktreeRemovalOutcome::ReviewAgain);
+            }
             return Err(error(
                 "acknowledge the ignored files before removing this worktree",
             ));
         }
-        let (Some(branch), Some(commit)) = (preview.branch, preview.commit) else {
-            return Ok(WorktreeRemovalOutcome::ReviewAgain);
-        };
-        let path = &stored.worktree.path;
-        let reference = format!("refs/heads/{branch}");
-        if stored.worktree.availability(&stored.creation) != WorktreeAvailability::Available
-            || current_ref(path, "HEAD")?.as_deref() != Some(reference.as_str())
-            || resolve_commit(path, "HEAD")? != commit
-            || git_registration(&stored.creation, path)
-                .ok()
-                .flatten()
-                .is_none_or(|entry| {
-                    entry.locked
-                        || entry.branch.as_deref() != Some(reference.as_bytes())
-                        || entry.commit.as_deref() != Some(commit.as_bytes())
-                })
-            || check_git_activity(&stored.creation, &reference).is_err()
-        {
-            return Ok(WorktreeRemovalOutcome::ReviewAgain);
-        }
-        // Save intent before Git can remove the checkout or its administration data.
-        stored.creation.removing_branch = Some(branch);
-        self.save_removal_receipt(&stored)?;
         let result = repo_git(&stored.creation)
             .args(["worktree", "remove", "--"])
-            .arg(crate::restore::reported_path(path.clone()))
+            .arg(crate::restore::reported_path(stored.worktree.path.clone()))
             .output()
             .map_err(|cause| error(format!("could not run Git to remove the worktree: {cause}")))?;
         if let Some(branch) = self.finish_removal_if_absent(&mut stored)? {
@@ -234,7 +237,10 @@ impl Workspace {
             .ok_or_else(|| error("the worktree is no longer recorded"))
     }
 
-    fn inspect_removal(&self, stored: &StoredWorktree) -> Result<WorktreeRemovalPreview, Error> {
+    fn inspect_removal(
+        &self,
+        stored: &StoredWorktree,
+    ) -> Result<(WorktreeRemovalPreview, Option<GitReview>), Error> {
         let mut preview = WorktreeRemovalPreview {
             path: stored.worktree.path.clone(),
             branch: None,
@@ -249,7 +255,11 @@ impl Workspace {
         let available = stored.ready
             && self.worktree_root_path()?.canonicalize().ok().as_deref() == preview.path.parent();
         preview.blocker = match stored.worktree.availability(&stored.creation) {
-            WorktreeAvailability::Available if available => inspect_git(stored, &mut preview).err(),
+            WorktreeAvailability::Available if available => match inspect_git(stored, &mut preview)
+            {
+                Ok(git_review) => return Ok((preview, Some(git_review))),
+                Err(blocker) => Some(blocker),
+            },
             WorktreeAvailability::Available | WorktreeAvailability::Unverified => {
                 Some(WorktreeRemovalBlocker::Unverified)
             }
@@ -257,7 +267,7 @@ impl Workspace {
             WorktreeAvailability::Moved => Some(WorktreeRemovalBlocker::Moved),
             WorktreeAvailability::Removed => Some(WorktreeRemovalBlocker::Removed),
         };
-        Ok(preview)
+        Ok((preview, None))
     }
 }
 
@@ -289,7 +299,7 @@ fn absent(path: &Path) -> io::Result<bool> {
 fn inspect_git(
     stored: &StoredWorktree,
     preview: &mut WorktreeRemovalPreview,
-) -> Result<(), WorktreeRemovalBlocker> {
+) -> Result<GitReview, WorktreeRemovalBlocker> {
     use WorktreeRemovalBlocker::{
         DetachedHead, FilesystemBoundary, GitLocked, GitUnavailable, LocalChanges, Unverified,
     };
@@ -297,7 +307,8 @@ fn inspect_git(
     if !boundary::is_on_parent_mount(root).map_err(|_| FilesystemBoundary)? {
         return Err(FilesystemBoundary);
     }
-    let (size, files) = filesystem_state(root)?;
+    // Guard Git itself against unexpected mounts and nested Git metadata.
+    let (size, _) = filesystem_state(root, &HashSet::new())?;
     preview.size_bytes = Some(size);
     let registration = git_registration(&stored.creation, root)
         .map_err(|_| GitUnavailable)?
@@ -348,7 +359,7 @@ fn inspect_git(
     let mut clean = true;
     for entry in nul_records(&git.stdout).ok_or(GitUnavailable)? {
         if let Some(path) = entry.strip_prefix(b"!! ") {
-            ignored.push(path);
+            ignored.push(path.to_vec());
         } else {
             clean = false;
         }
@@ -363,20 +374,48 @@ fn inspect_git(
     if resolve_commit(root, &reference).map_err(|_| GitUnavailable)? != commit {
         return Err(Unverified);
     }
-    let mut review = Sha256::new();
-    review.update(stored.worktree.id.as_bytes());
-    review.update(root.as_os_str().as_encoded_bytes());
-    review.update([0]);
-    review.update(reference.as_bytes());
-    review.update([0]);
-    review.update(commit.as_bytes());
-    review.update(files);
-    for path in ignored {
-        review.update(path);
+    Ok(GitReview {
+        reference,
+        commit,
+        ignored,
+    })
+}
+
+struct GitReview {
+    reference: String,
+    commit: String,
+    ignored: Vec<Vec<u8>>,
+}
+
+impl GitReview {
+    fn fingerprint(
+        &self,
+        stored: &StoredWorktree,
+    ) -> Result<(u64, String), WorktreeRemovalBlocker> {
+        use WorktreeRemovalBlocker::{FilesystemBoundary, Unverified};
+        let root = &stored.worktree.path;
+        if !boundary::is_on_parent_mount(root).map_err(|_| FilesystemBoundary)? {
+            return Err(FilesystemBoundary);
+        }
+        let ignored = self.ignored.iter().map(Vec::as_slice).collect();
+        let (size, files) = filesystem_state(root, &ignored)?;
+        if !stored.worktree.still_at_original_folder(&stored.creation) {
+            return Err(Unverified);
+        }
+        let mut review = Sha256::new();
+        review.update(stored.worktree.id.as_bytes());
+        review.update(root.as_os_str().as_encoded_bytes());
         review.update([0]);
+        review.update(self.reference.as_bytes());
+        review.update([0]);
+        review.update(self.commit.as_bytes());
+        review.update(files);
+        for path in &self.ignored {
+            review.update(path);
+            review.update([0]);
+        }
+        Ok((size, format!("{:x}", review.finalize())))
     }
-    preview.review = Some(format!("{:x}", review.finalize()));
-    Ok(())
 }
 
 struct Registration {
@@ -514,7 +553,10 @@ fn display_path(path: &[u8]) -> String {
     display
 }
 
-fn filesystem_state(root: &Path) -> Result<(u64, [u8; 32]), WorktreeRemovalBlocker> {
+fn filesystem_state(
+    root: &Path,
+    ignored: &HashSet<&[u8]>,
+) -> Result<(u64, [u8; 32]), WorktreeRemovalBlocker> {
     use WorktreeRemovalBlocker::FilesystemBoundary;
     let mut size = 0_u64;
     let mut entries = Vec::new();
@@ -523,6 +565,7 @@ fn filesystem_state(root: &Path) -> Result<(u64, [u8; 32]), WorktreeRemovalBlock
     boundary::walk(
         root,
         |path| !path.ancestors().skip(1).any(is_git_entry),
+        |path| !ignored.is_empty() && !is_git_entry(path) && ignored_file(path, ignored),
         |path, entry| {
             if is_git_entry(path) {
                 if path == Path::new(".git") {
@@ -538,11 +581,15 @@ fn filesystem_state(root: &Path) -> Result<(u64, [u8; 32]), WorktreeRemovalBlock
                 Entry::File {
                     bytes,
                     modified: Some((seconds, nanos)),
+                    contents,
                 } => {
                     digest.update(b"file");
                     digest.update(bytes.to_le_bytes());
                     digest.update(seconds.to_le_bytes());
                     digest.update(nanos.to_le_bytes());
+                    if let Some(contents) = contents {
+                        digest.update(contents);
+                    }
                     if let Some(total) = size.checked_add(bytes) {
                         size = total;
                     } else {
@@ -577,6 +624,17 @@ fn filesystem_state(root: &Path) -> Result<(u64, [u8; 32]), WorktreeRemovalBlock
         digest.update(entry);
     }
     Ok((size, digest.finalize().into()))
+}
+
+fn ignored_file(path: &Path, ignored: &HashSet<&[u8]>) -> bool {
+    let Some(path) = worktree_storage::git_path(path) else {
+        return true;
+    };
+    ignored.contains(path.as_slice())
+        || path
+            .iter()
+            .enumerate()
+            .any(|(index, &byte)| byte == b'/' && ignored.contains(&path[..=index]))
 }
 
 fn is_git_entry(path: &Path) -> bool {
