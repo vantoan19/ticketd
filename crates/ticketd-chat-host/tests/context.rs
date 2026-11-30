@@ -76,7 +76,7 @@ fn the_reference_names_current_records_and_how_to_fetch_them_without_their_conte
         "Run it by that name, never by a path",
         "`ticketd skills get chat`",
         "Read the linked records before starting",
-        "write progress back",
+        "Follow the Chat's workflow guide",
         "`--agent codex`",
         "- Ticket T-KQ1 \"First title\": `ticketd show T-KQ1`",
         &format!(
@@ -146,6 +146,8 @@ fn the_reference_names_current_records_and_how_to_fetch_them_without_their_conte
 fn a_chat_without_links_still_gets_the_operating_guidance() {
     let block = context::agent_context(&cli(), "claude-code", &[]);
     assert!(block.contains("`ticketd skills get chat`"), "{block}");
+    assert!(block.contains("Follow the Chat's workflow guide and the current topic instructions for tracking work, reporting and updating tickets."), "{block}");
+    assert!(block.contains("`--agent claude-code`"), "{block}");
     assert!(
         block.contains("Before working on tickets, updates, Documents, files, evidence or Plans, run `ticketd instructions <topic>`."),
         "{block}"
