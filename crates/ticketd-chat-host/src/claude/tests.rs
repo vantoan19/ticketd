@@ -28,6 +28,10 @@ use crate::{
     Submission, SubmissionId, SubmissionKind, UsageState,
 };
 
+#[cfg(unix)]
+#[path = "../../../ticketd-core/tests/support/worktree_git.rs"]
+mod worktree_git;
+
 const GENERATION: RuntimeGeneration = RuntimeGeneration(7);
 const CLAUDE: &str = "/opt/claude/bin/claude";
 
@@ -792,15 +796,7 @@ async fn a_native_claude_process_blocks_removal_after_the_bridge_is_lost() {
             "first",
         ],
     ] {
-        assert!(
-            Command::new("git")
-                .args(args)
-                .current_dir(&source)
-                .output()
-                .unwrap()
-                .status
-                .success()
-        );
+        worktree_git::git(&source, args);
     }
     let db = temp.path().join("workspace.sqlite3");
     let mut workspace = Workspace::open(&db).unwrap();
@@ -902,25 +898,14 @@ async fn a_native_claude_process_blocks_removal_after_the_bridge_is_lost() {
     let _removal = workspace
         .claim_managed_worktree_removal(checkout.id)
         .unwrap();
-    assert!(
-        Command::new("git")
-            .args(["worktree", "remove"])
-            .arg(&checkout.path)
-            .current_dir(&source)
-            .output()
-            .unwrap()
-            .status
-            .success()
+    worktree_git::git(
+        &source,
+        &["worktree", "remove", "--", checkout.path.to_str().unwrap()],
     );
     assert!(!checkout.path.exists());
-    assert!(
-        Command::new("git")
-            .args(["show-ref", "--verify", "refs/heads/ticketd/native"])
-            .current_dir(&source)
-            .output()
-            .unwrap()
-            .status
-            .success()
+    worktree_git::git(
+        &source,
+        &["show-ref", "--verify", "refs/heads/ticketd/native"],
     );
 }
 

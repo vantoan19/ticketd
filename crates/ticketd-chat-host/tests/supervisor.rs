@@ -37,6 +37,9 @@ use ticketd_core::{
     StepAction, Trigger, Workspace, WorkspaceSession,
 };
 
+#[path = "../../ticketd-core/tests/support/worktree_git.rs"]
+mod worktree_git;
+
 struct Fixture {
     _dir: tempfile::TempDir,
     path: PathBuf,
@@ -6274,16 +6277,7 @@ fn managed_checkout(core: &mut Workspace, root: &std::path::Path) -> ticketd_cor
             "first",
         ],
     ] {
-        let output = std::process::Command::new("git")
-            .current_dir(&source)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        worktree_git::git(&source, args);
     }
     core.create_project("Project", source.to_str().unwrap())
         .unwrap();

@@ -19,6 +19,9 @@ use crate::chat_view::BranchView;
 use super::*;
 use ticketd_chat_host::conditions::ChatProblemKind;
 
+#[path = "../../../../crates/ticketd-core/tests/support/worktree_git.rs"]
+mod worktree_git;
+
 struct Fixture {
     dir: tempfile::TempDir,
     fake: FakeAdapter,
@@ -5546,16 +5549,7 @@ fn init_worktree_project(source: &Path) {
             "first",
         ],
     ] {
-        let output = std::process::Command::new("git")
-            .current_dir(source)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        worktree_git::git(source, args);
     }
 }
 
@@ -5587,12 +5581,10 @@ done
     )
     .unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let configured = std::process::Command::new("git")
-        .current_dir(&source)
-        .args(["config", "core.hooksPath", hooks.to_str().unwrap()])
-        .status()
-        .unwrap();
-    assert!(configured.success());
+    worktree_git::git(
+        &source,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
 
     let mut input = f.input("Start in a new checkout");
     input.folder = Some(source.to_str().unwrap().to_owned());
