@@ -10,6 +10,12 @@ import { draftRetention, type DraftRetention } from "./api/attachments";
 import { invoke, isWorkspaceCode, toFailure } from "./api/bridge-failure";
 import { countsClient } from "./api/counts";
 import { RecoveryScreen } from "./recovery-screen";
+import { UpgradeScreen } from "./upgrade-screen";
+import {
+  isRunning,
+  useUpgradeScreen,
+  useWorkspaceUpgrade,
+} from "./upgrade-state";
 import { WindowBar } from "@/components/layout/WindowBar";
 import {
   clearWorkspaceFailure,
@@ -258,6 +264,10 @@ function RecoveryHost({ children }: { children: ReactNode }) {
   // A cutover action failed; shown beside its button.
   const [cutoverFailure, setCutoverFailure] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
+  const { upgrade, known: upgradeKnown } = useWorkspaceUpgrade();
+  const upgradeScreen = useUpgradeScreen(upgrade);
+  // The failed upgrade Retry was pressed on; a new failure has a higher revision.
+  const [retriedRevision, setRetriedRevision] = useState(-1);
   const [cutoverPending, setCutoverPending] = useState(false);
   useEffect(() => {
     let active = true;
@@ -427,21 +437,30 @@ function RecoveryHost({ children }: { children: ReactNode }) {
       active = false;
     };
   }, [attempt, setFailure]);
-  if (!recovery.ready && failure !== null)
+  const retryOpen = () => {
+    // A failed upgrade is remembered until Retry, so it is not repeated per read.
+    setRetriedRevision(upgrade?.revision ?? -1);
+    void invoke("retry_workspace_open")
+      .catch(() => {})
+      .then(() => {
+        setFailureState(null);
+        setAttempt((value) => value + 1);
+      });
+  };
+  // An upgrade or backup failure has its own screen; it replaces the generic
+  // one, which waits until the upgrade state is known so only one ever shows.
+  if (upgrade?.state === "failed" && upgrade.revision > retriedRevision)
+    return <UpgradeScreen upgrade={upgrade} onRetry={retryOpen} />;
+  if (upgradeScreen.shown && upgrade && isRunning(upgrade))
     return (
-      <RecoveryScreen
-        reason={failure}
-        onRetry={() => {
-          // A failed upgrade is remembered until Retry, so it is not repeated per read.
-          void invoke("retry_workspace_open")
-            .catch(() => {})
-            .then(() => {
-              setFailureState(null);
-              setAttempt((value) => value + 1);
-            });
-        }}
+      <UpgradeScreen
+        upgrade={upgrade}
+        leaving={upgradeScreen.leaving}
+        onRetry={retryOpen}
       />
     );
+  if (!recovery.ready && failure !== null && upgradeKnown)
+    return <RecoveryScreen reason={failure} onRetry={retryOpen} />;
   // The legacy-draft review is workspace-level and lasting, so it takes the
   // workspace band's anatomy at the top of the content panel (see
   // useDraftRecoveryNotices): one 40px line, never a card that pushes the
