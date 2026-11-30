@@ -3,11 +3,14 @@ import { useChatClient } from "@/features/chats/client";
 import { useChatFeature } from "@/features/chats/use-chats";
 import type { TicketAgent } from "@/features/chats/ticket-agents";
 
-/** One host projection for the ticket-scanning views. */
-export function useTicketAgentDigest(): ReadonlyMap<string, TicketAgent[]> {
+/** One host projection for the ticket-scanning views. Null until the host supplies one. */
+export function useTicketAgentDigest(): ReadonlyMap<
+  string,
+  TicketAgent[]
+> | null {
   const { overview } = useChatFeature();
   return useMemo(
-    () => new Map(overview.ticket_agents),
+    () => (overview.ticket_agents ? new Map(overview.ticket_agents) : null),
     [overview.ticket_agents],
   );
 }

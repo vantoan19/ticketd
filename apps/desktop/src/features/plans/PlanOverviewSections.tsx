@@ -73,7 +73,7 @@ export function PlanOverviewSections({
     const parent = ticket.parent?.reference;
     if (parent) subtickets.set(parent, (subtickets.get(parent) ?? 0) + 1);
     if (!ticket.id) continue;
-    const agents = liveTicketAgents(digest.get(ticket.id));
+    const agents = liveTicketAgents(digest?.get(ticket.id));
     if (!agents.length) continue;
     const requests = ticketAgentRequests(agents);
     liveWork.set(ticket.reference, { agents, requests });

@@ -207,7 +207,7 @@ export function TicketList({
   const attention = useInboxAttention();
   const digest = useTicketAgentDigest();
   const ticketChats = new Map<string, ChatSummary>();
-  for (const chat of attention?.chats ?? []) {
+  for (const chat of digest === null ? (attention?.chats ?? []) : []) {
     const signal = linkedTicketSignal(chat);
     if (!signal) continue;
     for (const { reference } of chat.tickets) {
@@ -447,7 +447,7 @@ export function TicketList({
             const primaryTag = tags?.primary;
             const agents = ticket.trashed
               ? []
-              : liveTicketAgents(digest.get(ticket.id));
+              : liveTicketAgents(digest?.get(ticket.id));
             const hasAgentSignal = agents.length > 0;
             const workPicker = hasAgentSignal && (
               <TicketAgentPicker

@@ -94,6 +94,7 @@ const BOARD_PAGE = 50;
 /** Terminal statuses fold to a 40px header until someone opens them. */
 const FOLDED_BY_DEFAULT = new Set(["Canceled", "Duplicate"]);
 const BoardTagDisplay = createContext(ticketTagDisplay());
+const NO_AGENTS: readonly TicketAgent[] = [];
 
 /**
  * The status board (DESIGN.md section 6, S5). Columns share the width
@@ -121,6 +122,8 @@ export function TicketBoard({
 }) {
   const { statusAction } = workspace;
   const digest = useTicketAgentDigest();
+  const agentsFor = (ticket: Ticket) =>
+    digest ? (digest.get(ticket.id) ?? NO_AGENTS) : undefined;
   const tagDisplay = useTicketTagDisplay(
     workspace.board.columns.some((column) =>
       column.tickets.some((ticket) => ticket.tags.length > 0),
@@ -478,7 +481,7 @@ export function TicketBoard({
             <BoardCard
               key={`${ticket.id}:${entering.serials.get(ticket.reference) ?? 0}`}
               ticket={ticket}
-              agents={digest.get(ticket.id)}
+              agents={agentsFor(ticket)}
               place={`${status}:${index}`}
               fresh={
                 workspace.board.fresh.has(ticket.id) ||
@@ -656,7 +659,7 @@ export function TicketBoard({
             <BoardCard
               copy
               ticket={drag.ticket}
-              agents={digest.get(drag.ticket.id)}
+              agents={agentsFor(drag.ticket)}
               {...scope}
               smooth={smooth}
               selected={false}
@@ -692,7 +695,7 @@ export function TicketBoard({
                 <BoardCard
                   copy
                   ticket={ticket}
-                  agents={digest.get(ticket.id)}
+                  agents={agentsFor(ticket)}
                   {...scope}
                   smooth={smooth}
                   selected={false}
@@ -804,9 +807,12 @@ const BoardCard = memo(function BoardCard({
   const now = useNow();
   const reminder = attention?.reminders.get(ticket.reference);
   const due = reminder && Date.parse(reminder) <= now;
-  const chats = attention?.chats.filter((chat) =>
-    chat.tickets.some((item) => item.reference === ticket.reference),
-  );
+  const chats =
+    agents === undefined
+      ? attention?.chats.filter((chat) =>
+          chat.tickets.some((item) => item.reference === ticket.reference),
+        )
+      : undefined;
   const workers = liveTicketAgents(agents);
   const requests = ticketAgentRequests(workers);
   const chat =

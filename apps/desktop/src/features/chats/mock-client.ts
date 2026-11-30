@@ -628,7 +628,13 @@ export function createMockChatClient(
       ).length,
       app_icon: rows.filter((row) => row.needs_you && !row.muted).length,
       working: all.filter((entry) => live(entry.chat)).length,
-      ticket_agents: [...ticketAgents].filter(([, agents]) => agents.length),
+      ...(seed.ticketAgents !== undefined || ticketAgents.size > 0
+        ? {
+            ticket_agents: [...ticketAgents].filter(
+              ([, agents]) => agents.length,
+            ),
+          }
+        : {}),
     };
   };
   const summary = (entry: Stored): ChatSummary => {
