@@ -968,13 +968,8 @@ function AppContent() {
   // The Ticket the Inbox selection is about, for the Inbox commands, and the
   // one the palette is acting on. Both share the open Ticket's read.
   const inboxReference =
-    view === "inbox" && inboxSelection
-      ? inboxSelection.kind === "entry"
-        ? inboxSelection.entry.reference
-        : inboxSelection.kind === "approval"
-          ? (inboxSelection.chat.tickets[0]?.reference ??
-            inboxSelection.chat.first_ticket)
-          : null
+    view === "inbox" && inboxSelection?.kind === "entry"
+      ? inboxSelection.entry.reference
       : null;
   // Undefined until read, null once the Ticket is gone.
   const inboxRecord = useTicket(inboxReference ?? null).value;
@@ -1140,14 +1135,7 @@ function AppContent() {
                                         inboxSelection.kind === "entry"
                                           ? inboxSelection.entry
                                           : null;
-                                      const chat =
-                                        inboxSelection.kind === "approval"
-                                          ? inboxSelection.chat
-                                          : null;
-                                      const reference =
-                                        entry?.reference ??
-                                        chat?.tickets[0]?.reference ??
-                                        chat?.first_ticket;
+                                      const reference = entry?.reference;
                                       const ticketReason =
                                         editingBlockedReason(
                                           workspaceProblem,
@@ -1191,21 +1179,35 @@ function AppContent() {
                                         : entry?.kind === "reminder"
                                           ? reminderActionReason
                                           : blocked;
-                                      const primaryLabel = chat
-                                        ? "Review in Chat"
-                                        : entry?.kind === "reminder"
+                                      const primaryLabel =
+                                        entry?.kind === "reminder"
                                           ? "Clear reminder"
                                           : entry?.kind === "status" &&
                                               entry.to_value === "In review"
                                             ? "Move to Done"
                                             : "Mark read";
+                                      const walking = [
+                                        {
+                                          id: "inbox-next" as const,
+                                          label: "Next Inbox entry",
+                                          disabledReason: null,
+                                          run: () => requestInboxAction("next"),
+                                        },
+                                        {
+                                          id: "inbox-previous" as const,
+                                          label: "Previous Inbox entry",
+                                          disabledReason: null,
+                                          run: () =>
+                                            requestInboxAction("previous"),
+                                        },
+                                      ];
+                                      // A Chat entry opens its Chat, which has no triage card.
+                                      if (!entry) return walking;
                                       return [
                                         {
                                           id: "inbox-primary" as const,
                                           label: primaryLabel,
-                                          disabledReason: chat
-                                            ? null
-                                            : primaryReason,
+                                          disabledReason: primaryReason,
                                           run: () =>
                                             requestInboxAction("primary"),
                                         },
@@ -1232,19 +1234,7 @@ function AppContent() {
                                           disabledReason: blocked,
                                           run: () => requestInboxAction("read"),
                                         },
-                                        {
-                                          id: "inbox-next" as const,
-                                          label: "Next Inbox entry",
-                                          disabledReason: null,
-                                          run: () => requestInboxAction("next"),
-                                        },
-                                        {
-                                          id: "inbox-previous" as const,
-                                          label: "Previous Inbox entry",
-                                          disabledReason: null,
-                                          run: () =>
-                                            requestInboxAction("previous"),
-                                        },
+                                        ...walking,
                                       ];
                                     })()
                                   : null

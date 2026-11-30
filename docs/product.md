@@ -468,6 +468,14 @@ changes, and relationship changes, with read and unread state and navigation to 
 change. Following and read state are personal, local preferences. Sync conflicts and
 due reminders also arrive here. CLI: `ticketd inbox`.
 
+The desktop Inbox also holds everything AI needs from the person under "Needs you":
+agent reviews, due reminders, and every Chat that is waiting, meaning an approval, a
+question, or a failure not yet seen. Chats count by the same rule as the Chats overview
+(active and archived Chats, never Trash), so the Inbox count and the Chat list never
+disagree. A Chat entry opens that Chat beside the list at its decision; a ticket entry
+opens its triage card. The sidebar's orange Inbox count equals the Needs you entries, and
+Chats shows only what is working and finished Chats not yet seen.
+
 ### References and contextual relationships
 
 References in descriptions and Activities are clickable, and each ticket lists incoming
