@@ -404,4 +404,14 @@ fn a_tracked_attempt_keeps_the_origin_of_its_first_activity() {
         )
         .unwrap();
     assert_eq!(replay, started);
+
+    let export = workspace.export().unwrap();
+    let exported_origin = export["record_origins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|fact| fact["id"] == origin.id.as_str())
+        .unwrap();
+    assert_eq!(exported_origin["record_id"], started.activity.id.as_str());
+    assert_eq!(exported_origin["work_action"], "start");
 }
