@@ -15999,3 +15999,99 @@ test("each Project keeps its own place, and a ticket trashed meanwhile drops out
     expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull(),
   );
 });
+
+test("Files comes back on Recent with its preview open, and a file deleted meanwhile drops out", async () => {
+  const user = userEvent.setup();
+  const file = {
+    id: "place-file",
+    display_name: "kept.txt",
+    original_filename: "kept.txt",
+    size_bytes: 17,
+    kind: "local_snapshot",
+    locator: "fixture/kept",
+    added_at: "2026-11-14T10:46:00Z",
+  };
+  let deleted = false;
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "browse_attachments")
+      return [attachmentBrowseFixture(file, "text")];
+    if (command === "attachment_preview") {
+      if (deleted) throw { code: "not_found", message: "no such file" };
+      return {
+        attachment: file,
+        status: "unsupported",
+        media_type: null,
+        message: null,
+        can_open: true,
+        text_excerpt: { text: "Kept preview", truncated: false },
+        usage: { total: 0, legacy_drafts_pending: false, entries: [] },
+      };
+    }
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Files" }));
+  await user.click(screen.getByRole("radio", { name: "Recent" }));
+  await user.click(await screen.findByRole("button", { name: "kept.txt" }));
+  await screen.findByText("Kept preview");
+  const list = document.querySelector(".attachment-list-scroll")!;
+  fireEvent.scroll(list, { target: { scrollTop: 120 } });
+
+  await user.click(screen.getByRole("button", { name: "Documents" }));
+  await screen.findByRole("heading", { name: "Documents" });
+  expect(screen.queryByRole("region", { name: "kept.txt" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Files" }));
+
+  expect(
+    screen.getByRole("radio", { name: "Recent" }).getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(await screen.findByRole("region", { name: "kept.txt" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "kept.txt" })).toBeTruthy();
+  await vi.waitFor(() =>
+    expect(document.querySelector(".attachment-list-scroll")!.scrollTop).toBe(
+      120,
+    ),
+  );
+
+  deleted = true;
+  await user.click(screen.getByRole("button", { name: "Documents" }));
+  await screen.findByRole("heading", { name: "Documents" });
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  await screen.findByRole("button", { name: "kept.txt" });
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("region", { name: "kept.txt" })).toBeNull(),
+  );
+});
+
+test("Documents comes back with the same Document open", async () => {
+  const user = userEvent.setup();
+  const doc = {
+    id: "place-doc",
+    title: "Kept reader",
+    body: "Paragraph kept open",
+    created_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+    trashed: false,
+  };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "recent_documents")
+      return [{ id: doc.id, heading: doc.title }];
+    if (command === "open_document" || command === "show_document") return doc;
+    if (command === "document_tags") return [];
+    if (command === "document_version") return [doc.updated_at, false];
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Documents" }));
+  await user.click(await screen.findByRole("button", { name: doc.title }));
+  await screen.findByRole("heading", { name: doc.title });
+  const reader = () => document.querySelector(".document-main")!;
+  fireEvent.scroll(reader(), { target: { scrollTop: 80 } });
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  await screen.findByRole("heading", { name: "Files" });
+  // A hidden reader loses its scroll, as a browser drops it with display: none.
+  reader().scrollTop = 0;
+  await user.click(screen.getByRole("button", { name: "Documents" }));
+  expect(await screen.findByRole("heading", { name: doc.title })).toBeTruthy();
+  expect(reader().scrollTop).toBe(80);
+});
