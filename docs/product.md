@@ -391,6 +391,10 @@ change`; an empty value clears it) or by a person in the reader's Edit mode. The
 - Activity details stay out of ordinary Document browsing and search until the person
   chooses Keep in Documents or sets one as a Plan spec; neither changes its identity.
   Deleting an Activity keeps its details and makes them discoverable.
+- Ticket detail shows the original author and known device and short checkout
+  labels on recorded work. File and Document links can name who linked them
+  separately from their source. Edits preserve the original details and older
+  records show the parts their Workspace already knew.
 - Automatic events cannot be edited individually. External source conversations are
   separate, read-only provenance.
 

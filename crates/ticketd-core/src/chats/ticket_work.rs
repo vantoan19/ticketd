@@ -45,6 +45,8 @@ pub struct TicketWorkAttempt {
     pub started_at: String,
     pub state: TicketWorkState,
     pub result_activity_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::RecordOrigin>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -118,9 +120,12 @@ fn attempts(
     where_clause: &str,
     parameter: Option<&str>,
 ) -> Result<Vec<TicketWorkAttempt>, Error> {
+    // The attempt begins with an ordinary Activity and shares its original origin.
+    let origin =
+        crate::provenance::projection(crate::provenance::Kind::Activity, "w.id", "w.ticket_id");
     let mut statement = connection.prepare(&format!(
         "SELECT w.id, w.ticket_id, w.chat_id, w.worker, w.task, w.started_at,
-                {STATE}, w.result_activity_id
+                {STATE}, w.result_activity_id, {origin}
          FROM ticket_work_attempts w {JOINS} WHERE {where_clause}
          ORDER BY w.rowid DESC"
     ))?;
@@ -134,6 +139,7 @@ fn attempts(
             started_at: row.get(5)?,
             state: named(row, 6)?,
             result_activity_id: row.get(7)?,
+            origin: crate::provenance::projected(row, 8)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)

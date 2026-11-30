@@ -1,3 +1,4 @@
+import { RecordOriginLine } from "./RecordOriginLine";
 import {
   useContext,
   useEffect,
@@ -28,6 +29,7 @@ import { useChat, useChatFeature } from "@/features/chats/use-chats";
 import type { LatestUpdate } from "@/lib/api/progress";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { Elapsed, TicketAgentsLabel } from "./TicketAgentsLabel";
+import { originLocation } from "./record-origin";
 import { AgentContext } from "./ticket-agent-context";
 import {
   agentTarget,
@@ -212,6 +214,7 @@ function TrackedWork({
           </span>
         </div>
         <p className="ticket-work-task">{work.task}</p>
+        <RecordOriginLine parts={[originLocation(work.origin)]} />
         {work.unidentified_sub_agent && (
           <p className="ticket-decision-byline">Sub-agent unidentified</p>
         )}

@@ -346,6 +346,13 @@ impl Workspace {
             }
             operation
         } else {
+            let time = crate::provenance::now(&self.connection)?;
+            let file_origin = crate::RecordOrigin::capture(
+                &self.connection,
+                time,
+                None,
+                Some("Google Drive copy"),
+            )?;
             let operation = DriveUploadOperation {
                 request_id: request_id.into(),
                 attachment_id: Uuid::new_v4().to_string(),
@@ -355,14 +362,20 @@ impl Workspace {
                 provenance: None,
                 record_removed: false,
             };
-            self.connection.execute(
-                "INSERT INTO drive_upload_operations(request_id,attachment_id,operation) VALUES (?1,?2,?3)",
-                params![
-                    operation.request_id,
-                    operation.attachment_id,
-                    serde_json::to_string(&operation)?
-                ],
-            )?;
+            crate::write_scope::run(&self.connection, |tx| {
+                tx.execute(
+                    "INSERT INTO drive_upload_operations(request_id,attachment_id,operation) VALUES (?1,?2,?3)",
+                    params![operation.request_id, operation.attachment_id, serde_json::to_string(&operation)?],
+                )?;
+                crate::provenance::save(
+                    tx,
+                    crate::provenance::Kind::Attachment,
+                    &operation.attachment_id,
+                    None,
+                    &file_origin,
+                    None,
+                )
+            })?;
             operation
         };
         if operation.remote_file_id.is_none() {

@@ -59,11 +59,15 @@ const EXPORTED: &[(&str, &str)] = &[
     ),
     (
         "ticket_history",
-        "number, ticket_id, kind, from_value, to_value, timestamp, editing_agent",
+        "number, ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id",
     ),
     (
         "evidence",
         "number, id, ticket_id, kind, name, value, created_at, updated_at, editing_agent",
+    ),
+    (
+        "record_origins",
+        "id, kind, record_id, ticket_id, created_at, actor, device_label, checkout_label, channel, source_label, from_status, to_status",
     ),
     ("ticket_follows", "person, ticket_id"),
     ("ticket_reminders", "person, ticket_id, due_at, delivered"),

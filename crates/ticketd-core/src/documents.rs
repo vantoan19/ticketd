@@ -381,9 +381,20 @@ impl Workspace {
                 "INSERT INTO entities (id, kind) VALUES (?1, 'document')",
                 [&id],
             )?;
-            self.connection.execute(
-                "INSERT INTO documents (id, title, body, summary) VALUES (?1, ?2, ?3, ?4)",
+            let created_at = self.connection.query_row(
+                "INSERT INTO documents (id, title, body, summary)
+                 VALUES (?1, ?2, ?3, ?4) RETURNING created_at",
                 params![id, title, body, summary],
+                |row| row.get(0),
+            )?;
+            let origin = crate::RecordOrigin::capture(&self.connection, created_at, None, None)?;
+            crate::provenance::save(
+                &self.connection,
+                crate::provenance::Kind::Document,
+                &id,
+                None,
+                &origin,
+                None,
             )?;
             if let Some(role) = role {
                 crate::instructions::assign_document_role(&self.connection, &id, Some(role))?;

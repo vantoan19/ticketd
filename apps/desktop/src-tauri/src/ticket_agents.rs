@@ -43,6 +43,8 @@ pub struct WorkView {
     pub task: String,
     pub state: TicketWorkState,
     pub unidentified_sub_agent: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<ticketd_core::RecordOrigin>,
 }
 
 #[derive(Default)]
@@ -193,6 +195,7 @@ impl Facts {
                 task: work.task.clone(),
                 state: work.state,
                 unidentified_sub_agent: unidentified,
+                origin: work.origin.clone(),
             }),
         })
     }

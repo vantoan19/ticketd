@@ -1,3 +1,4 @@
+use crate::provenance::{self, Kind};
 use crate::{Error, Workspace, history, relationships, write_scope};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -31,6 +32,8 @@ pub struct Evidence {
     pub created_at: String,
     pub updated_at: String,
     pub editing_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::RecordOrigin>,
 }
 
 #[derive(Debug, Serialize)]
@@ -92,10 +95,39 @@ fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Evidence> {
         created_at: row.get(4)?,
         updated_at: row.get(5)?,
         editing_agent: row.get(6)?,
+        origin: provenance::projected(row, 7)?,
     })
 }
+fn source(input: &EvidenceInput) -> Option<String> {
+    match input.kind {
+        EvidenceKind::PullRequest => {
+            let url = url::Url::parse(&input.value).ok()?;
+            match url.host_str()? {
+                "github.com" => Some("GitHub".into()),
+                host => provenance::label(host),
+            }
+        }
+        EvidenceKind::Worktree => provenance::short_folder(std::path::Path::new(&input.value)),
+        EvidenceKind::Branch | EvidenceKind::Commit | EvidenceKind::Verification => None,
+    }
+}
+
+fn columns() -> String {
+    let origin = provenance::projection(Kind::Evidence, "e.id", "e.ticket_id");
+    format!("id, kind, name, value, created_at, updated_at, editing_agent, {origin}")
+}
+
 fn get(conn: &Connection, ticket: &str, id: &str) -> Result<Evidence, Error> {
-    conn.query_row("SELECT id, kind, name, value, created_at, updated_at, editing_agent FROM evidence WHERE ticket_id=?1 AND id=?2", params![ticket,id], row).optional()?.ok_or_else(|| Error::EvidenceNotFound(id.into()))
+    conn.query_row(
+        &format!(
+            "SELECT {} FROM evidence e WHERE ticket_id=?1 AND id=?2",
+            columns()
+        ),
+        params![ticket, id],
+        row,
+    )
+    .optional()?
+    .ok_or_else(|| Error::EvidenceNotFound(id.into()))
 }
 impl Workspace {
     pub fn add_evidence(
@@ -107,7 +139,26 @@ impl Workspace {
         write_scope::run(&self.connection, |tx| {
             let ticket = tx.editable(reference)?;
             let id = Uuid::new_v4().to_string();
-            tx.execute("INSERT INTO evidence (id,ticket_id,kind,name,value,editing_agent) VALUES (?1,?2,?3,?4,?5,?6)", params![id,ticket,kind_string(input.kind),input.name,input.value,crate::history::clean_agent(input.editing_agent.as_deref())])?;
+            let created_at = tx.query_row(
+                "INSERT INTO evidence (id,ticket_id,kind,name,value,editing_agent)
+                 VALUES (?1,?2,?3,?4,?5,?6) RETURNING created_at",
+                params![
+                    id,
+                    ticket,
+                    kind_string(input.kind),
+                    input.name,
+                    input.value,
+                    crate::history::clean_agent(input.editing_agent.as_deref())
+                ],
+                |row| row.get(0),
+            )?;
+            let origin = crate::RecordOrigin::capture(
+                tx,
+                created_at,
+                input.editing_agent.as_deref(),
+                source(&input).as_deref(),
+            )?;
+            provenance::save(tx, Kind::Evidence, &id, Some(&ticket), &origin, None)?;
             history::record(
                 tx,
                 &ticket,
@@ -159,11 +210,14 @@ impl Workspace {
         offset: u32,
     ) -> Result<Vec<Evidence>, Error> {
         self.read(|_| {
-        let ticket = relationships::id(&self.connection, reference)?;
-        let mut stmt = self.connection.prepare("SELECT id,kind,name,value,created_at,updated_at,editing_agent FROM evidence WHERE ticket_id=?1 ORDER BY number LIMIT ?2 OFFSET ?3")?;
-        Ok(stmt
-            .query_map(params![ticket, limit.clamp(1, 100), offset], row)?
-            .collect::<Result<Vec<_>, _>>()?)
+            let ticket = relationships::id(&self.connection, reference)?;
+            let mut stmt = self.connection.prepare(&format!(
+                "SELECT {} FROM evidence e WHERE ticket_id=?1 ORDER BY number LIMIT ?2 OFFSET ?3",
+                columns()
+            ))?;
+            Ok(stmt
+                .query_map(params![ticket, limit.clamp(1, 100), offset], row)?
+                .collect::<Result<Vec<_>, _>>()?)
         })
     }
 
@@ -181,27 +235,28 @@ impl Workspace {
                 [&ticket],
                 |row| row.get(0),
             )?;
-            let mut stmt = self.connection.prepare(
-                "SELECT id, kind, name, value, created_at, updated_at, editing_agent
-                 FROM evidence WHERE ticket_id=?1
+            let mut stmt = self.connection.prepare(&format!(
+                "SELECT {} FROM evidence e WHERE ticket_id=?1
                  ORDER BY created_at DESC, number DESC LIMIT ?2 OFFSET ?3",
-            )?;
+                columns()
+            ))?;
             let items = stmt
                 .query_map(params![ticket, limit.clamp(1, 100), offset], row)?
                 .collect::<Result<Vec<_>, _>>()?;
             // The review card shares the evidence read. Rank over every record
             // on the first page, since the newest PR may be behind older-page controls.
             let proof = if offset == 0 && total > 0 {
-                let mut stmt = self.connection.prepare(
-                    "SELECT id, kind, name, value, created_at, updated_at, editing_agent
-                     FROM evidence WHERE ticket_id=?1
+                let mut stmt = self.connection.prepare(&format!(
+                    "SELECT {}
+                     FROM evidence e WHERE ticket_id=?1
                        AND kind IN ('pull_request', 'verification', 'branch')
                      ORDER BY CASE kind
                        WHEN 'pull_request' THEN 0
                        WHEN 'verification' THEN 1
                        ELSE 2
                      END, created_at DESC, number DESC LIMIT 2",
-                )?;
+                    columns()
+                ))?;
                 stmt.query_map([&ticket], row)?
                     .collect::<Result<Vec<_>, _>>()?
             } else {

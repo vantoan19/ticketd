@@ -371,6 +371,7 @@ impl Workspace {
                 .query_map([LOCAL_PERSON], |row| {
                     let latest_status_change = match row.get::<_, Option<String>>(2)? {
                         Some(kind) => Some(crate::HistoryEntry {
+                            origin: None,
                             kind,
                             from_value: row.get(3)?,
                             to_value: row.get(4)?,

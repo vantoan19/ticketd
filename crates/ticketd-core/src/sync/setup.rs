@@ -668,14 +668,23 @@ fn state(connection: &Connection) -> Result<State, Error> {
 
 // ponytail: the environment and /etc/hostname only. A desktop that knows a
 // better name sets it through `set_sync_settings`.
+pub(crate) fn known_desktop_name(connection: &Connection) -> Result<Option<String>, Error> {
+    let configured: Option<String> =
+        connection.query_row("SELECT device_name FROM sync_state", [], |row| row.get(0))?;
+    Ok(configured.or_else(hostname))
+}
+
 fn computer_name() -> String {
+    hostname().unwrap_or_else(|| "This desktop".into())
+}
+
+fn hostname() -> Option<String> {
     ["COMPUTERNAME", "HOSTNAME"]
         .into_iter()
         .filter_map(|name| std::env::var(name).ok())
         .chain(std::fs::read_to_string("/etc/hostname").ok())
         .map(|name| name.trim().to_owned())
         .find(|name| !name.is_empty())
-        .unwrap_or_else(|| "This desktop".into())
 }
 
 fn not_connected() -> Error {

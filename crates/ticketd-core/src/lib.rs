@@ -49,6 +49,8 @@ pub use instructions::{
     WorkspaceInstructions,
 };
 mod evidence;
+mod provenance;
+pub use provenance::{OriginChannel, RecordOrigin};
 mod failure;
 pub use failure::FailureKind;
 mod export;
@@ -165,6 +167,7 @@ pub use attachment_retention::{AttachmentProtection, AttachmentUsage, DraftReten
 pub use attachments::{
     Attachment, AttachmentFamily, AttachmentKind, AttachmentOpenTarget, AttachmentPurgeState,
     DEFAULT_ATTACHMENT_LIMIT, DISPLAY_NAME_LIMIT, MAX_BACKUP_FILE_BYTES, PlanTicketFiles,
+    TicketFile,
 };
 mod automation_advance;
 mod automation_agents;
@@ -961,10 +964,14 @@ impl Workspace {
                     "INSERT INTO entities (id, kind) VALUES (?1, 'document')",
                     [&id],
                 )?;
-                tx.execute(
-                    "INSERT INTO documents (id, body, originating_activity_id) VALUES (?1, ?2, ?3)",
+                let created_at = tx.query_row(
+                    "INSERT INTO documents (id, body, originating_activity_id)
+                     VALUES (?1, ?2, ?3) RETURNING created_at",
                     rusqlite::params![id, body, activity.id],
+                    |row| row.get(0),
                 )?;
+                let origin = RecordOrigin::capture(tx, created_at, agent, Some("Activity"))?;
+                provenance::save(tx, provenance::Kind::Document, &id, None, &origin, None)?;
                 document_links::index_body(tx, &id, body)?;
                 Some(id)
             } else if let Some(id) = existing_document_id {

@@ -1,3 +1,4 @@
+import { recordOriginSchema } from "@/lib/api/provenance";
 import { latestUpdateSchema } from "./progress";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { z } from "zod";
@@ -403,6 +404,7 @@ const activitySchema = lazySchema(() =>
     editing_agent: z.string().nullable(),
     supporting_document_id: z.string().nullable().optional(),
     credited_to: creditedSubAgentSchema.nullish(),
+    origin: recordOriginSchema.nullish(),
   }),
 );
 const activityFeedSchema = lazySchema(() =>
@@ -418,6 +420,7 @@ const activityFeedSchema = lazySchema(() =>
         timestamp: z.string(),
         editing_agent: z.string().nullable(),
         credited_to: creditedSubAgentSchema.nullish(),
+        origin: recordOriginSchema.nullish(),
       }),
     }),
   ]),
@@ -437,6 +440,7 @@ const evidenceSchema = lazySchema(() =>
     created_at: z.string(),
     updated_at: z.string(),
     editing_agent: z.string().nullable(),
+    origin: recordOriginSchema.nullish(),
   }),
 );
 const evidencePageSchema = lazySchema(() =>

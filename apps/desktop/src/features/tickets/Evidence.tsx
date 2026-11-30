@@ -1,3 +1,5 @@
+import { RecordOriginLine } from "./RecordOriginLine";
+import { actorAction } from "./record-origin";
 import { useSources } from "@/features/settings/sources/use-sources";
 import type { SourceEntry } from "@/lib/api/sources";
 import { useStatusLine } from "@/components/ui/use-status-line";
@@ -279,7 +281,19 @@ export function Evidence({
         >
           <Icon aria-hidden="true" />
         </span>
-        <strong className="evidence-item-name">{item.name}</strong>
+        <div className="evidence-item-name">
+          <strong className="block truncate">{item.name}</strong>
+          <RecordOriginLine
+            parts={[
+              item.origin?.source_label,
+              actorAction("Added", item.origin) ??
+                (item.editing_agent &&
+                  (item.created_at === item.updated_at
+                    ? `Added by ${item.editing_agent}`
+                    : `Last edited by ${item.editing_agent}`)),
+            ]}
+          />
+        </div>
         <EvidenceValue
           sources={sources}
           item={item}
