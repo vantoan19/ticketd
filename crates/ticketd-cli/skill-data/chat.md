@@ -99,6 +99,16 @@ ticketd work finish T-KQ1 --brief "Sign-in retry passed on the attached revision
 ticketd change T-KQ1 --status "In review" --agent codex
 ```
 
+When the Workspace workflow calls for reporting unchecked work, you can include
+an `Open checks` section in the Markdown review report. Explicitly reported
+unchecked items appear beside Evidence in the review card.
+
+```markdown
+## Open checks
+
+- [ ] Windows smoke check
+```
+
 Use actual ticket references, check results, agent names, and new request IDs
 when adapting either example. The workflow sets the cadence, evidence, and
 review decisions for your task.
