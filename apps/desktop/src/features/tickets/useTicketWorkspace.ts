@@ -265,9 +265,11 @@ export function useTicketWorkspace(
   );
   const clearMention = useCallback(() => setMention(null), []);
   // The list's scroll for the scope on screen. `settling` holds it while a new
-  // scope's list loads, so the scrolling that load causes is not remembered.
+  // scope's list loads (`loadStarted` once that read has begun), so the scrolling
+  // that load causes is not remembered.
   const scrolled = useRef(0);
   const settling = useRef(false);
+  const loadStarted = useRef(false);
   const scopeKey = placeKey(navigation);
   // The place is written as the person works, while the workspace is on screen.
   // Leaving to the Inbox clears the open ticket without touching the place.
@@ -310,9 +312,17 @@ export function useTicketWorkspace(
     const place = places?.recall("tickets", scopeKey);
     if (place) places?.remember("tickets", scopeKey, { ...place, scroll: top });
   }
-  /** Where to scroll the list now, once its rows are shown; ends the settling. */
-  const settleScroll = useCallback(() => {
-    settling.current = false;
+  /**
+   * Where to scroll the list now, or null while a new scope's list is still
+   * loading. Call it each time the workspace is shown or its loading changes.
+   */
+  const settleScroll = useCallback((loadingNow: boolean) => {
+    if (settling.current) {
+      if (loadingNow) loadStarted.current = true;
+      if (loadingNow || !loadStarted.current) return null;
+      settling.current = false;
+      loadStarted.current = false;
+    }
     return scrolled.current;
   }, []);
   // A remembered ticket that was deleted, or trashed or restored, since it was
@@ -847,10 +857,10 @@ export function useTicketWorkspace(
       setExpanded(place.expanded);
       if (place.selected) resolveSelected(place.selected, next === "trash");
     }
-    if (key !== scopeKey || !active) {
-      scrolled.current = place?.scroll ?? 0;
+    if (key !== scopeKey || !active) scrolled.current = place?.scroll ?? 0;
+    if (key !== scopeKey) {
       settling.current = true;
-      setLoading(true);
+      loadStarted.current = false;
     }
   }
   return {

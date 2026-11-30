@@ -139,10 +139,10 @@ export function TicketWorkspaceView({
   // A scope's list comes back to where it was left, once its rows are shown.
   const { loading, settleScroll } = workspace;
   useLayoutEffect(() => {
-    if (hidden || loading) return;
-    const top = settleScroll();
+    if (hidden) return;
+    const top = settleScroll(loading);
     const rows = listRef.current?.querySelector(".ticket-scroll");
-    if (rows) rows.scrollTop = top;
+    if (rows && top !== null) rows.scrollTop = top;
   }, [hidden, loading, settleScroll]);
   const planState = usePlanView(planScope);
   const scopedPlan = workspace.plans.find((item) => item.id === planScope);
