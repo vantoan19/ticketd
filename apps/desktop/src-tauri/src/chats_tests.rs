@@ -5713,10 +5713,16 @@ async fn reuse_keeps_the_worktree_and_chat_history_through_folder_recovery() {
         workspace.managed_worktrees().unwrap(),
         std::slice::from_ref(&worktree)
     );
-    assert_eq!(
-        f.fake.opens().last().unwrap().working_directory,
-        worktree.path
-    );
+    let opened_folder = || {
+        f.fake
+            .opens()
+            .last()
+            .unwrap()
+            .working_directory
+            .canonicalize()
+            .unwrap()
+    };
+    assert_eq!(opened_folder(), worktree.path.canonicalize().unwrap());
     f.fake.lose_process().await;
     settle().await;
 
@@ -5726,10 +5732,7 @@ async fn reuse_keeps_the_worktree_and_chat_history_through_folder_recovery() {
         .resume(id, ResumeMode::Native)
         .await
         .unwrap();
-    assert_eq!(
-        f.fake.opens().last().unwrap().working_directory,
-        worktree.path
-    );
+    assert_eq!(opened_folder(), worktree.path.canonicalize().unwrap());
     f.fake.lose_process().await;
     settle().await;
 
@@ -5765,6 +5768,6 @@ async fn reuse_keeps_the_worktree_and_chat_history_through_folder_recovery() {
         .resume(id, ResumeMode::Native)
         .await
         .unwrap();
-    assert_eq!(f.fake.opens().last().unwrap().working_directory, source);
+    assert_eq!(opened_folder(), source.canonicalize().unwrap());
     assert_eq!(workspace.chat_worktree_id(id).unwrap(), Some(worktree.id));
 }
