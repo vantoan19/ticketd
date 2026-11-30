@@ -123,6 +123,91 @@ fn repository(path: &Path) {
 }
 
 #[test]
+fn project_remote_chooses_its_default_branch_in_a_fork_checkout() {
+    use ticketd_core::ProjectRemoteChange;
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    repository(&source);
+    let commit = git(&source, &["rev-parse", "HEAD"]);
+    git(
+        &source,
+        &[
+            "remote",
+            "add",
+            "upstream",
+            "https://example.test/team/app.git",
+        ],
+    );
+    git(
+        &source,
+        &["remote", "add", "origin", "git@example.test:MyFork/app.git"],
+    );
+    git(
+        &source,
+        &["update-ref", "refs/remotes/upstream/main", &commit],
+    );
+    git(
+        &source,
+        &["update-ref", "refs/remotes/origin/stable", &commit],
+    );
+    git(
+        &source,
+        &[
+            "symbolic-ref",
+            "refs/remotes/upstream/HEAD",
+            "refs/remotes/upstream/main",
+        ],
+    );
+    git(
+        &source,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/stable",
+        ],
+    );
+
+    let mut workspace = Workspace::open(temp.path().join("workspace.sqlite3")).unwrap();
+    let project = workspace
+        .create_project("Example", source.to_str().unwrap())
+        .unwrap();
+    assert_eq!(
+        workspace
+            .worktree_branch_choices(&source)
+            .unwrap()
+            .unwrap()
+            .default_ref,
+        "refs/heads/main"
+    );
+    workspace
+        .edit_project_with_remote(
+            &project.id,
+            &project.name,
+            &project.path,
+            ProjectRemoteChange::Set("example.test/myfork/App"),
+        )
+        .unwrap();
+    assert_eq!(
+        workspace
+            .worktree_branch_choices(&source)
+            .unwrap()
+            .unwrap()
+            .default_ref,
+        "refs/remotes/origin/stable"
+    );
+
+    git(&source, &["branch", "stable"]);
+    assert_eq!(
+        workspace
+            .worktree_branch_choices(&source)
+            .unwrap()
+            .unwrap()
+            .default_ref,
+        "refs/heads/stable"
+    );
+}
+
+#[test]
 fn parallel_attempts_use_their_registered_clones_and_stay_in_the_archived_inventory() {
     let temp = TempDir::new().unwrap();
     let source = temp.path().join("source");

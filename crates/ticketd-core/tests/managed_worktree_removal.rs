@@ -154,6 +154,91 @@ fn removal_keeps_the_branch_and_retires_the_checkout_from_storage() {
     );
 }
 
+fn chat_in_worktree(workspace: &mut Workspace, checkout: &ManagedWorktree) -> ticketd_core::Chat {
+    workspace
+        .create_chat_for_first_message_in_worktree(
+            "first-chat",
+            NewChat {
+                title: Some("Original work".into()),
+                harness: "claude-code".into(),
+                execution_folder: checkout.path.to_str().unwrap().into(),
+                folder_managed: false,
+                links: vec![],
+            },
+            ChatStartPicks::default(),
+            "First input",
+            &[],
+            checkout.id,
+        )
+        .unwrap()
+}
+
+#[test]
+fn chat_folder_recovery_rejects_a_replaced_original_worktree() {
+    let temp = TempDir::new().unwrap();
+    let (mut workspace, source, checkout) = removal_fixture(&temp);
+    let chat = chat_in_worktree(&mut workspace, &checkout);
+    let moved = temp.path().join("retained-checkout");
+    std::fs::rename(&checkout.path, &moved).unwrap();
+    std::fs::create_dir(&checkout.path).unwrap();
+    let recovered = workspace
+        .set_chat_execution_folder(&chat.id, source.to_str().unwrap(), false)
+        .unwrap();
+
+    assert!(
+        workspace
+            .set_chat_execution_folder(&chat.id, checkout.path.to_str().unwrap(), false)
+            .is_err()
+    );
+    assert_eq!(
+        workspace.chat(&chat.id).unwrap().execution_folder,
+        recovered.execution_folder
+    );
+    assert_eq!(
+        workspace.chat_worktree_id(&chat.id).unwrap(),
+        Some(checkout.id)
+    );
+    assert_eq!(
+        workspace
+            .chat_first_input_text(&chat.id)
+            .unwrap()
+            .as_deref(),
+        Some("First input")
+    );
+}
+
+#[test]
+fn portable_export_keeps_chat_history_and_omits_managed_checkout_metadata() {
+    let temp = TempDir::new().unwrap();
+    let (mut workspace, source, checkout) = removal_fixture(&temp);
+    let chat = chat_in_worktree(&mut workspace, &checkout);
+    workspace
+        .save_chat_input(None, &chat.id, "First input")
+        .unwrap();
+
+    let portable = workspace.export().unwrap();
+    assert_eq!(portable["chats"][0]["id"], chat.id);
+    assert_eq!(
+        portable["chats"][0]["execution_folder"],
+        serde_json::Value::Null
+    );
+    assert_eq!(portable["chat_messages"][0]["text"], "First input");
+
+    workspace
+        .set_chat_execution_folder(&chat.id, source.to_str().unwrap(), false)
+        .unwrap();
+    let portable = workspace.export().unwrap();
+    assert_eq!(
+        portable["chats"][0]["execution_folder"],
+        source.to_str().unwrap()
+    );
+    assert_eq!(portable["chat_messages"][0]["text"], "First input");
+    assert_eq!(
+        workspace.chat_worktree_id(&chat.id).unwrap(),
+        Some(checkout.id)
+    );
+}
+
 #[test]
 fn removal_recovers_after_git_succeeds_before_the_receipt_is_saved() {
     let temp = TempDir::new().unwrap();

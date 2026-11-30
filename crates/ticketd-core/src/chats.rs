@@ -7,6 +7,7 @@
 //! delivered or completed one. Nothing here dispatches work.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
@@ -2962,6 +2963,18 @@ impl Workspace {
         if folder.trim().is_empty() {
             return Err(invalid("a Chat needs an execution folder"));
         }
+        if self.chat_worktree_id(id)?.is_some() {
+            let mut chat = self.chat(id)?;
+            chat.execution_folder = folder.to_owned();
+            if !self.chat_execution_folder_available(&chat)? {
+                return Err(crate::managed_worktrees::error(
+                    "restore the original worktree, or choose another folder",
+                ));
+            }
+        }
+        // Folder recovery can also pick a checkout with no prior Chat link.
+        // Hold the shared claim through the write so removal cannot win in between.
+        let _worktree_use = self.acquire_managed_worktree_use(Path::new(folder))?;
         self.update_chat(id, |connection| {
             connection.execute(
                 "UPDATE chats SET execution_folder = ?2, folder_managed = ?3 WHERE id = ?1",

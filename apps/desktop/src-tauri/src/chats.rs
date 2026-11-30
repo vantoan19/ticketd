@@ -2919,17 +2919,8 @@ impl Chats {
     pub async fn set_folder(&self, chat_id: &str, path: &str) -> Outcome<()> {
         let host = self.host()?;
         let folder = folder_argument(path)?;
-        {
-            let mut workspace = self.workspace()?;
-            let mut chat = workspace.chat(chat_id)?;
-            chat.execution_folder.clone_from(&folder);
-            if !workspace.chat_execution_folder_available(&chat)? {
-                return Err(failed(
-                    "Restore the original worktree, or choose another folder.",
-                ));
-            }
-            workspace.set_chat_execution_folder(chat_id, &folder, false)?;
-        }
+        self.workspace()?
+            .set_chat_execution_folder(chat_id, &folder, false)?;
         Ok(host.notify_changed(chat_id).await?)
     }
 

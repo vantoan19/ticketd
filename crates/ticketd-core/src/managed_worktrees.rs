@@ -149,7 +149,7 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-fn error(message: impl Into<String>) -> Error {
+pub(crate) fn error(message: impl Into<String>) -> Error {
     Error::Worktree(message.into())
 }
 
@@ -421,7 +421,7 @@ impl Workspace {
         &self,
         path: &Path,
     ) -> Result<Option<WorktreeBranchChoices>, Error> {
-        let Some((_, source)) = self.registered_worktree_source(path)? else {
+        let Some((project, source)) = self.registered_worktree_source(path)? else {
             return Ok(None);
         };
         let Ok(result) = git(
@@ -438,9 +438,21 @@ impl Workspace {
         }
         let local_branches: Vec<_> = output(&result)?.lines().map(str::to_owned).collect();
         let mut candidates = Vec::new();
-        for name in ["refs/remotes/upstream/HEAD", "refs/remotes/origin/HEAD"] {
-            if let Some(reference) = current_ref(&source, name)? {
-                let local = reference.splitn(4, '/').nth(3).unwrap_or_default();
+        let remotes = if let Some(remote) = project.remote {
+            let configured = git(&source, &["remote", "-v"])?;
+            crate::project_remote::checkout_remote_candidates(&configured.stdout)
+                .into_iter()
+                .filter(|candidate| candidate.remote.eq_ignore_ascii_case(&remote))
+                .map(|candidate| candidate.name)
+                .collect()
+        } else {
+            vec!["upstream".to_owned(), "origin".to_owned()]
+        };
+        for name in remotes {
+            let prefix = format!("refs/remotes/{name}/");
+            if let Some(reference) = current_ref(&source, &format!("{prefix}HEAD"))?
+                && let Some(local) = reference.strip_prefix(&prefix)
+            {
                 candidates.push(format!("refs/heads/{local}"));
                 candidates.push(reference);
             }
@@ -523,10 +535,12 @@ impl Workspace {
         }
         if let Some(id) = self.chat_worktree_id(&chat.id)?
             && let Some(stored) = self.stored_worktree(id)?
-            && stored.worktree.path == folder
+            && (stored.worktree.path == folder
+                || folder.canonicalize().as_ref().ok() == Some(&stored.worktree.path))
         {
             return Ok(stored.ready
-                && self.worktree_root_path()?.canonicalize().ok().as_deref() == folder.parent()
+                && self.worktree_root_path()?.canonicalize().ok().as_deref()
+                    == stored.worktree.path.parent()
                 && stored.worktree.still_at_original_folder(&stored.creation));
         }
         Ok(true)
