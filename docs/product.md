@@ -911,11 +911,13 @@ Opening an agent shows its sign-in, its program, and the choices last used in Ne
 
 The Agents group in the sidebar Sync status popup shows agent readiness and
 the ticketd skill on this computer. Codex and Claude Code read available
-subscription usage from their installed harness before any Chat starts. The
-row shows the most consumed current window and flags 80% or more. The details
-card shows the reported windows, including model-specific limits where the
-harness supplies them, their resets, and when usage was read. Use the row action
-to check usage again. When the harness has no windows to share, the row reads
+subscription usage from their installed harness before any Chat starts, cache
+the reading in memory on this computer, and refresh it automatically every
+minute while the ticketd window is active. The row shows the most consumed
+current window and flags 80% or more. The details card shows the reported
+windows, including model-specific limits where the harness supplies them, their
+resets, and when usage was read. Use the row action to force a fresh usage
+check immediately. When the harness has no windows to share, the row reads
 “Not reported.” Claude Code's `/usage` command also shows the limits available
 to that account. Account and usage details stay on this computer. A failed read
 keeps prior usage only when the harness confirms the same account. Antigravity

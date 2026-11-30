@@ -505,8 +505,20 @@ pub async fn chat_harnesses(bridge: State<'_, ChatBridge>) -> Outcome<Vec<Harnes
 pub async fn chat_harness_usage(
     bridge: State<'_, ChatBridge>,
     harness_id: String,
+    force: Option<bool>,
 ) -> Outcome<ticketd_chat_host::HarnessUsage> {
-    bridge.chats.read_usage(&harness_id).await
+    bridge
+        .chats
+        .read_usage(&harness_id, force.unwrap_or(false))
+        .await
+}
+
+/// Currently cached device-local harness usage readings without spawning probes.
+#[tauri::command]
+pub fn chat_harness_usage_cached(
+    bridge: State<'_, ChatBridge>,
+) -> Vec<ticketd_chat_host::HarnessUsageUpdate> {
+    bridge.chats.cached_usages()
 }
 
 /// The compiled-in harnesses and their declared policies, without probing installations.
@@ -958,6 +970,9 @@ pub fn show_window(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
+    if let Some(bridge) = app.try_state::<ChatBridge>() {
+        bridge.chats.notify_usage_activity();
+    }
     app.remove_tray_by_id(TRAY_ID);
 }
 
@@ -1088,6 +1103,7 @@ pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.hide();
                 }
+                bridge.chats.notify_usage_activity();
                 // Without a tray icon, starting ticketd again brings the window back.
                 let overview = bridge.chats.overview().unwrap_or(Overview {
                     working: bridge.chats.working(),

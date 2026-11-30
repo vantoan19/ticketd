@@ -139,8 +139,16 @@ always-running service are not selected for the initial design.
 The Agents group reads subscription windows through a bounded adapter probe
 independent of the Chat supervisor's running sessions. The response contains
 only the account display name, plan, time of the read, and reported window
-labels, percentages and resets. The desktop holds it in memory and drops stale
-results as the popup rechecks readiness or the account. Usage probes discard
+labels, percentages and resets. `ChatHost` caches each usage-capable harness's
+latest settled reading in memory for one minute and applies per-harness
+exponential backoff (up to 15 minutes) on repeated transient `unavailable`
+reads. While the desktop window is visible and focused, a background scheduler
+(deferred one second past startup) refreshes ready harnesses every minute and
+pushes settled readings to the interface; polling pauses while unfocused or
+hidden and catches up stale harnesses on refocus. An explicit force refresh
+bypasses the cache and backoff, queueing one follow-up probe when an automatic
+probe is already in flight so callers observe post-click state. Readiness or
+binding changes invalidate the affected cache entry. Usage probes discard
 provider stderr and do not write account or usage data to the Workspace or logs.
 
 Claude Code's packaged bridge checks its installed CLI against the pinned Agent

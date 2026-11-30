@@ -994,6 +994,12 @@ impl ReviewDelivery {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct UsageBinding {
+    version: Option<String>,
+    path: Option<String>,
+}
+
 pub struct Chats {
     open_workspace: WorkspaceOpener,
     adapters: Vec<Arc<dyn HarnessAdapter>>,
@@ -1022,6 +1028,11 @@ pub struct Chats {
     options: Mutex<HashMap<&'static str, (Option<String>, HarnessOptionsView)>>,
     /// The version each harness reported at its last check.
     versions: Mutex<HashMap<&'static str, Option<String>>>,
+    /// Usage-capable harnesses' last observed ready binding.
+    /// `Some(Some(_))` means ready; `Some(None)` means checked and not ready.
+    usage_bindings: Mutex<HashMap<&'static str, Option<UsageBinding>>>,
+    /// Signals the desktop harness usage scheduler when focus, readiness, or host state moves.
+    usage_wake: watch::Sender<u64>,
     built_rows: Mutex<BuiltRows>,
     projects: watch::Sender<Arc<Vec<Project>>>,
     /// How often this service borrowed the workspace, for tests that bound it.
@@ -1042,9 +1053,11 @@ impl Drop for RestoreAdmission<'_> {
     fn drop(&mut self) {
         let mut restore = lock(&self.0.restore_state);
         if let Some(host) = self.0.started_host() {
+            host.invalidate_all_usage();
             host.finish_restore();
         }
         restore.replacing = false;
+        self.0.wake_usage();
     }
 }
 
@@ -1073,6 +1086,8 @@ impl Chats {
             notify: AtomicBool::new(false),
             options: Mutex::new(HashMap::new()),
             versions: Mutex::new(HashMap::new()),
+            usage_bindings: Mutex::new(HashMap::new()),
+            usage_wake: watch::channel(0).0,
             built_rows: Mutex::default(),
             projects: watch::channel(Arc::new(Vec::new())).0,
             #[cfg(test)]
@@ -1131,6 +1146,8 @@ impl Chats {
             self.context.clone(),
         )?;
         *host = Some(started.clone());
+        drop(host);
+        self.wake_usage();
         Ok(started)
     }
 
@@ -1277,10 +1294,15 @@ impl Chats {
 
     /// Stops app-owned execution with bounded cleanup. The host accepts nothing afterwards.
     pub async fn quit(&self) -> Vec<UnconfirmedCleanup> {
-        match self.started_host() {
-            Some(host) => host.quit().await,
+        let unconfirmed = match self.started_host() {
+            Some(host) => {
+                host.invalidate_all_usage();
+                host.quit().await
+            }
             None => Vec::new(),
-        }
+        };
+        self.wake_usage();
+        unconfirmed
     }
 
     #[cfg(windows)]
@@ -1334,6 +1356,7 @@ impl Chats {
     /// reads them again, so a branch switched outside ticketd shows.
     pub async fn set_focused(&self, focused: bool) {
         self.focused.store(focused, Ordering::SeqCst);
+        self.wake_usage();
         if focused {
             for chat_id in self.in_view() {
                 log_failure(
@@ -1635,17 +1658,75 @@ impl Chats {
                     }
                 }
             };
+            if descriptor.supports_usage {
+                let binding = (status.status == HarnessState::Ready).then(|| UsageBinding {
+                    version: status.version.clone(),
+                    path: status.path.clone(),
+                });
+                let (invalidated, notify) = {
+                    let mut bindings = lock(&self.usage_bindings);
+                    match bindings.insert(id, binding.clone()) {
+                        None => (false, binding.is_some()),
+                        Some(previous) => (previous != binding, previous != binding),
+                    }
+                };
+                if invalidated {
+                    host.invalidate_usage(id);
+                }
+                if notify {
+                    self.wake_usage();
+                }
+            }
             statuses.push((index, status));
         }
         statuses.sort_unstable_by_key(|(index, _)| *index);
         Ok(statuses.into_iter().map(|(_, status)| status).collect())
     }
 
-    pub async fn read_usage(&self, harness_id: &str) -> Outcome<ticketd_chat_host::HarnessUsage> {
+    pub async fn read_usage(
+        &self,
+        harness_id: &str,
+        force: bool,
+    ) -> Outcome<ticketd_chat_host::HarnessUsage> {
         self.host()?
-            .read_usage(harness_id)
+            .read_usage_with(harness_id, force)
             .await
             .map_err(|_| failed("Could not read agent usage."))
+    }
+
+    pub fn cached_usages(&self) -> Vec<ticketd_chat_host::HarnessUsageUpdate> {
+        self.started_host()
+            .map(|host| host.cached_usages())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn started_usage_host(&self) -> Option<ChatHost> {
+        self.started_host()
+    }
+
+    pub(crate) fn ready_usage_harnesses(&self) -> Vec<&'static str> {
+        let mut ready: Vec<&'static str> = lock(&self.usage_bindings)
+            .iter()
+            .filter_map(|(&id, binding)| binding.as_ref().map(|_| id))
+            .collect();
+        ready.sort_unstable();
+        ready
+    }
+
+    pub(crate) fn is_focused(&self) -> bool {
+        self.focused.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn usage_wake(&self) -> watch::Receiver<u64> {
+        self.usage_wake.subscribe()
+    }
+
+    pub fn notify_usage_activity(&self) {
+        self.wake_usage();
+    }
+
+    fn wake_usage(&self) {
+        self.usage_wake.send_modify(|n| *n = n.wrapping_add(1));
     }
 
     fn catalog(&self) -> Vec<Harness> {

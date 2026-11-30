@@ -1,4 +1,5 @@
-//! Subscription usage through the host with a probe whose completion the test controls.
+//! Subscription usage caching, coalescing, backoff, invalidation, and force refresh
+//! through `ChatHost` with controlled probes and paused Tokio time.
 #![allow(clippy::unwrap_used, clippy::panic)] // test setup and assertions
 
 use std::future::Future;
@@ -9,15 +10,16 @@ use std::time::Duration;
 
 use ticketd_chat_host::{
     ChatHost, Harness, HarnessAdapter, HarnessUsage, Inspection, OpenRequest, OpenedRuntime,
-    Problem, UsageState,
+    Problem, USAGE_CACHE_TTL, USAGE_FAILURE_BACKOFF_MAX, UsageState,
 };
 use ticketd_core::harnesses::{CLAUDE_CODE, CODEX};
 use ticketd_core::{Workspace, WorkspaceSession};
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
 
 struct UsageAdapter {
     harness: Harness,
-    probes: mpsc::UnboundedSender<oneshot::Sender<u64>>,
+    probes: mpsc::UnboundedSender<oneshot::Sender<HarnessUsage>>,
 }
 
 #[async_trait::async_trait]
@@ -33,15 +35,27 @@ impl HarnessAdapter for UsageAdapter {
     async fn read_usage(&self) -> HarnessUsage {
         let (reply, observation) = oneshot::channel();
         self.probes.send(reply).unwrap();
-        HarnessUsage {
-            read_at: Some(observation.await.unwrap()),
-            ..HarnessUsage::empty(UsageState::Reported)
-        }
+        observation.await.unwrap()
     }
 
     async fn open(&self, _request: OpenRequest) -> Result<OpenedRuntime, Problem> {
         panic!("usage does not start a Chat")
     }
+}
+
+fn reported(read_at: u64) -> HarnessUsage {
+    HarnessUsage {
+        read_at: Some(read_at),
+        ..HarnessUsage::empty(UsageState::Reported)
+    }
+}
+
+fn unavailable() -> HarnessUsage {
+    HarnessUsage::empty(UsageState::Unavailable)
+}
+
+fn reply(probe: oneshot::Sender<HarnessUsage>, usage: HarnessUsage) {
+    assert!(probe.send(usage).is_ok());
 }
 
 fn assert_waiting<T>(read: Pin<&mut impl Future<Output = T>>) {
@@ -51,13 +65,17 @@ fn assert_waiting<T>(read: Pin<&mut impl Future<Output = T>>) {
     );
 }
 
-#[tokio::test(start_paused = true)]
-async fn overlapping_usage_reads_share_a_probe_that_outlives_the_first_reader() {
+fn setup_host() -> (
+    tempfile::TempDir,
+    ChatHost,
+    mpsc::UnboundedReceiver<oneshot::Sender<HarnessUsage>>,
+    mpsc::UnboundedReceiver<oneshot::Sender<HarnessUsage>>,
+) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
     drop(Workspace::open(&path).unwrap());
-    let (codex_probes, mut codex_reads) = mpsc::unbounded_channel();
-    let (claude_probes, mut claude_reads) = mpsc::unbounded_channel();
+    let (codex_probes, codex_reads) = mpsc::unbounded_channel();
+    let (claude_probes, claude_reads) = mpsc::unbounded_channel();
     let host = ChatHost::new(
         Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
         vec![
@@ -72,6 +90,13 @@ async fn overlapping_usage_reads_share_a_probe_that_outlives_the_first_reader() 
         ],
     )
     .unwrap();
+    (dir, host, codex_reads, claude_reads)
+}
+
+#[tokio::test(start_paused = true)]
+async fn overlapping_usage_reads_share_a_probe_and_cache_within_ttl() {
+    let (_dir, host, mut codex_reads, mut claude_reads) = setup_host();
+    let mut updates = host.subscribe_usage();
 
     tokio::time::timeout(Duration::from_secs(1), async {
         let mut first = Box::pin(host.read_usage("codex"));
@@ -86,19 +111,186 @@ async fn overlapping_usage_reads_share_a_probe_that_outlives_the_first_reader() 
 
         let mut claude = Box::pin(host.read_usage("claude-code"));
         assert_waiting(claude.as_mut());
-        claude_reads.recv().await.unwrap().send(2).unwrap();
+        reply(claude_reads.recv().await.unwrap(), reported(2));
         assert_eq!(claude.await.unwrap().read_at, Some(2));
+        let claude_event = updates.recv().await.unwrap();
+        assert_eq!(claude_event.harness_id, "claude-code");
+        assert_eq!(claude_event.usage.read_at, Some(2));
 
         assert!(codex_reads.try_recv().is_err());
-        codex_probe.send(1).unwrap();
+        reply(codex_probe, reported(1));
         assert_eq!(second.await.unwrap().read_at, Some(1));
         assert_eq!(third.await.unwrap().read_at, Some(1));
+        let codex_event = updates.recv().await.unwrap();
+        assert_eq!(codex_event.harness_id, "codex");
+        assert_eq!(codex_event.usage.read_at, Some(1));
 
-        let mut refresh = Box::pin(host.read_usage("codex"));
-        assert_waiting(refresh.as_mut());
-        codex_reads.recv().await.unwrap().send(3).unwrap();
-        assert_eq!(refresh.await.unwrap().read_at, Some(3));
+        // Within the 1-minute TTL, cached reads return immediately without probing.
+        assert_eq!(host.read_usage("codex").await.unwrap().read_at, Some(1));
+        assert!(codex_reads.try_recv().is_err());
+        assert_eq!(host.cached_usage("codex").unwrap().read_at, Some(1));
     })
     .await
     .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn cached_usage_expires_after_one_minute() {
+    let (_dir, host, mut codex_reads, _claude_reads) = setup_host();
+
+    let mut initial = Box::pin(host.read_usage("codex"));
+    assert_waiting(initial.as_mut());
+    reply(codex_reads.recv().await.unwrap(), reported(10));
+    assert_eq!(initial.await.unwrap().read_at, Some(10));
+
+    // At 59 seconds, still a cache hit.
+    tokio::time::advance(USAGE_CACHE_TTL - Duration::from_secs(1)).await;
+    assert!(
+        host.usage_due_harnesses(&["codex"], Instant::now())
+            .is_empty()
+    );
+    assert_eq!(host.read_usage("codex").await.unwrap().read_at, Some(10));
+    assert!(codex_reads.try_recv().is_err());
+
+    // At 60 seconds, the entry expires and triggers a new probe.
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert_eq!(
+        host.usage_due_harnesses(&["codex"], Instant::now()),
+        vec!["codex"]
+    );
+    let mut refreshed = Box::pin(host.read_usage("codex"));
+    assert_waiting(refreshed.as_mut());
+    reply(codex_reads.recv().await.unwrap(), reported(20));
+    assert_eq!(refreshed.await.unwrap().read_at, Some(20));
+}
+
+#[tokio::test(start_paused = true)]
+async fn force_refresh_bypasses_fresh_cache_and_queues_after_in_flight_auto_probe() {
+    let (_dir, host, mut codex_reads, _claude_reads) = setup_host();
+
+    // Seed a fresh cached reading.
+    let mut initial = Box::pin(host.read_usage("codex"));
+    assert_waiting(initial.as_mut());
+    reply(codex_reads.recv().await.unwrap(), reported(1));
+    assert_eq!(initial.await.unwrap().read_at, Some(1));
+
+    // Force refresh bypasses the fresh cache immediately.
+    let mut forced = Box::pin(host.force_read_usage("codex"));
+    assert_waiting(forced.as_mut());
+    reply(codex_reads.recv().await.unwrap(), reported(2));
+    assert_eq!(forced.await.unwrap().read_at, Some(2));
+
+    // Let cache expire, start an automatic probe, then issue two overlapping force refreshes.
+    tokio::time::advance(USAGE_CACHE_TTL).await;
+    let mut auto = Box::pin(host.read_usage("codex"));
+    assert_waiting(auto.as_mut());
+    let auto_probe = codex_reads.recv().await.unwrap();
+
+    let mut forced_a = Box::pin(host.force_read_usage("codex"));
+    let mut forced_b = Box::pin(host.force_read_usage("codex"));
+    assert_waiting(forced_a.as_mut());
+    assert_waiting(forced_b.as_mut());
+    // Must not spawn a second concurrent OS process while the automatic probe is still active.
+    assert!(codex_reads.try_recv().is_err());
+
+    reply(auto_probe, reported(3));
+    assert_eq!(auto.await.unwrap().read_at, Some(3));
+
+    // Immediately runs one follow-up forced probe shared by both forced callers.
+    let follow_up = codex_reads.recv().await.unwrap();
+    assert!(codex_reads.try_recv().is_err());
+    reply(follow_up, reported(4));
+    assert_eq!(forced_a.await.unwrap().read_at, Some(4));
+    assert_eq!(forced_b.await.unwrap().read_at, Some(4));
+    assert_eq!(host.cached_usage("codex").unwrap().read_at, Some(4));
+}
+
+#[tokio::test(start_paused = true)]
+async fn unavailable_reads_back_off_exponentially_and_reset_on_success() {
+    let (_dir, host, mut codex_reads, _claude_reads) = setup_host();
+
+    let expected_delays = [
+        Duration::from_secs(60),
+        Duration::from_secs(120),
+        Duration::from_secs(240),
+        Duration::from_secs(480),
+        USAGE_FAILURE_BACKOFF_MAX,
+        USAGE_FAILURE_BACKOFF_MAX,
+    ];
+
+    for delay in expected_delays {
+        let mut attempt = Box::pin(host.read_usage("codex"));
+        assert_waiting(attempt.as_mut());
+        reply(codex_reads.recv().await.unwrap(), unavailable());
+        assert_eq!(attempt.await.unwrap().state, UsageState::Unavailable);
+
+        // Still backed off 1 second before the delay elapses.
+        tokio::time::advance(delay - Duration::from_secs(1)).await;
+        assert!(
+            host.usage_due_harnesses(&["codex"], Instant::now())
+                .is_empty()
+        );
+        assert_eq!(
+            host.read_usage("codex").await.unwrap().state,
+            UsageState::Unavailable
+        );
+        assert!(codex_reads.try_recv().is_err());
+
+        // Due right at the backoff deadline.
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert_eq!(
+            host.usage_due_harnesses(&["codex"], Instant::now()),
+            vec!["codex"]
+        );
+    }
+
+    // Force refresh bypasses backoff, and a successful read resets the streak back to 60 s.
+    let mut fail_again = Box::pin(host.read_usage("codex"));
+    assert_waiting(fail_again.as_mut());
+    reply(codex_reads.recv().await.unwrap(), unavailable());
+    assert_eq!(fail_again.await.unwrap().state, UsageState::Unavailable);
+
+    let mut forced = Box::pin(host.force_read_usage("codex"));
+    assert_waiting(forced.as_mut());
+    reply(codex_reads.recv().await.unwrap(), reported(99));
+    assert_eq!(forced.await.unwrap().read_at, Some(99));
+
+    // Back to a normal 60-second TTL after recovery.
+    tokio::time::advance(USAGE_CACHE_TTL).await;
+    assert_eq!(
+        host.usage_due_harnesses(&["codex"], Instant::now()),
+        vec!["codex"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn invalidation_drops_cached_and_in_flight_readings() {
+    let (_dir, host, mut codex_reads, _claude_reads) = setup_host();
+    let mut updates = host.subscribe_usage();
+
+    let mut stale = Box::pin(host.read_usage("codex"));
+    assert_waiting(stale.as_mut());
+    let stale_probe = codex_reads.recv().await.unwrap();
+
+    // Invalidate before the probe finishes, then request a fresh reading.
+    host.invalidate_usage("codex");
+    let mut fresh = Box::pin(host.read_usage("codex"));
+    assert_waiting(fresh.as_mut());
+
+    // The superseded probe completes without caching or broadcasting.
+    reply(stale_probe, reported(1));
+    let _ = stale.await.unwrap();
+    assert!(updates.try_recv().is_err());
+    assert!(host.cached_usage("codex").is_none());
+
+    // The queued post-invalidation probe runs and populates the cache.
+    reply(codex_reads.recv().await.unwrap(), reported(2));
+    assert_eq!(fresh.await.unwrap().read_at, Some(2));
+    let event = updates.recv().await.unwrap();
+    assert_eq!(event.harness_id, "codex");
+    assert_eq!(event.usage.read_at, Some(2));
+
+    // Explicit invalidation clears the cached reading immediately.
+    host.invalidate_usage("codex");
+    assert!(host.cached_usage("codex").is_none());
 }
