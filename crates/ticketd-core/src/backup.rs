@@ -241,10 +241,10 @@ impl Workspace {
     }
 }
 
-/// Remove link folders a killed backup left beside `workspace`: a `.tmp*.files` folder
-/// (staged) or a `<workspace>.pre-migration-*.files` folder whose backup file is not there.
-/// Only names this code creates; the caller holds the upload lock. The stale staged `.tmp*`
-/// database is left alone: restore points stage the same way and may be live.
+/// Remove link folders a killed backup left beside `workspace`: every `.tmp*.files` folder
+/// with its paired staged file, and a `<workspace>.pre-migration-*.files` folder whose backup
+/// file is not there. Only names this code creates; the caller holds the migration lock. An
+/// unpaired `.tmp*` file is left alone: restore points stage the same way and may be live.
 fn remove_stale_link_folders(workspace: &Path) {
     let (Some(folder), Some(file)) = (workspace.parent(), workspace.file_name()) else {
         return;
@@ -258,8 +258,15 @@ fn remove_stale_link_folders(workspace: &Path) {
         let Some(backup) = name.strip_suffix(".files") else {
             continue;
         };
-        let ours = backup.starts_with(".tmp") || name.starts_with(&owned);
-        if ours && entry.path().is_dir() && !folder.join(backup).exists() {
+        if !entry.path().is_dir() {
+            continue;
+        }
+        if backup.starts_with(".tmp") {
+            // Only a pre-migration backup stages links, under the exclusive migration lock:
+            // every such folder, and the staged file it pairs with, is stale.
+            let _ = std::fs::remove_dir_all(entry.path());
+            let _ = std::fs::remove_file(folder.join(backup));
+        } else if name.starts_with(&owned) && !folder.join(backup).exists() {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
@@ -479,20 +486,20 @@ mod tests {
         let make = |name: &str| std::fs::create_dir(dir.path().join(name)).unwrap();
         let orphan = format!("workspace.sqlite3{PRE_MIGRATION_MARKER}a.sqlite3.files");
         let kept = format!("workspace.sqlite3{PRE_MIGRATION_MARKER}b.sqlite3");
+        std::fs::write(dir.path().join(".tmpX"), b"staged").unwrap();
+        std::fs::write(dir.path().join(".tmpY"), b"staged").unwrap();
         make(".tmpX.files");
         make(&orphan);
         make(&format!("{kept}.files"));
         std::fs::write(dir.path().join(&kept), b"backup").unwrap();
         make("notes.files");
-        make(".tmpLive.files");
-        std::fs::write(dir.path().join(".tmpLive"), b"staged").unwrap();
 
         Workspace::migration_backup(&workspace.connection, &path, &|_| {}).unwrap();
 
         let exists = |name: &str| dir.path().join(name).exists();
         assert!(!exists(".tmpX.files") && !exists(&orphan));
         assert!(exists(&format!("{kept}.files")) && exists("notes.files"));
-        assert!(exists(".tmpLive.files"));
+        assert!(!exists(".tmpX") && exists(".tmpY"));
     }
 
     #[test]
