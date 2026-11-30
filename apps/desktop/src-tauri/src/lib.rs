@@ -1312,6 +1312,13 @@ fn latest_update(reference: String) -> Result<Option<LatestUpdate>, BridgeFailur
 }
 
 #[tauri::command(async)]
+fn latest_review_report(reference: String) -> Result<Option<LatestUpdate>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.latest_review_report(&reference))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
 fn first_agent_update() -> Result<Option<ticketd_core::AgentUpdate>, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| workspace.first_agent_update())
@@ -3304,6 +3311,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ticket_document_mentions,
             source_conversation,
             latest_update,
+            latest_review_report,
             activity_feed,
             activity_update_count,
             first_agent_update,

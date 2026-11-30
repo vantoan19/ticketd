@@ -40,6 +40,7 @@ export function TicketAgentCard({
   state,
   reference,
   active,
+  compact,
   report,
   onOpenUpdate,
   onDismiss,
@@ -47,6 +48,7 @@ export function TicketAgentCard({
   state: TicketAgentState;
   reference: string;
   active: boolean;
+  compact: boolean;
   report: LatestUpdate | null;
   onOpenUpdate: (id: string) => void;
   onDismiss: (id: string) => Promise<void>;
@@ -71,17 +73,35 @@ export function TicketAgentCard({
         : [];
     return (
       <div ref={setOrigin} className="ticket-agent-content">
-        <TrackedWork
-          key={tracked.work.id}
-          agent={tracked}
-          work={tracked.work}
-          others={others}
-          reference={reference}
-          activityId={report?.activity_id ?? tracked.work.id}
-          openChat={openChat}
-          onOpenUpdate={onOpenUpdate}
-          onDismiss={onDismiss}
-        />
+        {compact && state.kind === "working" && others.length === 0 ? (
+          <Button
+            variant="ghost"
+            size="compact-wrap"
+            className="justify-self-start"
+            onClick={openChat}
+            aria-keyshortcuts={ariaKeyShortcuts("ticket-agent-chat")}
+          >
+            <HarnessMark
+              harness={tracked.harness_id}
+              name={tracked.harness_name}
+              decorative
+            />
+            {tracked.work.task} · Working
+            <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
+          </Button>
+        ) : (
+          <TrackedWork
+            key={tracked.work.id}
+            agent={tracked}
+            work={tracked.work}
+            others={others}
+            reference={reference}
+            activityId={report?.activity_id ?? tracked.work.id}
+            openChat={openChat}
+            onOpenUpdate={onOpenUpdate}
+            onDismiss={onDismiss}
+          />
+        )}
       </div>
     );
   }
@@ -99,7 +119,25 @@ export function TicketAgentCard({
   return (
     <div ref={setOrigin} className="ticket-agent-content">
       {state.kind === "request" ? (
-        <AgentRequest key={state.target.chatId} state={state} open={open} />
+        <AgentRequest
+          key={state.target.chatId}
+          state={state}
+          actions={
+            <>
+              {open}
+              {report && (
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  className="ms-auto"
+                  onClick={() => onOpenUpdate(report.activity_id)}
+                >
+                  View recorded outcome
+                </Button>
+              )}
+            </>
+          }
+        />
       ) : (
         <>
           {state.kind === "working" ? (
@@ -348,10 +386,10 @@ function approvalTitle(request: PendingRequest | undefined, name: string) {
 
 function AgentRequest({
   state,
-  open,
+  actions,
 }: {
   state: Extract<TicketAgentState, { kind: "request" }>;
-  open: React.ReactNode;
+  actions: React.ReactNode;
 }) {
   const snapshot = useAgentChat(state.target.chatId);
   const requestId =
@@ -415,12 +453,12 @@ function AgentRequest({
       chatId={state.target.chatId}
       announcement={announcement}
     >
-      {open}
+      {actions}
     </ApprovalChoices>
   ) : (
     <>
       {announcement}
-      <div className="ticket-decision-row">{open}</div>
+      <div className="ticket-decision-row">{actions}</div>
     </>
   );
 }

@@ -281,7 +281,7 @@ function RecoveredActivity({
   const [deleteError, setDeleteError] = useState<FailureDescription | null>(
     null,
   );
-  const targetRef = useRef<HTMLLIElement>(null);
+  const section = useRef<ActivityScrollSection>(null);
   const revealedTarget = useRef<{ id: string; key: number } | null>(null);
   const { changed, record } = useOpenTicket();
   // Unmigrated readers below (Documents, Markdown) still follow the change signal.
@@ -755,7 +755,7 @@ function RecoveredActivity({
       revealedTarget.current.key === targetKey
     )
       return;
-    const element = targetRef.current;
+    const element = section.current?.selectedUpdate(targetId);
     if (!element) return;
     revealInDetail(element);
     element.focus({ preventScroll: true });
@@ -1030,11 +1030,6 @@ function RecoveredActivity({
               ) : undefined
             }
             label={`Update by ${item.note.editing_agent ?? "you"}`}
-            ref={
-              active && item.note.id === targetId && targetNote?.id === targetId
-                ? targetRef
-                : undefined
-            }
             tabIndex={
               active && item.note.id === targetId && targetNote?.id === targetId
                 ? -1
@@ -1155,6 +1150,7 @@ function RecoveredActivity({
   );
   return (
     <ActivityScrollSection
+      ref={section}
       active={active}
       reportId={stub?.activity_id}
       view={view}

@@ -48,6 +48,7 @@ export function bridgeDefault(
     case "activity_update_count":
       return 0;
     case "latest_update":
+    case "latest_review_report":
     case "get_activity":
       return null;
     case "document_context_links":
