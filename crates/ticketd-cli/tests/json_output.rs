@@ -153,7 +153,7 @@ fn latest_update_rows_carry_one_latest_update() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
     json(path, &["create", "First"]);
-    json(path, &["activity", "add", "T-KQ1", "--brief", "Hi"]);
+    let activity = json(path, &["activity", "add", "T-KQ1", "--brief", "Hi"]);
     let plain = json(path, &["list"]);
     for rows in [
         json(path, &["list", "--latest-update"]),
@@ -161,7 +161,8 @@ fn latest_update_rows_carry_one_latest_update() {
     ] {
         let row = &rows[0];
         assert_eq!(row["latest_update"]["brief"]["text"], "Hi");
-        assert_eq!(row["latest_update"].as_object().unwrap().len(), 6);
+        assert_eq!(row["latest_update"].as_object().unwrap().len(), 7);
+        assert_eq!(row["latest_update"]["origin"], activity["origin"]);
         let ticket = row["ticket"].as_object().unwrap();
         assert!(!ticket.contains_key("latest_update"));
         // Everything else about the ticket is what a plain list prints.
