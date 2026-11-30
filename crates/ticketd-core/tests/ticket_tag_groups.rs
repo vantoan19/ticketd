@@ -833,8 +833,16 @@ fn a_tag_icon_accepts_any_snake_case_glyph_name_and_rejects_anything_else() {
 
     let longest = "a".repeat(64);
     assert!(TicketTagGlyph::new(&longest).is_ok());
-    for malformed in ["", "Bug", "pen-tool", "pen tool", "bug
-", "café", &"a".repeat(65)] {
+    for malformed in [
+        "",
+        "Bug",
+        "pen-tool",
+        "pen tool",
+        "bug
+",
+        "café",
+        &"a".repeat(65),
+    ] {
         assert!(TicketTagGlyph::new(malformed).is_err(), "{malformed:?}");
         let json = format!(r#"{{"kind":"builtin","glyph":{malformed:?}}}"#);
         assert!(serde_json::from_str::<TicketTagIcon>(&json).is_err());
