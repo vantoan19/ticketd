@@ -291,20 +291,18 @@ export function WorkspaceSidebar({
   const needsCount = attention?.needsCount ?? 0;
   const unread = (counts?.unread_inbox ?? 0) > 0;
   const inboxLabel = needsCount
-    ? `Inbox, ${needsCount} ${needsCount === 1 ? "entry needs" : "entries need"} you`
+    ? `Inbox, ${needsCount} ${needsCount === 1 ? "needs" : "need"} you`
     : unread
       ? `Inbox, ${counts?.unread_inbox} unread`
       : "Inbox";
   const chat = useChatFeature();
-  // Waiting for the person (a request, uncertain delivery, an unseen failure),
-  // then finished turns not yet seen. Working never counts.
-  const waiting = chat.overview.needs_you;
+  // Chats shows what runs and what finished unseen. Chats waiting on the person
+  // are counted once, in the Inbox.
   const unreadChats = chat.overview.unread;
   const working = chat.overview.working;
   const chatCounts = [
-    waiting > 0 && `${waiting} waiting`,
+    working > 0 && `${working} working`,
     unreadChats > 0 && `${unreadChats} unread`,
-    waiting === 0 && unreadChats === 0 && working > 0 && `${working} working`,
   ].filter((part): part is string => Boolean(part));
   const chatsLabel = ["Chats", ...chatCounts].join(" · ");
   const chatsName = ["Chats", ...chatCounts].join(", ");
@@ -504,22 +502,16 @@ export function WorkspaceSidebar({
               >
                 <MessagesSquare size={16} />{" "}
                 <span className="sidebar-label">Chats</span>
-                {(waiting > 0 || working > 0 || unreadChats > 0) && (
+                {(working > 0 || unreadChats > 0) && (
                   <span className="sidebar-count" aria-hidden="true">
-                    {waiting === 0 && working > 0 ? (
+                    {working > 0 && (
                       <LoaderCircle
                         className="sidebar-working animate-spin"
                         aria-hidden="true"
                       />
-                    ) : (
-                      <StatusDot
-                        tone={waiting > 0 ? "attention" : "unread"}
-                        size={6}
-                      />
                     )}
-                    {(waiting > 0 || working > 0) && (
-                      <span>{waiting > 0 ? waiting : working}</span>
-                    )}
+                    {working > 0 && <span>{working}</span>}
+                    {unreadChats > 0 && <StatusDot tone="unread" size={6} />}
                   </span>
                 )}
               </SidebarMenuButton>
@@ -545,11 +537,6 @@ export function WorkspaceSidebar({
         </nav>
         <span role="status" className="sr-only">
           {unread ? "Unread inbox items" : ""}
-        </span>
-        <span role="status" className="sr-only">
-          {waiting > 0
-            ? `${waiting} ${waiting === 1 ? "Chat" : "Chats"} waiting`
-            : ""}
         </span>
         <span role="status" className="sr-only">
           {runsWaiting > 0 ? automationsLabel : ""}

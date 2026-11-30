@@ -68,7 +68,6 @@ function card(selected: Entry, record: Ticket): ReactNode {
             selection,
             line: { show: () => {}, dismiss: () => {} },
             chatId: null,
-            openChat: () => {},
             position: null,
             setPosition: () => {},
             adjacent: () => {},

@@ -77,6 +77,7 @@ import "./inbox.css";
 import { EntrySlot, UnreadDot } from "./inbox-motion";
 import { useNewEntries } from "./inbox-arrivals";
 import { Reference } from "@/components/ui/reference";
+import { ChatStatus } from "@/features/chats/ChatStatus";
 import { ConflictReview } from "@/features/sync-review/ConflictReview";
 import {
   useSyncEntries,
@@ -273,7 +274,7 @@ function InboxRow({
   wrap = false,
 }: {
   reference: string | null;
-  title: string;
+  title: React.ReactNode;
   summary: React.ReactNode;
   icon: React.ReactNode;
   read: boolean;
@@ -603,13 +604,13 @@ function InboxContent({
   const unreadConflicts = syncShown.some(
     (e) => e.conflict && unreadSync.includes(e.id),
   );
-  const unreadApprovals = projection.approvals.filter(
+  const unreadWaiting = projection.waitingChats.filter(
     (chat) =>
-      attention.chats.find((current) => current.id === chat.id)?.status
+      attention.waitingChats.find((current) => current.id === chat.id)?.status
         .unseen ?? chat.status.unseen,
   );
   const unreadCount =
-    unreadShown.length + unreadSync.length + unreadApprovals.length;
+    unreadShown.length + unreadSync.length + unreadWaiting.length;
   const grouped = new Map<string, (Entry | SyncEntry)[]>([
     ["Needs you", []],
     ["Updates", []],
@@ -633,11 +634,11 @@ function InboxContent({
   });
   const groups = [...grouped].filter(
     ([group, items]) =>
-      items.length || (group === "Needs you" && projection.approvals.length),
+      items.length || (group === "Needs you" && projection.waitingChats.length),
   );
   const arrivals = useNewEntries(
     [
-      ...projection.approvals.map((chat) => `chat:${chat.id}`),
+      ...projection.waitingChats.map((chat) => `chat:${chat.id}`),
       ...groups.flatMap(([, items]) => items.map((item) => String(item.id))),
     ],
     !loading,
@@ -646,7 +647,8 @@ function InboxContent({
   async function markChat(id: string, read: boolean) {
     if (blocked) return;
     const before = !(
-      attention.chats.find((chat) => chat.id === id)?.status.unseen ?? !read
+      attention.waitingChats.find((chat) => chat.id === id)?.status.unseen ??
+      !read
     );
     const set = async (value: boolean) => {
       if (value) await chats.markRead(id);
@@ -674,19 +676,19 @@ function InboxContent({
         for (const batch of batches)
           await inboxClient.setRead(batch.ids, true, batch.requestId);
         if (unreadSync.length) await syncReview.setRead(unreadSync, true);
-        for (const chat of unreadApprovals) await chats.markRead(chat.id);
+        for (const chat of unreadWaiting) await chats.markRead(chat.id);
       },
       async () => {
         for (const batch of batches)
           await inboxClient.setRead(batch.ids, false, batch.undoId);
         if (unreadSync.length) await syncReview.setRead(unreadSync, false);
-        for (const chat of unreadApprovals) await chats.markUnread(chat.id);
+        for (const chat of unreadWaiting) await chats.markUnread(chat.id);
       },
     );
   }
   const queue: TriageSelection[] = [
-    ...projection.approvals.map((chat) => ({
-      kind: "approval" as const,
+    ...projection.waitingChats.map((chat) => ({
+      kind: "chat" as const,
       chat,
     })),
     ...groups.flatMap(([, items]) =>
@@ -703,11 +705,9 @@ function InboxContent({
     }
     triage?.choose(selection);
     setNavigationError(null);
-    triage?.openChat(null);
-    if (selection.kind === "approval") {
-      const reference =
-        selection.chat.tickets[0]?.reference ?? selection.chat.first_ticket;
-      select(reference ?? null);
+    if (selection.kind === "chat") {
+      // The Chat opens beside the list at its decision; no ticket or card.
+      select(null);
     } else {
       const entry = selection.entry;
       if (!entry.read) void mark([entry.id], true, false);
@@ -914,36 +914,27 @@ function InboxContent({
               <Count>
                 {items.length +
                   (hiddenCounts.get(group) ?? 0) +
-                  (group === "Needs you" ? projection.approvals.length : 0)}
+                  (group === "Needs you" ? projection.waitingChats.length : 0)}
               </Count>
             </h2>
             <ul className="inbox-entries">
               {group === "Needs you" &&
-                projection.approvals.map((chat) => (
+                projection.waitingChats.map((chat) => (
                   <InboxRow
                     key={`chat:${chat.id}`}
                     arriving={arrivals.has(`chat:${chat.id}`)}
-                    reference={
-                      chat.tickets[0]?.reference ?? chat.first_ticket ?? null
-                    }
-                    title={`Approval needed in “${chat.title}”`}
-                    summary={
+                    reference={null}
+                    title={
                       <>
-                        <span className="inbox-agent-name">
-                          {chat.harness_name}
-                        </span>
-                        {chat.status.detail ? (
-                          <>
-                            {" "}
-                            wants to run{" "}
-                            <code className="inbox-command">
-                              {chat.status.detail}
-                            </code>
-                          </>
-                        ) : (
-                          " · Approval needed"
-                        )}
+                        {chat.title}
+                        <span className="sr-only">, {chat.harness_name},</span>
                       </>
+                    }
+                    summary={
+                      <ChatStatus
+                        status={chat.status}
+                        activity={chat.activity}
+                      />
                     }
                     icon={
                       <HarnessMark
@@ -954,14 +945,14 @@ function InboxContent({
                     }
                     read={
                       !(
-                        attention.chats.find(
+                        attention.waitingChats.find(
                           (current) => current.id === chat.id,
                         )?.status.unseen ?? chat.status.unseen
                       )
                     }
                     timestamp={chat.updated_at}
                     current={
-                      triage?.selection?.kind === "approval" &&
+                      triage?.selection?.kind === "chat" &&
                       triage.selection.chat.id === chat.id
                     }
                     markLabel={`Mark ${chat.title} ${chat.status.unseen ? "read" : "unread"}`}
@@ -969,7 +960,7 @@ function InboxContent({
                     onMark={() => void markChat(chat.id, !chat.status.unseen)}
                     onOpen={() =>
                       triage
-                        ? openSelection({ kind: "approval", chat })
+                        ? openSelection({ kind: "chat", chat })
                         : chatFeature.requestChat({
                             kind: "open",
                             chatId: chat.id,
@@ -1002,7 +993,6 @@ function InboxContent({
                           // This Ticket replaces the entry read before it:
                           // that entry's triage card and Chat do not stay.
                           triage?.choose(null);
-                          triage?.openChat(null);
                           select(e.reference);
                         }
                       }}

@@ -1,6 +1,10 @@
-import { ChatClientContext, chatSummarySchema } from "@/features/chats/client";
+import {
+  ChatClientContext,
+  chatSummarySchema,
+  type TranscriptItem,
+} from "@/features/chats/client";
 import { inboxClient } from "@/lib/api/inbox";
-import { createMockChatClient } from "@/features/chats/mock-client";
+import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import {
   ChatFeatureContext,
   NO_CHAT_OVERVIEW,
@@ -427,9 +431,15 @@ function approvalSummary() {
   });
 }
 
-test("approvals lead with the first linked ticket and keep Chat read and open actions", async () => {
+/** The Inbox reads Chats once per retention it lists: active, then archived. */
+function listing(...summaries: ReturnType<typeof approvalSummary>[]) {
+  return async (scope: string) =>
+    summaries.filter((summary) => summary.retention === scope);
+}
+
+test("a Chat entry reads like its Chats row and keeps Chat read and open actions", async () => {
   const client = createMockChatClient();
-  vi.spyOn(client, "listChats").mockResolvedValue([approvalSummary()]);
+  vi.spyOn(client, "listChats").mockImplementation(listing(approvalSummary()));
   const markRead = vi.spyOn(client, "markRead").mockResolvedValue();
   const requestChat = vi.fn();
   const select = vi.fn();
@@ -448,10 +458,10 @@ test("approvals lead with the first linked ticket and keep Chat read and open ac
       </ChatFeatureContext>
     </ChatClientContext>,
   );
-  const row = await screen.findByRole("button", { name: /T-KQ2.*Run checks/ });
-  expect(screen.getAllByRole("listitem")[0]?.textContent).toContain(
-    "Run checks",
-  );
+  const row = await screen.findByRole("button", { name: /^Run checks/ });
+  // The harness mark, the Chat's name, then its status word.
+  expect(row.textContent).toMatch(/Run checks.*Approval needed/);
+  expect(row.textContent).not.toContain("T-KQ");
   fireEvent.click(row);
   expect(requestChat).toHaveBeenCalledWith({
     kind: "open",
@@ -471,11 +481,11 @@ test("approvals lead with the first linked ticket and keep Chat read and open ac
   expect(screen.getByRole("heading", { name: /Needs you/ })).toBeTruthy();
 });
 
-test("a failed Chat refresh keeps approvals visible while new reminders arrive", async () => {
+test("a failed Chat refresh keeps waiting Chats visible while new reminders arrive", async () => {
   const client = createMockChatClient();
   const listChats = vi
     .spyOn(client, "listChats")
-    .mockResolvedValue([approvalSummary()]);
+    .mockImplementation(listing(approvalSummary()));
   const view = (revision: number, workspaceGeneration = 0) => (
     <ChatClientContext value={client}>
       <ChatFeatureContext
@@ -493,7 +503,7 @@ test("a failed Chat refresh keeps approvals visible while new reminders arrive",
     </ChatClientContext>
   );
   const { rerender } = render(view(0));
-  await screen.findByRole("button", { name: /T-KQ2.*Run checks/ });
+  await screen.findByRole("button", { name: /^Run checks/ });
 
   listChats.mockRejectedValue(new Error("Chat read failed"));
   store.push(
@@ -506,34 +516,26 @@ test("a failed Chat refresh keeps approvals visible while new reminders arrive",
   );
   rerender(view(1));
   expect(await screen.findByText("New reminder")).toBeTruthy();
-  expect(
-    screen.getByRole("button", { name: /T-KQ2.*Run checks/ }),
-  ).toBeTruthy();
-  expect(await screen.findByText("Couldn't load Chat approvals.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Run checks/ })).toBeTruthy();
+  expect(await screen.findByText("Couldn't load waiting Chats.")).toBeTruthy();
 
-  listChats.mockResolvedValue([]);
+  listChats.mockImplementation(listing());
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() =>
-    expect(
-      screen.queryByRole("button", { name: /T-KQ2.*Run checks/ }),
-    ).toBeNull(),
+    expect(screen.queryByRole("button", { name: /^Run checks/ })).toBeNull(),
   );
-  expect(screen.queryByText("Couldn't load Chat approvals.")).toBeNull();
+  expect(screen.queryByText("Couldn't load waiting Chats.")).toBeNull();
 
-  listChats.mockResolvedValue([approvalSummary()]);
+  listChats.mockImplementation(listing(approvalSummary()));
   rerender(view(2));
-  await screen.findByRole("button", { name: /T-KQ2.*Run checks/ });
+  await screen.findByRole("button", { name: /^Run checks/ });
   vi.spyOn(inboxClient, "list").mockRejectedValue(
     new Error("Inbox read failed"),
   );
   rerender(view(3, 1));
-  expect(
-    screen.queryByRole("button", { name: /T-KQ2.*Run checks/ }),
-  ).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Run checks/ })).toBeNull();
   expect(await screen.findByText("Couldn't load the Inbox.")).toBeTruthy();
-  expect(
-    screen.queryByRole("button", { name: /T-KQ2.*Run checks/ }),
-  ).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Run checks/ })).toBeNull();
 });
 
 test("a failing navigation refresh settles the Inbox while its first read is pending", async () => {
@@ -563,7 +565,6 @@ test("a failing navigation refresh settles the Inbox while its first read is pen
           selection: null,
           line: { show: () => {}, dismiss: () => {} },
           chatId: null,
-          openChat: () => {},
           position: null,
           setPosition: () => {},
           adjacent: () => {},
@@ -605,7 +606,6 @@ test("the open entry's position counts every entry, not only the loaded rows", a
         selection: { kind: "entry", entry: first },
         line: { show: () => {}, dismiss: () => {} },
         chatId: null,
-        openChat: () => {},
         position: null,
         setPosition,
         adjacent: () => {},
@@ -621,4 +621,90 @@ test("the open entry's position counts every entry, not only the loaded rows", a
   );
   // The first page holds 50 rows, so 10 are still paged out of the list.
   expect(screen.getAllByRole("listitem")).toHaveLength(50);
+});
+
+test("Inbox lists exactly the Chats the Chat overview counts as needing you", async () => {
+  const at = "2026-11-16T00:00:00Z";
+  const options = [{ id: "ok", label: "Allow once" }];
+  const approval: TranscriptItem = {
+    kind: "request",
+    id: "approval-request",
+    at,
+    request: "approval",
+    title: "wants to run",
+    command: "npm test",
+    options,
+    state: "pending",
+    free_text: false,
+  };
+  const question: TranscriptItem = {
+    kind: "request",
+    id: "question-request",
+    at,
+    request: "question",
+    title: "Codex is asking you",
+    subject: "Fail open or closed?",
+    options,
+    state: "pending",
+    free_text: false,
+  };
+  const client = createMockChatClient({
+    chats: [
+      { chat: chatState({ id: "a", title: "Approve it" }), items: [approval] },
+      { chat: chatState({ id: "q", title: "Answer it" }), items: [question] },
+      {
+        chat: chatState({ id: "f", title: "Failed one", activity: "failed" }),
+        items: [],
+      },
+      // Archived Chats count; Trash does not.
+      {
+        chat: chatState({
+          id: "arch",
+          title: "Archived approval",
+          retention: "archived",
+        }),
+        items: [approval],
+      },
+      {
+        chat: chatState({
+          id: "bin",
+          title: "Trashed approval",
+          retention: "trashed",
+        }),
+        items: [approval],
+      },
+      {
+        chat: chatState({
+          id: "w",
+          title: "Still working",
+          activity: "working",
+        }),
+        items: [],
+      },
+      { chat: chatState({ id: "i", title: "Quiet one" }), items: [] },
+    ],
+  });
+  const { needs_you } = await client.overview();
+  expect(needs_you).toBe(4);
+  render(
+    <ChatClientContext value={client}>
+      <Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />
+    </ChatClientContext>,
+  );
+  await screen.findByRole("button", { name: /^Approve it/ });
+  const shown = screen
+    .getAllByRole("button", {
+      name: /^(Approve it|Answer it|Failed one|Archived approval)/,
+    })
+    .map((row) => row.textContent);
+  expect(shown).toHaveLength(needs_you);
+  expect(
+    screen.queryByRole("button", { name: /^Trashed approval/ }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /^(Still working|Quiet one)/ }),
+  ).toBeNull();
+  expect(
+    screen.getByRole("heading", { name: /Needs you/ }).textContent,
+  ).toContain(String(needs_you));
 });

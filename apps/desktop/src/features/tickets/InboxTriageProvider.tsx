@@ -26,7 +26,6 @@ export function InboxTriageProvider({
   const inInboxVisit = active || preserveSelection;
   const [wasInInboxVisit, setWasInInboxVisit] = useState(inInboxVisit);
   const [selection, choose] = useState<TriageSelection | null>(null);
-  const [chatId, openChat] = useState<string | null>(null);
   const [position, storePosition] = useState<{
     index: number;
     total: number;
@@ -55,7 +54,6 @@ export function InboxTriageProvider({
   if (wasInInboxVisit !== inInboxVisit) {
     setWasInInboxVisit(inInboxVisit);
     choose(null);
-    openChat(null);
     setPosition(null);
   }
   return (
@@ -64,8 +62,7 @@ export function InboxTriageProvider({
         selection: active ? selection : null,
         line,
         choose,
-        chatId: active ? chatId : null,
-        openChat,
+        chatId: active && selection?.kind === "chat" ? selection.chat.id : null,
         position,
         setPosition,
         adjacent,
