@@ -6,6 +6,7 @@ use std::{
 
 use crate::{
     Error, Workspace,
+    backup_archive::{ExternalFiles, linked_store, pack, pack_external},
     backup_review::{BackupCheck, Ladder, check_backup},
 };
 use rusqlite::{Connection, backup::Backup};
@@ -183,7 +184,7 @@ impl Workspace {
             env!("CARGO_PKG_VERSION")
         ));
         let path = PathBuf::from(name);
-        save_snapshot(connection, &root, &path, false)?;
+        save_snapshot_packed(connection, &root, &path, false, &Packing::Linked)?;
         Ok(path)
     }
 }
@@ -194,6 +195,9 @@ pub(crate) enum Packing<'a> {
     Embedded,
     /// In this folder, shared with other snapshots: a restore point.
     Shared(&'a Path),
+    /// As hard links in a folder of its own beside the snapshot, which costs no copy: the
+    /// copy saved before a format migration. It restores only on this computer.
+    Linked,
 }
 
 /// Publish only a fully written single-file snapshot; never clobber another file.
@@ -253,17 +257,32 @@ pub(crate) fn save_snapshot_packed(
     if check_schema {
         crate::source::forget_connections(&destination)?;
     }
-    match packing {
-        Packing::Embedded => crate::backup_archive::pack(&destination, files)?,
-        Packing::Shared(store) => {
-            crate::backup_archive::pack_external(&destination, files, store)?;
+    // Links are made beside the staged file, and move to the final name before the file does.
+    let staged_store = linked_store(staged.path());
+    let result = match packing {
+        Packing::Embedded => pack(&destination, files),
+        Packing::Shared(store) => pack_external(&destination, files, store, ExternalFiles::Copied),
+        Packing::Linked => pack_external(&destination, files, &staged_store, ExternalFiles::Linked),
+    }
+    .and_then(|()| {
+        if check_schema {
+            // The ladder is not required of the live Workspace: see `Ladder::Unchecked`.
+            validate_against(&destination, Ladder::Unchecked)?;
         }
-    }
-    if check_schema {
-        // The ladder is not required of the live Workspace: see `Ladder::Unchecked`.
-        validate_against(&destination, Ladder::Unchecked)?;
-    }
+        Ok(())
+    });
     drop(destination);
+    if matches!(packing, Packing::Linked) && staged_store.exists() {
+        let published = result.and_then(|()| {
+            std::fs::rename(&staged_store, linked_store(path)).map_err(Error::Directory)
+        });
+        if published.is_err() {
+            let _ = std::fs::remove_dir_all(&staged_store);
+        }
+        published?;
+    } else {
+        result?;
+    }
     staged.as_file().sync_all()?;
     staged.persist_noclobber(path).map_err(|error| {
         if error.error.kind() == std::io::ErrorKind::AlreadyExists {

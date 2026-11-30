@@ -433,3 +433,41 @@ fn schema_47_upgrade_keeps_retained_files_and_a_complete_pre_migration_backup() 
     let reopened = Workspace::open(&path).unwrap();
     assert_eq!(reopened.attachment_uri(&file.id).unwrap(), uri);
 }
+
+#[test]
+fn a_failed_upgrade_leaves_a_small_backup_that_restores_every_attachment() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let bytes = vec![7u8; 4_000_000];
+    let id = old_workspace::workspace_with_attachment(&path, 47, "big.bin", &bytes);
+    // A table a later upgrade step creates, already there: that step fails.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch("CREATE TABLE chats (x)")
+        .unwrap();
+
+    let ticketd_core::Error::Migration { backup, .. } = Workspace::open(&path).err().unwrap()
+    else {
+        panic!("the upgrade should have failed");
+    };
+    // The backup holds no attachment bytes of its own: they are hard links, not copies.
+    let size = std::fs::metadata(&backup).unwrap().len();
+    assert!(
+        size < bytes.len() as u64 / 2,
+        "pre-migration backup is {size} bytes for {} bytes of attachment",
+        bytes.len()
+    );
+
+    // Only the saboteur table is removed, as the person would by fixing what failed the upgrade.
+    rusqlite::Connection::open(&backup)
+        .unwrap()
+        .execute_batch("DROP TABLE chats")
+        .unwrap();
+    let restored = dir.path().join("restored.sqlite3");
+    drop(Workspace::open(&restored).unwrap());
+    Workspace::restore(&restored, &backup).unwrap();
+    let restored = Workspace::open(&restored).unwrap();
+    let export = dir.path().join("export.bin");
+    restored.export_attachment(&id, &export).unwrap();
+    assert_eq!(std::fs::read(export).unwrap(), bytes);
+}
