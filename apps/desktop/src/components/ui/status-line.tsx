@@ -69,12 +69,15 @@ export function StatusLineRegion({
   children,
   host,
   notice,
+  inside = false,
 }: {
   children: ReactNode;
   /** The pane element, when it is not the region's parent (the region wraps it). */
   host?: React.RefObject<HTMLElement | null>;
   /** A persistent announcement that returns after a transient outcome closes. */
   notice?: StatusLineMessage | undefined;
+  /** Keep actions within a modal pane's focus trap. Its parent positions the line. */
+  inside?: boolean;
 }) {
   const [outcome, setShown] = useState<Shown | null>(null);
   // Every region under one spot shares the bottom-centre position: while any
@@ -132,6 +135,7 @@ export function StatusLineRegion({
             host={host}
             inset={inset}
             clear={clear}
+            inside={inside}
             show={show}
             dismiss={dismissLine}
           />
@@ -167,8 +171,9 @@ type LineProps = {
 function LineSlot({
   inset,
   clear,
+  inside,
   ...props
-}: LineProps & { inset: number; clear: HTMLElement | null }) {
+}: LineProps & { inset: number; clear: HTMLElement | null; inside: boolean }) {
   const { shown, anchor, host: hostRef } = props;
   const present = useIsPresent();
   const [box, setBox] = useState<{
@@ -178,6 +183,7 @@ function LineSlot({
     above: boolean;
   } | null>(null);
   useLayoutEffect(() => {
+    if (inside) return;
     const host = hostRef?.current ?? hostOf(anchor.current);
     if (!host) return;
     const measure = () => {
@@ -204,19 +210,22 @@ function LineSlot({
       observer?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [anchor, hostRef, clear]);
-  return createPortal(
+  }, [anchor, hostRef, clear, inside]);
+  const line = (
     <div
       className="ui-status-line-slot"
+      data-inside={inside || undefined}
       inert={!present}
       style={
-        box
-          ? {
-              left: box.left,
-              bottom: box.bottom + (box.above ? 0 : 8 + inset),
-              maxWidth: `min(480px, ${Math.max(0, box.width - 16)}px)`,
-            }
-          : { visibility: "hidden" }
+        inside
+          ? undefined
+          : box
+            ? {
+                left: box.left,
+                bottom: box.bottom + (box.above ? 0 : 8 + inset),
+                maxWidth: `min(480px, ${Math.max(0, box.width - 16)}px)`,
+              }
+            : { visibility: "hidden" }
       }
     >
       <Appear rise="overlay">
@@ -226,9 +235,9 @@ function LineSlot({
           </Presence>
         </div>
       </Appear>
-    </div>,
-    document.body,
+    </div>
   );
+  return inside ? line : createPortal(line, document.body);
 }
 
 function FloatingLine({

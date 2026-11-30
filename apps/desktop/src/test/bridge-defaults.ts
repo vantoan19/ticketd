@@ -49,6 +49,7 @@ export function bridgeDefault(
       return 0;
     case "latest_update":
     case "get_activity":
+    case "classify_github_pull_request":
       return null;
     case "document_context_links":
       return [[], []];
@@ -101,6 +102,7 @@ export function bridgeDefault(
     case "pinned_documents":
     case "activity_feed":
     case "ticket_history":
+    case "ticket_pull_request_attention":
     case "list_evidence":
     case "ticket_attachments":
     case "plan_activity":
@@ -110,6 +112,7 @@ export function bridgeDefault(
     case "finished_attachments":
     case "unused_attachments":
     case "attachment_home_set":
+    case "attachment_tags":
     case "attachment_contact_sheet":
     case "browse_attachments":
     case "inbox":
@@ -125,6 +128,8 @@ export function bridgeDefault(
     case "source_configuration_summary":
     case "list_sources": // no built-in connector unless a test supplies one
       return [];
+    case "attachment_stack_page":
+      return { rows: [], next_offset: null };
     case "ticket_tag_vocabulary":
       return { groups: [], tags: [], read_only: false };
     case "search_files":

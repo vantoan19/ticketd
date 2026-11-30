@@ -1,6 +1,11 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Field, FieldLabel } from "@/components/ui/field";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { SettingsRow } from "@/features/settings/layout/SettingsList";
@@ -13,17 +18,43 @@ import { failureText } from "@/lib/api/describe-failure";
 export function GithubProjectLogin({
   site,
   onChanged,
+  openEditor = false,
+  hidden = false,
+  restoreFocus = true,
 }: {
   site: GithubProjectSite;
   onChanged: () => void;
+  openEditor?: boolean;
+  hidden?: boolean;
+  /** Whether a draft can take focus when the page becomes visible again. */
+  restoreFocus?: boolean;
 }) {
-  const [editing, setEditing] = useState(false);
+  const [openedByRecovery, setOpenedByRecovery] = useState(openEditor);
+  const [editing, setEditing] = useState(openEditor);
   const [busy, setBusy] = useState(false);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(site.login ?? "");
   const [failure, setFailure] = useState("");
+  const wasEditing = useRef(false);
   const toggle = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLInputElement>(null);
   const formId = useId();
   const inputId = useId();
+  const helpId = useId();
+  const summaryId = useId();
+  if (openedByRecovery !== openEditor) {
+    setOpenedByRecovery(openEditor);
+    if (openEditor) {
+      setEditing(true);
+      setDraft(site.login ?? "");
+      setFailure("");
+    }
+  }
+  useEffect(() => {
+    const justOpened = editing && !wasEditing.current;
+    wasEditing.current = editing;
+    if (editing && !hidden && (justOpened || openEditor || restoreFocus))
+      input.current?.focus();
+  }, [editing, hidden, openEditor, restoreFocus]);
 
   async function save(login: string | null) {
     if (busy) return;
@@ -45,6 +76,7 @@ export function GithubProjectLogin({
     <>
       <SettingsRow
         title={`GitHub login for ${site.project.name}`}
+        descriptionId={summaryId}
         description={
           <>
             {site.host} · <span>{site.login ?? "Active GitHub CLI login"}</span>
@@ -57,6 +89,7 @@ export function GithubProjectLogin({
             size="sm"
             variant="outline"
             aria-label={`GitHub login for ${site.project.name}`}
+            aria-describedby={summaryId}
             aria-expanded={editing}
             aria-controls={editing ? formId : undefined}
             aria-disabled={busy || undefined}
@@ -74,23 +107,30 @@ export function GithubProjectLogin({
       {editing && (
         <form
           id={formId}
-          className="space-y-3 p-3"
+          className="flex flex-col gap-3 px-4 pb-4"
           onSubmit={(event) => {
             event.preventDefault();
             if (draft.trim()) void save(draft.trim());
           }}
         >
-          <Field>
-            <FieldLabel htmlFor={inputId}>GitHub CLI login</FieldLabel>
-            <Input
-              id={inputId}
-              value={draft}
-              autoComplete="off"
-              spellCheck={false}
-              disabled={busy}
-              onChange={(event) => setDraft(event.target.value)}
-            />
-          </Field>
+          <FieldGroup>
+            <Field data-disabled={busy || undefined}>
+              <FieldLabel htmlFor={inputId}>GitHub CLI login</FieldLabel>
+              <Input
+                id={inputId}
+                ref={input}
+                value={draft}
+                aria-describedby={helpId}
+                autoComplete="off"
+                spellCheck={false}
+                disabled={busy}
+                onChange={(event) => setDraft(event.target.value)}
+              />
+              <FieldDescription id={helpId}>
+                Use a login already signed into the GitHub CLI for {site.host}.
+              </FieldDescription>
+            </Field>
+          </FieldGroup>
           {failure && (
             <Alert tone="error" size="compact">
               <AlertDescription>{failure}</AlertDescription>

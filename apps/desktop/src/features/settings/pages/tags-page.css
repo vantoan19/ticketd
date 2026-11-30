@@ -1,0 +1,47 @@
+.settings-tag-list {
+  container-type: inline-size;
+}
+
+.settings-tag-usage {
+  display: grid;
+  grid-template-columns: 4rem 6rem 3.5rem;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+@container (max-width: 33rem) {
+  .settings-tag-list .settings-list-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "icon title actions"
+      "icon usage actions";
+    gap: 0.25rem 0.75rem;
+  }
+
+  .settings-tag-list .settings-list-row > [data-slot="icon-tile"] {
+    grid-area: icon;
+  }
+
+  .settings-tag-list .settings-list-row-main {
+    grid-area: title;
+  }
+
+  .settings-tag-list .settings-list-row-detail {
+    grid-area: usage;
+  }
+
+  .settings-tag-list .settings-list-row-trailing {
+    grid-area: actions;
+  }
+
+  .settings-tag-usage {
+    display: flex;
+    flex-wrap: wrap;
+  }
+}
+
+.dialog-shell-form:has(.tag-scope-fields) .dialog-shell-note {
+  min-width: 0;
+  text-align: left;
+}

@@ -21,6 +21,7 @@ test("the pages are the decided ones, each with a job line of its own", () => {
     "instructions",
     "automations",
     "ticket-sources",
+    "source-control",
     "keyboard-shortcuts",
     "diagnostics",
     "about",
@@ -53,6 +54,7 @@ test("current names, Search and a connection stay as they are; a name nobody kno
 
 test("a connection selects Ticket sources in the sidebar, an agent selects Agents, and Search selects nothing", () => {
   expect(navSectionOf("source-github")).toBe("ticket-sources");
+  expect(navSectionOf("source-control")).toBe("source-control");
   expect(navSectionOf("agent:claude-code")).toBe("agents");
   expect(resolveSettingsPage("agent:codex")).toBe("agent:codex");
   // A section whose id starts like an agent page is still its own page.

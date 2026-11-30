@@ -10,12 +10,16 @@ const evidenceRead = pagedRead({
       (count, loaded) => count + loaded.items.length,
       0,
     );
-    return page.items.length > 0 && loaded < page.total ? loaded : null;
+    return page.items.length > 0 && loaded < (page.ordinary_total ?? page.total)
+      ? loaded
+      : null;
   },
   join: (pages) => ({
     items: pages.flatMap((page) => page.items),
     total: pages[0]?.total ?? 0,
     proof: pages[0]?.proof ?? [],
+    ordinaryTotal: pages[0]?.ordinary_total ?? pages[0]?.total ?? 0,
+    pullRequests: pages[0]?.pull_requests ?? [],
   }),
   failure: "load evidence",
   more: "load more evidence",

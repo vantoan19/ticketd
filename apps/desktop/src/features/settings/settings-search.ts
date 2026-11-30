@@ -229,6 +229,14 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "ticket-sources",
   },
   {
+    title: "Source Control",
+    description:
+      "Use your GitHub CLI login to see review and checks on linked pull requests.",
+    keywords:
+      "github gh cli sign in login account project pin pull requests pr watches review checks",
+    section: "source-control",
+  },
+  {
     title: "Everywhere",
     description:
       "Letter keys pause while you type or while a dialog or menu is open.",
@@ -359,12 +367,12 @@ export function sourceEntries(
         title: "GitHub",
         description:
           "Your GitHub issues arrive as tickets. Edit them in GitHub.",
-        keywords: "GitHub source sources gh login account sign in",
+        keywords: "GitHub issue import source sources",
         section: "ticket-sources",
       },
       {
         title: "Repositories",
-        description: "Pull requests aren’t brought in.",
+        description: "Choose which GitHub issues arrive as tickets.",
         keywords:
           "GitHub rules repository assignee labels import issue preview refresh remove filters",
         section,

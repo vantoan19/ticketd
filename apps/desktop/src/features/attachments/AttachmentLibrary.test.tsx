@@ -137,7 +137,7 @@ test("explicit local cleanup reviews protections and restores quarantine", async
   render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "Unused trace" });
-  await openMenu("More library actions");
+  await openMenu("Display");
   fireEvent.click(
     screen.getByRole("menuitem", { name: "Clean up unused files…" }),
   );
@@ -167,7 +167,7 @@ test("explicit local cleanup reviews protections and restores quarantine", async
   // The status line says what moved and offers Undo.
   await screen.findByText("Moved Unused trace to quarantine");
   expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
-  await openMenu("More library actions");
+  await openMenu("Display");
   fireEvent.click(screen.getByRole("menuitem", { name: /^Quarantine\s*1$/ }));
   await screen.findByText("Quarantined");
   await openMenu("More actions for Unused trace");
@@ -227,7 +227,7 @@ test("searching from Quarantine keeps its scope and recovery actions", async () 
   });
 
   render(<AttachmentLibrary />, { wrapper: TestReads });
-  await openMenu("More library actions");
+  await openMenu("Display");
   fireEvent.click(screen.getByRole("menuitem", { name: /^Quarantine/ }));
   fireEvent.click(screen.getByRole("button", { name: "Search files" }));
   const search = screen.getByRole("searchbox", { name: "Search files" });
@@ -399,6 +399,11 @@ test("library searches core metadata and Type and opens the chosen stable file",
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "browse_attachments")
       return [attachmentBrowseFixture(file, "text")];
+    if (command === "attachment_stack_page")
+      return {
+        rows: [attachmentBrowseFixture(file, "text")],
+        next_offset: null,
+      };
     if (command === "search_files") {
       expect(args).toEqual({
         search: "no match",
@@ -427,7 +432,7 @@ test("library searches core metadata and Type and opens the chosen stable file",
   fireEvent.click(await screen.findByRole("button", { name: "Trace" }));
   // The file opens in the detail pane beside the list.
   expect(await screen.findByRole("region", { name: "Trace" })).toBeTruthy();
-  await openMenu("More library actions");
+  await openMenu("Display");
   fireEvent.click(
     await screen.findByRole("menuitemradio", { name: /^Text and logs/ }),
   );
@@ -527,7 +532,7 @@ test("the library opens Storage settings from the header menu", async () => {
     { wrapper: TestReads },
   );
   await screen.findByText("No files yet");
-  await openMenu("More library actions");
+  await openMenu("Display");
   fireEvent.click(screen.getByRole("menuitem", { name: "Storage settings" }));
   expect(settings).toHaveBeenCalledWith("files");
 });
@@ -589,9 +594,7 @@ test("an empty library says so, with no table, paging or Clean up over nothing",
   expect(screen.queryByRole("button", { name: /Show \d+ more/ })).toBeNull();
   expect(screen.getByRole("button", { name: "Search files" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Filters" })).toBeNull();
-  expect(
-    screen.queryByRole("button", { name: "More library actions" }),
-  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "Display" })).toBeNull();
   expect(screen.getByRole("button", { name: "Add files" })).toBeTruthy();
 });
 

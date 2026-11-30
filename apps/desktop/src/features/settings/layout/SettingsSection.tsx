@@ -10,17 +10,19 @@ import { SectionHeader } from "@/components/ui/section-header";
 export function SettingsSection({
   title,
   caption,
+  headingDetails,
   actions,
   focusTarget,
   className,
   children,
   ...sectionProps
 }: {
-  title: string;
+  title: ReactNode;
   /** A muted line under the title, at most 520px wide. */
   caption?: ReactNode;
   /** Controls at the end of the heading row. */
   actions?: ReactNode;
+  headingDetails?: ReactNode;
   /** A step of a flow: when its button goes away, focus lands on this heading. */
   focusTarget?: boolean;
   className?: string;
@@ -43,7 +45,9 @@ export function SettingsSection({
         caption={caption}
         actions={actions}
         {...(focusTarget && { focusTarget })}
-      />
+      >
+        {headingDetails}
+      </SectionHeader>
       {children}
     </section>
   );

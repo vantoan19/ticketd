@@ -14,3 +14,7 @@ export function lastGithubRefresh(repositories: readonly GithubRepository[]) {
     null,
   );
 }
+export function githubRepositoryHost(repository: string) {
+  const [host, , name] = repository.split("/");
+  return host && name ? host.toLowerCase() : "github.com";
+}

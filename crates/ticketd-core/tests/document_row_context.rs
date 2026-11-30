@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::panic)] // Setup that fails fails the test.
 
-use ticketd_core::{DocumentSummary, Status, TicketPatch, Workspace};
+use ticketd_core::{DocumentSummary, LibraryTagFilter, Status, TicketPatch, Workspace};
 
 fn row(rows: Vec<DocumentSummary>, id: &str) -> DocumentSummary {
     rows.into_iter()
@@ -227,4 +227,25 @@ fn a_row_marks_each_ticket_open_when_it_is_todo_in_progress_or_in_review() {
         .map(|ticket| (ticket.title.as_str(), ticket.open))
         .collect();
     assert_eq!(marked, expected);
+}
+
+#[test]
+fn a_documents_row_knows_its_pin_even_when_the_pinned_list_is_filtered() {
+    let (_dir, mut workspace) = open_workspace();
+    let document = workspace.create_document(Some("Notes"), "body").unwrap();
+    workspace.set_document_pin(&document.id, true).unwrap();
+    let filter = LibraryTagFilter {
+        tags: vec!["elsewhere".into()],
+        ..Default::default()
+    };
+
+    assert!(
+        workspace
+            .pinned_documents_filtered(50, 0, &filter)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(workspace.document_row(&document.id).unwrap().pinned);
+    workspace.set_document_pin(&document.id, false).unwrap();
+    assert!(!workspace.document_row(&document.id).unwrap().pinned);
 }
