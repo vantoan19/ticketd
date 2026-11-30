@@ -202,6 +202,52 @@ pub(crate) fn latest(conn: &Connection, ticket: &str) -> Result<Option<LatestUpd
     }).optional()?)
 }
 
+pub(crate) fn latest_review_report(
+    conn: &Connection,
+    ticket: &str,
+) -> Result<Option<LatestUpdate>, Error> {
+    // A new review cycle begins when the ticket leaves review or is reopened.
+    // Progress in this cycle can carry a partial report, but it must not hide
+    // a finished attempt or an ordinary report from the same cycle.
+    let origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
+    let report = conn
+        .query_row(
+            &format!("SELECT a.id, a.brief, a.reported_at, a.updated_at, a.editing_agent, a.supporting_document_id, {origin}
+             FROM activities a
+             WHERE a.ticket_id = ?1
+               AND a.reported_at > COALESCE((
+                   SELECT h.timestamp FROM ticket_history h
+                   WHERE h.ticket_id = ?1 AND h.kind = 'status'
+                     AND h.from_value IN ('In review', 'Done', 'Canceled', 'Duplicate')
+                   ORDER BY h.number DESC LIMIT 1
+               ), '')
+               AND (
+                   NOT EXISTS (SELECT 1 FROM chat_record_writes r
+                               WHERE r.activity_id = a.id AND r.explicit_work = 1)
+                   OR EXISTS (SELECT 1 FROM ticket_work_attempts w
+                             WHERE w.ticket_id = ?1 AND w.result_activity_id = a.id)
+               )
+             ORDER BY a.number DESC LIMIT 1"),
+            [ticket],
+            |row| {
+                Ok(LatestUpdate {
+                    activity_id: row.get(0)?,
+                    brief: UpdateBrief::of(&row.get::<_, String>(1)?),
+                    reported_at: row.get(2)?,
+                    updated_at: row.get(3)?,
+                    editing_agent: row.get(4)?,
+                    supporting_document_id: row.get(5)?,
+                    origin: provenance::projected(row, 6)?,
+                })
+            },
+        )
+        .optional()?;
+    match report {
+        Some(report) => Ok(Some(report)),
+        None => latest(conn, ticket),
+    }
+}
+
 /// A note's reporting time and attribution for list and rail summaries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReportedUpdate {

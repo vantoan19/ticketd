@@ -4,7 +4,8 @@ use ticketd_core::{
     ChatInputStanding, ChatInteractionKind, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind,
     ChatListFilter, ChatMessage, ChatObservation, ChatOwner, ChatQueueEdit, ChatRecord,
     ChatSessionOrigin, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper,
-    ChatSubmissionIntent, ChatToolState, ChatTurnState, Error, NewChat, Workspace,
+    ChatSubmissionIntent, ChatToolState, ChatTurnState, Error, NewChat, Status, TicketPatch,
+    TicketWorkAction, Workspace,
 };
 
 /// A Workspace file as format `version` left it, holding one Chat (`chat-1`) with one
@@ -86,6 +87,88 @@ fn message(workspace: &Workspace, chat: &Chat, id: &str) -> ChatMessage {
             _ => None,
         })
         .unwrap()
+}
+
+#[test]
+fn review_keeps_the_recorded_result_during_concurrent_progress_in_the_same_cycle() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut host, implementer) = workspace_with_chat(&dir);
+    let checker = host.create_chat(None, new_chat()).unwrap();
+    let ticket = host.create_ticket("Keep the sign-in form open").unwrap();
+    start_turn(&mut host, &implementer, "Fix sign-in", "implement");
+    start_turn(&mut host, &checker, "Check sign-in", "check");
+
+    let path = dir.path().join("workspace.sqlite3");
+    let mut implementation = Workspace::open(&path).unwrap();
+    implementation.act_for_chat(&implementer.id).unwrap();
+    let mut verification = Workspace::open(&path).unwrap();
+    verification.act_for_chat(&checker.id).unwrap();
+    let reference = &ticket.reference;
+    implementation
+        .record_ticket_work(reference, TicketWorkAction::Start, "Fix the retry", None)
+        .unwrap();
+    verification
+        .record_ticket_work(reference, TicketWorkAction::Start, "Run tests", None)
+        .unwrap();
+    let outcome = implementation
+        .record_ticket_work(reference, TicketWorkAction::Finish, "Fixed retry", None)
+        .unwrap();
+    let update = verification
+        .record_ticket_work(
+            reference,
+            TicketWorkAction::Progress,
+            "Running Windows",
+            None,
+        )
+        .unwrap();
+    let patch = |status| TicketPatch {
+        status: Some(status),
+        ..Default::default()
+    };
+    host.change_ticket(reference, patch(Status::InReview))
+        .unwrap();
+    assert_eq!(
+        host.latest_update(reference).unwrap().unwrap().activity_id,
+        update.activity.id
+    );
+    assert_eq!(
+        host.latest_review_report(reference)
+            .unwrap()
+            .unwrap()
+            .activity_id,
+        outcome.activity.id
+    );
+
+    host.change_ticket(reference, patch(Status::InProgress))
+        .unwrap();
+    let followup = verification
+        .record_ticket_work(
+            reference,
+            TicketWorkAction::Progress,
+            "Checking the new scenario",
+            None,
+        )
+        .unwrap();
+    host.change_ticket(reference, patch(Status::InReview))
+        .unwrap();
+    assert_eq!(
+        host.latest_review_report(reference)
+            .unwrap()
+            .unwrap()
+            .activity_id,
+        followup.activity.id
+    );
+
+    let manual = host
+        .add_activity(reference, "Verified the new scenario manually", None)
+        .unwrap();
+    assert_eq!(
+        host.latest_review_report(reference)
+            .unwrap()
+            .unwrap()
+            .activity_id,
+        manual.id
+    );
 }
 
 #[test]

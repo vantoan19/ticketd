@@ -21,7 +21,7 @@
 }
 
 .ticket-report-meta {
-  margin-inline-start: -8px;
+  margin-inline-start: auto;
   gap: 2px;
 }
 
@@ -36,6 +36,10 @@
 
 .ticket-report-actions {
   margin-top: 8px;
+}
+
+.ticket-review-work {
+  margin: 4px 20px 0;
 }
 
 .ticket-review-handoff {

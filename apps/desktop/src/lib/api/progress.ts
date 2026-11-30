@@ -22,3 +22,11 @@ export async function latestUpdate(
     .nullable()
     .parse(await invoke("latest_update", { reference }));
 }
+
+export async function latestReviewReport(
+  reference: string,
+): Promise<LatestUpdate | null> {
+  return latestUpdateSchema
+    .nullable()
+    .parse(await invoke("latest_review_report", { reference }));
+}

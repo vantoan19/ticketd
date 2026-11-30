@@ -1023,6 +1023,14 @@ impl Workspace {
         })
     }
 
+    /// Read the report to inspect for review when ongoing work continues.
+    pub fn latest_review_report(&self, reference: &str) -> Result<Option<LatestUpdate>, Error> {
+        self.read(|_| {
+            let id = relationships::id(&self.connection, reference)?;
+            activities::latest_review_report(&self.connection, &id)
+        })
+    }
+
     /// The first update an agent wrote anywhere in this Workspace, if any.
     pub fn first_agent_update(&self) -> Result<Option<AgentUpdate>, Error> {
         self.read(|_| activities::first_by_agent(&self.connection))
