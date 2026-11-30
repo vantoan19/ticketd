@@ -1,5 +1,10 @@
-import { useId, useState } from "react";
-import { ChevronDown, GitBranch, GitCommitHorizontal } from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  ChevronDown,
+  GitBranch,
+  GitCommitHorizontal,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChoiceList } from "@/components/ui/choice-list";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -10,6 +15,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { Tooltip } from "@/components/ui/tooltip";
 import type {
   NewWorktree,
   WorktreeBranchChoices,
@@ -19,7 +25,7 @@ function refLabel(reference: string) {
   return reference.replace(/^refs\/(heads|remotes)\//, "");
 }
 
-function BranchFrom({
+function WorktreeRefs({
   choices,
   value,
   onChange,
@@ -28,20 +34,24 @@ function BranchFrom({
   value: string;
   onChange: (value: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const search = query.trim();
-  const local = (choices?.local_branches ?? []).map((branch) => ({
-    value: `refs/heads/${branch}`,
-    label: branch,
-    icon: <GitBranch aria-hidden />,
-  }));
+  const local = (choices?.local_branches ?? []).map((branch) => {
+    const ref = `refs/heads/${branch}`;
+    return {
+      value: ref,
+      label: branch,
+      ...(ref === choices?.default_ref && { meta: "Default" }),
+      icon: <GitBranch aria-hidden />,
+    };
+  });
   const refs =
     choices && !local.some(({ value }) => value === choices.default_ref)
       ? [
           {
             value: choices.default_ref,
             label: refLabel(choices.default_ref),
+            meta: "Default",
             icon: <GitBranch aria-hidden />,
           },
           ...local,
@@ -52,55 +62,29 @@ function BranchFrom({
   );
   const commit = /^[0-9a-f]{4,64}$/i.test(search) ? search : "";
   return (
-    <Popover
-      open={open && choices !== null}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (next) setQuery("");
-      }}
-    >
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          aria-label="Branch from"
-          disabled={!choices}
-          className="min-w-0 justify-start"
-        >
-          <GitBranch data-icon="inline-start" aria-hidden />
-          <span className="min-w-0 flex-1 truncate text-left">
-            {refLabel(value)}
-          </span>
-          <ChevronDown data-icon="inline-end" aria-hidden />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent variant="list" align="start" aria-label="Branch from">
-        <ChoiceList
-          label="Starting branch or commit"
-          groups={[
-            ...matching.map((ref) => ({ ...ref, group: "Local refs" })),
-            ...(commit
-              ? [
-                  {
-                    value: commit,
-                    label: `Commit ${commit}`,
-                    icon: <GitCommitHorizontal aria-hidden />,
-                  },
-                ]
-              : []),
-          ]}
-          selected={value}
-          query={query}
-          onQueryChange={setQuery}
-          searchPlaceholder="Find a branch or enter a commit"
-          onSelect={(reference) => {
-            onChange(reference);
-            setOpen(false);
-          }}
-          empty="No matching branch"
-        />
-      </PopoverContent>
-    </Popover>
+    <ChoiceList
+      label="Starting branch or commit"
+      groups={[
+        ...matching.map((ref) => ({ ...ref, group: "Local branches" })),
+        ...(commit
+          ? [
+              {
+                value: commit,
+                label: commit,
+                group: "Commit",
+                icon: <GitCommitHorizontal aria-hidden />,
+              },
+            ]
+          : []),
+      ]}
+      selected={value}
+      query={query}
+      onQueryChange={setQuery}
+      searchPlaceholder="Find a branch or enter a commit"
+      onSelect={onChange}
+      empty="No matching branch"
+      wrapLabels
+    />
   );
 }
 
@@ -120,9 +104,27 @@ export function WorktreeControls({
   onOptions: (options: NewWorktree) => void;
 }) {
   const branchName = useId();
+  const [choosingRef, setChoosingRef] = useState(false);
+  const branchFrom = useRef<HTMLButtonElement>(null);
+  const returning = useRef(false);
+  const base = refLabel(options.base_ref);
+  const baseName = base.slice(base.lastIndexOf("/") + 1);
+
+  function showOptions() {
+    returning.current = true;
+    setChoosingRef(false);
+  }
+
+  useLayoutEffect(() => {
+    if (!choosingRef && returning.current) {
+      returning.current = false;
+      branchFrom.current?.focus();
+    }
+  }, [choosingRef]);
+
   return (
     <>
-      <label className="flex items-center gap-1.5 whitespace-nowrap">
+      <label className="flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap px-1 has-disabled:text-muted-foreground">
         <input
           type="checkbox"
           checked={enabled}
@@ -132,39 +134,100 @@ export function WorktreeControls({
         New worktree
       </label>
       {enabled && (
-        <Popover>
-          <PopoverTrigger asChild>
-            <IconButton
-              label="Worktree options"
-              variant="ghost"
-              size="icon-xs"
-              disabled={disabled}
-            >
-              <GitBranch aria-hidden />
-            </IconButton>
-          </PopoverTrigger>
-          <PopoverContent aria-label="Worktree options">
-            <FieldGroup>
-              <Field>
-                <span className="text-sm font-medium">Branch from</span>
-                <BranchFrom
+        <Popover
+          onOpenChange={(open) => {
+            if (!open) setChoosingRef(false);
+          }}
+        >
+          <Tooltip content={`Branch from ${base}`}>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="compact"
+                className="max-w-40 min-w-0 shrink"
+                aria-label={`Worktree options: From ${baseName}`}
+                aria-description={baseName === base ? undefined : base}
+                disabled={disabled}
+              >
+                <GitBranch aria-hidden />
+                <span className="truncate">From {baseName}</span>
+                <ChevronDown aria-hidden />
+              </Button>
+            </PopoverTrigger>
+          </Tooltip>
+          <PopoverContent
+            align="start"
+            variant={choosingRef ? "list" : "form"}
+            className="w-72"
+            aria-label={choosingRef ? "Branch from" : "Worktree options"}
+            onEscapeKeyDown={(event) => {
+              if (event.isComposing || event.keyCode === 229) {
+                event.preventDefault();
+              } else if (choosingRef) {
+                event.preventDefault();
+                showOptions();
+              }
+            }}
+          >
+            {choosingRef ? (
+              <>
+                <div className="flex items-center gap-1 text-sm font-medium">
+                  <IconButton
+                    label="Back to worktree options"
+                    size="icon-xs"
+                    onClick={showOptions}
+                  >
+                    <ArrowLeft aria-hidden />
+                  </IconButton>
+                  Branch from
+                </div>
+                <WorktreeRefs
                   choices={choices}
                   value={options.base_ref}
-                  onChange={(base_ref) => onOptions({ ...options, base_ref })}
+                  onChange={(base_ref) => {
+                    onOptions({ ...options, base_ref });
+                    showOptions();
+                  }}
                 />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor={branchName}>Branch name</FieldLabel>
-                <Input
-                  id={branchName}
-                  spellCheck={false}
-                  value={options.branch}
-                  onChange={(event) =>
-                    onOptions({ ...options, branch: event.currentTarget.value })
-                  }
-                />
-              </Field>
-            </FieldGroup>
+              </>
+            ) : (
+              <FieldGroup>
+                <Field>
+                  <span className="text-sm font-medium">Branch from</span>
+                  <Button
+                    ref={branchFrom}
+                    type="button"
+                    variant="outline"
+                    aria-label="Branch from"
+                    aria-description={base}
+                    disabled={!choices}
+                    className="min-w-0 justify-start"
+                    onClick={() => setChoosingRef(true)}
+                  >
+                    <GitBranch data-icon="inline-start" aria-hidden />
+                    <span className="min-w-0 flex-1 truncate text-left">
+                      {base}
+                    </span>
+                    <ChevronDown data-icon="inline-end" aria-hidden />
+                  </Button>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor={branchName}>Branch name</FieldLabel>
+                  <Input
+                    id={branchName}
+                    spellCheck={false}
+                    value={options.branch}
+                    onChange={(event) =>
+                      onOptions({
+                        ...options,
+                        branch: event.currentTarget.value,
+                      })
+                    }
+                  />
+                </Field>
+              </FieldGroup>
+            )}
           </PopoverContent>
         </Popover>
       )}

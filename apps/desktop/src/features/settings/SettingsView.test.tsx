@@ -244,7 +244,7 @@ test("Storage compares owned worktrees and opens a checkout folder", async () =>
           {
             id: big,
             path: "/workspace/big",
-            branch: "large-build",
+            branch: "ticketd/large-build",
             availability: "available",
             project_name: "Example",
             project_archived: true,
@@ -303,10 +303,13 @@ test("Storage compares owned worktrees and opens a checkout folder", async () =>
     expect((await screen.findByRole("tooltip")).textContent).toBe(text);
     act(() => element.blur());
   };
-  await tooltipOnFocus(
-    within(table).getByText("large-build"),
-    "/workspace/big",
-  );
+  const name = within(table).getByText("large-build");
+  fireEvent.keyDown(document.body, { key: "Tab" });
+  act(() => name.focus());
+  const identity = await screen.findByRole("tooltip");
+  expect(within(identity).getByText("ticketd/large-build")).toBeTruthy();
+  expect(within(identity).getByText("/workspace/big")).toBeTruthy();
+  act(() => name.blur());
   await tooltipOnFocus(
     within(table).getByText("1.0 KB"),
     `${(1039).toLocaleString()} bytes`,
@@ -595,6 +598,8 @@ test("Storage clears ignored-file approval when removal needs a fresh review", a
   fireEvent.click(acknowledge());
   fireEvent.click(remove());
   await within(dialog).findByText(/The checkout changed/);
+  expect(within(dialog).queryByText("Clean working tree")).toBeNull();
+  expect(within(dialog).queryByText("21 B")).toBeNull();
   fireEvent.click(within(dialog).getByRole("button", { name: "Review again" }));
   await within(dialog).findByText("dist/");
   expect(acknowledge().checked).toBe(false);

@@ -22,6 +22,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { writeClipboard } from "@/lib/clipboard";
 import { formatDateTime } from "@/lib/format";
+import { worktreeName } from "@/lib/worktree-name";
 import {
   describeFailure,
   type FailureDescription,
@@ -303,7 +304,7 @@ export function WorktreeStorage() {
                     size="sm"
                     onClick={() => setSort("size")}
                   >
-                    {sort === "size" && <ArrowDown aria-hidden="true" />}
+                    <ArrowDown aria-hidden="true" />
                     Size
                   </Button>
                 </th>
@@ -318,7 +319,7 @@ export function WorktreeStorage() {
                       size="sm"
                       onClick={() => setSort("last_edit")}
                     >
-                      {sort === "last_edit" && <ArrowDown aria-hidden="true" />}
+                      <ArrowDown aria-hidden="true" />
                       Last file edit
                     </Button>
                   </div>
@@ -347,14 +348,21 @@ export function WorktreeStorage() {
                 return (
                   <tr key={worktree.id}>
                     <th scope="row">
-                      <Tooltip content={worktree.path}>
-                        <div className="worktree-storage-truncate" tabIndex={0}>
-                          {worktree.branch}
+                      <Tooltip
+                        content={
+                          <>
+                            <div>{worktree.branch}</div>
+                            <div>{worktree.path}</div>
+                          </>
+                        }
+                      >
+                        <div className="worktree-storage-label" tabIndex={0}>
+                          {worktreeName(worktree.branch)}
                         </div>
                       </Tooltip>
                       {status && (
                         <Tooltip content={status} overflowOnly>
-                          <div className="worktree-storage-truncate worktree-storage-caption">
+                          <div className="worktree-storage-label worktree-storage-caption">
                             {status}
                           </div>
                         </Tooltip>
@@ -444,7 +452,7 @@ export function WorktreeStorage() {
           </table>
         </div>
       )}
-      {readings.length > 0 && !removed && (
+      {readings.length > 0 && (
         <p className="worktree-storage-caption">Size includes ignored files.</p>
       )}
       {removed && (

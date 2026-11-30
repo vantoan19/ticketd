@@ -99,6 +99,9 @@ export function tauriBridge(): HostBridge {
 const failureSchema = z.object({
   code: z.enum(["stale", "gone", "failed", "project_archived", "contact_lost"]),
   message: z.string(),
+  prepared_worktree: worktreeFolderSchema
+    .pick({ id: true, path: true })
+    .optional(),
 });
 const invalidAttachment = z.object({
   code: z.literal("invalid_attachment"),
@@ -139,7 +142,11 @@ export function createHostChatClient(
     } catch (reason) {
       const failure = failureSchema.safeParse(reason);
       throw failure.success
-        ? new ChatError(failure.data.code, failure.data.message)
+        ? new ChatError(
+            failure.data.code,
+            failure.data.message,
+            failure.data.prepared_worktree,
+          )
         : new ChatError(
             "failed",
             // Internal: the page describes it; the text is for Details.

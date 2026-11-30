@@ -5657,10 +5657,14 @@ async fn first_send_retries_a_failed_launch_in_the_same_owned_worktree() {
     f.core().set_project_archived(&project.id, true).unwrap();
     let owned = f.core().managed_worktrees().unwrap();
     assert_eq!(owned.len(), 1);
+    let prepared = refused.prepared_worktree.unwrap();
+    assert_eq!(prepared.id, owned[0].id);
+    assert_eq!(Some(prepared.path.as_str()), owned[0].path.to_str());
 
     let mut changed = input.clone();
     changed.message = "A different prompt".to_owned();
     let mismatch = f.chats.create(changed).await.unwrap_err();
+    assert!(mismatch.prepared_worktree.is_none());
     assert!(
         mismatch
             .message

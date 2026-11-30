@@ -776,6 +776,7 @@ pub fn chat_open_folder(
         .map_err(|error| ChatFailure {
             code: "failed",
             message: format!("Couldn't open the folder: {error}"),
+            prepared_worktree: None,
         })
 }
 
@@ -798,6 +799,7 @@ fn open_failure(path: &std::path::Path, error: &str) -> ChatFailure {
     ChatFailure {
         code: "failed",
         message: format!("Couldn't open {name}. {reason}"),
+        prepared_worktree: None,
     }
 }
 

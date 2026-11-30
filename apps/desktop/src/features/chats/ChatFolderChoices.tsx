@@ -14,6 +14,7 @@ import {
 } from "@/features/chats/client";
 import type { TicketRecord } from "@/features/chats/ticket-chat";
 import { withoutVerbatim } from "@/lib/paths";
+import { worktreeName } from "@/lib/worktree-name";
 
 export const SCRATCH_FOLDER = "Scratch folder";
 
@@ -64,7 +65,7 @@ function WorktreeChoices({
           >
             <GitBranch aria-hidden />
             <FolderOption
-              name={worktree.branch}
+              name={worktreeName(worktree.branch)}
               detail={<PathText path={worktree.path} layout="folder" />}
               current={shown === selected}
             />

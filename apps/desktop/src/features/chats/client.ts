@@ -158,6 +158,7 @@ export const worktreeFolderSchema = z.object({
   branch: z.string(),
 });
 export type WorktreeFolder = z.infer<typeof worktreeFolderSchema>;
+export type PreparedWorktree = Pick<WorktreeFolder, "id" | "path">;
 export const worktreeBranchChoicesSchema = z.object({
   default_ref: z.string(),
   local_branches: z.array(z.string()),
@@ -1057,6 +1058,7 @@ export class ChatError extends Error {
     readonly code:
       "stale" | "gone" | "failed" | "project_archived" | "contact_lost",
     message: string,
+    readonly preparedWorktree?: PreparedWorktree,
   ) {
     super(message);
   }

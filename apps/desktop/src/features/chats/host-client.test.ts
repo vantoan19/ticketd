@@ -341,6 +341,40 @@ describe("the desktop Chat client", () => {
     await expect(old.createChat(input)).rejects.toThrow();
   });
 
+  it("preserves the checkout in a saved worktree Chat's launch failure", async () => {
+    const client = createHostChatClient(
+      stubBridge({
+        chat_create: {
+          code: "failed",
+          message: "The agent couldn’t start.",
+          prepared_worktree: {
+            id: "0b9a1c4e-0000-4000-8000-000000000001",
+            path: "/worktrees/index-recovery",
+          },
+        },
+      }).bridge,
+    );
+    await expect(
+      client.createChat({
+        command_id: "0b9a1c4e-0000-4000-8000-000000000001",
+        harness_id: "codex",
+        folder: "/workspace/project",
+        links: [],
+        message: "first",
+        new_worktree: {
+          base_ref: "refs/heads/main",
+          branch: "ticketd/recover",
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: "failed",
+      preparedWorktree: {
+        id: "0b9a1c4e-0000-4000-8000-000000000001",
+        path: "/worktrees/index-recovery",
+      },
+    });
+  });
+
   it("CH-47: finds a typed reference's ticket first, once, and never a trashed one", async () => {
     const fv1 = {
       kind: "ticket",

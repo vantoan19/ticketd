@@ -14,6 +14,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import {
   ChatClientContext,
+  ChatError,
   type ChatClient,
   type ChatSnapshot,
   type FolderFile,
@@ -1170,58 +1171,120 @@ test("New Chat keeps a pending first message and its retry identity across navig
   noButton("Remove first.txt");
 });
 
-test("New Chat sends a selected worktree ref and keeps the prompt and checkout request for Retry", async () => {
-  const client = await open(one({ id: "c1", title: "Limiter" }));
-  client.projectCheckouts = [
-    { project: { id: "p1", title: "Storefront" }, path: "/work/storefront" },
-  ];
-  vi.spyOn(client, "worktreeBranchChoices").mockResolvedValue({
-    default_ref: "refs/heads/main",
-    local_branches: ["main", "release"],
-  });
-  const create = vi
-    .spyOn(client, "createChat")
-    .mockRejectedValueOnce(new Error("Install the missing harness dependency"));
+test.each(["retry", "send unchanged", "send an edit", "choose another folder"])(
+  "New Chat keeps the draft after a worktree launch failure and can %s",
+  async (action) => {
+    const client = await open(one({ id: "c1", title: "Limiter" }));
+    client.projectCheckouts = [
+      { project: { id: "p1", title: "Storefront" }, path: "/work/storefront" },
+    ];
+    vi.spyOn(client, "worktreeBranchChoices").mockResolvedValue({
+      default_ref: "refs/heads/main",
+      local_branches: ["main", "release"],
+    });
+    const prepared = "/worktrees/storefront/experiment";
+    const worktreeId = "36b18bc7-470b-4b8d-be22-3f432479bc83";
+    const createChat = client.createChat;
+    let releaseRetry!: () => void;
+    const canRetry = new Promise<void>((resolve) => {
+      releaseRetry = resolve;
+    });
+    const create = vi
+      .spyOn(client, "createChat")
+      .mockRejectedValueOnce(
+        new ChatError("failed", "Install the missing harness dependency", {
+          id: worktreeId,
+          path: prepared,
+        }),
+      )
+      .mockImplementationOnce(async (request) => {
+        await canRetry;
+        return createChat(request);
+      });
 
-  fireEvent.click(button("New Chat"));
-  expect(screen.queryByRole("checkbox", { name: "New worktree" })).toBeNull();
-  fireEvent.keyDown(button("Scratch folder"), { key: "Enter" });
-  fireEvent.click(
-    await screen.findByRole("menuitem", {
-      name: "Storefront /work/storefront",
-    }),
-  );
-  const checkbox = await screen.findByRole("checkbox", {
-    name: "New worktree",
-  });
-  expect(checkbox).toHaveProperty("checked", false);
-  fireEvent.click(checkbox);
-  fireEvent.click(button("Worktree options"));
-  expect(button("Branch from").textContent).toBe("main");
-  fireEvent.click(button("Branch from"));
-  fireEvent.click(await screen.findByRole("option", { name: "release" }));
-  fireEvent.change(screen.getByLabelText("Branch name"), {
-    target: { value: "ticketd/experiment" },
-  });
-  fireEvent.keyDown(screen.getByLabelText("Branch name"), { key: "Escape" });
+    fireEvent.click(button("New Chat"));
+    expect(screen.queryByRole("checkbox", { name: "New worktree" })).toBeNull();
+    fireEvent.keyDown(button("Scratch folder"), { key: "Enter" });
+    fireEvent.click(
+      await screen.findByRole("menuitem", {
+        name: "Storefront /work/storefront",
+      }),
+    );
+    const checkbox = await screen.findByRole("checkbox", {
+      name: "New worktree",
+    });
+    expect(checkbox).toHaveProperty("checked", false);
+    fireEvent.click(checkbox);
+    fireEvent.click(button("Worktree options: From main"));
+    expect(button("Branch from").textContent).toBe("main");
+    fireEvent.click(button("Branch from"));
+    fireEvent.click(await screen.findByRole("option", { name: "release" }));
+    fireEvent.change(screen.getByLabelText("Branch name"), {
+      target: { value: "ticketd/experiment" },
+    });
+    fireEvent.keyDown(screen.getByLabelText("Branch name"), { key: "Escape" });
 
-  const description = "Describe a task or ask a question";
-  type("First prompt stays", description);
-  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
-  fireEvent.click(button("Send"));
-  const retry = await screen.findByRole("button", { name: "Retry" });
-  expect(
-    screen.getByText("Install the missing harness dependency."),
-  ).toBeTruthy();
-  expect(composer(description)).toHaveProperty("value", "First prompt stays");
-  expect(create.mock.calls[0]?.[0].new_worktree).toEqual({
-    base_ref: "refs/heads/release",
-    branch: "ticketd/experiment",
-  });
-  fireEvent.click(retry);
-  await screen.findByRole("heading", { name: "First prompt stays" });
-  expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
-});
+    const description = "Describe a task or ask a question";
+    type("First prompt stays", description);
+    await waitFor(() =>
+      expect(button("Send")).toHaveProperty("disabled", false),
+    );
+    fireEvent.click(button("Send"));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(
+      screen.getByText(
+        /Install the missing harness dependency.*Retry uses the saved prompt and worktree/,
+      ),
+    ).toBeTruthy();
+    expect(button(`Folder: ${prepared}`).textContent).toContain("experiment");
+    expect(screen.queryByRole("checkbox", { name: "New worktree" })).toBeNull();
+    expect(composer(description)).toHaveProperty("value", "First prompt stays");
+    expect(create.mock.calls[0]?.[0].new_worktree).toEqual({
+      base_ref: "refs/heads/release",
+      branch: "ticketd/experiment",
+    });
+    if (action === "choose another folder") {
+      openMenu(`Folder: ${prepared}`);
+      fireEvent.click(
+        await screen.findByRole("menuitem", {
+          name: "Storefront /work/storefront",
+        }),
+      );
+      expect(button("Folder: /work/storefront")).toBeTruthy();
+      expect(
+        await screen.findByRole("checkbox", { name: "New worktree" }),
+      ).toHaveProperty("checked", false);
+      expect(composer(description)).toHaveProperty(
+        "value",
+        "First prompt stays",
+      );
+    }
+    if (action === "send an edit") type("An edited prompt", description);
+    fireEvent.click(action === "retry" ? retry : button("Send"));
+    if (action !== "choose another folder") {
+      expect(screen.getByText("Starting the Chat…")).toBeTruthy();
+    }
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    await act(async () => releaseRetry());
+    await screen.findByRole("heading", {
+      name:
+        action === "send an edit" ? "An edited prompt" : "First prompt stays",
+    });
+    const sent = create.mock.calls[1]?.[0];
+    if (action === "retry" || action === "send unchanged") {
+      expect(sent).toEqual(create.mock.calls[0]?.[0]);
+    } else {
+      expect(sent?.new_worktree).toBeUndefined();
+      expect(sent?.command_id).not.toBe(create.mock.calls[0]?.[0]?.command_id);
+      expect(sent?.folder).toBe(
+        action === "send an edit" ? prepared : "/work/storefront",
+      );
+      expect(sent?.worktree_id).toBe(
+        action === "send an edit" ? worktreeId : undefined,
+      );
+    }
+  },
+);
 
 test("New Chat can disable worktree creation after branch refresh fails", async () => {
   const signal = fakeChangeSignal();
@@ -1244,7 +1307,7 @@ test("New Chat can disable worktree creation after branch refresh fails", async 
     name: "New worktree",
   });
   fireEvent.click(checkbox);
-  fireEvent.click(button("Worktree options"));
+  fireEvent.click(button("Worktree options: From main"));
   fireEvent.change(screen.getByLabelText("Branch name"), {
     target: { value: "" },
   });
@@ -1255,7 +1318,7 @@ test("New Chat can disable worktree creation after branch refresh fails", async 
   choices.mockRejectedValue(new Error("Could not read local refs"));
   await act(async () => signal.change());
   expect(choices).toHaveBeenCalledTimes(2);
-  fireEvent.click(button("Worktree options"));
+  fireEvent.click(button("Worktree options: From main"));
   expect(button("Branch from")).toHaveProperty("disabled", true);
   expect(screen.getByLabelText("Branch name")).toHaveProperty("value", "");
   fireEvent.keyDown(screen.getByLabelText("Branch name"), { key: "Escape" });

@@ -85,12 +85,32 @@ const RESTORING_WORKSPACE: &str =
 pub struct ChatFailure {
     pub code: &'static str,
     pub message: String,
+    /// The checkout of a saved Chat when its first turn failed to start.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prepared_worktree: Option<PreparedWorktree>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PreparedWorktree {
+    pub id: uuid::Uuid,
+    pub path: String,
+}
+
+impl ChatFailure {
+    fn with_worktree(mut self, id: uuid::Uuid, path: &str) -> Self {
+        self.prepared_worktree = Some(PreparedWorktree {
+            id,
+            path: path.to_owned(),
+        });
+        self
+    }
 }
 
 fn failed(message: impl Into<String>) -> ChatFailure {
     ChatFailure {
         code: "failed",
         message: message.into(),
+        prepared_worktree: None,
     }
 }
 
@@ -98,6 +118,7 @@ fn stale(message: impl Into<String>) -> ChatFailure {
     ChatFailure {
         code: "stale",
         message: message.into(),
+        prepared_worktree: None,
     }
 }
 
@@ -107,6 +128,7 @@ impl From<ticketd_core::Error> for ChatFailure {
             return Self {
                 code: error.kind().code(),
                 message: error.to_string(),
+                prepared_worktree: None,
             };
         }
         failed(error.to_string())
@@ -120,6 +142,7 @@ impl From<HostError> for ChatFailure {
             HostError::ContactLost => Self {
                 code: "contact_lost",
                 message: error.to_string(),
+                prepared_worktree: None,
             },
             HostError::Core(error) => error.into(),
             other => failed(other.to_string()),
@@ -1929,7 +1952,6 @@ impl Chats {
                 )));
             }
         }
-        let in_worktree = worktree_id.is_some();
         let (chat, attachments, message) = if let Some(chat) = worktree_replay {
             // The receipt already binds the checkout and links. Only the first input
             // still needs to be sent.
@@ -2009,14 +2031,12 @@ impl Chats {
                 chat.execution_folder
             ))));
         }
-        if in_worktree {
+        if let Some(id) = worktree_id {
             host.prepare_first_send(&chat.id, picks)
                 .await
                 .map_err(|error| {
-                    failed(format!(
-                        "The agent couldn’t start in {}. {error}",
-                        chat.execution_folder
-                    ))
+                    failed(format!("The agent couldn’t start. {error}"))
+                        .with_worktree(id, &chat.execution_folder)
                 })?;
         } else if !picks.is_empty() {
             host.start_with(&chat.id, picks)
@@ -2032,8 +2052,10 @@ impl Chats {
                 attachments,
             )
             .await;
-        if in_worktree {
-            sent.map_err(ChatFailure::from)?;
+        if let Some(id) = worktree_id {
+            sent.map_err(|error| {
+                ChatFailure::from(error).with_worktree(id, &chat.execution_folder)
+            })?;
             return Ok(created(None));
         }
         Ok(created(
@@ -2633,6 +2655,7 @@ impl Chats {
             .map_err(|error| ChatFailure {
                 code: "invalid_attachment",
                 message: error.to_string(),
+                prepared_worktree: None,
             })?;
         Ok(content.media_type().to_owned())
     }
@@ -3324,6 +3347,7 @@ fn file_in(folder: &Path, path: &str) -> Outcome<PathBuf> {
     let gone = || ChatFailure {
         code: "gone",
         message: format!("{name} is no longer in this folder."),
+        prepared_worktree: None,
     };
     if let (Ok(root), Ok(file)) = (folder.canonicalize(), candidate.canonicalize()) {
         if !file.starts_with(&root) {

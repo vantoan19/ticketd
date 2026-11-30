@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { Fragment, useEffect, useEffectEvent, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -11,6 +11,7 @@ import {
   type StorageWorktree,
   type WorktreeRemovalPreview,
 } from "@/lib/api/worktree-storage";
+import { worktreeName } from "@/lib/worktree-name";
 import { formatBytes } from "../settings-format";
 
 type Review =
@@ -176,7 +177,13 @@ export function WorktreeRemovalDialog({
     }
   }
 
-  const branch = preview?.branch ?? worktree.branch;
+  const name = worktreeName(preview?.branch ?? worktree.branch);
+  const currentPreview =
+    state.kind === "preview" || state.kind === "removing"
+      ? state.preview
+      : null;
+  const path = preview?.path ?? worktree.path;
+  const pathParts = path.split(/(?<=[\\/])/);
   let blockedReason: string | null = null;
   if (state.kind === "removing") blockedReason = "Removing the checkout…";
   else if (ready && ignored.length > 0 && !acknowledged) {
@@ -191,7 +198,7 @@ export function WorktreeRemovalDialog({
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
-      title={blocked ? `Can’t remove ${branch}` : `Remove ${branch}?`}
+      title={blocked ? `Can’t remove ${name}` : `Remove ${name}?`}
       {...(canDelete && {
         description:
           "This deletes the local checkout folder. Stop any other programs using the folder first.",
@@ -234,8 +241,52 @@ export function WorktreeRemovalDialog({
           <AlertDescription>{blockerText[blocker]}</AlertDescription>
         </Alert>
       )}
+      <dl className="worktree-removal-details text-sm">
+        <dt>Folder</dt>
+        <dd>
+          <code>
+            {pathParts.map((part, index) => (
+              <Fragment key={index}>
+                {index > 0 && <wbr />}
+                {part}
+              </Fragment>
+            ))}
+          </code>
+        </dd>
+        <dt>{currentPreview ? "Branch kept" : "Branch"}</dt>
+        <dd>{preview?.branch ? <code>{preview.branch}</code> : "—"}</dd>
+        <dt>Size</dt>
+        <dd>
+          {currentPreview?.size_bytes != null
+            ? formatBytes(
+                currentPreview.size_bytes,
+                currentPreview.size_bytes >= 1024 ** 3 ? 2 : undefined,
+              )
+            : "—"}
+        </dd>
+        <dt>Git status</dt>
+        <dd>
+          {currentPreview?.clean === true
+            ? "Clean working tree"
+            : currentPreview?.clean === false
+              ? "Local changes"
+              : "—"}
+        </dd>
+        {!!preview?.related_chats.length && (
+          <>
+            <dt>Related Chats</dt>
+            <dd>
+              <ul>
+                {preview.related_chats.map((chat, index) => (
+                  <li key={`${index}-${chat}`}>{chat}</li>
+                ))}
+              </ul>
+            </dd>
+          </>
+        )}
+      </dl>
       {ignored.length > 0 && (
-        <div className="grid gap-2 border-b border-border pb-4">
+        <div className="mt-2 grid gap-2 border-t border-border pt-4">
           <p className="text-sm font-medium">
             {canDelete ? "Ignored files will be deleted" : "Ignored files"}
           </p>
@@ -261,43 +312,6 @@ export function WorktreeRemovalDialog({
           )}
         </div>
       )}
-      <dl className="worktree-removal-details text-sm">
-        <dt>Folder</dt>
-        <dd>
-          <code>{preview?.path ?? worktree.path}</code>
-        </dd>
-        <dt>Branch kept</dt>
-        <dd>{preview?.branch ? <code>{preview.branch}</code> : "—"}</dd>
-        <dt>Size</dt>
-        <dd>
-          {preview?.size_bytes != null
-            ? formatBytes(
-                preview.size_bytes,
-                preview.size_bytes >= 1024 ** 3 ? 2 : undefined,
-              )
-            : "—"}
-        </dd>
-        <dt>Git status</dt>
-        <dd>
-          {preview?.clean === true
-            ? "Clean working tree"
-            : preview?.clean === false
-              ? "Local changes"
-              : "—"}
-        </dd>
-        {!!preview?.related_chats.length && (
-          <>
-            <dt>Related Chats</dt>
-            <dd>
-              <ul>
-                {preview.related_chats.map((chat, index) => (
-                  <li key={`${index}-${chat}`}>{chat}</li>
-                ))}
-              </ul>
-            </dd>
-          </>
-        )}
-      </dl>
     </DialogShell>
   );
 }
