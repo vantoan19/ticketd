@@ -22,4 +22,6 @@ Moving around ticketd loses your place. Leaving a sidebar view and coming back r
 - **Remembering Places across restarts.** It would write window state that belongs to one session.
 - **History shared between windows.** Each window is a separate session.
 
+A Place is a typed record the navigation module stores under the Destination's name and a key of the Destination's own (the ticket scopes use their scope). A view reads it when shown and writes it as the person works, in memory with no render. Dropping a record that no longer resolves is the view's job, when it recalls the Place. The ticket scopes were the first to use it.
+
 The first change moves the existing state behind the module and changes nothing on screen. Per-destination Places and history follow in later changes.
