@@ -965,7 +965,9 @@ impl Workspace {
                 } else {
                     None
                 };
-                tell(UpgradeState::Upgrading);
+                if version > 0 {
+                    tell(UpgradeState::Upgrading);
+                }
                 let result = format::migrate(&mut connection, version);
                 if let Err(source) = result {
                     return Err(match backup {

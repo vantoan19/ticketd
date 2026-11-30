@@ -97,3 +97,9 @@ fn a_current_workspace_reports_nothing() {
     Workspace::open(&path).unwrap();
     assert_eq!(observed_open(&path), Vec::new());
 }
+
+#[test]
+fn a_new_workspace_reports_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(observed_open(&dir.path().join("new.sqlite3")), Vec::new());
+}
