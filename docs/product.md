@@ -203,7 +203,9 @@ opens the graph to understand dependency chains.
   total, and offers Load more. Dragging a card, or the Change status action, uses the
   same validation as elsewhere and implies no order within a column. There is no
   manual rank, swimlane, or custom column. List is the default, and the choice is
-  remembered locally.
+  remembered locally. Board and List show live work reported by the local Chat
+  host. Hover or focus reveals the task. The List also opens the worker's Chat
+  or sub-agent view from its state lane.
 - **Ticket detail.** Description, Activities and history, links, hierarchy,
   dependencies, tags, Documents, attachments, evidence, reminder, and Chats.
 - **Plan view.** Opening a Plan starts on its Overview, which shows its purpose,
@@ -212,8 +214,10 @@ opens the graph to understand dependency chains.
   and shows status counts above 60 counted tickets. Start chat opens an editable
   draft with the Plan preselected as a linked record. Work appears under Needs you,
   In progress, Ready, Blocked, Held by source and Done. Tickets held by their source
-  still count toward progress. Reviews and active work
-  show the first sentence of their latest update. A paperclip opens attached
+  still count toward progress. Needs you lists tickets with pending Chat requests
+  before reviews, and each request opens on its originating Chat or sub-agent.
+  Rows show current local AI work when available. Reviews and active tickets
+  otherwise show the first sentence of their latest update. A paperclip opens attached
   files. Ready favors tickets that unblock more Plan work and offers Start in
   Chat while Chats are on. Blocked
   names what each ticket waits on and folds above three tickets. Done starts

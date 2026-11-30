@@ -4783,6 +4783,45 @@ async fn a_sub_agent_asking_after_the_main_turn_ended_still_puts_its_ticket_in_t
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_linked_sub_agents_question_in_the_digest_names_the_exact_live_request() {
+    let f = Fixture::new().await;
+    let ticket = f.core().create_ticket("Windows QA").unwrap();
+    let chat = f.linked_chat(&ticket.id).await;
+    f.start_sub_agent("sa-windows", json!({ "description": "Run Windows QA" }))
+        .await;
+    let prompt = "Which Windows build should I use?";
+    f.emit(EventKind::InteractionRequested(InteractionRequest {
+        request: NativeRequestId::new("windows-question"),
+        turn: None,
+        owner: Some(NativeSubAgentId::new("sa-windows")),
+        item: None,
+        kind: InteractionKind::Question {
+            questions: vec![ticketd_chat_host::Question {
+                id: "build".to_owned(),
+                prompt: prompt.to_owned(),
+                options: vec!["Release candidate".to_owned()],
+                multi_select: false,
+            }],
+        },
+        detail: None,
+    }))
+    .await;
+    f.end_turn().await;
+
+    let digest = f.chats.ticket_agents_digest().unwrap();
+    let (_, agents) = digest.iter().find(|(id, _)| id == &ticket.id).unwrap();
+    let worker = agents
+        .iter()
+        .find(|agent| agent.question.is_some())
+        .unwrap();
+    assert_eq!(worker.chat_id, chat);
+    assert_eq!(worker.sub_agent.as_deref(), Some("sa-windows"));
+    let question = worker.question.as_ref().unwrap();
+    assert_eq!(question.summary, prompt);
+    assert!(!question.id.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_unrelated_sub_agents_approval_is_not_added_to_a_ticket_another_one_wrote_to() {
     let f = Fixture::new().await;
     let ticket = f.core().create_ticket("Rate limiter").unwrap();

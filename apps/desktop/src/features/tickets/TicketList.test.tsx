@@ -5,6 +5,12 @@ import type { Ticket } from "@/lib/api/client";
 import { TicketList } from "./TicketList";
 import type { RowScope } from "./ticket-row";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import userEvent from "@testing-library/user-event";
+import { ticketAgentFixtures } from "@/features/chats/ticket-agent-fixtures";
+import {
+  ChatFeatureContext,
+  NO_CHAT_OVERVIEW,
+} from "@/features/chats/use-chats";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
@@ -60,6 +66,63 @@ const prerequisite = (reference: string, status: string) => ({
   trashed: false,
   // The core says which statuses still block; only Done does.
   unresolved: status !== "Done",
+});
+
+test("opens a worker from the List state and keeps the ticket opening action", async () => {
+  const user = userEvent.setup();
+  const open = vi.fn();
+  const requestChat = vi.fn();
+  const agents = ticketAgentFixtures().two;
+  render(
+    <TestReads>
+      <ChatFeatureContext
+        value={{
+          overview: { ...NO_CHAT_OVERVIEW, ticket_agents: [["1", agents]] },
+          revision: 1,
+          openRequest: null,
+          chatRequest: null,
+          requestChat,
+        }}
+      >
+        <TicketList
+          tickets={[ticket()]}
+          selected={null}
+          onOpen={open}
+          bulkSelection={[]}
+          onToggle={vi.fn()}
+          selectable={false}
+          scope={scope}
+        />
+      </ChatFeatureContext>
+    </TestReads>,
+  );
+
+  const row = screen.getByRole("button", { name: /First ticket/ });
+  row.focus();
+  await user.keyboard("{Enter}");
+  expect(open).toHaveBeenCalledWith("T-KQ1");
+  const state = screen.getByRole("button", { name: "Working on T-KQ1" });
+  state.focus();
+  await user.keyboard("{Enter}");
+  const subAgent = screen.getByRole("menuitem", {
+    name: /Check limiter test coverage/,
+  });
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(state);
+  await user.keyboard("{Enter}");
+  expect(subAgent).toBeTruthy();
+  await user.click(
+    screen.getByRole("menuitem", {
+      name: /Check limiter test coverage/,
+    }),
+  );
+  expect(requestChat).toHaveBeenCalledWith({
+    kind: "open",
+    chatId: "c-limiter",
+    subAgent: "sa-tests",
+    from: "T-KQ1",
+    retention: "active",
+  });
 });
 
 test("names an unfinished prerequisite on a blocked Todo ticket", () => {

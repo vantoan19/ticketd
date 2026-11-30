@@ -27,6 +27,8 @@ export type ChatRequest =
       from?: string;
       /** A sub-agent of that Chat whose view opens inside it (its Back returns to the Chat). */
       subAgent?: string;
+      /** The pending request to bring to the front of that view's tray. */
+      requestId?: string;
     }
   | { kind: "new"; start?: ChatStart };
 

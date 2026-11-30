@@ -4,6 +4,7 @@ import {
   createHostChatClient,
   type HostBridge,
 } from "@/features/chats/host-client";
+import { ticketAgentFixtures } from "@/features/chats/ticket-agent-fixtures";
 import { deferred } from "@/lib/workspace-reads/test-support";
 
 const chat = {
@@ -72,6 +73,24 @@ const opened = (subscription = 7) => ({
 });
 
 describe("the desktop Chat client", () => {
+  it("reads ticket work from the initial Chat overview and its updates", async () => {
+    const counts = { needs_you: 0, unread: 0, app_icon: 0, working: 1 };
+    const agents = ticketAgentFixtures().subAgent;
+    const overview = { ...counts, ticket_agents: [["ticket-a", agents]] };
+    const stub = stubBridge({ chat_overview: overview });
+    const client = createHostChatClient(stub.bridge);
+    expect(await client.overview()).toEqual(overview);
+
+    const seen = vi.fn();
+    const stop = client.subscribeOverview(seen);
+    await Promise.resolve();
+    const moved = { ...counts, ticket_agents: [["ticket-b", agents]] };
+    stub.events.get("chat-overview")?.(moved);
+    expect(seen).toHaveBeenCalledWith(moved);
+    expect(stub.invoke).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
   it("sends the Chat identity and explicit title to the desktop", async () => {
     const stub = stubBridge();
     await createHostChatClient(stub.bridge).rename(
