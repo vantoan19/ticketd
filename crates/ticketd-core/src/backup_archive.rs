@@ -100,6 +100,57 @@ pub(crate) fn digest(reader: &mut impl Read) -> Result<String, Error> {
 }
 
 fn transfer(reader: &mut impl Read, writer: &mut impl Write) -> Result<(u64, String), Error> {
+    transfer_metered(reader, writer, None)
+}
+
+/// The work a backup does, counted in bytes read, so a caller can show a percent. The total is
+/// fixed before the work starts; the percent is reported only when its whole number rises.
+pub(crate) struct Meter<'a> {
+    total: u64,
+    done: std::cell::Cell<u64>,
+    reported: std::cell::Cell<Option<u8>>,
+    report: &'a dyn Fn(u8),
+}
+
+impl<'a> Meter<'a> {
+    pub(crate) fn new(total: u64, report: &'a dyn Fn(u8)) -> Self {
+        let meter = Self {
+            total,
+            done: std::cell::Cell::new(0),
+            reported: std::cell::Cell::new(None),
+            report,
+        };
+        meter.report_percent(0);
+        meter
+    }
+
+    pub(crate) fn add(&self, bytes: u64) {
+        let done = self.done.get().saturating_add(bytes);
+        self.done.set(done);
+        let percent = (done.min(self.total) * 100)
+            .checked_div(self.total)
+            .map_or(0, |percent| percent as u8);
+        self.report_percent(percent);
+    }
+
+    /// The backup is complete whatever the estimate said.
+    pub(crate) fn finish(&self) {
+        self.report_percent(100);
+    }
+
+    fn report_percent(&self, percent: u8) {
+        if self.reported.get().is_none_or(|last| percent > last) {
+            self.reported.set(Some(percent));
+            (self.report)(percent);
+        }
+    }
+}
+
+fn transfer_metered(
+    reader: &mut impl Read,
+    writer: &mut impl Write,
+    meter: Option<&Meter<'_>>,
+) -> Result<(u64, String), Error> {
     let mut hash = Sha256::new();
     let mut total = 0;
     let mut buffer = [0; 64 * 1024];
@@ -111,6 +162,9 @@ fn transfer(reader: &mut impl Read, writer: &mut impl Write) -> Result<(u64, Str
         writer.write_all(&buffer[..read])?;
         hash.update(&buffer[..read]);
         total += read as u64;
+        if let Some(meter) = meter {
+            meter.add(read as u64);
+        }
     }
     Ok((total, format!("{:x}", hash.finalize())))
 }
@@ -208,6 +262,7 @@ pub(crate) fn pack_external(
     files: Vec<(String, PathBuf)>,
     store: &Path,
     kind: ExternalFiles,
+    meter: Option<&Meter<'_>>,
 ) -> Result<(), Error> {
     let version = match kind {
         ExternalFiles::Copied => SHARED_CONTAINER_VERSION,
@@ -231,7 +286,7 @@ pub(crate) fn pack_external(
         let path = open_retained(&source, &relative)?;
         let mut input = File::open(&path)?;
         let size = input.metadata()?.len();
-        let (hashed, hash) = transfer(&mut input, &mut std::io::sink())?;
+        let (hashed, hash) = transfer_metered(&mut input, &mut std::io::sink(), meter)?;
         if hashed != size {
             return Err(Error::Backup(format!(
                 "attachment changed during backup: {relative}"
@@ -269,7 +324,7 @@ pub(crate) fn pack_external(
     )?;
     tx.commit()?;
     sync_directory(store)?;
-    validate(connection)
+    validate_metered(connection, meter)
 }
 
 /// How [`pack_external`] puts a file into the store.
@@ -369,6 +424,14 @@ pub(crate) fn container_version(connection: &Connection) -> Result<Option<i64>, 
 }
 
 pub(crate) fn validate(connection: &Connection) -> Result<(), Error> {
+    validate_metered(connection, None)
+}
+
+/// [`validate`], counting the bytes of the attachment files it reads into `meter`.
+pub(crate) fn validate_metered(
+    connection: &Connection,
+    meter: Option<&Meter<'_>>,
+) -> Result<(), Error> {
     let version = container_version(connection)?;
     let packaged = version.is_some();
     // A restore point's bytes are in files, which `visit_files` has just read to the end.
@@ -386,7 +449,7 @@ pub(crate) fn validate(connection: &Connection) -> Result<(), Error> {
         if inventory_digest(connection)? != expected {
             return Err(Error::Backup("retained attachment file inventory is incomplete or damaged; choose a complete backup. Nothing was restored".into()));
         }
-        visit_files(connection, None)?;
+        visit_files(connection, None, meter)?;
     } else if table_exists(connection, "ticketd_backup_files")? {
         return Err(Error::Backup(
             "attachment backup container header is missing".into(),
@@ -473,7 +536,11 @@ fn inventory_digest(connection: &Connection) -> Result<String, Error> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-fn visit_files(connection: &Connection, destination: Option<&Path>) -> Result<(), Error> {
+fn visit_files(
+    connection: &Connection,
+    destination: Option<&Path>,
+    meter: Option<&Meter<'_>>,
+) -> Result<(), Error> {
     let shared = match container_version(connection)? {
         Some(version) if version != CONTAINER_VERSION => Some(shared_files(connection, version)?),
         _ => None,
@@ -508,11 +575,11 @@ fn visit_files(connection: &Connection, destination: Option<&Path>) -> Result<()
                 fs::create_dir_all(parent)?;
             }
             let mut output = File::options().write(true).create_new(true).open(&target)?;
-            let result = transfer(&mut source, &mut output)?;
+            let result = transfer_metered(&mut source, &mut output, meter)?;
             output.sync_all()?;
             result
         } else {
-            transfer(&mut source, &mut std::io::sink())?
+            transfer_metered(&mut source, &mut std::io::sink(), meter)?
         };
         if size != actual_size || hash != expected {
             return Err(Error::Backup(format!(
@@ -525,7 +592,7 @@ fn visit_files(connection: &Connection, destination: Option<&Path>) -> Result<()
 
 pub(crate) fn extract(connection: &Connection, destination: &Path) -> Result<(), Error> {
     if container_version(connection)?.is_some() {
-        visit_files(connection, Some(destination))?;
+        visit_files(connection, Some(destination), None)?;
     }
     sync_directory(destination)
 }

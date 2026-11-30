@@ -6,7 +6,7 @@ use std::{
 
 use crate::{
     Error, Workspace,
-    backup_archive::{ExternalFiles, linked_store, pack, pack_external},
+    backup_archive::{ExternalFiles, Meter, linked_store, pack, pack_external},
     backup_review::{BackupCheck, Ladder, check_backup},
 };
 use rusqlite::{Connection, backup::Backup};
@@ -64,16 +64,39 @@ pub(crate) fn lock_file(path: &Path) -> Result<File, Error> {
 /// Copies `source` into `destination`, which is left a single file whatever the
 /// journal mode of `source`: the copy takes its header, WAL flag included.
 pub(crate) fn copy(source: &Connection, destination: &mut Connection) -> Result<(), Error> {
-    #[cfg(test)]
-    let progress = Some(tests::after_copy_step as fn(_));
-    #[cfg(not(test))]
-    let progress = None;
-    Backup::new(source, destination)?.run_to_completion(
-        100,
-        Duration::from_millis(25),
-        progress,
-    )?;
+    copy_metered(source, destination, None)
+}
+
+/// [`copy`], counting the database bytes copied into `meter`.
+fn copy_metered(
+    source: &Connection,
+    destination: &mut Connection,
+    meter: Option<&Meter<'_>>,
+) -> Result<(), Error> {
+    let page_size = database_page_size(source)?;
+    let backup = Backup::new(source, destination)?;
+    let mut copied_pages = 0;
+    loop {
+        let step = backup.step(100)?;
+        let progress = backup.progress();
+        #[cfg(test)]
+        tests::after_copy_step(progress);
+        let pages = u64::try_from(progress.pagecount - progress.remaining).unwrap_or(0);
+        if let Some(meter) = meter {
+            meter.add((pages - copied_pages) * page_size);
+        }
+        copied_pages = pages;
+        if step == rusqlite::backup::StepResult::Done {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    drop(backup);
     crate::session::single_file(destination)
+}
+
+fn database_page_size(connection: &Connection) -> Result<u64, Error> {
+    Ok(connection.pragma_query_value(None, "page_size", |row| row.get(0))?)
 }
 
 pub(crate) fn table_exists(connection: &Connection, table: &str) -> Result<bool, Error> {
@@ -169,9 +192,12 @@ impl Workspace {
         }
     }
 
+    /// `report` takes the percent of the backup's work done. That work is reading the database
+    /// once, then each retained file twice: hashed as it is linked, and checked again after.
     pub(crate) fn migration_backup(
         connection: &Connection,
         workspace: &Path,
+        report: &dyn Fn(u8),
     ) -> Result<PathBuf, Error> {
         let root = crate::backup_archive::attachment_root(workspace);
         std::fs::create_dir_all(&root)?;
@@ -184,7 +210,24 @@ impl Workspace {
             env!("CARGO_PKG_VERSION")
         ));
         let path = PathBuf::from(name);
-        save_snapshot_packed(connection, &root, &path, false, &Packing::Linked)?;
+        let pages: u64 = connection.pragma_query_value(None, "page_count", |row| row.get(0))?;
+        let retained = crate::backup_archive::retained_file_inventory(&root)?
+            .iter()
+            .map(|(_, file)| std::fs::metadata(file).map_or(0, |metadata| metadata.len()))
+            .sum::<u64>();
+        let meter = Meter::new(
+            pages * database_page_size(connection)? + 2 * retained,
+            report,
+        );
+        save_snapshot_packed(
+            connection,
+            &root,
+            &path,
+            false,
+            &Packing::Linked,
+            Some(&meter),
+        )?;
+        meter.finish();
         Ok(path)
     }
 }
@@ -207,7 +250,7 @@ pub(crate) fn save_snapshot(
     path: &Path,
     check_schema: bool,
 ) -> Result<(), Error> {
-    save_snapshot_packed(source, root, path, check_schema, &Packing::Embedded)
+    save_snapshot_packed(source, root, path, check_schema, &Packing::Embedded, None)
 }
 
 pub(crate) fn save_snapshot_packed(
@@ -216,6 +259,7 @@ pub(crate) fn save_snapshot_packed(
     path: &Path,
     check_schema: bool,
     packing: &Packing<'_>,
+    meter: Option<&Meter<'_>>,
 ) -> Result<(), Error> {
     if path.exists() {
         return Err(Error::FileExists(path.to_path_buf()));
@@ -251,7 +295,7 @@ pub(crate) fn save_snapshot_packed(
         snapshot.query_row("SELECT count(*) FROM main.sqlite_schema", [], |_| Ok(()))?;
         let files = crate::backup_archive::retained_file_inventory(root)?;
         drop(barrier);
-        copy(snapshot, &mut destination)?;
+        copy_metered(snapshot, &mut destination, meter)?;
         Ok(files)
     })?;
     if check_schema {
@@ -261,8 +305,16 @@ pub(crate) fn save_snapshot_packed(
     let staged_store = linked_store(staged.path());
     let result = match packing {
         Packing::Embedded => pack(&destination, files),
-        Packing::Shared(store) => pack_external(&destination, files, store, ExternalFiles::Copied),
-        Packing::Linked => pack_external(&destination, files, &staged_store, ExternalFiles::Linked),
+        Packing::Shared(store) => {
+            pack_external(&destination, files, store, ExternalFiles::Copied, meter)
+        }
+        Packing::Linked => pack_external(
+            &destination,
+            files,
+            &staged_store,
+            ExternalFiles::Linked,
+            meter,
+        ),
     }
     .and_then(|()| {
         if check_schema {
