@@ -851,6 +851,72 @@ mod tests {
     }
 
     #[test]
+    fn a_successful_response_uses_the_provider_clock_for_the_primary_reset() {
+        const SERVER_DATE: &str = "Sun, 06 Nov 1994 08:49:37 GMT";
+        const SERVER_EPOCH: u64 = 784_111_777;
+        const WAIT: Duration = Duration::from_secs(600);
+        const LAST_PAGE: &[u8] = br#"{"data":{"node":{"pageInfo":{"hasNextPage":false}}}}"#;
+        let primary_reset = SERVER_EPOCH + WAIT.as_secs();
+        assert!(primary_reset < epoch_seconds());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let api = Api::new(
+            |_, account, _| Ok(Secret::new(account.unwrap_or("selected-fixture-token"))),
+            move |_: &HttpRequest| {
+                Ok(if counted.fetch_add(1, Ordering::Relaxed) == 0 {
+                    HttpResponse {
+                        status: 200,
+                        headers: [
+                            ("date".into(), SERVER_DATE.into()),
+                            ("x-ratelimit-remaining".into(), "0".into()),
+                            ("x-ratelimit-reset".into(), primary_reset.to_string()),
+                        ]
+                        .into(),
+                        body: LAST_PAGE.to_vec(),
+                    }
+                } else {
+                    HttpResponse {
+                        status: 200,
+                        ..Default::default()
+                    }
+                })
+            },
+        );
+        let host = "github.com";
+        let endpoint = "https://api.github.com/graphql";
+        let selected = api.for_workflow(host).unwrap();
+        let other = api
+            .for_account(Some("other-fixture-token"))
+            .for_workflow(host)
+            .unwrap();
+        let request =
+            |api: &Api| api.request(host, endpoint, Operation::GraphQl, Some(b"{}"), None);
+
+        let before = Instant::now();
+        assert_eq!(request(&selected).unwrap().body, LAST_PAGE);
+        let after = Instant::now();
+        let until = api
+            .retry_until(
+                host,
+                endpoint,
+                Operation::GraphQl,
+                selected.credential_fingerprint().as_ref(),
+            )
+            .unwrap();
+        assert!((before + WAIT..=after + WAIT).contains(&until));
+
+        let selected =
+            selected.with_request_budget(|_| panic!("a paused request must not spend its budget"));
+        assert!(matches!(
+            request(&selected),
+            Err(RequestError::LocalPrimaryRateLimit { shared: None, .. })
+        ));
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert!(request(&other).is_ok());
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
     fn a_combined_rate_limit_tracks_shared_retry_and_primary_reset() {
         let primary_reset = epoch_seconds() + 600;
         let calls = Arc::new(AtomicUsize::new(0));
@@ -862,6 +928,7 @@ mod tests {
                     HttpResponse {
                         status: 200,
                         headers: [
+                            ("date".into(), "invalid date".into()),
                             ("x-ratelimit-remaining".into(), "0".into()),
                             ("x-ratelimit-reset".into(), primary_reset.to_string()),
                             ("retry-after".into(), "30".into()),

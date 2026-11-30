@@ -1126,6 +1126,40 @@ fn scheduled_watches_use_the_foreground_interval_only_while_checks_are_active() 
 }
 
 #[test]
+fn a_warm_scheduled_watch_resumes_its_interval_after_the_clock_moves_back() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let started = Utc::now();
+    let rolled_back = started - TimeDelta::hours(1);
+    let budget_started = Instant::now();
+    let clocks = Arc::new(Mutex::new((started, budget_started)));
+    let wall_clock = Arc::clone(&clocks);
+    let budget_clock = Arc::clone(&clocks);
+    let refresher = GithubPullRequestRefresher::new(move || wall_clock.lock().unwrap().0)
+        .with_budget_clock(move || budget_clock.lock().unwrap().1);
+    let online = github("scheduled-clock-rollback", PrivatePullRequest);
+
+    assert!(refresher.tick(&workspace, None, &online).unwrap());
+    *clocks.lock().unwrap() = (rolled_back, budget_started + Duration::from_secs(15));
+    assert!(refresher.tick(&workspace, None, &online).unwrap());
+
+    let offline = github("scheduled-clock-rollback", Offline);
+    let refreshed = refresher
+        .read_ticket(
+            &workspace,
+            &ticket.reference,
+            GithubPullRequestRead::Cached,
+            &offline,
+        )
+        .unwrap()
+        .remove(0);
+    assert_eq!(refreshed.observation.unwrap().last_checked_at, rolled_back);
+    *clocks.lock().unwrap() = (rolled_back, budget_started + Duration::from_secs(30));
+    assert!(!refresher.tick(&workspace, None, &offline).unwrap());
+}
+
+#[test]
 fn a_manual_refresh_joins_the_scheduled_read_of_the_same_linked_pull_request() {
     use std::sync::Arc;
 
@@ -1525,6 +1559,98 @@ fn a_local_primary_pause_cannot_replace_an_in_flight_pull_request_read() {
     assert_eq!(cached.problem, None);
     assert_eq!(cached.observation, completed.observation);
     assert_eq!(cached.attempt_order, completed.attempt_order);
+}
+
+#[test]
+fn a_paused_read_returns_a_newer_pull_request_access_denial() {
+    use super::api::{Operation, RequestError};
+    use crate::{GithubPullRequestProblem, source::SourceError};
+
+    for pause_verification in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("work.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let ticket = linked_ticket(&mut workspace);
+        let token = "pause-overlapping-access-denial";
+        let online = github(token, PrivatePullRequest);
+        let denied = github(token, |request: &HttpRequest| {
+            if request.url.ends_with("/user") {
+                return PrivatePullRequest.send(request, Duration::ZERO);
+            }
+            assert!(request.url.ends_with("/graphql"));
+            Ok(HttpResponse {
+                status: 404,
+                ..Default::default()
+            })
+        });
+        let (transport, verifying, release) =
+            pause_response("/user", move |request: &HttpRequest| {
+                if request.url.ends_with("/user") {
+                    if pause_verification {
+                        return Ok(HttpResponse {
+                            status: 403,
+                            headers: [("retry-after".into(), "60".into())].into(),
+                            ..Default::default()
+                        });
+                    }
+                    return PrivatePullRequest.send(request, Duration::ZERO);
+                }
+                assert!(request.url.ends_with("/graphql") && request.body.is_none());
+                Ok(HttpResponse {
+                    status: 403,
+                    headers: [("x-ratelimit-remaining".into(), "0".into())].into(),
+                    ..Default::default()
+                })
+            });
+        let api = Api::new(move |_, _, _| Ok(Secret::new(token)), transport);
+        let paused = GithubConnector::using_api(DEFAULT_API_URL.into(), api.clone());
+        let read = |workspace: &Workspace, mode, connector: &GithubConnector| {
+            GithubPullRequestRefresher::new(Utc::now)
+                .read_ticket(workspace, &ticket.reference, mode, connector)
+                .unwrap()
+                .remove(0)
+        };
+        let warm = read(&workspace, GithubPullRequestRead::Refresh, &online);
+        assert!(warm.observation.is_some());
+
+        std::thread::scope(|scope| {
+            let pending = scope.spawn(|| {
+                read(
+                    &Workspace::open(&path).unwrap(),
+                    GithubPullRequestRead::Refresh,
+                    &paused,
+                )
+            });
+            verifying.recv_timeout(Duration::from_secs(10)).unwrap();
+            if !pause_verification {
+                let quota = api.request(
+                    "github.com",
+                    &format!("{DEFAULT_API_URL}/graphql"),
+                    Operation::GraphQl,
+                    None,
+                    None,
+                );
+                assert!(matches!(
+                    quota,
+                    Err(RequestError::Source(SourceError::RateLimited { .. }))
+                ));
+            }
+            let denial = read(&workspace, GithubPullRequestRead::Refresh, &denied);
+            release.send(()).unwrap();
+            let returned = pending.join().unwrap();
+            let saved = read(&workspace, GithubPullRequestRead::Cached, &online);
+
+            assert!(denial.attempt_order.is_some());
+            assert_ne!(denial.attempt_order, warm.attempt_order);
+            for watch in [denial, saved] {
+                assert_eq!(watch.problem, Some(GithubPullRequestProblem::AccessDenied));
+                assert!(watch.observation.is_none());
+                assert_eq!(returned.problem, watch.problem);
+                assert!(returned.observation.is_none());
+                assert_eq!(returned.attempt_order, watch.attempt_order);
+            }
+        });
+    }
 }
 
 #[test]

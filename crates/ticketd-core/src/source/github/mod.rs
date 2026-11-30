@@ -342,13 +342,8 @@ impl GithubConnector {
             "the signed-in GitHub user",
         )?;
         let user = response_json(&response)?;
-        let tracker_time = response
-            .header("date")
-            .and_then(|value| chrono::DateTime::parse_from_rfc2822(value).ok())
-            .map(|time| {
-                time.to_utc()
-                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-            });
+        let tracker_time = response_date(&response)
+            .map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
         let account = user
             .get("login")
             .and_then(Value::as_str)
@@ -1932,17 +1927,23 @@ fn retry_after_header(response: &HttpResponse) -> Option<u64> {
         .and_then(|v| v.trim().parse().ok())
 }
 
+fn response_date(response: &HttpResponse) -> Option<chrono::DateTime<chrono::Utc>> {
+    let date = chrono::DateTime::parse_from_rfc2822(response.header("date")?).ok()?;
+    Some(date.to_utc())
+}
+
 fn primary_reset_after(response: &HttpResponse) -> Option<u64> {
     // Secondary limits can apply while the primary quota is still available.
     if response.header("x-ratelimit-remaining") != Some("0") {
         return None;
     }
     let reset: u64 = response.header("x-ratelimit-reset")?.trim().parse().ok()?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_secs();
-    Some(reset.saturating_sub(now))
+    // GitHub's reset and Date use the same clock.
+    let now = response_date(response)
+        .unwrap_or_else(chrono::Utc::now)
+        .timestamp();
+    let remaining = i128::from(reset) - i128::from(now);
+    u64::try_from(remaining.max(0)).ok()
 }
 
 /// The `rel="next"` target of a `Link` header.

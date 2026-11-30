@@ -250,8 +250,10 @@ impl GithubPullRequestRefresher {
             let checked = observation
                 .filter(|_| cached.problem.is_none())
                 .map_or(attempted, |observed| observed.last_checked_at);
-            attempted.timestamp_micros() < self.started_at.timestamp_micros()
-                || now - checked >= interval
+            // A read during a rollback can precede startup on the wall clock.
+            let before_startup = now >= self.started_at
+                && attempted.timestamp_micros() < self.started_at.timestamp_micros();
+            before_startup || checked > now || attempted > now || now - checked >= interval
         })
     }
 
@@ -512,10 +514,11 @@ impl GithubPullRequestRefresher {
         }
         let attempt = scope.cache.reserve_attempt(started)?;
         plan.commit()?;
-        // Present in-memory pauses from the transport and preserve the last watch attempt.
+        // Present in-memory pauses from the transport alongside the latest watch state.
         let account = match scope.github.verify_pull_request_account(scope.pin) {
             Ok(account) => account,
             Err(RequestError::SharedRateLimit(_) | RequestError::LocalPrimaryRateLimit { .. }) => {
+                scope.cache.reload(watches, scope.pin, self.now())?;
                 return Ok(false);
             }
             Err(error) => {
@@ -597,7 +600,15 @@ impl GithubPullRequestRefresher {
                 }
                 Err(
                     RequestError::SharedRateLimit(_) | RequestError::LocalPrimaryRateLimit { .. },
-                ) => break,
+                ) => {
+                    scope.cache.reload(watches, scope.pin, self.now())?;
+                    for (_, cached) in watches.iter_mut() {
+                        if cached.observation.is_some() && cached.account_id != account.account_id {
+                            *cached = CachedWatch::default();
+                        }
+                    }
+                    break;
+                }
                 Err(error) => {
                     let error = error.into_credential_error();
                     let problem = pull_request_problem(&error, scope.pin, self.now());
