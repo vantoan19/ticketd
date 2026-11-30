@@ -165,7 +165,7 @@ tickets. Marking a ticket Duplicate follows [Duplicates](#duplicates).
 
 ### Reviewing from a ticket
 
-The Ready for review card shows the latest report, acceptance and blocker counts, and implementation evidence. Choose **Move to Done** to finish a locally owned ticket, or **Send back** to write what needs to change. Send back saves the reason as your update and moves the ticket to In progress together. On a GitHub-owned ticket, the card offers **Open on GitHub** for closure, and the Send back update stays in ticketd.
+The Ready for review card shows the latest report, acceptance and blocker counts, and implementation evidence. An update can put unchecked Markdown checklist items under an `## Open checks` heading to show those checks beside Evidence. Choose **Move to Done** to finish a locally owned ticket, or **Send back** to write what needs to change. Send back saves the reason as your update and moves the ticket to In progress together. On a GitHub-owned ticket, the card offers **Open on GitHub** for closure, and the Send back update stays in ticketd.
 
 When the status change that opened the review is credited to an active, person-driven Chat, the desktop queues a ticketd prompt that points to the saved update. An idle Chat can resume its existing session. A busy Chat takes the prompt in queue order, and a paused queue waits for the person to resume it. The card shows the handoff or recovery action separately from the saved review decision. A Chat in Archive or Trash, a Chat still owned by an Automation, or a Chat without resumable history cannot pick up the feedback automatically.
 
