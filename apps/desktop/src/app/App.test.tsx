@@ -6683,7 +6683,10 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
   );
   fireEvent.keyDown(document.activeElement!, { key: "Enter" });
   expect(await screen.findByRole("heading", { name: "T-KQ14" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
+  // The ticket is open beside the list, so the views are a menu.
+  screen.getByRole("button", { name: "List" }).focus();
+  await userEvent.keyboard("{Enter}");
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "Flow" }));
   const cardBeforeNavigation = await screen.findByRole("button", {
     name: "T-KQ15 Drop indicator",
   });
@@ -12455,6 +12458,62 @@ test("Plan Add tickets returns focus to its opener after keyboard dismissal", as
   await user.keyboard("{Escape}");
   await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await vi.waitFor(() => expect(document.activeElement).toBe(add));
+});
+
+test("a Plan's header sits over its list pane, folded, while a ticket is open beside it", async () => {
+  const user = userEvent.setup();
+  const plan = { id: "P-beside", name: "Beside Plan", archived: false };
+  const tickets = [1, 2].map((index) =>
+    bulkTicket(index, { plan_id: plan.id }),
+  );
+  bridge.invoke.mockImplementation((command: string, args: unknown) => {
+    if (command === "list_plans") return [plan];
+    if (command === "find_tickets") return tickets;
+    if (command === "show_ticket") return tickets[0];
+    if (command === "show_plan")
+      return {
+        plan,
+        counts: counted({ todo: 2 }),
+        members: tickets,
+        documents: [],
+      };
+    return bridgeDefault(command, args as undefined);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: /^Beside Plan/ }));
+  await user.click(await screen.findByRole("radio", { name: "List" }));
+  // Nothing open: the full header over the whole panel.
+  const full = (
+    await screen.findByRole("radiogroup", { name: "Plan view" })
+  ).closest("header")!;
+  expect(full.closest(".ticket-list")).toBeNull();
+
+  await user.click(await screen.findByRole("button", { name: /First/ }));
+  const list = await screen.findByRole("region", {
+    name: "Beside Plan",
+  });
+  const header = list.querySelector("header") as HTMLElement;
+  expect(screen.queryByRole("radiogroup", { name: "Plan view" })).toBeNull();
+  // The views fold into a menu; Start chat and Add tickets are icon buttons.
+  const views = within(header).getByRole("button", { name: "List" });
+  expect(views.getAttribute("aria-haspopup")).toBe("menu");
+  for (const name of ["Add tickets", "Start a chat with this plan"])
+    expect(within(header).getByRole("button", { name }).textContent).toBe("");
+  expect(
+    within(header).getByRole("button", { name: "Plan actions" }),
+  ).toBeTruthy();
+  expect(
+    within(header).getByRole("heading", { name: "Beside Plan" }),
+  ).toBeTruthy();
+  views.focus();
+  await user.keyboard("{Enter}");
+  expect(
+    await screen.findByRole("menuitemradio", { name: "List" }),
+  ).toBeTruthy();
+  await user.click(screen.getByRole("menuitemradio", { name: "Board" }));
+  await vi.waitFor(() =>
+    expect(screen.getByRole("radiogroup", { name: "Plan view" })).toBeTruthy(),
+  );
 });
 
 test("Activity Delete update transfers menu focus to safe confirmation and retries the same update", async () => {

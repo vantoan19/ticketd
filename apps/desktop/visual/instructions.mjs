@@ -677,6 +677,82 @@ async function documentsAndChat(page, capture) {
   assert.equal(actions[folder + 1], "Open guide");
 }
 
+/** Header lines meet and the divider runs the full height (DESIGN.md section 5). */
+async function sameLine(a, b, description) {
+  const [first, second] = [await box(a), await box(b)];
+  pixels(first.y, second.y, description + " tops");
+  pixels(first.height, second.height, description + " heights");
+}
+
+async function openTicketFromList(page) {
+  await page.locator('[data-ticket-reference="T-HL1"]').click();
+  await heading(page, "T-HL1").waitFor();
+}
+
+async function planHeaders(page, capture) {
+  await openNavigation(page);
+  await page.getByRole("button", { name: /^Header lanes/ }).click();
+  await named(page, "radio", "List").click();
+  // Nothing open: the Plan's header keeps its full form over the panel.
+  await named(page, "radiogroup", "Plan view").waitFor();
+  await capture("H-Plan-list");
+
+  await openTicketFromList(page);
+  await capture("H-Plan-list-ticket");
+  if (width === 480) return; // The panes stack: no pane beside the ticket.
+  const list = page.locator("#list");
+  const header = list.locator("header").first();
+  const detail = page.locator("#detail");
+  assert.equal(await named(page, "radiogroup", "Plan view").count(), 0);
+  await button(header, "List").waitFor();
+  await button(header, "Add tickets").waitFor();
+  await button(header, "Start a chat with this plan").waitFor();
+  pixels((await box(header)).height, 48, "Plan header height");
+  await sameLine(
+    header,
+    page.locator("#detail .detail-header"),
+    "Plan and ticket headers",
+  );
+  await sameLine(list, detail, "Pane tops");
+  const pane = await box(list);
+  pixels((await box(header)).width, pane.width, "Plan header spans its pane");
+  assert(
+    Math.abs(pane.width - 400) <= 1,
+    "Plan list starts at 400px, got " + pane.width,
+  );
+}
+
+async function filteredList(page, capture) {
+  await openNavigation(page);
+  await page.getByRole("button", { name: /^All tickets/ }).click();
+  const filters = page.locator('button[aria-label^="Filters"]');
+  await filters.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("menuitem", { name: /^Status/ }).press("ArrowRight");
+  await page.getByRole("menuitemradio", { name: /^Todo/ }).click();
+  await page.keyboard.press("Escape");
+  const chips = page.locator('[aria-label="Active filters"]');
+  await chips.waitFor();
+  const header = page.locator("#list header").first();
+  // The chip row sits under the header's line and draws no line of its own.
+  const under = (await box(header)).y + (await box(header)).height;
+  pixels((await box(chips)).y, under, "Filter row under the header line");
+  assert.equal(
+    await chips.evaluate((node) => getComputedStyle(node).boxShadow),
+    "none",
+    "Filter row line",
+  );
+  await capture("H-Filtered");
+  await openTicketFromList(page);
+  await capture("H-Filtered-ticket");
+  if (width === 1280)
+    await sameLine(
+      header,
+      page.locator("#detail .detail-header"),
+      "List and ticket headers",
+    );
+}
+
 await mkdir(target, { recursive: true });
 const outputRoot = values.output ? path.resolve(values.output) : target;
 await mkdir(outputRoot, { recursive: true });
@@ -727,6 +803,8 @@ try {
       emptyInstructions,
       currentInstructions,
       documentsAndChat,
+      planHeaders,
+      filteredList,
     ]) {
       const context = await browser.newContext({
         viewport: { width, height: 800 },
@@ -760,7 +838,7 @@ try {
           await page.clock.install({ time });
         else await page.clock.setFixedTime(time);
         await context.addInitScript(
-          ({ theme, empty }) => {
+          ({ theme, empty, plan }) => {
             localStorage.setItem(
               "ticketd.preferences",
               JSON.stringify({
@@ -769,9 +847,13 @@ try {
                 firstRunComplete: true,
               }),
             );
-            window.instructionsFixture = { empty };
+            window.instructionsFixture = { empty, plan };
           },
-          { theme, empty: scenario === emptyInstructions },
+          {
+            theme,
+            empty: scenario === emptyInstructions,
+            plan: [planHeaders, filteredList].includes(scenario),
+          },
         );
         await page.goto(origin, { waitUntil: "load" });
         await page.getByRole("main").waitFor();

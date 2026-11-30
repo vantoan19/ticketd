@@ -334,13 +334,15 @@ The drawing describes hierarchy, not additional duplicate search fields. Search 
 | List header     | 48px: view title and count, Refresh, then Search, Filters, and Display (32px small controls); active filters show as one line of chips under it            |
 | Source filter   | Below the list header once a source is configured: All, GitHub, and Local with counts                                                                      |
 | Detail header   | 48px, never wraps, with a 20px leading gutter: ticket reference, source link, list position (its slot kept as “–”), and actions (see Ticket detail)        |
-| List pane       | 360px navigator in split mode, resizable from 300px to 480px; the document takes the remaining width                                                       |
+| List pane       | 360px navigator in split mode (400px for a Plan), resizable from 300px to 480px; the document takes the remaining width                                    |
 | Detail pane     | At least 480px in split mode; start near 55% of content panel width                                                                                        |
 | Document column | 640px reading column at full width with the rail. Single column up to 680px including 40px gutters beside the list, 32px when stacked and 16px up to 480px |
 | Detail rail     | 248px, 64px right of the column and 48px below the scroll area's top; sticky while the ticket scrolls                                                      |
 | Resize handle   | 1px visual separator with an 8px hit area; visible focus and keyboard resizing                                                                             |
 | Expanded detail | Centre the reading column and rail as a group with 32px outer gutters. Below 1024px of usable pane width, centre the single column.                        |
 | Board peek      | On the board an open card shows in a 728px panel over the right of the board (modal shadow, panel radius); the columns never resize; Escape closes it      |
+
+**Panes line up.** In a split, each pane starts at the top of the panel with its own 48px header, so the header lines form one straight line and the divider between the panes runs from the panel top to the bottom. A pane header always draws its bottom line: the line is an inset shadow at the bottom edge of the header's own 48px box, so the row beneath it cannot paint over it. Rows that belong to a pane, such as the filter chips or a Chat's linked records, sit under that line and draw none of their own; only the boundary a Chat shows while its transcript scrolls under the linked records remains. A header that must span panes (a Plan's, see section 10) moves over the first pane when a ticket opens beside it, so no pane has a second header row stacked under another.
 
 With nothing open, the list (or board) takes the full width of the panel; the detail pane appears only when a ticket opens. List and detail scroll independently, and the window itself never scrolls. In the list pane only the rows (and paging) scroll: the title, toolbar, source tabs and filter chips stay fixed above them. Sticky chrome has an opaque surface and must not cover focused fields or anchor targets. The first detail viewport should show the title, properties, and the beginning of the description. Reminders, evidence forms, and an empty update editor must not push the title down.
 
@@ -692,6 +694,16 @@ the space below the shared pane header for tickets.
   Rename occupies the title's slot. An archived Plan shows Archived, Reactivate
   and Open graph. Below a 640px pane, the shared responsive PaneHeader keeps
   the Plan name and count above the actions.
+- **Header beside a ticket:** with nothing open the header above keeps this form
+  over the whole panel. When a ticket opens beside the List, the header becomes
+  the list pane's own 48px header, level with the ticket's, so the divider runs
+  the full height (section 5). `PlanHeader` takes `compact` for it, and the
+  Flow reuses it. It shows the name and count, the views as a menu ("List ⌄",
+  the trigger of the Chats list's scope menu), Start chat and Add tickets as
+  icon buttons named by their tooltips, then More. The Plan's list pane starts
+  at 400px beside a ticket, within the usual 300px to 480px; its width is
+  remembered apart from the other lists. The Board keeps its peek, and Close
+  returns the full header.
 - **Overview:** the list pane shows one centered column on `--surface`, at most
   640px wide, with 36px above, 32px at the sides, and 40px between sections.
   The Plan name uses `--text-doc-title`. Purpose edits in place and shows two

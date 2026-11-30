@@ -86,6 +86,7 @@ function TicketListBody({
   onOpen,
   onCreate,
   filtersMenu: sharedFiltersMenu,
+  planHeader,
   projectNotice,
 }: {
   workspace: TicketWorkspace;
@@ -96,6 +97,8 @@ function TicketListBody({
   onCreate: (trigger: HTMLButtonElement, status?: string) => void;
   /** The Plan header's Filters menu, which the chip row shares. */
   filtersMenu?: FiltersMenuState;
+  /** The Plan's header, when it sits over this pane beside an open ticket. */
+  planHeader?: ReactNode;
   projectNotice?: ReactNode;
 }) {
   const { ticketRows, planListDone } = usePreferences();
@@ -440,7 +443,9 @@ function TicketListBody({
         lastFocused.current = event.target;
       }}
     >
-      {/* A Plan's own header, above both panes, holds its controls. */}
+      {/* A Plan's own header holds its controls: above both panes, or over this
+          one when a ticket is open beside it. */}
+      {planHeader}
       {!scopedPlan && (
         <PaneHeader
           title={scopeName}

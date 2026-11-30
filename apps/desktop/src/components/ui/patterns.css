@@ -191,7 +191,9 @@
   height: 48px;
   min-width: 0;
   padding: 0 10px 0 20px;
-  box-shadow: 0 1px 0 0 var(--header-boundary);
+  /* The line is inside the box, so the row below cannot paint over it
+     (DESIGN.md section 5). */
+  box-shadow: inset 0 -1px 0 0 var(--header-boundary);
 }
 .ui-pane-header[data-leading] {
   padding-inline-start: 8px;
