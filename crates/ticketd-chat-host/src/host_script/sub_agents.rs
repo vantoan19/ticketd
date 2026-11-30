@@ -431,10 +431,7 @@ async fn assert_pinned(process: [super::Fixture; 2], prompt: &str, path: &str) {
     h.play_all().await;
     h.finish().await;
 
-    let snapshot = h
-        .core()
-        .chat_snapshot(h.chat_id(), 5_000)
-        .expect("the Chat's history");
+    let snapshot = h.snapshot_for_fixture();
     let stored = made_stable(&serde_json::to_string_pretty(&snapshot).expect("it serializes"));
     if std::env::var_os("TICKETD_UPDATE_VIEW_FIXTURES").is_some() {
         std::fs::write(path, format!("{stored}\n")).expect("the file is written");
@@ -886,10 +883,7 @@ pub(super) mod background_stored {
     /// The Chat's stored history now must equal the file (made stable), which the desktop
     /// builds the view of a Chat at that moment from.
     pub(in crate::host_script) fn pinned(h: &HostScript, name: &str) {
-        let snapshot = h
-            .core()
-            .chat_snapshot(h.chat_id(), 5_000)
-            .expect("the Chat's history");
+        let snapshot = h.snapshot_for_fixture();
         let stored = made_stable(&serde_json::to_string_pretty(&snapshot).expect("it serializes"));
         let file = path(name);
         if std::env::var_os("TICKETD_UPDATE_VIEW_FIXTURES").is_some() {
@@ -974,10 +968,7 @@ pub(super) mod approvals {
     /// The Chat's stored history now must equal the file (made stable): what the desktop
     /// builds the view of a pending sub-agent approval from.
     pub(in crate::host_script) fn pinned(h: &HostScript, file: &str) {
-        let snapshot = h
-            .core()
-            .chat_snapshot(h.chat_id(), 5_000)
-            .expect("the Chat's history");
+        let snapshot = h.snapshot_for_fixture();
         let stored = made_stable(&serde_json::to_string_pretty(&snapshot).expect("it serializes"));
         let file = format!("{}/tests/fixtures/{file}", env!("CARGO_MANIFEST_DIR"));
         if std::env::var_os("TICKETD_UPDATE_VIEW_FIXTURES").is_some() {

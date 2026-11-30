@@ -271,7 +271,7 @@ fn portable_export_hides_a_nested_worktree_alias_and_preserves_an_ordinary_folde
     {
         let path = checkout.path.to_str().unwrap();
         let target = path.strip_prefix(r"\\?\").unwrap_or(path);
-        let output = Command::new("cmd.exe")
+        let output = std::process::Command::new("cmd.exe")
             .args(["/d", "/c", "mklink", "/j"])
             .arg(&alias)
             .arg(target)
