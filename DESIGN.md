@@ -576,7 +576,7 @@ Destructive actions belong in a labeled menu or focused review surface. Describe
 
 A ticket is either Local or owned by an external source. Retained provenance is not ownership: after Take ownership the ticket reads Local, and the rail adds “was owner/repo#n.”
 
-- **Ownership cues:** show the source on the line above the description. The header links to its issue number and the list row keeps its source pill.
+- **Ownership cues:** show the source on the line above the description. The header links to its issue number. The Board and List show a source pill. For GitHub issues it shows the GitHub mark and the issue number when available, with the full repository and issue reference in the tooltip and accessible name.
 - **Read-only content:** the title, description, and source comments of an externally owned ticket are read-only. Do not show editing affordances on them. The source line reads “GitHub issue · Open · opened {date} by {author}” with a green dot for an open issue. Read-only opens source details and “Edit on GitHub” opens the issue.
 - **Local progress:** while the issue is open, the Status picker offers Todo, In progress, and In review, with a caption that closing states follow the source. Once it is closed, the picker’s choices are disabled and its caption explains that reopening at the source returns the ticket to Todo. The rail’s Status caption says that progress is kept in ticketd.
 - **Freshness:** the rail shows “Synced 4 min ago” beside a green dot and says which fields the source owns. While refreshing, the list header and the rail read “Refreshing GitHub…” without a dot.

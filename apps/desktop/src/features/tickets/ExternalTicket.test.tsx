@@ -678,12 +678,12 @@ test("an externally completed issue shows its closure time above its description
   ).toBeTruthy();
 });
 
-test("a row shows the owner's pill and a local row shows none", () => {
+test("a GitHub row shows a compact source badge without a repository alias", () => {
   render(
     <TestReads>
       <TicketList
         tickets={[
-          ticket(),
+          ticket({ source: source({ place_label: "acme/api" }) }),
           ticket({ id: "2", reference: "T-KQ2", title: "Mine", source: null }),
         ]}
         selected={null}
@@ -704,10 +704,20 @@ test("a row shows the owner's pill and a local row shows none", () => {
     ...document.querySelectorAll('[data-slot="badge"][data-variant="source"]'),
   ] as HTMLElement[];
   expect(pills).toHaveLength(1);
-  // Read once: the visible words are hidden from assistive technology and the
-  // screen-reader text says the same thing in one sentence.
-  expect(within(pills[0]!).getByText("Owned by GitHub, #98")).toBeTruthy();
+  expect(
+    within(pills[0]!).getByText("Owned by GitHub, acme/api#98"),
+  ).toBeTruthy();
+  expect(pills[0]?.querySelector(".github-mark")).toBeTruthy();
   expect(pills[0]?.querySelector("span[aria-hidden]")?.textContent).toBe("#98");
+});
+
+test("a GitHub badge keeps its mark when a short issue number is unavailable", () => {
+  const { container } = render(
+    <SourcePill ticket={ticket({ source: source({ number: "" }) })} />,
+  );
+  expect(screen.getByText("Owned by GitHub, acme/api#98")).toBeTruthy();
+  expect(container.querySelector(".github-mark")).toBeTruthy();
+  expect(container.querySelector("span[aria-hidden]")).toBeNull();
 });
 
 test("a tracker identifier with a team prefix stays readable in the header and list", () => {

@@ -1,3 +1,4 @@
+import { GithubMark } from "@/features/settings/sources/GithubMark";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import { useNow } from "@/lib/use-now";
 import {
@@ -753,23 +754,27 @@ export function TicketList({
 export function SourcePill({ ticket }: { ticket: Ticket }) {
   const source = externalSource(ticket);
   if (!source) return null;
-  const { label } = sourceReference(source);
+  const isGithub = source.provider === "github";
+  const label = isGithub ? source.number : sourceReference(source).label;
   return (
     <Tooltip content={`Owned by ${source.provider_name}: ${source.display}`}>
       <Badge
         variant="source"
+        size={isGithub ? "sm" : "default"}
         // Raised: the pill keeps its fill when the row is hovered or selected.
         tone="raised"
       >
         <span className="sr-only">
-          Owned by {source.provider_name}, {label}
+          Owned by {source.provider_name}, {isGithub ? source.display : label}
         </span>
-        {source.provider_icon_svg ? (
+        {isGithub ? (
+          <GithubMark />
+        ) : source.provider_icon_svg ? (
           <SourceIcon svg={source.provider_icon_svg} size={14} />
         ) : (
           <Cloud aria-hidden="true" />
         )}
-        <span aria-hidden="true">{label}</span>
+        {label && <span aria-hidden="true">{label}</span>}
       </Badge>
     </Tooltip>
   );
