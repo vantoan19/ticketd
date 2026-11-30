@@ -33,13 +33,6 @@
   pointer-events: auto;
 }
 
-.ticket-agent-choices {
-  max-inline-size: min(
-    280px,
-    var(--radix-dropdown-menu-content-available-width)
-  );
-}
-
 .ticket-agent-choice {
   display: grid;
   flex: 1;

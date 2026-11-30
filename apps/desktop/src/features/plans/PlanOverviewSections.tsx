@@ -431,7 +431,7 @@ function PlanRequestAction({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         aria-label="Pending requests"
-        className="ticket-agent-choices"
+        className="w-70 max-w-(--radix-dropdown-menu-content-available-width)"
         align="end"
       >
         <DropdownMenuLabel>Pending requests</DropdownMenuLabel>
