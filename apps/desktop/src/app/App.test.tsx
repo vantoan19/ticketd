@@ -2346,6 +2346,59 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
   expect(screen.getByRole("button", { name: "Close Chat" })).toBeTruthy();
 });
 
+test("a notification for the Chat already open beside a ticket closes the ticket and shows the Chat", async () => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const ticket = bulkTicket(1);
+  const link = {
+    kind: "ticket" as const,
+    id: ticket.id,
+    reference: ticket.reference,
+    title: "First",
+    status: "Todo",
+  };
+  const client = createMockChatClient({
+    records: [link],
+    chats: [
+      {
+        chat: chatState({
+          id: "notified-beside",
+          title: "Discuss the first ticket",
+          links: [link],
+        }),
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "find_tickets") return [ticket];
+    if (command === "show_ticket") return ticket;
+    return bridgeDefault(command, args);
+  });
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Chats" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Discuss the first ticket/ }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open T-KQ1 First" }),
+  );
+  await screen.findByRole("heading", { name: "T-KQ1" });
+
+  act(() =>
+    client.requestOpen({ chat_id: "notified-beside", retention: "active" }),
+  );
+  // The Chat it names is already open, but the ticket must not keep it hidden.
+  await waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull(),
+  );
+  expect(screen.getByRole("button", { name: "Close Chat" })).toBeTruthy();
+});
+
 test("the narrow navigation trigger sits in the view's header and gets focus back when the sheet closes", async () => {
   vi.useFakeTimers();
   narrowViewport = true;
@@ -5930,6 +5983,36 @@ test("Plan keeps its view switch in the header and summarizes all members on Ove
   const row = screen.getByRole("button", { name: /First/ });
   expect(row.closest("li")?.textContent).not.toContain("Desktop app");
   expect(row.closest("li")?.textContent).not.toContain("Board polish");
+});
+
+test("the sidebar announces the waiting-Chat count politely from any view", async () => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient } = await import("@/features/chats/mock-client");
+  const client = createMockChatClient();
+  let publish: (needsYou: number) => void = () => {};
+  vi.spyOn(client, "subscribeOverview").mockImplementation((listener) => {
+    publish = (needs_you) =>
+      listener({ needs_you, unread: 0, app_icon: 0, working: 0 });
+    return () => {};
+  });
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Files" }));
+  const announced = () =>
+    screen
+      .getAllByRole("status")
+      .map((line) => line.textContent)
+      .filter((text) => /Chats? waiting/.test(text ?? ""));
+  expect(announced()).toEqual([]);
+  act(() => publish(1));
+  await waitFor(() => expect(announced()).toEqual(["1 Chat waiting"]));
+  act(() => publish(3));
+  await waitFor(() => expect(announced()).toEqual(["3 Chats waiting"]));
+  act(() => publish(0));
+  await waitFor(() => expect(announced()).toEqual([]));
 });
 
 test("ticket state lanes join ranked linked Chats without changing unrelated rows", async () => {
@@ -10303,7 +10386,7 @@ test("Inbox holds approval, question and failed Chats and opens each beside the 
   await screen.findByRole("button", { name: "Inbox, 2 need you" });
 });
 
-test("a ticket opened from a Chat open beside the Inbox takes the Inbox's place for the Chat, and Escape returns the Inbox", async () => {
+test("a ticket opened from a Chat open beside the Inbox opens beside the same mounted Chat, and Escape returns the Inbox", async () => {
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient, chatState } =
     await import("@/features/chats/mock-client");
@@ -10361,15 +10444,19 @@ test("a ticket opened from a Chat open beside the Inbox takes the Inbox's place 
 
   const heading = await screen.findByRole("heading", { name: "T-KQ1" });
   expect(document.activeElement).toBe(heading);
-  // The Chat holds the list's place; Inbox stays the current destination.
+  // The Inbox list steps aside; Inbox stays the current destination.
   expect(inbox.getAttribute("aria-current")).toBe("page");
-  expect(screen.queryByRole("heading", { name: "Inbox" })).toBeNull();
-  // The Chat moved to the list's place, so its chip is a new element.
+  // The list stays mounted with its scroll; CSS steps it aside.
   expect(
-    screen
-      .getByRole("button", { name: "Open T-KQ1 First" })
-      .getAttribute("aria-current"),
-  ).toBe("true");
+    document
+      .querySelector(".ticket-workspace")
+      ?.hasAttribute("data-chat-beside"),
+  ).toBe(true);
+  // The Chat never moves, so its transcript scroll, sub-agent views and
+  // pending state stay: the very same chip element is still mounted.
+  const sameChip = screen.getByRole("button", { name: "Open T-KQ1 First" });
+  expect(sameChip).toBe(chip);
+  expect(sameChip.getAttribute("aria-current")).toBe("true");
   expect(screen.queryByRole("button", { name: "Close Chat" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Expand Chat" })).toBeNull();
   expect(
