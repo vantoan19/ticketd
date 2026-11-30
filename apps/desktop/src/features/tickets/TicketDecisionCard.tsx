@@ -43,7 +43,7 @@ import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
-import { acceptanceSection } from "./acceptance-section";
+import { acceptanceSection, openReviewChecks } from "./acceptance-section";
 import { withoutBom } from "./mention-passage";
 import { useOpenTicket } from "./open-ticket";
 import { AgentContext } from "./ticket-agent-context";
@@ -321,8 +321,8 @@ export function TicketDecisionCard({
           }
           retry={reviewReport.failure ? reviewReport.retry : latestUpdate.retry}
           newUpdate={update !== null && isNewUpdate(update, seenTime)}
+          onEvidence={onEvidence}
         />
-        <TicketReviewProof onEvidence={onEvidence} review={review} />
         {latest && (
           <DraftRecoveryGate>
             <TicketReply active={active} disabled={opening || blocked} />
@@ -671,6 +671,7 @@ function TicketReport({
   failure,
   retry,
   newUpdate,
+  onEvidence,
 }: {
   review: boolean;
   select: (reference: string) => void;
@@ -679,10 +680,18 @@ function TicketReport({
   failure: FailureDescription | null;
   retry: () => void;
   newUpdate: boolean;
+  onEvidence: () => void;
 }) {
   const full = useOpenTicket(
     "activityNote",
     update?.brief.truncated ? update.activity_id : undefined,
+  );
+  const completeBrief =
+    full.value?.brief ??
+    (update?.brief.truncated ? undefined : update?.brief.text);
+  const checks = useMemo(
+    () => (review && completeBrief ? openReviewChecks(completeBrief) : []),
+    [review, completeBrief],
   );
   const editingHarness = useEditingHarness();
   const name =
@@ -716,7 +725,7 @@ function TicketReport({
         <div className="ticket-decision-report">
           <Clamp key={update.activity_id} lines={4}>
             <MarkdownDocument
-              source={full.value?.brief ?? update.brief.text}
+              source={completeBrief ?? update.brief.text}
               select={select}
             />
           </Clamp>
@@ -742,6 +751,11 @@ function TicketReport({
           </p>
         )
       )}
+      <TicketReviewProof
+        onEvidence={onEvidence}
+        review={review}
+        openChecks={checks}
+      />
     </>
   );
 }
