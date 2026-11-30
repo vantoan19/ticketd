@@ -528,8 +528,8 @@ export function TicketWorkspaceView({
                   expanded={expanded}
                   single={narrow || expanded}
                   onExpand={() => setExpanded(true)}
-                  onReturn={() => triage.openChat(null)}
-                  onClose={() => triage.openChat(null)}
+                  onReturn={() => triage.choose(null)}
+                  onClose={() => triage.choose(null)}
                   focusRequest
                   onRequestsAnswered={() =>
                     workspaceRef.current
