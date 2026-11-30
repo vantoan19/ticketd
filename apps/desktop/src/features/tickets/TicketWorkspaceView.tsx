@@ -85,27 +85,29 @@ export function TicketWorkspaceView({
   inbox?: ReactNode;
   projectNotice?: ReactNode;
 }) {
-  const { selected, setSelected, clearMention } = workspace;
+  const { selected, setSelected, clearMention, expanded, setExpanded } =
+    workspace;
   const inboxMode = Boolean(inbox);
   const triage = useInboxTriage();
   const displayedSelection =
     selected ??
     (inboxMode && triage?.selection ? triageId(triage.selection) : null);
-  // Entering or leaving the Inbox starts without an open ticket: the detail
-  // beside it belongs to the list it was opened from.
+  // The detail beside the Inbox belongs to the Inbox's list. Entering it starts
+  // without an open ticket; leaving it brings back the ticket the scope had open.
   const wasInbox = useRef(inboxMode);
+  const { recallOpenTicket } = workspace;
   useLayoutEffect(() => {
     if (wasInbox.current === inboxMode) return;
     wasInbox.current = inboxMode;
-    if (selected) setSelected(null);
-  }, [inboxMode, selected, setSelected]);
+    if (!inboxMode) recallOpenTicket();
+    else if (selected) setSelected(null);
+  }, [inboxMode, selected, setSelected, recallOpenTicket]);
   // This view is hidden, not unmounted, when another view opens. Leaving counts as
   // navigating, so a followed mention is not still highlighted on return.
   useEffect(() => {
     if (hidden) clearMention();
   }, [hidden, clearMention]);
   const { openTickets } = usePreferences();
-  const [expanded, setExpanded] = useState(false);
   const [narrowDetail, setNarrowDetail] = useState(false);
   const listRef = useRef<HTMLElement>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
@@ -134,6 +136,14 @@ export function TicketWorkspaceView({
     );
     if (rows) rows.scrollTop = 0;
   }, [workspace.navigation]);
+  // A scope's list comes back to where it was left, once its rows are shown.
+  const { loading, settleScroll } = workspace;
+  useLayoutEffect(() => {
+    if (hidden) return;
+    const top = settleScroll(loading);
+    const rows = listRef.current?.querySelector(".ticket-scroll");
+    if (rows && top !== null) rows.scrollTop = top;
+  }, [hidden, loading, settleScroll]);
   const planState = usePlanView(planScope);
   const scopedPlan = workspace.plans.find((item) => item.id === planScope);
   const filtersMenu = useFiltersMenu();
@@ -378,7 +388,8 @@ export function TicketWorkspaceView({
   }
   const [previousSelection, setPreviousSelection] =
     useState(displayedSelection);
-  if (previousSelection !== displayedSelection) {
+  const selectionChanged = previousSelection !== displayedSelection;
+  if (selectionChanged) {
     setPreviousSelection(displayedSelection);
     setNarrowDetail(displayedSelection !== null);
     if (!displayedSelection) setExpanded(false);
@@ -391,7 +402,8 @@ export function TicketWorkspaceView({
   if (previousNavigation !== workspace.navigation) {
     setPreviousNavigation(workspace.navigation);
     setPlanView("overview");
-    setNarrowDetail(false);
+    // A scope that brought back its open ticket shows it.
+    if (!selectionChanged) setNarrowDetail(false);
   }
   // A Chat link can reopen the already-selected ticket. Handle the request
   // independently of selection so the first visible frame is full width.

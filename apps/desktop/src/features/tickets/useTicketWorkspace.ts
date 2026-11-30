@@ -44,6 +44,8 @@ import {
   useWrote,
 } from "@/lib/workspace-reads";
 import type { MentionTarget } from "./Backlinks";
+import type { PlaceStore } from "@/app/navigation";
+import type { TicketsPlace } from "./tickets-place";
 export const PAGE_SIZE = 50;
 
 /**
@@ -99,10 +101,23 @@ function markReady(
     ? { ...mention, ready: true }
     : mention;
 }
+type ScopeNavigation = { kind: string; project: string; plan: string };
+/** A scope's key in the ticket places: scopes differ by kind, Project and Plan. */
+const placeKey = ({ kind, project, plan }: ScopeNavigation) =>
+  `${kind}:${project}:${plan}`;
+
+/**
+ * The ticket scopes keep their places (filters, open ticket, list scroll) in
+ * `memory.places` for the session. `memory.active` says the workspace is the
+ * screen shown, as it is not while the Inbox or another view is.
+ */
 export function useTicketWorkspace(
   setView: (view: View) => void,
   setCreating: (value: boolean) => void,
+  memory?: { places: PlaceStore; active: boolean },
 ) {
+  const places = memory?.places;
+  const active = memory?.active ?? true;
   const { ticketLayout } = usePreferences();
   const [projects, setProjects] = useState<Project[]>([]);
   const [plans, setPlans] = useState<
@@ -228,6 +243,8 @@ export function useTicketWorkspace(
   // Next past the last shown ticket loads more and then opens the one after.
   const [pendingNext, setPendingNext] = useState<number | null>(null);
   const [selected, selectTicket] = useState<string | null>(null);
+  // The open ticket takes the full width rather than sitting beside the list.
+  const [expanded, setExpanded] = useState(false);
   const [mention, setMention] = useState<FollowedMention | null>(null);
   // The Tickets opened in this session, least recently selected first. The
   // most recent keep their pages mounted (hidden unless selected); see TicketDetails.
@@ -247,6 +264,87 @@ export function useTicketWorkspace(
     [],
   );
   const clearMention = useCallback(() => setMention(null), []);
+  // The list's scroll for the scope on screen. `settling` holds it while a new
+  // scope's list loads (`loadStarted` once that read has begun), so the scrolling
+  // that load causes is not remembered.
+  const scrolled = useRef(0);
+  const settling = useRef(false);
+  const loadStarted = useRef(false);
+  const scopeKey = placeKey(navigation);
+  // The place is written as the person works, while the workspace is on screen.
+  // Leaving to the Inbox clears the open ticket without touching the place.
+  useEffect(() => {
+    if (!active) return;
+    places?.remember("tickets", scopeKey, {
+      filters: {
+        query,
+        plan,
+        status,
+        availability,
+        tags,
+        tagGroups: groupChoices,
+        family,
+        source,
+      },
+      selected,
+      expanded,
+      scroll: scrolled.current,
+    });
+  }, [
+    active,
+    places,
+    scopeKey,
+    query,
+    plan,
+    status,
+    availability,
+    tags,
+    groupChoices,
+    family,
+    source,
+    selected,
+    expanded,
+  ]);
+  /** Remember where the list is scrolled. */
+  function rememberScroll(top: number) {
+    if (settling.current) return;
+    scrolled.current = top;
+    const place = places?.recall("tickets", scopeKey);
+    if (place) places?.remember("tickets", scopeKey, { ...place, scroll: top });
+  }
+  /**
+   * Where to scroll the list now, or null while a new scope's list is still
+   * loading. Call it each time the workspace is shown or its loading changes.
+   */
+  const settleScroll = useCallback((loadingNow: boolean) => {
+    if (settling.current) {
+      if (loadingNow) loadStarted.current = true;
+      if (loadingNow || !loadStarted.current) return null;
+      settling.current = false;
+      loadStarted.current = false;
+    }
+    return scrolled.current;
+  }, []);
+  // A remembered ticket that was deleted, or trashed or restored, since it was
+  // left drops out without a word.
+  function resolveSelected(reference: string, trashed: boolean) {
+    void client
+      .showTicket(reference)
+      .then(
+        (ticket) => ticket.trashed === trashed,
+        () => false,
+      )
+      .then((found) => {
+        if (!found) selectTicket((open) => (open === reference ? null : open));
+      });
+  }
+  /** Reopen the ticket this scope had open, as the Inbox gave up its own. */
+  function recallOpenTicket() {
+    const place = places?.recall("tickets", scopeKey);
+    setSelected(place?.selected ?? null);
+    setExpanded(place?.expanded ?? false);
+    if (place?.selected) resolveSelected(place.selected, trash);
+  }
   const markMentionReady = useCallback(
     (reference: string) =>
       setMention((current) => markReady(current, reference)),
@@ -714,6 +812,21 @@ export function useTicketWorkspace(
     project = "all",
     planId = "",
   ) {
+    // Choosing the scope already on screen starts it afresh; coming back to a
+    // scope shows it as it was left.
+    const key = placeKey({ kind: next, project, plan: planId });
+    const place =
+      key === scopeKey && active ? undefined : places?.recall("tickets", key);
+    const filters: TicketsPlace["filters"] = place?.filters ?? {
+      query: "",
+      plan: planId,
+      status: next === "progress" ? "In progress" : "",
+      availability: next === "ready" ? "Ready" : "",
+      tags: "",
+      tagGroups: [],
+      family: "",
+      source: "all",
+    };
     // Trash lists only trashed tickets; an open ticket from another scope would
     // sit beside it as "outside the current results", so entering or leaving
     // Trash starts without a selection.
@@ -730,15 +843,25 @@ export function useTicketWorkspace(
     setView("tickets");
     setTrash(next === "trash");
     setFilter(project);
-    setPlan(planId);
-    setStatus(next === "progress" ? "In progress" : "");
-    setAvailability(next === "ready" ? "Ready" : "");
-    setTags("");
-    setTagGroups([]);
-    setFamily("");
-    setSourceFilter("all");
-    setQuery("");
+    setPlan(filters.plan);
+    setStatus(filters.status);
+    setAvailability(filters.availability);
+    setTags(filters.tags);
+    setTagGroups(filters.tagGroups);
+    setFamily(filters.family);
+    setSourceFilter(filters.source);
+    setQuery(filters.query);
     setPages(1);
+    if (place) {
+      setSelected(place.selected);
+      setExpanded(place.expanded);
+      if (place.selected) resolveSelected(place.selected, next === "trash");
+    }
+    if (key !== scopeKey || !active) scrolled.current = place?.scroll ?? 0;
+    if (key !== scopeKey) {
+      settling.current = true;
+      loadStarted.current = false;
+    }
   }
   return {
     layout,
@@ -801,6 +924,11 @@ export function useTicketWorkspace(
     openAdjacent,
     readReviewQueue,
     selected,
+    expanded,
+    setExpanded,
+    recallOpenTicket,
+    rememberScroll,
+    settleScroll,
     mention,
     clearMention,
     setSelected,
