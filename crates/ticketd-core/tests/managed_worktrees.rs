@@ -495,11 +495,27 @@ fn storage_counts_ignored_output_without_treating_it_as_a_file_edit() {
     edit(&second.path.join("tracked.txt"), 1_700_000_250);
     workspace.set_project_archived(&project.id, true).unwrap();
 
-    for (id, bytes, edited_at) in [
-        (first.id, 1039, 1_700_000_200),
-        (second.id, 12, 1_700_000_250),
+    for (checkout, files, edited_at) in [
+        (
+            &first,
+            [".gitignore", "tracked.txt", name, "build/output"].as_slice(),
+            1_700_000_200,
+        ),
+        (
+            &second,
+            [".gitignore", "tracked.txt"].as_slice(),
+            1_700_000_250,
+        ),
     ] {
-        let measurement = workspace.measure_managed_worktree(id).unwrap().unwrap();
+        // Git can change the line endings of tracked files during checkout.
+        let bytes = files
+            .iter()
+            .map(|file| fs::metadata(checkout.path.join(file)).unwrap().len())
+            .sum::<u64>();
+        let measurement = workspace
+            .measure_managed_worktree(checkout.id)
+            .unwrap()
+            .unwrap();
         assert_eq!(measurement.size_bytes, Some(bytes));
         assert!(measurement.size_complete);
         assert_eq!(
