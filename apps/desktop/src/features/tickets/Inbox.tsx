@@ -92,7 +92,7 @@ import { syncReview, type ConflictSummary } from "@/lib/sync-review-api";
 
 import { InboxAttentionProvider } from "./inbox-attention";
 import { useInboxAttention } from "./use-inbox-attention";
-import { useChatClient } from "@/features/chats/client";
+import { useChatClient, type ChatSummary } from "@/features/chats/client";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
@@ -604,11 +604,16 @@ function InboxContent({
   const unreadConflicts = syncShown.some(
     (e) => e.conflict && unreadSync.includes(e.id),
   );
-  const unreadWaiting = projection.waitingChats.filter(
-    (chat) =>
-      attention.waitingChats.find((current) => current.id === chat.id)?.status
-        .unseen ?? chat.status.unseen,
-  );
+  // A held row shows what the Chat is now, not what it was when held: the
+  // live waiting list, then the live active list (a Chat that resumed has left
+  // the first), and the held value only for one in neither (an archived Chat).
+  const chatUnseen = (chat: ChatSummary) =>
+    (
+      attention.waitingChats.find((current) => current.id === chat.id) ??
+      attention.chats.find((current) => current.id === chat.id) ??
+      chat
+    ).status.unseen;
+  const unreadWaiting = projection.waitingChats.filter(chatUnseen);
   const unreadCount =
     unreadShown.length + unreadSync.length + unreadWaiting.length;
   const grouped = new Map<string, (Entry | SyncEntry)[]>([
@@ -644,12 +649,12 @@ function InboxContent({
     !loading,
     pages,
   );
-  async function markChat(id: string, read: boolean) {
+  /** Toggles: the Chat becomes the opposite of what its row shows now. */
+  async function markChat(chat: ChatSummary) {
     if (blocked) return;
-    const before = !(
-      attention.waitingChats.find((chat) => chat.id === id)?.status.unseen ??
-      !read
-    );
+    const before = !chatUnseen(chat);
+    const read = !before;
+    const id = chat.id;
     const set = async (value: boolean) => {
       if (value) await chats.markRead(id);
       else await chats.markUnread(id);
@@ -943,21 +948,15 @@ function InboxContent({
                         decorative
                       />
                     }
-                    read={
-                      !(
-                        attention.waitingChats.find(
-                          (current) => current.id === chat.id,
-                        )?.status.unseen ?? chat.status.unseen
-                      )
-                    }
+                    read={!chatUnseen(chat)}
                     timestamp={chat.updated_at}
                     current={
                       triage?.selection?.kind === "chat" &&
                       triage.selection.chat.id === chat.id
                     }
-                    markLabel={`Mark ${chat.title} ${chat.status.unseen ? "read" : "unread"}`}
+                    markLabel={`Mark ${chat.title} ${chatUnseen(chat) ? "read" : "unread"}`}
                     disabledReason={blocked}
-                    onMark={() => void markChat(chat.id, !chat.status.unseen)}
+                    onMark={() => void markChat(chat)}
                     onOpen={() =>
                       triage
                         ? openSelection({ kind: "chat", chat })

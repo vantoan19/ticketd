@@ -498,7 +498,9 @@ export function TicketWorkspaceView({
           resizeTargetMinimumSize={{ fine: 8, coarse: 44 }}
           // The split handle is hidden here; left enabled, the panel library still
           // claims presses nearby, which stopped the sidebar's New menu from opening.
-          disabled={narrow || expanded || !displayedSelection || peek}
+          disabled={
+            narrow || expanded || !displayedSelection || peek || chatBeside
+          }
           className={cn(
             "ticket-workspace",
             expanded && "expanded",
@@ -507,6 +509,7 @@ export function TicketWorkspaceView({
             !displayedSelection && "unselected",
           )}
           data-narrow={narrow || undefined}
+          data-chat-beside={chatBeside || undefined}
           data-peek={peek || undefined}
           data-pane-arrival={arrival ?? undefined}
           data-pane-leaving={leaving?.pane}
@@ -541,8 +544,6 @@ export function TicketWorkspaceView({
             id="list"
             panelRef={listPanelRef}
             minSize={inboxMode ? 360 : 300}
-            // The Chat in the list's place is bounded as the detail pane is.
-            {...(chatBeside && { style: DETAIL_PANEL_STYLE })}
             maxSize={
               !inboxMode && !board && selected && !narrow && !expanded
                 ? 480
@@ -550,8 +551,7 @@ export function TicketWorkspaceView({
             }
             defaultSize={LIST_WIDTH[splitMode]}
           >
-            {(chatBeside ? inboxChat : null) ??
-              inbox ??
+            {inbox ??
               (overviewPlan ? (
                 <PlanOverview
                   key={overviewPlan.id}
@@ -614,38 +614,53 @@ export function TicketWorkspaceView({
             // wheel scrolls nothing. Bound it here; `.detail-scroll` is the scroller.
             style={DETAIL_PANEL_STYLE}
           >
-            {!chatBeside && inboxChat}
-            <TicketDetailPane
-              workspace={workspace}
-              hidden={chatOpen && !chatBeside}
-              beside={chatBeside}
-              leaving={detailLeaving}
-              peek={peek}
-              {...(inboxMode && { context: "inbox" as const })}
-              {...(overviewPlan && {
-                overview: {
-                  position: overviewPosition,
-                  onAdjacent: openAdjacent,
-                  loaded: overviewWork !== null,
-                },
-              })}
-              expanded={expanded}
-              inboxTarget={inboxTarget}
-              onExpand={() => {
-                setExpanded(true);
-                focusPane.current = "detail";
-              }}
-              onReturn={() => {
-                setExpanded(false);
-                setNarrowDetail(false);
-                focusPane.current = { reference: selected };
-              }}
-              onSelect={(value, mention) => {
-                if (value === null && chatBeside) return closeBeside();
-                if (value === null) focusPane.current = { reference: selected };
-                setSelected(value, mention);
-              }}
-            />
+            {/* The Chat stays in this one place whether or not a ticket is beside
+                it (the list steps aside), so its scroll, sub-agent views and
+                pending state never reset. */}
+            <div
+              className="inbox-detail"
+              data-beside={
+                chatBeside
+                  ? narrow || expanded
+                    ? "stacked"
+                    : "split"
+                  : undefined
+              }
+            >
+              {inboxChat}
+              <TicketDetailPane
+                workspace={workspace}
+                hidden={chatOpen && !chatBeside}
+                beside={chatBeside}
+                leaving={detailLeaving}
+                peek={peek}
+                {...(inboxMode && { context: "inbox" as const })}
+                {...(overviewPlan && {
+                  overview: {
+                    position: overviewPosition,
+                    onAdjacent: openAdjacent,
+                    loaded: overviewWork !== null,
+                  },
+                })}
+                expanded={expanded}
+                inboxTarget={inboxTarget}
+                onExpand={() => {
+                  setExpanded(true);
+                  focusPane.current = "detail";
+                }}
+                onReturn={() => {
+                  setExpanded(false);
+                  setNarrowDetail(false);
+                  focusPane.current = { reference: selected };
+                }}
+                onSelect={(value, mention) => {
+                  if (value === null && chatBeside) return closeBeside();
+                  if (value === null)
+                    focusPane.current = { reference: selected };
+                  setSelected(value, mention);
+                }}
+              />
+            </div>
           </ResizablePanel>
         </ResizablePanelGroup>
       </div>

@@ -1,10 +1,12 @@
-import { useMemo, type KeyboardEvent } from "react";
+import { useMemo, useState, type KeyboardEvent } from "react";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { TicketDetails } from "@/features/tickets/TicketDetails";
+import {
+  markReady,
+  type FollowedMention,
+} from "@/features/tickets/useTicketWorkspace";
 import type { Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
-
-const nothing = () => {};
 
 /**
  * A ticket opened from a Chat, beside it: the ticket workspace's own detail
@@ -29,6 +31,15 @@ export function ChatTicketPane({
   onClose: () => void;
 }) {
   const projectList = useMemo(() => [...projects], [projects]);
+  // A followed mention is kept as the ticket workspace keeps it: not shown
+  // until its ticket is ready, ended by an ordinary selection, and gone when
+  // another ticket takes the pane.
+  const [mention, setMention] = useState<FollowedMention | null>(null);
+  const [mentionFor, setMentionFor] = useState(reference);
+  if (mentionFor !== reference) {
+    setMentionFor(reference);
+    if (mention && mention.reference !== reference) setMention(null);
+  }
   // The same guards as the ticket workspace's Escape: not while typing, and
   // not for a menu or dialog, which close themselves first.
   const closeOnEscape = (event: KeyboardEvent<HTMLElement>) => {
@@ -53,13 +64,21 @@ export function ChatTicketPane({
       <StatusLineRegion>
         <TicketDetails
           selected={reference}
-          mention={null}
+          mention={mention}
           expanded={false}
           onExpand={onExpand}
           onReturn={onClose}
-          setSelected={(next) => (next ? onSelect(next) : onClose())}
-          onMentionReady={nothing}
-          onClearMention={nothing}
+          setSelected={(next, target) => {
+            if (!next) return onClose();
+            setMention(
+              target ? { ...target, key: Date.now(), ready: false } : null,
+            );
+            onSelect(next);
+          }}
+          onMentionReady={(ready) =>
+            setMention((current) => markReady(current, ready))
+          }
+          onClearMention={() => setMention(null)}
           projects={projectList}
           plans={plans}
           returnLabel="Chats"

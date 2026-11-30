@@ -481,6 +481,85 @@ test("a Chat entry reads like its Chats row and keeps Chat read and open actions
   expect(screen.getByRole("heading", { name: /Needs you/ })).toBeTruthy();
 });
 
+function chatInbox(
+  client: ReturnType<typeof createMockChatClient>,
+  revision = 0,
+  triage = false,
+) {
+  const inbox = <Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />;
+  return (
+    <ChatClientContext value={client}>
+      <ChatFeatureContext
+        value={{
+          overview: NO_CHAT_OVERVIEW,
+          revision,
+          openRequest: null,
+          chatRequest: null,
+          requestChat: vi.fn(),
+        }}
+      >
+        {triage ? (
+          <InboxTriageContext
+            value={{
+              selection: null,
+              line: { show: () => {}, dismiss: () => {} },
+              chatId: null,
+              position: null,
+              setPosition: () => {},
+              adjacent: () => {},
+              registerWalk: () => {},
+              choose: () => {},
+            }}
+          >
+            {inbox}
+          </InboxTriageContext>
+        ) : (
+          inbox
+        )}
+      </ChatFeatureContext>
+    </ChatClientContext>
+  );
+}
+
+test("an unread waiting Chat's mark button marks it read, not unread", async () => {
+  store = [];
+  const client = createMockChatClient();
+  vi.spyOn(client, "listChats").mockImplementation(listing(approvalSummary()));
+  const markRead = vi.spyOn(client, "markRead").mockResolvedValue();
+  const markUnread = vi.spyOn(client, "markUnread").mockResolvedValue();
+  render(chatInbox(client));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Mark Run checks read" }),
+  );
+  await waitFor(() => expect(markRead).toHaveBeenCalledWith("chat-approval"));
+  expect(markUnread).not.toHaveBeenCalled();
+});
+
+test("a held waiting Chat that resumed reads as read from the live Chat list", async () => {
+  store = [];
+  const client = createMockChatClient();
+  const listChats = vi
+    .spyOn(client, "listChats")
+    .mockImplementation(listing(approvalSummary()));
+  const { rerender } = render(chatInbox(client, 0, true));
+  const row = await screen.findByRole("button", { name: /^Run checks/ });
+  act(() => row.focus());
+  expect(screen.getByRole("button", { name: "Mark all read" })).toBeTruthy();
+
+  // Approved: the Chat works again and has been seen, so it left waiting.
+  const resumed = chatSummarySchema.parse({
+    ...approvalSummary(),
+    activity: "working",
+    needs_you: false,
+    status: { rank: "working", unseen: false, word: "Working" },
+  });
+  listChats.mockImplementation(listing(resumed));
+  rerender(chatInbox(client, 1, true));
+  // The row is held, but its read state follows the live summary.
+  await screen.findByRole("button", { name: "Mark Run checks unread" });
+  expect(screen.queryByRole("button", { name: "Mark all read" })).toBeNull();
+});
+
 test("a failed Chat refresh keeps waiting Chats visible while new reminders arrive", async () => {
   const client = createMockChatClient();
   const listChats = vi
