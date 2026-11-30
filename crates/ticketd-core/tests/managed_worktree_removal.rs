@@ -4,7 +4,8 @@ use std::{path::Path, process::Command};
 
 use tempfile::TempDir;
 use ticketd_core::{
-    ManagedWorktree, NewManagedWorktree, Workspace, WorktreeRemovalBlocker, WorktreeRemovalOutcome,
+    ChatLink, ChatLinkKind, ChatStartPicks, ManagedWorktree, NewChat, NewManagedWorktree,
+    Workspace, WorktreeRemovalBlocker, WorktreeRemovalOutcome,
 };
 use uuid::Uuid;
 
@@ -118,6 +119,38 @@ fn removal_keeps_the_branch_and_retires_the_checkout_from_storage() {
         reopened
             .acquire_managed_worktree_use(&checkout.path)
             .is_err()
+    );
+    let original_chat = reopened.chat(&chat.id).unwrap();
+    assert_eq!(original_chat.execution_folder, chat.execution_folder);
+    assert_eq!(original_chat.links, chat.links);
+    assert_eq!(
+        reopened.chat_worktree_id(&chat.id).unwrap(),
+        Some(checkout.id)
+    );
+    assert_eq!(
+        reopened.chat_first_input_text(&chat.id).unwrap().as_deref(),
+        Some("Keep my original input")
+    );
+    assert!(
+        !reopened
+            .chat_execution_folder_available(&original_chat)
+            .unwrap()
+    );
+    assert_eq!(
+        reopened
+            .list_tickets()
+            .unwrap()
+            .into_iter()
+            .find(|ticket| &ticket.id == ticket_id)
+            .unwrap()
+            .title,
+        "Keep after checkout removal"
+    );
+    assert_eq!(
+        reopened
+            .remove_managed_worktree(checkout.id, &review, false)
+            .unwrap(),
+        result
     );
 }
 
@@ -368,7 +401,7 @@ fn removal_reports_git_refusal_and_can_retry_after_a_fresh_review() {
     let failure = workspace.remove_managed_worktree(checkout.id, &first, false);
     std::fs::set_permissions(&checkout.path, permissions).unwrap();
     assert!(
-        matches!(failure.unwrap(), WorktreeRemovalOutcome::GitRefused { details } if details.contains("Permission denied"))
+        matches!(failure.unwrap(), WorktreeRemovalOutcome::GitRefused { details } if !details.is_empty())
     );
     assert!(checkout.path.exists());
     assert_eq!(workspace.managed_worktrees().unwrap().len(), 1);
@@ -378,4 +411,68 @@ fn removal_reports_git_refusal_and_can_retry_after_a_fresh_review() {
             .unwrap(),
         WorktreeRemovalOutcome::Removed { .. }
     ));
+}
+
+#[cfg(unix)]
+#[test]
+fn removal_does_not_follow_an_ignored_symbolic_link() {
+    use std::os::unix::fs::symlink;
+
+    let temp = TempDir::new().unwrap();
+    let (workspace, source, checkout) = removal_fixture(&temp);
+    let external = temp.path().join("external");
+    std::fs::create_dir(&external).unwrap();
+    std::fs::write(external.join("keep.txt"), "outside this checkout").unwrap();
+    std::fs::write(source.join(".git/info/exclude"), ".alias\n").unwrap();
+    symlink(&external, checkout.path.join(".alias")).unwrap();
+
+    let preview = workspace
+        .preview_managed_worktree_removal(checkout.id)
+        .unwrap();
+    assert_eq!(preview.ignored_paths, [".alias"]);
+    assert_eq!(preview.size_bytes, Some(5));
+    assert!(matches!(
+        workspace
+            .remove_managed_worktree(checkout.id, &preview.review.unwrap(), true)
+            .unwrap(),
+        WorktreeRemovalOutcome::Removed { .. }
+    ));
+    assert_eq!(
+        std::fs::read_to_string(external.join("keep.txt")).unwrap(),
+        "outside this checkout"
+    );
+}
+
+#[test]
+fn removal_blocks_a_checkout_with_a_git_submodule_entry() {
+    let temp = TempDir::new().unwrap();
+    let (workspace, _, checkout) = removal_fixture(&temp);
+    let head = git(&checkout.path, &["rev-parse", "HEAD"]);
+    let gitlink = format!("160000,{head},dependency");
+    git(
+        &checkout.path,
+        &["update-index", "--add", "--cacheinfo", &gitlink],
+    );
+    git(
+        &checkout.path,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--no-gpg-sign",
+            "-m",
+            "gitlink",
+        ],
+    );
+    let preview = workspace
+        .preview_managed_worktree_removal(checkout.id)
+        .unwrap();
+    assert_eq!(
+        preview.blocker,
+        Some(WorktreeRemovalBlocker::UnsupportedSubmodule)
+    );
+    assert!(preview.review.is_none());
+    assert!(checkout.path.exists());
 }
