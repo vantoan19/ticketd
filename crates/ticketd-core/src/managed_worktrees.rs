@@ -13,7 +13,9 @@ use crate::{Chat, Error, Project, Workspace};
 
 #[cfg(target_os = "linux")]
 mod linux_mounts;
+mod removal;
 mod usage;
+pub use removal::{WorktreeRemovalBlocker, WorktreeRemovalOutcome, WorktreeRemovalPreview};
 pub use usage::{ManagedWorktreeChild, ManagedWorktreeRemovalClaim, ManagedWorktreeUse};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -36,6 +38,7 @@ pub enum WorktreeAvailability {
     Missing,
     Moved,
     Unverified,
+    Removed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -57,6 +60,8 @@ struct Creation {
     repository_identity: FileIdentity,
     folder_identity: FileIdentity,
     admin: Option<AdminIdentity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    removed_branch: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -272,7 +277,10 @@ impl ManagedWorktree {
     }
 
     fn availability(&self, creation: &Creation) -> WorktreeAvailability {
-        use WorktreeAvailability::{Available, Missing, Moved, Unverified};
+        use WorktreeAvailability::{Available, Missing, Moved, Removed, Unverified};
+        if creation.removed_branch.is_some() {
+            return Removed;
+        }
         let Some(admin) = &creation.admin else {
             return Unverified;
         };
@@ -312,7 +320,8 @@ impl ManagedWorktree {
         let Some(admin) = &creation.admin else {
             return false;
         };
-        self.path.canonicalize().as_ref().ok() == Some(&self.path)
+        creation.removed_branch.is_none()
+            && self.path.canonicalize().as_ref().ok() == Some(&self.path)
             && creation.folder_identity.matches(&self.path)
             && creation.repository_identity.matches(&creation.repository)
             && admin.identity.matches(&admin.path)
@@ -325,6 +334,7 @@ impl ManagedWorktree {
     fn require_available(&self) -> Result<(), Error> {
         let reason = match self.availability {
             WorktreeAvailability::Available => return Ok(()),
+            WorktreeAvailability::Removed => "was removed",
             WorktreeAvailability::Missing => "is missing",
             WorktreeAvailability::Moved => "was moved",
             WorktreeAvailability::Unverified => "could not be verified",
@@ -551,7 +561,9 @@ impl Workspace {
             .collect::<Result<Vec<_>, _>>()?;
         let mut worktrees = Vec::new();
         for row in rows {
-            if let Some(worktree) = self.reconcile_worktree(StoredWorktree::decode(row)?)? {
+            if let Some(worktree) = self.reconcile_worktree(StoredWorktree::decode(row)?)?
+                && worktree.availability != WorktreeAvailability::Removed
+            {
                 worktrees.push(worktree);
             }
         }
@@ -562,6 +574,10 @@ impl Workspace {
         &self,
         mut stored: StoredWorktree,
     ) -> Result<Option<ManagedWorktree>, Error> {
+        if stored.creation.removed_branch.is_some() {
+            stored.worktree.availability = WorktreeAvailability::Removed;
+            return Ok(Some(stored.worktree));
+        }
         let root = self.worktree_root_path()?.canonicalize().ok();
         if stored
             .worktree
@@ -756,6 +772,7 @@ impl Workspace {
             repository,
             folder_identity: FileIdentity::read(folder.path())?,
             admin: None,
+            removed_branch: None,
         };
         let ticket_id = ticket_id
             .map(|id| {

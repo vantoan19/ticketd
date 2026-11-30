@@ -1,11 +1,19 @@
-import { useEffect, useState } from "react";
-import { ArrowDown, Copy, Ellipsis, FolderOpen, RefreshCw } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  ArrowDown,
+  Copy,
+  Ellipsis,
+  FolderOpen,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -25,6 +33,7 @@ import {
 } from "@/lib/api/worktree-storage";
 import { SettingsSection } from "../layout/SettingsSection";
 import { formatBytes, lineFailure } from "../settings-format";
+import { WorktreeRemovalDialog } from "./WorktreeRemovalDialog";
 import "./worktree-storage.css";
 
 type Sort = "size" | "last_edit";
@@ -116,6 +125,21 @@ export function WorktreeStorage() {
     null,
   );
   const [copied, setCopied] = useState(false);
+  const [removed, setRemoved] = useState<{
+    branch: string;
+    focusId: string | null;
+  } | null>(null);
+  const [removal, setRemoval] = useState<{
+    worktree: StorageWorktree;
+    open: boolean;
+    key: number;
+  } | null>(null);
+  const removedIds = useRef(new Set<string>());
+  const rowActions = useRef(new Map<string, HTMLButtonElement>());
+  const openingReview = useRef(false);
+  const focusRow = useRef<string | null>(null);
+  const empty = useRef<HTMLDivElement>(null);
+  const ordered = sortRows(readings, sort);
 
   useEffect(() => {
     let current = true;
@@ -123,15 +147,17 @@ export function WorktreeStorage() {
       .list()
       .then(async (worktrees) => {
         if (!current) return;
-        const rows = worktrees.map((worktree): Reading => {
-          const cached = lastCompleted.get(worktree.id);
-          return {
-            worktree,
-            ...(cached?.path === worktree.path && {
-              previous: cached.measurement,
-            }),
-          };
-        });
+        const rows = worktrees
+          .filter(({ id }) => !removedIds.current.has(id))
+          .map((worktree): Reading => {
+            const cached = lastCompleted.get(worktree.id);
+            return {
+              worktree,
+              ...(cached?.path === worktree.path && {
+                previous: cached.measurement,
+              }),
+            };
+          });
         setReadings(rows);
         const ids = rows
           .filter(({ worktree }) => worktree.availability === "available")
@@ -142,14 +168,16 @@ export function WorktreeStorage() {
           results.map(({ id, measurement }) => [id, measurement]),
         );
         setReadings(
-          rows.map((row) => {
-            const { id, path } = row.worktree;
-            if (!byId.has(id)) return row;
-            const measurement = byId.get(id) ?? null;
-            if (measurement?.size_complete && measurement.edit_complete)
-              lastCompleted.set(id, { path, measurement });
-            return { ...row, measurement };
-          }),
+          rows
+            .filter(({ worktree }) => !removedIds.current.has(worktree.id))
+            .map((row) => {
+              const { id, path } = row.worktree;
+              if (!byId.has(id)) return row;
+              const measurement = byId.get(id) ?? null;
+              if (measurement?.size_complete && measurement.edit_complete)
+                lastCompleted.set(id, { path, measurement });
+              return { ...row, measurement };
+            }),
         );
       })
       .catch((reason: unknown) => {
@@ -169,6 +197,7 @@ export function WorktreeStorage() {
     setFailure(null);
     setActionFailure(null);
     setCopied(false);
+    setRemoved(null);
     setRefresh((count) => count + 1);
   }
 
@@ -191,6 +220,36 @@ export function WorktreeStorage() {
         lineFailure(`Couldn’t copy the worktree path. ${reason}.`),
       );
     else setCopied(true);
+  }
+
+  function openRemoval(worktree: StorageWorktree) {
+    setCopied(false);
+    setRemoved(null);
+    setActionFailure(null);
+    openingReview.current = true;
+    focusRow.current = worktree.id;
+    setRemoval((current) => ({
+      worktree,
+      open: true,
+      key: (current?.key ?? 0) + 1,
+    }));
+  }
+
+  function closeRemoval() {
+    setRemoval((current) => (current ? { ...current, open: false } : null));
+  }
+
+  function finishRemoval(id: string, branch: string) {
+    const index = ordered.findIndex(({ worktree }) => worktree.id === id);
+    focusRow.current =
+      ordered[index + 1]?.worktree.id ??
+      ordered[index - 1]?.worktree.id ??
+      null;
+    removedIds.current.add(id);
+    lastCompleted.delete(id);
+    setReadings((rows) => rows.filter(({ worktree }) => worktree.id !== id));
+    setRemoved({ branch, focusId: focusRow.current });
+    closeRemoval();
   }
 
   return (
@@ -249,12 +308,13 @@ export function WorktreeStorage() {
               </tr>
             </thead>
             <tbody>
-              {sortRows(readings, sort).map((reading) => {
+              {ordered.map((reading) => {
                 const { worktree } = reading;
                 const { bytes, edit, partial } = values(reading);
                 const status = [
                   worktree.project_name,
                   worktree.project_archived ? "Archived" : null,
+                  worktree.in_use ? "In use" : null,
                   rowStatus(reading, pending),
                 ]
                   .filter(Boolean)
@@ -297,6 +357,16 @@ export function WorktreeStorage() {
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <IconButton
+                              ref={(element) => {
+                                if (element)
+                                  rowActions.current.set(worktree.id, element);
+                                else rowActions.current.delete(worktree.id);
+                              }}
+                              data-focus-target={
+                                removed?.focusId === worktree.id
+                                  ? ""
+                                  : undefined
+                              }
                               label={`Actions for ${worktree.branch}`}
                               tooltipLabel="Worktree actions"
                               tooltipSide="top"
@@ -304,7 +374,14 @@ export function WorktreeStorage() {
                               <Ellipsis aria-hidden="true" />
                             </IconButton>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
+                          <DropdownMenuContent
+                            align="end"
+                            onCloseAutoFocus={(event) => {
+                              if (!openingReview.current) return;
+                              event.preventDefault();
+                              openingReview.current = false;
+                            }}
+                          >
                             <DropdownMenuGroup>
                               <DropdownMenuItem
                                 disabled={
@@ -323,6 +400,14 @@ export function WorktreeStorage() {
                                 Copy path
                               </DropdownMenuItem>
                             </DropdownMenuGroup>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onSelect={() => openRemoval(worktree)}
+                            >
+                              <Trash2 aria-hidden="true" />
+                              Review removal…
+                            </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </div>
@@ -334,11 +419,31 @@ export function WorktreeStorage() {
           </table>
         </div>
       )}
-      {readings.length > 0 && (
+      {readings.length > 0 && !removed && (
         <p className="worktree-storage-caption">Size includes ignored files.</p>
       )}
-      {!pending && !failure && readings.length === 0 && (
-        <EmptyState size="inline" description="No worktrees yet." />
+      {removed && (
+        <p role="status" className="worktree-storage-caption">
+          Removed {removed.branch}. Branch kept.
+        </p>
+      )}
+      {(!pending || removed) && !failure && readings.length === 0 && (
+        <div ref={empty} tabIndex={-1} data-focus-target="">
+          <EmptyState size="inline" description="No worktrees yet." />
+        </div>
+      )}
+      {removal && (
+        <WorktreeRemovalDialog
+          key={removal.key}
+          worktree={removal.worktree}
+          open={removal.open}
+          onClose={closeRemoval}
+          onRemoved={(branch) => finishRemoval(removal.worktree.id, branch)}
+          resolveReturnFocus={() =>
+            (focusRow.current && rowActions.current.get(focusRow.current)) ||
+            empty.current
+          }
+        />
       )}
       {failure && <FailureAlert size="compact" failure={failure} />}
       {actionFailure && <FailureAlert size="compact" failure={actionFailure} />}

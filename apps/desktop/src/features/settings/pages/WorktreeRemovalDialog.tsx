@@ -1,0 +1,267 @@
+import { useEffect, useState } from "react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { DialogShell } from "@/components/ui/dialog-shell";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+import {
+  worktreeStorage,
+  type StorageWorktree,
+  type WorktreeRemovalPreview,
+} from "@/lib/api/worktree-storage";
+import { formatBytes } from "../settings-format";
+
+type Review =
+  | { kind: "loading" }
+  | { kind: "preview" | "removing" | "stale"; preview: WorktreeRemovalPreview }
+  | {
+      kind: "failed";
+      failure: FailureDescription;
+      preview: WorktreeRemovalPreview | null;
+    };
+
+const blockerText: Record<
+  NonNullable<WorktreeRemovalPreview["blocker"]>,
+  string
+> = {
+  active_use:
+    "A Chat or Automation is using this worktree. Stop it and wait for its process to exit.",
+  local_changes:
+    "Commit or move the local changes and untracked files before removing this worktree.",
+  unverified:
+    "Ticketd could not verify that this is the original checkout. Check the folder and its Git registration.",
+  missing: "The original folder is missing. Restore it to review removal.",
+  moved:
+    "The checkout moved. Restore it to its original folder to review removal.",
+  removed: "This checkout has already been removed.",
+  detached_head:
+    "Git has a detached HEAD. Check out a local branch to keep the commits before removing the worktree.",
+  git_locked:
+    "Git has locked this worktree or its metadata. Check the lock and try again when it is safe to unlock.",
+  git_operation:
+    "Finish or abort the Git operation before removing this worktree.",
+  unsupported_submodule:
+    "This worktree contains a submodule or nested Git repository. Ticketd can’t verify safe removal.",
+  hidden_index_changes:
+    "Git is skipping some tracked files. Clear the index flags or sparse checkout setting and review again.",
+  filesystem_boundary:
+    "Ticketd could not verify every file in this folder. Check for mounted folders, junctions, or unreadable files.",
+  git_unavailable:
+    "Git could not verify the worktree state. Check that Git is available and the checkout is readable.",
+};
+
+export function WorktreeRemovalDialog({
+  worktree,
+  open,
+  onClose,
+  onRemoved,
+  resolveReturnFocus,
+}: {
+  worktree: StorageWorktree;
+  open: boolean;
+  onClose: () => void;
+  onRemoved: (branch: string) => void;
+  resolveReturnFocus: () => HTMLElement | null;
+}) {
+  const [state, setState] = useState<Review>({ kind: "loading" });
+  const [review, setReview] = useState(0);
+  const [acknowledged, setAcknowledged] = useState(false);
+  const id = worktree.id;
+
+  useEffect(() => {
+    if (!open) return;
+    let current = true;
+    void worktreeStorage.previewRemoval(id).then(
+      (preview) => {
+        if (current) setState({ kind: "preview", preview });
+      },
+      (reason: unknown) => {
+        if (current)
+          setState({
+            kind: "failed",
+            failure: describeFailure(reason, "review worktree removal"),
+            preview: null,
+          });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [id, open, review]);
+
+  const preview = state.kind === "loading" ? null : state.preview;
+  const blocker = preview?.blocker ?? null;
+  const ignored =
+    state.kind === "preview" || state.kind === "removing"
+      ? state.preview.ignored_paths
+      : [];
+  const blocked = state.kind === "preview" && blocker !== null;
+  const retry = state.kind === "stale" || state.kind === "failed";
+  const ready = state.kind === "preview" && !!preview?.review && !blocker;
+
+  function reload() {
+    setAcknowledged(false);
+    setState({ kind: "loading" });
+    setReview((count) => count + 1);
+  }
+
+  async function submit() {
+    if (retry) {
+      reload();
+      return;
+    }
+    if (!ready || !preview?.review || (ignored.length > 0 && !acknowledged))
+      return;
+    setState({ kind: "removing", preview });
+    try {
+      const result = await worktreeStorage.remove(
+        id,
+        preview.review,
+        acknowledged,
+      );
+      setAcknowledged(false);
+      switch (result.kind) {
+        case "removed":
+          onRemoved(result.branch);
+          break;
+        case "review_again":
+          setState({ kind: "stale", preview });
+          break;
+        case "git_refused":
+          setState({
+            kind: "failed",
+            preview,
+            failure: {
+              code: "failed",
+              title: "Couldn’t remove the worktree",
+              sentence:
+                "Git refused removal. Check the folder and Git state, then review again.",
+              details: result.details,
+              action: "retry",
+            },
+          });
+      }
+    } catch (reason) {
+      setAcknowledged(false);
+      setState({
+        kind: "failed",
+        preview,
+        failure: describeFailure(reason, "remove the worktree"),
+      });
+    }
+  }
+
+  const branch = preview?.branch ?? worktree.branch;
+  let blockedReason: string | null = null;
+  if (state.kind === "removing") blockedReason = "Removing the checkout…";
+  else if (ready && ignored.length > 0 && !acknowledged) {
+    blockedReason = "Acknowledge deletion of the ignored files.";
+  } else if (state.kind === "preview" && blocker === null && !ready) {
+    blockedReason = "Review the checkout again.";
+  }
+
+  return (
+    <DialogShell
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      title={blocked ? `Can’t remove ${branch}` : `Remove ${branch}?`}
+      {...(ready && { description: "This deletes the local checkout folder." })}
+      primaryLabel={
+        retry
+          ? "Review again"
+          : ready || state.kind === "removing"
+            ? "Remove worktree"
+            : null
+      }
+      primaryVariant={retry ? "default" : "destructive"}
+      blockedReason={blockedReason}
+      cancelLabel={blocked ? "Close" : "Cancel"}
+      initialFocus="cancel"
+      showClose={!blocked}
+      busy={state.kind === "removing"}
+      onSubmit={() => void submit()}
+      resolveReturnFocus={resolveReturnFocus}
+    >
+      {state.kind === "loading" && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Reviewing the checkout…
+        </p>
+      )}
+      {state.kind === "stale" && (
+        <Alert presentation="callout">
+          <AlertDescription>
+            The checkout changed. Review the current files before removing it.
+          </AlertDescription>
+        </Alert>
+      )}
+      {state.kind === "failed" && <FailureAlert failure={state.failure} />}
+      {blocker && (
+        <Alert presentation="callout">
+          <AlertDescription>{blockerText[blocker]}</AlertDescription>
+        </Alert>
+      )}
+      {ignored.length > 0 && (
+        <div className="grid gap-2 border-b border-border pb-4">
+          <p className="text-sm font-medium">Ignored files will be deleted</p>
+          <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+            {ignored.map((path) => (
+              <li key={path} className="min-w-0 wrap-anywhere">
+                <code>{path}</code>
+              </li>
+            ))}
+          </ul>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={acknowledged}
+              disabled={state.kind === "removing"}
+              onChange={(event) => setAcknowledged(event.currentTarget.checked)}
+            />
+            Delete these ignored files
+          </label>
+        </div>
+      )}
+      <dl className="worktree-removal-details text-sm">
+        <dt>Folder</dt>
+        <dd>
+          <code>{preview?.path ?? worktree.path}</code>
+        </dd>
+        <dt>Branch kept</dt>
+        <dd>{preview?.branch ? <code>{preview.branch}</code> : "—"}</dd>
+        <dt>Size</dt>
+        <dd>
+          {preview?.size_bytes != null
+            ? formatBytes(
+                preview.size_bytes,
+                preview.size_bytes >= 1024 ** 3 ? 2 : undefined,
+              )
+            : "—"}
+        </dd>
+        <dt>Git status</dt>
+        <dd>
+          {preview?.clean === true
+            ? "Clean working tree"
+            : preview?.clean === false
+              ? "Local changes"
+              : "—"}
+        </dd>
+        {!!preview?.related_chats.length && (
+          <>
+            <dt>Related Chats</dt>
+            <dd>
+              <ul>
+                {preview.related_chats.map((chat, index) => (
+                  <li key={`${index}-${chat}`}>{chat}</li>
+                ))}
+              </ul>
+            </dd>
+          </>
+        )}
+      </dl>
+    </DialogShell>
+  );
+}

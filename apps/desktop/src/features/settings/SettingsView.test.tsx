@@ -388,3 +388,197 @@ test("Storage keeps last readings during a refresh and identifies incomplete res
   expect(within(table).getByText("≥ 50 B")).toBeTruthy();
   expect(screen.queryByText("Measuring worktrees…")).toBeNull();
 });
+
+test("Storage clears ignored-file approval when removal needs a fresh review", async () => {
+  const id = "6289da21-5cd1-4399-aace-a46d227b1a97";
+  const next = "81356447-c853-42e4-abcb-48e66bd82ba9";
+  const path = "/workspace/long worktree folder/cleanup";
+  let previews = 0;
+  let attempts = 0;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "worktree_storage_list":
+        return [
+          {
+            id,
+            path,
+            branch: "cleanup",
+            availability: "available",
+            project_name: "Example",
+            project_archived: false,
+          },
+          {
+            id: next,
+            path: "/workspace/next",
+            branch: "next",
+            availability: "available",
+            project_name: "Example",
+            project_archived: false,
+          },
+        ];
+      case "worktree_storage_measure":
+        return [];
+      case "worktree_storage_preview_removal":
+        return {
+          path,
+          branch: "cleanup",
+          commit: "324fcc2",
+          size_bytes: 21,
+          clean: true,
+          ignored_paths: [previews === 0 ? ".env.local" : "dist/"],
+          related_chats: [],
+          blocker: null,
+          review: `review-${++previews}`,
+        };
+      case "worktree_storage_remove":
+        return ++attempts === 1
+          ? { kind: "review_again" }
+          : { kind: "removed", branch: "cleanup" };
+      case "attachment_upload_destination":
+        return { kind: "local" };
+      default:
+        return undefined;
+    }
+  });
+  render(<SettingsView selected="files" onRestore={async () => {}} />);
+  const trigger = await screen.findByRole("button", {
+    name: "Actions for cleanup",
+  });
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Review removal…" }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByText(".env.local");
+  expect(within(dialog).getByText(path)).toBeTruthy();
+  expect(within(dialog).getByText("21 B")).toBeTruthy();
+  expect(document.activeElement).toBe(
+    within(dialog).getByRole("button", { name: "Cancel" }),
+  );
+  const remove = () =>
+    within(dialog).getByRole<HTMLButtonElement>("button", {
+      name: "Remove worktree",
+    });
+  const acknowledge = () =>
+    within(dialog).getByRole<HTMLInputElement>("checkbox", {
+      name: "Delete these ignored files",
+    });
+  expect(remove().disabled).toBe(true);
+  fireEvent.click(acknowledge());
+  fireEvent.click(remove());
+  await within(dialog).findByText(/The checkout changed/);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Review again" }));
+  await within(dialog).findByText("dist/");
+  expect(acknowledge().checked).toBe(false);
+  expect(remove().disabled).toBe(true);
+  fireEvent.click(acknowledge());
+  fireEvent.click(remove());
+  await screen.findByText("Removed cleanup. Branch kept.");
+  expect(invoke).toHaveBeenLastCalledWith("worktree_storage_remove", {
+    id,
+    review: "review-2",
+    acknowledgeIgnored: true,
+  });
+  expect(
+    screen.queryByRole("button", { name: "Actions for cleanup" }),
+  ).toBeNull();
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Actions for next" }),
+    ),
+  );
+});
+
+test("Storage explains active use and retries a Git refusal after a fresh review", async () => {
+  const id = "0af60176-5fdc-4b8e-9dd3-df0ade0094dd";
+  let inUse = true;
+  let previews = 0;
+  let attempts = 0;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "worktree_storage_list":
+        return [
+          {
+            id,
+            path: "/workspace/cleanup",
+            branch: "cleanup",
+            availability: "available",
+            project_name: "Example",
+            project_archived: false,
+            in_use: true,
+          },
+        ];
+      case "worktree_storage_measure":
+        return [];
+      case "worktree_storage_preview_removal":
+        return {
+          path: "/workspace/cleanup",
+          branch: "cleanup",
+          commit: "324fcc2",
+          size_bytes: 21,
+          clean: true,
+          ignored_paths: [],
+          related_chats: ["Review the rollout"],
+          blocker: inUse ? "active_use" : null,
+          review: inUse ? null : `preview-${++previews}`,
+        };
+      case "worktree_storage_remove":
+        return ++attempts === 1
+          ? { kind: "git_refused", details: "Permission denied by Git fixture" }
+          : { kind: "removed", branch: "cleanup" };
+      case "attachment_upload_destination":
+        return { kind: "local" };
+      default:
+        return undefined;
+    }
+  });
+  render(<SettingsView selected="files" onRestore={async () => {}} />);
+  await screen.findByText("Example · In use");
+  const trigger = screen.getByRole("button", { name: "Actions for cleanup" });
+  async function openReview() {
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Review removal…" }),
+    );
+    return screen.findByRole("dialog");
+  }
+
+  let dialog = await openReview();
+  await within(dialog).findByText(
+    /A Chat or Automation is using this worktree/,
+  );
+  expect(within(dialog).getByText("Review the rollout")).toBeTruthy();
+  expect(
+    within(dialog).queryByRole("button", { name: "Remove worktree" }),
+  ).toBeNull();
+  fireEvent.keyDown(within(dialog).getByRole("button", { name: "Close" }), {
+    key: "Escape",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+
+  inUse = false;
+  dialog = await openReview();
+  fireEvent.click(
+    await within(dialog).findByRole("button", { name: "Remove worktree" }),
+  );
+  await within(dialog).findByText("Couldn’t remove the worktree");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Details" }));
+  expect(
+    within(dialog).getByText("Permission denied by Git fixture"),
+  ).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Review again" }));
+  fireEvent.click(
+    await within(dialog).findByRole("button", { name: "Remove worktree" }),
+  );
+  await screen.findByText("Removed cleanup. Branch kept.");
+  expect(invoke).toHaveBeenLastCalledWith("worktree_storage_remove", {
+    id,
+    review: "preview-2",
+    acknowledgeIgnored: false,
+  });
+  const empty = screen.getByText("No worktrees yet.");
+  await waitFor(() =>
+    expect(document.activeElement?.contains(empty)).toBe(true),
+  );
+});

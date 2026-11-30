@@ -83,7 +83,8 @@ mod managed_worktrees;
 mod worktree_storage;
 pub use managed_worktrees::{
     ManagedWorktree, ManagedWorktreeChild, ManagedWorktreeRemovalClaim, ManagedWorktreeUse,
-    NewManagedWorktree, WorktreeAvailability, WorktreeBranchChoices,
+    NewManagedWorktree, WorktreeAvailability, WorktreeBranchChoices, WorktreeRemovalBlocker,
+    WorktreeRemovalOutcome, WorktreeRemovalPreview,
 };
 pub use worktree_storage::WorktreeStorageMeasurement;
 mod project_remote;

@@ -809,6 +809,14 @@ file lengths without descending through link or mount boundaries and asks Git
 to classify edit candidates from paths the walk already visited. The desktop
 holds the last completed readings in memory.
 
+Removal reviews check the repository's linked registration, filesystem
+boundaries, Git activity and index, and the files Git reports as ignored. The
+review proves the checkout and current branch at a specific commit. The core
+compares a fresh review under the exclusive usage claim immediately before
+running Git's standard worktree removal. It verifies that the checkout and
+registration are gone before marking the local ownership receipt removed.
+That receipt still holds the original checkout path and Chat attribution.
+
 List rows and counts follow the `chat-overview` event, which comes from the host and
 not from the workspace poll. Each wake rebuilds only the rows of Chats written
 since the last one or whose live state moved. The desktop starts observing Chat

@@ -928,6 +928,11 @@ shows its setup and skill status with usage marked “Not reported.”
   refresh the measurements or open a checkout folder. Size counts regular files
   including ignored output. Last file edit uses tracked files and unignored
   new files.
+- **Review worktree removal.** The Storage row menu opens a fresh review of the
+  exact folder, size, current branch, Git state, and any ignored paths. Confirm
+  deletion of ignored files before removing the checkout. Active use, local
+  changes, or unverified ownership block removal. Review again if the checkout
+  changes. Removing the checkout retains the branch, ticket, and Chat history.
 - **Workflow guide.** The guide in use goes with the first message of a new Chat,
   including a Chat with no linked records or a Chat started by an Automation.
   The Chat keeps that copy for later context sends. The context Step names the

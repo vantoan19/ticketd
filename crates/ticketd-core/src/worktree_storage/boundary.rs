@@ -67,6 +67,13 @@ mod native {
         Ok(())
     }
 
+    pub(super) fn is_on_parent_mount(root: &Path) -> io::Result<bool> {
+        let (parent, name) = super::parent_and_name(root)?;
+        let name = std::ffi::CString::new(name.as_bytes())?;
+        let parent = std::fs::File::from(fs::open(parent, DIRECTORY_FLAGS, Mode::empty())?);
+        Ok(child_directory(&parent, &name, &root_mount(&parent)?)?.is_some())
+    }
+
     const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
         .union(OFlags::DIRECTORY)
         .union(OFlags::NOFOLLOW)
@@ -219,6 +226,13 @@ mod native {
         }
     }
 
+    pub(super) fn is_on_parent_mount(root: &Path) -> io::Result<bool> {
+        let (parent, _) = super::parent_and_name(root)?;
+        let _parent = open_directory(parent)?;
+        let _root = open_directory(root)?;
+        Ok(volume(parent)? == volume(root)?)
+    }
+
     fn open_directory(path: &Path) -> io::Result<File> {
         const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
         const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
@@ -318,4 +332,15 @@ pub(crate) fn walk(
     visit: impl FnMut(&Path, Entry),
 ) -> io::Result<()> {
     native::walk(root, include, visit)
+}
+
+fn parent_and_name(root: &Path) -> io::Result<(&Path, &std::ffi::OsStr)> {
+    root.parent()
+        .zip(root.file_name())
+        .ok_or_else(|| io::Error::other("expected a checkout inside a parent folder"))
+}
+
+/// An owned checkout can itself become a mount after its initial registration.
+pub(crate) fn is_on_parent_mount(root: &Path) -> io::Result<bool> {
+    native::is_on_parent_mount(root)
 }

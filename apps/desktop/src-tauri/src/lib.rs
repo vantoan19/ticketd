@@ -3393,6 +3393,8 @@ pub fn run() -> Result<(), tauri::Error> {
             worktree_storage_commands::worktree_storage_list,
             worktree_storage_commands::worktree_storage_measure,
             worktree_storage_commands::worktree_storage_open_folder,
+            worktree_storage_commands::worktree_storage_preview_removal,
+            worktree_storage_commands::worktree_storage_remove,
             project_icon,
             chat_commands::chat_answer_quit,
             chat_commands::close_keeps_running,
