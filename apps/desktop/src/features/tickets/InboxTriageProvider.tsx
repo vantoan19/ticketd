@@ -12,15 +12,19 @@ import {
 } from "./inbox-triage-context";
 export function InboxTriageProvider({
   active,
+  preserveSelection = false,
   children,
   onSelectionChange,
 }: {
   active: boolean;
+  /** Pause the current Inbox visit while Settings is open for Evidence. */
+  preserveSelection?: boolean;
   children: ReactNode;
   onSelectionChange?: (selection: TriageSelection | null) => void;
 }) {
   const line = useStatusLine();
-  const [wasActive, setWasActive] = useState(active);
+  const inInboxVisit = active || preserveSelection;
+  const [wasInInboxVisit, setWasInInboxVisit] = useState(inInboxVisit);
   const [selection, choose] = useState<TriageSelection | null>(null);
   const [chatId, openChat] = useState<string | null>(null);
   const [position, storePosition] = useState<{
@@ -48,8 +52,8 @@ export function InboxTriageProvider({
   useEffect(() => {
     onSelectionChange?.(active ? selection : null);
   }, [active, selection, onSelectionChange]);
-  if (wasActive !== active) {
-    setWasActive(active);
+  if (wasInInboxVisit !== inInboxVisit) {
+    setWasInInboxVisit(inInboxVisit);
     choose(null);
     openChat(null);
     setPosition(null);

@@ -20,6 +20,12 @@ import {
   type GithubIntegration,
 } from "@/lib/api/github";
 import { githubSource } from "@/test/source-fixtures";
+import type { SettingsPageId } from "@/features/settings/settings-sections";
+import type {
+  NavigateSettings,
+  SourceControlTarget,
+} from "@/lib/settings-navigation";
+import { useState } from "react";
 
 vi.mock("@/lib/api/github", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/github")>()),
@@ -45,39 +51,162 @@ const signedOut: GithubIntegration = {
   migration_notices: [],
 };
 
-function open(integration: GithubIntegration) {
+function open(
+  integration: GithubIntegration,
+  page: SettingsPageId = "source-github",
+  sourceControlTarget?: SourceControlTarget,
+) {
   vi.mocked(getGithubIntegration).mockResolvedValue(integration);
-  const view = (selected: "source-github" | "appearance") => (
-    <SourceActivityContext
-      value={{
-        refreshing: false,
-        sources: [],
-        entries: [githubSource],
-        intervalSecs: 300,
-        openSettings: () => {},
-        refreshAll: async () => {},
-      }}
-    >
-      <SettingsView selected={selected} onRestore={async () => {}} />
-    </SourceActivityContext>
-  );
-  const { rerender } = render(view("source-github"));
-  return (selected: "source-github" | "appearance") => rerender(view(selected));
+  function Harness({ selected }: { selected: SettingsPageId }) {
+    const [opened, setOpened] = useState<{
+      page: SettingsPageId;
+      target: SourceControlTarget | undefined;
+    }>();
+    const navigate: NavigateSettings = (page, target) => {
+      setOpened({ page, target });
+    };
+    return (
+      <SourceActivityContext
+        value={{
+          refreshing: false,
+          sources: [],
+          entries: [githubSource],
+          intervalSecs: 300,
+          openSettings: () => {},
+          refreshAll: async () => {},
+        }}
+      >
+        <SettingsView
+          selected={opened?.page ?? selected}
+          onRestore={async () => {}}
+          onSelect={navigate}
+          sourceControlTarget={opened?.target ?? sourceControlTarget}
+        />
+      </SourceActivityContext>
+    );
+  }
+  const { rerender } = render(<Harness selected={page} />);
+  return (selected: SettingsPageId) =>
+    rerender(<Harness selected={selected} />);
 }
 
-test("signing in from GitHub Settings hands off to gh and shows the one-time code while it waits", async () => {
+test("Source Control rechecks the targeted host and focuses sign-in after stale readiness", async () => {
+  let finishRead: () => void = () => {};
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command !== "get_github_host_readiness") return;
+    return new Promise((resolve) => {
+      finishRead = () => {
+        vi.mocked(getGithubIntegration).mockResolvedValue(signedOut);
+        resolve(signedOut.hosts[0]);
+      };
+    });
+  });
+
+  open(
+    {
+      ...signedOut,
+      hosts: [
+        {
+          host: "github.com",
+          state: "connected",
+          login: "casey",
+          message: null,
+        },
+      ],
+    },
+    "source-control",
+    { githubHost: "github.com" },
+  );
+
+  await screen.findByText("Signed in as casey");
+  expect(invoke).toHaveBeenCalledWith("get_github_host_readiness", {
+    host: "github.com",
+  });
+  finishRead();
+  const signIn = await screen.findByRole("button", { name: "Sign in" });
+  await waitFor(() => expect(document.activeElement).toBe(signIn));
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(
+        ([command]) => command === "get_github_host_readiness",
+      ),
+  ).toHaveLength(1);
+});
+
+test("Source Control focuses the affected host's sign-in with no issue imports", async () => {
   vi.mocked(signInGithub).mockImplementation(async (_host, onCode) => {
     onCode("ABCD-EFGH");
     return new Promise(() => {});
   });
-  open(signedOut);
+  open(
+    {
+      ...signedOut,
+      hosts: [
+        {
+          host: "github.com",
+          state: "unavailable",
+          login: null,
+          message: null,
+        },
+        {
+          host: "github.example.test:8443",
+          state: "not_signed_in",
+          login: null,
+          message: null,
+        },
+      ],
+    },
+    "source-control",
+    { githubHost: "github.example.test:8443" },
+  );
 
-  expect(await screen.findByText("Not signed in")).toBeTruthy();
-  await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  expect(
+    await screen.findByRole("heading", { name: "Source Control", level: 1 }),
+  ).toBeTruthy();
+  const signIn = await screen.findByRole("button", { name: "Sign in" });
+  expect(document.activeElement).toBe(signIn);
+  await userEvent.keyboard("{Enter}");
 
-  expect(signInGithub).toHaveBeenCalledWith("github.com", expect.any(Function));
+  expect(signInGithub).toHaveBeenCalledWith(
+    "github.example.test:8443",
+    expect.any(Function),
+  );
   expect(screen.getByText("ABCD-EFGH")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Copy code" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
 });
+
+test.each([
+  {
+    state: "unavailable",
+    action: "Check again",
+    message: "The GitHub CLI request timed out.",
+  },
+  {
+    state: "not_installed",
+    action: "Get gh",
+    message: "The GitHub CLI executable was not found on PATH.",
+  },
+  {
+    state: "not_signed_in",
+    action: "Sign in",
+    message: "The GitHub CLI login has expired.",
+  },
+] as const)(
+  "Source Control shows the $state cause and keeps $action available",
+  async ({ state, action, message }) => {
+    open(
+      {
+        ...signedOut,
+        hosts: [{ host: "github.com", state, login: null, message }],
+      },
+      "source-control",
+    );
+    await screen.findByRole("button", { name: action });
+    expect(screen.getByText(message)).toBeTruthy();
+  },
+);
 
 const connected: GithubIntegration = {
   ...signedOut,
@@ -118,6 +247,54 @@ const connected: GithubIntegration = {
   ],
 };
 
+test("GitHub issue imports lead to the shared GitHub CLI recovery control", async () => {
+  open({ ...connected, hosts: signedOut.hosts });
+  const settings = await screen.findByRole(
+    "button",
+    { name: "Open Source Control" },
+    { timeout: 500 },
+  );
+  expect(screen.getByText("Sign in for github.com.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "Repositories" })).toBeTruthy();
+  await userEvent.click(settings);
+  expect(
+    await screen.findByRole("heading", { name: "Source Control", level: 1 }),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(
+    await screen.findByRole("button", { name: "Sign in" }),
+  );
+});
+
+test("GitHub sign-in recovery takes focus while keeping an open Project login draft", async () => {
+  const select = open(
+    { ...connected, hosts: signedOut.hosts },
+    "source-control",
+  );
+  await userEvent.click(
+    await screen.findByRole("button", {
+      name: "GitHub login for Payments API",
+    }),
+  );
+  const login = screen.getByRole("textbox", { name: "GitHub CLI login" });
+  expect(document.activeElement).toBe(login);
+  await userEvent.type(login, "payments-bot");
+
+  select("source-github");
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Open Source Control" }),
+  );
+  const signIn = await screen.findByRole("button", { name: "Sign in" });
+  expect(document.activeElement).toBe(signIn);
+  expect(
+    screen.getByRole("textbox", { name: "GitHub CLI login" }),
+  ).toHaveProperty("value", "payments-bot");
+  await userEvent.click(
+    screen.getByRole("button", { name: "GitHub login for Website" }),
+  );
+  expect(document.activeElement).toBe(screen.getByDisplayValue("work-account"));
+});
+
 test("repository rows show matching Project routes and open their filters from the keyboard", async () => {
   open(connected);
   expect(
@@ -135,7 +312,9 @@ test("repository rows show matching Project routes and open their filters from t
   await userEvent.keyboard("{Enter}");
   expect(row.getAttribute("aria-expanded")).toBe("true");
   expect(screen.getByRole("textbox", { name: "Assignee" })).toBeTruthy();
-  expect(screen.getByText(/work-account/)).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "GitHub login for Website" }),
+  ).toBeNull();
 });
 
 test("Refresh now refreshes GitHub and displays the latest successful refresh time", async () => {
@@ -263,7 +442,7 @@ test("a Project can select and clear its GitHub login before adding an import ru
       });
     },
   );
-  open(integration);
+  open(integration, "source-control");
   await userEvent.click(
     await screen.findByRole("button", { name: "GitHub login for Platform" }),
   );
@@ -292,17 +471,64 @@ test("a Project can select and clear its GitHub login before adding an import ru
   await waitFor(() => expect(screen.queryByText("platform-bot")).toBeNull());
 });
 
-test("a Project login draft survives switching Settings pages", async () => {
-  const select = open({
-    ...connected,
-    project_sites_without_rules: [
-      {
-        project: { id: "platform", name: "Platform" },
-        host: "github.example.test",
-        login: null,
-      },
-    ],
+test("Project login recovery opens only the editor for the selected Project and full host", async () => {
+  const site = {
+    project: { id: "website", name: "Website" },
+    host: "github.example.test:8443",
+    login: "enterprise-user",
+  };
+  const integration = { ...connected, project_sites_without_rules: [site] };
+  vi.mocked(setGithubProjectLogin).mockImplementation(
+    async (_project, _host, login) => {
+      vi.mocked(getGithubIntegration).mockResolvedValue({
+        ...integration,
+        project_sites_without_rules: [{ ...site, login }],
+      });
+    },
+  );
+  open(integration, "source-control", {
+    githubHost: "GITHUB.EXAMPLE.TEST:8443",
+    projectId: "website",
   });
+  const projects = await screen.findByRole(
+    "region",
+    { name: "Project logins" },
+    { timeout: 500 },
+  );
+  expect(within(projects).getByText("work-account")).toBeTruthy();
+  expect(within(projects).getByText("Active GitHub CLI login")).toBeTruthy();
+  const login = within(projects).getByRole<HTMLInputElement>("textbox", {
+    name: "GitHub CLI login",
+  });
+  expect(login.value).toBe("enterprise-user");
+  expect(document.activeElement).toBe(login);
+  await userEvent.click(
+    within(projects).getByRole("button", { name: "Use active login" }),
+  );
+  expect(setGithubProjectLogin).toHaveBeenCalledWith(
+    "website",
+    "github.example.test:8443",
+    null,
+  );
+  await waitFor(() =>
+    expect(within(projects).queryByText("enterprise-user")).toBeNull(),
+  );
+});
+
+test("a Project login draft survives switching Settings pages", async () => {
+  const select = open(
+    {
+      ...connected,
+      project_sites_without_rules: [
+        {
+          project: { id: "platform", name: "Platform" },
+          host: "github.example.test",
+          login: null,
+        },
+      ],
+    },
+    "source-control",
+  );
   await userEvent.click(
     await screen.findByRole("button", { name: "GitHub login for Platform" }),
   );
@@ -315,7 +541,7 @@ test("a Project login draft survives switching Settings pages", async () => {
   expect(
     screen.queryByRole("textbox", { name: "GitHub CLI login" }),
   ).toBeNull();
-  select("source-github");
+  select("source-control");
   const input = await screen.findByRole<HTMLInputElement>("textbox", {
     name: "GitHub CLI login",
   });

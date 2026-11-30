@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ArrowUpRight, UserRound } from "lucide-react";
+import { ArrowUpRight, Copy, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatusLabel } from "@/components/ui/status-label";
 import {
@@ -20,11 +20,13 @@ export function GithubSignInRow({
   onChanged,
   onCheck,
   cancelLabel = "Cancel",
+  focusRecovery = false,
 }: {
   host: GithubHost;
   onChanged: (host?: GithubHost) => void;
   onCheck: () => void;
   cancelLabel?: string;
+  focusRecovery?: boolean;
 }) {
   const [pending, setPending] = useState<{
     code: string;
@@ -33,6 +35,32 @@ export function GithubSignInRow({
   const [message, setMessage] = useState("");
   const [copyFeedback, setCopyFeedback] = useState("");
   const run = useRef<{ canceled: boolean } | null>(null);
+  const recovery = useRef<HTMLButtonElement>(null);
+  const status = useRef<HTMLSpanElement>(null);
+  const startedWithFocus = useRef(false);
+  const focusedRecovery = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!focusRecovery) {
+      focusedRecovery.current = null;
+      return;
+    }
+    const previous = focusedRecovery.current;
+    if (
+      previous &&
+      document.activeElement !== previous &&
+      document.activeElement !== document.body
+    )
+      return;
+    const control = recovery.current ?? status.current;
+    control?.focus();
+    focusedRecovery.current = control;
+  }, [focusRecovery, host.state]);
+  useLayoutEffect(() => {
+    if (!startedWithFocus.current) return;
+    if (document.activeElement === document.body)
+      (recovery.current ?? status.current)?.focus({ preventScroll: true });
+    if (!pending) startedWithFocus.current = false;
+  }, [pending, host.state]);
   useEffect(
     () => () => {
       if (!run.current) return;
@@ -47,6 +75,7 @@ export function GithubSignInRow({
     if (run.current) return;
     const operation = { canceled: false };
     run.current = operation;
+    startedWithFocus.current = document.activeElement === recovery.current;
     setPending({ code: "", canceled: false });
     setMessage("");
     setCopyFeedback("");
@@ -85,6 +114,7 @@ export function GithubSignInRow({
   }
 
   const connected = host.state === "connected";
+  const readinessMessage = connected ? null : host.message?.trim();
   const label = {
     connected: `Signed in as ${host.login ?? host.host}`,
     not_installed: "Not installed",
@@ -104,64 +134,83 @@ export function GithubSignInRow({
             {pending.canceled ? "Canceling…" : "Signing in…"}
           </span>
         ) : (
-          <StatusLabel tone={connected ? "positive" : "attention"}>
-            {label}
-          </StatusLabel>
+          <span ref={status} tabIndex={-1}>
+            <StatusLabel tone={connected ? "positive" : "attention"}>
+              {label}
+            </StatusLabel>
+          </span>
         )
       }
       description={
         <>
           {pending ? (
-            pending.code ? (
-              <span role="status">
-                Enter <code className="font-mono">{pending.code}</code> in your
-                browser.{" "}
-                <Button
-                  type="button"
-                  variant="link"
-                  size="inline"
-                  onClick={() => {
-                    void writeClipboard(pending.code).then((error) =>
-                      setCopyFeedback(
-                        error
-                          ? `Could not copy the code because ${error}.`
-                          : "Code copied.",
-                      ),
-                    );
-                  }}
-                >
-                  Copy code
-                </Button>
-                {copyFeedback && <span> {copyFeedback}</span>}
-              </span>
-            ) : (
-              "Waiting for GitHub to open in your browser."
-            )
-          ) : connected ? (
-            `Your gh login for ${host.host}. ticketd never stores a GitHub token.`
+            <span role="status">
+              {pending.code ? (
+                <>
+                  Enter <code className="font-mono">{pending.code}</code> in
+                  your browser to sign in to {host.host}.
+                </>
+              ) : (
+                "Waiting for GitHub to open in your browser."
+              )}
+              {copyFeedback && <span> {copyFeedback}</span>}
+            </span>
           ) : (
-            (host.message ?? `GitHub CLI sign-in for ${host.host}.`)
+            {
+              connected: `Active GitHub CLI login for ${host.host}.`,
+              not_installed: `Install the GitHub CLI to sign in for ${host.host}.`,
+              not_signed_in: `GitHub CLI sign-in for ${host.host}.`,
+              unavailable: `Couldn’t check the GitHub CLI for ${host.host}.`,
+            }[host.state]
           )}
+          {!pending && readinessMessage && <div>{readinessMessage}</div>}
           {message && <div role="status">{message}</div>}
         </>
       }
       trailing={
         pending ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={pending.canceled}
-            onClick={() => void cancel()}
-          >
-            {cancelLabel}
-          </Button>
+          <>
+            {pending.code && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  void writeClipboard(pending.code).then((error) =>
+                    setCopyFeedback(
+                      error
+                        ? `Could not copy the code because ${error}.`
+                        : "Code copied.",
+                    ),
+                  );
+                }}
+              >
+                Copy code <Copy data-icon="inline-end" />
+              </Button>
+            )}
+            <Button
+              ref={recovery}
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={pending.canceled}
+              onClick={() => void cancel()}
+            >
+              {cancelLabel}
+            </Button>
+          </>
         ) : host.state === "not_signed_in" ? (
-          <Button type="button" size="sm" onClick={() => void signIn()}>
+          <Button
+            ref={recovery}
+            type="button"
+            size="sm"
+            onClick={() => void signIn()}
+          >
             Sign in
           </Button>
         ) : host.state === "not_installed" ? (
           <Button
+            ref={recovery}
             type="button"
             variant="outline"
             size="sm"
@@ -174,7 +223,13 @@ export function GithubSignInRow({
             Get gh <ArrowUpRight data-icon="inline-end" />
           </Button>
         ) : host.state === "unavailable" ? (
-          <Button type="button" variant="outline" size="sm" onClick={onCheck}>
+          <Button
+            ref={recovery}
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onCheck}
+          >
             Check again
           </Button>
         ) : undefined

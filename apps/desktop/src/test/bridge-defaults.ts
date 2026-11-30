@@ -49,6 +49,7 @@ export function bridgeDefault(
       return 0;
     case "latest_update":
     case "get_activity":
+    case "classify_github_pull_request":
       return null;
     case "document_context_links":
       return [[], []];
@@ -101,6 +102,7 @@ export function bridgeDefault(
     case "pinned_documents":
     case "activity_feed":
     case "ticket_history":
+    case "ticket_pull_request_attention":
     case "list_evidence":
     case "ticket_attachments":
     case "plan_activity":

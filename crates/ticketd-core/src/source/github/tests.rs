@@ -3908,6 +3908,20 @@ fn the_project_account_resolver_uses_a_pin_without_an_import_rule_and_can_clear_
         Some("pat")
     );
     workspace
+        .edit_project_with_remote(
+            &project.id,
+            &project.name,
+            &project.path,
+            crate::ProjectRemoteChange::Clear,
+        )
+        .unwrap();
+    let integration = workspace.github_integration(&engine).unwrap();
+    assert!(integration.project_sites_without_rules.iter().any(|site| {
+        site.project.id == project.id
+            && site.host == "github.com"
+            && site.login.as_deref() == Some("pat")
+    }));
+    workspace
         .set_github_project_login(&engine, &project.id, "github.com", None)
         .unwrap();
     let (_, verified) = workspace

@@ -73,6 +73,11 @@ import { Reference } from "@/components/ui/reference";
 import { useInboxAttention } from "./use-inbox-attention";
 import type { ChatSummary } from "@/features/chats/client";
 import { useConflicts } from "@/features/sync-review/use-conflicts";
+import { PullRequestAttentionFlag } from "./PullRequestAttentionFlag";
+import {
+  usePullRequestAttention,
+  type PullRequestAttention,
+} from "./use-pull-request-attention";
 
 /** The rows a cascade moves, and the rest that mounted with them and stay still. */
 type Mounted = {
@@ -218,6 +223,7 @@ export function TicketList({
     bulkSelection,
     scopeKey,
   );
+  const pullRequestAttention = usePullRequestAttention(sticky.tickets);
   // A held row shows the newest copy known of its Ticket. Only the open
   // Ticket's row that the list dropped follows its read; no other row, and the
   // list otherwise, re-renders for a Ticket's read.
@@ -439,6 +445,19 @@ export function TicketList({
             const arriving = sticky.arrivals.has(ticket.id);
             const tags = rowTags.get(ticket.id);
             const primaryTag = tags?.primary;
+            const needsSyncReview = needsReview.has(ticket.id);
+            const chat = ticketChats.get(ticket.reference);
+            const projectedAttention = pullRequestAttention.get(
+              ticket.reference,
+            );
+            const prAttention =
+              projectedAttention &&
+              !needsSyncReview &&
+              !chat &&
+              !externalSource(ticket)?.unavailable
+                ? projectedAttention
+                : undefined;
+            const descriptionId = `ticket-pr-attention-${ticket.id}`;
             const details = {
               ticket,
               scope,
@@ -446,8 +465,9 @@ export function TicketList({
               simple,
               navigator,
               trashView,
-              needsReview: needsReview.has(ticket.id),
-              chat: ticketChats.get(ticket.reference),
+              needsReview: needsSyncReview,
+              chat,
+              prAttention,
               reminder: attention?.reminders.get(ticket.reference),
             };
             return (
@@ -526,7 +546,11 @@ export function TicketList({
                     data-status={ticket.status}
                     aria-pressed={ticket.reference === selected}
                     aria-describedby={
-                      navigator ? `ticket-caption-${ticket.id}` : undefined
+                      prAttention
+                        ? descriptionId
+                        : navigator
+                          ? `ticket-caption-${ticket.id}`
+                          : undefined
                     }
                     tabIndex={ticket.id === tabStop ? 0 : -1}
                     onClick={(event) => {
@@ -609,6 +633,11 @@ export function TicketList({
                       {...details}
                       grouped={Boolean(grouping && !singleStatus)}
                     />
+                    {prAttention && (
+                      <span hidden id={descriptionId}>
+                        {prAttention.description}
+                      </span>
+                    )}
                   </button>
                   {navigator && (
                     <RowDetails
@@ -714,6 +743,7 @@ type RowFaceProps = {
   needsReview: boolean;
   chat: ChatSummary | undefined;
   reminder: string | null | undefined;
+  prAttention: PullRequestAttention | undefined;
 };
 
 /**
@@ -791,6 +821,7 @@ function RowDetails({
   needsReview,
   chat,
   reminder,
+  prAttention,
 }: {
   ticket: Ticket;
   scope: RowScope;
@@ -804,6 +835,7 @@ function RowDetails({
   needsReview: boolean;
   chat: ChatSummary | undefined;
   reminder: string | null | undefined;
+  prAttention: PullRequestAttention | undefined;
 }) {
   const now = useNow();
   const state = readiness(ticket);
@@ -818,23 +850,25 @@ function RowDetails({
   const harness = editingHarness(update?.editing_agent);
   const due = reminder && Date.parse(reminder) <= now;
   const live = chat?.status.rank;
-  const label = needsReview
-    ? "Needs review"
-    : unavailable
-      ? "Source unavailable"
-      : live === "approval"
-        ? "Approval needed"
-        : live === "working"
-          ? "Working"
-          : state.kind === "blocked"
-            ? readinessLabel(state)
-            : due
-              ? "Reminder due"
-              : readyForReview(ticket)
-                ? "Ready for review"
-                : duplicate?.kind === "duplicate"
-                  ? duplicate.label
-                  : "";
+  const label =
+    prAttention?.label ??
+    (needsReview
+      ? "Needs review"
+      : unavailable
+        ? "Source unavailable"
+        : live === "approval"
+          ? "Approval needed"
+          : live === "working"
+            ? "Working"
+            : state.kind === "blocked"
+              ? readinessLabel(state)
+              : due
+                ? "Reminder due"
+                : readyForReview(ticket)
+                  ? "Ready for review"
+                  : duplicate?.kind === "duplicate"
+                    ? duplicate.label
+                    : "");
   return (
     <>
       {navigator ? (
@@ -876,10 +910,17 @@ function RowDetails({
             id={`ticket-caption-${ticket.id}`}
             aria-label={label || undefined}
           >
-            {label ||
+            {prAttention ? (
+              <PullRequestAttentionFlag
+                attention={prAttention}
+                labelClassName="truncate"
+              />
+            ) : (
+              label ||
               (update
                 ? `${update.editing_agent ?? "You"} · ${progressBrief(update.brief.text)}`
-                : contextLabel)}
+                : contextLabel)
+            )}
           </span>
           <span className="ticket-row-time" aria-hidden>
             {visibleAge(ticket, now, true, trashView)}
@@ -887,8 +928,16 @@ function RowDetails({
         </span>
       ) : (
         <>
-          <span className="ticket-row-state" aria-label={label || undefined}>
-            {label && (
+          <span
+            className="ticket-row-state"
+            aria-label={prAttention ? undefined : label || undefined}
+          >
+            {prAttention ? (
+              <PullRequestAttentionFlag
+                attention={prAttention}
+                labelClassName="ticket-row-state-label"
+              />
+            ) : label ? (
               <Tooltip content={label}>
                 <span
                   className={`ticket-row-state-content ${label === "Working" ? "text-foreground" : label === "Approval needed" || state.kind === "blocked" ? "text-status-blocked" : ""}`}
@@ -927,7 +976,7 @@ function RowDetails({
                   )}
                 </span>
               </Tooltip>
-            )}
+            ) : null}
           </span>
           <span className="ticket-row-context" data-kind={context?.kind}>
             {contextLabel && (

@@ -804,7 +804,7 @@ test("the section list has no entry for a connection, available or saved", async
     within(group)
       .getAllByRole("button")
       .map((button) => button.textContent),
-  ).toEqual(["Ticket sources"]);
+  ).toEqual(["Ticket sources", "Source Control"]);
   expect(screen.queryByRole("button", { name: "GitHub" })).toBeNull();
 });
 

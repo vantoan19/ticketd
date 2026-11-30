@@ -316,3 +316,6 @@ A logged fact that something in the Workspace changed (for example a tag added t
 
 **Implementation evidence**:
 Named material associated with a ticket that locates its implementation or records verification, such as a pull request, commit, branch, worktree, or verification result.
+
+**Linked pull request**:
+A hosted pull request associated with a ticket through its Implementation evidence.

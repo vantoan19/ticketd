@@ -698,6 +698,9 @@ enum Command {
         latest_update: bool,
         #[arg(long)]
         evidence: bool,
+        /// Include device-local observations of linked GitHub pull requests
+        #[arg(long)]
+        pull_requests: bool,
         #[arg(long)]
         backlinks: bool,
         /// The Documents attached to the ticket with `document link-ticket`
@@ -2584,6 +2587,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             activities,
             latest_update,
             evidence,
+            pull_requests,
             backlinks,
             documents,
             conversation,
@@ -2597,6 +2601,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 activities,
                 latest_update,
                 evidence,
+                pull_requests,
                 backlinks,
                 documents,
                 conversation,

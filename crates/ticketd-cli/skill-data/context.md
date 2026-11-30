@@ -5,16 +5,24 @@
 ```sh
 ticketd context T-KQ1 --project --plan --relationships --activities --documents
 ticketd context T-KQ1 --latest-update --evidence
+ticketd context T-KQ1 --pull-requests
 ticketd document read DOCUMENT_ID --limit 4096
 ticketd document show DOCUMENT_ID
 ```
 
 Select only relevant scopes. An omitted context scope is absent; a selected but
-unlinked item is null. Context lists contain at most 20 items. Follow each list's
-`next_offset` using `--offset`; that offset applies independently to every selected
-list, not to a single combined stream. Later calls can reflect intervening edits.
+unlinked item is null. Context scope pages contain at most 20 items. Follow each page's
+`next_offset` using `--offset`. The offset applies independently to every selected
+scope. Later calls can reflect intervening edits.
 Text objects advertise `truncated`; ticket bodies and Activity briefs are capped
 at 4096 characters, most other text at 256, and latest-update briefs at 1024.
+
+`--pull-requests` reads observations from the device-local cache for the selected
+GitHub CLI credential. Freshness is `current` for an unexpired observation without a
+problem and `stale` for an expired observation or one with a problem. It is `missing`
+when a cached observation is absent, or `unavailable` when access or another problem
+prevents a read. Use `problem.kind` for the reason and
+`observation.last_checked_at` for the time of the last successful read.
 
 For full content, use `show T-KQ1`, `activity show T-KQ1 ACTIVITY_ID`, or `document show
 DOCUMENT_ID`. `document read` paginates body text using character offsets and its

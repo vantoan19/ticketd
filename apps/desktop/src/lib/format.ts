@@ -32,13 +32,16 @@ export function ofTotal(shown: number, total: number): string {
 }
 
 /** Locale date and time for a stored timestamp, or the raw value if it is not a date. */
-export function formatDateTime(timestamp: string): string {
+export function formatDateTime(
+  timestamp: string,
+  timeStyle: "short" | "medium" = "short",
+): string {
   const date = new Date(timestamp);
   return Number.isNaN(date.getTime())
     ? timestamp
     : date.toLocaleString(undefined, {
         dateStyle: "medium",
-        timeStyle: "short",
+        timeStyle,
       });
 }
 

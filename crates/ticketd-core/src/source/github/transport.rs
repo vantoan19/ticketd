@@ -218,7 +218,7 @@ impl HttpTransport for UreqTransport {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-schema"))]
 impl<F> HttpTransport for F
 where
     F: Fn(&HttpRequest) -> Result<HttpResponse, TransportError> + Send + Sync,

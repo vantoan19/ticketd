@@ -481,6 +481,11 @@ branch --name branch --value feature/example`; kinds also include `worktree`,
 verification --name checks --value './scripts/check passed'`. Read evidence
 with `ticketd evidence list T-KQ1` or select it with `ticketd context T-KQ1 --evidence`.
 
+Use `ticketd context T-KQ1 --pull-requests` to read observed GitHub pull request
+status from the device-local cache for the selected GitHub CLI account. The scope
+includes each linked pull request's identity and freshness, with lifecycle, review,
+check status and revision, and the last successful read time when available.
+
 ## Plans
 
 A Plan groups tickets pursuing an objective, independently of a ticket's parent or

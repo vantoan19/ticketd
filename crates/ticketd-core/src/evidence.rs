@@ -1,4 +1,7 @@
-use crate::{Error, Workspace, history, relationships, write_scope};
+use crate::{
+    Error, GithubPullRequest, LinkedPullRequest, Workspace, history,
+    pull_requests::group_linked_evidence, relationships, write_scope,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -38,6 +41,16 @@ pub struct EvidencePage {
     pub items: Vec<Evidence>,
     pub total: u32,
     pub proof: Vec<Evidence>,
+}
+
+/// The desktop lists watched pull requests above the paged ordinary evidence.
+#[derive(Debug, Serialize)]
+pub struct EvidenceViewPage {
+    pub items: Vec<Evidence>,
+    pub total: u32,
+    pub ordinary_total: u32,
+    pub proof: Vec<Evidence>,
+    pub pull_requests: Vec<LinkedPullRequest>,
 }
 
 fn validate(input: &EvidenceInput) -> Result<(), Error> {
@@ -97,6 +110,20 @@ fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Evidence> {
 fn get(conn: &Connection, ticket: &str, id: &str) -> Result<Evidence, Error> {
     conn.query_row("SELECT id, kind, name, value, created_at, updated_at, editing_agent FROM evidence WHERE ticket_id=?1 AND id=?2", params![ticket,id], row).optional()?.ok_or_else(|| Error::EvidenceNotFound(id.into()))
 }
+fn proof(connection: &Connection, ticket: &str) -> Result<Vec<Evidence>, Error> {
+    let mut stmt = connection.prepare(
+        "SELECT id, kind, name, value, created_at, updated_at, editing_agent
+         FROM evidence WHERE ticket_id=?1
+           AND kind IN ('pull_request', 'verification', 'branch')
+         ORDER BY CASE kind
+           WHEN 'pull_request' THEN 0
+           WHEN 'verification' THEN 1
+           ELSE 2
+         END, created_at DESC, number DESC LIMIT 2",
+    )?;
+    Ok(stmt.query_map([ticket], row)?.collect::<Result<_, _>>()?)
+}
+
 impl Workspace {
     pub fn add_evidence(
         &mut self,
@@ -192,18 +219,7 @@ impl Workspace {
             // The review card shares the evidence read. Rank over every record
             // on the first page, since the newest PR may be behind older-page controls.
             let proof = if offset == 0 && total > 0 {
-                let mut stmt = self.connection.prepare(
-                    "SELECT id, kind, name, value, created_at, updated_at, editing_agent
-                     FROM evidence WHERE ticket_id=?1
-                       AND kind IN ('pull_request', 'verification', 'branch')
-                     ORDER BY CASE kind
-                       WHEN 'pull_request' THEN 0
-                       WHEN 'verification' THEN 1
-                       ELSE 2
-                     END, created_at DESC, number DESC LIMIT 2",
-                )?;
-                stmt.query_map([&ticket], row)?
-                    .collect::<Result<Vec<_>, _>>()?
+                proof(&self.connection, &ticket)?
             } else {
                 Vec::new()
             };
@@ -213,5 +229,85 @@ impl Workspace {
                 proof,
             })
         })
+    }
+
+    pub fn evidence_view_page(
+        &self,
+        reference: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<EvidenceViewPage, Error> {
+        self.read(|_| {
+            let ticket = relationships::id(&self.connection, reference)?;
+            let pull_requests = self.linked_pull_request_evidence(&ticket)?;
+            let linked_ids: std::collections::HashSet<&str> = pull_requests
+                .iter()
+                .flat_map(|group| &group.evidence)
+                .map(|item| item.id.as_str())
+                .collect();
+            if linked_ids.is_empty() {
+                let page = self.evidence_page(reference, limit, offset)?;
+                return Ok(EvidenceViewPage {
+                    items: page.items,
+                    total: page.total,
+                    ordinary_total: page.total,
+                    proof: page.proof,
+                    pull_requests,
+                });
+            }
+            let mut stmt = self.connection.prepare(
+                "SELECT id, kind, name, value, created_at, updated_at, editing_agent
+                   FROM evidence WHERE ticket_id = ?1
+                  ORDER BY created_at DESC, number DESC",
+            )?;
+            let until = offset.saturating_add(limit.clamp(1, 100));
+            let mut items = Vec::new();
+            let mut ordinary_total = 0;
+            let mut rows = stmt.query([&ticket])?;
+            while let Some(next) = rows.next()? {
+                if linked_ids.contains(
+                    next.get_ref(0)?
+                        .as_str()
+                        .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                ) {
+                    continue;
+                }
+                if (offset..until).contains(&ordinary_total) {
+                    items.push(row(next)?);
+                }
+                ordinary_total += 1;
+            }
+            Ok(EvidenceViewPage {
+                items,
+                total: ordinary_total + linked_ids.len() as u32,
+                ordinary_total,
+                proof: if offset == 0 {
+                    proof(&self.connection, &ticket)?
+                } else {
+                    Vec::new()
+                },
+                pull_requests,
+            })
+        })
+    }
+
+    pub(crate) fn linked_pull_request_evidence(
+        &self,
+        ticket_id: &str,
+    ) -> Result<Vec<LinkedPullRequest>, Error> {
+        let mut stmt = self.connection.prepare(
+            "SELECT id, kind, name, value, created_at, updated_at, editing_agent
+               FROM evidence WHERE ticket_id = ?1 AND kind = 'pull_request'
+              ORDER BY created_at DESC, number DESC",
+        )?;
+        let mut rows = stmt.query([ticket_id])?;
+        let mut items = Vec::new();
+        while let Some(next) = rows.next()? {
+            let value: String = next.get(3)?;
+            if let Some(key) = GithubPullRequest::from_url(&value) {
+                items.push((key, row(next)?));
+            }
+        }
+        Ok(group_linked_evidence(items))
     }
 }

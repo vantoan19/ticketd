@@ -1209,11 +1209,14 @@ The code lives in `ticketd_core::source`, from the inside out:
   a bounded, non-interactive `gh` process to resolve credentials. Its HTTPS
   client follows validated same-origin redirects for GET requests. It shares a
   bounded conditional REST cache scoped to the verified credential, batches
-  issue conversation probes with GraphQL, and pauses a rate-limited host and
-  API bucket until reset. Issue publication is dispatched once and returns the
-  original response to the publication workflow.
+  issue conversation probes with GraphQL, and pauses requests at the scope of
+  the provider limit. Primary pauses use the credential fingerprint, host, and
+  API bucket. Secondary pauses are shared by host and bucket in the running
+  process. Issue publication is dispatched once and returns the original
+  response to the publication workflow.
   [ADR 0028](adr/0028-github-goes-through-the-github-cli.md) explains the transport
-  and account selection. Linear implements the
+  and account selection. [ADR 0037](adr/0037-scope-github-rate-limit-pauses.md)
+  records the pause rules. Linear implements the
   Rust SDK's `Extension` trait and uses the same process adapter as locally
   installed or linked extensions.
 - **Workflows** (`source/tracking.rs`, `publication.rs`, `takeover.rs`,

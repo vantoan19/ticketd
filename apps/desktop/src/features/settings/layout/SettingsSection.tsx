@@ -17,7 +17,7 @@ export function SettingsSection({
   children,
   ...sectionProps
 }: {
-  title: string;
+  title: ReactNode;
   /** A muted line under the title, at most 520px wide. */
   caption?: ReactNode;
   /** Controls at the end of the heading row. */

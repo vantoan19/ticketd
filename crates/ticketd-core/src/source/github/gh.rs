@@ -66,7 +66,7 @@ pub(super) fn token(
     Ok(Secret::new(token))
 }
 
-pub(in crate::source) const NOT_INSTALLED: &str =
+pub(crate) const NOT_INSTALLED: &str =
     "the GitHub CLI (gh) was not found. Install it to use GitHub";
 const TIMED_OUT: &str = "the GitHub CLI request timed out";
 
