@@ -20,10 +20,17 @@ import {
 } from "./draft-recovery-context";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+const win = vi.hoisted(() => ({
+  isDecorated: vi.fn(async () => false),
+  isMaximized: vi.fn(async () => false),
+  onResized: vi.fn(async () => () => {}),
+}));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => win }));
 afterEach(() => {
   cleanup();
   localStorage.clear();
   vi.resetAllMocks();
+  delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
 });
 
 function Probe({ expose }: { expose: (recovery: DraftRecovery) => void }) {
@@ -178,3 +185,29 @@ test("a queued draft write is replaced by a newer one for the same owner", async
   expect(written).toEqual([{ body: "a" }, { body: "abcd" }]);
   expect(recovery?.read("ticket:1", z.unknown())).toEqual({ body: "abcd" });
 });
+
+test.each([
+  ["undecorated", false, true],
+  ["decorated", true, false],
+])(
+  "the recovery screen of a %s window has the window bar: %s",
+  async (_name, decorated, bar) => {
+    (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+    win.isDecorated.mockResolvedValue(decorated);
+    win.isMaximized.mockResolvedValue(false);
+    win.onResized.mockResolvedValue(() => {});
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "draft_retentions") throw new Error("Permission denied");
+      return [];
+    });
+    render(
+      <DraftRecoveryProvider>
+        <p>App content</p>
+      </DraftRecoveryProvider>,
+    );
+    await screen.findByText("ticketd can't open this workspace");
+    if (bar) await screen.findByRole("button", { name: "Close" });
+    else await waitFor(() => expect(win.isDecorated).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "Close" }) !== null).toBe(bar);
+  },
+);

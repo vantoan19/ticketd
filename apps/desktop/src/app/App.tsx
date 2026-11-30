@@ -57,7 +57,6 @@ import { ViewRegion } from "@/components/layout/ViewRegion";
 import { launch } from "@/components/layout/launch";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
-import { WindowBar } from "@/components/layout/WindowBar";
 import { UpdatesProvider } from "@/features/updates/UpdatesProvider";
 import { useUpdateNotice } from "@/features/updates/update-state";
 import { StatusLineRegion, StatusLineSpot } from "@/components/ui/status-line";
@@ -1112,7 +1111,6 @@ function AppContent() {
                         >
                           Skip to content
                         </a>
-                        <WindowBar />
                         <StatusLineRegion
                           host={{ current: contentPanel }}
                           notice={
