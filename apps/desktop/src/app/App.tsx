@@ -1714,6 +1714,11 @@ function AppContent() {
                                           key={chatWorkspace}
                                           newChatRequest={newChatRequest}
                                           projects={projects}
+                                          plans={plans}
+                                          active={
+                                            view === "chats" &&
+                                            graphOrigin === null
+                                          }
                                         />
                                       </div>
                                     )}
