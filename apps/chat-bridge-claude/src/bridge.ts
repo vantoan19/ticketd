@@ -394,7 +394,7 @@ export function createBridge(deps: BridgeDeps) {
       event: "hello",
       id: command.id,
       protocol: PROTOCOL_VERSION,
-      managed_process_markers: true,
+      managed_process_markers: 2,
       sdk_version: SDK_VERSION,
       sdk_claude_code_version: SDK_CLAUDE_CODE_VERSION,
     });
@@ -566,7 +566,7 @@ export function createBridge(deps: BridgeDeps) {
     const options: Options = {
       cwd: command.cwd,
       ...(managed && {
-        spawnClaudeCodeProcess: managed.spawn,
+        spawnClaudeCodeProcess: managed,
         // The SDK skips its automatic native debug file with a custom spawn.
         // Keep Claude Code's own per-session debug logs enabled on request.
         debug: ["1", "true", "yes", "on"].includes(
@@ -652,7 +652,6 @@ export function createBridge(deps: BridgeDeps) {
       const query = deps.query({ prompt: produceInput(state), options });
       opening = Object.assign(state, { query });
     } catch (error) {
-      managed?.confirmQueryRefused();
       return reject(command.id, "sdk_error", errorInfo(error).message);
     }
     session = opening;

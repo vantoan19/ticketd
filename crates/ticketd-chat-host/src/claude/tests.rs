@@ -833,15 +833,10 @@ async fn a_native_claude_process_blocks_removal_after_the_bridge_is_lost() {
         settings: StartSettings::default(),
     };
 
-    let (mut peer, io) = pipes();
-    let opening = crate::stdio::OPENING_WORKTREE.scope(
-        use_claim,
-        open_over(io, &request, Path::new(CLAUDE), Options::default()),
-    );
-    let (opened, native) = tokio::join!(opening, async {
+    async fn open_marker(peer: &mut Peer) -> std::path::PathBuf {
         let hello = peer.written().await;
         assert_eq!(hello["cmd"], "hello");
-        peer.send("{\"v\":1,\"event\":\"hello\",\"id\":\"c1\",\"protocol\":1,\"managed_process_markers\":true}\n").await;
+        peer.send("{\"v\":1,\"event\":\"hello\",\"id\":\"c1\",\"protocol\":1,\"managed_process_markers\":2}\n").await;
         let inspect = peer.written().await;
         assert_eq!(inspect["cmd"], "inspect");
         peer.send("{\"v\":1,\"event\":\"inspection\",\"id\":\"c2\",\"claude_version\":\"2.1.322\",\"sdk_claude_code_version\":\"2.1.322\"}\n").await;
@@ -852,10 +847,34 @@ async fn a_native_claude_process_blocks_removal_after_the_bridge_is_lost() {
             .unwrap()
             .as_slice()
         else {
-            panic!("the bridge must receive one reserved marker");
+            panic!("the bridge must receive one planned marker");
         };
-        let marker = Path::new(marker.as_str().unwrap());
-        assert!(fs::read(marker).unwrap().is_empty());
+        let marker = std::path::PathBuf::from(marker.as_str().unwrap());
+        assert!(!marker.exists());
+        marker
+    }
+
+    let (mut peer, io) = pipes();
+    let opening = crate::stdio::OPENING_WORKTREE.scope(
+        use_claim.clone(),
+        open_over(io, &request, Path::new(CLAUDE), Options::default()),
+    );
+    let (opened, marker) = tokio::join!(opening, async {
+        let marker = open_marker(&mut peer).await;
+        peer.exit(1);
+        marker
+    });
+    assert!(opened.is_err());
+    assert!(!marker.exists());
+
+    let (mut peer, io) = pipes();
+    let opening = crate::stdio::OPENING_WORKTREE.scope(
+        use_claim,
+        open_over(io, &request, Path::new(CLAUDE), Options::default()),
+    );
+    let (opened, native) = tokio::join!(opening, async {
+        let marker = open_marker(&mut peer).await;
+        fs::File::create_new(&marker).unwrap();
         let native = Command::new("/bin/cat")
             .current_dir(&checkout.path)
             .stdin(Stdio::piped())

@@ -2605,10 +2605,10 @@ impl Supervisor {
                         .to_owned(),
                 ));
             }
-            core.acquire_managed_worktree_use(&folder)
+            core.admit_managed_worktree_runtime(&folder)
         });
-        let worktree_use = match admission {
-            Ok(usage) => usage,
+        let (folder, worktree_use) = match admission {
+            Ok(admission) => admission,
             Err(error) => {
                 let problem = Problem {
                     kind: crate::ProblemKind::Other,
@@ -5141,7 +5141,7 @@ mod tests {
                 NewChat {
                     title: None,
                     harness: fake.harness().key.as_str().to_owned(),
-                    execution_folder: "/work/app".to_owned(),
+                    execution_folder: path.parent().unwrap().to_str().unwrap().to_owned(),
                     folder_managed: false,
                     links: Vec::new(),
                 },

@@ -51,14 +51,14 @@ fn saved_file() -> ChatAttachmentContent {
         .unwrap()
 }
 
-fn new_chat(workspace: &mut Workspace, harness: &str) -> Chat {
+fn new_chat(workspace: &mut Workspace, harness: &str, folder: &std::path::Path) -> Chat {
     workspace
         .create_chat(
             None,
             NewChat {
                 title: None,
                 harness: harness.to_owned(),
-                execution_folder: "/work/app".to_owned(),
+                execution_folder: folder.to_str().unwrap().to_owned(),
                 folder_managed: false,
                 links: Vec::new(),
             },
@@ -71,7 +71,7 @@ impl Fixture {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workspace.sqlite3");
         let harness = fake.harness().key.as_str();
-        let chat = new_chat(&mut Workspace::open(&path).unwrap(), harness);
+        let chat = new_chat(&mut Workspace::open(&path).unwrap(), harness, dir.path());
         let storage_up = Arc::new(AtomicBool::new(true));
         let host = start_host(&path, &storage_up, &fake);
         Self {
@@ -1782,8 +1782,8 @@ async fn chats_run_at_the_same_time_each_in_its_own_runtime() {
     let path = dir.path().join("workspace.sqlite3");
     let mut core = Workspace::open(&path).unwrap();
     let (codex_chat, claude_chat) = (
-        new_chat(&mut core, "codex"),
-        new_chat(&mut core, "claude-code"),
+        new_chat(&mut core, "codex", dir.path()),
+        new_chat(&mut core, "claude-code", dir.path()),
     );
     drop(core);
     let codex = FakeAdapter::codex();
@@ -2474,7 +2474,7 @@ async fn a_message_sent_while_older_input_waits_in_a_running_queue_goes_after_it
 async fn streamed_text_does_not_read_the_workspace_for_every_fragment() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
-    let chat = new_chat(&mut Workspace::open(&path).unwrap(), "codex");
+    let chat = new_chat(&mut Workspace::open(&path).unwrap(), "codex", dir.path());
     let fake = FakeAdapter::codex();
     let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = opens.clone();
@@ -3756,7 +3756,7 @@ async fn storage_recovery_after_chat_off_and_on_keeps_the_lost_turns_receipt() {
 
     let f = Fixture::new(FakeAdapter::codex());
     let ticket = f.core().create_ticket("Reset email").unwrap();
-    let peer = new_chat(&mut f.core(), "codex");
+    let peer = new_chat(&mut f.core(), "codex", f._dir.path());
     let peer_message = f
         .host
         .send(&peer.id, None, "Peer input", SendMode::Queue)
@@ -6181,6 +6181,39 @@ async fn a_worktree_is_protected_during_startup_idle_and_unconfirmed_exit() {
     core.claim_managed_worktree_removal(checkout.id).unwrap();
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn an_alias_retargeted_after_admission_does_not_change_the_runtime_folder() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let mut core = f.core();
+    let checkout = managed_checkout(&mut core, f._dir.path());
+    let outside = f._dir.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let alias = f._dir.path().join("alias");
+    std::os::unix::fs::symlink(&outside, &alias).unwrap();
+    core.set_chat_execution_folder(&f.chat.id, alias.to_str().unwrap(), false)
+        .unwrap();
+    let path = f.path.clone();
+    let retarget = checkout.path.clone();
+    f.host = ChatHost::with_context(
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        vec![Arc::new(f.fake.clone())],
+        Some(Arc::new(move |_| {
+            std::fs::remove_file(&alias).unwrap();
+            std::os::unix::fs::symlink(&retarget, &alias).unwrap();
+            Ok(None)
+        })),
+    )
+    .unwrap();
+
+    f.host.resume(&f.chat.id, ResumeMode::Native).await.unwrap();
+    assert_eq!(
+        f.fake.opens()[0].working_directory,
+        outside.canonicalize().unwrap()
+    );
+    assert!(!core.managed_worktree_in_use(checkout.id).unwrap());
+}
+
 fn managed_checkout(core: &mut Workspace, root: &std::path::Path) -> ticketd_core::ManagedWorktree {
     let source = root.join("repo");
     std::fs::create_dir(&source).unwrap();
@@ -6242,7 +6275,10 @@ async fn automation_protects_a_nested_working_folder_until_its_agent_exits() {
         .await
     });
     assert_eq!(f.wait_for_submissions(1).await[0].text, "Run-owned Prompt");
-    assert_eq!(f.fake.opens()[0].working_directory, nested);
+    assert_eq!(
+        f.fake.opens()[0].working_directory.canonicalize().unwrap(),
+        nested.canonicalize().unwrap()
+    );
     assert!(core.claim_managed_worktree_removal(checkout.id).is_err());
 
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;

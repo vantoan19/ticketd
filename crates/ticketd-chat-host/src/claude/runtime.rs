@@ -362,7 +362,7 @@ impl Connection {
         let hello = json!({"cmd": "hello", "protocol": PROTOCOL});
         match self.call(|_| Ok((hello, Kind::Plain))).await {
             CallOutcome::Event(hello) if hello["protocol"] == PROTOCOL => {
-                if opening_worktree_use().is_some() && hello["managed_process_markers"] != true {
+                if opening_worktree_use().is_some() && hello["managed_process_markers"] != 2 {
                     return Err(Problem {
                         kind: ProblemKind::IncompatibleVersion,
                         message: "Update ticketd and its Claude bridge to start Claude Code in a managed worktree.".to_owned(),
@@ -497,44 +497,23 @@ impl Connection {
                 true
             }
         };
-        // The desktop's claim can disappear as soon as it crashes. Reserve
-        // native process evidence before the bridge can begin the SDK query.
-        let pending = opening_worktree_use()
-            .map(|claim| claim.prepare_child())
-            .transpose()
-            .map_err(|error| Problem {
-                kind: ProblemKind::Other,
-                message: format!("Could not protect the worktree for Claude Code: {error}"),
-                detail: None,
-                resets_at: None,
-            })?;
-        if let Some(marker) = &pending {
-            let paths = marker
-                .marker_paths()
+        // The bridge already has its own supervised process marker. It
+        // reserves separate native evidence before invoking the OS launch.
+        if let Some(usage) = opening_worktree_use() {
+            let markers = usage.plan_supervised_child_markers();
+            let paths = markers
                 .iter()
                 .map(|path| path.to_str())
-                .collect::<Option<Vec<_>>>();
-            let Some(paths) = paths else {
-                if let Some(pending) = pending {
-                    pending.confirm_exit();
-                }
-                return Err(Problem {
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| Problem {
                     kind: ProblemKind::Other,
                     message: "Choose a Workspace storage path Claude Code can read.".to_owned(),
                     detail: None,
                     resets_at: None,
-                });
-            };
+                })?;
             open["managed_process_markers"] = json!(paths);
         }
         let outcome = self.call(|_| Ok((open, Kind::Open))).await;
-        if matches!(outcome, CallOutcome::Refused(_))
-            && let Some(pending) = pending
-        {
-            // No command was written. Once delivery is possible only the
-            // bridge or an independent process check can retire the evidence.
-            pending.confirm_exit();
-        }
         match outcome {
             CallOutcome::Event(event) if event["event"] == "session_initialized" => {
                 Ok(capabilities)

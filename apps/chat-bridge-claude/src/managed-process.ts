@@ -1,10 +1,9 @@
-// The host reserves the pending markers while holding its shared worktree
-// claim. Only this SDK spawn callback knows the native process and its exit.
+// The host tracks the bridge itself. This callback reserves separate evidence
+// immediately before native spawn and observes that child's exit.
 import { spawn } from "node:child_process";
 import {
   closeSync,
   fsyncSync,
-  lstatSync,
   openSync,
   readSync,
   renameSync,
@@ -47,6 +46,12 @@ function errorCode(cause: unknown): string {
     : "unknown error";
 }
 
+function spawnRefused(cause: unknown): boolean {
+  return ["ENOENT", "EACCES", "EAGAIN", "ENOEXEC", "ENOTDIR"].includes(
+    errorCode(cause),
+  );
+}
+
 function publishPid(marker: string, bytes: Buffer) {
   // Atomically replace the empty reservation. On a crash before rename, the
   // untouched reservation blocks removal. The temporary file is not evidence.
@@ -76,8 +81,9 @@ export function managedClaudeProcess(
   diagnostic: (text: string) => void,
 ) {
   let attempted = false;
+  const reserved: string[] = [];
   function confirmExit() {
-    for (const marker of markers) {
+    for (const marker of reserved) {
       try {
         unlinkSync(marker);
       } catch (cause) {
@@ -89,66 +95,60 @@ export function managedClaudeProcess(
     }
   }
 
-  return {
-    confirmQueryRefused() {
-      // The pinned SDK invokes its local spawn hook synchronously in query().
-      if (!attempted) confirmExit();
-    },
-    spawn({ command, args, cwd, env, signal }: SpawnOptions) {
-      if (attempted) throw new Error("Claude Code already attempted to start");
-      attempted = true;
-      try {
-        checkNativeExecutable(executable, command);
-      } catch (cause) {
-        confirmExit();
-        throw cause;
-      }
+  return ({ command, args, cwd, env, signal }: SpawnOptions) => {
+    if (attempted) throw new Error("Claude Code already attempted to start");
+    attempted = true;
+    checkNativeExecutable(executable, command);
+    try {
       for (const marker of markers) {
-        const state = lstatSync(marker);
-        if (!state.isFile() || state.size !== 0)
-          throw new Error(
-            "Could not verify pending Claude Code worktree usage.",
-          );
+        const reservation = openSync(marker, "wx");
+        reserved.push(marker);
+        closeSync(reservation);
       }
-      const child = spawn(command, args, {
+    } catch (cause) {
+      confirmExit();
+      throw cause;
+    }
+    let child;
+    try {
+      child = spawn(command, args, {
         cwd,
         env,
         signal,
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
       });
-      child.stderr.setEncoding("utf8");
-      child.stderr.on("data", diagnostic);
-      child.stderr.on("error", (cause) =>
-        diagnostic(`Claude Code stderr failed: ${errorCode(cause)}`),
+    } catch (cause) {
+      if (spawnRefused(cause)) confirmExit();
+      throw cause;
+    }
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", diagnostic);
+    child.stderr.on("error", (cause) =>
+      diagnostic(`Claude Code stderr failed: ${errorCode(cause)}`),
+    );
+    child.once("exit", confirmExit);
+    child.on("error", (cause) => {
+      // Node reports an OS launch refusal without a PID. An abort or unknown
+      // process error is not exit evidence, especially on other JS runtimes.
+      if (child.pid === undefined && spawnRefused(cause)) confirmExit();
+    });
+    if (!child.pid)
+      throw new Error(
+        "Claude Code did not report a process ID. Check the native executable and worktree folder.",
       );
-      child.once("exit", confirmExit);
-      child.on("error", (cause) => {
-        // Node reports an OS launch refusal without a PID. An abort or unknown
-        // process error is not exit evidence, especially on other JS runtimes.
-        if (
-          child.pid === undefined &&
-          ["ENOENT", "EACCES", "ENOEXEC", "ENOTDIR"].includes(errorCode(cause))
-        )
-          confirmExit();
-      });
-      if (!child.pid)
-        throw new Error(
-          "Claude Code did not report a process ID. Check the native executable and worktree folder.",
-        );
-      const bytes = Buffer.alloc(4);
-      bytes.writeUInt32LE(child.pid);
-      try {
-        for (const marker of markers) publishPid(marker, bytes);
-      } catch (cause) {
-        child.kill("SIGKILL");
-        // Leave the evidence until this process actually exits.
-        throw new Error(
-          `Could not record Claude Code worktree usage (${errorCode(cause)}). Check the workspace storage and try again.`,
-          { cause },
-        );
-      }
-      return child;
-    },
+    const bytes = Buffer.alloc(4);
+    bytes.writeUInt32LE(child.pid);
+    try {
+      for (const marker of reserved) publishPid(marker, bytes);
+    } catch (cause) {
+      child.kill("SIGKILL");
+      // Leave the evidence until this process actually exits.
+      throw new Error(
+        `Could not record Claude Code worktree usage (${errorCode(cause)}). Check the workspace storage and try again.`,
+        { cause },
+      );
+    }
+    return child;
   };
 }

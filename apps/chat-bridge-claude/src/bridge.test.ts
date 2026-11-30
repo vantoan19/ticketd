@@ -1,3 +1,4 @@
+import { ChildProcess, spawn } from "node:child_process";
 import {
   existsSync,
   mkdtempSync,
@@ -8,6 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { PassThrough } from "node:stream";
 import type {
   CanUseTool,
   Options,
@@ -22,6 +24,11 @@ import {
   SDK_VERSION,
   type BridgeEvent,
 } from "./protocol";
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:child_process")>();
+  return { ...original, spawn: vi.fn(original.spawn) };
+});
 
 const CWD = process.platform === "win32" ? "C:\\work" : "/work";
 const CLAUDE =
@@ -240,7 +247,7 @@ describe("hello and inspect", () => {
         event: "hello",
         id: "c1",
         protocol: 1,
-        managed_process_markers: true,
+        managed_process_markers: 2,
         sdk_version: "0.3.322",
         sdk_claude_code_version: "2.1.322",
       },
@@ -531,9 +538,8 @@ describe("open", () => {
     const directory = mkdtempSync(join(tmpdir(), "ticketd-claude-"));
     const marker = join(
       directory,
-      "child-429c8548-b66a-48b4-975f-42fdb685e1d5",
+      `child-429c8548-b66a-48b4-975f-42fdb685e1d5.${"a".repeat(64)}.${"b".repeat(32)}`,
     );
-    writeFileSync(marker, "");
     try {
       const h = harness();
       const fake = await h.open(1, {
@@ -544,6 +550,7 @@ describe("open", () => {
       const spawn = fake.options.spawnClaudeCodeProcess;
       expect(spawn).toBeTypeOf("function");
       if (!spawn) throw new Error("missing managed spawn hook");
+      expect(existsSync(marker)).toBe(false);
       const child = spawn({
         command: process.execPath,
         args: [
@@ -574,14 +581,13 @@ describe("open", () => {
     }
   });
 
-  it("refuses an indirect managed launch and clears the unused reservation", async () => {
+  it("refuses an indirect managed launch before reserving a marker", async () => {
     const directory = mkdtempSync(join(tmpdir(), "ticketd-claude-"));
     const marker = join(
       directory,
       "child-83e98cc5-7cc8-478c-aad9-3f55c9ffbcd1",
     );
     const executable = join(directory, "claude.js");
-    writeFileSync(marker, "");
     try {
       const h = harness(undefined, (fake) => {
         fake.options.spawnClaudeCodeProcess?.({
@@ -612,11 +618,47 @@ describe("open", () => {
     }
   });
 
+  it("retires the reservation when the OS refuses native spawn with EAGAIN", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "ticketd-claude-"));
+    const marker = join(
+      directory,
+      "child-9875a8a2-ee84-4ccb-9ed2-54ed99b72b04",
+    );
+    const child = Object.assign(new ChildProcess(), {
+      stderr: new PassThrough(),
+    });
+    vi.mocked(spawn).mockReturnValueOnce(child);
+    try {
+      const fake = await harness().open(1, {
+        cwd: directory,
+        claude_executable: process.execPath,
+        managed_process_markers: [marker],
+      });
+      expect(() =>
+        fake.options.spawnClaudeCodeProcess?.({
+          command: process.execPath,
+          args: [],
+          cwd: directory,
+          env: process.env,
+          signal: new AbortController().signal,
+        }),
+      ).toThrow(/did not report a process ID/);
+      expect(readFileSync(marker)).toHaveLength(0);
+      child.emit(
+        "error",
+        Object.assign(new Error("spawn EAGAIN"), { code: "EAGAIN" }),
+      );
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      vi.mocked(spawn).mockReset();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("keeps the reservation when PID publication fails until native exit", async () => {
     const directory = mkdtempSync(join(tmpdir(), "ticketd-claude-"));
     const filename = "child-7d033adf-ae1c-4923-a354-2998478447ce";
     const marker = join(directory, filename);
-    writeFileSync(marker, "");
     // A pre-existing temporary file prevents atomic publication of the PID.
     writeFileSync(join(directory, `.${filename}.pid`), "");
     try {

@@ -14,12 +14,19 @@ export const SDK_CLAUDE_CODE_VERSION = "2.1.322";
 const id = z.string().min(1).max(200);
 const generation = z.number().int().nonnegative();
 const absolutePath = z.string().refine(isAbsolute, "must be an absolute path");
-const managedProcessMarker = absolutePath.refine(
-  (path) =>
-    basename(path).startsWith("child-") &&
-    z.uuid().safeParse(basename(path).slice("child-".length)).success,
-  "must be a worktree process marker path",
-);
+const managedProcessMarker = absolutePath.refine((path) => {
+  const [name, machine, boot, ...unexpected] = basename(path).split(".");
+  return (
+    name?.startsWith("child-") &&
+    z.uuid().safeParse(name.slice("child-".length)).success &&
+    unexpected.length === 0 &&
+    ((machine === undefined && boot === undefined) ||
+      (machine !== undefined &&
+        boot !== undefined &&
+        /^[0-9a-f]{64}$/.test(machine) &&
+        /^[0-9a-f]{32}$/.test(boot)))
+  );
+}, "must be a worktree process marker path");
 const attachment = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("image"),
@@ -235,7 +242,7 @@ type EventBody =
       event: "hello";
       id: string;
       protocol: number;
-      managed_process_markers: true;
+      managed_process_markers: 2;
       sdk_version: string;
       sdk_claude_code_version: string;
     }
