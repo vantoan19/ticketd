@@ -429,7 +429,11 @@ function PlanRequestAction({
           <ArrowUpRight data-icon="inline-end" aria-hidden />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent aria-label="Pending requests" align="end">
+      <DropdownMenuContent
+        aria-label="Pending requests"
+        className="ticket-agent-choices"
+        align="end"
+      >
         <DropdownMenuLabel>Pending requests</DropdownMenuLabel>
         <DropdownMenuGroup>
           {requests.map((request) => (

@@ -70,6 +70,9 @@ export function TicketAgentChoice({
 }) {
   const worker =
     agent.sub_agent && !agent.work ? agent.title : agentName(agent);
+  const asker = agent.sub_agent ? worker : agent.chat_title;
+  const requestTitle =
+    request && (request.kind === "approval" ? "Approval needed" : "Question");
   const task = agentTask(agent);
   const detail =
     request?.summary ?? (task === worker ? agent.chat_title : task);
@@ -81,9 +84,7 @@ export function TicketAgentChoice({
         decorative
       />
       <span className="ticket-agent-choice">
-        <span>
-          {request ? `${requestLabel(request.kind)} · ${worker}` : worker}
-        </span>
+        <span>{requestTitle ? `${requestTitle} · ${asker}` : worker}</span>
         <span className="text-muted-foreground">
           {detail !== worker && detail}
           {agent.work?.unidentified_sub_agent &&
@@ -143,7 +144,11 @@ export function TicketAgentPicker({
       <Tooltip content={details}>
         <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
       </Tooltip>
-      <DropdownMenuContent align="start" aria-label="Agents on this ticket">
+      <DropdownMenuContent
+        align="start"
+        className="ticket-agent-choices"
+        aria-label="Agents on this ticket"
+      >
         <DropdownMenuLabel>Agents on this ticket</DropdownMenuLabel>
         <DropdownMenuGroup>
           {requests.map((request) => (
