@@ -10,6 +10,7 @@ import { draftRetention, type DraftRetention } from "./api/attachments";
 import { isWorkspaceCode, toFailure } from "./api/bridge-failure";
 import { countsClient } from "./api/counts";
 import { RecoveryScreen } from "./recovery-screen";
+import { WindowBar } from "@/components/layout/WindowBar";
 import {
   clearWorkspaceFailure,
   getWorkspaceFailure,
@@ -213,11 +214,25 @@ const notYetStarted: DraftRecovery = {
 };
 
 /**
+ * Chooses between the app and the startup screens that replace it (recovery,
+ * and the upgrade wait). The window bar sits above that choice, so every one of
+ * them has it where the native bar is off, and it stays mounted across them.
+ */
+export function DraftRecoveryProvider({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <WindowBar />
+      <RecoveryHost>{children}</RecoveryHost>
+    </>
+  );
+}
+
+/**
  * Loads core recovery while the views mount. Editor hosts render behind a
  * DraftRecoveryGate, so they read recovered drafts only once loaded; all payloads
  * are workspace-local and backed up.
  */
-export function DraftRecoveryProvider({ children }: { children: ReactNode }) {
+function RecoveryHost({ children }: { children: ReactNode }) {
   const [recovery, setRecovery] = useState<{
     store: RecoveryStore | null;
     generation: number;
