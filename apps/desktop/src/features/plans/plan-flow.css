@@ -93,3 +93,30 @@
   height: 86px;
   width: 100%;
 }
+
+/* The Flow in the list pane's place: the Plan's compact header over the lanes. */
+.plan-flow-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  contain: inline-size layout style;
+}
+/* A ticket beside the Flow keeps its minimum width; the lanes share the rest
+   instead of scrolling sideways. */
+.plan-flow-pane[data-beside] .plan-flow-scroll {
+  padding-inline: 12px;
+  overflow-x: hidden;
+}
+.plan-flow-pane[data-beside] .plan-flow-lanes,
+.plan-flow-pane[data-beside] .plan-flow-lanes[data-has-later] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+.plan-flow-pane[data-beside] .plan-flow-lanes[data-has-later] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.plan-flow-pane[data-beside] .plan-flow-footer {
+  padding-inline: 12px;
+}

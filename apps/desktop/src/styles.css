@@ -2516,6 +2516,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   min-width: 0;
   overflow: hidden;
 }
+.ticket-list[hidden] {
+  display: none;
+}
 .ticket-list > :not(.ticket-scroll) {
   flex-shrink: 0;
 }
