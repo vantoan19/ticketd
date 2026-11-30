@@ -589,7 +589,15 @@ Fifth line.`);
 
 test("a reviewer can inspect the linked artifact, exact revision and reported checks", async () => {
   const user = userEvent.setup();
-  latest = update("Implemented the rail.\n\n- [ ] Windows smoke check");
+  latest = update(`Implemented the rail.
+
+## Open checks
+
+- [ ] Windows smoke check
+
+## Follow-up
+
+Notify the team.`);
   const commitHash = "719c0a3dde3f569193da2429e1a9d6148e1b2079";
   const pullRequest = "https://github.com/example/project/pull/23";
   const pr = evidenceRecord("pull_request", "PR #23", pullRequest);
@@ -614,7 +622,11 @@ test("a reviewer can inspect the linked artifact, exact revision and reported ch
   const card = within(
     await screen.findByRole("region", { name: "Ready for review" }),
   );
-  expect(await card.findByText("Windows smoke check")).toBeTruthy();
+  const openChecks = await card.findByRole("list", { name: "Open checks" });
+  expect(within(openChecks).getByText("Windows smoke check")).toBeTruthy();
+  expect(card.getAllByText("Windows smoke check")).toHaveLength(1);
+  expect(card.queryByRole("heading", { name: "Open checks" })).toBeNull();
+  expect(card.getByText("Notify the team.")).toBeTruthy();
   expect(card.getByRole("button", { name: "Move to Done" })).toBeTruthy();
   expect(card.getByRole("button", { name: "Send back" })).toBeTruthy();
   expect(card.getByRole("button", { name: "Acceptance 1 of 2" })).toBeTruthy();
@@ -647,6 +659,48 @@ test("a reviewer can inspect the linked artifact, exact revision and reported ch
       screen.getByRole("heading", { name: "Evidence 4" }),
     ),
   );
+});
+
+test("an explicit open check remains visible without evidence", async () => {
+  latest = update(`Implemented the rail.
+
+## Open checks
+
+- [x] Chromium smoke check
+- [ ] Run on [Windows](https://example.com/windows-test)
+
+## Follow-up
+
+- [ ] Notify the team`);
+  open();
+
+  const card = within(
+    await screen.findByRole("region", { name: "Ready for review" }),
+  );
+  const list = within(await card.findByRole("list", { name: "Open checks" }));
+  expect(list.getAllByRole("listitem")).toHaveLength(1);
+  expect(list.getByText("Run on Windows")).toBeTruthy();
+  expect(card.getByText("Chromium smoke check")).toBeTruthy();
+  expect(card.getByRole("link", { name: "Windows" })).toHaveProperty(
+    "href",
+    "https://example.com/windows-test",
+  );
+  expect(card.queryByRole("button", { name: /^Evidence/ })).toBeNull();
+  expect(card.getByText("Implemented the rail.")).toBeTruthy();
+  expect(card.getByRole("button", { name: "Send back" })).toBeTruthy();
+});
+
+test("ordinary report prose and checklist items do not become open checks", async () => {
+  latest = update("Windows verification is pending.\n\n- [ ] Run again");
+  open();
+
+  const card = within(
+    await screen.findByRole("region", { name: "Ready for review" }),
+  );
+  expect(
+    await card.findByText("Windows verification is pending."),
+  ).toBeTruthy();
+  expect(card.queryByRole("list", { name: "Open checks" })).toBeNull();
 });
 
 test.each([
