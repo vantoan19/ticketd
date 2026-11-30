@@ -300,7 +300,7 @@ impl CachedWatch {
     fn is_recent(&self, now: DateTime<Utc>) -> bool {
         self.problem.is_none()
             && self.observation.as_ref().is_some_and(|observed| {
-                now.signed_duration_since(observed.last_checked_at) < FOREGROUND_INTERVAL
+                (TimeDelta::zero()..FOREGROUND_INTERVAL).contains(&(now - observed.last_checked_at))
             })
     }
 }

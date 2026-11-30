@@ -67,7 +67,12 @@ impl Workspace {
             };
             let account = cache::Account::new(cache, workspace_id.clone(), fingerprint);
             let credential = account.credential_state()?;
-            if credential.revoked_at.is_some() || credential.hold(now).is_some() {
+            if credential.revoked_at.is_some()
+                || credential.hold(now).is_some()
+                || github
+                    .pull_request_retry_until(Some(&fingerprint))
+                    .is_some()
+            {
                 continue;
             }
             let mut contributes = false;

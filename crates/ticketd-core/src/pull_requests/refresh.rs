@@ -128,8 +128,8 @@ impl GithubPullRequestRefresher {
         on_progress: &dyn Fn(),
     ) -> Result<bool, Error> {
         let groups = scheduled_links(workspace, foreground)?;
-        let has_scheduled_links = !groups.is_empty();
-        if !has_scheduled_links && foreground.is_none() {
+        let has_credential_groups = !groups.is_empty();
+        if !has_credential_groups && foreground.is_none() {
             return Ok(false);
         }
         let workspace_id = embedded_attachments::workspace_id(&workspace.connection)?;
@@ -142,6 +142,9 @@ impl GithubPullRequestRefresher {
                 continue;
             };
             selected.insert(login.clone(), fingerprint);
+            if candidates.is_empty() {
+                continue;
+            }
             let scoped = self.with_budget(scoped, fingerprint);
             let scope = Scope {
                 cache: cache::Account::new(
@@ -188,7 +191,7 @@ impl GithubPullRequestRefresher {
             })
             .collect();
         let presented = controls.presented.entry(workspace_id).or_default();
-        let credential_changed = if has_scheduled_links {
+        let credential_changed = if has_credential_groups {
             let changed = presented
                 .selected
                 .as_ref()
@@ -305,16 +308,18 @@ type Candidates = BTreeMap<Option<String>, BTreeMap<GithubPullRequest, bool>>;
 fn scheduled_links(workspace: &Workspace, foreground: Option<&str>) -> Result<Candidates, Error> {
     workspace.read(|_| {
         let mut statement = workspace.connection.prepare(
-            "SELECT e.value, login.login, t.reference
+            "SELECT e.value, login.login, t.reference, t.status IN (?2, ?3, ?4)
                FROM evidence e JOIN tickets t ON t.id = e.ticket_id
                LEFT JOIN github_project_logins login ON login.project_id = t.project_id AND login.host = ?1
-              WHERE e.kind = 'pull_request' AND t.trashed = 0 AND t.status IN (?2, ?3, ?4)",
+              WHERE e.kind = 'pull_request' AND t.trashed = 0
+                AND (t.status IN (?2, ?3, ?4) OR t.reference = ?5)",
         )?;
         let mut rows = statement.query(params![
             PULL_REQUEST_HOST,
             Status::Todo.to_string(),
             Status::InProgress.to_string(),
             Status::InReview.to_string(),
+            foreground,
         ])?;
         let mut groups = Candidates::new();
         while let Some(row) = rows.next()? {
@@ -325,12 +330,16 @@ fn scheduled_links(workspace: &Workspace, foreground: Option<&str>) -> Result<Ca
             let pin: Option<String> = row.get(1)?;
             let reference: String = row.get(2)?;
             let visible = foreground == Some(reference.as_str());
-            groups
-                .entry(pin)
-                .or_default()
-                .entry(key)
-                .and_modify(|present| *present |= visible)
-                .or_insert(visible);
+            let eligible: bool = row.get(3)?;
+            let candidates = groups.entry(pin).or_default();
+            // A visible ticket still needs local account checks when its PRs
+            // refresh only on open or on demand.
+            if eligible {
+                candidates
+                    .entry(key)
+                    .and_modify(|present| *present |= visible)
+                    .or_insert(visible);
+            }
         }
         Ok(groups)
     })
@@ -472,10 +481,9 @@ impl GithubPullRequestRefresher {
         if needed.is_empty() {
             return Ok(false);
         }
-        if state
-            .revoked_at
-            .is_some_and(|revoked| started - revoked < PULL_REQUEST_BACKGROUND_INTERVAL)
-            && matches!(trigger, Trigger::Scheduled)
+        if state.revoked_at.is_some_and(|revoked| {
+            (TimeDelta::zero()..PULL_REQUEST_BACKGROUND_INTERVAL).contains(&(started - revoked))
+        }) && matches!(trigger, Trigger::Scheduled)
         {
             return Ok(false);
         }
@@ -496,7 +504,12 @@ impl GithubPullRequestRefresher {
                     apply_rate_limit(&mut watches[index].1.problem, retry);
                 }
             } else {
-                report_transient_problem(watches, needed, problem);
+                for index in needed {
+                    watches[index]
+                        .1
+                        .problem
+                        .get_or_insert_with(|| problem.clone());
+                }
             }
             return Ok(false);
         }
@@ -529,15 +542,12 @@ impl GithubPullRequestRefresher {
                     return scope.revoke(watches, attempt, now);
                 }
                 let retry = retry_at(Some(&problem));
-                let mut changed = scope.cache.remember_hold(
+                let changed = scope.cache.remember_hold(
                     retry,
                     retry.is_none().then_some(now + VERIFICATION_RETRY_INTERVAL),
                 )?;
-                if retry.is_some() {
-                    scope.cache.reload(watches, scope.pin, now)?;
-                } else {
-                    changed |= report_transient_problem(watches, needed, problem);
-                }
+                // Present the hold alongside any access result saved during verification.
+                scope.cache.reload(watches, scope.pin, now)?;
                 return Ok(changed);
             }
         };
@@ -645,23 +655,6 @@ impl GithubPullRequestRefresher {
         }
         Ok(changed)
     }
-}
-
-fn report_transient_problem(
-    watches: &mut [(GithubPullRequest, CachedWatch)],
-    needed: impl IntoIterator<Item = usize>,
-    problem: GithubPullRequestProblem,
-) -> bool {
-    // Preserve each PR's last attempt so due watches can run when the hold ends.
-    let mut changed = false;
-    for index in needed {
-        let (_, cached) = &mut watches[index];
-        if cached.problem.is_none() {
-            changed |= cached.observation.is_some();
-            cached.problem = Some(problem.clone());
-        }
-    }
-    changed
 }
 
 fn revision_changed(cached: &CachedWatch, next: &super::GithubPullRequestObservation) -> bool {

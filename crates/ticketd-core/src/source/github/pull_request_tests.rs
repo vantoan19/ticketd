@@ -674,6 +674,9 @@ fn github_with_switching_active_credential(original: &'static str) -> GithubConn
 fn ticket_attention_counts_distinct_current_prs_with_one_credential_recheck() {
     use chrono::{TimeDelta, Utc};
 
+    use super::api::Operation;
+    use crate::GithubPullRequestProblem;
+
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
     let first = linked_ticket(&mut workspace);
@@ -718,16 +721,27 @@ fn ticket_attention_counts_distinct_current_prs_with_one_credential_recheck() {
 
     let credential_reads = std::sync::Arc::new(AtomicUsize::new(0));
     let counted = credential_reads.clone();
-    let cached = GithubConnector::using_api(
-        DEFAULT_API_URL.into(),
-        Api::new(
-            move |_, _, _| {
-                counted.fetch_add(1, Ordering::Relaxed);
-                Ok(Secret::new("reader-token"))
-            },
-            Offline,
-        ),
+    let api = Api::new(
+        move |_, _, _| {
+            counted.fetch_add(1, Ordering::Relaxed);
+            Ok(Secret::new("reader-token"))
+        },
+        |request: &HttpRequest| {
+            // The only allowed transport call seeds a pause without writing a cache hold.
+            assert!(request.url.ends_with("/graphql") && request.body.is_none());
+            Ok(HttpResponse {
+                status: 200,
+                headers: [
+                    ("date".into(), "Sun, 06 Nov 1994 08:49:37 GMT".into()),
+                    ("x-ratelimit-remaining".into(), "0".into()),
+                    ("x-ratelimit-reset".into(), "784112377".into()),
+                ]
+                .into(),
+                ..Default::default()
+            })
+        },
     );
+    let cached = GithubConnector::using_api(DEFAULT_API_URL.into(), api.clone());
     let now = Utc::now();
     let scope = [
         first.reference.clone(),
@@ -764,6 +778,31 @@ fn ticket_attention_counts_distinct_current_prs_with_one_credential_recheck() {
     assert!(
         workspace
             .read_ticket_pull_request_attention(&scope, now, &github("other-token", Offline))
+            .unwrap()
+            .is_empty()
+    );
+
+    api.request(
+        "github.com",
+        &format!("{DEFAULT_API_URL}/graphql"),
+        Operation::GraphQl,
+        None,
+        None,
+    )
+    .unwrap();
+    let watches = workspace
+        .read_linked_pull_requests(&first.reference, GithubPullRequestRead::Cached, &cached)
+        .unwrap();
+    assert!(watches.iter().any(|watch| {
+        watch.observation.is_some()
+            && matches!(
+                watch.problem,
+                Some(GithubPullRequestProblem::RateLimited { .. })
+            )
+    }));
+    assert!(
+        workspace
+            .read_ticket_pull_request_attention(&scope, now, &cached)
             .unwrap()
             .is_empty()
     );
@@ -828,6 +867,20 @@ fn saved_links_observe_a_private_fork_pr_and_reopen_only_for_the_verified_creden
         )
         .unwrap();
     assert!(other_account[0].observation.is_none());
+
+    let rolled_back = snapshot.last_checked_at - TimeDelta::hours(1);
+    let reopened = GithubPullRequestRefresher::new(move || rolled_back)
+        .read_ticket(
+            &workspace,
+            &ticket.reference,
+            GithubPullRequestRead::IfStale,
+            &github("verified-credential", PrivatePullRequest),
+        )
+        .unwrap();
+    assert_eq!(
+        reopened[0].observation.as_ref().unwrap().last_checked_at,
+        rolled_back,
+    );
 }
 
 #[test]
@@ -1562,11 +1615,23 @@ fn a_local_primary_pause_cannot_replace_an_in_flight_pull_request_read() {
 }
 
 #[test]
-fn a_paused_read_returns_a_newer_pull_request_access_denial() {
+fn a_paused_or_failed_verification_returns_a_newer_pull_request_access_denial() {
     use super::api::{Operation, RequestError};
     use crate::{GithubPullRequestProblem, source::SourceError};
 
-    for pause_verification in [false, true] {
+    for verification_response in [
+        None,
+        Some(HttpResponse {
+            status: 403,
+            headers: [("retry-after".into(), "60".into())].into(),
+            ..Default::default()
+        }),
+        // A successful HTTP response without a user payload fails verification.
+        Some(HttpResponse {
+            status: 200,
+            ..Default::default()
+        }),
+    ] {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("work.sqlite3");
         let mut workspace = Workspace::open(&path).unwrap();
@@ -1583,15 +1648,12 @@ fn a_paused_read_returns_a_newer_pull_request_access_denial() {
                 ..Default::default()
             })
         });
+        let limit_graphql = verification_response.is_none();
         let (transport, verifying, release) =
             pause_response("/user", move |request: &HttpRequest| {
                 if request.url.ends_with("/user") {
-                    if pause_verification {
-                        return Ok(HttpResponse {
-                            status: 403,
-                            headers: [("retry-after".into(), "60".into())].into(),
-                            ..Default::default()
-                        });
+                    if let Some(response) = &verification_response {
+                        return Ok(response.clone());
                     }
                     return PrivatePullRequest.send(request, Duration::ZERO);
                 }
@@ -1622,7 +1684,7 @@ fn a_paused_read_returns_a_newer_pull_request_access_denial() {
                 )
             });
             verifying.recv_timeout(Duration::from_secs(10)).unwrap();
-            if !pause_verification {
+            if limit_graphql {
                 let quota = api.request(
                     "github.com",
                     &format!("{DEFAULT_API_URL}/graphql"),
@@ -1780,6 +1842,83 @@ fn a_primary_pause_preserves_access_denials_for_unattempted_pull_requests() {
         assert!(recovered[2].problem.is_none());
         assert_ne!(recovered[2].attempt_order, original.attempt_order);
     }
+}
+
+#[test]
+fn a_finished_ticket_revalidates_the_visible_credential_without_contacting_github() {
+    use std::sync::atomic::AtomicBool;
+
+    use crate::{Status, TicketPatch};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("work.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                status: Some(Status::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let switched = Arc::new(AtomicBool::new(false));
+    let selected = Arc::clone(&switched);
+    let connector = GithubConnector::using_api(
+        DEFAULT_API_URL.into(),
+        Api::new(
+            move |_, _, _| {
+                Ok(Secret::new(if selected.load(Ordering::Relaxed) {
+                    "finished-other-account"
+                } else {
+                    "finished-initial-account"
+                }))
+            },
+            Offline,
+        ),
+    );
+    let refresher = GithubPullRequestRefresher::new(Utc::now);
+    let tick = || {
+        refresher
+            .tick(&workspace, Some(&ticket.reference), &connector)
+            .unwrap()
+    };
+    let cached = || {
+        refresher
+            .read_ticket(
+                &workspace,
+                &ticket.reference,
+                GithubPullRequestRead::Cached,
+                &connector,
+            )
+            .unwrap()
+            .remove(0)
+    };
+
+    assert!(!tick());
+    assert!(!path.with_extension("sqlite3.pull-requests").exists());
+    let online = github("finished-initial-account", PrivatePullRequest);
+    refresher
+        .read_ticket(
+            &workspace,
+            &ticket.reference,
+            GithubPullRequestRead::Refresh,
+            &online,
+        )
+        .unwrap();
+    assert!(cached().observation.is_some());
+    assert!(!tick());
+
+    switched.store(true, Ordering::Relaxed);
+    assert!(tick(), "the changed credential must notify Evidence");
+    assert!(
+        !tick(),
+        "the same credential must not notify Evidence again"
+    );
+    let isolated = cached();
+    assert!(isolated.observation.is_none());
+    assert!(isolated.attempt_order.is_none());
 }
 
 #[test]
@@ -2513,8 +2652,22 @@ fn a_later_revocation_hides_cached_observations_after_the_clock_moves_back() {
     assert!(hidden.observation.is_none());
     assert_eq!(hidden.problem, Some(GithubPullRequestProblem::GithubSignIn));
 
+    let during_cooldown = revoked_at + TimeDelta::seconds(10);
+    let paused = GithubPullRequestRefresher::new(move || during_cooldown);
+    assert!(
+        !paused
+            .tick(
+                &workspace,
+                None,
+                &github("revoked-after-clock-rollback", Offline),
+            )
+            .unwrap()
+    );
+
     let recovered_at = revoked_at - TimeDelta::minutes(1);
-    let recovered = read(recovered_at, GithubPullRequestRead::Refresh, &online);
+    let refresher = GithubPullRequestRefresher::new(move || recovered_at);
+    assert!(refresher.tick(&workspace, None, &online).unwrap());
+    let recovered = read(recovered_at, GithubPullRequestRead::Cached, &online);
     assert_eq!(recovered.problem, None);
     assert_eq!(recovered.observation.unwrap().last_checked_at, recovered_at);
 }
