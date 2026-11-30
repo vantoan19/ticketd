@@ -146,7 +146,7 @@ export function TicketAgentPicker({
       </Tooltip>
       <DropdownMenuContent
         align="start"
-        className="ticket-agent-choices"
+        className="w-70 max-w-(--radix-dropdown-menu-content-available-width)"
         aria-label="Agents on this ticket"
       >
         <DropdownMenuLabel>Agents on this ticket</DropdownMenuLabel>

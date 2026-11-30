@@ -626,6 +626,9 @@ fn document_context_links(
                         source_trashed: false,
                         target_trashed: false,
                         explicit: !spec,
+                        origin: None,
+                        link_origin: None,
+                        target_created_at: None,
                     });
                 }
             }

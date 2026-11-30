@@ -1038,7 +1038,9 @@ function RecoveredActivity({
             label={
               updateAuthor(item.note)
                 ? `Update by ${updateAuthor(item.note)}`
-                : "Update"
+                : wasEdited(item.note) || item.note.origin
+                  ? "Update"
+                  : "Update by you"
             }
             tabIndex={
               active && item.note.id === targetId && targetNote?.id === targetId
