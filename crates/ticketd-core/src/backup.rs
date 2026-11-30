@@ -64,20 +64,28 @@ pub(crate) fn lock_file(path: &Path) -> Result<File, Error> {
 /// Copies `source` into `destination`, which is left a single file whatever the
 /// journal mode of `source`: the copy takes its header, WAL flag included.
 pub(crate) fn copy(source: &Connection, destination: &mut Connection) -> Result<(), Error> {
-    copy_metered(source, destination, None)
+    copy_metered(source, destination, None, false)
 }
 
-/// [`copy`], counting the database bytes copied into `meter`.
+/// [`copy`], counting the database bytes copied into `meter`. The pause between small steps lets
+/// other connections write meanwhile; `exclusive` is for a caller that holds the Workspace
+/// exclusively, so nothing can write and the copy runs in large steps without pausing.
 fn copy_metered(
     source: &Connection,
     destination: &mut Connection,
     meter: Option<&Meter<'_>>,
+    exclusive: bool,
 ) -> Result<(), Error> {
+    let (pages_per_step, pause) = if exclusive {
+        (2000, Duration::ZERO)
+    } else {
+        (100, Duration::from_millis(25))
+    };
     let page_size = database_page_size(source)?;
     let backup = Backup::new(source, destination)?;
     let mut copied_pages = 0;
     loop {
-        let step = backup.step(100)?;
+        let step = backup.step(pages_per_step)?;
         let progress = backup.progress();
         #[cfg(test)]
         tests::after_copy_step(progress);
@@ -89,7 +97,7 @@ fn copy_metered(
         if step == rusqlite::backup::StepResult::Done {
             break;
         }
-        std::thread::sleep(Duration::from_millis(25));
+        std::thread::sleep(pause);
     }
     drop(backup);
     crate::session::single_file(destination)
@@ -295,7 +303,14 @@ pub(crate) fn save_snapshot_packed(
         snapshot.query_row("SELECT count(*) FROM main.sqlite_schema", [], |_| Ok(()))?;
         let files = crate::backup_archive::retained_file_inventory(root)?;
         drop(barrier);
-        copy_metered(snapshot, &mut destination, meter)?;
+        // The copy saved before a migration is made while the migration holds the Workspace
+        // exclusively (see `Workspace::open_within`).
+        copy_metered(
+            snapshot,
+            &mut destination,
+            meter,
+            matches!(packing, Packing::Linked),
+        )?;
         Ok(files)
     })?;
     if check_schema {
