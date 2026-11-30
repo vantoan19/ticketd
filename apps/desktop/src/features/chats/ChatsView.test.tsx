@@ -1171,7 +1171,13 @@ test("New Chat keeps a pending first message and its retry identity across navig
   noButton("Remove first.txt");
 });
 
-test.each(["retry", "send unchanged", "send an edit", "choose another folder"])(
+test.each([
+  "retry",
+  "retry after a lost reply",
+  "send unchanged",
+  "send an edit",
+  "choose another folder",
+])(
   "New Chat keeps the draft after a worktree launch failure and can %s",
   async (action) => {
     const client = await open(one({ id: "c1", title: "Limiter" }));
@@ -1199,6 +1205,8 @@ test.each(["retry", "send unchanged", "send an edit", "choose another folder"])(
       )
       .mockImplementationOnce(async (request) => {
         await canRetry;
+        if (action === "retry after a lost reply")
+          throw new ChatError("contact_lost", "The retry reply was lost.");
         return createChat(request);
       });
 
@@ -1260,19 +1268,32 @@ test.each(["retry", "send unchanged", "send an edit", "choose another folder"])(
       );
     }
     if (action === "send an edit") type("An edited prompt", description);
-    fireEvent.click(action === "retry" ? retry : button("Send"));
+    const exactRetry =
+      action === "retry" || action === "retry after a lost reply";
+    fireEvent.click(exactRetry ? retry : button("Send"));
     if (action !== "choose another folder") {
       expect(screen.getByText("Starting the Chat…")).toBeTruthy();
     }
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     await act(async () => releaseRetry());
+    if (action === "retry after a lost reply") {
+      const again = await screen.findByRole("button", { name: "Retry" });
+      expect(button(`Folder: ${prepared}`).textContent).toContain("experiment");
+      expect(composer(description)).toHaveProperty(
+        "value",
+        "First prompt stays",
+      );
+      fireEvent.click(again);
+    }
     await screen.findByRole("heading", {
       name:
         action === "send an edit" ? "An edited prompt" : "First prompt stays",
     });
     const sent = create.mock.calls[1]?.[0];
-    if (action === "retry" || action === "send unchanged") {
+    if (exactRetry || action === "send unchanged") {
       expect(sent).toEqual(create.mock.calls[0]?.[0]);
+      if (action === "retry after a lost reply")
+        expect(create.mock.calls[2]?.[0]).toEqual(sent);
     } else {
       expect(sent?.new_worktree).toBeUndefined();
       expect(sent?.command_id).not.toBe(create.mock.calls[0]?.[0]?.command_id);

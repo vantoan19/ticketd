@@ -553,10 +553,12 @@ export function NewChat({
       )
         onCreated(created.chat_id);
     } catch (reason) {
+      const prepared =
+        reason instanceof ChatError ? reason.preparedWorktree : undefined;
       draft.setPendingCreate({
         ...pending,
-        preparedWorktree:
-          reason instanceof ChatError ? reason.preparedWorktree : undefined,
+        // An interrupted retry can lose its reply after the checkout was saved.
+        preparedWorktree: prepared ?? pending.preparedWorktree,
         failure: describeFailure(reason, "start the Chat", {
           readable: Boolean(request.new_worktree || request.worktree_id),
         }),
