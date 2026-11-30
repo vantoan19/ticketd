@@ -155,7 +155,7 @@ fn removal_keeps_the_branch_and_retires_the_checkout_from_storage() {
 }
 
 fn chat_in_worktree(workspace: &mut Workspace, checkout: &ManagedWorktree) -> ticketd_core::Chat {
-    workspace
+    let chat = workspace
         .create_chat_for_first_message_in_worktree(
             "first-chat",
             NewChat {
@@ -170,7 +170,11 @@ fn chat_in_worktree(workspace: &mut Workspace, checkout: &ManagedWorktree) -> ti
             &[],
             checkout.id,
         )
-        .unwrap()
+        .unwrap();
+    workspace
+        .save_chat_input(None, &chat.id, "First input")
+        .unwrap();
+    chat
 }
 
 #[test]
@@ -212,9 +216,6 @@ fn portable_export_keeps_chat_history_and_omits_managed_checkout_metadata() {
     let temp = TempDir::new().unwrap();
     let (mut workspace, source, checkout) = removal_fixture(&temp);
     let chat = chat_in_worktree(&mut workspace, &checkout);
-    workspace
-        .save_chat_input(None, &chat.id, "First input")
-        .unwrap();
 
     let portable = workspace.export().unwrap();
     assert_eq!(portable["chats"][0]["id"], chat.id);
