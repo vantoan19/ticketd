@@ -2733,3 +2733,56 @@ esac
         String::from_utf8_lossy(&output.stderr),
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn cancelling_login_probe_closes_stdin_and_kills_a_hanging_child() {
+    use std::sync::Arc;
+    use tokio::io::{AsyncBufReadExt, BufReader, duplex};
+    use tokio::sync::Notify;
+
+    use crate::ADAPTER_CLOSE_TIMEOUT;
+    use crate::stdio::{ChildProcess, Io};
+
+    struct HangingChild(Arc<Notify>);
+
+    #[async_trait::async_trait]
+    impl ChildProcess for HangingChild {
+        async fn wait(&mut self) -> Option<i32> {
+            std::future::pending().await
+        }
+
+        async fn kill(&mut self) {
+            self.0.notify_one();
+        }
+    }
+
+    let killed = Arc::new(Notify::new());
+    let (stdin, from_adapter) = duplex(64 * 1024);
+    let (_keep_stdout_open, stdout) = duplex(64 * 1024);
+    let io = Io {
+        stdin: Box::new(stdin),
+        stdout: Box::new(stdout),
+        stderr: None,
+        child: Box::new(HangingChild(Arc::clone(&killed))),
+    };
+
+    let mut from_adapter = BufReader::new(from_adapter);
+    let probe = Box::pin(runtime::probe_login(io));
+    let mut line = String::new();
+    tokio::select! {
+        _ = probe => panic!("probe should wait for initialize reply"),
+        read = from_adapter.read_line(&mut line) => {
+            assert!(read.unwrap() > 0, "initialize frame was sent");
+        }
+    }
+
+    // Dropping the probe future cancels it; stdin closes and the hanging child is killed.
+    line.clear();
+    assert_eq!(from_adapter.read_line(&mut line).await.unwrap(), 0);
+    tokio::time::timeout(
+        ADAPTER_CLOSE_TIMEOUT + Duration::from_secs(1),
+        killed.notified(),
+    )
+    .await
+    .expect("hanging child should be killed after probe cancellation");
+}

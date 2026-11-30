@@ -1133,6 +1133,28 @@ fn opening_setting_problem(setting: SettingKey, outcome: SettingOutcome) -> Prob
     problem(kind, reason)
 }
 
+/// Ensures a cancelled login probe still closes stdin and tears down the child process.
+struct CloseOnCancel(Option<Arc<Connection<Session>>>);
+
+impl Drop for CloseOnCancel {
+    fn drop(&mut self) {
+        if let Some(connection) = self.0.take() {
+            connection.close_on_drop();
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    connection
+                        .close(
+                            ADAPTER_CLOSE_TIMEOUT,
+                            "Antigravity ACP",
+                            "tools it started may still be running",
+                        )
+                        .await;
+                });
+            }
+        }
+    }
+}
+
 /// Probes Antigravity sign-in over ACP (`initialize` then `session/list`) without
 /// starting a session or reading private credentials. The process is closed afterwards.
 pub(super) async fn probe_login(io: Io) -> LoginState {
@@ -1146,6 +1168,7 @@ pub(super) async fn probe_login(io: Io) -> LoginState {
             reply_timeout: CHECK_TIMEOUT,
         },
     );
+    let mut guard = CloseOnCancel(Some(Arc::clone(&connection)));
     let read = async {
         let hello = acp::InitializeRequest::new(ProtocolVersion::V1).client_info(
             acp::Implementation::new("ticketd", env!("CARGO_PKG_VERSION")),
@@ -1186,13 +1209,15 @@ pub(super) async fn probe_login(io: Io) -> LoginState {
     let login = timeout(CHECK_TIMEOUT, read)
         .await
         .unwrap_or(LoginState::Unknown);
-    connection
-        .close(
-            ADAPTER_CLOSE_TIMEOUT,
-            "Antigravity ACP",
-            "tools it started may still be running",
-        )
-        .await;
+    if let Some(connection) = guard.0.take() {
+        connection
+            .close(
+                ADAPTER_CLOSE_TIMEOUT,
+                "Antigravity ACP",
+                "tools it started may still be running",
+            )
+            .await;
+    }
     login
 }
 
