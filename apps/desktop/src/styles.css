@@ -4922,3 +4922,31 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
     white-space: nowrap;
   }
 }
+
+/* Workspace upgrade wait: the recovery screen's column with a steps card. */
+.recovery-screen[data-leaving] {
+  opacity: 0;
+  transition: opacity var(--dur-exit) var(--ease-in);
+}
+.upgrade-steps {
+  margin-top: 24px;
+  align-self: stretch;
+}
+.upgrade-step-trail {
+  display: flex;
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-items: center;
+  align-self: center;
+  gap: 8px;
+}
+.upgrade-step-percent {
+  min-width: 4ch;
+  text-align: right;
+}
+.upgrade-waiting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 24px;
+}
