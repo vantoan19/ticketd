@@ -968,9 +968,10 @@ async fn ask_options(
     }
 }
 
-/// Sign-in as Claude Code describes its account (`AccountInfo`): a subscription is
-/// signed in; an API key or another provider bills elsewhere. Anything else is not
-/// a verdict.
+/// Sign-in as Claude Code describes its account (`AccountInfo`): a subscription or
+/// OAuth token is signed in; an API key or another provider bills elsewhere;
+/// `token_source: "none"` with neither subscription nor API key is signed out.
+/// Anything else is not a verdict.
 pub(super) fn account_login(account: &Value) -> LoginState {
     let field = |name: &str| account[name].as_str().filter(|value| !value.is_empty());
     if field("api_provider").is_some_and(|provider| provider != "firstParty") {
@@ -981,6 +982,13 @@ pub(super) fn account_login(account: &Value) -> LoginState {
     }
     if field("api_key_source").is_some_and(|source| source != "none") {
         return LoginState::NonSubscription;
+    }
+    if let Some(source) = field("token_source") {
+        return if source == "none" {
+            LoginState::SignedOut
+        } else {
+            LoginState::SignedIn
+        };
     }
     LoginState::Unknown
 }

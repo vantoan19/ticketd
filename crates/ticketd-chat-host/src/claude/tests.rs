@@ -1108,7 +1108,48 @@ fn sign_in_is_read_from_how_claude_code_describes_its_account() {
         LoginState::SignedIn
     );
     assert_eq!(
-        login(json!({"api_key_source": "ANTHROPIC_API_KEY"})),
+        login(json!({
+            "subscription_type": "Claude Max",
+            "token_source": null,
+            "api_key_source": null,
+            "api_provider": "firstParty"
+        })),
+        LoginState::SignedIn
+    );
+    assert_eq!(
+        login(json!({
+            "subscription_type": null,
+            "token_source": "CLAUDE_CODE_OAUTH_TOKEN",
+            "api_key_source": null,
+            "api_provider": "firstParty"
+        })),
+        LoginState::SignedIn
+    );
+    assert_eq!(
+        login(json!({
+            "subscription_type": null,
+            "token_source": "none",
+            "api_key_source": null,
+            "api_provider": "firstParty"
+        })),
+        LoginState::SignedOut
+    );
+    assert_eq!(
+        login(json!({
+            "subscription_type": null,
+            "token_source": "none",
+            "api_key_source": "none",
+            "api_provider": "firstParty"
+        })),
+        LoginState::SignedOut
+    );
+    assert_eq!(
+        login(json!({
+            "subscription_type": null,
+            "token_source": "none",
+            "api_key_source": "ANTHROPIC_API_KEY",
+            "api_provider": "firstParty"
+        })),
         LoginState::NonSubscription
     );
     assert_eq!(
@@ -1116,6 +1157,7 @@ fn sign_in_is_read_from_how_claude_code_describes_its_account() {
         LoginState::NonSubscription
     );
     assert_eq!(login(Value::Null), LoginState::Unknown);
+    assert_eq!(login(json!({})), LoginState::Unknown);
 }
 
 #[test]
