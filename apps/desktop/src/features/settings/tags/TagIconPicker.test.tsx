@@ -172,12 +172,62 @@ test("Escape closes only the picker and returns focus to the Icon button", async
   expect(onKeyDown.mock.calls[0]?.[0].defaultPrevented).toBe(true);
 });
 
-test("No icon clears and Upload image closes the picker before asking for a file", async () => {
-  const { onPick, onUpload } = await opened({ kind: "image", png: "AAAA" });
-  fireEvent.click(screen.getByRole("button", { name: "Replace image…" }));
-  expect(onUpload).toHaveBeenCalledOnce();
-  expect(screen.queryByLabelText("Search icons")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /^Icon: / }));
-  fireEvent.click(await screen.findByRole("button", { name: "No icon" }));
+test("No icon clears the icon", async () => {
+  const { onPick } = await opened({ kind: "builtin", glyph: "bug" });
+  fireEvent.click(screen.getByRole("button", { name: "No icon" }));
   expect(onPick).toHaveBeenCalledExactlyOnceWith(null);
+  expect(screen.queryByLabelText("Search icons")).toBeNull();
+});
+
+test("Upload image closes the picker and returns focus before the file chooser opens", async () => {
+  const { onUpload } = await opened({ kind: "image", png: "AAAA" });
+  const seen: { open: boolean; focus: Element | null }[] = [];
+  onUpload.mockImplementation(() =>
+    seen.push({
+      open: screen.queryByLabelText("Search icons") !== null,
+      focus: document.activeElement,
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Replace image…" }));
+  expect(onUpload).not.toHaveBeenCalled(); // not in the click's own tick
+  await vi.waitFor(() => expect(onUpload).toHaveBeenCalledOnce());
+  expect(seen).toEqual([
+    { open: false, focus: screen.getByRole("button", { name: /^Icon: / }) },
+  ]);
+});
+
+test("a glyph name this version cannot draw opens with nothing highlighted and Enter does nothing", async () => {
+  const { onPick, search } = await opened({
+    kind: "builtin",
+    glyph: "satellite_dish",
+  });
+  expect(highlighted()).toEqual([]);
+  expect(
+    screen
+      .getAllByRole("option")
+      .filter((option) => option.getAttribute("aria-checked") === "true"),
+  ).toEqual([]);
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(onPick).not.toHaveBeenCalled();
+});
+
+test("the picker scrolls to the checked glyph once, not again as the highlight moves or the search changes", async () => {
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  // Opening centres the checked cell; cmdk's own nearest-scrolls follow the highlight.
+  const checkedScrolls = () =>
+    scroll.mock.calls.filter(
+      ([options], call) =>
+        (options as ScrollIntoViewOptions | undefined)?.block === "center" &&
+        (scroll.mock.contexts[call] as Element).getAttribute("aria-checked") ===
+          "true",
+    ).length;
+  const { search } = await opened({ kind: "builtin", glyph: "bug" });
+  await vi.waitFor(() => expect(checkedScrolls()).toBe(1));
+  fireEvent.pointerMove(screen.getByRole("option", { name: "Flag" }));
+  fireEvent.keyDown(search, { key: "ArrowRight" });
+  fireEvent.keyDown(search, { key: "ArrowRight" });
+  fireEvent.change(search, { target: { value: "bug" } });
+  fireEvent.change(search, { target: { value: "" } });
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  expect(checkedScrolls()).toBe(1);
 });

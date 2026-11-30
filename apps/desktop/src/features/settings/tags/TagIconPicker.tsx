@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useCallback, useRef, useState, type KeyboardEvent } from "react";
 import { Ban, Check, ChevronDown, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -120,6 +120,18 @@ export function TagIconPicker({
   const [query, setQuery] = useState("");
   const current = tag.icon?.kind === "builtin" ? tag.icon.glyph : null;
   const [active, setActive] = useState(current ?? NOTHING);
+  // Upload image… opens the file chooser only after focus is back on the Icon button.
+  const uploadAfterClose = useRef(false);
+  // The current glyph can be far down the grid: open with it in view. A stable
+  // ref runs once as the picker mounts, so moving the highlight never scrolls back.
+  const showChecked = useCallback((root: HTMLDivElement | null) => {
+    if (root)
+      requestAnimationFrame(() =>
+        root
+          .querySelector('[cmdk-item][aria-checked="true"]')
+          ?.scrollIntoView({ block: "center" }),
+      );
+  }, []);
   const label =
     tag.icon?.kind === "image"
       ? "Uploaded image"
@@ -160,19 +172,17 @@ export function TagIconPicker({
         variant="form-footer"
         className="w-80"
         aria-label="Icon"
+        onCloseAutoFocus={() => {
+          if (!uploadAfterClose.current) return;
+          uploadAfterClose.current = false;
+          // Radix focuses the trigger right after this handler returns.
+          setTimeout(onUpload, 0);
+        }}
       >
         <div className="tag-icon-body p-1 pb-0">
           <Command
             label="Icons"
-            // The current glyph can be far down the grid: open with it in view.
-            ref={(root: HTMLDivElement | null) => {
-              if (root)
-                requestAnimationFrame(() =>
-                  root
-                    .querySelector('[cmdk-item][aria-checked="true"]')
-                    ?.scrollIntoView({ block: "center" }),
-                );
-            }}
+            ref={showChecked}
             value={active}
             onValueChange={setActive}
             onKeyDown={(event) => moveInGrid(event, setActive)}
@@ -239,8 +249,8 @@ export function TagIconPicker({
           <PopoverFooterRow
             action
             onClick={() => {
+              uploadAfterClose.current = true;
               setOpen(false);
-              onUpload();
             }}
           >
             <Upload aria-hidden className="text-muted-foreground" />

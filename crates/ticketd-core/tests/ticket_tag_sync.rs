@@ -2075,3 +2075,36 @@ fn moving_a_competing_value_withdraws_only_its_obsolete_group_review() {
     );
     assert!(laptop.sync_status().unwrap().needs_review.is_empty());
 }
+
+#[test]
+fn a_synced_tag_record_with_a_malformed_glyph_is_rejected_and_an_unknown_one_is_kept() {
+    use ticketd_core::{
+        SyncRecord,
+        sync::remote::{RemoteKey, RemoteKind},
+    };
+
+    let mut devices = Devices::new(&["Studio"]);
+    let studio = &mut devices.workspaces[0];
+    let ticket = studio.create_ticket("Fix Settings").unwrap();
+    studio.add_tag(&ticket.reference, "bug").unwrap();
+    let tag = studio.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    let icon = TicketTagIcon::Builtin {
+        glyph: TicketTagGlyph::new("bug").unwrap(),
+    };
+    studio.update_ticket_tag_icon(&tag.id, Some(&icon)).unwrap();
+    devices.sync(0);
+
+    let key = RemoteKey::new(RemoteKind::TicketTagAppearance, &tag.id);
+    let (_, bytes) = devices.desks.file(&key);
+    let file = String::from_utf8(bytes).unwrap();
+    let glyph =
+        |name: &str| file.replace(r#"\"glyph\":\"bug\""#, &format!(r#"\"glyph\":\"{name}\""#));
+    for name in ["Bad-Name", "", &"a".repeat(65)] {
+        assert!(
+            SyncRecord::parse(&glyph(name)).is_err(),
+            "glyph {name:?} must reject the record"
+        );
+    }
+    // A name a newer version added is kept, to be drawn as a plain tag.
+    assert!(SyncRecord::parse(&glyph("satellite_dish")).is_ok());
+}
