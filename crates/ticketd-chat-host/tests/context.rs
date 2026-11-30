@@ -146,6 +146,8 @@ fn the_reference_names_current_records_and_how_to_fetch_them_without_their_conte
 fn a_chat_without_links_still_gets_the_operating_guidance() {
     let block = context::agent_context(&cli(), "claude-code", &[]);
     assert!(block.contains("`ticketd skills get chat`"), "{block}");
+    assert!(block.contains("Follow the Chat's workflow guide and the current topic instructions for tracking work, reporting and updating tickets."), "{block}");
+    assert!(block.contains("`--agent claude-code`"), "{block}");
     assert!(
         block.contains("Before working on tickets, updates, Documents, files, evidence or Plans, run `ticketd instructions <topic>`."),
         "{block}"
