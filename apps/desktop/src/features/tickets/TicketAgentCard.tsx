@@ -87,6 +87,7 @@ export function TicketAgentCard({
               decorative
             />
             {tracked.work.task} · Working
+            {tracked.work.unidentified_sub_agent && " · Sub-agent unidentified"}
             <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
           </Button>
         ) : (

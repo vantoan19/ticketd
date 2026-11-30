@@ -649,9 +649,12 @@ test("a reviewer can inspect the linked artifact, exact revision and reported ch
   );
 });
 
-test.each(["working", "interrupted"] as const)(
+test.each([
+  ["working", true],
+  ["interrupted", false],
+] as const)(
   "the review stays actionable when a separate worker is %s",
-  async (state) => {
+  async (state, unidentified) => {
     latest = update("Started the Windows smoke check.");
     const result = {
       ...update("The sign-in result passed in Chromium."),
@@ -677,7 +680,7 @@ test.each(["working", "interrupted"] as const)(
               id: "check-traces",
               task: "Compare traces",
               state,
-              unidentified_sub_agent: false,
+              unidentified_sub_agent: unidentified,
             },
           },
         ],
@@ -698,11 +701,12 @@ test.each(["working", "interrupted"] as const)(
       "disabled",
       false,
     );
-    expect(
-      screen.getByRole("region", {
-        name: state === "working" ? "Working" : "Interrupted",
-      }).textContent,
-    ).toContain("Compare traces");
+    const worker = screen.getByRole("region", {
+      name: state === "working" ? "Working" : "Interrupted",
+    });
+    expect(worker.textContent).toContain("Compare traces");
+    if (unidentified)
+      expect(worker.textContent).toContain("Sub-agent unidentified");
   },
 );
 

@@ -129,66 +129,64 @@ function ReviewEvidence({
             <ChevronDown aria-hidden="true" data-icon="inline-end" />
           </Button>
         </PopoverTrigger>
-        <PopoverContent
-          align="end"
-          aria-labelledby={title}
-          className="grid gap-2"
-        >
-          <PopoverTitle id={title}>Review evidence</PopoverTitle>
-          <ul className="grid gap-1">
-            {items.map((item, index) => {
-              const Icon = evidenceIcons[item.kind];
-              const url = /^https:\/\/\S+$/.test(item.value);
-              return (
-                <li key={item.id}>
-                  {index > 0 && <Separator />}
-                  <div className="flex items-start gap-2 py-1">
-                    <Icon
-                      aria-hidden="true"
-                      className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
-                    />
-                    <div className="min-w-0 grow wrap-anywhere">
-                      {url ? (
-                        <SourceLink url={item.value}>{item.name}</SourceLink>
-                      ) : (
-                        <>
-                          <p>{item.name}</p>
-                          <p className="ticket-decision-byline whitespace-pre-wrap">
-                            {item.kind === "verification" ? (
-                              item.value
-                            ) : (
-                              <code>{item.value}</code>
-                            )}
-                          </p>
-                        </>
+        <PopoverContent align="end" aria-labelledby={title}>
+          <div className="grid gap-2">
+            <PopoverTitle id={title}>Review evidence</PopoverTitle>
+            <ul className="grid gap-1">
+              {items.map((item, index) => {
+                const Icon = evidenceIcons[item.kind];
+                const url = /^https:\/\/\S+$/.test(item.value);
+                return (
+                  <li key={item.id}>
+                    {index > 0 && <Separator />}
+                    <div className="flex items-start gap-2 py-1">
+                      <Icon
+                        aria-hidden="true"
+                        className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                      />
+                      <div className="min-w-0 grow wrap-anywhere">
+                        {url ? (
+                          <SourceLink url={item.value}>{item.name}</SourceLink>
+                        ) : (
+                          <>
+                            <p>{item.name}</p>
+                            <p className="ticket-decision-byline whitespace-pre-wrap">
+                              {item.kind === "verification" ? (
+                                item.value
+                              ) : (
+                                <code>{item.value}</code>
+                              )}
+                            </p>
+                          </>
+                        )}
+                      </div>
+                      {!url && item.kind !== "verification" && (
+                        <CopyButton
+                          label="Copy"
+                          subject={item.name}
+                          text={item.value}
+                          size="icon-card"
+                        />
                       )}
                     </div>
-                    {!url && item.kind !== "verification" && (
-                      <CopyButton
-                        label="Copy"
-                        subject={item.name}
-                        text={item.value}
-                        size="icon-card"
-                      />
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-          {evidence.total > items.length && (
-            <Button
-              variant="ghost"
-              size="compact"
-              className="justify-self-start"
-              onClick={() => {
-                setOpen(false);
-                onEvidence();
-              }}
-            >
-              All evidence
-            </Button>
-          )}
+                  </li>
+                );
+              })}
+            </ul>
+            {evidence.total > items.length && (
+              <Button
+                variant="ghost"
+                size="compact"
+                className="justify-self-start"
+                onClick={() => {
+                  setOpen(false);
+                  onEvidence();
+                }}
+              >
+                All evidence
+              </Button>
+            )}
+          </div>
         </PopoverContent>
       </Popover>
     </div>
