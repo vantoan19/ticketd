@@ -301,6 +301,10 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
         "device-local records of tag moves that are still eligible for Undo",
     ),
     (
+        "ticket_work_attempts",
+        "device-local worker lifecycle; its ordinary Activities are exported with tickets",
+    ),
+    (
         "source_connections",
         "device-local settings and credential references",
     ),

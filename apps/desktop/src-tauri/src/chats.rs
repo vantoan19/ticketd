@@ -1450,10 +1450,15 @@ impl Chats {
             tracker.note(&request);
         }
         // A long turn's own record can lie outside the window; the row still says it.
-        if let Some(turn) = workspace.chat_latest_turn(&chat.id)? {
+        let turn = workspace.chat_latest_turn(&chat.id)?;
+        let tracked_main_turn = match &turn {
+            Some(turn) => workspace.main_turn_has_ticket_work(&chat.id, &turn.id)?,
+            None => false,
+        };
+        if let Some(turn) = turn {
             tracker.note(&ChatItem::Turn(turn));
         }
-        Ok(chat_view::summary(
+        let mut summary = chat_view::summary(
             chat,
             live,
             &tracker,
@@ -1465,7 +1470,16 @@ impl Chats {
                 live,
                 &self.missing_folders,
             )?,
-        ))
+        );
+        summary.tracked_main_turn = tracked_main_turn;
+        let live_requests: Vec<_> = live
+            .interactions
+            .iter()
+            .map(|request| request.interaction_id.as_str())
+            .collect();
+        summary.legacy_ticket_request =
+            workspace.legacy_ticket_request(&chat.id, &live_requests)?;
+        Ok(summary)
     }
 
     /// The counts, the rows outside the trash, and the trashed rows. Only the Chats
@@ -1537,6 +1551,12 @@ impl Chats {
         self.with_ticket_agents(&workspace, |reader| reader.agents(ticket_id, &reference))
     }
 
+    pub fn dismiss_ticket_work(&self, id: &str) -> Outcome<()> {
+        self.workspace()?.dismiss_ticket_work(id)?;
+        crate::wake::CHANGED.notify();
+        Ok(())
+    }
+
     /// Every ticket with agents at work and who they are: moves with the set and with any
     /// field the label shows, so the interface is told when a label appears, changes or
     /// goes.
@@ -1558,7 +1578,7 @@ impl Chats {
         let summarize = |chat: &Chat, live: &ChatLive| self.summary(workspace, chat, &chats, live);
         read(&mut ticket_agents::Reader::new(
             workspace, &chats, &live, &summarize,
-        ))
+        )?)
     }
 
     pub fn list(&self, scope: ChatListFilter) -> Outcome<Vec<Summary>> {

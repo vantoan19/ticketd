@@ -1426,3 +1426,22 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 
 ## 116
 (no table, column, trigger or unique index changes)
+
+## 117
++ table ticket_work_attempts
++ column chat_record_writes.explicit_work
++ column ticket_work_attempts.chat_id
++ column ticket_work_attempts.id
++ column ticket_work_attempts.result_activity_id
++ column ticket_work_attempts.started_at
++ column ticket_work_attempts.state
++ column ticket_work_attempts.sub_agent_run_id
++ column ticket_work_attempts.task
++ column ticket_work_attempts.ticket_id
++ column ticket_work_attempts.turn_id
++ column ticket_work_attempts.worker
++ column ticket_work_attempts.worker_key
++ trigger workspace_change_ticket_work_attempts_DELETE
++ trigger workspace_change_ticket_work_attempts_INSERT
++ trigger workspace_change_ticket_work_attempts_UPDATE
++ unique index ticket_work_attempts_active

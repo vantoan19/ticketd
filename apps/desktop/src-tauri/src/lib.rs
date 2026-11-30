@@ -3364,6 +3364,7 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_export_attachment,
             chat_commands::chat_linked_to,
             chat_commands::chat_ticket_agents,
+            chat_commands::chat_dismiss_ticket_work,
             chat_commands::chat_files,
             chat_commands::chat_step_output,
             chat_commands::chat_remove_queued,

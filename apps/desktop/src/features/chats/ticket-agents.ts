@@ -32,7 +32,18 @@ export const ticketAgentSchema = z.object({
   /** A main agent's current step in words ("Waiting for 2 sub-agents", "Running npm test"). Not read for a sub-agent: its title is its line. */
   doing: z.string().nullish(),
   /** A request waiting for the person: `summary` is the command (or subject) it asks to run. */
-  approval: z.object({ summary: z.string() }).nullish(),
+  approval: z
+    .object({ id: z.string().optional(), summary: z.string() })
+    .nullish(),
+  question: z.object({ id: z.string(), summary: z.string() }).nullish(),
+  work: z
+    .object({
+      id: z.string(),
+      task: z.string(),
+      state: z.enum(["working", "interrupted"]),
+      unidentified_sub_agent: z.boolean(),
+    })
+    .nullish(),
 });
 export type TicketAgent = z.infer<typeof ticketAgentSchema>;
 /** What a host may send: the defaults are filled in on parsing. */

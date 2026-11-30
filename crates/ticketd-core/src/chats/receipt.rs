@@ -179,6 +179,23 @@ pub(super) fn prepare_writer(
     Ok(())
 }
 
+/// The invoking Chat and tool key on this connection, when prepared by the CLI.
+pub(super) fn writer(connection: &Connection) -> Result<Option<(String, Option<String>)>, Error> {
+    let prepared: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'acting_chat')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !prepared {
+        return Ok(None);
+    }
+    Ok(connection
+        .query_row("SELECT id, call_id FROM acting_chat", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()?)
+}
+
 pub(super) fn read_changes(
     connection: &Connection,
     chat_id: &str,

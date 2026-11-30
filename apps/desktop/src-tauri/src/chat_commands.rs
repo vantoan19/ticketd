@@ -647,6 +647,11 @@ pub async fn chat_ticket_agents(
     bridge.chats.ticket_agents(&ticket_id)
 }
 
+#[tauri::command]
+pub async fn chat_dismiss_ticket_work(bridge: State<'_, ChatBridge>, id: String) -> Outcome<()> {
+    bridge.chats.dismiss_ticket_work(&id)
+}
+
 /// The whole output of one step, which views carry only the last lines of until its
 /// row opens.
 #[tauri::command(async)]

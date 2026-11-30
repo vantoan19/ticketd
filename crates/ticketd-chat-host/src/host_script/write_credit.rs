@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use super::{HostScript, fixture};
-use ticketd_core::{CHAT_ID_VARIABLE, ChatWriteCredit};
+use ticketd_core::{CHAT_ID_VARIABLE, ChatWriteCredit, TicketWorkState};
 
 fn ticketd_binary() -> PathBuf {
     let test = std::env::current_exe().expect("the test executable");
@@ -34,10 +34,19 @@ fn ticketd_binary() -> PathBuf {
 
 /// What the harness's command does: `ticketd activity add` as the Chat's agent.
 fn add_activity(h: &HostScript, call_key: Option<&str>, brief: &str) {
+    let output = run_ticketd(h, call_key, &["activity", "add", "T-KQ1", "--brief", brief]);
+    assert!(
+        output.status.success(),
+        "ticketd failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn run_ticketd(h: &HostScript, call_key: Option<&str>, arguments: &[&str]) -> std::process::Output {
     let path = h.workspace_path();
     let mut command = Command::new(ticketd_binary());
     command
-        .args(["activity", "add", "T-KQ1", "--brief", brief])
+        .args(arguments)
         .env("TICKETD_TEST_WORKSPACE", path)
         .env("XDG_DATA_HOME", path.parent().expect("a folder"))
         .env(CHAT_ID_VARIABLE, h.chat_id())
@@ -47,12 +56,7 @@ fn add_activity(h: &HostScript, call_key: Option<&str>, brief: &str) {
     if let Some(key) = call_key {
         command.env("CODEX_TOOL_CALL_ID", key);
     }
-    let output = command.output().expect("ticketd runs");
-    assert!(
-        output.status.success(),
-        "ticketd failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    command.output().expect("ticketd runs")
 }
 
 /// The sub-agent each Activity is credited to, by brief; `None` is the Chat alone.
@@ -149,4 +153,109 @@ async fn a_codex_write_is_credited_to_the_child_whose_command_the_key_names() {
             ),
         ]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn codex_pickup_follows_the_worker_and_a_retry_preserves_one_record() {
+    const CHILD: &str = "exec-00000000-0000-4000-8000-000000000005";
+    let mut h = HostScript::codex()
+        .process([
+            fixture!("codex", "handshake"),
+            fixture!("codex", "sub_agent"),
+        ])
+        .start();
+    let mut core = h.core();
+    let first = core.create_ticket("Review the rate limiter").unwrap();
+    let second = core.create_ticket("Reproduce a flaky test").unwrap();
+    h.send("Have a sub-agent run echo hi").await;
+    h.play_to("the sub-agent runs its command").await;
+
+    let pickup = [
+        "work",
+        "start",
+        &first.reference,
+        "--task",
+        "Check the retry path",
+        "--request-id",
+        "pickup",
+    ];
+    let original = work(&h, Some(CHILD), &pickup);
+    assert_eq!(work(&h, Some(CHILD), &pickup), original);
+    assert_eq!(
+        original["worker"]["native_id"],
+        "00000000-0000-4000-8000-000000000003"
+    );
+
+    let next = [
+        "work",
+        "start",
+        &second.reference,
+        "--task",
+        "Find the failing assertion",
+    ];
+    let second_work = work(&h, Some(CHILD), &next);
+    assert_eq!(work(&h, Some(CHILD), &next), second_work);
+    assert_eq!(
+        core.ticket_work_attempts(&first.reference).unwrap()[0].state,
+        TicketWorkState::ChangedFocus
+    );
+    assert_eq!(
+        core.ticket_work_attempts(&second.reference).unwrap()[0].state,
+        TicketWorkState::Working
+    );
+    let progress = [
+        "work",
+        "progress",
+        &second.reference,
+        "--brief",
+        "Reproduced the failure",
+    ];
+    work(&h, Some(CHILD), &progress);
+    let finish = [
+        "work",
+        "finish",
+        &second.reference,
+        "--brief",
+        "Verified the fixed assertion",
+    ];
+    let result = work(&h, Some(CHILD), &finish);
+    let attempts = core.ticket_work_attempts(&second.reference).unwrap();
+    assert_eq!(attempts[0].state, TicketWorkState::Finished);
+    assert_eq!(
+        attempts[0].result_activity_id.as_deref(),
+        result["activity"]["id"].as_str()
+    );
+    assert_eq!(
+        core.latest_update(&second.reference)
+            .unwrap()
+            .unwrap()
+            .brief
+            .text,
+        "Verified the fixed assertion"
+    );
+    assert_eq!(core.activities(&first.reference, 100, 0).unwrap().len(), 1);
+    assert_eq!(core.activities(&second.reference, 100, 0).unwrap().len(), 3);
+    assert_eq!(
+        core.show_ticket(&second.reference).unwrap().status,
+        second.status
+    );
+
+    h.play_all().await;
+    h.finish().await;
+    assert_eq!(work(&h, Some(CHILD), &pickup), original);
+    let late = run_ticketd(&h, Some(CHILD), &next);
+    assert!(
+        !late.status.success(),
+        "an ended worker cannot pick up another ticket"
+    );
+}
+
+fn work(h: &HostScript, key: Option<&str>, arguments: &[&str]) -> serde_json::Value {
+    let output = run_ticketd(h, key, arguments);
+    assert!(
+        output.status.success(),
+        "ticketd failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("work receipt")
 }

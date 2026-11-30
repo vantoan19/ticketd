@@ -48,7 +48,7 @@ import { withoutBom } from "./mention-passage";
 import { useOpenTicket } from "./open-ticket";
 import { AgentContext } from "./ticket-agent-context";
 import { TicketAgentCard } from "./TicketAgentCard";
-import { agentCardName } from "./ticket-agent-state";
+import { agentCardName, showsTrackedWork } from "./ticket-agent-state";
 import { DecisionCardContent } from "./decision-card-motion";
 import { NewUpdateDot } from "./NewUpdateDot";
 import { isNewUpdate } from "./ticket-seen-time";
@@ -111,12 +111,16 @@ export function TicketDecisionCard({
   const sendButton = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const restoreSendFocus = useRef(false);
+  const restoreWorkFocus = useRef(false);
   const next = useRef<HTMLAnchorElement>(null);
   const queueMessage = useRef<HTMLParagraphElement>(null);
   const reference = ticket.reference;
   const owner = externalSource(ticket);
   const agentState =
-    agent?.reference === reference && agent.openedWithCard ? agent.state : null;
+    agent?.reference === reference &&
+    (agent.openedWithCard || (agent.ready && showsTrackedWork(agent.state)))
+      ? agent.state
+      : null;
   const review = !ticket.trashed && ticket.status === "In review";
   const decided =
     !ticket.trashed &&
@@ -204,8 +208,15 @@ export function TicketDecisionCard({
 
   const latest =
     !ticket.trashed &&
-    ticket.status === "In progress" &&
+    !review &&
+    (ticket.status === "In progress" || agent?.dismissedWork) &&
     (agent?.reference !== reference || agent.ready);
+  useLayoutEffect(() => {
+    if (restoreWorkFocus.current && active && card.current) {
+      restoreWorkFocus.current = false;
+      card.current.focus({ preventScroll: true });
+    }
+  }, [active, agentState, latest]);
   let panel: ReactNode = null;
   const representedUpdate =
     !decided && !agentState && (review || latest) ? update : null;
@@ -252,8 +263,17 @@ export function TicketDecisionCard({
           state={agentState}
           reference={reference}
           active={active}
-          report={review ? (agent?.update ?? null) : null}
+          report={
+            review || agentState.kind === "interrupted"
+              ? (agent?.update ?? null)
+              : null
+          }
           onOpenUpdate={onOpenUpdate}
+          onDismiss={async (id) => {
+            restoreWorkFocus.current = true;
+            if (!(await agent?.dismissWork?.(id)))
+              restoreWorkFocus.current = false;
+          }}
         />
       </DecisionPanel>
     );
@@ -581,6 +601,7 @@ export function DecisionPanel({
       <section
         className="ticket-decision-card"
         ref={cardRef}
+        tabIndex={-1}
         aria-label={state}
       >
         <DecisionCardContent state={stateKey}>{children}</DecisionCardContent>
