@@ -402,8 +402,8 @@ export function TicketWorkspaceView({
               expanded={expanded}
               single={narrow || expanded}
               onExpand={() => setExpanded(true)}
-              onReturn={() => triage.openChat(null)}
-              onClose={() => triage.openChat(null)}
+              onReturn={() => triage.choose(null)}
+              onClose={() => triage.choose(null)}
               // Read once, on mount: a Chat moved beside a ticket keeps focus on it.
               focusRequest={!chatBeside}
               onRequestsAnswered={() =>

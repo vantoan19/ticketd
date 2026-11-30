@@ -5076,7 +5076,7 @@ test("Inbox shares Needs you counts with the sidebar and keeps E/H on the opened
     },
   });
   const inbox = screen.getByRole("button", {
-    name: "Inbox, 1 entry needs you",
+    name: "Inbox, 1 needs you",
   });
   expect(inbox.querySelector('[data-tone="attention"]')).toBeTruthy();
   fireEvent.click(inbox);
@@ -5097,7 +5097,7 @@ test("Inbox shares Needs you counts with the sidebar and keeps E/H on the opened
   });
   expect(read).toBe(false);
   expect(
-    screen.getByRole("button", { name: "Inbox, 1 entry needs you" }),
+    screen.getByRole("button", { name: "Inbox, 1 needs you" }),
   ).toBeTruthy();
   fireEvent.keyDown(row, { key: "h" });
   await act(async () => {
@@ -7402,7 +7402,7 @@ test.each([
         await within(approval).findByText("npm test -- board"),
       ).toBeTruthy();
       expect(
-        await screen.findByRole("button", { name: "Chats, 1 waiting" }),
+        await screen.findByRole("button", { name: "Inbox, 1 needs you" }),
       ).toBeTruthy();
       // The host owns background gating and delivery; the strip must not send a second notification.
       expect(client.notify).toBe(true);
@@ -7411,7 +7411,7 @@ test.each([
       fireEvent.click(screen.getByRole("button", { name: /^Inbox/ }));
       expect(
         await screen.findByRole("button", {
-          name: /Approval needed in.*Strip Chat/,
+          name: /^Strip Chat/,
         }),
       ).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: /All tickets/ }));
@@ -7466,7 +7466,7 @@ test.each([
       await vi.waitFor(() =>
         expect(
           screen.queryByRole("button", {
-            name: /Approval needed in.*Strip Chat/,
+            name: /^Strip Chat/,
           }),
         ).toBeNull(),
       );
@@ -9549,10 +9549,6 @@ test.each([
         },
       ],
     });
-    let releaseContext = () => {};
-    const loadingContext = new Promise<null>((resolve) => {
-      releaseContext = () => resolve(null);
-    });
     bridge.invoke.mockImplementation(
       (
         command: string,
@@ -9560,7 +9556,6 @@ test.each([
       ) => {
         if (command === "find_tickets") return [ticket];
         if (command === "show_ticket") return ticket;
-        if (command === "latest_update") return loadingContext;
         if (command === "change_ticket") {
           ticket = { ...ticket, status: args?.patch?.status ?? ticket.status };
           return ticket;
@@ -9594,25 +9589,14 @@ test.each([
     );
     fireEvent.click(await screen.findByRole("button", { name: /^Inbox/ }));
     const approval = await screen.findByRole("button", {
-      name: /Approval needed in.*Triage Chat/,
+      name: /^Triage Chat/,
     });
-    fireEvent.click(approval);
-    expect(
-      await screen.findByRole("region", { name: "Inbox triage" }),
-    ).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Triage Chat" })).toBeNull();
-    // The approval stays actionable while the linked Ticket waits for its agent context.
-    expect(
-      await screen.findByRole("status", {
-        name: "Loading ticket agent context",
-      }),
-    ).toBeTruthy();
     const queue = document.querySelector(".inbox");
-    approval.focus();
-    await user.keyboard("{Enter}");
+    fireEvent.click(approval);
+    // A Chat entry opens its Chat at the decision, with no triage card first.
     const heading = await screen.findByRole("heading", { name: "Triage Chat" });
     expect(heading.closest("#detail")).toBeTruthy();
-    act(() => releaseContext());
+    expect(screen.queryByRole("region", { name: "Inbox triage" })).toBeNull();
     expect(document.querySelector(".inbox")).toBe(queue);
     expect(screen.getByRole("heading", { name: "Inbox" })).toBeTruthy();
     const answerChat = chats.answer.bind(chats);
@@ -9756,9 +9740,7 @@ test.each([
         outcome: `You chose "${label}"`,
       }),
     );
-    expect(
-      screen.getByRole("button", { name: /Approval needed in.*Triage Chat/ }),
-    ).toBe(approval);
+    expect(screen.getByRole("button", { name: /^Triage Chat/ })).toBe(approval);
     act(() =>
       chats.push("triage-chat", {
         kind: "response",
@@ -9776,9 +9758,7 @@ test.each([
       within(next).getByRole("button", { name: /Move to Done/ }),
     ).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Triage Chat" })).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: /Approval needed in.*Triage Chat/ }),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Triage Chat/ })).toBeNull();
     expect(document.querySelector(".inbox")).toBe(queue);
     await user.keyboard("{Control>}{Enter}{/Control}");
     expect(await screen.findByText("Moved T-KQ1 to Done")).toBeTruthy();
@@ -10029,7 +10009,7 @@ test("Inbox Retry preserves its operation identity and Undo restores Needs you a
   expect(first.status).toBe("In review");
   expect(transition.editing_agent).toBe("local-person");
   expect(
-    screen.getByRole("button", { name: "Inbox, 1 entry needs you" }),
+    screen.getByRole("button", { name: "Inbox, 1 needs you" }),
   ).toBeTruthy();
   fireEvent.keyDown(row, { key: "j" });
   await flush();
@@ -10061,7 +10041,7 @@ test("Inbox Retry preserves its operation identity and Undo restores Needs you a
   });
   expect(screen.getByText("You're all caught up")).toBeTruthy();
   expect(
-    screen.queryByRole("button", { name: "Inbox, 1 entry needs you" }),
+    screen.queryByRole("button", { name: "Inbox, 1 needs you" }),
   ).toBeNull();
   expect(screen.getByRole("button", { name: /T-KQ2.*Second/ })).toBeTruthy();
 });
@@ -10134,7 +10114,7 @@ test("Undo of a review with no agent reports the restored status at once and nev
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
-test("Inbox unlinked approvals keep Chat review available and mark all read sends only real Inbox IDs", async () => {
+test("Inbox opens an unlinked Chat directly and mark all read sends only real Inbox IDs", async () => {
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient, chatState } =
     await import("@/features/chats/mock-client");
@@ -10195,24 +10175,8 @@ test("Inbox unlinked approvals keep Chat review available and mark all read send
   await chats.markUnread("unlinked-approval");
   fireEvent.click(await screen.findByRole("button", { name: /^Inbox/ }));
   const approval = await screen.findByRole("button", {
-    name: /Approval needed in.*Unlinked approval/,
+    name: /^Unlinked approval/,
   });
-  fireEvent.click(approval);
-  const card = await screen.findByRole("region", { name: "Inbox triage" });
-  expect(
-    within(card).getByText("This Chat has no linked Ticket."),
-  ).toBeTruthy();
-  expect(
-    (within(card).getByRole("button", { name: /Reply/ }) as HTMLButtonElement)
-      .disabled,
-  ).toBe(true);
-  expect(
-    (
-      within(card).getByRole("button", {
-        name: /Remind me/,
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true);
   act(() =>
     reportWorkspaceFailure(
       "workspace_read_only",
@@ -10220,23 +10184,9 @@ test("Inbox unlinked approvals keep Chat review available and mark all read send
     ),
   );
   expect(
-    (
-      within(card).getByRole("button", {
-        name: /Mark read/,
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true);
-  expect(
     (screen.getByRole("button", { name: "Mark all read" }) as HTMLButtonElement)
       .disabled,
   ).toBe(true);
-  expect(
-    (
-      within(card).getByRole("button", {
-        name: /Review in Chat/,
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(false);
   act(() => clearWorkspaceFailure());
   const chatRead = vi.spyOn(chats, "markRead");
   fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
@@ -10252,12 +10202,104 @@ test("Inbox unlinked approvals keep Chat review available and mark all read send
   ]);
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await vi.waitFor(() => expect(read).toBe(false));
-  fireEvent.keyDown(approval, { key: "Enter" });
+  // A Chat entry opens its Chat at the decision, with no triage card first.
+  fireEvent.click(approval);
   expect(
     await screen.findByRole("heading", { name: "Unlinked approval" }),
   ).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Inbox triage" })).toBeNull();
   expect(screen.getByRole("heading", { name: "Inbox" })).toBeTruthy();
 });
+test("Inbox holds approval, question and failed Chats and opens each beside the list", async () => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const at = "2026-11-16T00:00:00Z";
+  const options = [{ id: "ok", label: "Allow once" }];
+  const chats = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "approve", title: "Approval Chat" }),
+        items: [
+          {
+            kind: "request",
+            id: "r1",
+            at,
+            request: "approval",
+            title: "wants to run",
+            command: "npm test",
+            options,
+            state: "pending",
+            free_text: false,
+          },
+        ],
+      },
+      {
+        chat: chatState({ id: "ask", title: "Question Chat" }),
+        items: [
+          {
+            kind: "request",
+            id: "r2",
+            at,
+            request: "question",
+            title: "Codex is asking you",
+            subject: "Fail open or closed?",
+            options,
+            state: "pending",
+            free_text: false,
+          },
+        ],
+      },
+      {
+        chat: chatState({
+          id: "broke",
+          title: "Failed Chat",
+          activity: "failed",
+        }),
+        items: [],
+      },
+      {
+        chat: chatState({
+          id: "busy",
+          title: "Working Chat",
+          activity: "working",
+        }),
+        items: [],
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(
+    <ChatClientContext value={chats}>
+      <App />
+    </ChatClientContext>,
+  );
+  // One Needs you count in Inbox; Chats counts only what runs.
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Inbox, 3 need you" }),
+  );
+  expect(screen.getByRole("button", { name: "Chats, 1 working" })).toBeTruthy();
+  const row = (title: string) =>
+    screen.findByRole("button", { name: new RegExp(`^${title}`) });
+  // Each entry reads like its Chats row: the name, then the status word.
+  expect((await row("Approval Chat")).textContent).toContain("Approval needed");
+  expect((await row("Question Chat")).textContent).toContain("Question");
+  expect((await row("Failed Chat")).textContent).toContain("Failed");
+  expect(screen.queryByRole("button", { name: /^Working Chat/ })).toBeNull();
+  for (const title of ["Question Chat", "Approval Chat", "Failed Chat"]) {
+    fireEvent.click(await row(title));
+    const heading = await screen.findByRole("heading", { name: title });
+    expect(heading.closest("#detail")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Inbox triage" })).toBeNull();
+    expect(
+      (await row(title)).closest(".inbox-entry")?.getAttribute("aria-current"),
+    ).toBe("true");
+    expect(screen.getByRole("heading", { name: "Inbox" })).toBeTruthy();
+  }
+  // Seeing the failure takes it out of Needs you.
+  await screen.findByRole("button", { name: "Inbox, 2 need you" });
+});
+
 test("a ticket opened from a Chat open beside the Inbox takes the Inbox's place for the Chat, and Escape returns the Inbox", async () => {
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient, chatState } =
@@ -10277,9 +10319,21 @@ test("a ticket opened from a Chat open beside the Inbox takes the Inbox's place 
         chat: chatState({
           id: "inbox-beside",
           title: "Approve the first ticket",
-          activity: "idle",
           links: [link],
         }),
+        items: [
+          {
+            kind: "request",
+            id: "request",
+            at: "2026-11-16T00:00:00Z",
+            request: "approval",
+            title: "wants to run",
+            command: "npm test",
+            options: [{ id: "allow", label: "Allow once" }],
+            state: "pending",
+            free_text: false,
+          },
+        ],
       },
     ],
   });
@@ -10293,29 +10347,11 @@ test("a ticket opened from a Chat open beside the Inbox takes the Inbox's place 
       <App />
     </ChatClientContext>,
   );
-  act(() =>
-    chats.push("inbox-beside", {
-      kind: "request",
-      id: "request",
-      at: "2026-11-16T00:00:00Z",
-      request: "approval",
-      title: "wants to run",
-      command: "npm test",
-      options: [{ id: "allow", label: "Allow once" }],
-      state: "pending",
-      free_text: false,
-    }),
-  );
-  await chats.markUnread("inbox-beside");
   const inbox = await screen.findByRole("button", { name: /^Inbox/ });
   fireEvent.click(inbox);
   fireEvent.click(
-    await screen.findByRole("button", {
-      name: /Approval needed in.*Approve the first ticket/,
-    }),
+    await screen.findByRole("button", { name: /^Approve the first ticket/ }),
   );
-  const card = await screen.findByRole("region", { name: "Inbox triage" });
-  fireEvent.click(within(card).getByRole("button", { name: /Review in Chat/ }));
   const chip = await screen.findByRole("button", { name: "Open T-KQ1 First" });
   chip.focus();
   fireEvent.click(chip);
@@ -10347,7 +10383,6 @@ test("a ticket opened from a Chat open beside the Inbox takes the Inbox's place 
   ).toBeTruthy();
   expect(screen.getByRole("button", { name: "Close Chat" })).toBeTruthy();
 });
-
 test("first run creates through the shared dialog and gives way to the ticket list", async () => {
   let created = false;
   bridge.invoke.mockImplementation(

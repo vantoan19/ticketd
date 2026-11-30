@@ -728,7 +728,12 @@ async fn a_view_follows_numbered_changes_in_ticketd_terms_and_answers_only_live_
     );
     let waiting = changes.iter().rev().find(|c| c["kind"] == "chat").unwrap();
     assert_eq!(waiting["chat"]["activity"], "waiting");
-    assert_eq!(f.chats.overview().unwrap().needs_you, 1);
+    let overview = f.chats.overview().unwrap();
+    assert_eq!(overview.needs_you, 1);
+    assert_eq!(
+        overview.working, 0,
+        "a Chat waiting on you is not also working"
+    );
 
     let request_id = request["id"].as_str().unwrap();
     let not_offered = Answer::Choice {

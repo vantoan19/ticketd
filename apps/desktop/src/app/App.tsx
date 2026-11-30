@@ -47,6 +47,7 @@ import {
   WorkspaceSidebar,
   type View,
 } from "@/components/layout/WorkspaceSidebar";
+import { useNavigation, WORKSPACE_GRAPH } from "./navigation";
 import { useReminderNotifications } from "@/features/tickets/useReminderNotifications";
 import { setPreference, usePreferences, useThemeSync } from "@/lib/preferences";
 import { useInputModality } from "@/lib/input-modality";
@@ -215,21 +216,6 @@ function useVisited(value: boolean) {
   return visited || value;
 }
 
-/** Each top-level view by name, for "Back to …" (Settings returns to it). */
-const VIEW_NAMES = {
-  tickets: "tickets",
-  projects: "Projects",
-  "archived-projects": "Projects",
-  plans: "Plans",
-  "archived-plans": "Archived Plans",
-  settings: "Settings",
-  inbox: "Inbox",
-  documents: "Documents",
-  attachments: "Files",
-  chats: "Chats",
-  automations: "Automations",
-} as const;
-
 export function App() {
   return (
     <WorkspaceReads>
@@ -279,20 +265,26 @@ function AppContent() {
       ? "The workspace is read-only"
       : editingBlockedReason(workspaceProblem);
   const recovery = useDraftRecovery();
-  const [view, setViewState] = useState<View>("tickets");
+  const nav = useNavigation();
+  const { view, graphOrigin } = nav.place;
+  const {
+    local: localGraphOrigin,
+    workspaceOpen: workspaceGraphOpen,
+    workspaceMounted: workspaceGraphMounted,
+  } = nav.graph;
   useEffect(() => setReportedRoute(view), [view]);
   const chat = useChatFeature();
   // A clicked Chat notification shows the Chats screen; it opens the Chat itself.
   const [seenChatOpen, setSeenChatOpen] = useState(0);
   if (chat.openRequest && chat.openRequest.n !== seenChatOpen) {
     setSeenChatOpen(chat.openRequest.n);
-    setViewState("chats");
+    nav.goTo("chats", { graph: "leave" });
   }
   // A Chat requested from another view brings the person to the Chats screen.
   const [seenChatRequest, setSeenChatRequest] = useState(0);
   if (chat.chatRequest && chat.chatRequest.n !== seenChatRequest) {
     setSeenChatRequest(chat.chatRequest.n);
-    setViewState("chats");
+    nav.goTo("chats", { graph: "leave" });
   }
   const [newChatRequest, setNewChatRequest] = useState(0);
   // Menus and popovers opened in the content panel stay inside it (P3).
@@ -337,9 +329,7 @@ function AppContent() {
   useThemeSync();
   useInputModality();
   usePrefetch();
-  // Settings replaces the sidebar; Back to tickets returns to the view it left.
-  const [viewBeforeSettings, setViewBeforeSettings] =
-    useState<typeof view>("tickets");
+  // Settings replaces the sidebar; its way back returns to the view it left.
   // Evidence recovery returns to the same Inbox reading position.
   const [inboxPausedForEvidence, setInboxPausedForEvidence] = useState(false);
   const preserveInbox = view === "settings" && inboxPausedForEvidence;
@@ -404,18 +394,17 @@ function AppContent() {
     const page = navSectionOf(settingsSection);
     if (page && page !== "setup") setPreference("settingsPage", page);
   }, [view, settingsSection]);
-  const openView = (next: typeof view, evidence?: HTMLElement) => {
+  const openView = (next: View, evidence?: HTMLElement) => {
     if (next === "documents") {
       // Sidebar "Documents" returns to the list, not to where a reader came from.
       // The reader stays mounted while hidden, so ask it to close from any view.
-      setDocumentReturn(null);
+      nav.clearWayBack();
       setDocumentTarget(null);
       setDocumentListRequest((count) => count + 1);
     }
     if (next === "settings" && view !== "settings") {
       settingsEvidenceOrigin.current = evidence ?? null;
       setInboxPausedForEvidence(view === "inbox" && evidence !== undefined);
-      setViewBeforeSettings(view);
       setSettingsSection(
         initialSettingsPage({
           setupPending,
@@ -424,7 +413,7 @@ function AppContent() {
         }),
       );
     }
-    setView(next);
+    nav.goTo(next);
   };
   function reviewProjectSource(projectId: string, connection?: string) {
     setProjectSource({
@@ -481,40 +470,11 @@ function AppContent() {
       active = false;
     };
   }, []);
-  const [graphOrigin, setGraphOrigin] = useState<string | null>(null);
-  const [localGraphOrigin, setLocalGraphOrigin] = useState<string | null>(null);
   // A ticket's graph opened from its header or rail starts on its dependencies.
   const [graphDependencies, setGraphDependencies] = useState(false);
   const [workspaceGraphPlan, setWorkspaceGraphPlan] = useState<string | null>(
     null,
   );
-  const [workspaceGraphOpen, setWorkspaceGraphOpen] = useState(false);
-  // Once opened it stays mounted (hidden), so coming back restores its filters,
-  // selection and viewport exactly as Back does.
-  const [workspaceGraphMounted, setWorkspaceGraphMounted] = useState(false);
-  // The only way to change the top-level view or the open graph: switching view
-  // closes any graph, and opening a graph leaves the view as it was.
-  // `keepGraph` only hides the graph so Back to graph can return to it.
-  const navigate = (next: {
-    view?: typeof view;
-    graph?: string | null;
-    keepGraph?: boolean;
-  }) => {
-    if (next.keepGraph) {
-      setGraphOrigin(null);
-      if (next.view) setViewState(next.view);
-      return;
-    }
-    const graph = next.graph ?? null;
-    if (graph === "__workspace__") setWorkspaceGraphMounted(true);
-    setWorkspaceGraphOpen(graph === "__workspace__");
-    setLocalGraphOrigin(graph && graph !== "__workspace__" ? graph : null);
-    setGraphOrigin(graph);
-    if (next.view) setViewState(next.view);
-  };
-  const keepGraph = useRef(false);
-  const setView = (next: typeof view) =>
-    navigate({ view: next, keepGraph: keepGraph.current });
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteReference, setPaletteReference] = useState<string | null>(null);
   const [paletteScope, setPaletteScope] = useState<TicketCommandScope | null>(
@@ -564,11 +524,6 @@ function AppContent() {
     id: string;
     key: number;
   } | null>(null);
-  const [documentReturn, setDocumentReturn] = useState<{
-    view: View;
-    label: string | null;
-    preferReturnCrumb: boolean;
-  } | null>(null);
   const [creating, setCreating] = useState(false);
   // The status a group's Add action asked for; the sidebar's New ticket has none.
   const [createStatus, setCreateStatus] = useState<string | undefined>();
@@ -598,7 +553,7 @@ function AppContent() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [workspaceProblem]);
-  const workspace = useTicketWorkspace(setView, setCreating);
+  const workspace = useTicketWorkspace(nav.goTo, setCreating);
   const {
     projects,
     plans,
@@ -735,7 +690,7 @@ function AppContent() {
   const goTo = (target: GoTo) => {
     if (target === "all" || target === "ready" || target === "trash") {
       scope(target);
-      setView("tickets");
+      nav.goTo("tickets");
     } else openView(target);
   };
   function actionReference() {
@@ -797,25 +752,19 @@ function AppContent() {
     },
   );
   useEffect(() => loadCounts.current(), [revision]);
-  const openGraphItem = (node: GraphData["nodes"][number]) => {
-    keepGraph.current = true;
-    try {
-      openGraphTarget(node);
-    } finally {
-      keepGraph.current = false;
-    }
-  };
+  const openGraphItem = (node: GraphData["nodes"][number]) =>
+    nav.keepGraph(() => openGraphTarget(node));
   const openGraphTarget = (node: GraphData["nodes"][number]) => {
-    setGraphOrigin(null);
+    nav.showGraph(null);
     if (node.kind === "document") {
       setDocumentTarget({ id: node.id, key: Date.now() });
-      setView("documents");
+      nav.openRecord("documents");
     } else if (node.kind === "plan") {
       scope("all", "all", node.id);
-      setView("tickets");
+      nav.goTo("tickets");
     } else if (node.ticket_reference) {
       setSelected(node.ticket_reference);
-      setView("tickets");
+      nav.openRecord("tickets");
     }
   };
   // Writes made outside a ticket's page (the palette, bulk edits) report that
@@ -857,7 +806,7 @@ function AppContent() {
   function finishProjectSourceSetup(connection: string) {
     if (!pendingSourceSetup) return;
     void reportChange();
-    setView(viewBeforeSettings);
+    nav.back();
     setProjectSource({
       mode: "review",
       projectId: pendingSourceSetup.projectId,
@@ -893,7 +842,7 @@ function AppContent() {
   const openNotifiedTicket = (reference: string) => {
     setInboxTarget(null);
     setSelected(reference);
-    setView("tickets");
+    nav.goTo("tickets");
   };
   useReminderNotifications(openNotifiedTicket);
   const isMobile = useIsMobile();
@@ -909,7 +858,7 @@ function AppContent() {
   } | null>(null);
   const openRun = (id: string) => {
     setRunTarget({ id, key: Date.now() });
-    setView("automations");
+    nav.goTo("automations");
   };
   useAutomationNotifications(openNotifiedTicket, openRun);
   const hasWorkspaceBand = Boolean(workspaceProblem || recoveryNotices);
@@ -968,13 +917,8 @@ function AppContent() {
   // The Ticket the Inbox selection is about, for the Inbox commands, and the
   // one the palette is acting on. Both share the open Ticket's read.
   const inboxReference =
-    view === "inbox" && inboxSelection
-      ? inboxSelection.kind === "entry"
-        ? inboxSelection.entry.reference
-        : inboxSelection.kind === "approval"
-          ? (inboxSelection.chat.tickets[0]?.reference ??
-            inboxSelection.chat.first_ticket)
-          : null
+    view === "inbox" && inboxSelection?.kind === "entry"
+      ? inboxSelection.entry.reference
       : null;
   // Undefined until read, null once the Ticket is gone.
   const inboxRecord = useTicket(inboxReference ?? null).value;
@@ -1005,13 +949,13 @@ function AppContent() {
         }}
         graph={(id, options) => {
           const isWorkspaceGraph =
-            id === "__workspace__" || !!options?.workspacePlan;
+            id === WORKSPACE_GRAPH || !!options?.workspacePlan;
           if (isWorkspaceGraph && !workspaceGraphEnabled) return;
           // A ticket's graph opened from its header or rail starts on its
           // dependencies; anything else shows all connections.
           setGraphDependencies(options?.dependencies ?? false);
           setWorkspaceGraphPlan(options?.workspacePlan ?? null);
-          navigate({ graph: isWorkspaceGraph ? "__workspace__" : id });
+          nav.openGraph(isWorkspaceGraph ? WORKSPACE_GRAPH : id);
         }}
         settings={(page, target) => {
           const evidence =
@@ -1034,37 +978,33 @@ function AppContent() {
             setSelected(reference);
             if (view === "chats")
               setFullWidthTicketRequest((count) => count + 1);
-            setView("tickets");
+            nav.openRecord("tickets");
           }}
         >
           <PlanNavigation.Provider
             value={(id) => {
               scope("all", "all", id);
-              setView("tickets");
+              nav.goTo("tickets");
             }}
           >
             <ProjectNavigation.Provider
               value={(id) => {
-                navigate({});
+                nav.goTo(view);
                 scope("all", id);
               }}
             >
               <DocumentNavigation.Provider
                 value={(id, backLabel) => {
-                  if (view !== "documents") {
-                    setDocumentReturn({
-                      view,
-                      label:
-                        backLabel ??
-                        (view === "tickets" && workspace.selected
-                          ? `Back to ${workspace.selected}`
-                          : null),
-                      // The Plan's links name their actual return destination.
-                      preferReturnCrumb: view === "tickets" && !!backLabel,
-                    });
-                  }
                   setDocumentTarget({ id, key: Date.now() });
-                  setView("documents");
+                  nav.openRecord("documents", {
+                    label:
+                      backLabel ??
+                      (view === "tickets" && workspace.selected
+                        ? `Back to ${workspace.selected}`
+                        : null),
+                    // The Plan's links name their actual return destination.
+                    preferReturnCrumb: view === "tickets" && !!backLabel,
+                  });
                 }}
               >
                 <SourceActivityContext.Provider
@@ -1140,14 +1080,7 @@ function AppContent() {
                                         inboxSelection.kind === "entry"
                                           ? inboxSelection.entry
                                           : null;
-                                      const chat =
-                                        inboxSelection.kind === "approval"
-                                          ? inboxSelection.chat
-                                          : null;
-                                      const reference =
-                                        entry?.reference ??
-                                        chat?.tickets[0]?.reference ??
-                                        chat?.first_ticket;
+                                      const reference = entry?.reference;
                                       const ticketReason =
                                         editingBlockedReason(
                                           workspaceProblem,
@@ -1191,21 +1124,35 @@ function AppContent() {
                                         : entry?.kind === "reminder"
                                           ? reminderActionReason
                                           : blocked;
-                                      const primaryLabel = chat
-                                        ? "Review in Chat"
-                                        : entry?.kind === "reminder"
+                                      const primaryLabel =
+                                        entry?.kind === "reminder"
                                           ? "Clear reminder"
                                           : entry?.kind === "status" &&
                                               entry.to_value === "In review"
                                             ? "Move to Done"
                                             : "Mark read";
+                                      const walking = [
+                                        {
+                                          id: "inbox-next" as const,
+                                          label: "Next Inbox entry",
+                                          disabledReason: null,
+                                          run: () => requestInboxAction("next"),
+                                        },
+                                        {
+                                          id: "inbox-previous" as const,
+                                          label: "Previous Inbox entry",
+                                          disabledReason: null,
+                                          run: () =>
+                                            requestInboxAction("previous"),
+                                        },
+                                      ];
+                                      // A Chat entry opens its Chat, which has no triage card.
+                                      if (!entry) return walking;
                                       return [
                                         {
                                           id: "inbox-primary" as const,
                                           label: primaryLabel,
-                                          disabledReason: chat
-                                            ? null
-                                            : primaryReason,
+                                          disabledReason: primaryReason,
                                           run: () =>
                                             requestInboxAction("primary"),
                                         },
@@ -1232,19 +1179,7 @@ function AppContent() {
                                           disabledReason: blocked,
                                           run: () => requestInboxAction("read"),
                                         },
-                                        {
-                                          id: "inbox-next" as const,
-                                          label: "Next Inbox entry",
-                                          disabledReason: null,
-                                          run: () => requestInboxAction("next"),
-                                        },
-                                        {
-                                          id: "inbox-previous" as const,
-                                          label: "Previous Inbox entry",
-                                          disabledReason: null,
-                                          run: () =>
-                                            requestInboxAction("previous"),
-                                        },
+                                        ...walking,
                                       ];
                                     })()
                                   : null
@@ -1271,7 +1206,7 @@ function AppContent() {
                               }}
                               currentPlan={navigation.plan || null}
                               workspaceGraphActive={
-                                graphOrigin === "__workspace__"
+                                graphOrigin === WORKSPACE_GRAPH
                               }
                               createDisabledReason={createDisabledReason}
                               create={(kind) => {
@@ -1322,7 +1257,7 @@ function AppContent() {
                               }
                               ticket={(reference) => {
                                 setSelected(reference);
-                                setView("tickets");
+                                nav.goTo("tickets");
                               }}
                             />
                           )}
@@ -1340,11 +1275,11 @@ function AppContent() {
                               resolveReturnFocus={resolveSettingsFocus}
                               selected={settingsSection}
                               onSelect={setSettingsSection}
-                              origin={VIEW_NAMES[viewBeforeSettings]}
+                              {...(nav.wayBack && { origin: nav.wayBack.name })}
                               onBack={() => {
                                 returnToSettingsEntry.current = true;
                                 setProjectSource(null);
-                                setView(viewBeforeSettings);
+                                nav.back();
                               }}
                             />
                           ) : (
@@ -1360,14 +1295,14 @@ function AppContent() {
                               }
                               view={view}
                               workspaceGraphOpen={
-                                graphOrigin === "__workspace__"
+                                graphOrigin === WORKSPACE_GRAPH
                               }
                               setView={openView}
                               projects={projects}
                               plans={plans}
                               scope={(...args) => {
                                 // A sidebar view always shows its list, not an open graph.
-                                navigate({});
+                                nav.goTo(view);
                                 scope(...args);
                               }}
                               navigation={navigation}
@@ -1436,8 +1371,8 @@ function AppContent() {
                                             : "Back to workspace graph"
                                         }
                                         onReturn={() =>
-                                          setGraphOrigin(
-                                            localGraphOrigin ?? "__workspace__",
+                                          nav.showGraph(
+                                            localGraphOrigin ?? WORKSPACE_GRAPH,
                                           )
                                         }
                                       />
@@ -1554,7 +1489,7 @@ function AppContent() {
                                           }
                                           onSelect={setSettingsSection}
                                           onOpenAutomations={() =>
-                                            setView("automations")
+                                            nav.goTo("automations")
                                           }
                                           onRestore={replaceWorkspace}
                                           onWorkspaceReplaced={
@@ -1580,7 +1515,7 @@ function AppContent() {
                                               finishProjectSourceSetup,
                                             onProjectSourceCancel: () => {
                                               setProjectSource(null);
-                                              setView(viewBeforeSettings);
+                                              nav.back();
                                             },
                                           })}
                                         />
@@ -1593,7 +1528,7 @@ function AppContent() {
                                           }
                                           onOpenPlan={(id) => {
                                             scope("all", "all", id);
-                                            setView("tickets");
+                                            nav.goTo("tickets");
                                           }}
                                         />
                                       )}
@@ -1610,7 +1545,7 @@ function AppContent() {
                                             view === "archived-projects"
                                           }
                                           onArchivedChange={(archived) =>
-                                            setView(
+                                            nav.goTo(
                                               archived
                                                 ? "archived-projects"
                                                 : "projects",
@@ -1625,11 +1560,11 @@ function AppContent() {
                                           }
                                           onConnectSource={reviewProjectSource}
                                           onOpenTickets={(item) => {
-                                            navigate({});
+                                            nav.goTo(view);
                                             scope("all", item.id);
                                           }}
                                           onShowUnassigned={() => {
-                                            navigate({});
+                                            nav.goTo(view);
                                             scope("all", "unlinked");
                                           }}
                                         />
@@ -1648,7 +1583,7 @@ function AppContent() {
                                             scope("all", "all", id)
                                           }
                                           onArchivedChange={(archived) =>
-                                            setView(
+                                            nav.goTo(
                                               archived
                                                 ? "archived-plans"
                                                 : "plans",
@@ -1672,11 +1607,11 @@ function AppContent() {
                                           listRequest={documentListRequest}
                                           target={documentTarget}
                                           backLabel={
-                                            documentReturn?.label ??
+                                            nav.wayBack?.label ??
                                             "Back to Documents"
                                           }
                                           preferReturnCrumb={
-                                            documentReturn?.preferReturnCrumb ??
+                                            nav.wayBack?.preferReturnCrumb ??
                                             false
                                           }
                                           capture={capture}
@@ -1688,20 +1623,17 @@ function AppContent() {
                                           }
                                           onOpenPlan={(id) => {
                                             // Leaving through a link ends the return trip.
-                                            setDocumentReturn(null);
+                                            nav.clearWayBack();
                                             scope("all", "all", id);
-                                            setView("tickets");
+                                            nav.goTo("tickets");
                                           }}
                                           onOpenTicket={(reference) => {
-                                            setDocumentReturn(null);
+                                            nav.clearWayBack();
                                             setSelected(reference);
-                                            setView("tickets");
+                                            nav.openRecord("tickets");
                                           }}
                                           onDocumentClose={() => {
-                                            if (documentReturn) {
-                                              setView(documentReturn.view);
-                                              setDocumentReturn(null);
-                                            }
+                                            nav.back();
                                           }}
                                           onCaptureClose={closeCapture}
                                         />
@@ -1710,24 +1642,22 @@ function AppContent() {
                                     {workspaceGraphMounted && (
                                       <div
                                         className="context-view-wrapper"
-                                        hidden={graphOrigin !== "__workspace__"}
+                                        hidden={graphOrigin !== WORKSPACE_GRAPH}
                                       >
                                         <WorkspaceGraph
                                           projects={projects}
                                           planId={workspaceGraphPlan}
                                           active={
-                                            graphOrigin === "__workspace__"
+                                            graphOrigin === WORKSPACE_GRAPH
                                           }
                                           revision={revision}
                                           onBack={() => {
-                                            setGraphOrigin(null);
-                                            setWorkspaceGraphOpen(false);
+                                            nav.closeGraph("workspace");
                                           }}
                                           onFocus={(id) => {
                                             // From the workspace: all connections.
                                             setGraphDependencies(false);
-                                            setLocalGraphOrigin(id);
-                                            setGraphOrigin(id);
+                                            nav.showGraph(id);
                                           }}
                                           onOpen={openGraphItem}
                                         />
@@ -1754,23 +1684,20 @@ function AppContent() {
                                             originLabel: "Workspace graph",
                                           })}
                                           onBack={(origin) => {
-                                            setLocalGraphOrigin(null);
+                                            nav.closeGraph("local");
                                             if (workspaceGraphOpen)
-                                              setGraphOrigin("__workspace__");
+                                              nav.showGraph(WORKSPACE_GRAPH);
                                             else if (origin)
                                               openGraphItem(origin);
-                                            else setGraphOrigin(null);
+                                            else nav.showGraph(null);
                                           }}
                                           onOpen={openGraphItem}
                                           onOpenTicket={(reference) => {
-                                            keepGraph.current = true;
-                                            try {
-                                              setGraphOrigin(null);
+                                            nav.keepGraph(() => {
+                                              nav.showGraph(null);
                                               setSelected(reference);
-                                              setView("tickets");
-                                            } finally {
-                                              keepGraph.current = false;
-                                            }
+                                              nav.openRecord("tickets");
+                                            });
                                           }}
                                         />
                                       </div>
@@ -1876,7 +1803,7 @@ function AppContent() {
                                                   revision={revision}
                                                   selected={workspace.selected}
                                                   onBrowse={() =>
-                                                    setView("tickets")
+                                                    nav.goTo("tickets")
                                                   }
                                                   select={(
                                                     reference,
