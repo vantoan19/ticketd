@@ -1789,7 +1789,7 @@ impl Chats {
             ));
         }
         let worktree_id = new_worktree.as_ref().map(|_| request_id).or(reuse);
-        let (new_chat, attachments, legacy_saved) = {
+        let (new_chat, attachments, legacy_saved, worktree_replay) = {
             let workspace = self.workspace()?;
             let has_receipt = workspace.has_chat_creation_receipt(&create)?;
             // Beside the Workspace, one folder per Chat, named by the request.
@@ -1855,6 +1855,7 @@ impl Chats {
                 None
             };
             let mut legacy_saved = None;
+            let mut worktree_replay = None;
             if let Some(receipt) = receipt {
                 let (chat, exact) = match receipt {
                     ChatCreationReplay::Exact(chat) => (chat, true),
@@ -1874,7 +1875,7 @@ impl Chats {
                     .is_some()
                 {
                     let created = Created {
-                        chat_id: chat.id,
+                        chat_id: chat.id.clone(),
                         send_error: None,
                     };
                     if exact || picks.is_empty() {
@@ -1882,6 +1883,9 @@ impl Chats {
                         return Ok(created);
                     }
                     legacy_saved = Some(created);
+                }
+                if worktree_id.is_some() {
+                    worktree_replay = Some(chat);
                 }
             }
             if legacy_saved.is_none() && new_limit.is_none() && !attachments.is_empty() {
@@ -1896,7 +1900,7 @@ impl Chats {
             if legacy_saved.is_none() && !new_chat.folder_managed && worktree_id.is_none() {
                 folder_argument(&new_chat.execution_folder)?;
             }
-            (new_chat, attachments, legacy_saved)
+            (new_chat, attachments, legacy_saved, worktree_replay)
         };
         if legacy_saved.is_none() {
             let served = |adapter: &Arc<dyn HarnessAdapter>| adapter.harness().key.as_str();
@@ -1920,7 +1924,12 @@ impl Chats {
             }
         }
         let in_worktree = worktree_id.is_some();
-        let (chat, attachments, message) = if let Some(worktree_id) = worktree_id {
+        let (chat, attachments, message) = if let Some(chat) = worktree_replay {
+            // The receipt already binds the checkout and links. Only the first input
+            // still needs to be sent.
+            let _fence = self.new_chat_save_fence(generation)?;
+            (chat, attachments, input.message)
+        } else if let Some(worktree_id) = worktree_id {
             let chats = Arc::clone(self);
             let settings = picks.clone();
             tokio::task::spawn_blocking(move || -> Outcome<_> {

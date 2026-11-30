@@ -5560,10 +5560,15 @@ async fn first_send_retries_a_failed_launch_in_the_same_owned_worktree() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
-    f.core()
+    let project = f
+        .core()
         .create_project("Project", source.to_str().unwrap())
         .unwrap();
     let mut input = f.input("Keep this prompt");
+    input.links.push(LinkRef {
+        kind: LinkKind::Project,
+        id: project.id.clone(),
+    });
     input.folder = Some(source.to_string_lossy().into_owned());
     input.new_worktree = Some(ticketd_core::NewManagedWorktree {
         base_ref: "refs/heads/main".into(),
@@ -5588,11 +5593,25 @@ async fn first_send_retries_a_failed_launch_in_the_same_owned_worktree() {
             .message
             .contains("Install the missing harness dependency")
     );
+    assert!(f.submitted().is_empty());
+    let created_chat = &f.core().list_chats(ChatListFilter::Active).unwrap()[0].id;
+    f.core().set_project_archived(&project.id, true).unwrap();
     let owned = f.core().managed_worktrees().unwrap();
     assert_eq!(owned.len(), 1);
-    assert!(f.submitted().is_empty());
+
+    let mut changed = input.clone();
+    changed.message = "A different prompt".to_owned();
+    assert_eq!(f.chats.create(changed).await.unwrap_err().code, "conflict");
+    let mut fresh = input.clone();
+    fresh.command_id = uuid::Uuid::new_v4().to_string();
+    assert_eq!(
+        f.chats.create(fresh).await.unwrap_err().code,
+        "project_archived"
+    );
+    assert_eq!(f.core().managed_worktrees().unwrap(), owned);
 
     let retried = f.chats.create(input.clone()).await.unwrap();
+    assert_eq!(&retried.chat_id, created_chat);
     assert_eq!(retried.send_error, None);
     settle().await;
     assert_eq!(f.submitted(), ["Keep this prompt"]);

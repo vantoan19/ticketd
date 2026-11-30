@@ -24,35 +24,36 @@ function BranchFrom({
   value,
   onChange,
 }: {
-  choices: WorktreeBranchChoices;
+  choices: WorktreeBranchChoices | null;
   value: string;
   onChange: (value: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const search = query.trim();
-  const local = choices.local_branches.map((branch) => ({
+  const local = (choices?.local_branches ?? []).map((branch) => ({
     value: `refs/heads/${branch}`,
     label: branch,
     icon: <GitBranch aria-hidden />,
   }));
-  const refs = local.some(({ value }) => value === choices.default_ref)
-    ? local
-    : [
-        {
-          value: choices.default_ref,
-          label: refLabel(choices.default_ref),
-          icon: <GitBranch aria-hidden />,
-        },
-        ...local,
-      ];
+  const refs =
+    choices && !local.some(({ value }) => value === choices.default_ref)
+      ? [
+          {
+            value: choices.default_ref,
+            label: refLabel(choices.default_ref),
+            icon: <GitBranch aria-hidden />,
+          },
+          ...local,
+        ]
+      : local;
   const matching = refs.filter(({ label }) =>
     label.toLowerCase().includes(search.toLowerCase()),
   );
   const commit = /^[0-9a-f]{4,64}$/i.test(search) ? search : "";
   return (
     <Popover
-      open={open}
+      open={open && choices !== null}
       onOpenChange={(next) => {
         setOpen(next);
         if (next) setQuery("");
@@ -63,6 +64,7 @@ function BranchFrom({
           type="button"
           variant="outline"
           aria-label="Branch from"
+          disabled={!choices}
           className="min-w-0 justify-start"
         >
           <GitBranch data-icon="inline-start" aria-hidden />
@@ -110,7 +112,7 @@ export function WorktreeControls({
   onToggle,
   onOptions,
 }: {
-  choices: WorktreeBranchChoices;
+  choices: WorktreeBranchChoices | null;
   options: NewWorktree;
   enabled: boolean;
   disabled: boolean;

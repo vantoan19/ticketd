@@ -163,8 +163,6 @@ export function NewChat({
         : rememberedFolder(),
     check: Boolean(start || !pendingCreate),
   }));
-  /** null is the managed folder ticketd keeps for the Chat. */
-  const [folder, setFolder] = useState(initialFolder.path);
   const [worktreeDraft, setWorktreeDraft] = useState<{
     folder: string;
     enabled: boolean;
@@ -181,23 +179,29 @@ export function NewChat({
   const [suggestedBranch] = useState(() =>
     suggestBranch(start && "ticket" in start ? start.ticket.reference : ""),
   );
-  const [pickedWorktree, setPickedWorktree] = useState<{
-    id: string;
-    path: string;
-    branch?: string;
-  } | null>(() => {
-    const request = pendingCreate?.request;
-    return request?.worktree_id && request.folder
-      ? { id: request.worktree_id, path: request.folder }
-      : null;
-  });
+  const [{ path: folder, worktree: pickedWorktree }, setFolderChoice] =
+    useState<{
+      /** null is the managed folder ticketd keeps for the Chat. */
+      path: string | null;
+      worktree: { id: string; path: string; branch?: string } | null;
+    }>(() => {
+      const request = pendingCreate?.request;
+      return {
+        path: initialFolder.path,
+        worktree:
+          request?.worktree_id &&
+          request.folder &&
+          request.folder === initialFolder.path
+            ? { id: request.worktree_id, path: request.folder }
+            : null,
+      };
+    });
   const chooseFolder = (
     path: string | null,
     worktree: WorktreeFolder | null = null,
   ) => {
     rememberFolderChoice(path);
-    setFolder(path);
-    setPickedWorktree(worktree);
+    setFolderChoice({ path, worktree });
     setFolderMissing(false);
   };
   const [links, setLinks] = useState<LinkedRecord[]>(() =>
@@ -306,10 +310,10 @@ export function NewChat({
     };
   }, [client, folderMenuOpenings, seenFocus]);
   const selectedWorktree = folder
-    ? (worktreeFolders.find(({ id, path }) =>
-        pickedWorktree
-          ? id === pickedWorktree.id
-          : withoutVerbatim(path) === withoutVerbatim(folder),
+    ? (worktreeFolders.find(
+        ({ id, path }) =>
+          withoutVerbatim(path) === withoutVerbatim(folder) &&
+          (!pickedWorktree || id === pickedWorktree.id),
       ) ?? pickedWorktree)
     : null;
   // The folder's Project, for its icon on the folder button.
@@ -367,7 +371,9 @@ export function NewChat({
       () => {},
       () => {
         if (!current) return;
-        setFolder((chosen) => (chosen === folder ? null : chosen));
+        setFolderChoice((chosen) =>
+          chosen.path === folder ? { path: null, worktree: null } : chosen,
+        );
         setFolderMissing(true);
       },
     );
@@ -786,24 +792,26 @@ export function NewChat({
                     />
                   </DropdownMenuContent>
                 </DropdownMenu>
-                {folder && branchChoices && worktreeOptions && (
-                  <WorktreeControls
-                    choices={branchChoices}
-                    options={worktreeOptions}
-                    enabled={worktreeEnabled}
-                    disabled={saving}
-                    onToggle={(enabled) =>
-                      setWorktreeDraft({
-                        folder,
-                        enabled,
-                        options: worktreeOptions,
-                      })
-                    }
-                    onOptions={(options) =>
-                      setWorktreeDraft({ folder, enabled: true, options })
-                    }
-                  />
-                )}
+                {folder &&
+                  (branchChoices || worktreeEnabled) &&
+                  worktreeOptions && (
+                    <WorktreeControls
+                      choices={branchChoices}
+                      options={worktreeOptions}
+                      enabled={worktreeEnabled}
+                      disabled={saving}
+                      onToggle={(enabled) =>
+                        setWorktreeDraft({
+                          folder,
+                          enabled,
+                          options: worktreeOptions,
+                        })
+                      }
+                      onOptions={(options) =>
+                        setWorktreeDraft({ folder, enabled: true, options })
+                      }
+                    />
+                  )}
               </div>
               {currentLinks.map((record) => (
                 <RecordChip
@@ -830,7 +838,11 @@ export function NewChat({
                   void client.projectFolder(record.id).then(
                     (path) => {
                       if (!path) return;
-                      setFolder((chosen) => chosen ?? path);
+                      setFolderChoice((chosen) =>
+                        chosen.path === null
+                          ? { path, worktree: null }
+                          : chosen,
+                      );
                       setLinkedNote(`Using ${record.title}'s folder.`);
                     },
                     () => {},

@@ -37,14 +37,15 @@ import { WorktreeRemovalDialog } from "./WorktreeRemovalDialog";
 import "./worktree-storage.css";
 
 type Sort = "size" | "last_edit";
+type CompleteValues = Pick<StorageMeasurement, "size_bytes" | "last_file_edit">;
 type Reading = {
   worktree: StorageWorktree;
   measurement?: StorageMeasurement | null;
-  previous?: StorageMeasurement;
+  previous?: CompleteValues;
 };
 const lastCompleted = new Map<
   string,
-  { path: string; measurement: StorageMeasurement }
+  { path: string; values: CompleteValues }
 >();
 
 function values(reading: Reading) {
@@ -59,7 +60,7 @@ function values(reading: Reading) {
     bytes: oldSize ?? measurement?.size_bytes ?? null,
     edit: oldEdit ?? measurement?.last_file_edit ?? null,
     partial: measurement?.size_complete === false && oldSize == null,
-    stale: measurement !== undefined && (oldSize != null || oldEdit != null),
+    stale: oldSize != null || oldEdit != null,
   };
 }
 
@@ -109,8 +110,9 @@ function folderStatus(reading: Reading) {
 }
 
 function measurementStatus(reading: Reading, pending: boolean) {
-  if (pending || !reading.measurement) return null;
+  if (pending) return null;
   if (values(reading).stale) return "Previous reading";
+  if (!reading.measurement) return null;
   if (reading.measurement.size_bytes === null) return "Measurement unavailable";
   if (!reading.measurement.size_complete) return "Partial measurement";
   if (!reading.measurement.edit_complete) return "Edit time unavailable";
@@ -156,7 +158,7 @@ export function WorktreeStorage() {
             return {
               worktree,
               ...(cached?.path === worktree.path && {
-                previous: cached.measurement,
+                previous: cached.values,
               }),
             };
           });
@@ -176,8 +178,22 @@ export function WorktreeStorage() {
               const { id, path } = row.worktree;
               if (!byId.has(id)) return row;
               const measurement = byId.get(id) ?? null;
-              if (measurement?.size_complete && measurement.edit_complete)
-                lastCompleted.set(id, { path, measurement });
+              if (
+                measurement &&
+                (measurement.size_complete || measurement.edit_complete)
+              ) {
+                lastCompleted.set(id, {
+                  path,
+                  values: {
+                    size_bytes: measurement.size_complete
+                      ? measurement.size_bytes
+                      : (row.previous?.size_bytes ?? null),
+                    last_file_edit: measurement.edit_complete
+                      ? measurement.last_file_edit
+                      : (row.previous?.last_file_edit ?? null),
+                  },
+                });
+              }
               return { ...row, measurement };
             }),
         );

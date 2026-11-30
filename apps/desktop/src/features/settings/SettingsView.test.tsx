@@ -438,6 +438,82 @@ test("Storage keeps last readings during a refresh and identifies incomplete res
   expect(screen.queryByText("Measuring worktrees…")).toBeNull();
 });
 
+test("Storage keeps each complete reading when other measurements fail", async () => {
+  const id = "ea4f838b-f1be-4e58-adf9-b19747f2706c";
+  const firstEdit = "2026-11-25T15:10:00Z";
+  const latestEdit = "2026-11-26T11:30:00Z";
+  const results = [
+    {
+      size_bytes: 24,
+      size_complete: true,
+      edit_complete: true,
+      last_file_edit: firstEdit,
+    },
+    {
+      size_bytes: 100,
+      size_complete: true,
+      edit_complete: false,
+      last_file_edit: null,
+    },
+    {
+      size_bytes: 50,
+      size_complete: false,
+      edit_complete: true,
+      last_file_edit: latestEdit,
+    },
+  ];
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "worktree_storage_list":
+        return [
+          {
+            id,
+            path: "/workspace/cache",
+            branch: "readings",
+            availability: "available",
+            project_name: "Example",
+            project_archived: false,
+            in_use: false,
+          },
+        ];
+      case "worktree_storage_measure": {
+        const measurement = results.shift();
+        if (!measurement) throw new Error("Could not read the checkout");
+        return [{ id, measurement }];
+      }
+      case "attachment_upload_destination":
+        return { kind: "local" };
+      default:
+        return undefined;
+    }
+  });
+
+  render(<SettingsView selected="files" onRestore={async () => {}} />);
+  const row = await screen.findByRole("row", { name: /^readings/ });
+  await within(row).findByText("24 B");
+  const refresh = () =>
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: "Refresh worktrees",
+    });
+  const measure = async () => {
+    fireEvent.click(refresh());
+    await waitFor(() => expect(refresh().disabled).toBe(false));
+  };
+
+  await measure();
+  expect(within(row).getByText("100 B")).toBeTruthy();
+  expect(row.querySelector("time")?.dateTime).toBe(firstEdit);
+  await measure();
+  expect(within(row).getByText("100 B")).toBeTruthy();
+  expect(row.querySelector("time")?.dateTime).toBe(latestEdit);
+
+  await measure();
+  expect(screen.getByText("Couldn't measure worktree storage.")).toBeTruthy();
+  expect(within(row).getByText("Example · Previous reading")).toBeTruthy();
+  expect(within(row).getByText("100 B")).toBeTruthy();
+  expect(row.querySelector("time")?.dateTime).toBe(latestEdit);
+});
+
 test("Storage clears ignored-file approval when removal needs a fresh review", async () => {
   const id = "6289da21-5cd1-4399-aace-a46d227b1a97";
   const next = "81356447-c853-42e4-abcb-48e66bd82ba9";
