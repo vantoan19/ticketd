@@ -183,7 +183,8 @@ impl Window {
         self.names(reference, |kind| match kind {
             ChatPlannedWriteKind::Other => true,
             ChatPlannedWriteKind::Status => feed == Feed::Status,
-            ChatPlannedWriteKind::Activity | ChatPlannedWriteKind::Work => feed == Feed::Activity,
+            ChatPlannedWriteKind::Activity => feed == Feed::Activity,
+            ChatPlannedWriteKind::Work => false,
         })
     }
 
