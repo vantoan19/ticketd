@@ -87,6 +87,7 @@ function TicketListBody({
   onCreate,
   filtersMenu: sharedFiltersMenu,
   planHeader,
+  hidden,
   projectNotice,
 }: {
   workspace: TicketWorkspace;
@@ -99,6 +100,8 @@ function TicketListBody({
   filtersMenu?: FiltersMenuState;
   /** The Plan's header, when it sits over this pane beside an open ticket. */
   planHeader?: ReactNode;
+  /** The Plan's Flow is shown in its place; the list stays mounted. */
+  hidden?: boolean;
   projectNotice?: ReactNode;
 }) {
   const { ticketRows, planListDone } = usePreferences();
@@ -436,6 +439,7 @@ function TicketListBody({
   return (
     <section
       className="ticket-list"
+      hidden={hidden}
       ref={listRef}
       tabIndex={-1}
       aria-labelledby="tickets-heading"

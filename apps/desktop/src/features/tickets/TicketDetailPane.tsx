@@ -31,7 +31,7 @@ export function TicketDetailPane({
    */
   leaving?: boolean;
   peek?: boolean;
-  /** Opened from a Chat beside it: there is no list to walk. */
+  /** Opened from a Chat or the Flow beside it: there is no list to walk. */
   beside?: boolean;
   /** Opened from the Inbox: no list position, no "outside the results". */
   context?: "list" | "inbox";
@@ -87,6 +87,7 @@ export function TicketDetailPane({
       <TicketDetails
         hidden={hidden}
         outsideResults={Boolean(
+          !beside &&
           context === "list" &&
           selected &&
           (overview

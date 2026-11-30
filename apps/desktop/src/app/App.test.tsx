@@ -6766,10 +6766,24 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
   );
   fireEvent.keyDown(document.activeElement!, { key: "Enter" });
   expect(await screen.findByRole("heading", { name: "T-KQ14" })).toBeTruthy();
-  // The ticket is open beside the list, so the views are a menu.
-  screen.getByRole("button", { name: "List" }).focus();
-  await userEvent.keyboard("{Enter}");
-  fireEvent.click(await screen.findByRole("menuitemradio", { name: "Flow" }));
+  // The Plan stays on Flow with the card selected: its views are a menu that
+  // reads "Flow", and the ticket sits beside the lanes.
+  expect(screen.getByRole("button", { name: "Flow" })).toBeTruthy();
+  expect(screen.queryByRole("radio", { name: "Flow" })).toBeNull();
+  expect(
+    screen
+      .getByRole("button", { name: /^T-KQ14 / })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  // Escape returns to the full Flow with the card still selected and focused.
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "T-KQ14" })).toBeNull(),
+  );
+  const returned = screen.getByRole("button", { name: /^T-KQ14 / });
+  expect(returned.getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("radio", { name: "Flow" })).toBeTruthy();
+  await vi.waitFor(() => expect(document.activeElement).toBe(returned));
   const cardBeforeNavigation = await screen.findByRole("button", {
     name: "T-KQ15 Drop indicator",
   });
@@ -6814,6 +6828,55 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
     }),
   );
   rect.mockRestore();
+});
+
+test("A Flow card opens beside the Flow, and the close button returns to the full Flow", async () => {
+  const plan = { id: "P-beside", name: "Beside flow", archived: false };
+  const tickets = [
+    bulkTicket(1, { title: "First", plan_id: plan.id, availability: "Ready" }),
+    bulkTicket(2, { title: "Second", plan_id: plan.id, availability: "Ready" }),
+  ];
+  bridge.invoke.mockImplementation(
+    (command: string, args: Record<string, unknown>) => {
+      if (command === "list_plans") return [plan];
+      if (command === "find_tickets")
+        return Number(args.offset ?? 0) === 0 ? tickets : [];
+      if (command === "show_plan")
+        return {
+          plan,
+          counts: counted({ todo: 2 }),
+          members: tickets,
+          documents: [],
+        };
+      if (command === "plan_flow")
+        return planFlowFixture(tickets, [["T-KQ1", "T-KQ2"], [], []]);
+      if (command === "show_ticket")
+        return (
+          tickets.find((ticket) => ticket.reference === args.reference) ??
+          tickets[0]
+        );
+      return bridgeDefault(command, args);
+    },
+  );
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: /^Beside flow/ }));
+  fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
+  const card = await screen.findByRole("button", { name: "T-KQ2 Second" });
+  fireEvent.click(card);
+  fireEvent.keyDown(card, { key: "Enter" });
+  expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+  // No list to walk: the ticket shows no position or Previous and Next.
+  expect(screen.queryByRole("button", { name: "Next ticket" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Close ticket details" }));
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "T-KQ2" })).toBeNull(),
+  );
+  expect(screen.getByRole("radio", { name: "Flow" })).toBeTruthy();
+  expect(
+    screen
+      .getByRole("button", { name: "T-KQ2 Second" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
 });
 
 test("Flow refuses to invent lanes when a Plan exceeds its bounded member window", async () => {

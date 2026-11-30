@@ -753,6 +753,48 @@ async function filteredList(page, capture) {
     );
 }
 
+async function flowWithTicket(page, capture) {
+  await openNavigation(page);
+  await page.getByRole("button", { name: /^Header lanes/ }).click();
+  await named(page, "radio", "Flow").click();
+  const card = named(page, "button", /^T-HL1 /);
+  await card.waitFor();
+  await capture("H-Flow");
+  // Enter on the card opens its ticket; the Plan stays on Flow.
+  await card.focus();
+  await page.keyboard.press("Enter");
+  await heading(page, "T-HL1").waitFor();
+  await capture("H-Flow-ticket");
+  if (width === 480) return; // The panes stack: the ticket replaces the Flow.
+  const list = page.locator("#list");
+  const header = list.locator("header").first();
+  const detail = page.locator("#detail");
+  assert.equal(await named(page, "radiogroup", "Plan view").count(), 0);
+  await button(header, "Flow").waitFor();
+  pixels((await box(header)).height, 48, "Plan header height");
+  await sameLine(
+    header,
+    page.locator("#detail .detail-header"),
+    "Plan and ticket headers",
+  );
+  await sameLine(list, detail, "Pane tops");
+  assert(
+    (await box(detail)).width >= 520 - 1,
+    "Ticket keeps its minimum width",
+  );
+  // The lanes share the narrower pane instead of scrolling sideways.
+  const scroll = page.locator(".plan-flow-scroll");
+  assert(
+    (await scroll.evaluate((node) => node.scrollWidth - node.clientWidth)) <= 1,
+    "Flow lanes scroll sideways",
+  );
+  assert.equal(await card.getAttribute("aria-pressed"), "true");
+  // Escape returns to the full Flow with the card still selected.
+  await page.keyboard.press("Escape");
+  await named(page, "radiogroup", "Plan view").waitFor();
+  assert.equal(await card.getAttribute("aria-pressed"), "true");
+}
+
 await mkdir(target, { recursive: true });
 const outputRoot = values.output ? path.resolve(values.output) : target;
 await mkdir(outputRoot, { recursive: true });
@@ -805,6 +847,7 @@ try {
       documentsAndChat,
       planHeaders,
       filteredList,
+      flowWithTicket,
     ]) {
       const context = await browser.newContext({
         viewport: { width, height: 800 },
@@ -852,7 +895,9 @@ try {
           {
             theme,
             empty: scenario === emptyInstructions,
-            plan: [planHeaders, filteredList].includes(scenario),
+            plan: [planHeaders, filteredList, flowWithTicket].includes(
+              scenario,
+            ),
           },
         );
         await page.goto(origin, { waitUntil: "load" });
