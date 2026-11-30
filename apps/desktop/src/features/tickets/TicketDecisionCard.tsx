@@ -51,6 +51,8 @@ import { TicketAgentCard } from "./TicketAgentCard";
 import { agentCardName, showsTrackedWork } from "./ticket-agent-state";
 import { DecisionCardContent } from "./decision-card-motion";
 import { NewUpdateDot } from "./NewUpdateDot";
+import { RecordOriginLine } from "./RecordOriginLine";
+import { updateAuthor } from "./record-origin";
 import { isNewUpdate } from "./ticket-seen-time";
 import "./ticket-decision-card.css";
 
@@ -360,10 +362,22 @@ export function TicketDecisionCard({
       </DecisionPanel>
     );
   }
+  const reportOrigin = representedUpdate?.origin;
+  const reportHost = reportOrigin?.device_label;
   return (
     <>
       {ticket.status === "Done" && !decided && !ticket.trashed && doneFallback}
       {panel}
+      {reportHost && (
+        <RecordOriginLine
+          parts={[
+            reportOrigin.checkout_label
+              ? `Chat on ${reportHost}`
+              : `Recorded on ${reportHost}`,
+            reportOrigin.checkout_label,
+          ]}
+        />
+      )}
     </>
   );
 }
@@ -637,7 +651,11 @@ function TicketReport({
     update?.brief.truncated ? update.activity_id : undefined,
   );
   const editingHarness = useEditingHarness();
-  const name = update?.editing_agent ?? "You";
+  const name =
+    (update && updateAuthor(update)) ??
+    (update?.origin || update?.updated_at !== update?.reported_at
+      ? "Update"
+      : "You");
   const acceptance = useMemo(
     () => (review ? acceptanceSection(withoutBom(ticket.body)) : null),
     [review, ticket.body],

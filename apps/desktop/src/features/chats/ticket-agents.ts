@@ -1,3 +1,4 @@
+import { recordOriginSchema } from "@/lib/api/provenance";
 import { z } from "zod";
 import { retentionSchema } from "@/features/chats/client";
 
@@ -42,6 +43,7 @@ export const ticketAgentSchema = z.object({
       task: z.string(),
       state: z.enum(["working", "interrupted"]),
       unidentified_sub_agent: z.boolean(),
+      origin: recordOriginSchema.nullish(),
     })
     .nullish(),
 });

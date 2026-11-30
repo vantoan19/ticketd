@@ -568,9 +568,11 @@ pub fn inspect_attachment(id: String) -> Result<Attachment, BridgeFailure> {
 }
 
 #[tauri::command(async)]
-pub fn ticket_attachments(reference: String) -> Result<Vec<Attachment>, BridgeFailure> {
+pub fn ticket_attachments(
+    reference: String,
+) -> Result<Vec<ticketd_core::TicketFile>, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.ticket_attachments(&reference))
+        .and_then(|w| w.ticket_files(&reference))
         .map_err(BridgeFailure::from)
 }
 

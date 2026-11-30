@@ -1445,3 +1445,22 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + trigger workspace_change_ticket_work_attempts_INSERT
 + trigger workspace_change_ticket_work_attempts_UPDATE
 + unique index ticket_work_attempts_active
+
+## 118
++ table record_origins
++ column record_origins.actor
++ column record_origins.channel
++ column record_origins.checkout_label
++ column record_origins.created_at
++ column record_origins.device_label
++ column record_origins.from_status
++ column record_origins.id
++ column record_origins.kind
++ column record_origins.record_id
++ column record_origins.source_label
++ column record_origins.ticket_id
++ column record_origins.to_status
++ column ticket_history.origin_id
++ trigger workspace_change_record_origins_DELETE
++ trigger workspace_change_record_origins_INSERT
++ trigger workspace_change_record_origins_UPDATE

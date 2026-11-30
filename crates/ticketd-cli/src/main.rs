@@ -1800,6 +1800,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     }
     let mut workspace = open_workspace()?;
     tracing::debug!("workspace opened");
+    workspace.act_from_command_line()?;
     // Run by a Chat's harness: what this command writes is credited to that Chat.
     if let Some(chat) = &origin.chat_id {
         workspace.act_for_chat_call(chat, origin.call_id.as_deref())?;
