@@ -1,17 +1,39 @@
 //! The desktop's workspace for the lifetime of the app: the core's warm session on it,
 //! found the first time a command needs it (ADR 0016).
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use ticketd_core::{Error, Workspace, WorkspaceGuard, WorkspaceSession};
 
+/// A failed upgrade, kept so callers queued behind it do not repeat its backup.
+struct UpgradeFailure {
+    backup: PathBuf,
+    reason: String,
+}
+
+struct State {
+    session: Option<Arc<WorkspaceSession>>,
+    failed_upgrade: Option<UpgradeFailure>,
+}
+
 pub(crate) struct Session {
-    session: Mutex<Option<Arc<WorkspaceSession>>>,
+    state: Mutex<State>,
 }
 
 impl Session {
     pub(crate) const fn new() -> Self {
         Self {
-            session: Mutex::new(None),
+            state: Mutex::new(State {
+                session: None,
+                failed_upgrade: None,
+            }),
+        }
+    }
+
+    /// Forget a failed upgrade so the next caller opens the workspace again.
+    pub(crate) fn retry(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.failed_upgrade = None;
         }
     }
 
@@ -22,15 +44,30 @@ impl Session {
     ) -> Result<Arc<WorkspaceSession>, Error> {
         // Hold the lock through first initialization so simultaneous startup commands
         // cannot initialize a second workspace after the first one has disappeared.
-        let mut session = self.session.lock().map_err(|_| {
+        let mut state = self.state.lock().map_err(|_| {
             Error::Path("workspace session is unavailable; restart ticketd and retry".into())
         })?;
-        if let Some(session) = session.as_ref() {
+        if let Some(session) = state.session.as_ref() {
             return Ok(Arc::clone(session));
         }
-        let path = initialize()?.workspace_info()?.path;
-        let found = WorkspaceSession::for_file(path)?;
-        *session = Some(Arc::clone(&found));
+        if let Some(failure) = state.failed_upgrade.as_ref() {
+            return Err(Error::Migration {
+                backup: failure.backup.clone(),
+                source: Box::new(Error::Path(failure.reason.clone())),
+            });
+        }
+        let workspace = initialize().inspect_err(|error| {
+            // Only a failed upgrade is kept: it already wrote a backup. Other failures,
+            // such as a folder that is not there yet, are cheap to try again.
+            if let Error::Migration { backup, source } = error {
+                state.failed_upgrade = Some(UpgradeFailure {
+                    backup: backup.clone(),
+                    reason: source.to_string(),
+                });
+            }
+        })?;
+        let found = WorkspaceSession::for_file(workspace.workspace_info()?.path)?;
+        state.session = Some(Arc::clone(&found));
         Ok(found)
     }
 
@@ -47,6 +84,33 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_callers_of_a_failed_upgrade_initialize_once_until_retry() {
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let failing = || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(Error::Migration {
+                backup: "up.db.pre-migration.sqlite3".into(),
+                source: Box::new(Error::Path("step failed".into())),
+            })
+        };
+        let session = Session::new();
+        let messages: Vec<String> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| session.session(failing).err().unwrap().to_string()))
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(messages.iter().all(|m| m == &messages[0]));
+        assert!(messages[0].contains("step failed"), "{}", messages[0]);
+        assert!(messages[0].contains("up.db.pre-migration.sqlite3"));
+
+        session.retry();
+        assert!(session.session(failing).is_err());
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
 
     #[test]
     fn first_launch_can_retry_initialization() {
