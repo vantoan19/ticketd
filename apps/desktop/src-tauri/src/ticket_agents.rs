@@ -43,6 +43,8 @@ pub struct WorkView {
     pub task: String,
     pub state: TicketWorkState,
     pub unidentified_sub_agent: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<ticketd_core::RecordOrigin>,
 }
 
 #[derive(Default)]
@@ -193,6 +195,7 @@ impl Facts {
                 task: work.task.clone(),
                 state: work.state,
                 unidentified_sub_agent: unidentified,
+                origin: work.origin.clone(),
             }),
         })
     }
@@ -302,7 +305,7 @@ impl<'a> Reader<'a> {
             })
             .map(|chat| (chat.id.clone(), None))
             .collect();
-        // A sub-agent that asks for approval is at work on the ticket its Chat is linked
+        // A sub-agent that asks for input is at work on the ticket its Chat is linked
         // to, before it has written anything: the label names it, not the main agent. A
         // Chat that only a writer's credit brings in is not linked, and its other
         // sub-agents' requests say nothing about this ticket.
@@ -319,7 +322,9 @@ impl<'a> Reader<'a> {
                 facts
                     .requests
                     .iter()
-                    .filter(|(_, requests)| requests.approval.is_some())
+                    .filter(|(_, requests)| {
+                        requests.approval.is_some() || requests.question.is_some()
+                    })
                     .filter_map(|(native, _)| native.clone().map(|id| (chat_id.clone(), Some(id)))),
             );
         }

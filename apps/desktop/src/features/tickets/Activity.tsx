@@ -1,3 +1,4 @@
+import { RecordOriginLine } from "./RecordOriginLine";
 import { providerName } from "@/lib/api/sources";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { preserveNewerFocus } from "@/components/ui/use-focus-return";
@@ -10,6 +11,7 @@ import { SectionHeader } from "@/components/ui/section-header";
 import { Tooltip } from "@/components/ui/tooltip";
 import { documents } from "@/features/documents/api";
 import { DocumentPicker } from "./DocumentPicker";
+import { originActor, originContext, updateAuthor } from "./record-origin";
 import { hasVisibleText } from "./brief-text";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { DocumentNavigation } from "@/features/documents/navigation";
@@ -281,7 +283,7 @@ function RecoveredActivity({
   const [deleteError, setDeleteError] = useState<FailureDescription | null>(
     null,
   );
-  const targetRef = useRef<HTMLLIElement>(null);
+  const section = useRef<ActivityScrollSection>(null);
   const revealedTarget = useRef<{ id: string; key: number } | null>(null);
   const { changed, record } = useOpenTicket();
   // Unmigrated readers below (Documents, Markdown) still follow the change signal.
@@ -755,7 +757,7 @@ function RecoveredActivity({
       revealedTarget.current.key === targetKey
     )
       return;
-    const element = targetRef.current;
+    const element = section.current?.selectedUpdate(targetId);
     if (!element) return;
     revealInDetail(element);
     element.focus({ preventScroll: true });
@@ -1019,21 +1021,24 @@ function RecoveredActivity({
             layoutDependency={order}
             transformTemplate={activityRowTransform}
             arriving={shownThrough !== null && item.timestamp > shownThrough}
-            icon={item.note.editing_agent ? Bot : MessageSquare}
+            icon={
+              updateAuthor(item.note) && item.note.origin?.actor !== "Person"
+                ? Bot
+                : MessageSquare
+            }
             mark={
-              editingHarness(item.note.editing_agent) ? (
+              editingHarness(updateAuthor(item.note)) ? (
                 <HarnessMark
-                  harness={editingHarness(item.note.editing_agent)}
-                  name={item.note.editing_agent ?? ""}
+                  harness={editingHarness(updateAuthor(item.note))}
+                  name={updateAuthor(item.note) ?? ""}
                   decorative
                 />
               ) : undefined
             }
-            label={`Update by ${item.note.editing_agent ?? "you"}`}
-            ref={
-              active && item.note.id === targetId && targetNote?.id === targetId
-                ? targetRef
-                : undefined
+            label={
+              updateAuthor(item.note)
+                ? `Update by ${updateAuthor(item.note)}`
+                : "Update"
             }
             tabIndex={
               active && item.note.id === targetId && targetNote?.id === targetId
@@ -1050,7 +1055,12 @@ function RecoveredActivity({
             header={
               // One line: who · when · edited, then Latest (DB-12, DB-18).
               <span className="activity-author">
-                <strong>{item.note.editing_agent ?? "You"}</strong>
+                <strong>
+                  {updateAuthor(item.note) ??
+                    (wasEdited(item.note) || item.note.origin
+                      ? "Update"
+                      : "You")}
+                </strong>
                 <SubAgentCredit
                   credit={item.note.credited_to}
                   reference={reference}
@@ -1062,7 +1072,13 @@ function RecoveredActivity({
                   <>
                     <span aria-hidden="true">·</span>
                     <Tooltip
-                      content={`Edited ${formatDateTime(item.note.updated_at)}`}
+                      content={[
+                        `Edited ${formatDateTime(item.note.updated_at)}`,
+                        item.note.editing_agent &&
+                          `by ${item.note.editing_agent}`,
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
                     >
                       <span tabIndex={0}>edited</span>
                     </Tooltip>
@@ -1087,6 +1103,16 @@ function RecoveredActivity({
               )
             }
           >
+            <RecordOriginLine
+              parts={[
+                originContext(item.note.origin),
+                !item.note.origin &&
+                wasEdited(item.note) &&
+                item.note.editing_agent
+                  ? `Last edited by ${item.note.editing_agent}`
+                  : null,
+              ]}
+            />
             {edit?.id === item.note.id ? (
               // Edit in place: the row's body becomes the editor (DB-08).
               editForm(edit, item.note.brief)
@@ -1133,11 +1159,18 @@ function RecoveredActivity({
             icon={historyIcon(entry.kind, entry.to_value)}
             time={<Time value={entry.timestamp} format="compact" />}
             meta={
-              entry.editing_agent && (
+              (entry.editing_agent || entry.origin) && (
                 <>
-                  <span className="activity-agent">
-                    {attribution(entry.editing_agent, sources)}
-                  </span>
+                  {statusActor(entry) && (
+                    <span className="activity-agent">
+                      {attribution(statusActor(entry), sources)}
+                    </span>
+                  )}
+                  {originContext(entry.origin) && (
+                    <span className="activity-muted">
+                      {originContext(entry.origin)}
+                    </span>
+                  )}
                   <SubAgentCredit
                     credit={entry.credited_to}
                     reference={reference}
@@ -1155,6 +1188,7 @@ function RecoveredActivity({
   );
   return (
     <ActivityScrollSection
+      ref={section}
       active={active}
       reportId={stub?.activity_id}
       view={view}
@@ -1463,6 +1497,14 @@ function RecoveredActivity({
       )}
     </ActivityScrollSection>
   );
+}
+
+function statusActor(entry: Entry): string {
+  return originActor(entry.origin) ?? entry.editing_agent ?? "";
+}
+
+function wasEdited(note: AuthoredActivity): boolean {
+  return note.updated_at !== note.reported_at;
 }
 
 /**

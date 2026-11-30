@@ -6,6 +6,7 @@ import {
   CircleDot,
   Contrast,
   Folder,
+  GitBranch,
   Info,
   Keyboard,
   ListChecks,
@@ -81,7 +82,7 @@ export const SETTINGS_SECTIONS = [
     label: "Tags",
     group: "Workspace",
     icon: Tag,
-    job: "Choose how tags appear on tickets in this workspace.",
+    job: "Manage tags and group scope for Tickets, Documents, and Files.",
   },
   {
     id: "command-line",
@@ -124,6 +125,13 @@ export const SETTINGS_SECTIONS = [
     group: "Connections",
     icon: CircleDot,
     job: "Bring issues from your other trackers in as tickets.",
+  },
+  {
+    id: "source-control",
+    label: "Source Control",
+    group: "Connections",
+    icon: GitBranch,
+    job: "Use your GitHub CLI login to see review and checks on linked pull requests.",
   },
   {
     id: "keyboard-shortcuts",
@@ -239,7 +247,8 @@ export function resolveSettingsPage(page: string): SettingsPageId {
 /** The sidebar entry a page belongs to: a connection opens under Ticket sources, an agent under Agents, Search under none. */
 export function navSectionOf(page: SettingsPageId): SettingsSectionId | null {
   if (page === "search") return null;
-  if (page.startsWith("source-")) return "ticket-sources";
+  if (page !== "source-control" && page.startsWith("source-"))
+    return "ticket-sources";
   if (page.startsWith("agent:")) return "agents";
   return page as SettingsSectionId;
 }

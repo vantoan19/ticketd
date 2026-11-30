@@ -1,3 +1,5 @@
+import { recordOriginSchema } from "@/lib/api/provenance";
+import { githubPullRequestSchema } from "./github-pull-requests";
 import { latestUpdateSchema } from "./progress";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { z } from "zod";
@@ -403,6 +405,7 @@ const activitySchema = lazySchema(() =>
     editing_agent: z.string().nullable(),
     supporting_document_id: z.string().nullable().optional(),
     credited_to: creditedSubAgentSchema.nullish(),
+    origin: recordOriginSchema.nullish(),
   }),
 );
 const activityFeedSchema = lazySchema(() =>
@@ -418,6 +421,7 @@ const activityFeedSchema = lazySchema(() =>
         timestamp: z.string(),
         editing_agent: z.string().nullable(),
         credited_to: creditedSubAgentSchema.nullish(),
+        origin: recordOriginSchema.nullish(),
       }),
     }),
   ]),
@@ -437,6 +441,13 @@ const evidenceSchema = lazySchema(() =>
     created_at: z.string(),
     updated_at: z.string(),
     editing_agent: z.string().nullable(),
+    origin: recordOriginSchema.nullish(),
+  }),
+);
+const linkedPullRequestSchema = lazySchema(() =>
+  z.object({
+    key: githubPullRequestSchema,
+    evidence: z.array(evidenceSchema).min(1),
   }),
 );
 const evidencePageSchema = lazySchema(() =>
@@ -444,9 +455,12 @@ const evidencePageSchema = lazySchema(() =>
     items: z.array(evidenceSchema),
     total: z.number().int().nonnegative(),
     proof: z.array(evidenceSchema).default([]),
+    ordinary_total: z.number().int().nonnegative().optional(),
+    pull_requests: z.array(linkedPullRequestSchema).default([]),
   }),
 );
 export type Evidence = z.infer<typeof evidenceSchema>;
+export type LinkedPullRequest = z.infer<typeof linkedPullRequestSchema>;
 export type EvidenceInput = Pick<
   Evidence,
   "kind" | "name" | "value" | "editing_agent"

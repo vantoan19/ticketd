@@ -1152,11 +1152,11 @@ fn stale_expected_revision_rejects_a_summary_change_the_way_it_rejects_a_title()
         expected_updated_at: Some(expected.into()),
         ..Default::default()
     };
+    // Sleep past the millisecond clock before writing the intervening revision.
+    std::thread::sleep(std::time::Duration::from_millis(5));
     workspace
         .change_document(&doc.id, summary("From the agent", &doc.updated_at))
         .unwrap();
-    // Sleep past the millisecond clock so the revision visibly moves.
-    std::thread::sleep(std::time::Duration::from_millis(5));
     let error = workspace
         .change_document(&doc.id, summary("From the editor", &doc.updated_at))
         .unwrap_err();

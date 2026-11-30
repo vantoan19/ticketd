@@ -1,4 +1,7 @@
-use crate::Error;
+use crate::{
+    Error, RecordOrigin,
+    provenance::{self, Kind},
+};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -13,6 +16,8 @@ pub struct Activity {
     pub editing_agent: Option<String>,
     #[serde(default)]
     pub supporting_document_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<RecordOrigin>,
 }
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct ActivityPatch {
@@ -32,10 +37,12 @@ fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Activity> {
         updated_at: row.get(4)?,
         editing_agent: row.get(5)?,
         supporting_document_id: row.get(6)?,
+        origin: provenance::projected(row, 7)?,
     })
 }
 pub(crate) fn get(conn: &Connection, ticket: &str, id: &str) -> Result<Activity, Error> {
-    conn.query_row("SELECT id, ticket_id, brief, reported_at, updated_at, editing_agent, supporting_document_id FROM activities WHERE ticket_id = ?1 AND id = ?2", params![ticket,id], row).optional()?.ok_or_else(|| Error::ActivityNotFound(id.to_owned()))
+    let origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
+    conn.query_row(&format!("SELECT id, ticket_id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 AND id = ?2"), params![ticket,id], row).optional()?.ok_or_else(|| Error::ActivityNotFound(id.to_owned()))
 }
 /// True when a brief has no visible text: only whitespace, zero-width characters,
 /// or Markdown whitespace entities such as `&#x20;` and `&nbsp;`.
@@ -91,10 +98,14 @@ pub(crate) fn add(
     }
     let agent = crate::history::clean_agent(agent);
     let id = Uuid::new_v4().to_string();
-    conn.execute(
-        "INSERT INTO activities (id, ticket_id, brief, editing_agent) VALUES (?1, ?2, ?3, ?4)",
+    let reported_at = conn.query_row(
+        "INSERT INTO activities (id, ticket_id, brief, editing_agent)
+         VALUES (?1, ?2, ?3, ?4) RETURNING reported_at",
         params![id, ticket, brief, agent],
+        |row| row.get(0),
     )?;
+    let origin = RecordOrigin::capture(conn, reported_at, agent, None)?;
+    provenance::save(conn, Kind::Activity, &id, Some(ticket), &origin, None)?;
     crate::document_links::index_activity(conn, &id, brief)?;
     get(conn, ticket, &id)
 }
@@ -146,7 +157,8 @@ pub(crate) fn read(
     limit: u32,
     offset: u32,
 ) -> Result<Vec<Activity>, Error> {
-    let mut statement = conn.prepare("SELECT id, ticket_id, brief, reported_at, updated_at, editing_agent, supporting_document_id FROM activities WHERE ticket_id = ?1 ORDER BY number LIMIT ?2 OFFSET ?3")?;
+    let origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
+    let mut statement = conn.prepare(&format!("SELECT id, ticket_id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 ORDER BY number LIMIT ?2 OFFSET ?3"))?;
     Ok(statement
         .query_map(params![ticket, limit.clamp(1, 100), offset], row)?
         .collect::<Result<Vec<_>, _>>()?)
@@ -161,6 +173,8 @@ pub struct LatestUpdate {
     pub reported_at: String,
     pub updated_at: String,
     pub editing_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<RecordOrigin>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -182,9 +196,56 @@ impl UpdateBrief {
 }
 
 pub(crate) fn latest(conn: &Connection, ticket: &str) -> Result<Option<LatestUpdate>, Error> {
-    Ok(conn.query_row("SELECT id, brief, reported_at, updated_at, editing_agent, supporting_document_id FROM activities a WHERE ticket_id = ?1 AND NOT EXISTS (SELECT 1 FROM ticket_work_attempts w WHERE w.id = a.id) ORDER BY number DESC LIMIT 1", [ticket], |row| {
-        Ok(LatestUpdate { activity_id: row.get(0)?, supporting_document_id: row.get(5)?, brief: UpdateBrief::of(&row.get::<_, String>(1)?), reported_at: row.get(2)?, updated_at: row.get(3)?, editing_agent: row.get(4)? })
+    let origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
+    Ok(conn.query_row(&format!("SELECT id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 AND NOT EXISTS (SELECT 1 FROM ticket_work_attempts w WHERE w.id = a.id) ORDER BY number DESC LIMIT 1"), [ticket], |row| {
+        Ok(LatestUpdate { activity_id: row.get(0)?, supporting_document_id: row.get(5)?, brief: UpdateBrief::of(&row.get::<_, String>(1)?), reported_at: row.get(2)?, updated_at: row.get(3)?, editing_agent: row.get(4)?, origin: provenance::projected(row, 6)? })
     }).optional()?)
+}
+
+pub(crate) fn latest_review_report(
+    conn: &Connection,
+    ticket: &str,
+) -> Result<Option<LatestUpdate>, Error> {
+    // A new review cycle begins when the ticket leaves review or is reopened.
+    // Progress in this cycle can carry a partial report, but it must not hide
+    // a finished attempt or an ordinary report from the same cycle.
+    let origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
+    let report = conn
+        .query_row(
+            &format!("SELECT a.id, a.brief, a.reported_at, a.updated_at, a.editing_agent, a.supporting_document_id, {origin}
+             FROM activities a
+             WHERE a.ticket_id = ?1
+               AND a.reported_at > COALESCE((
+                   SELECT h.timestamp FROM ticket_history h
+                   WHERE h.ticket_id = ?1 AND h.kind = 'status'
+                     AND h.from_value IN ('In review', 'Done', 'Canceled', 'Duplicate')
+                   ORDER BY h.number DESC LIMIT 1
+               ), '')
+               AND (
+                   NOT EXISTS (SELECT 1 FROM chat_record_writes r
+                               WHERE r.activity_id = a.id AND r.explicit_work = 1)
+                   OR EXISTS (SELECT 1 FROM ticket_work_attempts w
+                             WHERE w.ticket_id = ?1 AND w.result_activity_id = a.id)
+               )
+             ORDER BY a.number DESC LIMIT 1"),
+            [ticket],
+            |row| {
+                Ok(LatestUpdate {
+                    activity_id: row.get(0)?,
+                    brief: UpdateBrief::of(&row.get::<_, String>(1)?),
+                    reported_at: row.get(2)?,
+                    updated_at: row.get(3)?,
+                    editing_agent: row.get(4)?,
+                    supporting_document_id: row.get(5)?,
+                    origin: provenance::projected(row, 6)?,
+                })
+            },
+        )
+        .optional()?;
+    match report {
+        Some(report) => Ok(Some(report)),
+        None => latest(conn, ticket),
+    }
 }
 
 /// A note's reporting time and attribution for list and rail summaries.
@@ -251,7 +312,8 @@ pub(crate) fn newest(
     limit: u32,
     offset: u32,
 ) -> Result<Vec<ActivityFeedEntry>, Error> {
-    let mut statement = conn.prepare("SELECT id, ticket_id, brief, reported_at, updated_at, editing_agent, supporting_document_id FROM activities WHERE ticket_id = ?1 ORDER BY reported_at DESC, number DESC LIMIT ?2 OFFSET ?3")?;
+    let origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
+    let mut statement = conn.prepare(&format!("SELECT id, ticket_id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 ORDER BY reported_at DESC, number DESC LIMIT ?2 OFFSET ?3"))?;
     Ok(statement
         .query_map(params![ticket, limit.clamp(1, 100), offset], row)?
         .map(|activity| activity.map(|activity| ActivityFeedEntry::Authored { activity }))
@@ -280,7 +342,19 @@ pub(crate) fn feed(
     limit: u32,
     offset: u32,
 ) -> Result<Vec<ActivityFeedEntry>, Error> {
-    let mut statement = conn.prepare("SELECT kind, seq, id, brief, reported_at, updated_at, agent, from_value, to_value, supporting_document_id FROM (SELECT 1 AS kind, number AS seq, id, brief, reported_at, updated_at, editing_agent AS agent, NULL AS from_value, NULL AS to_value, supporting_document_id FROM activities WHERE ticket_id=?1 UNION ALL SELECT 0, number, kind, NULL, timestamp, NULL, editing_agent, from_value, to_value, NULL FROM ticket_history WHERE ticket_id=?1) ORDER BY reported_at DESC, kind DESC, seq DESC LIMIT ?2 OFFSET ?3")?;
+    let activity_origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
+    let status_origin = provenance::projection(Kind::Status, "h.origin_id", "h.ticket_id");
+    let mut statement = conn.prepare(&format!(
+        "SELECT * FROM (
+            SELECT 1 AS kind, number AS seq, id, brief, reported_at, updated_at,
+                   editing_agent, NULL, NULL, supporting_document_id, {activity_origin}
+              FROM activities a WHERE ticket_id=?1
+            UNION ALL
+            SELECT 0, number, kind, NULL, timestamp, NULL, editing_agent,
+                   from_value, to_value, NULL, {status_origin}
+              FROM ticket_history h WHERE ticket_id=?1
+         ) ORDER BY reported_at DESC, kind DESC, seq DESC LIMIT ?2 OFFSET ?3"
+    ))?;
     Ok(statement
         .query_map(params![ticket, limit.clamp(1, 100), offset], |row| {
             if row.get::<_, i64>(0)? == 1 {
@@ -293,6 +367,7 @@ pub(crate) fn feed(
                         updated_at: row.get(5)?,
                         editing_agent: row.get(6)?,
                         supporting_document_id: row.get(9)?,
+                        origin: provenance::projected(row, 10)?,
                     },
                 })
             } else {
@@ -303,6 +378,7 @@ pub(crate) fn feed(
                         from_value: row.get(7)?,
                         to_value: row.get(8)?,
                         timestamp: row.get(4)?,
+                        origin: provenance::projected(row, 10)?,
                         editing_agent: row.get(6)?,
                     },
                 })

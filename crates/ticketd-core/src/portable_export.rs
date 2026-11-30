@@ -8,13 +8,20 @@ use std::{
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
 use serde::{Deserialize, Serialize};
 
-use crate::{Attachment, AttachmentKind, Error, Workspace, attachments};
+use crate::{
+    Attachment, AttachmentKind, Error, TagCollection, Workspace, attachments, scoped_tags,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MarkdownExportSource {
     Document {
         id: String,
+    },
+    /// The reader's current content with the saved Document's identity.
+    DocumentContent {
+        id: String,
+        body: String,
     },
     Ticket {
         reference: String,
@@ -54,6 +61,8 @@ pub struct ExportAttachment {
     pub kind: Option<ExportAttachmentKind>,
     pub display_name: String,
     pub original_filename: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     pub path: Option<String>,
     pub external_url: Option<String>,
     pub omission: Option<String>,
@@ -69,6 +78,8 @@ pub struct MarkdownExport {
     pub markdown_path: String,
     pub manifest_path: String,
     pub attachments: Vec<ExportAttachment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_tags: Option<Vec<String>>,
 }
 
 /// A Document's summary as the first paragraph of its export, after a leading `# ` heading.
@@ -123,16 +134,28 @@ impl Workspace {
         // Use the same file-lock-before-SQLite order as backup and upload recovery.
         let _files = self.attachment_backup_lock()?;
         let tx = self.connection.unchecked_transaction()?;
-        let (mut body, direct) = match source {
-            MarkdownExportSource::Markdown { body } => (body, Vec::new()),
-            MarkdownExportSource::Selection { body, context } => {
-                (selection_with_definitions(&body, &context), Vec::new())
-            }
-            MarkdownExportSource::Document { id } => {
-                let document = self.show_document(&id)?;
+        let (mut body, direct, document_tags) = match source {
+            MarkdownExportSource::Markdown { body } => (body, Vec::new(), None),
+            MarkdownExportSource::Selection { body, context } => (
+                selection_with_definitions(&body, &context),
+                Vec::new(),
+                None,
+            ),
+            MarkdownExportSource::Document { ref id }
+            | MarkdownExportSource::DocumentContent { ref id, .. } => {
+                let document = self.show_document(id)?;
+                let body = match source {
+                    MarkdownExportSource::DocumentContent { body, .. } => body,
+                    _ => with_summary(&document.body, document.summary.as_deref()),
+                };
                 (
-                    with_summary(&document.body, document.summary.as_deref()),
+                    body,
                     Vec::new(),
+                    Some(scoped_tags::assigned_tags(
+                        &tx,
+                        TagCollection::Documents,
+                        &document.id,
+                    )?),
                 )
             }
             MarkdownExportSource::Ticket { reference } => {
@@ -141,7 +164,7 @@ impl Workspace {
                 let ids = query
                     .query_map([&ticket.id], |row| row.get::<_, String>(0))?
                     .collect::<Result<Vec<_>, _>>()?;
-                (ticket_markdown(&ticket), ids)
+                (ticket_markdown(&ticket), ids, None)
             }
         };
         let stage = tempfile::Builder::new()
@@ -177,6 +200,7 @@ impl Workspace {
                 kind: None,
                 display_name: uri.clone(),
                 original_filename: None,
+                tags: Vec::new(),
                 path: None,
                 external_url: None,
                 omission: None,
@@ -205,10 +229,12 @@ impl Workspace {
                         entry.original_filename = Some(file.original_filename.clone());
                         if let Some(previous) = copied.get(id) {
                             entry.kind.clone_from(&previous.kind);
+                            entry.tags.clone_from(&previous.tags);
                             entry.path.clone_from(&previous.path);
                             entry.external_url.clone_from(&previous.external_url);
                             entry.omission.clone_from(&previous.omission);
                         } else {
+                            entry.tags = scoped_tags::assigned_tags(&tx, TagCollection::Files, id)?;
                             self.copy_export_attachment(&file, stage.path(), &mut entry)?;
                             if entry.kind == Some(ExportAttachmentKind::UploadedCopy)
                                 && let Some(operation) = self.drive_uploaded_copy(id)?
@@ -295,6 +321,7 @@ impl Workspace {
             markdown_path: "content.md".into(),
             manifest_path: "manifest.json".into(),
             attachments: entries,
+            document_tags,
         };
         write_synced(&stage.path().join("content.md"), body.as_bytes())?;
         let manifest = MarkdownExport {

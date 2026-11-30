@@ -114,6 +114,8 @@ impl FromStr for Status {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::RecordOrigin>,
     pub kind: String,
     pub from_value: String,
     pub to_value: String,
@@ -142,11 +144,46 @@ pub(crate) fn record(
     agent: Option<&str>,
 ) -> Result<(), Error> {
     let agent = clean_agent(agent);
-    insert(transaction, ticket_id, kind, from, to, agent)?;
+    if kind == "status"
+        && !matches!(
+            crate::events::actor(transaction)?,
+            Some(crate::events::Acting::Sync | crate::events::Acting::Silent)
+        )
+    {
+        let time = crate::provenance::now(transaction)?;
+        let origin = crate::RecordOrigin::capture(transaction, time, agent, None)?;
+        transaction.execute(
+            "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![ticket_id, kind, from, to, origin.created_at, agent, origin.id],
+        )?;
+        crate::provenance::save(
+            transaction,
+            crate::provenance::Kind::Status,
+            &origin.id,
+            Some(ticket_id),
+            &origin,
+            Some((from, to)),
+        )?;
+    } else {
+        insert(transaction, ticket_id, kind, from, to, agent)?;
+    }
     if matches!(kind, "status" | "parent" | "dependency") || kind.starts_with("relationship:") {
         crate::inbox::record(transaction, ticket_id, kind, from, to, agent)?;
     }
     Ok(())
+}
+
+/// A source's own transition can be observed locally without being authored here.
+pub(crate) fn record_source_status(
+    connection: &Connection,
+    ticket_id: &str,
+    from: &str,
+    to: &str,
+    provider: &str,
+) -> Result<(), Error> {
+    insert(connection, ticket_id, "status", from, to, Some(provider))?;
+    crate::inbox::record(connection, ticket_id, "status", from, to, Some(provider))
 }
 
 /// Writes the history row. Use [`record`] when the change also reaches the Inbox.
@@ -163,7 +200,12 @@ pub(crate) fn insert(
 }
 
 pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<HistoryEntry>, Error> {
-    let mut statement = connection.prepare("SELECT kind, from_value, to_value, timestamp, editing_agent FROM ticket_history WHERE ticket_id = ?1 ORDER BY number")?;
+    let origin = crate::provenance::projection(
+        crate::provenance::Kind::Status,
+        "h.origin_id",
+        "h.ticket_id",
+    );
+    let mut statement = connection.prepare(&format!("SELECT kind, from_value, to_value, timestamp, editing_agent, {origin} FROM ticket_history h WHERE ticket_id = ?1 ORDER BY number"))?;
     let entries = statement
         .query_map([ticket_id], |row| {
             Ok(HistoryEntry {
@@ -172,6 +214,7 @@ pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<Histo
                 to_value: row.get(2)?,
                 timestamp: row.get(3)?,
                 editing_agent: row.get(4)?,
+                origin: crate::provenance::projected(row, 5)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;

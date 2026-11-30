@@ -49,6 +49,16 @@ pub use instructions::{
     WorkspaceInstructions,
 };
 mod evidence;
+mod provenance;
+pub use provenance::{OriginChannel, RecordOrigin};
+mod pull_requests;
+pub use pull_requests::{
+    GithubPullRequest, GithubPullRequestAttention, GithubPullRequestCheck,
+    GithubPullRequestCheckSource, GithubPullRequestCheckState, GithubPullRequestCheckStatus,
+    GithubPullRequestChecks, GithubPullRequestObservation, GithubPullRequestProblem,
+    GithubPullRequestRead, GithubPullRequestReview, GithubPullRequestReviewDecision,
+    GithubPullRequestRevision, GithubPullRequestState, GithubPullRequestWatch, LinkedPullRequest,
+};
 mod failure;
 pub use failure::FailureKind;
 mod export;
@@ -58,7 +68,7 @@ pub use portable_export::{
 };
 mod location;
 pub use context::{ContextOptions, TicketContext};
-pub use evidence::{Evidence, EvidenceInput, EvidenceKind, EvidencePage};
+pub use evidence::{Evidence, EvidenceInput, EvidenceKind, EvidencePage, EvidenceViewPage};
 pub use location::{
     WorkspaceFile, WorkspaceHealth, WorkspaceInfo, default_workspace_file, workspace_file,
     workspace_health,
@@ -94,10 +104,14 @@ mod hydrate;
 mod read_scope;
 mod session;
 pub use session::{WorkspaceGuard, WorkspaceSession};
+mod tag_filters;
+pub use tag_filters::LibraryTagFilter;
 mod tags;
 mod ticket_documents;
 mod ticket_tag_group_organizing;
 pub use ticket_tag_group_organizing::RemovedTicketTagGroup;
+mod scoped_tags;
+pub use scoped_tags::TagCollection;
 mod ticket_tag_groups;
 pub use ticket_tag_groups::{
     TicketTag, TicketTagColor, TicketTagGroup, TicketTagGroupSelection, TicketTagLook,
@@ -147,7 +161,9 @@ pub use attachment_cleanup::AttachmentCleanupReview;
 pub use attachment_cleanup::RemoteAttachmentRemoval;
 mod attachment_previews;
 mod attachment_retention;
+mod attachment_stack_pages;
 pub use attachment_library::{AttachmentQuery, AttachmentSearchResult, AttachmentState};
+pub use attachment_stack_pages::{AttachmentStackPage, AttachmentStackScope};
 mod attachments;
 mod upload_destination;
 mod versions;
@@ -165,6 +181,7 @@ pub use attachment_retention::{AttachmentProtection, AttachmentUsage, DraftReten
 pub use attachments::{
     Attachment, AttachmentFamily, AttachmentKind, AttachmentOpenTarget, AttachmentPurgeState,
     DEFAULT_ATTACHMENT_LIMIT, DISPLAY_NAME_LIMIT, MAX_BACKUP_FILE_BYTES, PlanTicketFiles,
+    TicketFile,
 };
 mod automation_advance;
 mod automation_agents;
@@ -491,13 +508,15 @@ pub enum Error {
     TicketTagGroupRestoreConflict(String),
     #[error("this tag is no longer in the group; reload the workspace tags")]
     TicketTagNotInGroup,
-    #[error("the tag group choice on '{0}' changed; reload the ticket before editing again")]
+    #[error("the tag group choice on '{0}' changed; reload the item before editing again")]
     TicketTagGroupValueChanged(String),
+    #[error("this tag is now a group value for this collection. Reload the workspace tags")]
+    TagBecameGroupChoice,
     #[error("tag assignments changed while you reviewed the move")]
     TicketTagMoveReviewChanged,
     #[error("the tag membership changed; reopen Workspace Tags and choose the tag again")]
     TicketTagMoveMembershipChanged,
-    #[error("choose one of the competing values for each ticket before moving the tags")]
+    #[error("choose one of the competing values for each item before applying")]
     InvalidTicketTagMoveChoices,
     #[error("choose one or more distinct tags outside the destination")]
     InvalidTicketTagMove,
@@ -961,10 +980,14 @@ impl Workspace {
                     "INSERT INTO entities (id, kind) VALUES (?1, 'document')",
                     [&id],
                 )?;
-                tx.execute(
-                    "INSERT INTO documents (id, body, originating_activity_id) VALUES (?1, ?2, ?3)",
+                let created_at = tx.query_row(
+                    "INSERT INTO documents (id, body, originating_activity_id)
+                     VALUES (?1, ?2, ?3) RETURNING created_at",
                     rusqlite::params![id, body, activity.id],
+                    |row| row.get(0),
                 )?;
+                let origin = RecordOrigin::capture(tx, created_at, agent, Some("Activity"))?;
+                provenance::save(tx, provenance::Kind::Document, &id, None, &origin, None)?;
                 document_links::index_body(tx, &id, body)?;
                 Some(id)
             } else if let Some(id) = existing_document_id {
@@ -1013,6 +1036,14 @@ impl Workspace {
         self.read(|_| {
             let id = relationships::id(&self.connection, reference)?;
             activities::latest(&self.connection, &id)
+        })
+    }
+
+    /// Read the report to inspect for review when ongoing work continues.
+    pub fn latest_review_report(&self, reference: &str) -> Result<Option<LatestUpdate>, Error> {
+        self.read(|_| {
+            let id = relationships::id(&self.connection, reference)?;
+            activities::latest_review_report(&self.connection, &id)
         })
     }
 

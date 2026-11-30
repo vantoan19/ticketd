@@ -1,3 +1,5 @@
+import { RecordOriginLine } from "./RecordOriginLine";
+import { evidenceOriginParts } from "./record-origin";
 import { useSources } from "@/features/settings/sources/use-sources";
 import type { SourceEntry } from "@/lib/api/sources";
 import { useStatusLine } from "@/components/ui/use-status-line";
@@ -13,7 +15,14 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { CopyButton } from "@/components/ui/copy-button";
-import { Picker } from "@/components/ui/picker";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Time } from "@/components/ui/time";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -29,9 +38,18 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { writeClipboard } from "@/lib/clipboard";
+import {
+  classifyGithubPullRequest,
+  type GithubPullRequestKey,
+} from "@/lib/api/github-pull-requests";
 import { workspaceClient } from "@/lib/api/workspace";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { toFailure } from "@/lib/api/bridge-failure";
@@ -47,8 +65,10 @@ import {
   client,
   type Evidence as EvidenceRecord,
   type EvidenceInput,
+  type LinkedPullRequest,
 } from "@/lib/api/client";
 import { useOpenTicket } from "@/features/tickets/open-ticket";
+import { LinkedPullRequests } from "./LinkedPullRequests";
 
 const evidenceIcons = {
   pull_request: GitPullRequest,
@@ -59,6 +79,7 @@ const evidenceIcons = {
 };
 
 const noItems: EvidenceRecord[] = [];
+const noPullRequests: LinkedPullRequest[] = [];
 const blank: EvidenceInput = {
   kind: "pull_request",
   name: "",
@@ -75,7 +96,7 @@ const typeNames = {
 } as const;
 /** What the value field asks for, by type. */
 const valueLabels = {
-  pull_request: "URL, reference, or path",
+  pull_request: "Pull request URL",
   commit: "URL, reference, or path",
   branch: "URL, reference, or path",
   worktree: "URL, reference, or path",
@@ -136,6 +157,11 @@ export function Evidence({
   const loaded = read.value !== undefined;
   const items = read.value?.items ?? noItems;
   const total = read.value?.total ?? 0;
+  const pullRequests = read.value?.pullRequests ?? noPullRequests;
+  const allLoaded = [
+    ...items,
+    ...pullRequests.flatMap((link) => link.evidence),
+  ];
   const [expanded, setExpanded] = useState(false);
   const section = useRef<HTMLElement>(null);
   const show = useRef(showRequest);
@@ -154,6 +180,39 @@ export function Evidence({
   const [composing, setComposing] = useState(false);
   const [draft, setDraft] = useState<EvidenceInput>(blank);
   const [editing, setEditing] = useState<EvidenceRecord | null>(null);
+  const [githubDraft, setGithubDraft] = useState<{
+    value: string;
+    pullRequest: GithubPullRequestKey | null;
+  } | null>(null);
+  const suggestForValue = useRef<string | null>(null);
+  const draftValue = draft.value;
+  const githubCandidate = composing && isGithubLink(draftValue);
+  useEffect(() => {
+    if (trashed || !githubCandidate) return;
+    let current = true;
+    void classifyGithubPullRequest(draftValue.trim())
+      .catch(() => null)
+      .then((pullRequest) => {
+        if (!current) return;
+        setGithubDraft({ value: draftValue, pullRequest });
+        if (suggestForValue.current !== draftValue) return;
+        suggestForValue.current = null;
+        if (pullRequest) {
+          setDraft((draft) =>
+            draft.value === draftValue
+              ? {
+                  ...draft,
+                  kind: "pull_request",
+                  name: draft.name || `PR #${pullRequest.number}`,
+                }
+              : draft,
+          );
+        }
+      });
+    return () => {
+      current = false;
+    };
+  }, [draftValue, githubCandidate, trashed]);
   // The section's own failures (delete, open) and the dialog's own save
   // failure are kept apart, so neither shows up in the other's place. A
   // failure to read comes from the read and stays until a read succeeds.
@@ -202,7 +261,7 @@ export function Evidence({
     setPending(true);
     const writeId = requestId(JSON.stringify(["delete", reference, id]));
     try {
-      const removed = items.find((item) => item.id === id);
+      const removed = allLoaded.find((item) => item.id === id);
       await client.deleteEvidence(reference, id, writeId);
       request.current = null;
       setDeleteRetry(null);
@@ -237,7 +296,7 @@ export function Evidence({
       setPending(false);
     }
   }
-  const current = editing && items.find((item) => item.id === editing.id);
+  const current = editing && allLoaded.find((item) => item.id === editing.id);
   const changed =
     editing &&
     (!current ||
@@ -249,6 +308,7 @@ export function Evidence({
     returnFocus.current = addTrigger ?? null;
     setDialogError(null);
     if (editing) {
+      suggestForValue.current = null;
       setEditing(null);
       setDraft(blank);
     }
@@ -262,12 +322,113 @@ export function Evidence({
     startAdding();
   });
   const empty = loaded && total === 0;
-  const hiddenCount = total - 3;
+  const draftGithubPullRequest =
+    draft.kind === "pull_request" && githubDraft?.value === draftValue
+      ? githubDraft.pullRequest
+      : null;
+  const draftConnectorPullRequest =
+    draft.kind === "pull_request" && !githubCandidate
+      ? presentPullRequest(draftValue.trim(), sources)
+      : null;
+  const hiddenCount = (read.value?.ordinaryTotal ?? 0) - 3;
   const hiddenNames = items
     .slice(3, 5)
     .map((item) => item.name)
     .join(", ");
   const remainingNames = hiddenCount > 2 ? ` +${hiddenCount - 2}` : "";
+  function startEditing(item: EvidenceRecord, trigger: string) {
+    // The menu closes as the dialog opens, so name the control focus returns to.
+    returnFocus.current = menuTriggers.current.get(trigger) ?? null;
+    suggestForValue.current = null;
+    setDialogError(null);
+    setComposing(true);
+    setEditing(item);
+    setDraft({
+      kind: item.kind,
+      name: item.name,
+      value: item.value,
+      editing_agent: item.editing_agent,
+    });
+  }
+  function evidenceMenuItems(item: EvidenceRecord, trigger: string) {
+    return (
+      <>
+        <DropdownMenuItem onSelect={() => startEditing(item, trigger)}>
+          Edit
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          variant="destructive"
+          onSelect={() => void remove(item.id)}
+        >
+          Delete
+        </DropdownMenuItem>
+      </>
+    );
+  }
+  function openFailed() {
+    setDeleteRetry(null);
+    setError(plainFailure("Couldn't open the link", "Copy it instead."));
+  }
+  function pullRequestActions(link: LinkedPullRequest, identity: string) {
+    function itemActions(item: EvidenceRecord) {
+      return (
+        <>
+          <DropdownMenuItem
+            onSelect={() =>
+              void writeClipboard(item.value).then((failure) =>
+                statusLine.show({
+                  message: failure
+                    ? `Couldn't copy the link: ${failure}.`
+                    : "Copied link",
+                }),
+              )
+            }
+          >
+            Copy link
+          </DropdownMenuItem>
+          {!trashed && evidenceMenuItems(item, identity)}
+        </>
+      );
+    }
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <IconButton
+            ref={(element) => {
+              if (element) menuTriggers.current.set(identity, element);
+              else menuTriggers.current.delete(identity);
+            }}
+            label={`Evidence actions for ${identity}`}
+            type="button"
+            disabled={pending}
+            tooltipSide="top"
+          >
+            <MoreHorizontal />
+          </IconButton>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {link.evidence.map((item) => {
+            if (link.evidence.length === 1) return itemActions(item);
+            const origin = evidenceOriginParts(item);
+            return (
+              <DropdownMenuSub key={item.id}>
+                <DropdownMenuSubTrigger>{item.name}</DropdownMenuSubTrigger>
+                <DropdownMenuSubContent>
+                  {origin.some(Boolean) && (
+                    <DropdownMenuLabel>
+                      <RecordOriginLine parts={origin} />
+                    </DropdownMenuLabel>
+                  )}
+                  {itemActions(item)}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+            );
+          })}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  }
   function evidenceRow(item: EvidenceRecord) {
     const Icon = evidenceIcons[item.kind];
     return (
@@ -279,16 +440,14 @@ export function Evidence({
         >
           <Icon aria-hidden="true" />
         </span>
-        <strong className="evidence-item-name">{item.name}</strong>
+        <div className="evidence-item-name">
+          <strong className="block truncate">{item.name}</strong>
+          <RecordOriginLine parts={evidenceOriginParts(item)} />
+        </div>
         <EvidenceValue
           sources={sources}
           item={item}
-          onOpenFailed={() => {
-            setDeleteRetry(null);
-            setError(
-              plainFailure("Couldn't open the link", "Copy it instead."),
-            );
-          }}
+          onOpenFailed={openFailed}
         />
         <span className="evidence-item-meta">
           <Time value={item.created_at} />
@@ -315,32 +474,7 @@ export function Evidence({
                   </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      // The menu closes as the dialog opens, so name the
-                      // control focus should come back to.
-                      returnFocus.current =
-                        menuTriggers.current.get(item.id) ?? null;
-                      setDialogError(null);
-                      setComposing(true);
-                      setEditing(item);
-                      setDraft({
-                        kind: item.kind,
-                        name: item.name,
-                        value: item.value,
-                        editing_agent: item.editing_agent,
-                      });
-                    }}
-                  >
-                    Edit
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onSelect={() => void remove(item.id)}
-                  >
-                    Delete
-                  </DropdownMenuItem>
+                  {evidenceMenuItems(item, item.id)}
                 </DropdownMenuContent>
               </DropdownMenu>
             </span>
@@ -358,6 +492,7 @@ export function Evidence({
     >
       <SectionHeader
         title="Evidence"
+        titleId="ticket-evidence-heading"
         level={2}
         count={total || undefined}
         focusTarget
@@ -401,6 +536,13 @@ export function Evidence({
           }}
         />
       )}
+      <LinkedPullRequests
+        reference={reference}
+        projectId={record.project_id}
+        links={pullRequests}
+        openLink={(url) => void workspaceClient.openLink(url).catch(openFailed)}
+        actions={pullRequestActions}
+      />
       {items.length > 0 && (
         <ol className="evidence-list">{items.slice(0, 3).map(evidenceRow)}</ol>
       )}
@@ -425,6 +567,7 @@ export function Evidence({
         // Escape and an outside click keep the draft; Cancel or a save clears it.
         onOpenChange={setComposing}
         onCancel={() => {
+          suggestForValue.current = null;
           setDraft(blank);
           setEditing(null);
           setDialogError(null);
@@ -443,7 +586,15 @@ export function Evidence({
               ? "Add the evidence to continue."
               : pending
                 ? "Saving…"
-                : null
+                : githubCandidate && githubDraft?.value !== draftValue
+                  ? "Checking the GitHub link…"
+                  : null
+        }
+        footerNote={
+          draftGithubPullRequest
+            ? "After saving, Ticketd checks this pull request with your GitHub CLI login."
+            : draftConnectorPullRequest &&
+              "Live status is available for github.com pull requests."
         }
         onSubmit={() => void save()}
         returnFocus={returnFocus}
@@ -460,9 +611,9 @@ export function Evidence({
         <fieldset disabled={pending}>
           <FieldGroup>
             <Field>
-              <Picker
-                label="Type"
-                stacked
+              <FieldLabel htmlFor={`${formId}-type`}>Type</FieldLabel>
+              <Select
+                disabled={pending}
                 value={draft.kind}
                 onValueChange={(value) => {
                   if (
@@ -471,14 +622,25 @@ export function Evidence({
                     value === "branch" ||
                     value === "worktree" ||
                     value === "verification"
-                  )
-                    setDraft({ ...draft, kind: value });
+                  ) {
+                    suggestForValue.current = null;
+                    setDraft((draft) => ({ ...draft, kind: value }));
+                  }
                 }}
-                options={Object.entries(typeNames).map(([key, label]) => ({
-                  value: key,
-                  label,
-                }))}
-              />
+              >
+                <SelectTrigger id={`${formId}-type`} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {Object.entries(typeNames).map(([key, label]) => (
+                      <SelectItem key={key} value={key}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
             </Field>
             <Field>
               <FieldLabel htmlFor={`${formId}-name`}>Name</FieldLabel>
@@ -487,9 +649,10 @@ export function Evidence({
                 required
                 placeholder="e.g. Fix board jump"
                 value={draft.name}
-                onChange={(event) =>
-                  setDraft({ ...draft, name: event.target.value })
-                }
+                onChange={(event) => {
+                  const name = event.target.value;
+                  setDraft((draft) => ({ ...draft, name }));
+                }}
               />
             </Field>
             <Field>
@@ -498,19 +661,27 @@ export function Evidence({
               </FieldLabel>
               <Textarea
                 id={`${formId}-value`}
+                className={
+                  draft.kind === "pull_request" ? "min-h-20" : undefined
+                }
                 required
                 value={draft.value}
                 onChange={(event) => {
                   const value = event.target.value;
                   // A pasted pull request link fills the type and a name (S11).
-                  const pr = pullRequest(value.trim(), sources);
-                  setDraft(
-                    pr && !editing
+                  const onGithub = isGithubLink(value);
+                  suggestForValue.current = !editing && onGithub ? value : null;
+                  const connector =
+                    !editing && !onGithub
+                      ? presentPullRequest(value.trim(), sources)
+                      : null;
+                  setDraft((draft) =>
+                    connector
                       ? {
                           ...draft,
                           value,
                           kind: "pull_request",
-                          name: draft.name || `PR #${pr.number}`,
+                          name: draft.name || `PR #${connector.number}`,
                         }
                       : { ...draft, value },
                   );
@@ -524,7 +695,15 @@ export function Evidence({
   );
 }
 
-function pullRequest(value: string, sources: readonly SourceEntry[]) {
+function isGithubLink(value: string) {
+  try {
+    return new URL(value).hostname === "github.com";
+  } catch {
+    return false;
+  }
+}
+
+function presentPullRequest(value: string, sources: readonly SourceEntry[]) {
   let url: URL;
   try {
     url = new URL(value);
@@ -550,13 +729,19 @@ function pullRequest(value: string, sources: readonly SourceEntry[]) {
     rest.length > 0
   )
     return null;
-  const recognized = sources.some(({ connector }) => {
-    const link = connector.presentation?.pull_request_link;
-    return (
-      link && link.host === url.host && link.segment === segment?.toLowerCase()
-    );
-  });
-  return recognized ? { repository: `${owner}/${project}`, number } : null;
+  const recognized =
+    (url.host === "github.com" && segment === "pull") ||
+    sources.some(({ connector }) => {
+      const link = connector.presentation?.pull_request_link;
+      return (
+        link &&
+        link.host === url.host &&
+        link.segment === segment?.toLowerCase()
+      );
+    });
+  return recognized
+    ? { repository: `${owner}/${project}`, number, host: url.host }
+    : null;
 }
 
 /**
@@ -574,7 +759,7 @@ function EvidenceValue({
   onOpenFailed: () => void;
 }) {
   if (/^https:\/\/\S+$/.test(item.value)) {
-    const pr = pullRequest(item.value, sources);
+    const pr = presentPullRequest(item.value, sources);
     return (
       <span className="evidence-item-value">
         <Tooltip content={item.value}>

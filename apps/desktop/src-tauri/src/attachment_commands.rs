@@ -438,9 +438,15 @@ pub fn record_attachment_pdf_pages(
 #[tauri::command(async)]
 pub fn current_work_attachments(
     file_type: Option<ticketd_core::AttachmentBrowseType>,
+    tag_filter: Option<ticketd_core::LibraryTagFilter>,
 ) -> Result<ticketd_core::AttachmentCurrentWork, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.current_work_attachments_of_type(file_type.unwrap_or_default()))
+        .and_then(|w| {
+            w.current_work_attachments_filtered(
+                file_type.unwrap_or_default(),
+                &tag_filter.unwrap_or_default(),
+            )
+        })
         .map_err(BridgeFailure::from)
 }
 
@@ -450,9 +456,18 @@ pub fn search_files(
     state: ticketd_core::AttachmentState,
     limit: u32,
     file_type: Option<ticketd_core::AttachmentBrowseType>,
+    tag_filter: Option<ticketd_core::LibraryTagFilter>,
 ) -> Result<ticketd_core::AttachmentFilesSearch, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.search_files_of_type(&search, state, limit, file_type.unwrap_or_default()))
+        .and_then(|w| {
+            w.search_files_filtered(
+                &search,
+                state,
+                limit,
+                file_type.unwrap_or_default(),
+                &tag_filter.unwrap_or_default(),
+            )
+        })
         .map_err(BridgeFailure::from)
 }
 
@@ -468,9 +483,13 @@ pub fn attachment_home_set(
 #[tauri::command(async)]
 pub fn attachment_contact_sheet(
     source: ticketd_core::AttachmentContactSheetSource,
+    members: Option<Vec<String>>,
 ) -> Result<Vec<ticketd_core::AttachmentBrowseRow>, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.attachment_contact_sheet(&source))
+        .and_then(|w| match members {
+            Some(members) => w.attachment_contact_sheet_for_members(&source, &members),
+            None => w.attachment_contact_sheet(&source),
+        })
         .map_err(BridgeFailure::from)
 }
 
@@ -481,18 +500,52 @@ pub fn browse_attachments(
     quarantined: bool,
     limit: u32,
     offset: u32,
+    tag_filter: Option<ticketd_core::LibraryTagFilter>,
 ) -> Result<Vec<ticketd_core::AttachmentBrowseRow>, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.browse_attachments(file_type, sort, quarantined, limit, offset))
+        .and_then(|w| {
+            w.browse_attachments_filtered(
+                file_type,
+                sort,
+                quarantined,
+                limit,
+                offset,
+                &tag_filter.unwrap_or_default(),
+            )
+        })
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+pub fn attachment_stack_page(
+    scope: ticketd_core::AttachmentStackScope,
+    file_type: ticketd_core::AttachmentBrowseType,
+    limit: u32,
+    offset: u32,
+    tag_filter: Option<ticketd_core::LibraryTagFilter>,
+) -> Result<ticketd_core::AttachmentStackPage, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| {
+            w.attachment_stack_page(
+                scope,
+                file_type,
+                limit,
+                offset,
+                &tag_filter.unwrap_or_default(),
+            )
+        })
         .map_err(BridgeFailure::from)
 }
 
 #[tauri::command(async)]
 pub fn attachment_browse_counts(
     quarantined: bool,
+    tag_filter: Option<ticketd_core::LibraryTagFilter>,
 ) -> Result<ticketd_core::AttachmentBrowseCounts, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.attachment_browse_counts(quarantined))
+        .and_then(|w| {
+            w.attachment_browse_counts_filtered(quarantined, &tag_filter.unwrap_or_default())
+        })
         .map_err(BridgeFailure::from)
 }
 
@@ -501,10 +554,16 @@ pub fn finished_attachments(
     limit: u32,
     offset: u32,
     file_type: Option<ticketd_core::AttachmentBrowseType>,
+    tag_filter: Option<ticketd_core::LibraryTagFilter>,
 ) -> Result<Vec<ticketd_core::AttachmentBrowseRow>, BridgeFailure> {
     open_workspace()
         .and_then(|w| {
-            w.finished_attachments_page_of_type(file_type.unwrap_or_default(), limit, offset)
+            w.finished_attachments_filtered(
+                file_type.unwrap_or_default(),
+                limit,
+                offset,
+                &tag_filter.unwrap_or_default(),
+            )
         })
         .map_err(BridgeFailure::from)
 }
@@ -514,10 +573,16 @@ pub fn unused_attachments(
     limit: u32,
     offset: u32,
     file_type: Option<ticketd_core::AttachmentBrowseType>,
+    tag_filter: Option<ticketd_core::LibraryTagFilter>,
 ) -> Result<Vec<ticketd_core::AttachmentBrowseRow>, BridgeFailure> {
     open_workspace()
         .and_then(|w| {
-            w.unused_attachments_page_of_type(file_type.unwrap_or_default(), limit, offset)
+            w.unused_attachments_filtered(
+                file_type.unwrap_or_default(),
+                limit,
+                offset,
+                &tag_filter.unwrap_or_default(),
+            )
         })
         .map_err(BridgeFailure::from)
 }
@@ -526,10 +591,17 @@ pub fn unused_attachments(
 pub async fn search_attachments(
     query: ticketd_core::AttachmentQuery,
     file_type: Option<ticketd_core::AttachmentBrowseType>,
+    tag_filter: Option<ticketd_core::LibraryTagFilter>,
 ) -> Result<Vec<ticketd_core::AttachmentSearchResult>, BridgeFailure> {
     tauri::async_runtime::spawn_blocking(move || {
         open_workspace()
-            .and_then(|w| w.search_attachments_of_type(&query, file_type.unwrap_or_default()))
+            .and_then(|w| {
+                w.search_attachments_filtered(
+                    &query,
+                    file_type.unwrap_or_default(),
+                    &tag_filter.unwrap_or_default(),
+                )
+            })
             .map_err(BridgeFailure::from)
     })
     .await
@@ -568,9 +640,11 @@ pub fn inspect_attachment(id: String) -> Result<Attachment, BridgeFailure> {
 }
 
 #[tauri::command(async)]
-pub fn ticket_attachments(reference: String) -> Result<Vec<Attachment>, BridgeFailure> {
+pub fn ticket_attachments(
+    reference: String,
+) -> Result<Vec<ticketd_core::TicketFile>, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.ticket_attachments(&reference))
+        .and_then(|w| w.ticket_files(&reference))
         .map_err(BridgeFailure::from)
 }
 

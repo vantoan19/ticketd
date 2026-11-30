@@ -240,7 +240,7 @@ test.each([
     if (state === "quarantined") {
       fireEvent.pointerDown(
         screen.getByRole("button", {
-          name: "More library actions",
+          name: "Display",
         }),
         { button: 0, ctrlKey: false },
       );

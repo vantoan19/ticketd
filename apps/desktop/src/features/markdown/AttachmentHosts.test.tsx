@@ -336,7 +336,9 @@ test("ticket creation inserts into its draft and submits only through Create", a
 
 test("Document capture autosaves inserted links while failed saves keep the draft", async () => {
   bridge();
-  render(<DocumentEditor initial={null} onClose={vi.fn()} />);
+  render(<DocumentEditor initial={null} onClose={vi.fn()} />, {
+    wrapper: TestReads,
+  });
   await insertInto("Your thought");
   await waitFor(() =>
     expect(invoke).toHaveBeenCalledWith(

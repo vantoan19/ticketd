@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { StatusLineRegion } from "@/components/ui/status-line";
 import {
   Dialog,
   DialogClose,
@@ -87,11 +88,16 @@ function PreviewFailure({ preview }: { preview: Preview }) {
   );
 }
 
-function usePreviewDetails() {
-  const { attachmentDetails: shown } = usePreferences();
+function usePreviewDetails(showOnOpen = false) {
+  const { attachmentDetails } = usePreferences();
+  const [openedWithDetails, setOpenedWithDetails] = useState(showOnOpen);
+  const shown = attachmentDetails || openedWithDetails;
   return {
     shown,
-    toggle: () => setPreference("attachmentDetails", !shown),
+    toggle: () => {
+      setOpenedWithDetails(false);
+      setPreference("attachmentDetails", !shown);
+    },
   };
 }
 
@@ -204,8 +210,10 @@ export function AttachmentPreview({
   fallbackFocus,
   browse: openingBrowse,
   source,
+  showDetailsOnOpen,
 }: {
   target: PreviewTarget;
+  showDetailsOnOpen?: boolean;
   onClose: () => void;
   /**
    * Previous and Next walk these files (J and K); with fewer than two, or when
@@ -254,7 +262,7 @@ export function AttachmentPreview({
     null,
   );
   const compact = useCompact();
-  const details = usePreviewDetails();
+  const details = usePreviewDetails(showDetailsOnOpen);
   const stage = useRef<HTMLDivElement>(null);
   const homeCrumb = useRef<HTMLButtonElement>(null);
   const capturePdfPosition = useRef<(() => PdfReadingPosition) | null>(null);
@@ -485,7 +493,7 @@ export function AttachmentPreview({
             />
           ) : (
             <div
-              className="attachment-preview"
+              className="attachment-preview relative"
               data-overlay-details={compact || undefined}
             >
               <PreviewHeader
@@ -535,33 +543,35 @@ export function AttachmentPreview({
                   </Button>
                 </div>
               )}
-              <PreviewBody
-                preview={preview}
-                detailsShown={details.shown}
-                renaming={renaming}
-                onNavigate={close}
-                notice={fromOpeningReference ? notice : undefined}
-                stageRef={stage}
-                capturePdfPosition={capturePdfPosition}
-                pdfReadingPosition={
-                  savedPdfPosition?.id === file?.id &&
-                  savedPdfPosition?.attempt === preview.attempt
-                    ? savedPdfPosition.position
-                    : undefined
-                }
-                place={position && `${position.index} of ${position.total}`}
-                fading={fading}
-                onReplace={replace}
-                onRestoreBackup={
-                  openSettings
-                    ? () => {
-                        close();
-                        openSettings("backups-export");
-                      }
-                    : undefined
-                }
-                onChanged={undefined}
-              />
+              <StatusLineRegion inside>
+                <PreviewBody
+                  preview={preview}
+                  detailsShown={details.shown}
+                  renaming={renaming}
+                  onNavigate={close}
+                  notice={fromOpeningReference ? notice : undefined}
+                  stageRef={stage}
+                  capturePdfPosition={capturePdfPosition}
+                  pdfReadingPosition={
+                    savedPdfPosition?.id === file?.id &&
+                    savedPdfPosition?.attempt === preview.attempt
+                      ? savedPdfPosition.position
+                      : undefined
+                  }
+                  place={position && `${position.index} of ${position.total}`}
+                  fading={fading}
+                  onReplace={replace}
+                  onRestoreBackup={
+                    openSettings
+                      ? () => {
+                          close();
+                          openSettings("backups-export");
+                        }
+                      : undefined
+                  }
+                  onChanged={undefined}
+                />
+              </StatusLineRegion>
             </div>
           )}
         </ShellSlotProvider>

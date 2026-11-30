@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 pub enum RemoteKind {
     TicketTagLayout,
     TicketTagAppearance,
+    AttachmentTags,
     Ticket,
     Document,
     WorkspaceInstructions,
@@ -29,9 +30,10 @@ pub enum RemoteKind {
 }
 
 impl RemoteKind {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
+        Self::AttachmentTags,
         Self::Ticket,
         Self::Document,
         Self::WorkspaceInstructions,
@@ -48,6 +50,7 @@ impl RemoteKind {
             Self::Ticket => "ticket",
             Self::TicketTagLayout => "ticket_tag_layout",
             Self::TicketTagAppearance => "ticket_tag_appearance",
+            Self::AttachmentTags => "attachment_tags",
             Self::Document => "document",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plan",

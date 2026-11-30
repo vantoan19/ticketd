@@ -18,6 +18,12 @@ pub struct ContextLink {
     pub target_trashed: bool,
     /// True for a reference a person attached to the ticket, as opposed to a mention in its text.
     pub explicit: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::RecordOrigin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link_origin: Option<crate::RecordOrigin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_created_at: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -544,7 +550,9 @@ impl Workspace {
             return Err(Error::NotFound(id.to_owned()));
         }
         let column = if outgoing { "source_id" } else { "target_id" };
-        let mut statement = self.connection.prepare(&format!("SELECT m.source_id, m.target_id, s.kind, t.kind, m.passage, COALESCE((SELECT reference FROM tickets WHERE id = s.id), (SELECT {h} FROM documents d WHERE d.id = s.id), (SELECT name FROM plans WHERE id = s.id), s.id), COALESCE((SELECT reference FROM tickets WHERE id = t.id), (SELECT {h} FROM documents d WHERE d.id = t.id), (SELECT name FROM plans WHERE id = t.id), t.id), m.activity_id , COALESCE((SELECT trashed FROM documents WHERE id = s.id), (SELECT trashed FROM tickets WHERE id = s.id), 0), COALESCE((SELECT trashed FROM documents WHERE id = t.id), (SELECT trashed FROM tickets WHERE id = t.id), 0), m.explicit FROM (SELECT source_id, target_id, passage, NULL AS activity_id, explicit FROM {mentions} UNION ALL SELECT a.ticket_id, m.target_id, m.passage, m.activity_id, 0 FROM activity_mentions m JOIN activities a ON a.id = m.activity_id) m JOIN entities s ON s.id = m.source_id JOIN entities t ON t.id = m.target_id WHERE m.{column} = ?1 ORDER BY m.source_id, m.target_id, m.passage LIMIT ?2 OFFSET ?3", h = crate::documents::HEADING, mentions = DOCUMENT_MENTIONS))?;
+        let origin = crate::provenance::projection(crate::provenance::Kind::Document, "t.id", "NULL");
+        let link_origin = crate::provenance::projection(crate::provenance::Kind::DocumentLink, "t.id", "s.id");
+        let mut statement = self.connection.prepare(&format!("SELECT m.source_id, m.target_id, s.kind, t.kind, m.passage, COALESCE((SELECT reference FROM tickets WHERE id = s.id), (SELECT {h} FROM documents d WHERE d.id = s.id), (SELECT name FROM plans WHERE id = s.id), s.id), COALESCE((SELECT reference FROM tickets WHERE id = t.id), (SELECT {h} FROM documents d WHERE d.id = t.id), (SELECT name FROM plans WHERE id = t.id), t.id), m.activity_id , COALESCE((SELECT trashed FROM documents WHERE id = s.id), (SELECT trashed FROM tickets WHERE id = s.id), 0), COALESCE((SELECT trashed FROM documents WHERE id = t.id), (SELECT trashed FROM tickets WHERE id = t.id), 0), m.explicit, {origin}, CASE WHEN m.explicit THEN {link_origin} END, (SELECT created_at FROM documents WHERE id = t.id) FROM (SELECT source_id, target_id, passage, NULL AS activity_id, explicit FROM {mentions} UNION ALL SELECT a.ticket_id, m.target_id, m.passage, m.activity_id, 0 FROM activity_mentions m JOIN activities a ON a.id = m.activity_id) m JOIN entities s ON s.id = m.source_id JOIN entities t ON t.id = m.target_id WHERE m.{column} = ?1 ORDER BY m.source_id, m.target_id, m.passage LIMIT ?2 OFFSET ?3", h = crate::documents::HEADING, mentions = DOCUMENT_MENTIONS))?;
         let links = statement
             .query_map(params![id, limit.clamp(1, 100), offset], |r| {
                 Ok(ContextLink {
@@ -559,6 +567,9 @@ impl Workspace {
                     source_trashed: r.get(8)?,
                     target_trashed: r.get(9)?,
                     explicit: r.get(10)?,
+                    origin: crate::provenance::projected(r, 11)?,
+                    link_origin: crate::provenance::projected(r, 12)?,
+                    target_created_at: r.get(13)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;

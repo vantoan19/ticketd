@@ -183,7 +183,24 @@ impl Workspace {
         let id = previous
             .or(uploading)
             .unwrap_or_else(|| Uuid::new_v4().to_string());
-        tx.execute("INSERT OR IGNORE INTO attachments(id, display_name, original_filename, size_bytes, kind, locator, added_at) VALUES (?1, ?2, ?2, ?3, 'external_reference', ?4, strftime('%Y-%m-%dT%H:%M:%fZ','now'))", params![id, metadata.name, metadata.size_bytes, format!("drive:{connection_id}:{file_id}")])?;
+        let added = tx.query_row(
+            "INSERT INTO attachments(id, display_name, original_filename, size_bytes, kind, locator, added_at)
+             VALUES (?1, ?2, ?2, ?3, 'external_reference', ?4, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+             ON CONFLICT(id) DO NOTHING RETURNING added_at",
+            params![id, metadata.name, metadata.size_bytes, format!("drive:{connection_id}:{file_id}")],
+            |row| row.get(0),
+        ).optional()?;
+        if let Some(time) = added {
+            let origin = crate::RecordOrigin::capture(&tx, time, None, Some("Google Drive"))?;
+            crate::provenance::save(
+                &tx,
+                crate::provenance::Kind::Attachment,
+                &id,
+                None,
+                &origin,
+                None,
+            )?;
+        }
         tx.execute("INSERT INTO drive_references(attachment_id, connection_id, file_id, metadata) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(attachment_id) DO UPDATE SET metadata=excluded.metadata", params![id, connection_id, file_id, serde_json::to_string(&metadata)?])?;
         tx.execute(
             "UPDATE attachments SET size_bytes=?1 WHERE id=?2",

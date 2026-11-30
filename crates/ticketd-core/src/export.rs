@@ -22,6 +22,7 @@ const EXPORTED: &[(&str, &str)] = &[
         "id, display_name, original_filename, size_bytes, kind, locator, quarantined, added_at, purge_state",
     ),
     ("ticket_attachments", "ticket_id, attachment_id"),
+    ("attachment_tags", "attachment_id, tag_name"),
     (
         "drive_references",
         "attachment_id, connection_id, file_id, metadata",
@@ -59,11 +60,15 @@ const EXPORTED: &[(&str, &str)] = &[
     ),
     (
         "ticket_history",
-        "number, ticket_id, kind, from_value, to_value, timestamp, editing_agent",
+        "number, ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id",
     ),
     (
         "evidence",
         "number, id, ticket_id, kind, name, value, created_at, updated_at, editing_agent",
+    ),
+    (
+        "record_origins",
+        "id, kind, record_id, ticket_id, created_at, actor, device_label, checkout_label, channel, source_label, from_status, to_status",
     ),
     ("ticket_follows", "person, ticket_id"),
     ("ticket_reminders", "person, ticket_id, due_at, delivered"),
@@ -72,7 +77,10 @@ const EXPORTED: &[(&str, &str)] = &[
         "id, person, ticket_id, kind, from_value, to_value, timestamp, read, editing_agent",
     ),
     ("tags", "name"),
-    ("ticket_tag_groups", "position, id, name, name_key, look"),
+    (
+        "ticket_tag_groups",
+        "position, id, name, name_key, look, scope",
+    ),
     (
         "ticket_tag_definitions",
         "tag_name, id, group_id, color, description, icon",
@@ -297,6 +305,10 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
         "device-local receipts for undoing a tag group removal",
     ),
     (
+        "scoped_tag_move_guards",
+        "device-local Undo checks for scoped tag changes",
+    ),
+    (
         "ticket_tag_move_guards",
         "device-local records of tag moves that are still eligible for Undo",
     ),
@@ -347,6 +359,10 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
     ("sync_files", "device-local Workspace sync state"),
     (
         "ticket_tag_sync_format",
+        "device-local Workspace sync format markers",
+    ),
+    (
+        "document_tag_sync_format",
         "device-local Workspace sync format markers",
     ),
     (

@@ -1,0 +1,51 @@
+.ticket-agent-signal,
+.ticket-agent-marks {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.ticket-agent-signal {
+  gap: 4px;
+}
+
+.ticket-agent-marks {
+  gap: 2px;
+}
+
+.ticket-agent-signal > :is(svg, [data-slot="status-dot"]) {
+  flex: none;
+}
+
+.ticket-agent-signal-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ticket-agent-picker {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  height: 24px;
+  border-radius: var(--radius);
+  pointer-events: auto;
+}
+
+.ticket-agent-choices {
+  max-inline-size: min(
+    280px,
+    var(--radix-dropdown-menu-content-available-width)
+  );
+}
+
+.ticket-agent-choice {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.ticket-agent-choice > span {
+  overflow-wrap: anywhere;
+}

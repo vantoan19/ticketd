@@ -1,3 +1,4 @@
+import type { LibraryTagFilter } from "@/lib/api/library-tag-filter";
 import { useGroupFolds } from "@/components/ui/use-grouped-list";
 import type { AttachmentBrowseType } from "@/lib/api/attachments";
 import { useFilesCurrentWork, useWorkGroup } from "./file-reads";
@@ -12,22 +13,33 @@ export function useAttachmentWork(
   holdLiveChanges: boolean,
   openedHere: ReadonlyMap<string, string>,
   fileType: AttachmentBrowseType,
+  tagFilter: LibraryTagFilter | undefined,
+  groupedByTag: boolean,
 ) {
-  const read = useFilesCurrentWork(fileType, active, holdLiveChanges);
+  const read = useFilesCurrentWork(
+    fileType,
+    active,
+    holdLiveChanges,
+    tagFilter,
+  );
   const work = read.value ?? null;
   const folds = useGroupFolds("fileGroups");
   const finishedCount = work?.finished ?? 0;
   const unusedCount = work?.unused ?? 0;
   const currentCounts = active && read.current;
   const finishedPage = useWorkGroup(
-    { fileType, group: "finished" },
-    active && finishedCount > 0 && folds.isOpen("finished", false),
+    { fileType, group: "finished", tagFilter },
+    active &&
+      finishedCount > 0 &&
+      (groupedByTag || folds.isOpen("finished", false)),
     holdLiveChanges,
     currentCounts ? finishedCount : undefined,
   );
   const unusedPage = useWorkGroup(
-    { fileType, group: "unused" },
-    active && unusedCount > 0 && folds.isOpen("unused", false),
+    { fileType, group: "unused", tagFilter },
+    active &&
+      unusedCount > 0 &&
+      (groupedByTag || folds.isOpen("unused", false)),
     holdLiveChanges,
     currentCounts ? unusedCount : undefined,
   );

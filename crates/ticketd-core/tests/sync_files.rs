@@ -205,7 +205,7 @@ fn every_record_kind_round_trips_into_an_empty_workspace() {
     assert_eq!(
         SyncKind::ALL.map(|kind| source.sync_record_ids(kind).unwrap().len()),
         // Vocabulary, Agents and Automations round-trip in their own integration tests.
-        [0, 0, 1, 3, 1, 1, 4, 0, 0]
+        [0, 0, 0, 1, 3, 1, 1, 4, 0, 0]
     );
 
     // Reversed: every relationship arrives before its target.
@@ -460,7 +460,7 @@ fn a_malformed_file_is_rejected_with_the_reason_and_changes_nothing() {
             good.replace("trashed: false", "parent: \"T-KQ1\""),
             "'parent'",
         ),
-        (good.replace("format: 1", "format: 8"), "newer ticketd"),
+        (good.replace("format: 1", "format: 9"), "newer ticketd"),
         (good.replace("format: 1", "format: one"), "'format'"),
         (
             good.replace("trashed: false", "source_provider: \"github\""),
@@ -989,5 +989,18 @@ fn only_the_workspace_setting_guid_can_carry_the_guide_choice() {
             .sync_record_ids(SyncKind::WorkspaceInstructions)
             .unwrap(),
         [fixed_id]
+    );
+}
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn managed_attachment_tags_normalize_names_like_other_sync_records() {
+    let record = SyncRecord::parse(
+        "---\nkind: attachment_tags\nformat: 1\nid: \"3f2c9a1e-5b7d-4c1a-9e2f-0a1b2c3d4e5f\"\ntags:\n  - \"  Review  \"\ngroup_values: []\n---\n",
+    ).unwrap();
+    assert_eq!(record.kind, SyncKind::AttachmentTags);
+    assert_eq!(
+        record.fields["tags"],
+        SyncValue::Set(["review".to_owned()].into_iter().collect())
     );
 }

@@ -27,10 +27,20 @@ const iconSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("image"), png: z.string() }),
 ]);
 
+export const tagCollections = ["tickets", "documents", "files"] as const;
+export const tagCollectionSchema = z.enum(tagCollections);
+export type TagCollection = z.infer<typeof tagCollectionSchema>;
+export const tagCollectionLabels: Record<TagCollection, string> = {
+  tickets: "Tickets",
+  documents: "Documents",
+  files: "Files",
+};
+
 const groupSchema = z.object({
   id: z.string(),
   name: z.string(),
   look: lookSchema.default("tint"),
+  scope: z.array(tagCollectionSchema).default(["tickets"]),
 });
 const tagSchema = z.object({
   id: z.string(),
@@ -40,6 +50,8 @@ const tagSchema = z.object({
   description: z.string().nullable().default(null),
   icon: iconSchema.nullable().default(null),
   usage_count: z.number().int().nonnegative().default(0),
+  document_usage_count: z.number().int().nonnegative().default(0),
+  file_usage_count: z.number().int().nonnegative().default(0),
 });
 const vocabularySchema = z.object({
   groups: z.array(groupSchema),
@@ -62,6 +74,28 @@ export type TicketTagColor = z.infer<typeof colorSchema>;
 export type TicketTagLook = z.infer<typeof lookSchema>;
 export type TicketTagGroup = z.infer<typeof groupSchema>;
 export type TicketTagVocabulary = z.infer<typeof vocabularySchema>;
+
+/** Vocabulary for an assignment or filter surface in one collection. */
+export function tagVocabularyForCollection(
+  vocabulary: TicketTagVocabulary | undefined,
+  collection: TagCollection,
+) {
+  if (!vocabulary) return undefined;
+  const groups = vocabulary.groups.filter((group) =>
+    group.scope.includes(collection),
+  );
+  if (groups.length === vocabulary.groups.length) return vocabulary;
+  const applicable = new Set(groups.map(({ id }) => id));
+  return {
+    ...vocabulary,
+    groups,
+    tags: vocabulary.tags.map((tag) =>
+      tag.group_id === null || applicable.has(tag.group_id)
+        ? tag
+        : { ...tag, group_id: null },
+    ),
+  };
+}
 
 export const ticketTagGroupsClient = {
   async updateIcon(id: string, icon: TicketTagIcon | null) {

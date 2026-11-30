@@ -360,7 +360,7 @@ test("New group previews distinct tickets and refreshes only the changed choices
   const create = within(review).getByRole("button", { name: "Create group" });
   fireEvent.click(create);
   expect(
-    await within(review).findByText(/review the updated tickets/i),
+    await within(review).findByText(/review the updated assignments/i),
   ).toBeTruthy();
   expect(within(ticketOne).queryByRole("radio", { checked: true })).toBeNull();
   expect(
@@ -452,7 +452,7 @@ test("a move review reloads membership and keeps the chosen destination", async 
   fireEvent.click(await within(dialog).findByRole("radio", { name: "bug" }));
   fireEvent.click(within(dialog).getByRole("button", { name: "Move bug" }));
   expect(
-    await within(dialog).findByText(/review the updated tickets/i),
+    await within(dialog).findByText(/review the updated assignments/i),
   ).toBeTruthy();
   fireEvent.click(within(dialog).getByRole("button", { name: "Move bug" }));
   const destinationGroup = await screen.findByRole("region", { name: "Type" });
@@ -813,7 +813,7 @@ test("a tag opens its Appearance page and Escape restores focus to the row", asy
     </TestReads>,
   );
   const row = await screen.findByRole("button", { name: "Edit bug" });
-  expect(screen.getByText("2 tickets")).toBeTruthy();
+  expect(screen.getByText("Tickets 2")).toBeTruthy();
   row.focus();
   fireEvent.click(row);
   expect(screen.getByRole("heading", { name: "bug" })).toBeTruthy();

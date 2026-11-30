@@ -115,10 +115,15 @@ fn files_live_in_a_visible_folder_identified_by_properties_with_readable_names()
         "automation_agents",
         "ticket_tag_layouts",
         "ticket_tag_appearances",
+        "attachment_tags",
     ] {
         assert_eq!(named(name)["parents"], json!([root["id"]]));
     }
-    assert_eq!(items.len(), 13, "one folder, ten subfolders and two files");
+    assert_eq!(
+        items.len(),
+        14,
+        "one folder, eleven subfolders and two files"
+    );
 }
 
 #[test]
@@ -137,13 +142,14 @@ fn an_expired_access_token_is_renewed_once_and_a_withdrawn_grant_asks_to_reconne
     assert_eq!(remote.list(FOLDER).unwrap().len(), 1);
     assert_eq!(sim.count("POST", "/token"), 2);
 
+    let before = sim.items();
     sim.revoke();
     assert_eq!(remote.list(FOLDER), Err(RemoteError::Unauthorized));
     assert_eq!(
         put(&remote, &key("b"), None, b"b"),
         Err(RemoteError::Unauthorized)
     );
-    assert_eq!(sim.items().len(), 12, "nothing was written or removed");
+    assert_eq!(sim.items(), before, "nothing was written or removed");
 }
 
 #[test]

@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use rusqlite::{
     Connection, OptionalExtension, params,
     types::{FromSql, FromSqlError, FromSqlResult, ValueRef},
@@ -7,8 +9,8 @@ use uuid::{Uuid, uuid};
 
 use crate::write_scope::WriteScope;
 use crate::{
-    Error, Ticket, TicketTagIcon, Workspace, change_token, read_scope, tags, ticket_change,
-    write_scope,
+    Error, TagCollection, Ticket, TicketTagIcon, Workspace, change_token, read_scope, scoped_tags,
+    tags, ticket_change, write_scope,
 };
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +94,14 @@ pub struct TicketTagGroup {
     pub name: String,
     #[serde(default)]
     pub look: TicketTagLook,
+    #[serde(default = "TagCollection::default_scope")]
+    pub scope: BTreeSet<TagCollection>,
+}
+
+impl TicketTagGroup {
+    pub fn applies_to(&self, collection: TagCollection) -> bool {
+        self.scope.contains(&collection)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,6 +116,10 @@ pub struct TicketTag {
     pub icon: Option<TicketTagIcon>,
     #[serde(default)]
     pub usage_count: u64,
+    #[serde(default)]
+    pub document_usage_count: u64,
+    #[serde(default)]
+    pub file_usage_count: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,11 +147,12 @@ impl TicketTagGroupSelection {
         agent: Option<&str>,
     ) -> Result<(), Error> {
         let ticket_id = scope.editable(reference)?;
-        require_group(scope, &self.group_id)?;
+        require_scoped_group(scope, &self.group_id, TagCollection::Tickets)?;
         let previous = selected(scope, &ticket_id, &self.group_id)?;
         let next = tag_name_in_group(scope, &self.group_id, self.tag_id.as_deref())?;
         crate::sync::ticket_tags::supersede_waiting_choice(
             scope,
+            crate::TagCollection::Tickets,
             &ticket_id,
             &self.group_id,
             next.as_deref(),
@@ -213,13 +228,19 @@ impl Workspace {
     pub fn ticket_tag_vocabulary(&self) -> Result<TicketTagVocabulary, Error> {
         read_scope::run(&self.connection, |connection| {
             let groups = connection
-                .prepare_cached("SELECT id, name, look FROM ticket_tag_groups ORDER BY position")?
+                .prepare_cached(
+                    "SELECT id, name, look, scope FROM ticket_tag_groups ORDER BY position",
+                )?
                 .query_map([], group_from_row)?
                 .collect::<Result<_, _>>()?;
             let tags = connection
                 .prepare_cached(
                     "SELECT id, tag_name, group_id, color, description, icon,
                             (SELECT count(*) FROM ticket_tags AS assignment
+                             WHERE assignment.tag_name = definition.tag_name),
+                            (SELECT count(*) FROM document_tags AS assignment
+                             WHERE assignment.tag_name = definition.tag_name),
+                            (SELECT count(*) FROM attachment_tags AS assignment
                              WHERE assignment.tag_name = definition.tag_name)
                      FROM ticket_tag_definitions AS definition ORDER BY tag_name",
                 )?
@@ -372,7 +393,7 @@ impl Workspace {
     ) -> Result<Ticket, Error> {
         ticket_change::commit(&self.connection, reference, |scope| {
             let ticket_id = scope.editable(reference)?;
-            require_group(scope, group_id)?;
+            require_scoped_group(scope, group_id, TagCollection::Tickets)?;
             let previous = selected(scope, &ticket_id, group_id)?;
             if previous.as_ref().map(|tag| tag.id.as_str()) != expected_tag_id {
                 return Err(Error::TicketTagGroupValueChanged(reference.to_owned()));
@@ -380,6 +401,7 @@ impl Workspace {
             let next = tag_name_in_group(scope, group_id, next_tag_id)?;
             crate::sync::ticket_tags::supersede_waiting_choice(
                 scope,
+                crate::TagCollection::Tickets,
                 &ticket_id,
                 group_id,
                 next.as_deref(),
@@ -396,7 +418,7 @@ impl Workspace {
     }
 }
 
-fn tag_name_in_group(
+pub(crate) fn tag_name_in_group(
     connection: &Connection,
     group_id: &str,
     tag_id: Option<&str>,
@@ -437,6 +459,7 @@ pub(crate) fn insert_group(connection: &Connection, name: &str) -> Result<Ticket
         id,
         name: name.to_owned(),
         look: TicketTagLook::Tint,
+        scope: TagCollection::default_scope(),
     })
 }
 
@@ -445,6 +468,7 @@ pub(crate) fn group_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Ticket
         id: row.get(0)?,
         name: row.get(1)?,
         look: row.get(2)?,
+        scope: scoped_tags::collections(row.get(3)?),
     })
 }
 
@@ -453,7 +477,7 @@ pub(crate) fn group_by_id(
     id: &str,
 ) -> Result<Option<TicketTagGroup>, Error> {
     Ok(connection
-        .prepare_cached("SELECT id, name, look FROM ticket_tag_groups WHERE id = ?1")?
+        .prepare_cached("SELECT id, name, look, scope FROM ticket_tag_groups WHERE id = ?1")?
         .query_row([id], group_from_row)
         .optional()?)
 }
@@ -478,6 +502,8 @@ fn tag_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TicketTag> {
                 )
             })?,
         usage_count: row.get(6)?,
+        document_usage_count: row.get(7)?,
+        file_usage_count: row.get(8)?,
     })
 }
 
@@ -504,7 +530,7 @@ pub(crate) fn create_tag(
     }
     Ok(connection.query_row(
         "UPDATE ticket_tag_definitions SET group_id = ?1 WHERE tag_name = ?2
-         RETURNING id, tag_name, group_id, color, description, icon, 0",
+         RETURNING id, tag_name, group_id, color, description, icon, 0, 0, 0",
         params![group_id, name],
         tag_from_row,
     )?)
@@ -538,11 +564,18 @@ pub(crate) fn define_tag(connection: &Connection, name: &str) -> Result<(), Erro
 }
 
 pub(crate) fn group_of(connection: &Connection, name: &str) -> Result<Option<String>, Error> {
-    Ok(connection
-        .prepare_cached("SELECT group_id FROM ticket_tag_definitions WHERE tag_name = ?1")?
-        .query_row([name], |row| row.get(0))
-        .optional()?
-        .flatten())
+    scoped_tags::group_of(connection, TagCollection::Tickets, name)
+}
+
+pub(crate) fn require_scoped_group(
+    connection: &Connection,
+    group_id: &str,
+    collection: TagCollection,
+) -> Result<(), Error> {
+    group_by_id(connection, group_id)?
+        .filter(|group| group.applies_to(collection))
+        .ok_or(Error::TicketTagGroupNotFound)?;
+    Ok(())
 }
 
 pub(crate) struct TagMembership {
@@ -564,13 +597,5 @@ pub(crate) fn selected(
     ticket_id: &str,
     group_id: &str,
 ) -> Result<Option<TagMembership>, Error> {
-    Ok(connection
-        .prepare_cached(
-            "SELECT definition.id, definition.tag_name, definition.group_id
-             FROM ticket_tags AS assignment
-             JOIN ticket_tag_definitions AS definition ON definition.tag_name = assignment.tag_name
-             WHERE assignment.ticket_id = ?1 AND definition.group_id = ?2",
-        )?
-        .query_row(params![ticket_id, group_id], membership_from_row)
-        .optional()?)
+    scoped_tags::selected(connection, TagCollection::Tickets, ticket_id, group_id)
 }

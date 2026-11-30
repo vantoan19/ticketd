@@ -1,11 +1,12 @@
-import { StrictMode, useState } from "react";
+import { StrictMode, useState, type ReactElement } from "react";
 // @vitest-environment jsdom
 import {
   act,
   cleanup,
   createEvent,
   fireEvent,
-  render,
+  render as renderView,
+  type RenderOptions,
   screen,
   waitFor,
   within,
@@ -43,6 +44,14 @@ afterEach(() => {
   vi.resetAllMocks();
   vi.restoreAllMocks();
 });
+
+function render(view: ReactElement, options?: RenderOptions) {
+  const serve = vi.mocked(invoke).getMockImplementation();
+  vi.mocked(invoke).mockImplementation(async (command, args, options) =>
+    command === "attachment_tags" ? [] : serve?.(command, args, options),
+  );
+  return renderView(view, { wrapper: TestReads, ...options });
+}
 
 test("purged Undo references retain their name with unavailable bytes and deliberate recovery", async () => {
   vi.mocked(invoke).mockImplementation(async (command) =>

@@ -20,6 +20,7 @@ const recordKindSchema = z.enum([
   "automation",
   "ticket_tag_layout",
   "ticket_tag_appearance",
+  "attachment_tags",
 ]);
 export type RecordKind = z.infer<typeof recordKindSchema>;
 export type VersionedKind = "ticket" | "document";
@@ -133,8 +134,10 @@ const noticeSchema = z.discriminatedUnion("kind", [
     ...noticeBase,
     kind: z.literal("tag_assignments_waiting"),
     candidates: z.array(z.string()),
-    reference: z.string(),
+    reference: z.string().nullable(),
     title: z.string(),
+    record_kind: recordKindSchema.default("ticket"),
+    record_id: z.string().optional(),
   }),
 ]);
 export type Notice = z.infer<typeof noticeSchema>;

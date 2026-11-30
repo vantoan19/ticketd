@@ -34,3 +34,36 @@
 .ticket-add-row .ui-button {
   color: var(--muted-foreground);
 }
+
+.pull-request-row + .pull-request-row,
+.linked-pull-requests + .evidence-list {
+  border-top: 1px solid var(--border);
+}
+
+.pull-request-check-list {
+  list-style: none;
+}
+
+.pull-request-meta .ui-disclosure-body {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--muted);
+}
+
+.pull-request-check-row,
+.pull-request-check-list + .pull-request-check-summary {
+  border-block-start: 1px solid var(--border);
+}
+
+.pull-request-check-icon {
+  color: var(--muted-foreground);
+}
+
+.pull-request-check-failure:not([data-stale]),
+.pull-request-check-icon[data-check-group="failure"]:not([data-stale]) {
+  color: var(--error-foreground);
+}
+
+.pull-request-check-icon[data-check-group="running"]:not([data-stale]) {
+  animation: var(--animate-spin);
+}

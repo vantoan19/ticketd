@@ -9,6 +9,7 @@ type ChatTarget = {
   chatId: string;
   retention: ChatSummary["retention"];
   subAgent?: string;
+  requestId?: string;
 };
 
 export type TicketAgentState =
@@ -45,16 +46,20 @@ export function showsTrackedWork(state: TicketAgentState | null) {
   );
 }
 
-export function agentTarget(agent: TicketAgent): ChatTarget {
+export function agentTarget(
+  agent: TicketAgent,
+  requestId?: string,
+): ChatTarget {
   return {
     chatId: agent.chat_id,
     retention: agent.retention,
     ...(agent.sub_agent && { subAgent: agent.sub_agent }),
+    ...(requestId && { requestId }),
   };
 }
 
 export function openAgentChat(
-  { chatId, retention, subAgent }: ChatTarget,
+  { chatId, retention, subAgent, requestId }: ChatTarget,
   reference: string,
   view = false,
 ): ChatRequest {
@@ -64,6 +69,7 @@ export function openAgentChat(
     retention,
     from: reference,
     ...(view && subAgent && { subAgent }),
+    ...(requestId && { requestId }),
   };
 }
 
@@ -144,6 +150,17 @@ function turnIsWorking(chat: ChatSummary) {
   return chat.status.rank === "working" && chat.turn_running !== false;
 }
 
+/** Compatibility for links still described by a Chat summary. */
+export function linkedTicketSignal(chat: ChatSummary | undefined) {
+  if (!chat) return null;
+  const pending =
+    chat.legacy_ticket_request === undefined && !chat.tracked_main_turn
+      ? chat.status.rank
+      : chat.legacy_ticket_request;
+  if (pending === "approval" || pending === "question") return pending;
+  return !chat.tracked_main_turn && turnIsWorking(chat) ? "working" : null;
+}
+
 const minute = 60_000;
 const silence = 10 * minute;
 
@@ -184,7 +201,7 @@ export function agentState(
     return {
       kind: "request",
       request: "approval",
-      target: agentTarget(asking),
+      target: agentTarget(asking, asking.approval?.id),
       agent: asking,
     };
   const legacyChats = chats.filter((chat) => !chat.tracked_main_turn);
@@ -200,7 +217,7 @@ export function agentState(
     return {
       kind: "request",
       request: "question",
-      target: agentTarget(askingQuestion),
+      target: agentTarget(askingQuestion, askingQuestion.question?.id),
       agent: askingQuestion,
     };
   const request =

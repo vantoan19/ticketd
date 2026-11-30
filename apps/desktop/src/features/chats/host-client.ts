@@ -3,10 +3,10 @@ import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { z } from "zod";
 import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
+import { chatOverviewSchema } from "@/features/chats/chat-overview";
 import {
   ChatError,
   chatChangeSchema,
-  chatOverviewSchema,
   chatSnapshotSchema,
   chatSummarySchema,
   createdChatSchema,

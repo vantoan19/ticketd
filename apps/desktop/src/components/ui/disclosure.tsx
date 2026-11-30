@@ -4,6 +4,8 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type Ref,
+  type RefObject,
 } from "react";
 import { ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -27,6 +29,9 @@ export function Disclosure({
   count,
   variant,
   defaultOpen = false,
+  closeOnEscape = false,
+  triggerRef,
+  ref,
   open: controlled,
   onOpenChange,
   className,
@@ -35,8 +40,11 @@ export function Disclosure({
   label: ReactNode;
   "aria-label"?: string;
   count?: number | string;
-  variant?: "gutter";
+  variant?: "gutter" | "caption";
   defaultOpen?: boolean;
+  closeOnEscape?: boolean;
+  triggerRef?: RefObject<HTMLButtonElement | null>;
+  ref?: Ref<HTMLDivElement>;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   className?: string;
@@ -45,18 +53,44 @@ export function Disclosure({
   const [own, setOwn] = useState(defaultOpen);
   const open = controlled ?? own;
   const body = useId();
+  const localTrigger = useRef<HTMLButtonElement>(null);
+  const trigger = triggerRef ?? localTrigger;
+  function changeOpen(next: boolean) {
+    setOwn(next);
+    onOpenChange?.(next);
+  }
   return (
-    <div data-slot="disclosure" data-variant={variant} className={className}>
+    <div
+      ref={ref}
+      data-slot="disclosure"
+      data-variant={variant}
+      className={className}
+      onKeyDown={
+        closeOnEscape
+          ? (event) => {
+              if (
+                !open ||
+                event.defaultPrevented ||
+                event.nativeEvent.isComposing ||
+                event.key !== "Escape"
+              )
+                return;
+              event.preventDefault();
+              event.stopPropagation();
+              trigger.current?.focus();
+              changeOpen(false);
+            }
+          : undefined
+      }
+    >
       <button
+        ref={trigger}
         type="button"
         className="ui-disclosure-trigger"
         aria-label={ariaLabel}
         aria-expanded={open}
         aria-controls={body}
-        onClick={() => {
-          setOwn(!open);
-          onOpenChange?.(!open);
-        }}
+        onClick={() => changeOpen(!open)}
       >
         <ChevronRight aria-hidden="true" />
         <span>{label}</span>

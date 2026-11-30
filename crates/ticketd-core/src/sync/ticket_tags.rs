@@ -7,14 +7,16 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Error, TicketTagColor, TicketTagGroup, TicketTagIcon, TicketTagLook, read_scope,
+    Error, TagCollection, TicketTagColor, TicketTagGroup, TicketTagIcon, TicketTagLook, read_scope,
+    scoped_tags,
     sync_files::{self, MissingTarget, SyncKind, SyncRecord, SyncValue},
     tags, ticket_tag_groups,
 };
 
-use super::{RecordKind, capture::mark_dirty, engine::touch};
+use super::{capture::mark_dirty, engine::touch};
 
 pub(crate) const GROUP_VALUES: &str = "group_values";
+pub(crate) const SCOPED_TICKET: &str = "scoped_ticket_tag_layout";
 const GROUP_FIELD: &str = "tag_group_";
 
 pub(crate) fn group_id(field: &str) -> Option<&str> {
@@ -34,19 +36,45 @@ macro_rules! layout_id {
 }
 pub(crate) const LAYOUT_ID: &str = layout_id!();
 
+pub(crate) const fn collection(kind: SyncKind) -> Option<TagCollection> {
+    match kind {
+        SyncKind::Ticket => Some(TagCollection::Tickets),
+        SyncKind::Document => Some(TagCollection::Documents),
+        SyncKind::AttachmentTags => Some(TagCollection::Files),
+        _ => None,
+    }
+}
+
+const fn kind(collection: TagCollection) -> SyncKind {
+    match collection {
+        TagCollection::Tickets => SyncKind::Ticket,
+        TagCollection::Documents => SyncKind::Document,
+        TagCollection::Files => SyncKind::AttachmentTags,
+    }
+}
+
+macro_rules! collection_bit {
+    () => {
+        "CASE sync_conflicts.kind WHEN 'ticket' THEN 1 WHEN 'document' THEN 2 WHEN 'attachment_tags' THEN 4 ELSE 0 END"
+    };
+}
+
+pub(super) use collection_bit;
+
 /// Review offers only values the Workspace can apply under its current layout.
 macro_rules! applicable_conflict {
     () => {
-        "(
-    sync_conflicts.kind <> 'ticket' OR sync_conflicts.field NOT GLOB 'tag_group_*' OR EXISTS (
+        concat!("(
+    sync_conflicts.kind NOT IN ('ticket', 'document', 'attachment_tags') OR sync_conflicts.field NOT GLOB 'tag_group_*' OR EXISTS (
         SELECT 1 FROM ticket_tag_groups AS tag_group
         WHERE tag_group.id = substr(sync_conflicts.field, length('tag_group_') + 1)
+          AND (tag_group.scope & ", $crate::sync::ticket_tags::collection_bit!(), ") <> 0
           AND (sync_conflicts.remote IS NULL OR EXISTS (
               SELECT 1 FROM ticket_tag_definitions
               WHERE group_id = tag_group.id AND tag_name = json_extract(sync_conflicts.remote, '$.text')
           ))
     )
-)"
+)")
     };
 }
 pub(super) use applicable_conflict;
@@ -62,10 +90,23 @@ pub(super) fn withdraw_obsolete_conflicts(connection: &Connection) -> Result<(),
             EXISTS (
                 SELECT 1 FROM ticket_tag_sync_known_groups AS seen
                 WHERE seen.id = substr(sync_conflicts.field, length('tag_group_') + 1)
-                  AND NOT EXISTS (SELECT 1 FROM ticket_tag_groups WHERE id = seen.id)
+                  AND (
+                     NOT EXISTS (SELECT 1 FROM ticket_tag_groups WHERE id = seen.id)
+                     OR ((seen.scope & ",
+            collection_bit!(),
+            ") <> 0
+                         AND NOT EXISTS (SELECT 1 FROM ticket_tag_groups
+                                         WHERE id = seen.id AND (scope & ",
+            collection_bit!(),
+            ") <> 0))
+                  )
             ) OR EXISTS (
                 SELECT 1 FROM ticket_tag_sync_known_memberships AS seen
+                JOIN ticket_tag_groups AS active ON active.id = seen.group_id
                 WHERE seen.group_id = substr(sync_conflicts.field, length('tag_group_') + 1)
+                  AND (active.scope & ",
+            collection_bit!(),
+            ") <> 0
                   AND seen.tag_name = json_extract(sync_conflicts.remote, '$.text')
             )
         )"
@@ -81,9 +122,24 @@ pub(super) fn withdraw_obsolete_conflicts(connection: &Connection) -> Result<(),
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Layout {
-    groups: Vec<TicketTagGroup>,
+    groups: Vec<LayoutGroup>,
     membership: BTreeMap<String, String>,
     other_look: TicketTagLook,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scopes: Option<BTreeMap<String, BTreeSet<TagCollection>>>,
+}
+
+pub(crate) fn has_scopes(body: Option<&str>) -> bool {
+    body.and_then(|body| serde_json::from_str::<Layout>(body).ok())
+        .is_some_and(|layout| layout.scopes.is_some())
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LayoutGroup {
+    id: String,
+    name: String,
+    look: TicketTagLook,
 }
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -201,6 +257,214 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+/// Installation at format 118 only. The previous capture ladder remains intact.
+pub(crate) fn migrate_scoped(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(concat!(
+        "ALTER TABLE ticket_tag_sync_known_groups ADD COLUMN scope INTEGER NOT NULL DEFAULT 1;
+         DROP TRIGGER ticket_tag_sync_known_group;
+         ALTER TABLE sync_capture ADD COLUMN scoped_tag_layout INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE ticket_tag_sync_format ADD COLUMN scoped_layout INTEGER NOT NULL DEFAULT 0;
+         INSERT INTO ticket_tag_sync_format (ticket_id, scoped_layout)
+         SELECT DISTINCT assignment.ticket_id, 1
+         FROM ticket_tags AS assignment
+         JOIN ticket_tag_definitions AS definition ON definition.tag_name = assignment.tag_name
+         JOIN ticket_tag_groups AS tag_group ON tag_group.id = definition.group_id
+         WHERE (tag_group.scope & 1) = 0
+         ON CONFLICT(ticket_id) DO UPDATE SET scoped_layout = 1;
+         CREATE TRIGGER ticket_scoped_tag_format_insert AFTER INSERT ON ticket_tags
+         WHEN EXISTS (SELECT 1 FROM ticket_tag_definitions AS definition
+                      JOIN ticket_tag_groups AS tag_group ON tag_group.id = definition.group_id
+                      WHERE definition.tag_name = NEW.tag_name AND (tag_group.scope & 1) = 0)
+         BEGIN
+             INSERT INTO ticket_tag_sync_format (ticket_id, scoped_layout) VALUES (NEW.ticket_id, 1)
+             ON CONFLICT(ticket_id) DO UPDATE SET scoped_layout = 1;
+         END;
+         CREATE TRIGGER ticket_scoped_tag_format_membership AFTER UPDATE OF group_id ON ticket_tag_definitions
+         WHEN (SELECT applying FROM sync_capture) = 0 AND NEW.group_id IS NOT OLD.group_id
+           AND EXISTS (SELECT 1 FROM ticket_tag_groups WHERE id IN (OLD.group_id, NEW.group_id) AND (scope & 1) = 0)
+         BEGIN
+             INSERT INTO ticket_tag_sync_format (ticket_id, scoped_layout)
+             SELECT ticket_id, 1 FROM ticket_tags WHERE tag_name = NEW.tag_name
+             ON CONFLICT(ticket_id) DO UPDATE SET scoped_layout = 1;
+         END;
+         UPDATE sync_capture SET scoped_tag_layout = EXISTS(SELECT 1 FROM ticket_tag_groups WHERE scope <> 1);
+         CREATE TABLE document_tag_sync_format (
+             document_id TEXT PRIMARY KEY NOT NULL REFERENCES documents(id) ON DELETE CASCADE
+         );
+         INSERT INTO document_tag_sync_format (document_id)
+         SELECT DISTINCT assignment.document_id
+         FROM document_tags AS assignment
+         JOIN ticket_tag_definitions AS definition ON definition.tag_name = assignment.tag_name
+         JOIN ticket_tag_groups AS tag_group ON tag_group.id = definition.group_id
+         WHERE (tag_group.scope & 2) <> 0;
+         CREATE TRIGGER document_tag_sync_format_insert AFTER INSERT ON document_tags
+         WHEN EXISTS(SELECT 1 FROM ticket_tag_definitions AS definition
+                     JOIN ticket_tag_groups AS tag_group ON tag_group.id = definition.group_id
+                     WHERE definition.tag_name = NEW.tag_name AND (tag_group.scope & 2) <> 0)
+         BEGIN
+             INSERT INTO document_tag_sync_format (document_id) VALUES (NEW.document_id)
+             ON CONFLICT(document_id) DO NOTHING;
+         END;
+         UPDATE ticket_tag_sync_known_groups
+         SET scope = scope | (SELECT scope FROM ticket_tag_groups WHERE id = ticket_tag_sync_known_groups.id)
+         WHERE id IN (SELECT id FROM ticket_tag_groups);
+         UPDATE sync_capture SET marks = marks + 1;
+         INSERT INTO sync_dirty (kind, id, mark)
+         SELECT 'document', document_id, (SELECT marks FROM sync_capture) FROM document_tag_sync_format WHERE true
+         ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;
+         INSERT INTO sync_dirty (kind, id, mark)
+         SELECT 'ticket', ticket_id, (SELECT marks FROM sync_capture) FROM ticket_tag_sync_format WHERE scoped_layout = 1
+         ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;
+         INSERT INTO sync_dirty (kind, id, mark)
+         SELECT 'ticket_tag_layout', '", layout_id!(), "', marks FROM sync_capture WHERE scoped_tag_layout = 1
+         ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;"
+    ))?;
+    for event in ["INSERT", "UPDATE OF scope"] {
+        let name = if event == "INSERT" { "insert" } else { "scope" };
+        connection.execute_batch(&format!(
+            "CREATE TRIGGER ticket_tag_sync_known_group_{name} AFTER {event} ON ticket_tag_groups
+             BEGIN
+                 INSERT INTO ticket_tag_sync_known_groups (id, scope)
+                 VALUES (NEW.id, NEW.scope)
+                 ON CONFLICT(id) DO UPDATE SET scope = scope | excluded.scope;
+                 UPDATE sync_capture SET scoped_tag_layout = 1 WHERE NEW.scope <> 1;
+             END;"
+        ))?;
+    }
+    for collection in TagCollection::ALL {
+        let record = kind(collection);
+        let (table, id) = collection.assignments();
+        let bit = collection.bit();
+        let kind = record.name();
+        let managed = if collection == TagCollection::Files {
+            "AND EXISTS (SELECT 1 FROM attachments WHERE id = attachment_id AND kind = 'local_snapshot')"
+        } else {
+            ""
+        };
+        let mark = |filter| {
+            format!(
+                "UPDATE sync_capture SET marks = marks + 1;
+             INSERT INTO sync_dirty (kind, id, mark)
+             SELECT '{kind}', assignment.{id}, (SELECT marks FROM sync_capture)
+             FROM {table} AS assignment
+             WHERE {filter} {managed}
+             ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;"
+            )
+        };
+        let protect = |filter| {
+            if record == SyncKind::Ticket {
+                return format!(
+                    "INSERT INTO ticket_tag_sync_format (ticket_id, scoped_layout)
+                     SELECT assignment.ticket_id, 1 FROM ticket_tags AS assignment WHERE {filter}
+                     ON CONFLICT(ticket_id) DO UPDATE SET scoped_layout = 1;"
+                );
+            }
+            if record == SyncKind::Document {
+                return format!(
+                    "INSERT INTO document_tag_sync_format (document_id)
+                     SELECT assignment.document_id FROM document_tags AS assignment WHERE {filter}
+                     ON CONFLICT(document_id) DO NOTHING;"
+                );
+            }
+            String::new()
+        };
+        let assigned_group =
+            "tag_name IN (SELECT tag_name FROM ticket_tag_definitions WHERE group_id = NEW.id)";
+        connection.execute_batch(&format!(
+            "CREATE TRIGGER sync_capture_{table}_scope AFTER UPDATE OF scope ON ticket_tag_groups
+             WHEN (SELECT applying FROM sync_capture) = 0 AND (old.scope & {bit}) <> (new.scope & {bit})
+             BEGIN
+                 {} {}
+             END;",
+            mark(assigned_group), protect(assigned_group)
+        ))?;
+        // Ticket membership capture was installed at format 115.
+        if collection != TagCollection::Tickets {
+            let assigned_tag = "assignment.tag_name = NEW.tag_name";
+            connection.execute_batch(&format!(
+                "CREATE TRIGGER sync_capture_{table}_membership AFTER UPDATE OF group_id ON ticket_tag_definitions
+                 WHEN (SELECT applying FROM sync_capture) = 0 AND NEW.group_id IS NOT OLD.group_id
+                   AND EXISTS(SELECT 1 FROM ticket_tag_groups
+                              WHERE id IN (NEW.group_id, OLD.group_id) AND (scope & {bit}) <> 0)
+                 BEGIN
+                     {} {}
+                 END;",
+                mark(assigned_tag), protect(assigned_tag)
+            ))?;
+        }
+    }
+    for (event, row) in [("insert", "NEW"), ("delete", "OLD")] {
+        connection.execute_batch(&format!(
+            "CREATE TRIGGER sync_capture_attachment_tags_{event} AFTER {event} ON attachment_tags
+             WHEN (SELECT applying FROM sync_capture) = 0
+               AND EXISTS (SELECT 1 FROM attachments WHERE id = {row}.attachment_id AND kind = 'local_snapshot')
+             BEGIN
+                 UPDATE sync_capture SET marks = marks + 1;
+                 INSERT INTO sync_dirty (kind, id, mark)
+                 VALUES ('attachment_tags', {row}.attachment_id, (SELECT marks FROM sync_capture))
+                 ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;
+             END;"
+        ))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn managed_attachment(connection: &Connection, id: &str) -> Result<bool, Error> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ?1 AND kind = 'local_snapshot')",
+        [id],
+        |row| row.get(0),
+    )?)
+}
+
+pub(crate) fn attachment_ids(connection: &Connection) -> Result<Vec<String>, Error> {
+    Ok(connection.prepare_cached(
+        "SELECT id FROM attachments WHERE kind = 'local_snapshot'
+          AND (EXISTS (SELECT 1 FROM attachment_tags assignment WHERE assignment.attachment_id = attachments.id)
+            OR EXISTS (SELECT 1 FROM sync_files WHERE kind = 'attachment_tags' AND id = attachments.id)
+            OR EXISTS (SELECT 1 FROM sync_dirty WHERE kind = 'attachment_tags' AND id = attachments.id))
+         ORDER BY id"
+    )?.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?)
+}
+
+pub(super) fn unsynced_attachment_ids(connection: &Connection) -> Result<Vec<String>, Error> {
+    Ok(connection.prepare_cached(
+        "SELECT DISTINCT assignment.attachment_id FROM attachment_tags AS assignment
+         JOIN attachments AS attachment ON attachment.id = assignment.attachment_id
+         WHERE attachment.kind = 'local_snapshot'
+           AND NOT EXISTS (SELECT 1 FROM sync_files WHERE kind = 'attachment_tags' AND id = attachment.id)
+           AND NOT EXISTS (SELECT 1 FROM sync_dirty WHERE kind = 'attachment_tags' AND id = attachment.id)
+         ORDER BY assignment.attachment_id"
+    )?.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?)
+}
+
+pub(super) fn empty_attachment(id: &str) -> SyncRecord {
+    SyncRecord {
+        kind: SyncKind::AttachmentTags,
+        id: id.to_owned(),
+        fields: BTreeMap::from([(GROUP_VALUES.into(), SyncValue::Flag(true))]),
+        parts: Vec::new(),
+    }
+}
+
+pub(crate) fn read_attachment(
+    connection: &Connection,
+    id: &str,
+) -> Result<Option<SyncRecord>, Error> {
+    if !managed_attachment(connection, id)? {
+        return Ok(None);
+    }
+    let mut record = empty_attachment(id);
+    let tags = scoped_tags::assigned_tags(connection, TagCollection::Files, id)?;
+    if !tags.is_empty() {
+        record
+            .fields
+            .insert("tags".into(), SyncValue::Set(tags.into_iter().collect()));
+    }
+    project(connection, &mut record)?;
+    Ok(Some(record))
+}
+
 pub(crate) fn ids(connection: &Connection, kind: SyncKind) -> Result<Vec<String>, Error> {
     if kind == SyncKind::TicketTagLayout {
         let layout: bool = connection.query_row(
@@ -236,9 +500,9 @@ pub(crate) fn read(
                 if ids(connection, kind)?.is_empty() {
                     return Ok(None);
                 }
-                let groups = connection
+                let groups: Vec<TicketTagGroup> = connection
                     .prepare_cached(
-                        "SELECT id, name, look FROM ticket_tag_groups ORDER BY position",
+                        "SELECT id, name, look, scope FROM ticket_tag_groups ORDER BY position",
                     )?
                     .query_map([], ticket_tag_groups::group_from_row)?
                     .collect::<Result<_, _>>()?;
@@ -251,10 +515,29 @@ pub(crate) fn read(
                     )
                     .optional()?
                     .unwrap_or(TicketTagLook::Dot);
+                let scoped: bool = connection.query_row(
+                    "SELECT scoped_tag_layout FROM sync_capture",
+                    [],
+                    |row| row.get(0),
+                )?;
+                let scopes = scoped.then(|| {
+                    groups
+                        .iter()
+                        .map(|group: &TicketTagGroup| (group.id.clone(), group.scope.clone()))
+                        .collect()
+                });
                 Ok(Some(Layout {
-                    groups,
+                    groups: groups
+                        .into_iter()
+                        .map(|group| LayoutGroup {
+                            id: group.id,
+                            name: group.name,
+                            look: group.look,
+                        })
+                        .collect(),
                     membership,
                     other_look,
+                    scopes,
                 }))
             })?;
             let Some(layout) = layout else {
@@ -307,25 +590,55 @@ fn membership(connection: &Connection) -> Result<BTreeMap<String, String>, Error
         .collect::<Result<_, _>>()?)
 }
 
+pub(super) type MembershipChanges = BTreeSet<(TagCollection, String)>;
+
 pub(super) fn unpublished_membership(
     connection: &Connection,
     remote: Option<&SyncRecord>,
-) -> Result<BTreeSet<String>, Error> {
+) -> Result<MembershipChanges, Error> {
+    let scopes: BTreeMap<String, i64> = connection
+        .prepare_cached("SELECT id, scope FROM ticket_tag_groups")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
     let local = membership(connection)?;
-    let remote = remote
-        .map(layout)
-        .transpose()?
-        .map_or_else(BTreeMap::new, |layout| layout.membership);
-    Ok(local
-        .keys()
-        .chain(remote.keys())
-        .filter(|tag| local.get(*tag) != remote.get(*tag))
-        .cloned()
-        .collect())
+    let remote = remote.map(layout).transpose()?;
+    let mut changed = BTreeSet::new();
+    for collection in TagCollection::ALL {
+        for tag in local
+            .keys()
+            .chain(remote.iter().flat_map(|layout| layout.membership.keys()))
+        {
+            let here = local.get(tag).filter(|group| {
+                scopes
+                    .get(*group)
+                    .is_some_and(|bits| bits & collection.bit() != 0)
+            });
+            let there = remote.as_ref().and_then(|layout| {
+                layout.membership.get(tag).filter(|group| {
+                    layout
+                        .scopes
+                        .as_ref()
+                        .and_then(|scopes| scopes.get(*group))
+                        .map_or(collection == TagCollection::Tickets, |scope| {
+                            scope.contains(&collection)
+                        })
+                })
+            });
+            if here != there {
+                changed.insert((collection, tag.clone()));
+            }
+        }
+    }
+    Ok(changed)
 }
 
-pub(super) fn uses_membership(record: &SyncRecord, changed: &BTreeSet<String>) -> bool {
-    !changed.is_empty() && !assignment_names(record, &BTreeMap::new()).is_disjoint(changed)
+pub(super) fn uses_membership(record: &SyncRecord, changed: &MembershipChanges) -> bool {
+    collection(record.kind).is_some_and(|collection| {
+        !changed.is_empty()
+            && assignment_names(record, &BTreeMap::new())
+                .into_iter()
+                .any(|tag| changed.contains(&(collection, tag)))
+    })
 }
 
 fn layout(record: &SyncRecord) -> Result<Layout, Error> {
@@ -349,6 +662,11 @@ fn layout(record: &SyncRecord) -> Result<Layout, Error> {
                 "ticket tag group names and ids must be unique and valid",
             ));
         }
+    }
+    if let Some(scopes) = &layout.scopes
+        && scopes.keys().collect::<BTreeSet<_>>() != ids
+    {
+        return Err(invalid("tag group scopes must name every group"));
     }
     for (name, group) in &layout.membership {
         if !valid_name(name) || !ids.contains(group) {
@@ -391,13 +709,20 @@ pub(crate) fn validate(record: &SyncRecord) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) fn canonicalize(record: &mut SyncRecord) -> Result<(), Error> {
-    if record.kind == SyncKind::TicketTagLayout {
-        record.fields.insert(
-            "body".into(),
-            SyncValue::Text(serde_json::to_string_pretty(&layout(record)?)?),
-        );
+pub(crate) fn canonicalize_layout(
+    record: &mut SyncRecord,
+    scoped_format: bool,
+) -> Result<(), Error> {
+    let layout = layout(record)?;
+    match (scoped_format, layout.scopes.is_some()) {
+        (true, false) => return Err(invalid("sync file format 8 requires tag group scopes")),
+        (false, true) => return Err(invalid("tag group scopes require sync file format 8")),
+        _ => {}
     }
+    record.fields.insert(
+        "body".into(),
+        SyncValue::Text(serde_json::to_string_pretty(&layout)?),
+    );
     Ok(())
 }
 
@@ -417,38 +742,73 @@ pub(crate) fn apply(
     }
 
     let next = layout(record)?;
-    let mut assignments = connection.prepare_cached(
-        "SELECT ticket_id, assignment.tag_name, definition.group_id FROM ticket_tags assignment
-         JOIN ticket_tag_definitions definition ON definition.tag_name = assignment.tag_name
-         WHERE definition.group_id IS NOT NULL OR assignment.tag_name IN (SELECT key FROM json_each(?1))",
-    )?;
+    // Legacy layout records have no scope. Keep a surviving group's local scope
+    // when applying a rename, reorder or membership edit from that format.
+    let local_scopes: BTreeMap<String, i64> = connection
+        .prepare_cached("SELECT id, scope FROM ticket_tag_groups")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let scope_for = |group: &str| {
+        next.scopes
+            .as_ref()
+            .and_then(|scopes| scopes.get(group))
+            .map(scoped_tags::scope_mask)
+            .or_else(|| local_scopes.get(group).copied())
+            .unwrap_or(TagCollection::Tickets.bit())
+    };
     let membership = serde_json::to_string(&next.membership)?;
     let mut seen = BTreeSet::new();
     let mut overlapping = BTreeSet::new();
     let mut changed = BTreeSet::new();
-    for assignment in assignments.query_map([membership], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, Option<String>>(2)?,
-        ))
-    })? {
-        let (ticket, tag, old_group) = assignment?;
-        let group = next.membership.get(&tag);
-        if let Some(group) = group
-            && !seen.insert((ticket.clone(), group))
-        {
-            overlapping.insert((ticket.clone(), group.as_str()));
-        }
-        if old_group.as_ref() != group {
-            changed.insert(ticket);
+    for collection in TagCollection::ALL {
+        let (table, item_id) = collection.assignments();
+        let mut assignments = connection.prepare_cached(&format!(
+            "SELECT assignment.{item_id}, assignment.tag_name,
+                    CASE WHEN (old_group.scope & ?2) <> 0 THEN definition.group_id END,
+                    definition.group_id
+             FROM {table} AS assignment
+             JOIN ticket_tag_definitions AS definition ON definition.tag_name = assignment.tag_name
+             LEFT JOIN ticket_tag_groups AS old_group ON old_group.id = definition.group_id
+             WHERE definition.group_id IS NOT NULL OR assignment.tag_name IN (SELECT key FROM json_each(?1))",
+        ))?;
+        for row in assignments.query_map(params![&membership, collection.bit()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
+        })? {
+            let (id, tag, previous, previous_membership) = row?;
+            let group = next
+                .membership
+                .get(&tag)
+                .filter(|group| (scope_for(group) & collection.bit()) != 0);
+            if let Some(group) = group
+                && !seen.insert((collection, id.clone(), group))
+            {
+                overlapping.insert((collection, id.clone(), group.clone()));
+            }
+            let ticket_requires_scope = collection == TagCollection::Tickets
+                && next
+                    .membership
+                    .get(&tag)
+                    .into_iter()
+                    .chain(previous_membership.as_ref())
+                    .any(|group| {
+                        scope_for(group) & 1 == 0
+                            || local_scopes.get(group).is_some_and(|scope| scope & 1 == 0)
+                    });
+            if previous.as_ref() != group || ticket_requires_scope {
+                changed.insert((collection, id, ticket_requires_scope));
+            }
         }
     }
     if !overlapping.is_empty() {
         return Ok(overlapping
             .into_iter()
-            .map(|(id, group)| MissingTarget {
-                field: group_field(group),
+            .map(|(collection, id, group)| MissingTarget {
+                field: format!("{}:{}", group_field(&group), kind(collection).name()),
                 id,
             })
             .collect());
@@ -460,10 +820,10 @@ pub(crate) fn apply(
         "UPDATE ticket_tag_definitions SET group_id = NULL WHERE group_id IS NOT NULL;
          DELETE FROM ticket_tag_groups;",
     )?;
-    for (position, group) in (1i64..).zip(next.groups) {
+    for (position, group) in (1i64..).zip(&next.groups) {
         connection.execute(
-            "INSERT INTO ticket_tag_groups (position, id, name, name_key, look) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![position, group.id, group.name, group.name.to_lowercase(), group.look.as_str()],
+            "INSERT INTO ticket_tag_groups (position, id, name, name_key, look, scope) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![position, group.id, group.name, group.name.to_lowercase(), group.look.as_str(), scope_for(&group.id)],
         )?;
     }
     for (tag, group) in next.membership {
@@ -478,12 +838,27 @@ pub(crate) fn apply(
          ON CONFLICT(singleton) DO UPDATE SET other_look = excluded.other_look",
         [next.other_look.as_str()],
     )?;
-    for ticket in changed {
-        connection.execute(
-            "INSERT INTO ticket_tag_sync_format (ticket_id) VALUES (?1) ON CONFLICT(ticket_id) DO NOTHING",
-            [&ticket],
+    if next.scopes.is_some() {
+        connection.execute("UPDATE sync_capture SET scoped_tag_layout = 1", [])?;
+    } else if read(connection, record.kind, &record.id)?.as_ref() != Some(record) {
+        // A legacy revision can change the layout while retaining local scopes.
+        // Publish the resulting layout so new desktops also receive those scopes.
+        mark_dirty(
+            connection,
+            super::engine::dirty_kind(record.kind),
+            &record.id,
         )?;
-        mark_dirty(connection, RecordKind::Ticket, &ticket)?;
+    }
+    for (collection, id, ticket_requires_scope) in changed {
+        let kind = kind(collection);
+        if kind == SyncKind::AttachmentTags && !managed_attachment(connection, &id)? {
+            continue;
+        }
+        protect_format(connection, kind, &id)?;
+        if ticket_requires_scope {
+            protect_ticket_scope(connection, &id)?;
+        }
+        mark_dirty(connection, super::engine::dirty_kind(kind), &id)?;
     }
     Ok(Vec::new())
 }
@@ -504,16 +879,55 @@ pub(super) fn empty_layout() -> SyncRecord {
 
 /// Within the engine each group is an ordinary scalar. The format marker is
 /// sticky even when the last value cleared.
-pub(crate) fn read_ticket(connection: &Connection, record: &mut SyncRecord) -> Result<(), Error> {
-    let protected: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM ticket_tag_sync_format WHERE ticket_id = ?1)",
-        [&record.id],
-        |row| row.get(0),
+fn format_protection(kind: SyncKind) -> Option<(&'static str, &'static str)> {
+    match kind {
+        SyncKind::Ticket => Some((
+            "INSERT INTO ticket_tag_sync_format (ticket_id) VALUES (?1) ON CONFLICT(ticket_id) DO NOTHING",
+            "SELECT EXISTS(SELECT 1 FROM ticket_tag_sync_format WHERE ticket_id = ?1)",
+        )),
+        SyncKind::Document => Some((
+            "INSERT INTO document_tag_sync_format (document_id) VALUES (?1) ON CONFLICT(document_id) DO NOTHING",
+            "SELECT EXISTS(SELECT 1 FROM document_tag_sync_format WHERE document_id = ?1)",
+        )),
+        _ => None,
+    }
+}
+
+fn protect_format(connection: &Connection, kind: SyncKind, id: &str) -> Result<(), Error> {
+    if let Some((insert, _)) = format_protection(kind) {
+        connection.execute(insert, [id])?;
+    }
+    Ok(())
+}
+
+fn protect_ticket_scope(connection: &Connection, id: &str) -> Result<(), Error> {
+    connection.execute(
+        "INSERT INTO ticket_tag_sync_format (ticket_id, scoped_layout) VALUES (?1, 1)
+         ON CONFLICT(ticket_id) DO UPDATE SET scoped_layout = 1",
+        [id],
     )?;
-    if protected {
+    Ok(())
+}
+
+pub(crate) fn read_assignments(
+    connection: &Connection,
+    record: &mut SyncRecord,
+) -> Result<(), Error> {
+    if let Some((_, exists)) = format_protection(record.kind)
+        && connection.query_row(exists, [&record.id], |row| row.get::<_, bool>(0))?
+    {
         record
             .fields
             .insert(GROUP_VALUES.into(), SyncValue::Flag(true));
+    }
+    if record.kind == SyncKind::Ticket
+        && connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM ticket_tag_sync_format WHERE ticket_id = ?1 AND scoped_layout = 1)",
+            [&record.id],
+            |row| row.get::<_, bool>(0),
+        )?
+    {
+        record.fields.insert(SCOPED_TICKET.into(), SyncValue::Flag(true));
     }
     project(connection, record)
 }
@@ -535,7 +949,7 @@ pub(crate) fn decode_values(record: &mut SyncRecord) -> Result<(), Error> {
                 .is_some()
             {
                 return Err(invalid(
-                    "a ticket can have only one value from each tag group",
+                    "an item can have only one value from each tag group",
                 ));
             }
         }
@@ -569,7 +983,7 @@ fn encoded_group_values(
 }
 
 pub(crate) fn validate_choice(field: &str, value: &SyncValue) -> Result<(), Error> {
-    if (field == GROUP_VALUES && *value == SyncValue::Flag(true))
+    if (matches!(field, GROUP_VALUES | SCOPED_TICKET) && *value == SyncValue::Flag(true))
         || (group_id(field).is_some() && matches!(value, SyncValue::Text(tag) if valid_name(tag)))
     {
         return Ok(());
@@ -598,11 +1012,15 @@ struct Assignments {
     grouped: BTreeMap<String, BTreeSet<String>>,
 }
 
-fn classify(connection: &Connection, names: BTreeSet<String>) -> Result<Assignments, Error> {
+fn classify(
+    connection: &Connection,
+    collection: TagCollection,
+    names: BTreeSet<String>,
+) -> Result<Assignments, Error> {
     let mut ordinary = BTreeSet::new();
     let mut grouped = BTreeMap::<_, BTreeSet<_>>::new();
     for tag in names {
-        match ticket_tag_groups::group_of(connection, &tag)? {
+        match scoped_tags::group_of(connection, collection, &tag)? {
             Some(group) => {
                 grouped.entry(group).or_default().insert(tag);
             }
@@ -618,11 +1036,11 @@ fn classify(connection: &Connection, names: BTreeSet<String>) -> Result<Assignme
 /// A move itself is never a selection edit. Ambiguous legacy values stay in
 /// the flat field until all their candidates can be accounted for.
 pub(crate) fn project(connection: &Connection, record: &mut SyncRecord) -> Result<(), Error> {
-    if record.kind != SyncKind::Ticket {
+    let Some(collection) = collection(record.kind) else {
         return Ok(());
-    }
-    let pending = pending_group_values(connection, record)?;
-    project_ticket(connection, record, pending)
+    };
+    let pending = pending_group_values(connection, record, collection)?;
+    project_assignments(connection, record, collection, pending)
 }
 
 /// Before a layout arrives, the local database holds an encoded choice as an
@@ -632,10 +1050,13 @@ pub(super) fn project_local(
     record: &mut SyncRecord,
     base: &SyncRecord,
 ) -> Result<(), Error> {
+    let Some(collection) = collection(record.kind) else {
+        return Ok(());
+    };
     let Some(SyncValue::Set(ordinary)) = record.fields.get("tags") else {
         return Ok(());
     };
-    let mut pending = pending_group_values(connection, base)?;
+    let mut pending = pending_group_values(connection, base, collection)?;
     pending.retain(|_, tag| ordinary.contains(tag));
     if pending.is_empty() {
         return Ok(());
@@ -651,7 +1072,7 @@ pub(super) fn project_local(
     if let Some(SyncValue::Set(ordinary)) = record.fields.get_mut("tags") {
         ordinary.retain(|tag| !superseded.contains(tag));
     }
-    project_ticket(connection, record, pending)
+    project_assignments(connection, record, collection, pending)
 }
 
 /// Compare a retained flat tag with its previous assignment by name while
@@ -662,15 +1083,18 @@ pub(super) fn align_pending_tag_aliases(
     local: &mut SyncRecord,
     incoming: &SyncRecord,
 ) -> Result<(), Error> {
+    let Some(collection) = collection(incoming.kind) else {
+        return Ok(());
+    };
     let Some(SyncValue::Set(ordinary)) = incoming.fields.get("tags") else {
         return Ok(());
     };
-    let pending = pending_group_values(connection, incoming)?;
+    let pending = pending_group_values(connection, incoming, collection)?;
     if pending.is_empty() {
         return Ok(());
     }
     for tag in ordinary {
-        let Some(group) = ticket_tag_groups::group_of(connection, tag)? else {
+        let Some(group) = scoped_tags::group_of(connection, collection, tag)? else {
             continue;
         };
         if !pending.contains_key(&group) {
@@ -729,18 +1153,26 @@ pub(super) fn needs_confirmed_layout(
     base: &SyncRecord,
     local: &SyncRecord,
 ) -> Result<bool, Error> {
+    let Some(collection) = collection(remote.kind) else {
+        return Ok(false);
+    };
     let previous_names = assignment_names(previous_remote, &BTreeMap::new());
     let local_names = assignment_names(local, &BTreeMap::new());
     for (group, tag) in encoded_group_values(&remote.fields) {
         let field = group_field(group);
         if previous_names.contains(tag) {
-            // Until the layout arrives, a move can look like a new choice in
-            // an empty destination and resurrect a tag this device cleared.
             // A prior choice in the destination makes this a replacement,
-            // which a waiting layout may need the ticket file to settle.
-            if !previous_remote.fields.contains_key(&field)
-                && !base.fields.contains_key(&field)
-                && ticket_tag_groups::group_of(connection, tag)?.as_deref() != Some(group)
+            // which a waiting layout may need the assignment record to settle.
+            if previous_remote.fields.contains_key(&field) || base.fields.contains_key(&field) {
+                continue;
+            }
+            let current_group = scoped_tags::group_of(connection, collection, tag)?;
+            // A moved choice still in its old group could disappear while
+            // waiting for the layout. A cleared choice could reappear.
+            // A retained ordinary tag can survive the new encoding and
+            // let a reviewed scope expansion finish applying.
+            if current_group.as_deref() != Some(group)
+                && (current_group.is_some() || !local_names.contains(tag))
             {
                 return Ok(true);
             }
@@ -754,9 +1186,13 @@ pub(super) fn needs_confirmed_layout(
                 SELECT 1 FROM ticket_tag_sync_known_memberships
                 WHERE group_id = ?1 AND tag_name = ?2
                   AND EXISTS (SELECT 1 FROM ticket_tag_groups WHERE id = ?1)
-                  AND NOT EXISTS (SELECT 1 FROM ticket_tag_definitions WHERE tag_name = ?2 AND group_id = ?1)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM ticket_tag_definitions AS definition
+                      JOIN ticket_tag_groups AS current ON current.id = definition.group_id
+                      WHERE definition.tag_name = ?2 AND current.id = ?1 AND (current.scope & ?3) <> 0
+                  )
             )",
-        )?.query_row([group, tag], |row| row.get(0))?;
+        )?.query_row(params![group, tag, collection.bit()], |row| row.get(0))?;
         if historical {
             return Ok(true);
         }
@@ -794,6 +1230,7 @@ pub(super) fn assignment_snapshot(record: &SyncRecord) -> SyncRecord {
 fn pending_group_values(
     connection: &Connection,
     record: &SyncRecord,
+    collection: TagCollection,
 ) -> Result<BTreeMap<String, String>, Error> {
     let mut values = BTreeMap::new();
     for (group, tag) in encoded_group_values(&record.fields) {
@@ -805,11 +1242,17 @@ fn pending_group_values(
                 "SELECT NOT EXISTS(SELECT 1 FROM ticket_tag_sync_known_groups WHERE id = ?1)
                  OR (
                      EXISTS(SELECT 1 FROM ticket_tag_groups WHERE id = ?1)
-                     AND NOT EXISTS(SELECT 1 FROM ticket_tag_definitions WHERE tag_name = ?2 AND group_id = ?1)
-                     AND NOT EXISTS(SELECT 1 FROM ticket_tag_sync_known_memberships WHERE tag_name = ?2 AND group_id = ?1)
+                     AND (
+                         NOT EXISTS(SELECT 1 FROM ticket_tag_sync_known_groups WHERE id = ?1 AND (scope & ?3) <> 0)
+                         OR (
+                             EXISTS(SELECT 1 FROM ticket_tag_groups WHERE id = ?1 AND (scope & ?3) <> 0)
+                             AND NOT EXISTS(SELECT 1 FROM ticket_tag_definitions WHERE tag_name = ?2 AND group_id = ?1)
+                             AND NOT EXISTS(SELECT 1 FROM ticket_tag_sync_known_memberships WHERE tag_name = ?2 AND group_id = ?1)
+                         )
+                     )
                  )",
             )?
-            .query_row([group, tag], |row| row.get(0))?;
+            .query_row(params![group, tag, collection.bit()], |row| row.get(0))?;
         if waiting {
             values.insert(group.to_owned(), tag.to_owned());
         }
@@ -817,15 +1260,16 @@ fn pending_group_values(
     Ok(values)
 }
 
-fn project_ticket(
+fn project_assignments(
     connection: &Connection,
     record: &mut SyncRecord,
+    collection: TagCollection,
     pending: BTreeMap<String, String>,
 ) -> Result<(), Error> {
     let Assignments {
         mut ordinary,
         grouped,
-    } = classify(connection, assignment_names(record, &pending))?;
+    } = classify(connection, collection, assignment_names(record, &pending))?;
     record
         .fields
         .retain(|field, _| field != "tags" && group_id(field).is_none());
@@ -860,21 +1304,22 @@ fn project_ticket(
     Ok(())
 }
 
-pub(crate) fn ticket_assignments(
+pub(crate) fn assignments(
     connection: &Connection,
     record: &SyncRecord,
+    collection: TagCollection,
     missing: &mut Vec<MissingTarget>,
 ) -> Result<BTreeSet<String>, Error> {
-    let pending = pending_group_values(connection, record)?;
+    let pending = pending_group_values(connection, record, collection)?;
     let Assignments {
         ordinary: mut wanted,
         grouped,
-    } = classify(connection, assignment_names(record, &pending))?;
+    } = classify(connection, collection, assignment_names(record, &pending))?;
     if record.fields.contains_key(GROUP_VALUES) || !grouped.is_empty() {
-        connection.execute(
-            "INSERT INTO ticket_tag_sync_format (ticket_id) VALUES (?1) ON CONFLICT(ticket_id) DO NOTHING",
-            [&record.id],
-        )?;
+        protect_format(connection, record.kind, &record.id)?;
+    }
+    if record.kind == SyncKind::Ticket && record.fields.contains_key(SCOPED_TICKET) {
+        protect_ticket_scope(connection, &record.id)?;
     }
     for (group, names) in grouped {
         if names.len() > 1 {
@@ -884,7 +1329,9 @@ pub(crate) fn ticket_assignments(
                 field: group_field(&group),
                 id: record.id.clone(),
             });
-            if let Some(existing) = ticket_tag_groups::selected(connection, &record.id, &group)? {
+            if let Some(existing) =
+                scoped_tags::selected(connection, collection, &record.id, &group)?
+            {
                 wanted.insert(existing.name);
             }
         } else {
@@ -894,7 +1341,7 @@ pub(crate) fn ticket_assignments(
     for (group, tag) in pending {
         // An unseen group can expose its tag as ordinary until the layout
         // arrives. An existing membership would set a different group.
-        if ticket_tag_groups::group_of(connection, &tag)?.is_some() {
+        if scoped_tags::group_of(connection, collection, &tag)?.is_some() {
             missing.push(MissingTarget {
                 field: group_field(&group),
                 id: record.id.clone(),
@@ -913,22 +1360,31 @@ pub(crate) fn has_ambiguous_choices(
     connection: &Connection,
     record: &SyncRecord,
 ) -> Result<bool, Error> {
-    let pending = pending_group_values(connection, record)?;
-    let Assignments { grouped, .. } = classify(connection, assignment_names(record, &pending))?;
+    let Some(collection) = collection(record.kind) else {
+        return Ok(false);
+    };
+    let pending = pending_group_values(connection, record, collection)?;
+    let Assignments { grouped, .. } =
+        classify(connection, collection, assignment_names(record, &pending))?;
     Ok(grouped.values().any(|names| names.len() > 1))
 }
 
 pub(crate) fn supersede_waiting_choice(
     connection: &Connection,
-    ticket_id: &str,
+    collection: TagCollection,
+    id: &str,
     group_id: &str,
     choice: Option<&str>,
     expected_candidate: Option<&str>,
 ) -> Result<(), Error> {
+    let kind = kind(collection);
     let pending: Option<String> = connection
         .query_row(
-            "SELECT wanted FROM sync_files WHERE kind = 'ticket' AND id = ?1",
-            [ticket_id],
+            // If the manifest was missing, no remote choice was visible to
+            // the person. Their edit is independent of the waiting choice.
+            "SELECT wanted FROM sync_files WHERE kind = ?1 AND id = ?2
+             AND (kind <> 'attachment_tags' OR applied IS NOT NULL)",
+            params![kind.name(), id],
             |row| row.get(0),
         )
         .optional()?
@@ -940,9 +1396,12 @@ pub(crate) fn supersede_waiting_choice(
         return Ok(());
     };
     project(connection, &mut wanted)?;
-    let pending_groups = pending_group_values(connection, &wanted)?;
-    let Assignments { grouped, .. } =
-        classify(connection, assignment_names(&wanted, &pending_groups))?;
+    let pending_groups = pending_group_values(connection, &wanted, collection)?;
+    let Assignments { grouped, .. } = classify(
+        connection,
+        collection,
+        assignment_names(&wanted, &pending_groups),
+    )?;
     let candidates = grouped.get(group_id);
     if expected_candidate.is_some_and(|name| {
         !candidates.is_some_and(|values| values.len() > 1 && values.contains(name))
@@ -966,12 +1425,24 @@ pub(crate) fn supersede_waiting_choice(
     let resolved = wanted.to_markdown();
     if resolved != pending {
         connection.execute(
-            "UPDATE sync_files SET wanted = ?2 WHERE kind = 'ticket' AND id = ?1",
-            params![ticket_id, resolved],
+            "UPDATE sync_files SET wanted = ?3 WHERE kind = ?1 AND id = ?2",
+            params![kind.name(), id, resolved],
         )?;
-        mark_dirty(connection, RecordKind::Ticket, ticket_id)?;
+        mark_dirty(connection, super::engine::dirty_kind(kind), id)?;
     }
     Ok(())
+}
+
+pub(super) fn waiting_target(
+    record: &SyncRecord,
+    target: &MissingTarget,
+) -> Option<(SyncKind, String)> {
+    let (field, kind) = match target.field.split_once(':') {
+        Some((field, kind)) => (field, SyncKind::parse(kind)?),
+        None => (target.field.as_str(), record.kind),
+    };
+    group_id(field)?;
+    Some((kind, target.id.clone()))
 }
 
 pub(super) fn waiting_candidates(
@@ -979,18 +1450,26 @@ pub(super) fn waiting_candidates(
     record: &SyncRecord,
     target: &MissingTarget,
 ) -> Result<BTreeSet<String>, Error> {
-    let Some(group) = group_id(&target.field) else {
+    let field = target.field.split(':').next().unwrap_or_default();
+    let Some(group) = group_id(field) else {
+        return Ok(BTreeSet::new());
+    };
+    let Some(collection) = waiting_target(record, target).and_then(|(kind, _)| collection(kind))
+    else {
         return Ok(BTreeSet::new());
     };
     if record.kind == SyncKind::TicketTagLayout {
         let waiting = layout(record)?;
-        return Ok(tags::for_ticket(connection, &target.id)?
-            .into_iter()
-            .filter(|name| waiting.membership.get(name).is_some_and(|id| id == group))
-            .collect());
+        return Ok(
+            scoped_tags::assigned_tags(connection, collection, &target.id)?
+                .into_iter()
+                .filter(|name| waiting.membership.get(name).is_some_and(|id| id == group))
+                .collect(),
+        );
     }
-    let pending = pending_group_values(connection, record)?;
-    let Assignments { mut grouped, .. } = classify(connection, assignment_names(record, &pending))?;
+    let pending = pending_group_values(connection, record, collection)?;
+    let Assignments { mut grouped, .. } =
+        classify(connection, collection, assignment_names(record, &pending))?;
     Ok(grouped
         .remove(group)
         .filter(|candidates| candidates.len() > 1)

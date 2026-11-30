@@ -1,7 +1,12 @@
+use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Status, Workspace, relationships, ticket_from_row};
+use crate::{
+    Error, GithubPullRequestCheckStatus, GithubPullRequestProblem, GithubPullRequestReviewDecision,
+    GithubPullRequestRevision, GithubPullRequestState, GithubPullRequestWatch, Status, Workspace,
+    relationships, source::github::GithubConnector, ticket_from_row,
+};
 
 const PAGE: usize = 20;
 const TEXT: usize = 4096;
@@ -17,6 +22,9 @@ pub struct ContextOptions {
     pub latest_update: bool,
     #[serde(default)]
     pub evidence: bool,
+    /// The linked GitHub pull requests and their device-local observations.
+    #[serde(default)]
+    pub pull_requests: bool,
     pub backlinks: bool,
     /// The Documents the ticket attaches, mentions in its text or mentions in an update.
     #[serde(default)]
@@ -118,6 +126,88 @@ pub struct ContextEvidence {
     pub updated_at: String,
     pub editing_agent: Option<BoundedText>,
 }
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextPullRequestFreshness {
+    Current,
+    Stale,
+    Missing,
+    Unavailable,
+}
+#[derive(Debug, Serialize)]
+pub struct ContextPullRequestKey {
+    pub repository: BoundedText,
+    pub number: u32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ContextPullRequestChecks {
+    pub status: GithubPullRequestCheckStatus,
+    pub head_sha: String,
+    pub revision: Option<GithubPullRequestRevision>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ContextPullRequestReview {
+    pub decision: GithubPullRequestReviewDecision,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ContextPullRequestObservation {
+    pub title: BoundedText,
+    pub state: GithubPullRequestState,
+    pub ended_at: Option<DateTime<Utc>>,
+    pub last_checked_at: DateTime<Utc>,
+    pub review: Option<ContextPullRequestReview>,
+    pub checks: Option<ContextPullRequestChecks>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ContextPullRequest {
+    pub key: ContextPullRequestKey,
+    pub freshness: ContextPullRequestFreshness,
+    pub observation: Option<ContextPullRequestObservation>,
+    pub problem: Option<GithubPullRequestProblem>,
+    pub login: Option<BoundedText>,
+}
+
+impl ContextPullRequest {
+    fn from_watch(watch: GithubPullRequestWatch, now: DateTime<Utc>) -> Self {
+        let freshness = match (&watch.observation, &watch.problem) {
+            (Some(_), None) if watch.fresh_until.is_none_or(|deadline| deadline > now) => {
+                ContextPullRequestFreshness::Current
+            }
+            (Some(_), _) => ContextPullRequestFreshness::Stale,
+            (None, None) => ContextPullRequestFreshness::Missing,
+            (None, Some(_)) => ContextPullRequestFreshness::Unavailable,
+        };
+        Self {
+            key: ContextPullRequestKey {
+                repository: text(watch.key.repository, LABEL),
+                number: watch.key.number,
+            },
+            freshness,
+            observation: watch
+                .observation
+                .map(|observation| ContextPullRequestObservation {
+                    title: text(observation.title, LABEL),
+                    state: observation.state,
+                    ended_at: observation.ended_at,
+                    last_checked_at: observation.last_checked_at,
+                    review: observation.review.map(|review| ContextPullRequestReview {
+                        decision: review.decision,
+                    }),
+                    checks: observation.checks.map(|checks| ContextPullRequestChecks {
+                        status: checks.status,
+                        head_sha: checks.head_sha,
+                        revision: checks.revision,
+                    }),
+                }),
+            problem: watch.problem,
+            login: watch.login.map(|login| text(login, LABEL)),
+        }
+    }
+}
 /// One entry of the source conversation. Authors here are the source's own
 /// identities; they are never the `editing_agent` of a note.
 #[derive(Debug, Serialize)]
@@ -180,6 +270,8 @@ pub struct TicketContext {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub evidence: Option<ContextPage<ContextEvidence>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub pull_requests: Option<ContextPage<ContextPullRequest>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub backlinks: Option<ContextPage<crate::Backlink>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub documents: Option<ContextPage<ContextDocument>>,
@@ -239,7 +331,7 @@ impl Workspace {
         reference: &str,
         options: ContextOptions,
     ) -> Result<TicketContext, Error> {
-        crate::read_scope::run(&self.connection, |tx| {
+        let (mut context, pull_request_scope) = crate::read_scope::run(&self.connection, |tx| {
             let id = relationships::id(tx, reference)?;
             let ticket = tx.query_row("SELECT id, reference, title, status, body, project_id, plan_id, trashed, number AS local_number FROM tickets WHERE id = ?1", [&id], ticket_from_row)?;
             let availability = crate::readiness::indicator(tx, &id)?;
@@ -382,6 +474,10 @@ impl Workspace {
             } else {
                 None
             };
+            let pull_request_scope = options
+                .pull_requests
+                .then(|| self.ticket_pull_request_scope(&id, options.offset as usize, PAGE + 1))
+                .transpose()?;
             let backlinks = if options.backlinks {
                 Some(page(
                     crate::backlinks::query(tx, reference, PAGE as u32 + 1, options.offset)?,
@@ -468,7 +564,7 @@ impl Workspace {
             } else {
                 None
             };
-            Ok(TicketContext {
+            let context = TicketContext {
                 ticket: ContextTicket {
                     id: ticket.id,
                     reference: ticket.reference,
@@ -485,10 +581,28 @@ impl Workspace {
                 activities,
                 latest_update,
                 evidence,
+                pull_requests: None,
                 backlinks,
                 documents,
                 source_conversation,
-            })
-        })
+            };
+            Ok((context, pull_request_scope))
+        })?;
+        // Resolving the local credential may invoke gh. Release the Workspace's
+        // snapshot before doing so. The cache read rechecks the login and its
+        // credential before returning GitHub observations.
+        if let Some(mut scope) = pull_request_scope {
+            let next_offset = (scope.keys.len() > PAGE).then(|| options.offset + PAGE as u32);
+            scope.keys.truncate(PAGE);
+            let watches =
+                self.cached_pull_requests(scope, &GithubConnector::for_pull_requests(), &Utc::now)?;
+            let now = Utc::now();
+            let items = watches
+                .into_iter()
+                .map(|watch| ContextPullRequest::from_watch(watch, now))
+                .collect();
+            context.pull_requests = Some(ContextPage { items, next_offset });
+        }
+        Ok(context)
     }
 }

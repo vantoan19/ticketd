@@ -41,7 +41,7 @@ const PENDING_PAGE: usize = 50;
 /// a higher number is not rewritten from here.
 const SHARED_FORMAT: u64 = 1;
 /// The `sync_files.kind` values of records, as opposed to the shared files.
-const RECORDS: &str = "('ticket', 'document', 'plan', 'project', 'automation_agent', 'automation', 'ticket_tag_layout', 'ticket_tag_appearance')";
+const RECORDS: &str = "('ticket', 'document', 'plan', 'project', 'automation_agent', 'automation', 'ticket_tag_layout', 'ticket_tag_appearance', 'attachment_tags')";
 
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(
@@ -668,14 +668,23 @@ fn state(connection: &Connection) -> Result<State, Error> {
 
 // ponytail: the environment and /etc/hostname only. A desktop that knows a
 // better name sets it through `set_sync_settings`.
+pub(crate) fn known_desktop_name(connection: &Connection) -> Result<Option<String>, Error> {
+    let configured: Option<String> =
+        connection.query_row("SELECT device_name FROM sync_state", [], |row| row.get(0))?;
+    Ok(configured.or_else(hostname))
+}
+
 fn computer_name() -> String {
+    hostname().unwrap_or_else(|| "This desktop".into())
+}
+
+fn hostname() -> Option<String> {
     ["COMPUTERNAME", "HOSTNAME"]
         .into_iter()
         .filter_map(|name| std::env::var(name).ok())
         .chain(std::fs::read_to_string("/etc/hostname").ok())
         .map(|name| name.trim().to_owned())
         .find(|name| !name.is_empty())
-        .unwrap_or_else(|| "This desktop".into())
 }
 
 fn not_connected() -> Error {
@@ -835,6 +844,9 @@ fn item(connection: &Connection, kind: RecordKind, id: &str) -> Result<Option<Sy
             "SELECT NULL, tag_name FROM ticket_tag_definitions WHERE id = ?1"
         }
         RecordKind::Document => "SELECT NULL, COALESCE(title, '') FROM documents WHERE id = ?1",
+        RecordKind::AttachmentTags => {
+            "SELECT NULL, display_name FROM attachments WHERE id = ?1 AND kind = 'local_snapshot'"
+        }
         RecordKind::WorkspaceInstructions => {
             "SELECT NULL, 'Workflow guide' FROM workspace_instructions WHERE id = ?1"
         }
@@ -1213,6 +1225,7 @@ impl Workspace {
                         OR (d.kind = 'automation_agent' AND d.id IN (SELECT id FROM automation_agents))
                         OR (d.kind = 'workspace_instructions' AND d.id IN (SELECT id FROM workspace_instructions))
                         OR d.kind = 'ticket_tag_layout'
+                        OR (d.kind = 'attachment_tags' AND d.id IN (SELECT id FROM attachments WHERE kind = 'local_snapshot'))
                         OR (d.kind = 'ticket_tag_appearance' AND d.id IN (SELECT id FROM ticket_tag_definitions))
                     )"
                 ),
@@ -1291,6 +1304,7 @@ impl Workspace {
                             as u64
                             + super::ticket_tags::ids(connection, SyncKind::TicketTagAppearance)?
                                 .len() as u64
+                            + super::ticket_tags::attachment_ids(connection)?.len() as u64
                     }
                     SyncDirection::Download => state.first_total,
                 };

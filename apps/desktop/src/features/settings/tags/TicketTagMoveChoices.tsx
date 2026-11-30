@@ -87,52 +87,63 @@ export function TicketTagMoveChoices({
         </div>
       )}
       <ul className="rounded-(--radius-panel) shadow-(--shadow-border-base)">
-        {conflicts.map(({ reference, title, trashed, candidates }) => {
-          const ordered = movingTag
-            ? [...candidates].sort(
-                (a, b) =>
-                  Number(b.id === movingTag.id) - Number(a.id === movingTag.id),
-              )
-            : candidates;
-          return (
-            <li
-              key={reference}
-              className="ticket-tag-review-row grid min-h-12 items-center gap-x-3 gap-y-2 px-4 py-2"
-            >
-              <span className="truncate">
-                <Reference>{reference}</Reference>
-              </span>
-              <div className="flex min-w-0 items-center gap-1.5">
-                <Tooltip content={title} overflowOnly>
-                  <span className="truncate text-sm">{title}</span>
-                </Tooltip>
-                {trashed && (
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    In Trash
-                  </span>
-                )}
-              </div>
-              <SegmentedControl
-                className={
-                  ordered.length > 2
-                    ? "col-span-full h-auto w-full grid-flow-row grid-cols-2 sm:grid-cols-3"
-                    : "col-span-full w-full sm:col-span-1"
-                }
-                aria-label={`${reference} ${title}`}
-                value={selected[reference] ?? ""}
-                options={ordered.map(({ id, name }) => ({
-                  value: id,
-                  label: name,
-                  title: name,
-                  disabled,
-                }))}
-                onValueChange={(id) =>
-                  onChange({ ...selected, [reference]: id })
-                }
-              />
-            </li>
-          );
-        })}
+        {conflicts.map(
+          ({ reference, title, trashed, collection, candidates }) => {
+            const ordered = movingTag
+              ? [...candidates].sort(
+                  (a, b) =>
+                    Number(b.id === movingTag.id) -
+                    Number(a.id === movingTag.id),
+                )
+              : candidates;
+            return (
+              <li
+                key={reference}
+                className="ticket-tag-review-row grid min-h-12 items-center gap-x-3 gap-y-2 px-4 py-2"
+              >
+                <span className="truncate">
+                  {collection === "tickets" ? (
+                    <Reference>{reference}</Reference>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">
+                      {collection === "documents" ? "Document" : "File"}
+                    </span>
+                  )}
+                </span>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <Tooltip content={title} overflowOnly>
+                    <span className="truncate text-sm">{title}</span>
+                  </Tooltip>
+                  {trashed && (
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {collection === "files" ? "In Quarantine" : "In Trash"}
+                    </span>
+                  )}
+                </div>
+                <SegmentedControl
+                  className={
+                    ordered.length > 2
+                      ? "col-span-full h-auto w-full grid-flow-row grid-cols-2 sm:grid-cols-3"
+                      : "col-span-full w-full sm:col-span-1"
+                  }
+                  aria-label={
+                    collection === "tickets" ? `${reference} ${title}` : title
+                  }
+                  value={selected[reference] ?? ""}
+                  options={ordered.map(({ id, name }) => ({
+                    value: id,
+                    label: name,
+                    title: name,
+                    disabled,
+                  }))}
+                  onValueChange={(id) =>
+                    onChange({ ...selected, [reference]: id })
+                  }
+                />
+              </li>
+            );
+          },
+        )}
       </ul>
     </div>
   );

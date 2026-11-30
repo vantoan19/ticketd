@@ -25,6 +25,23 @@ pub use credit::{
     ChatPlannedWrite, ChatPlannedWriteKind, ChatWriteCredit, TicketWriteCredits, TicketWritingAgent,
 };
 mod receipt;
+
+/// The harness and actual folder of the Chat writing through this connection.
+pub(crate) fn origin_chat(
+    connection: &Connection,
+) -> Result<Option<(String, String, bool)>, Error> {
+    let Some((chat_id, _)) = receipt::writer(connection)? else {
+        return Ok(None);
+    };
+    Ok(connection
+        .query_row(
+            "SELECT harness, execution_folder, folder_managed FROM chats WHERE id = ?1",
+            [chat_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?)
+}
+
 pub(crate) mod ticket_work;
 pub use ticket_work::{
     TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker,

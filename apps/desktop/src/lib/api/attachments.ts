@@ -1,3 +1,5 @@
+import { recordOriginSchema } from "@/lib/api/provenance";
+import type { LibraryTagFilter } from "@/lib/api/library-tag-filter";
 import { Channel, convertFileSrc } from "@tauri-apps/api/core";
 import { invoke } from "@/lib/api/bridge-failure";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -17,6 +19,8 @@ export const attachmentSchema = lazySchema(() =>
     quarantined: z.boolean().optional(),
     purge_state: z.enum(["retained", "pending", "purged"]).optional(),
     added_at: z.string().nullable().optional(),
+    origin: recordOriginSchema.nullish(),
+    link_origin: recordOriginSchema.nullish(),
   }),
 );
 export type Attachment = z.infer<typeof attachmentSchema>;
@@ -78,6 +82,7 @@ const attachmentSearchResultSchema = lazySchema(() =>
   z
     .object({
       attachment: attachmentSchema,
+      tags: z.array(z.string()).optional(),
       usage: attachmentUsageSchema,
       related: z.boolean(),
       /** A kept local file whose stored copy is no longer on this computer. */
@@ -106,6 +111,7 @@ export type AttachmentFamily = z.infer<typeof attachmentFamilySchema>;
 const attachmentBrowseRowSchema = lazySchema(() =>
   z.object({
     attachment: attachmentSchema,
+    tags: z.array(z.string()).optional(),
     family: attachmentFamilySchema,
     pdf_pages: z.number().int().positive().nullable(),
     missing: z.boolean(),
@@ -391,6 +397,25 @@ function rawBytes(value: unknown, what: string): Uint8Array {
 }
 
 export const attachments = {
+  tags: async (id: string) =>
+    z.array(z.string()).parse(await invoke("attachment_tags", { id })),
+  setOrdinaryTag: async (id: string, tag: string, present: boolean) =>
+    invoke("set_attachment_tag", { id, tag, present, ordinaryOnly: true }),
+  setTagGroupValue: async (
+    id: string,
+    groupId: string,
+    expectedTagId: string | null,
+    nextTagId: string | null,
+  ) =>
+    z.array(z.string()).parse(
+      await invoke("set_attachment_tag_group_value", {
+        id,
+        groupId,
+        expectedTagId,
+        nextTagId,
+      }),
+    ),
+
   async removeRemote(id: string, requestId: string) {
     return z
       .object({
@@ -558,11 +583,13 @@ export const attachments = {
       offset: number;
     },
     fileType: AttachmentBrowseType = "all",
+    tagFilter?: LibraryTagFilter,
   ) {
     return z.array(attachmentSearchResultSchema).parse(
       await invoke("search_attachments", {
         query,
         ...(fileType !== "all" && { fileType }),
+        ...(tagFilter && { tagFilter }),
       }),
     );
   },
@@ -571,6 +598,7 @@ export const attachments = {
     state: AttachmentState,
     limit: number,
     fileType: AttachmentBrowseType,
+    tagFilter?: LibraryTagFilter,
   ) {
     return attachmentFilesSearchSchema.parse(
       await invoke("search_files", {
@@ -578,6 +606,7 @@ export const attachments = {
         state,
         limit,
         ...(fileType !== "all" && { fileType }),
+        ...(tagFilter && { tagFilter }),
       }),
     );
   },
@@ -589,11 +618,16 @@ export const attachments = {
       .string()
       .parse(await invoke("record_attachment_open", { workspace, id }));
   },
-  async currentWork(fileType: AttachmentBrowseType) {
+  async currentWork(
+    fileType: AttachmentBrowseType,
+    tagFilter?: LibraryTagFilter,
+  ) {
     return attachmentCurrentWorkSchema.parse(
       await invoke(
         "current_work_attachments",
-        fileType === "all" ? undefined : { fileType },
+        fileType === "all" && !tagFilter
+          ? undefined
+          : { fileType, ...(tagFilter && { tagFilter }) },
       ),
     );
   },
@@ -602,6 +636,7 @@ export const attachments = {
     sort: AttachmentBrowseSort,
     quarantined: boolean,
     offset: number,
+    tagFilter?: LibraryTagFilter,
   ) {
     return z.array(attachmentBrowseRowSchema).parse(
       await invoke("browse_attachments", {
@@ -610,12 +645,37 @@ export const attachments = {
         quarantined,
         limit: 50,
         offset,
+        ...(tagFilter && { tagFilter }),
       }),
     );
   },
-  async browseCounts(quarantined: boolean) {
+  async stackPage(
+    scope: "recent" | "finished",
+    fileType: AttachmentBrowseType,
+    offset: number,
+    tagFilter?: LibraryTagFilter,
+  ) {
+    return z
+      .object({
+        rows: z.array(attachmentBrowseRowSchema),
+        next_offset: z.number().int().nonnegative().nullable(),
+      })
+      .parse(
+        await invoke("attachment_stack_page", {
+          scope,
+          fileType,
+          offset,
+          limit: 50,
+          ...(tagFilter && { tagFilter }),
+        }),
+      );
+  },
+  async browseCounts(quarantined: boolean, tagFilter?: LibraryTagFilter) {
     return attachmentBrowseCountsSchema.parse(
-      await invoke("attachment_browse_counts", { quarantined }),
+      await invoke("attachment_browse_counts", {
+        quarantined,
+        ...(tagFilter && { tagFilter }),
+      }),
     );
   },
   async homeSet(id: string) {
@@ -623,26 +683,42 @@ export const attachments = {
       .array(attachmentBrowseRowSchema)
       .parse(await invoke("attachment_home_set", { id }));
   },
-  async contactSheet(source: AttachmentContactSheetSource) {
-    return z
-      .array(attachmentBrowseRowSchema)
-      .parse(await invoke("attachment_contact_sheet", { source }));
+  async contactSheet(
+    source: AttachmentContactSheetSource,
+    members?: readonly string[],
+  ) {
+    return z.array(attachmentBrowseRowSchema).parse(
+      await invoke("attachment_contact_sheet", {
+        source,
+        ...(members && { members }),
+      }),
+    );
   },
-  async finished(offset: number, fileType: AttachmentBrowseType) {
+  async finished(
+    offset: number,
+    fileType: AttachmentBrowseType,
+    tagFilter?: LibraryTagFilter,
+  ) {
     return z.array(attachmentBrowseRowSchema).parse(
       await invoke("finished_attachments", {
         limit: 50,
         offset,
         ...(fileType !== "all" && { fileType }),
+        ...(tagFilter && { tagFilter }),
       }),
     );
   },
-  async unused(offset: number, fileType: AttachmentBrowseType) {
+  async unused(
+    offset: number,
+    fileType: AttachmentBrowseType,
+    tagFilter?: LibraryTagFilter,
+  ) {
     return z.array(attachmentBrowseRowSchema).parse(
       await invoke("unused_attachments", {
         limit: 50,
         offset,
         ...(fileType !== "all" && { fileType }),
+        ...(tagFilter && { tagFilter }),
       }),
     );
   },

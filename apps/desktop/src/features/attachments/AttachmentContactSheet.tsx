@@ -51,6 +51,7 @@ type ContactSheetProps = {
   rows: readonly AttachmentBrowseRow[] | undefined;
   failure: FailureDescription | null | undefined;
   onRetry: () => void;
+  emptyTitle?: string;
   onBrowse: (file: Attachment) => void;
   onSelect: (file: Attachment) => void;
   onBack: () => void;
@@ -72,6 +73,7 @@ function ContactSheet({
   rows,
   failure,
   onRetry,
+  emptyTitle = "No files in this home",
   onBrowse,
   onSelect,
   onBack,
@@ -212,11 +214,7 @@ function ContactSheet({
       {rows?.length ? (
         <ContactSheetTiles key={sourceKey} rows={rows} onSelect={onSelect} />
       ) : failure ? null : rows ? (
-        <EmptyState
-          size="hint"
-          className="flex-1"
-          title="No files in this home"
-        />
+        <EmptyState size="hint" className="flex-1" title={emptyTitle} />
       ) : (
         <div className="attachment-contact-scroll">
           <div role="status">
