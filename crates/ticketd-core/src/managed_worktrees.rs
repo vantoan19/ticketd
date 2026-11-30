@@ -62,6 +62,8 @@ struct Creation {
     admin: Option<AdminIdentity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     removed_branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    removing_branch: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -574,6 +576,7 @@ impl Workspace {
         &self,
         mut stored: StoredWorktree,
     ) -> Result<Option<ManagedWorktree>, Error> {
+        self.reconcile_interrupted_removal(&mut stored)?;
         if stored.creation.removed_branch.is_some() {
             stored.worktree.availability = WorktreeAvailability::Removed;
             return Ok(Some(stored.worktree));
@@ -773,6 +776,7 @@ impl Workspace {
             folder_identity: FileIdentity::read(folder.path())?,
             admin: None,
             removed_branch: None,
+            removing_branch: None,
         };
         let ticket_id = ticket_id
             .map(|id| {

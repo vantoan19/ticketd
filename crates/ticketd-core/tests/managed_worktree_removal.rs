@@ -154,6 +154,74 @@ fn removal_keeps_the_branch_and_retires_the_checkout_from_storage() {
     );
 }
 
+#[test]
+fn removal_recovers_after_git_succeeds_before_the_receipt_is_saved() {
+    let temp = TempDir::new().unwrap();
+    let (workspace, source, checkout) = removal_fixture(&temp);
+    let database = temp.path().join("removal.sqlite3");
+    let other = rusqlite::Connection::open(&database).unwrap();
+    other
+        .execute_batch(
+            "CREATE TRIGGER refuse_removal_receipt BEFORE UPDATE ON managed_worktrees
+             WHEN json_extract(NEW.creation, '$.removed_branch') IS NOT NULL
+             BEGIN SELECT RAISE(ABORT, 'test receipt failure'); END;",
+        )
+        .unwrap();
+
+    let review = workspace
+        .preview_managed_worktree_removal(checkout.id)
+        .unwrap()
+        .review
+        .unwrap();
+    assert!(
+        workspace
+            .remove_managed_worktree(checkout.id, &review, false)
+            .is_err()
+    );
+    assert!(!checkout.path.exists());
+    assert!(
+        !git(&source, &["worktree", "list", "--porcelain"])
+            .contains("branch refs/heads/ticketd/cleanup")
+    );
+    drop(workspace);
+
+    other
+        .execute_batch("DROP TRIGGER refuse_removal_receipt")
+        .unwrap();
+    let workspace = Workspace::open(database).unwrap();
+
+    // The same path can be repopulated before ticketd restarts. Neither
+    // inventory nor replay may treat that folder as the one Git removed.
+    std::fs::create_dir(&checkout.path).unwrap();
+    std::fs::write(checkout.path.join("replacement"), "keep").unwrap();
+    assert_eq!(workspace.managed_worktrees().unwrap().len(), 1);
+    assert!(!matches!(
+        workspace
+            .remove_managed_worktree(checkout.id, &review, false)
+            .unwrap(),
+        WorktreeRemovalOutcome::Removed { .. }
+    ));
+    assert_eq!(
+        std::fs::read_to_string(checkout.path.join("replacement")).unwrap(),
+        "keep"
+    );
+    std::fs::rename(&checkout.path, temp.path().join("saved-replacement")).unwrap();
+
+    assert!(workspace.managed_worktrees().unwrap().is_empty());
+    assert_eq!(
+        workspace
+            .remove_managed_worktree(checkout.id, &review, false)
+            .unwrap(),
+        WorktreeRemovalOutcome::Removed {
+            branch: "ticketd/cleanup".into()
+        }
+    );
+    assert_eq!(
+        git(&source, &["rev-parse", "refs/heads/ticketd/cleanup"]),
+        git(&source, &["rev-parse", "main"])
+    );
+}
+
 fn removal_fixture(temp: &TempDir) -> (Workspace, std::path::PathBuf, ManagedWorktree) {
     let source = temp.path().join("removal-source");
     repository(&source);

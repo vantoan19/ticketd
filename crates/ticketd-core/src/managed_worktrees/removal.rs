@@ -105,7 +105,7 @@ impl Workspace {
         review: &str,
         acknowledge_ignored: bool,
     ) -> Result<WorktreeRemovalOutcome, Error> {
-        let Ok(_claim) = self.claim_managed_worktree_removal(id) else {
+        let Ok(_claim) = self.lock_managed_worktree_removal(id) else {
             return Ok(self
                 .removal_record(id)?
                 .creation
@@ -115,6 +115,12 @@ impl Workspace {
                 }));
         };
         let mut stored = self.removal_record(id)?;
+        if let Some(branch) = stored.creation.removed_branch.clone() {
+            return Ok(WorktreeRemovalOutcome::Removed { branch });
+        }
+        if let Some(branch) = self.finish_removal_if_absent(&mut stored)? {
+            return Ok(WorktreeRemovalOutcome::Removed { branch });
+        }
         let preview = self.inspect_removal(&stored)?;
         if preview.blocker.is_some() || preview.review.as_deref() != Some(review) {
             return Ok(WorktreeRemovalOutcome::ReviewAgain);
@@ -124,9 +130,7 @@ impl Workspace {
                 "acknowledge the ignored files before removing this worktree",
             ));
         }
-        let (Some(branch), Some(commit), Some(admin)) =
-            (preview.branch, preview.commit, &stored.creation.admin)
-        else {
+        let (Some(branch), Some(commit)) = (preview.branch, preview.commit) else {
             return Ok(WorktreeRemovalOutcome::ReviewAgain);
         };
         let path = &stored.worktree.path;
@@ -146,30 +150,83 @@ impl Workspace {
         {
             return Ok(WorktreeRemovalOutcome::ReviewAgain);
         }
+        // Save intent before Git can remove the checkout or its administration data.
+        stored.creation.removing_branch = Some(branch);
+        self.save_removal_receipt(&stored)?;
         let result = repo_git(&stored.creation)
             .args(["worktree", "remove", "--"])
             .arg(crate::restore::reported_path(path.clone()))
             .output()
             .map_err(|cause| error(format!("could not run Git to remove the worktree: {cause}")))?;
+        if let Some(branch) = self.finish_removal_if_absent(&mut stored)? {
+            return Ok(WorktreeRemovalOutcome::Removed { branch });
+        }
         if !result.status.success() {
+            if stored.worktree.availability(&stored.creation) == WorktreeAvailability::Available {
+                stored.creation.removing_branch = None;
+                self.save_removal_receipt(&stored)?;
+            }
             return Ok(WorktreeRemovalOutcome::GitRefused {
                 details: String::from_utf8_lossy(&result.stderr).trim().to_owned(),
             });
         }
-        if !absent(path)?
-            || !absent(&admin.path)?
-            || git_registration(&stored.creation, path)?.is_some()
+        Ok(WorktreeRemovalOutcome::GitRefused {
+            details: "Git did not remove both the folder and its linked registration.".into(),
+        })
+    }
+
+    pub(super) fn reconcile_interrupted_removal(
+        &self,
+        stored: &mut StoredWorktree,
+    ) -> Result<(), Error> {
+        if stored.creation.removing_branch.is_some()
+            && let Ok(_claim) = self.lock_managed_worktree_removal(stored.worktree.id)
         {
-            return Ok(WorktreeRemovalOutcome::GitRefused {
-                details: "Git did not remove both the folder and its linked registration.".into(),
-            });
+            // The inventory record may predate an attempt that held this lock.
+            *stored = self.removal_record(stored.worktree.id)?;
+            self.finish_removal_if_absent(stored)?;
         }
+        Ok(())
+    }
+
+    fn finish_removal_if_absent(
+        &self,
+        stored: &mut StoredWorktree,
+    ) -> Result<Option<String>, Error> {
+        let (Some(branch), Some(admin)) =
+            (&stored.creation.removing_branch, &stored.creation.admin)
+        else {
+            return Ok(None);
+        };
+        let path = &stored.worktree.path;
+        if !stored
+            .creation
+            .repository_identity
+            .matches(&stored.creation.repository)
+            || !absent(path).unwrap_or(false)
+            || !absent(&admin.path).unwrap_or(false)
+            || !matches!(git_registration(&stored.creation, path), Ok(None))
+            || !absent(path).unwrap_or(false)
+            || !absent(&admin.path).unwrap_or(false)
+        {
+            return Ok(None);
+        }
+        let branch = branch.clone();
+        stored.creation.removing_branch = None;
         stored.creation.removed_branch = Some(branch.clone());
+        self.save_removal_receipt(stored)?;
+        Ok(Some(branch))
+    }
+
+    fn save_removal_receipt(&self, stored: &StoredWorktree) -> Result<(), Error> {
         self.connection.execute(
             "UPDATE managed_worktrees SET creation = ?2 WHERE id = ?1",
-            params![id.to_string(), serde_json::to_string(&stored.creation)?],
+            params![
+                stored.worktree.id.to_string(),
+                serde_json::to_string(&stored.creation)?
+            ],
         )?;
-        Ok(WorktreeRemovalOutcome::Removed { branch })
+        Ok(())
     }
 
     fn removal_record(&self, id: Uuid) -> Result<StoredWorktree, Error> {

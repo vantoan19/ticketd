@@ -117,6 +117,20 @@ impl Workspace {
         &self,
         id: Uuid,
     ) -> Result<ManagedWorktreeRemovalClaim, Error> {
+        let claim = self.lock_managed_worktree_removal(id)?;
+        let mut stored = self
+            .stored_worktree(id)?
+            .ok_or_else(|| error("the worktree is no longer recorded"))?;
+        stored.worktree.verify(&stored.creation);
+        stored.worktree.require_available()?;
+        Ok(claim)
+    }
+
+    // Recovery may need the lock after Git has already deleted the checkout.
+    pub(super) fn lock_managed_worktree_removal(
+        &self,
+        id: Uuid,
+    ) -> Result<ManagedWorktreeRemovalClaim, Error> {
         let stored = self
             .stored_worktree(id)?
             .ok_or_else(|| error("the worktree is no longer recorded"))?;
@@ -133,9 +147,6 @@ impl Workspace {
                 "ticketd could not confirm that a worktree process exited",
             ));
         }
-        let mut worktree = stored.worktree;
-        worktree.verify(&stored.creation);
-        worktree.require_available()?;
         Ok(ManagedWorktreeRemovalClaim { _lock: lock })
     }
 
