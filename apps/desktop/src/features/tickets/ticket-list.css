@@ -10,6 +10,7 @@
   --ticket-tags-width: 140px;
   --ticket-select-width: 24px;
   --ticket-context-width: 152px;
+  --ticket-state-width: 168px;
   margin: 0;
   padding: 4px 0 64px;
   transition: padding var(--spring-smooth-t) var(--spring-smooth);
@@ -36,7 +37,8 @@
   display: grid;
   grid-template-columns:
     26px minmax(62px, max-content) minmax(0, 1fr)
-    168px var(--ticket-tags-width) var(--ticket-context-width) 44px;
+    var(--ticket-state-width) var(--ticket-tags-width)
+    var(--ticket-context-width) 44px;
   align-items: center;
   width: 100%;
   min-width: 0;
@@ -91,6 +93,19 @@
 .ticket-row-state {
   grid-column: 4;
   margin-left: 20px;
+}
+/* The picker is beside the row button in the DOM and in its state lane. */
+.ticket-row-work {
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-end: calc(
+    54px + var(--ticket-tags-width) + var(--ticket-context-width)
+  );
+  display: flex;
+  align-items: center;
+  inline-size: var(--ticket-state-width);
+  padding-inline-start: 20px;
+  pointer-events: none;
 }
 .ticket-row-state-content {
   display: flex;
@@ -226,10 +241,15 @@
 :where([data-width~="max-799"]) .ticket-row-context {
   display: none;
 }
-.ticket-list:where([data-width~="max-619"]) .ticket-row {
-  grid-template-columns:
-    26px minmax(62px, max-content) minmax(0, 1fr)
-    32px 0px 0px 44px;
+.ticket-list:where([data-width~="max-619"]) .ticket-rows {
+  --ticket-state-width: 32px;
+  --ticket-tags-width: 0px;
+}
+.ticket-list:where([data-width~="max-619"]) [data-primary-tag] {
+  --ticket-tags-width: 0px;
+}
+.ticket-list:where([data-width~="max-619"]) li:has(.ticket-row-work) {
+  --ticket-state-width: min(40%, calc(30px + var(--ticket-agent-count) * 18px));
 }
 :where([data-width~="max-619"]) .ticket-row-tags-lane {
   display: none;
@@ -237,7 +257,12 @@
 :where([data-width~="max-619"]) .ticket-row-state {
   margin-left: 16px;
 }
-:where([data-width~="max-619"]) .ticket-row-state-label {
+:where([data-width~="max-619"]) .ticket-row-work {
+  padding-inline-start: 8px;
+}
+:where([data-width~="max-619"])
+  :is(.ticket-row-state-label, .ticket-row-work .ticket-agent-signal-label),
+.ticket-navigator-caption .ticket-agent-signal-label {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -427,6 +452,9 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.ticket-navigator-caption .ticket-agent-picker {
+  height: 16px;
 }
 .ui-item-navigator .ticket-row-time {
   grid-column: 3;

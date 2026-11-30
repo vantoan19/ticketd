@@ -1336,6 +1336,15 @@ export function composerControls(
 /** A request item whose `state` is `pending`: it waits in the activity dock. */
 export type PendingRequest = Extract<TranscriptItem, { kind: "request" }>;
 
+/** A named request takes the tray's first spot while it is still pending. */
+export function prioritizeRequest(requests: PendingRequest[], id?: string) {
+  if (!id || requests[0]?.id === id) return requests;
+  const selected = requests.find((request) => request.id === id);
+  return selected
+    ? [selected, ...requests.filter((request) => request.id !== id)]
+    : requests;
+}
+
 /**
  * What a pending request is called: the host's title with what would run, or
  * the question itself. It names the request group and is what arrives in the

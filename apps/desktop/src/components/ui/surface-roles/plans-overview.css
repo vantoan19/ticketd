@@ -20,6 +20,9 @@
 .plan-overview-purpose-text {
   overflow-wrap: anywhere;
 }
+.plan-overview-title {
+  font-weight: 500;
+}
 :where([data-width~="max-600"]) .plan-overview-title {
   font-size: var(--text-title);
   line-height: var(--text-title-line);

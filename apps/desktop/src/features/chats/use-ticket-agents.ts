@@ -1,7 +1,16 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { useChatClient } from "@/features/chats/client";
 import { useChatFeature } from "@/features/chats/use-chats";
 import type { TicketAgent } from "@/features/chats/ticket-agents";
+
+/** One host projection for the ticket-scanning views. */
+export function useTicketAgentDigest(): ReadonlyMap<string, TicketAgent[]> {
+  const { overview } = useChatFeature();
+  return useMemo(
+    () => new Map(overview.ticket_agents),
+    [overview.ticket_agents],
+  );
+}
 
 /**
  * The agents at work on one ticket, kept current: refetched whenever the host

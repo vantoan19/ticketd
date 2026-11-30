@@ -10,7 +10,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { m } from "motion/react";
+import { m, type MotionStyle } from "motion/react";
 import {
   AlarmClock,
   Bot,
@@ -73,6 +73,10 @@ import { Reference } from "@/components/ui/reference";
 import { useInboxAttention } from "./use-inbox-attention";
 import type { ChatSummary } from "@/features/chats/client";
 import { useConflicts } from "@/features/sync-review/use-conflicts";
+import { liveTicketAgents } from "@/features/chats/ticket-agents";
+import { useTicketAgentDigest } from "@/features/chats/use-ticket-agents";
+import { TicketAgentPicker } from "./TicketAgentSignal";
+import { linkedTicketSignal } from "./ticket-agent-state";
 
 /** The rows a cascade moves, and the rest that mounted with them and stay still. */
 type Mounted = {
@@ -201,12 +205,14 @@ export function TicketList({
 }) {
   const navigator = selected !== null;
   const attention = useInboxAttention();
+  const digest = useTicketAgentDigest();
   const ticketChats = new Map<string, ChatSummary>();
   for (const chat of attention?.chats ?? []) {
-    if (chat.status.rank !== "working" && chat.status.rank !== "approval")
-      continue;
+    const signal = linkedTicketSignal(chat);
+    if (!signal) continue;
     for (const { reference } of chat.tickets) {
-      if (ticketChats.get(reference)?.status.rank !== "approval")
+      const previous = linkedTicketSignal(ticketChats.get(reference));
+      if (!previous || previous === "working" || signal === "approval")
         ticketChats.set(reference, chat);
     }
   }
@@ -439,6 +445,17 @@ export function TicketList({
             const arriving = sticky.arrivals.has(ticket.id);
             const tags = rowTags.get(ticket.id);
             const primaryTag = tags?.primary;
+            const agents = ticket.trashed
+              ? []
+              : liveTicketAgents(digest.get(ticket.id));
+            const hasAgentSignal = agents.length > 0;
+            const workPicker = hasAgentSignal && (
+              <TicketAgentPicker
+                agents={agents}
+                reference={ticket.reference}
+                keyboard={ticket.id === tabStop}
+              />
+            );
             const details = {
               ticket,
               scope,
@@ -447,6 +464,7 @@ export function TicketList({
               navigator,
               trashView,
               needsReview: needsReview.has(ticket.id),
+              hasAgentSignal,
               chat: ticketChats.get(ticket.reference),
               reminder: attention?.reminders.get(ticket.reference),
             };
@@ -460,6 +478,12 @@ export function TicketList({
                   // A row released from its hold travels to its new group.
                   {...rowMotion(arriving ? "travel" : "smooth")}
                   data-arrive="row"
+                  {...(hasAgentSignal &&
+                    !navigator && {
+                      style: {
+                        "--ticket-agent-count": agents.length,
+                      } as MotionStyle,
+                    })}
                   data-primary-tag={
                     (!!primaryTag && !primaryTag.icon) || undefined
                   }
@@ -613,10 +637,14 @@ export function TicketList({
                   {navigator && (
                     <RowDetails
                       {...details}
+                      workPicker={workPicker}
                       primaryTag={primaryTag}
                       icons={tags?.icons}
                       keyboard={ticket.id === tabStop}
                     />
+                  )}
+                  {!navigator && workPicker && (
+                    <span className="ticket-row-work">{workPicker}</span>
                   )}
                   {!navigator && primaryTag?.icon && (
                     <span className="ticket-list-primary-icon ticket-primary-icon">
@@ -712,6 +740,7 @@ type RowFaceProps = {
   navigator: boolean;
   trashView: boolean;
   needsReview: boolean;
+  hasAgentSignal: boolean;
   chat: ChatSummary | undefined;
   reminder: string | null | undefined;
 };
@@ -789,6 +818,8 @@ function RowDetails({
   keyboard,
   trashView,
   needsReview,
+  hasAgentSignal,
+  workPicker,
   chat,
   reminder,
 }: {
@@ -802,6 +833,8 @@ function RowDetails({
   keyboard?: boolean;
   trashView: boolean;
   needsReview: boolean;
+  hasAgentSignal: boolean;
+  workPicker?: ReactNode;
   chat: ChatSummary | undefined;
   reminder: string | null | undefined;
 }) {
@@ -817,24 +850,26 @@ function RowDetails({
   const editingHarness = useEditingHarness();
   const harness = editingHarness(update?.editing_agent);
   const due = reminder && Date.parse(reminder) <= now;
-  const live = chat?.status.rank;
+  const live = linkedTicketSignal(chat);
   const label = needsReview
     ? "Needs review"
     : unavailable
       ? "Source unavailable"
       : live === "approval"
         ? "Approval needed"
-        : live === "working"
-          ? "Working"
-          : state.kind === "blocked"
-            ? readinessLabel(state)
-            : due
-              ? "Reminder due"
-              : readyForReview(ticket)
-                ? "Ready for review"
-                : duplicate?.kind === "duplicate"
-                  ? duplicate.label
-                  : "";
+        : live === "question"
+          ? "Needs reply"
+          : live === "working"
+            ? "Working"
+            : state.kind === "blocked"
+              ? readinessLabel(state)
+              : due
+                ? "Reminder due"
+                : readyForReview(ticket)
+                  ? "Ready for review"
+                  : duplicate?.kind === "duplicate"
+                    ? duplicate.label
+                    : "";
   return (
     <>
       {navigator ? (
@@ -862,24 +897,30 @@ function RowDetails({
               />
             </span>
           )}
-          {!primaryTag && (!hideContext || label || update) && <span>·</span>}
-          {label === "Working" && chat ? (
-            <HarnessMark harness={chat.harness_id} name={chat.harness_name} />
-          ) : (!label || label === "Ready for review") && harness ? (
-            <HarnessMark
-              harness={harness}
-              name={update?.editing_agent ?? harness}
-            />
-          ) : null}
+          {!primaryTag &&
+            (!hideContext || label || update || hasAgentSignal) && (
+              <span>·</span>
+            )}
+          {workPicker}
+          {!hasAgentSignal &&
+            (label === "Working" && chat ? (
+              <HarnessMark harness={chat.harness_id} name={chat.harness_name} />
+            ) : (!label || label === "Ready for review") && harness ? (
+              <HarnessMark
+                harness={harness}
+                name={update?.editing_agent ?? harness}
+              />
+            ) : null)}
           <span
             className="ticket-navigator-summary"
             id={`ticket-caption-${ticket.id}`}
-            aria-label={label || undefined}
+            aria-label={!hasAgentSignal && label ? label : undefined}
           >
-            {label ||
-              (update
-                ? `${update.editing_agent ?? "You"} · ${progressBrief(update.brief.text)}`
-                : contextLabel)}
+            {!hasAgentSignal &&
+              (label ||
+                (update
+                  ? `${update.editing_agent ?? "You"} · ${progressBrief(update.brief.text)}`
+                  : contextLabel))}
           </span>
           <span className="ticket-row-time" aria-hidden>
             {visibleAge(ticket, now, true, trashView)}
@@ -887,48 +928,50 @@ function RowDetails({
         </span>
       ) : (
         <>
-          <span className="ticket-row-state" aria-label={label || undefined}>
-            {label && (
-              <Tooltip content={label}>
-                <span
-                  className={`ticket-row-state-content ${label === "Working" ? "text-foreground" : label === "Approval needed" || state.kind === "blocked" ? "text-status-blocked" : ""}`}
-                >
-                  {label === "Working" && chat ? (
-                    <HarnessMark
-                      harness={chat.harness_id}
-                      name={chat.harness_name}
-                    />
-                  ) : label === "Ready for review" ? (
-                    harness ? (
+          {!hasAgentSignal && (
+            <span className="ticket-row-state" aria-label={label || undefined}>
+              {label && (
+                <Tooltip content={label}>
+                  <span
+                    className={`ticket-row-state-content ${label === "Working" ? "text-foreground" : label === "Approval needed" || state.kind === "blocked" ? "text-status-blocked" : ""}`}
+                  >
+                    {label === "Working" && chat ? (
                       <HarnessMark
-                        harness={harness}
-                        name={update?.editing_agent ?? ""}
+                        harness={chat.harness_id}
+                        name={chat.harness_name}
                       />
+                    ) : label === "Ready for review" ? (
+                      harness ? (
+                        <HarnessMark
+                          harness={harness}
+                          name={update?.editing_agent ?? ""}
+                        />
+                      ) : (
+                        <Bot size={12} aria-hidden="true" />
+                      )
+                    ) : label === "Reminder due" ? (
+                      <AlarmClock size={12} aria-hidden="true" />
+                    ) : label === duplicate?.label &&
+                      duplicate?.kind === "duplicate" &&
+                      !needsReview &&
+                      !unavailable ? (
+                      <StatusIcon status="Duplicate" size={12} decorative />
                     ) : (
-                      <Bot size={12} aria-hidden="true" />
-                    )
-                  ) : label === "Reminder due" ? (
-                    <AlarmClock size={12} aria-hidden="true" />
-                  ) : label === duplicate?.label &&
-                    duplicate?.kind === "duplicate" &&
-                    !needsReview &&
-                    !unavailable ? (
-                    <StatusIcon status="Duplicate" size={12} decorative />
-                  ) : (
-                    <StatusDot tone="attention" size={6} />
-                  )}
-                  <span className="ticket-row-state-label">{label}</span>
-                  {label === "Working" && (
-                    <LoaderCircle
-                      size={12}
-                      className="chat-spin"
-                      aria-hidden="true"
-                    />
-                  )}
-                </span>
-              </Tooltip>
-            )}
-          </span>
+                      <StatusDot tone="attention" size={6} />
+                    )}
+                    <span className="ticket-row-state-label">{label}</span>
+                    {label === "Working" && (
+                      <LoaderCircle
+                        size={12}
+                        className="chat-spin"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </span>
+                </Tooltip>
+              )}
+            </span>
+          )}
           <span className="ticket-row-context" data-kind={context?.kind}>
             {contextLabel && (
               <>

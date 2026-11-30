@@ -55,13 +55,26 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let current = true;
+    let receivedEvent = false;
     const apply = (next: ChatOverview) => {
       if (!current) return;
-      setOverview(next);
+      setOverview((previous) =>
+        next.ticket_agents == null && previous.ticket_agents
+          ? { ...next, ticket_agents: previous.ticket_agents }
+          : next,
+      );
       setRevision((count) => count + 1);
     };
-    client.overview().then(apply, () => {});
-    const stop = client.subscribeOverview(apply);
+    const stop = client.subscribeOverview((next) => {
+      receivedEvent = true;
+      apply(next);
+    });
+    client.overview().then(
+      (next) => {
+        if (!receivedEvent) apply(next);
+      },
+      () => {},
+    );
     const stopOpen = client.onOpenRequested(
       (request) =>
         current &&
@@ -72,7 +85,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       stop();
       stopOpen();
     };
-  }, [client]);
+  }, [client, workspaceGeneration]);
 
   // Pass the saved notification choice to the backend.
   useEffect(() => {
@@ -88,6 +101,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       chatRequest,
       replaceWorkspace: () => {
         discardChatDrafts(client);
+        setOverview(NO_CHAT_OVERVIEW);
         setWorkspaceGeneration((generation) => generation + 1);
         setOpenRequest(null);
         setChatRequest(null);
