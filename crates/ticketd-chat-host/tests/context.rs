@@ -76,7 +76,7 @@ fn the_reference_names_current_records_and_how_to_fetch_them_without_their_conte
         "Run it by that name, never by a path",
         "`ticketd skills get chat`",
         "Read the linked records before starting",
-        "write progress back",
+        "Follow the Chat's workflow guide",
         "`--agent codex`",
         "- Ticket T-KQ1 \"First title\": `ticketd show T-KQ1`",
         &format!(
