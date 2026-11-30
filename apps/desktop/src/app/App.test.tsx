@@ -15690,3 +15690,115 @@ test.each(["unavailable", "mixed", "none"])(
     expect(within(cards).queryByText("Ready to wrap up")).toBeNull();
   },
 );
+
+test("a Project keeps its tag filter and open ticket across a visit to the Inbox", async () => {
+  const user = userEvent.setup();
+  const project = { ...projectForRemote, id: "project-a", name: "Place repo" };
+  const tickets = [
+    bulkTicket(1, {
+      title: "Kept row",
+      tags: ["board"],
+      project_id: project.id,
+    }),
+    bulkTicket(2, { title: "Other row", tags: [], project_id: project.id }),
+  ];
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "list_projects") return [project];
+    if (command === "search_tags") return ["board"];
+    if (command === "find_tickets") {
+      const { tags } = (args as { filter: { tags: string[] } }).filter;
+      return tags.length ? tickets.slice(0, 1) : tickets;
+    }
+    if (command === "show_ticket")
+      return tickets.find(
+        ({ reference }) =>
+          reference === (args as { reference: string }).reference,
+      );
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  const sidebar = within(
+    await screen.findByRole("navigation", { name: "Project scopes" }),
+  );
+  await user.click(await sidebar.findByRole("button", { name: "Place repo" }));
+  await user.click(await screen.findByRole("button", { name: "Filters" }));
+  await user.click(await screen.findByRole("menuitem", { name: /^Tags/ }));
+  await user.click(
+    await screen.findByRole("menuitemcheckbox", { name: "board" }),
+  );
+  await user.keyboard("{Escape}");
+  expect(await screen.findByLabelText("Active filters")).toBeTruthy();
+  await user.click(await screen.findByRole("button", { name: /Kept row/ }));
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  await user.click(screen.getByRole("button", { name: /^Inbox/ }));
+  expect(await screen.findByRole("heading", { name: "Inbox" })).toBeTruthy();
+  await user.click(await sidebar.findByRole("button", { name: "Place repo" }));
+
+  expect(await screen.findByLabelText("Active filters")).toBeTruthy();
+  expect(screen.getByLabelText("Active filters").textContent).toContain(
+    "board",
+  );
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+});
+
+test("each Project keeps its own place, and a ticket trashed meanwhile drops out of it", async () => {
+  const user = userEvent.setup();
+  const projectA = { ...projectForRemote, id: "project-a", name: "Place A" };
+  const projectB = { ...projectForRemote, id: "project-b", name: "Place B" };
+  let trashed = false;
+  const tickets = [
+    bulkTicket(1, {
+      title: "Kept row",
+      tags: ["board"],
+      project_id: "project-a",
+    }),
+    bulkTicket(2, { title: "B row", project_id: "project-b" }),
+  ];
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "list_projects") return [projectA, projectB];
+    if (command === "search_tags") return ["board"];
+    if (command === "find_tickets") {
+      const { project, tags } = (
+        args as { filter: { project: string | null; tags: string[] } }
+      ).filter;
+      return tickets.filter(
+        (ticket) =>
+          ticket.project_id === project &&
+          (!tags.length || tags.every((tag) => ticket.tags.includes(tag))),
+      );
+    }
+    if (command === "show_ticket") {
+      const { reference } = args as { reference: string };
+      const ticket = tickets.find((item) => item.reference === reference);
+      return ticket && { ...ticket, trashed: trashed && reference === "T-KQ1" };
+    }
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  const sidebar = within(
+    await screen.findByRole("navigation", { name: "Project scopes" }),
+  );
+  await user.click(await sidebar.findByRole("button", { name: "Place A" }));
+  await user.click(await screen.findByRole("button", { name: "Filters" }));
+  await user.click(await screen.findByRole("menuitem", { name: /^Tags/ }));
+  await user.click(
+    await screen.findByRole("menuitemcheckbox", { name: "board" }),
+  );
+  await user.keyboard("{Escape}");
+  await user.click(await screen.findByRole("button", { name: /Kept row/ }));
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  await user.click(sidebar.getByRole("button", { name: "Place B" }));
+  expect(await screen.findByRole("button", { name: /B row/ })).toBeTruthy();
+  expect(screen.queryByLabelText("Active filters")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+
+  trashed = true;
+  await user.click(sidebar.getByRole("button", { name: "Place A" }));
+  expect(await screen.findByLabelText("Active filters")).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /Kept row/ })).toBeTruthy();
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull(),
+  );
+});

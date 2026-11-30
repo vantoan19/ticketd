@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, renderHook } from "@testing-library/react";
 import { expect, test } from "vitest";
+import type { TicketsPlace } from "@/features/tickets/tickets-place";
 import { useNavigation, WORKSPACE_GRAPH } from "./navigation";
 
 const setup = () => renderHook(() => useNavigation());
@@ -185,4 +186,71 @@ test("Back and Forward do nothing without a place to return to", () => {
   act(() => result.current.back());
   act(() => result.current.forward());
   expect(result.current.place.view).toBe("inbox");
+});
+
+const ticketsPlace = (selected: string | null): TicketsPlace => ({
+  filters: {
+    query: "",
+    plan: "",
+    status: "",
+    availability: "",
+    tags: "bug",
+    tagGroups: [],
+    family: "",
+    source: "all",
+  },
+  selected,
+  expanded: false,
+  scroll: 120,
+});
+
+test("a destination's place is remembered under its key and read back", () => {
+  const { result } = setup();
+  expect(result.current.places.recall("tickets", "project:p1")).toBeUndefined();
+
+  act(() =>
+    result.current.places.remember(
+      "tickets",
+      "project:p1",
+      ticketsPlace("T-1"),
+    ),
+  );
+  act(() => result.current.goTo("inbox"));
+  expect(result.current.places.recall("tickets", "project:p1")).toEqual(
+    ticketsPlace("T-1"),
+  );
+});
+
+test("each key keeps its own place", () => {
+  const { result } = setup();
+  act(() => {
+    result.current.places.remember("tickets", "all", ticketsPlace("T-1"));
+    result.current.places.remember(
+      "tickets",
+      "project:p1",
+      ticketsPlace("T-2"),
+    );
+  });
+  expect(result.current.places.recall("tickets", "all")?.selected).toBe("T-1");
+  expect(result.current.places.recall("tickets", "project:p1")?.selected).toBe(
+    "T-2",
+  );
+});
+
+test("a place can be forgotten", () => {
+  const { result } = setup();
+  act(() =>
+    result.current.places.remember("tickets", "all", ticketsPlace("T-1")),
+  );
+  act(() => result.current.places.forget("tickets", "all"));
+  expect(result.current.places.recall("tickets", "all")).toBeUndefined();
+});
+
+test("places stay in memory: nothing is saved", () => {
+  const { result } = setup();
+  act(() =>
+    result.current.places.remember("tickets", "all", ticketsPlace("T-1")),
+  );
+  expect(localStorage.length).toBe(0);
+  expect(sessionStorage.length).toBe(0);
 });

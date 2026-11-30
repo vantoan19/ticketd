@@ -553,7 +553,10 @@ function AppContent() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [workspaceProblem]);
-  const workspace = useTicketWorkspace(nav.goTo, setCreating);
+  const workspace = useTicketWorkspace(nav.goTo, setCreating, {
+    places: nav.places,
+    active: view === "tickets",
+  });
   const {
     projects,
     plans,

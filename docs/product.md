@@ -212,6 +212,14 @@ opens the graph to understand dependency chains.
   remembered locally.
 - **Ticket detail.** Description, Activities and history, links, hierarchy,
   dependencies, tags, Documents, attachments, evidence, reminder, and Chats.
+- **Places.** All tickets, Ready, In progress, each Project and Trash keep their
+  place while you visit another view: their filters, their open ticket (beside the
+  list or at full width) and the list's scroll. Coming back, including from the
+  Inbox, shows the view as you left it. A Project's place is its own, apart from All
+  tickets and from other Projects. Choosing the view you are already in starts it
+  afresh. Places last for the session on this computer only: a new launch starts
+  clean, and nothing is synced. A ticket that was deleted, trashed or restored
+  meanwhile drops out of its place quietly.
 - **Plan view.** Opening a Plan starts on its Overview, which shows its purpose,
   progress and linked Documents. Progress updates in one continuous track with
   proportional status bands. The track opens member tickets beside the Overview
