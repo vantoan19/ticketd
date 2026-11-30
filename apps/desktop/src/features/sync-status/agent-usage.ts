@@ -130,6 +130,7 @@ function usageStore() {
   let snapshot: ReadonlyMap<string, UsageReading> = new Map();
   const readers = new Map<string, Reader>();
   const pendingCached = new Map<string, HarnessUsage>();
+  const pendingLive = new Set<string>();
   const listeners = new Set<() => void>();
 
   function publish(id: string, reader: Reader, state: UsageReading) {
@@ -197,13 +198,16 @@ function usageStore() {
           request(id, false);
         }
       }
-      if (configured) pendingCached.clear();
+      if (configured) {
+        pendingCached.clear();
+        pendingLive.clear();
+      }
     },
     hydrate(updates: readonly HarnessUsageUpdate[]) {
       for (const { harness_id: id, usage } of updates) {
         const reader = readers.get(id);
         if (!reader) {
-          if (!configured) pendingCached.set(id, usage);
+          if (!configured && !pendingLive.has(id)) pendingCached.set(id, usage);
           continue;
         }
         if (!reader.state.binding || reader.state.phase !== "idle") continue;
@@ -213,7 +217,10 @@ function usageStore() {
     receive({ harness_id: id, usage }: HarnessUsageUpdate) {
       const reader = readers.get(id);
       if (!reader) {
-        if (!configured) pendingCached.set(id, usage);
+        if (!configured) {
+          pendingLive.add(id);
+          pendingCached.set(id, usage);
+        }
         return;
       }
       if (!reader.state.binding) return;

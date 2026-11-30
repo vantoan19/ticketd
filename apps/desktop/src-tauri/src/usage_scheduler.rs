@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager};
-use ticketd_chat_host::{HarnessUsageUpdate, HostError};
+use ticketd_chat_host::HarnessUsageUpdate;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::Instant;
 
@@ -74,8 +74,9 @@ where
 
     loop {
         wake.borrow_and_update();
+        // Stay suspended while quitting or restoring so a cancelled Windows installer
+        // handoff (`cancel_quit`) resumes automatic refreshes when woken.
         let deadline = match host.serving() {
-            Err(HostError::Quitting) => return,
             Err(_) => None,
             Ok(()) => {
                 let now = Instant::now();
@@ -289,11 +290,13 @@ mod tests {
         let fourth = events_rx.recv().await.unwrap();
         assert_eq!(fourth.usage.read_at, Some(400));
 
-        // Quitting shuts down the scheduler task cleanly.
+        // Quitting suspends automatic refreshes so no probes run after quit.
         let _ = chats.quit().await;
-        tokio::time::timeout(Duration::from_secs(1), scheduler)
-            .await
-            .unwrap()
-            .unwrap();
+        tokio::time::advance(USAGE_CACHE_TTL * 3).await;
+        tokio::task::yield_now().await;
+        assert!(probes_rx.try_recv().is_err());
+
+        scheduler.abort();
+        let _ = scheduler.await;
     }
 }

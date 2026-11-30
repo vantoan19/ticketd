@@ -58,6 +58,16 @@ struct UsageSlot {
 }
 
 impl UsageSlot {
+    fn has_current_probe(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|active| active.generation == self.generation)
+            || self
+                .queued
+                .as_ref()
+                .is_some_and(|queued| queued.generation == self.generation)
+    }
+
     fn record(&mut self, usage: HarnessUsage, now: Instant) {
         let failure_streak = if usage.state == UsageState::Unavailable {
             self.cached
@@ -142,7 +152,7 @@ impl UsageCache {
     }
 
     /// Harnesses from `keys` that are missing or past their next automatic refresh time
-    /// and do not already have a current-generation probe in flight.
+    /// and do not already have a current-generation probe active or queued.
     pub(crate) fn due_harnesses(&self, keys: &[&'static str], now: Instant) -> Vec<&'static str> {
         let slots = self.slots();
         keys.iter()
@@ -150,11 +160,7 @@ impl UsageCache {
             .filter(|key| match slots.get(key) {
                 None => true,
                 Some(slot) => {
-                    if slot
-                        .active
-                        .as_ref()
-                        .is_some_and(|active| active.generation == slot.generation)
-                    {
+                    if slot.has_current_probe() {
                         return false;
                     }
                     slot.cached
@@ -167,7 +173,7 @@ impl UsageCache {
 
     /// The earliest instant at which any harness in `keys` will be due for an automatic
     /// refresh. Returns `Some(now)` when one is already due; `None` when `keys` is empty
-    /// or every harness is currently running an active probe.
+    /// or every harness already has a current-generation probe active or queued.
     pub(crate) fn next_refresh_at(&self, keys: &[&'static str], now: Instant) -> Option<Instant> {
         let slots = self.slots();
         let mut earliest: Option<Instant> = None;
@@ -175,11 +181,7 @@ impl UsageCache {
             let due_at = match slots.get(key) {
                 None => Some(now),
                 Some(slot) => {
-                    if slot
-                        .active
-                        .as_ref()
-                        .is_some_and(|active| active.generation == slot.generation)
-                    {
+                    if slot.has_current_probe() {
                         None
                     } else {
                         Some(

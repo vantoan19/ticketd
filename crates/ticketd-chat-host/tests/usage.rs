@@ -272,8 +272,23 @@ async fn invalidation_drops_cached_and_in_flight_readings() {
     assert_waiting(stale.as_mut());
     let stale_probe = codex_reads.recv().await.unwrap();
 
-    // Invalidate before the probe finishes, then request a fresh reading.
+    // Invalidate before the probe finishes: the harness is due immediately until a
+    // replacement probe is queued, after which scheduling waits instead of busy-looping.
     host.invalidate_usage("codex");
+    assert_eq!(
+        host.usage_due_harnesses(&["codex"], Instant::now()),
+        vec!["codex"]
+    );
+    host.trigger_usage_refresh("codex");
+    assert!(
+        host.usage_due_harnesses(&["codex"], Instant::now())
+            .is_empty()
+    );
+    assert!(
+        host.next_usage_refresh_at(&["codex"], Instant::now())
+            .is_none()
+    );
+
     let mut fresh = Box::pin(host.read_usage("codex"));
     assert_waiting(fresh.as_mut());
 

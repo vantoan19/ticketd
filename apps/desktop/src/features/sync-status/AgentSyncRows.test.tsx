@@ -497,6 +497,87 @@ test("hydrates already-cached backend usage even when cached() resolves before h
   expect(read).not.toHaveBeenCalled();
 });
 
+test("keeps a live usage push when an older cached() snapshot resolves afterward before configuration", async () => {
+  const client = mockAgents();
+  let resolveHarnesses!: (
+    harnesses: Awaited<ReturnType<typeof client.harnesses>>,
+  ) => void;
+  vi.spyOn(client, "harnesses").mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveHarnesses = resolve;
+    }),
+  );
+  let resolveCached!: (updates: HarnessUsageUpdate[]) => void;
+  cached.mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveCached = resolve;
+    }),
+  );
+  render(
+    <ChatClientContext value={client}>
+      <SettingsNavigation value={openSettings}>
+        <SettingsStateContext.Provider
+          value={{
+            query: "",
+            setQuery: () => {},
+            openPage: openSettings,
+            needsSetup: {},
+            refreshIndicators,
+            agentSkills: [],
+          }}
+        >
+          <SidebarSyncStatus />
+        </SettingsStateContext.Provider>
+      </SettingsNavigation>
+    </ChatClientContext>,
+    { wrapper: RestorePointsProvider },
+  );
+  await waitFor(() => expect(emitUsageUpdate).not.toBeNull());
+
+  // Live update arrives before harnesses() or cached() settle.
+  await act(async () => {
+    emitUsageUpdate?.({
+      harness_id: "codex",
+      usage: { ...readUsage(91), identity: "workspace-a" },
+    });
+  });
+  // Older cached() snapshot resolves afterward and must not clobber the live push.
+  await act(async () => {
+    resolveCached([
+      {
+        harness_id: "codex",
+        usage: { ...readUsage(42), identity: "workspace-a" },
+      },
+    ]);
+  });
+  await act(async () => {
+    resolveHarnesses([
+      {
+        id: "codex",
+        name: "Codex",
+        supports_usage: true,
+        status: "ready",
+        usable: true,
+        word: { word: "Ready", dot: false },
+        problem: null,
+        message: null,
+        command: null,
+        sign_in_command: "codex login",
+        minimum_version: null,
+        help_url: null,
+        path: "/usr/local/bin/codex",
+        version: "1.0.0",
+        mark_id: "codex",
+        sync_status_mark_id: null,
+      },
+    ]);
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: /Sync status/ }));
+  expect(await screen.findByText("91% used")).toBeTruthy();
+  expect(read).not.toHaveBeenCalled();
+});
+
 test("a different known identity clears its predecessor's usage even if the reread fails", async () => {
   read.mockResolvedValueOnce({ ...readUsage(100), identity: "workspace-a" });
   read.mockResolvedValueOnce({

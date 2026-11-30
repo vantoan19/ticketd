@@ -1310,6 +1310,7 @@ impl Chats {
         if let Some(host) = self.started_host() {
             host.cancel_quit();
         }
+        self.wake_usage();
     }
 
     /// Refreshes only Project data on a Workspace wake. Open Chat views follow this separately.
