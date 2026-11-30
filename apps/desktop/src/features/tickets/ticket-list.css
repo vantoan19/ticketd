@@ -184,6 +184,20 @@
 .ticket-title-lane > [data-slot="badge"] {
   flex: none;
 }
+/* Keep the title readable beside a long source label and a compact work cue. */
+.ticket-list:where([data-width~="max-619"])
+  .ticket-title-lane
+  > .ui-badge-source {
+  max-inline-size: 40%;
+}
+.ticket-list:where([data-width~="max-619"])
+  .ticket-title-lane
+  > .ui-badge-source
+  > span[aria-hidden] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .ticket-select {
   display: grid;
   place-items: center;
