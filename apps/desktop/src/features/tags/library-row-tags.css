@@ -1,0 +1,50 @@
+.library-row-tags {
+  position: relative;
+  display: grid;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 24px;
+  --library-row-tags-default-width: min(50%, 156px);
+  max-width: var(
+    --library-row-tags-width,
+    var(--library-row-tags-default-width)
+  );
+  height: 18px;
+  margin-inline-start: auto;
+}
+.library-row-tags > :is(.library-tag-samples, .library-tag-visible) {
+  display: flex;
+  grid-area: 1 / 1;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.library-tag-visible {
+  justify-content: flex-end;
+}
+.library-tag-visible > * {
+  flex: none;
+}
+.library-tag-samples {
+  overflow: clip;
+  visibility: hidden;
+  pointer-events: none;
+}
+.library-tag-samples > .ui-badge-ticket-tag {
+  max-width: none;
+}
+.library-tag-samples [data-tag-sample]::before {
+  content: attr(data-tag-sample);
+}
+.library-tag-count-sample {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+}
+.library-tag-visible button.ui-badge-ticket-tag {
+  cursor: pointer;
+}
+.library-tag-visible button.ui-badge-ticket-tag:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}

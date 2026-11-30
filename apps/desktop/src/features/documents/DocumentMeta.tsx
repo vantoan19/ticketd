@@ -3,6 +3,8 @@ import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Reference } from "@/components/ui/reference";
+import { TicketTagPill } from "@/features/tickets/TicketTagPill";
+import type { TicketTagDisplay } from "@/features/tickets/ticket-tag-display";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { formatDateTime, listTime } from "@/lib/format";
 import type { DocumentSummary } from "./api";
@@ -24,6 +26,7 @@ export function DocumentMeta({
   tags,
   tagsLocked,
   onRemoveTag,
+  tagEditor,
   onOpenPlan,
   onOpenTicket,
 }: {
@@ -33,9 +36,10 @@ export function DocumentMeta({
   minutes: number;
   /** The storage state, already a status element. */
   storage: ReactNode;
-  tags: readonly string[];
+  tags: readonly TicketTagDisplay[];
   tagsLocked: boolean;
   onRemoveTag: (tag: string) => void;
+  tagEditor?: ReactNode;
   onOpenPlan?: (id: string) => void;
   onOpenTicket?: (reference: string) => void;
 }) {
@@ -136,23 +140,33 @@ export function DocumentMeta({
           {part}
         </span>
       ))}
-      {tags.length > 0 && (
-        <ul className="document-tags" aria-label="Tags">
-          {tags.map((tag) => (
-            <li key={tag}>
-              {tag}
-              <Button
-                variant="ghost"
-                size="icon-card"
-                aria-label={`Remove tag ${tag}`}
-                disabled={tagsLocked}
-                onClick={() => onRemoveTag(tag)}
-              >
-                <X aria-hidden="true" />
-              </Button>
-            </li>
-          ))}
-        </ul>
+      {(tags.length > 0 || tagEditor) && (
+        <div className="document-tag-controls">
+          {tags.length > 0 && (
+            <ul className="document-tags" role="list" aria-label="Tags">
+              {tags.map((tag) => (
+                <li key={tag.name}>
+                  <TicketTagPill
+                    tag={tag}
+                    size="reader"
+                    action={
+                      <Button
+                        variant="ghost"
+                        size="icon-card"
+                        aria-label={`Remove tag ${tag.name}`}
+                        disabled={tagsLocked}
+                        onClick={() => onRemoveTag(tag.name)}
+                      >
+                        <X aria-hidden="true" />
+                      </Button>
+                    }
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+          {tagEditor}
+        </div>
       )}
     </div>
   );

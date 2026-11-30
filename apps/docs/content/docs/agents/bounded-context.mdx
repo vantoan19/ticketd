@@ -20,6 +20,7 @@ description, status, availability and tags. Everything else is opt-in.
 | `--activities`    | The authored updates.                                                                   |
 | `--latest-update` | Only the most recent update.                                                            |
 | `--evidence`      | Branches, commits, pull requests and verification results.                              |
+| `--pull-requests` | Cached observations of linked GitHub pull requests.                                     |
 | `--backlinks`     | Incoming references from other tickets and Documents.                                   |
 | `--documents`     | Documents attached explicitly, mentioned in the description, or mentioned in an update. |
 | `--conversation`  | For a ticket from an external source, its comments and events. Read-only.               |
@@ -33,12 +34,20 @@ The result includes only the scopes you request. For a ticket without a Plan,
 For example, `--activities` returns `"activities": {"items": [], "next_offset": null}`
 when the ticket has no updates.
 
+`--pull-requests` uses the device-local cache for the selected GitHub CLI account.
+Each item includes its repository and number, freshness, and the latest successful
+observation when available. The observation includes lifecycle, review, the applicable
+check revision and results, and `last_checked_at`. Freshness is `current` for an unexpired
+observation without a problem and `stale` for an expired observation or one with a problem.
+It is `missing` when the cache has no observation, or `unavailable` when a problem prevents
+access to an observation. See `problem.kind` for details.
+
 ## Limits
 
-- **Lists hold at most 20 items.** Each list has a `next_offset`. When it is not
+- **Scope pages hold at most 20 items.** Each page has a `next_offset`. When it is not
   null, repeat the command with `--offset` set to that value. The offset applies
-  to every list in the response.
-- **Text is capped.** Text values are objects with `text` and `truncated`.
+  to every scope page in the response.
+- **Ticket and Activity text is capped.** Bounded text values have `text` and `truncated`.
   Descriptions and full Activity briefs in this view are limited to 4096 characters. The compact latest update shows up to 1024 characters. Short fields such as a title use a limit of 256.
 - **Each call reads one snapshot.** Later pages can reflect changes made in
   between.

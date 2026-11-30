@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -39,9 +40,9 @@ vi.mock("@tauri-apps/api/core", () => {
 test("adds and removes a verification result", async () => {
   const view = render(<OpenEvidence reference="T-KQ1" />);
   Element.prototype.scrollIntoView = vi.fn();
-  expect(screen.queryByLabelText(/^Type: /)).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "Type" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
-  fireEvent.keyDown(screen.getByRole("combobox", { name: /^Type: / }), {
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Type" }), {
     key: "Enter",
   });
   fireEvent.click(await screen.findByRole("option", { name: /^Verification/ }));
@@ -87,7 +88,7 @@ test("retries a lost response with the same request ID and uses a new ID for a d
   const view = render(<OpenEvidence reference="T-KQ2" />);
   fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "PR" } });
-  fireEvent.change(screen.getByLabelText("URL, reference, or path"), {
+  fireEvent.change(screen.getByLabelText("Pull request URL"), {
     target: { value: "https://example.com/pr" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
@@ -107,7 +108,7 @@ test("retries a lost response with the same request ID and uses a new ID for a d
   fireEvent.change(screen.getByLabelText("Name"), {
     target: { value: "Other" },
   });
-  fireEvent.change(screen.getByLabelText("URL, reference, or path"), {
+  fireEvent.change(screen.getByLabelText("Pull request URL"), {
     target: { value: "https://example.com/other" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
@@ -141,7 +142,7 @@ test("disables evidence controls while a write is pending", async () => {
   const view = render(<OpenEvidence reference="T-KQ3" />);
   fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "PR" } });
-  fireEvent.change(screen.getByLabelText("URL, reference, or path"), {
+  fireEvent.change(screen.getByLabelText("Pull request URL"), {
     target: { value: "https://example.com/pr" },
   });
   const button = screen.getByRole("button", { name: "Add evidence" });
@@ -223,18 +224,99 @@ test("a full commit hash is shown short, with the whole value on hover", async (
   expect((await screen.findByRole("tooltip")).textContent).toBe(full);
 });
 
-test("Add evidence stays disabled with its reason until name and evidence are filled", () => {
+test("Add evidence stays disabled with its reason until name and evidence are filled", async () => {
+  const { invoke } = await import("@tauri-apps/api/core");
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "ticket_evidence_page") return { items: [], total: 0 };
+    if (command === "classify_github_pull_request") {
+      return { repository: "example/app", number: 42 };
+    }
+  });
   render(<OpenEvidence reference="T-KQ1" />);
   fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("combobox", { name: "Type" }),
+    ),
+  );
   const primary = screen.getByRole("button", { name: "Add evidence" });
   expect(primary).toHaveProperty("disabled", true);
   expect(screen.getByText("Add a name to continue.")).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "PR" } });
   expect(screen.getByText("Add the evidence to continue.")).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("URL, reference, or path"), {
-    target: { value: "https://example.com/pr" },
+  fireEvent.change(screen.getByLabelText("Pull request URL"), {
+    target: { value: "https://github.com/example/app/pull/42" },
   });
+  expect(
+    await screen.findByText(
+      "After saving, Ticketd checks this pull request with your GitHub CLI login.",
+    ),
+  ).toBeTruthy();
   expect(primary).toHaveProperty("disabled", false);
+});
+
+test("the Evidence composer uses the core classification for GitHub PR links", async () => {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const invalid = "http://github.com/example/app/pull/0";
+  const linked = "https://github.com/example/app/pull/42/files?diff=split";
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "ticket_evidence_page") return { items: [], total: 0 };
+    if (command === "classify_github_pull_request") {
+      return (args as { value: string }).value === linked
+        ? { repository: "example/app", number: 42 }
+        : null;
+    }
+  });
+  const advice =
+    "After saving, Ticketd checks this pull request with your GitHub CLI login.";
+  render(<OpenEvidence reference="T-KQ1" />);
+  fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
+  fireEvent.change(screen.getByLabelText("Pull request URL"), {
+    target: { value: invalid },
+  });
+  expect(screen.getByLabelText("Name")).toHaveProperty("value", "");
+  expect(screen.queryByText(advice)).toBeNull();
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("classify_github_pull_request", {
+      value: invalid,
+    }),
+  );
+  fireEvent.change(screen.getByLabelText("Pull request URL"), {
+    target: { value: linked },
+  });
+  expect(await screen.findByText(advice)).toBeTruthy();
+  expect(screen.getByLabelText("Name")).toHaveProperty("value", "PR #42");
+});
+
+test("a delayed GitHub link suggestion cannot replace a newer Evidence draft", async () => {
+  const { invoke } = await import("@tauri-apps/api/core");
+  let finish: (() => void) | undefined;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "ticket_evidence_page") return { items: [], total: 0 };
+    if (command === "classify_github_pull_request") {
+      return new Promise((resolve) => {
+        finish = () => resolve({ repository: "example/app", number: 42 });
+      });
+    }
+  });
+  render(<OpenEvidence reference="T-KQ1" />);
+  fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
+  const value = screen.getByLabelText("Pull request URL");
+  const github = "https://github.com/example/app/pull/42";
+  fireEvent.change(value, { target: { value: github } });
+  await waitFor(() => expect(finish).toBeTypeOf("function"));
+  fireEvent.change(screen.getByLabelText("Name"), {
+    target: { value: "Original link" },
+  });
+  const other = "https://example.com/pr/1";
+  fireEvent.change(value, { target: { value: other } });
+  await act(async () => finish?.());
+  expect(value).toHaveProperty("value", other);
+  expect(screen.getByLabelText("Name")).toHaveProperty(
+    "value",
+    "Original link",
+  );
+  expect(screen.queryByText(/After saving, Ticketd checks/)).toBeNull();
 });
 
 test("Cancel discards the draft but Escape keeps it", async () => {

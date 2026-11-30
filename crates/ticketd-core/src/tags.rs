@@ -31,7 +31,7 @@ const MAX_TAG: usize = 100;
 /// blank name is refused at once instead of after waiting for another writer's lock.
 /// Finding or removing a tag accepts any stored name, so a tag from before the limits
 /// can still be removed.
-fn normalize(name: &str) -> Result<String, Error> {
+pub(crate) fn normalize(name: &str) -> Result<String, Error> {
     let name = name.trim().to_lowercase();
     if name.is_empty() {
         return Err(Error::EmptyTag);
@@ -126,6 +126,7 @@ pub(crate) fn add(
         let previous = ticket_tag_groups::selected(scope, &ticket_id, &group_id)?;
         crate::sync::ticket_tags::supersede_waiting_choice(
             scope,
+            crate::TagCollection::Tickets,
             &ticket_id,
             &group_id,
             Some(&name),
@@ -195,6 +196,7 @@ pub(crate) fn remove(
         let is_selected = previous == Some(name.as_str());
         crate::sync::ticket_tags::supersede_waiting_choice(
             scope,
+            crate::TagCollection::Tickets,
             &ticket_id,
             &group_id,
             if is_selected { None } else { previous },

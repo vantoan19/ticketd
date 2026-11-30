@@ -28,6 +28,7 @@ export function TagGroupActions({
   onMoveUp,
   onMoveDown,
   onRemove,
+  onEditScope,
   lookItems,
 }: {
   group: TicketTagGroup;
@@ -38,6 +39,7 @@ export function TagGroupActions({
   onMoveUp: () => void;
   onMoveDown: () => void;
   onRemove: () => void;
+  onEditScope: (opener: React.RefObject<HTMLElement | null>) => void;
   lookItems?: ReactNode;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
@@ -63,6 +65,12 @@ export function TagGroupActions({
               onSelect={() => setRenaming(group)}
             >
               Rename…
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={busy}
+              onSelect={() => onEditScope(trigger)}
+            >
+              Edit scope…
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={onMoveUp} disabled={busy || !canMoveUp}>
               Move up

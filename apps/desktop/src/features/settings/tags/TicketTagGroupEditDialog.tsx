@@ -36,7 +36,7 @@ type PreviewRead =
   | { change: TicketTagMove; error: string };
 
 const updatedReview =
-  "The move changed. Review the updated tickets before applying.";
+  "The move changed. Review the updated assignments before applying.";
 const reservedGroupNames = new Set([
   "status",
   "availability",
@@ -111,6 +111,7 @@ export function TicketTagGroupEditDialog({
   opener,
   onClose,
   onSaved,
+  onRefresh,
 }: {
   edit: TicketTagGroupEdit;
   vocabulary: TicketTagVocabulary;
@@ -118,6 +119,7 @@ export function TicketTagGroupEditDialog({
   opener: HTMLElement | null;
   onClose: () => void;
   onSaved: () => void;
+  onRefresh: () => void;
 }) {
   const [name, setName] = useState("");
   const [names, setNames] = useState<string[]>([]);
@@ -216,14 +218,18 @@ export function TicketTagGroupEditDialog({
         const summary = creating
           ? `Created ${result.destination_name}`
           : `Moved ${tagName ?? "tag"} to ${result.destination_name}`;
-        const count = result.changed_tickets;
+        const count =
+          result.changed_tickets +
+          result.changed_documents +
+          result.changed_files;
+        const affected =
+          result.changed_documents || result.changed_files
+            ? `${count} ${count === 1 ? "item" : "items"}`
+            : affectedTickets(count);
         const undoId = crypto.randomUUID();
         status.show({
           message:
-            summary +
-            (!creating && count
-              ? ` and changed ${affectedTickets(count)}`
-              : ""),
+            summary + (!creating && count ? ` and changed ${affected}` : ""),
           undo: async () => {
             try {
               await ticketTagMovesClient.undo(submission.id, undoId);
@@ -232,7 +238,7 @@ export function TicketTagGroupEditDialog({
                   ? `Undid creating ${result.destination_name}`
                   : "Undid the tag move",
               });
-              onSaved();
+              onRefresh();
             } catch (reason) {
               if (toFailure(reason).kind !== "conflict") throw reason;
               status.show({
@@ -270,7 +276,7 @@ export function TicketTagGroupEditDialog({
         setPending(false);
       }
     },
-    [creating, tagName, onSaved, refreshReview, status],
+    [creating, tagName, onSaved, onRefresh, refreshReview, status],
   );
 
   useEffect(() => {
@@ -340,7 +346,19 @@ export function TicketTagGroupEditDialog({
     review?.preview.conflicts.filter(({ reference }) => !choices[reference])
       .length ?? 0;
   const conflicts = review?.preview.conflicts.length ?? 0;
-  const remaining = review ? review.preview.affected_tickets - conflicts : 0;
+  const otherCollections = !!(
+    review?.preview.affected_documents || review?.preview.affected_files
+  );
+  const remaining = review
+    ? review.preview.affected_tickets +
+      review.preview.affected_documents +
+      review.preview.affected_files -
+      conflicts
+    : 0;
+  const affected = (count: number) =>
+    otherCollections
+      ? `${count} ${count === 1 ? "item" : "items"}`
+      : affectedTickets(count);
   const title = moving
     ? `Move ${tagName} to ${destination}?`
     : conflicts
@@ -364,9 +382,9 @@ export function TicketTagGroupEditDialog({
     (pending
       ? ""
       : waitingForPreview
-        ? "Reviewing ticket assignments…"
+        ? "Reviewing tag assignments…"
         : reviewing && !attempt && !needsRefresh && missing
-          ? `Choose for ${affectedTickets(missing)}.`
+          ? `Choose for ${affected(missing)}.`
           : creating && !reviewing && nameError
             ? nameError
             : creating && !trimmedName
@@ -374,13 +392,13 @@ export function TicketTagGroupEditDialog({
               : null);
   const footerNote =
     moving && reviewing
-      ? `The other ${affectedTickets(remaining)} with ${tagName} just ${remaining === 1 ? "moves" : "move"}.`
+      ? `The other ${affected(remaining)} with ${tagName} just ${remaining === 1 ? "moves" : "move"}.`
       : !reviewing && formPreview && names.length
         ? `${affectedTickets(formPreview.affected_tickets)} ${formPreview.affected_tickets === 1 ? "gets" : "get"} a ${formPreview.destination_name}.`
         : undefined;
   const conflictIntro = creating
-    ? `${affectedTickets(conflicts)} ${conflicts === 1 ? "has" : "have"} more than one of these tags.`
-    : `${affectedTickets(conflicts)} already ${conflicts === 1 ? "has" : "have"} another ${destination?.toLowerCase()}.`;
+    ? `${affected(conflicts)} ${conflicts === 1 ? "has" : "have"} more than one of these tags.`
+    : `${affected(conflicts)} already ${conflicts === 1 ? "has" : "have"} another ${destination?.toLowerCase()}.`;
 
   // The first conflict-free move can apply in the background. Keep its dialog
   // mounted once it needs attention, including while retrying the apply.
@@ -400,7 +418,7 @@ export function TicketTagGroupEditDialog({
       title={title}
       description={
         conflicts
-          ? `${conflictIntro} Choose the one each keeps. The other comes off that ticket.`
+          ? `${conflictIntro} Choose the one each keeps. The other comes off that ${otherCollections ? "item" : "ticket"}.`
           : creating
             ? "A ticket gets at most one tag from a group."
             : reviewing

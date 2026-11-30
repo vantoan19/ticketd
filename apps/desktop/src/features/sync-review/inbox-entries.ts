@@ -20,6 +20,7 @@ export type SyncEntry = {
   read: boolean;
   /** Present on a conflict: opening the entry opens its comparison. */
   conflict?: ConflictSummary;
+  target?: { kind: "document" | "attachment_tags"; id: string };
   icon: "review" | "dependency" | "file";
   /**
    * A notice about a file in the sync storage: its summary names a path and wraps rather
@@ -104,16 +105,28 @@ function fromNotice(
     notice.kind === "oversized_record"
   )
     return fromFileNotice(notice, provider);
-  if (notice.kind === "tag_assignments_waiting")
+  if (notice.kind === "tag_assignments_waiting") {
+    const collection =
+      notice.record_kind === "document"
+        ? "Document"
+        : notice.record_kind === "attachment_tags"
+          ? "file"
+          : "ticket";
     return {
       id,
       timestamp,
       read,
       reference: notice.reference,
       title: notice.title,
-      summary: `Tag group change waiting · Review these tags on the ticket: ${notice.candidates.join(", ")}`,
+      summary: `Tag group change waiting · Review these tags on the ${collection}: ${notice.candidates.join(", ")}`,
       icon: "file",
+      ...(notice.record_id &&
+        (notice.record_kind === "document" ||
+          notice.record_kind === "attachment_tags") && {
+          target: { kind: notice.record_kind, id: notice.record_id },
+        }),
     };
+  }
   if (notice.kind === "parent_removed")
     return {
       id,

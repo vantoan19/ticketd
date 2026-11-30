@@ -1,0 +1,123 @@
+use std::{sync::Mutex, time::Duration};
+
+use tauri::{AppHandle, Emitter, Manager, State};
+use ticketd_core::{GithubPullRequest, GithubPullRequestRead, GithubPullRequestWatch};
+
+use crate::{BridgeFailure, open_workspace, wake};
+
+const CACHE_CHANGED: &str = "pull-request-observations-changed";
+const POLL: Duration = Duration::from_secs(5);
+
+pub(crate) struct ForegroundTicket {
+    reference: Mutex<Option<String>>,
+    changed: wake::Signal,
+}
+
+impl Default for ForegroundTicket {
+    fn default() -> Self {
+        Self {
+            reference: Mutex::new(None),
+            changed: wake::Signal::new(),
+        }
+    }
+}
+
+pub(crate) fn start(app: AppHandle) {
+    let spawned = std::thread::Builder::new()
+        .name("pull-request-refresh".into())
+        .spawn(move || {
+            let state = app.state::<ForegroundTicket>();
+            let mut seen = 0;
+            let mut last_error = None;
+            loop {
+                let reference = state
+                    .reference
+                    .lock()
+                    .ok()
+                    .and_then(|current| current.clone());
+                match open_workspace().and_then(|workspace| {
+                    workspace
+                        .refresh_linked_pull_requests_with_progress(reference.as_deref(), || {
+                            notify(&app)
+                        })
+                }) {
+                    Ok(changed) => {
+                        last_error = None;
+                        if changed {
+                            notify(&app);
+                        }
+                    }
+                    Err(error) => {
+                        let kind = error.kind().code();
+                        if last_error != Some(kind) {
+                            tracing::debug!(
+                                error_kind = kind,
+                                "pull request refresh could not run"
+                            );
+                        }
+                        last_error = Some(kind);
+                    }
+                }
+                state.changed.wait(&mut seen, POLL);
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "could not start periodic pull request refresh");
+    }
+}
+
+fn notify(app: &AppHandle) {
+    let _ = app.emit(CACHE_CHANGED, ());
+}
+
+pub(crate) fn clear_foreground(app: &AppHandle) {
+    let state = app.state::<ForegroundTicket>();
+    if let Ok(mut current) = state.reference.lock()
+        && current.take().is_some()
+    {
+        state.changed.notify();
+    }
+}
+
+#[tauri::command]
+pub(crate) fn set_foreground_pull_request_ticket(
+    reference: String,
+    foreground: bool,
+    state: State<'_, ForegroundTicket>,
+) {
+    if let Ok(mut current) = state.reference.lock() {
+        if foreground && current.as_deref() != Some(reference.as_str()) {
+            *current = Some(reference);
+        } else if !foreground && current.as_deref() == Some(reference.as_str()) {
+            *current = None;
+        } else {
+            return;
+        }
+        state.changed.notify();
+    }
+}
+
+#[tauri::command]
+pub(crate) fn classify_github_pull_request(value: String) -> Option<GithubPullRequest> {
+    GithubPullRequest::from_url(&value)
+}
+
+#[tauri::command]
+pub(crate) async fn ticket_pull_requests(
+    reference: String,
+    mode: GithubPullRequestRead,
+    app: AppHandle,
+) -> Result<Vec<GithubPullRequestWatch>, BridgeFailure> {
+    let progress = app.clone();
+    let watches = tauri::async_runtime::spawn_blocking(move || {
+        open_workspace().and_then(|workspace| {
+            workspace.linked_pull_requests_with_progress(&reference, mode, || notify(&progress))
+        })
+    })
+    .await
+    .map_err(|_| BridgeFailure::plain("The pull request check stopped unexpectedly."))??;
+    if !matches!(mode, GithubPullRequestRead::Cached) {
+        notify(&app);
+    }
+    Ok(watches)
+}

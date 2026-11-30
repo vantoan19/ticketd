@@ -1,0 +1,119 @@
+use rusqlite::params_from_iter;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    AttachmentBrowseRow, AttachmentBrowseType, Error, LibraryTagFilter, TagCollection, Workspace,
+    attachment_current_work::{classified, usage},
+    attachment_home::home_ctes,
+    attachment_library::ATTACHMENT_TAGS_COLUMN,
+    attachments::ATTACHMENT_COLUMNS,
+};
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttachmentStackScope {
+    Recent,
+    Finished,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttachmentStackPage {
+    pub rows: Vec<AttachmentBrowseRow>,
+    pub next_offset: Option<u32>,
+}
+
+impl Workspace {
+    /// Page by files and stack representatives, then return every matching
+    /// member of the stacks on the page.
+    pub fn attachment_stack_page(
+        &self,
+        scope: AttachmentStackScope,
+        file_type: AttachmentBrowseType,
+        limit: u32,
+        offset: u32,
+        filter: &LibraryTagFilter,
+    ) -> Result<AttachmentStackPage, Error> {
+        self.recover_uploads()?;
+        let limit = limit.min(100);
+        let mut values = vec![
+            file_type.key().to_owned().into(),
+            limit.into(),
+            offset.into(),
+        ];
+        let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
+        let (sources, eligible, day) = match scope {
+            AttachmentStackScope::Recent => (
+                format!(
+                    "attachment_ids AS (
+                        SELECT a.id FROM attachments a
+                        WHERE a.quarantined = 0 AND a.purge_state = 'retained'
+                          AND (?1 = 'all' OR attachment_browse_type(a.original_filename) = ?1){tags}
+                     ), {}
+                    ",
+                    home_ctes()
+                ),
+                "SELECT f.id AS attachment_id, h.ticket_id, h.document_id, h.reference, h.title,
+                        h.status, h.plan_id, h.plan_name, h.plan_archived, h.spec
+                 FROM attachment_ids f LEFT JOIN attachment_homes h ON h.attachment_id = f.id",
+                "date(a.added_at, 'localtime')",
+            ),
+            AttachmentStackScope::Finished => (
+                classified(&tags),
+                "SELECT * FROM classified_work WHERE bucket = 'finished'",
+                "NULL",
+            ),
+        };
+        let usage = usage();
+        let mut statement = self.connection.prepare(&format!(
+            "WITH {sources}, eligible AS (
+                SELECT w.*, {day} AS stack_day, a.added_at, a.rowid AS added_order,
+                       count(*) OVER (PARTITION BY w.ticket_id, w.document_id, {day}) AS stack_size,
+                       row_number() OVER (
+                           PARTITION BY w.ticket_id, w.document_id, {day}
+                           ORDER BY a.added_at DESC, a.rowid DESC
+                       ) AS stack_position
+                FROM ({eligible}) w JOIN attachments a ON a.id = w.attachment_id
+             ), candidates AS (
+                SELECT * FROM eligible
+                WHERE stack_position = 1 OR stack_size < 4
+                   OR (ticket_id IS NULL AND document_id IS NULL)
+                ORDER BY added_at DESC, added_order DESC LIMIT ?2 + 1 OFFSET ?3
+             ), page AS (
+                SELECT * FROM candidates ORDER BY added_at DESC, added_order DESC LIMIT ?2
+             ), stack_keys AS (
+                SELECT DISTINCT ticket_id, document_id, stack_day
+                FROM page WHERE stack_size >= 4 AND (ticket_id IS NOT NULL OR document_id IS NOT NULL)
+             ), shown AS (
+                SELECT e.* FROM eligible e
+                WHERE e.attachment_id IN (SELECT attachment_id FROM page)
+                   OR EXISTS (
+                        SELECT 1 FROM stack_keys p
+                        WHERE e.ticket_id IS p.ticket_id AND e.document_id IS p.document_id
+                          AND e.stack_day IS p.stack_day
+                    )
+             ), {usage}
+             SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN},
+                    w.*, o.last_opened_at, pdf.pages AS pdf_pages,
+                    coalesce(u.used_in, 0) AS used_in,
+                    (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending,
+                    (SELECT count(*) FROM candidates) > ?2 AS has_more
+             FROM shown w JOIN attachments a ON a.id = w.attachment_id
+             LEFT JOIN usage_counts u ON u.attachment_id = a.id
+             LEFT JOIN attachment_opens o ON o.attachment_id = a.id
+             LEFT JOIN attachment_pdf_pages pdf ON pdf.attachment_id = a.id
+             ORDER BY w.added_at DESC, w.added_order DESC"
+        ))?;
+        let mut read = statement.query(params_from_iter(values))?;
+        let mut page = AttachmentStackPage {
+            rows: Vec::new(),
+            next_offset: None,
+        };
+        while let Some(row) = read.next()? {
+            if page.rows.is_empty() && row.get("has_more")? {
+                page.next_offset = Some(offset.saturating_add(limit));
+            }
+            page.rows.push(self.browse_row(row)?);
+        }
+        Ok(page)
+    }
+}

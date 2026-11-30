@@ -11,6 +11,12 @@
   width: max-content;
   transform: translateX(-50%);
 }
+.ui-status-line-slot[data-inside] {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  max-width: min(480px, calc(100% - 16px));
+}
 .ui-status-line {
   display: grid;
   max-width: 100%;

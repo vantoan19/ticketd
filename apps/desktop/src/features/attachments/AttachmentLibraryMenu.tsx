@@ -1,4 +1,5 @@
-import { useId } from "react";
+import { useId, type ComponentProps } from "react";
+import { LibraryTagDisplayOptions } from "@/features/tags/LibraryTagControls";
 import { Archive, Ellipsis, Settings } from "lucide-react";
 import { Count } from "@/components/ui/count";
 import {
@@ -29,6 +30,8 @@ const SORTS = [
 const fileTypes = Object.keys(FILE_TYPE_LABELS) as AttachmentBrowseType[];
 
 export function AttachmentLibraryMenu({
+  grouping,
+  displayOnly,
   sort,
   fileType,
   counts,
@@ -39,6 +42,8 @@ export function AttachmentLibraryMenu({
   onQuarantine,
   onSettings,
 }: {
+  grouping: ComponentProps<typeof LibraryTagDisplayOptions>;
+  displayOnly: boolean;
   sort: AttachmentBrowseSort;
   fileType: AttachmentBrowseType;
   counts: AttachmentBrowseCounts | null;
@@ -54,70 +59,83 @@ export function AttachmentLibraryMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <IconButton label="More library actions" size="icon-compact">
+        <IconButton label="Display" size="icon-compact">
           <Ellipsis />
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
+        data-library-overlay
         alignOffset={-16}
         sideOffset={6}
         className="w-59 max-h-(--radix-dropdown-menu-content-available-height)!"
       >
-        <DropdownMenuRadioGroup
-          aria-labelledby={sortLabel}
-          value={sort}
-          onValueChange={(value) => {
-            const match = SORTS.find(([order]) => order === value);
-            if (match) onSort(match[0]);
-          }}
-        >
-          <DropdownMenuLabel id={sortLabel} size="compact">
-            Sort by
-          </DropdownMenuLabel>
-          {SORTS.map(([key, label]) => (
-            <DropdownMenuRadioItem key={key} value={key} fillSelected>
-              {label}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator variant="group" />
-        <DropdownMenuRadioGroup
-          aria-labelledby={typeLabel}
-          value={fileType}
-          onValueChange={(value) => {
-            const match = fileTypes.find((type) => type === value);
-            if (match) onType(match);
-          }}
-        >
-          <DropdownMenuLabel id={typeLabel} size="compact">
-            Type
-          </DropdownMenuLabel>
-          {fileTypes.map((key) => (
-            <DropdownMenuRadioItem key={key} value={key} count={counts?.[key]}>
-              {FILE_TYPE_LABELS[key]}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator variant="group" />
-        {onCleanup && (
-          <DropdownMenuItem onSelect={onCleanup}>
-            Clean up unused files…
-            {unusedCount !== undefined && (
-              <Count className="ml-auto">{unusedCount}</Count>
+        <LibraryTagDisplayOptions {...grouping} />
+        {!displayOnly && (
+          <>
+            <DropdownMenuSeparator variant="group" />
+            <DropdownMenuRadioGroup
+              aria-labelledby={sortLabel}
+              value={sort}
+              onValueChange={(value) => {
+                const match = SORTS.find(([order]) => order === value);
+                if (match) onSort(match[0]);
+              }}
+            >
+              <DropdownMenuLabel id={sortLabel} size="compact">
+                Sort by
+              </DropdownMenuLabel>
+              {SORTS.map(([key, label]) => (
+                <DropdownMenuRadioItem key={key} value={key} fillSelected>
+                  {label}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator variant="group" />
+            <DropdownMenuRadioGroup
+              aria-labelledby={typeLabel}
+              value={fileType}
+              onValueChange={(value) => {
+                const match = fileTypes.find((type) => type === value);
+                if (match) onType(match);
+              }}
+            >
+              <DropdownMenuLabel id={typeLabel} size="compact">
+                Type
+              </DropdownMenuLabel>
+              {fileTypes.map((key) => (
+                <DropdownMenuRadioItem
+                  key={key}
+                  value={key}
+                  count={counts?.[key]}
+                >
+                  {FILE_TYPE_LABELS[key]}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator variant="group" />
+            {onCleanup && (
+              <DropdownMenuItem onSelect={onCleanup}>
+                Clean up unused files…
+                {unusedCount !== undefined && (
+                  <Count className="ml-auto">{unusedCount}</Count>
+                )}
+              </DropdownMenuItem>
             )}
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuItem onSelect={onQuarantine}>
-          <Archive aria-hidden="true" />
-          Quarantine
-          {counts && <Count className="ml-auto">{counts.quarantined}</Count>}
-        </DropdownMenuItem>
-        {onSettings && (
-          <DropdownMenuItem onSelect={onSettings}>
-            <Settings aria-hidden="true" />
-            Storage settings
-          </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onQuarantine}>
+              <Archive aria-hidden="true" />
+              Quarantine
+              {counts && (
+                <Count className="ml-auto">{counts.quarantined}</Count>
+              )}
+            </DropdownMenuItem>
+            {onSettings && (
+              <DropdownMenuItem onSelect={onSettings}>
+                <Settings aria-hidden="true" />
+                Storage settings
+              </DropdownMenuItem>
+            )}
+          </>
         )}
       </DropdownMenuContent>
     </DropdownMenu>

@@ -1,12 +1,13 @@
 //! Metadata-only Recent and Quarantine reads and the Files Type filter.
 
-use rusqlite::{Connection, functions::FunctionFlags, params};
+use rusqlite::{Connection, functions::FunctionFlags, params_from_iter};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AttachmentBrowseRow, AttachmentFamily, Error, Workspace,
+    AttachmentBrowseRow, AttachmentFamily, Error, LibraryTagFilter, TagCollection, Workspace,
     attachment_current_work::usage,
     attachment_home::home_ctes,
+    attachment_library::ATTACHMENT_TAGS_COLUMN,
     attachments::{ATTACHMENT_COLUMNS, attachment_extension},
 };
 
@@ -108,12 +109,22 @@ impl Workspace {
         &self,
         quarantined: bool,
     ) -> Result<AttachmentBrowseCounts, Error> {
+        self.attachment_browse_counts_filtered(quarantined, &LibraryTagFilter::default())
+    }
+
+    pub fn attachment_browse_counts_filtered(
+        &self,
+        quarantined: bool,
+        filter: &LibraryTagFilter,
+    ) -> Result<AttachmentBrowseCounts, Error> {
         self.recover_uploads()?;
-        let mut statement = self.connection.prepare(
-            "SELECT original_filename, quarantined FROM attachments
-             WHERE purge_state = 'retained' OR (quarantined = 1 AND purge_state = 'pending')",
-        )?;
-        let mut rows = statement.query([])?;
+        let mut values = Vec::new();
+        let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT original_filename, quarantined FROM attachments a
+             WHERE (purge_state = 'retained' OR (quarantined = 1 AND purge_state = 'pending')){tags}"
+        ))?;
+        let mut rows = statement.query(params_from_iter(values))?;
         let mut counts = AttachmentBrowseCounts::default();
         while let Some(row) = rows.next()? {
             let in_quarantine: bool = row.get(1)?;
@@ -147,6 +158,32 @@ impl Workspace {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        self.browse_attachments_filtered(
+            file_type,
+            sort,
+            quarantined,
+            limit,
+            offset,
+            &LibraryTagFilter::default(),
+        )
+    }
+
+    pub fn browse_attachments_filtered(
+        &self,
+        file_type: AttachmentBrowseType,
+        sort: AttachmentBrowseSort,
+        quarantined: bool,
+        limit: u32,
+        offset: u32,
+        filter: &LibraryTagFilter,
+    ) -> Result<Vec<AttachmentBrowseRow>, Error> {
+        let mut values = vec![
+            quarantined.into(),
+            file_type.key().to_owned().into(),
+            limit.min(100).into(),
+            offset.into(),
+        ];
+        let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
         self.recover_uploads()?;
         let order = sort.order();
         let homes = home_ctes();
@@ -157,14 +194,14 @@ impl Workspace {
                 LEFT JOIN attachment_opens o ON o.attachment_id = a.id
                 WHERE a.quarantined = ?1
                   AND (a.purge_state = 'retained' OR (?1 AND a.purge_state = 'pending'))
-                  AND (?2 = 'all' OR attachment_browse_type(a.original_filename) = ?2)
+                  AND (?2 = 'all' OR attachment_browse_type(a.original_filename) = ?2){tags}
                 ORDER BY {order} LIMIT ?3 OFFSET ?4
              ), {homes}, shown AS (
                 SELECT f.id AS attachment_id, h.ticket_id, h.document_id, h.reference, h.title,
                        h.status, h.plan_id, h.plan_name, h.plan_archived, h.spec
                 FROM attachment_ids f LEFT JOIN attachment_homes h ON h.attachment_id = f.id
              ), {usage}
-             SELECT {ATTACHMENT_COLUMNS}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,
+             SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,
                     coalesce(u.used_in, 0) AS used_in,
                     (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending
              FROM shown w JOIN attachments a ON a.id = w.attachment_id
@@ -174,10 +211,7 @@ impl Workspace {
              ORDER BY {order}"
         ))?;
         Ok(statement
-            .query_map(
-                params![quarantined, file_type.key(), limit.min(100), offset],
-                |row| self.browse_row(row),
-            )?
+            .query_map(params_from_iter(values), |row| self.browse_row(row))?
             .collect::<Result<_, _>>()?)
     }
 }

@@ -173,7 +173,7 @@ test("the nav lists the decided groups and pages in order, with no entry per con
       "AI",
       ["Command line", "Agent skills", "Agents", "Instructions", "Automations"],
     ],
-    ["Connections", ["Ticket sources"]],
+    ["Connections", ["Ticket sources", "Source Control"]],
     ["Help", ["Keyboard shortcuts", "Diagnostics", "About"]],
   ]);
   // The search field sits above the groups and is a field, not a row.
@@ -207,12 +207,16 @@ test("every page opens with its title and one job line, and no page says changes
     ],
     ["Instructions", "Tell agents how you work in this Workspace."],
     ["Ticket sources", "Bring issues from your other trackers in as tickets."],
+    [
+      "Source Control",
+      "Use your GitHub CLI login to see review and checks on linked pull requests.",
+    ],
     ["Keyboard shortcuts", "Every keyboard shortcut in one list."],
   ];
   for (const [name, job] of jobs) {
     fireEvent.click(navItem(name));
-    await screen.findByRole("heading", { level: 1, name });
-    expect(document.querySelector(".settings-page-lede")?.textContent).toBe(
+    const heading = await screen.findByRole("heading", { level: 1, name });
+    expect(heading.closest("header")?.querySelector("p")?.textContent).toBe(
       job,
     );
     expect(screen.queryByText("Changes apply right away")).toBeNull();
@@ -574,6 +578,16 @@ test("a connection's result opens Ticket sources and shows its row", async () =>
   await screen.findByRole("heading", { level: 1, name: "Ticket sources" });
   await vi.waitFor(() => expect(found()?.tagName).toBe("TR"));
   expect(found()?.textContent).toContain("GitHub");
+});
+
+test("searching for GitHub CLI sign-in opens Source Control", async () => {
+  render(<Settings initial="about" />);
+  await act(async () => {});
+  fireEvent.change(field(), { target: { value: "github cli" } });
+  await screen.findByRole("link", { name: /^Source Control/ });
+  fireEvent.keyDown(field(), { key: "Enter" });
+  await screen.findByRole("heading", { level: 1, name: "Source Control" });
+  expect(navItem("Source Control").getAttribute("aria-current")).toBe("page");
 });
 
 test("a setting that was asked for is not shown on a later visit to its page", async () => {

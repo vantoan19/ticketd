@@ -5,6 +5,11 @@ import { driveCopyStatusSchema } from "./attachments";
 
 export type MarkdownExportSource =
   | { kind: "document"; id: string }
+  | {
+      kind: "document_content";
+      id: string;
+      body: string;
+    }
   | { kind: "ticket"; reference: string }
   | { kind: "markdown"; body: string }
   | { kind: "selection"; body: string; context: string };
@@ -16,6 +21,7 @@ const resultSchema = lazySchema(() =>
     directory: z.string(),
     markdown_path: z.string(),
     manifest_path: z.string(),
+    document_tags: z.array(z.string()).optional(),
     attachments: z.array(
       z.object({
         uri: z.string(),
@@ -26,6 +32,7 @@ const resultSchema = lazySchema(() =>
           .optional(),
         display_name: z.string(),
         original_filename: z.string().nullable(),
+        tags: z.array(z.string()).optional(),
         path: z.string().nullable(),
         external_url: z.string().nullable(),
         omission: z.string().nullable(),

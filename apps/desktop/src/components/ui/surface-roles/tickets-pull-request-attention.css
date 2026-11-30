@@ -1,0 +1,6 @@
+[data-pr-attention="checks_failed"] > .ticket-pr-attention-icon {
+  color: var(--error-foreground);
+}
+[data-pr-attention="changes_requested"] > .ticket-pr-attention-icon {
+  color: var(--foreground);
+}

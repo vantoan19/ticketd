@@ -104,7 +104,11 @@ export function usePagedGroup<T>({
     retry: () => setAttempt((value) => value + 1),
     more,
     showMore: () => setOffset((value) => value + pageSize),
-    resetPaging: () => setOffset(0),
+    resetPaging: () => {
+      setOffset(0);
+      setRows(null);
+      setFailure(null);
+    },
   };
 }
 

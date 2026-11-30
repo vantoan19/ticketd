@@ -856,6 +856,21 @@ before release; this architecture does not claim they have passed. Exact SQL
 schema, Rust signatures, bridge framing, buffer limits and version ranges are
 implementation details to validate against this contract.
 
+## Scoped tag groups
+
+Workspace format 117 gives a tag group a collection scope, defaulting to Tickets.
+The tag definitions still describe one vocabulary. Tickets, Documents, and
+Attachments store their own name-based assignments. The Workspace resolves the
+applicable group before adding a tag or changing a picker value. An Attachment
+assignment keys on its identity, independently of its home and its storage.
+
+Membership moves and scope changes use the same preview, apply, and Undo
+workflows. The preview includes conflicting assignments from Trash and
+quarantine. Apply rechecks the preview basis inside its write scope and commits
+each explicit choice together with the layout change. Undo uses the saved
+outcome to check which assignments can be restored. A scope removal leaves its
+assignments in place.
+
 ## Local attachment storage
 
 The public `Workspace` interface owns snapshot upload, metadata inspection,
@@ -918,8 +933,9 @@ Documents, tickets (including direct attachments), and selected/current Markdown
 Selections can supply source context; core carries only used reference definitions
 into the output, without copying unrelated prose or files.
 It acquires the attachment file lock before a SQLite read snapshot, uses local
-metadata/byte validation and external provider viewer links, and rewrites only
-exported destinations. A fresh temporary bundle is retained only after its
+metadata/byte validation and external provider viewer links. The same
+snapshot supplies the saved Document tags and the tag names of known file
+identities in the manifest. The exporter rewrites only exported destinations. A fresh temporary bundle is retained only after its
 Markdown, copied bytes and complete/partial manifest are synced successfully.
 Identity-prefixed filenames prevent collisions across filesystem case rules.
 Canonical source and independently linked Documents remain unchanged. The CLI
@@ -1231,11 +1247,14 @@ The code lives in `ticketd_core::source`, from the inside out:
   a bounded, non-interactive `gh` process to resolve credentials. Its HTTPS
   client follows validated same-origin redirects for GET requests. It shares a
   bounded conditional REST cache scoped to the verified credential, batches
-  issue conversation probes with GraphQL, and pauses a rate-limited host and
-  API bucket until reset. Issue publication is dispatched once and returns the
-  original response to the publication workflow.
+  issue conversation probes with GraphQL, and pauses requests at the scope of
+  the provider limit. Primary pauses use the credential fingerprint, host, and
+  API bucket. Secondary pauses are shared by host and bucket in the running
+  process. Issue publication is dispatched once and returns the original
+  response to the publication workflow.
   [ADR 0028](adr/0028-github-goes-through-the-github-cli.md) explains the transport
-  and account selection. Linear implements the
+  and account selection. [ADR 0037](adr/0037-scope-github-rate-limit-pauses.md)
+  records the pause rules. Linear implements the
   Rust SDK's `Extension` trait and uses the same process adapter as locally
   installed or linked extensions.
 - **Workflows** (`source/tracking.rs`, `publication.rs`, `takeover.rs`,
@@ -1481,6 +1500,7 @@ A future server may call the same core workflow interface. Personal sync between
 - [Workspace sync through Google Drive](adr/0011-markdown-file-sync-through-google-drive.md)
 - [S3 sync storage, signed in through the AWS CLI](adr/0018-s3-sync-storage-signed-in-through-the-aws-cli.md)
 - [Grouped ticket tag choices use sync fields](adr/0034-grouped-ticket-tag-choices-use-sync-fields.md)
+- [Sync scoped tag choices and managed Attachment tags](adr/0036-sync-scoped-tag-choices-and-managed-attachment-tags.md)
 - [Sync file format](sync-file-format.md)
 
 A caller that needs retries uses the core `write` workflow with a typed write request and optional request ID. The CLI exposes the same workflow as `ticketd write --request-id ID FILE` (use `-` for standard input). For example, `{"operation":"create_ticket","title":"Investigate","project_id":null}` creates a ticket, and `{"operation":"batch","operations":[...]}` applies a batch. Results contain a `kind` and `value` (the delete result has no value). Existing individual commands remain available without retry IDs.
@@ -1840,17 +1860,17 @@ asked), and the rule for resolving a conflict by hand, where only Markdown body
 text may be edited and Automations and the ticket tag layout are taken whole from one desktop
 (`sync_commands.rs`).
 
-| Part                     | Responsibility                                                                                                                                                                                                                                                                               |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Device identity          | `device.rs` holds the device code and issues Ticket references. A ticket arriving by sync keeps the reference in its file.                                                                                                                                                                   |
-| Change capture           | `sync/capture.rs` marks the owning record of every synced change in the writing transaction, so writes from the CLI and the desktop are captured alike with no caller involvement.                                                                                                           |
-| Markdown converter       | `sync_files.rs` turns a record into its file and back, validates incoming files, and applies a record to the Workspace. It knows nothing about storage.                                                                                                                                      |
-| Merge rules              | `sync/merge.rs` is pure: the three-way field merge against the last-synced copy, set merging, and the choice of which dependency to drop from a loop. The rest are in `sync/engine.rs`: merging a record's sections by GUID, and the later refresh of a tracker's fields winning as a whole. |
-| Ticket tag vocabulary    | `sync/ticket_tags.rs` stores group order and membership as one layout and each tag's appearance separately. It projects ticket selections under the current layout and retries layout changes that overlap saved assignments.                                                                |
-| Remote storage interface | `sync/remote.rs` defines the file operations the engine needs (folders, list, download, conditional write, revisions). Its in-memory fake, `sync/fake_remote.rs`, is built only for tests.                                                                                                   |
-| Google Drive adapter     | `drive/remote.rs` implements that interface under `drive.file`, with authorization renewal, pagination, bounded retries and typed recovery states.                                                                                                                                           |
-| Version history          | `versions.rs` saves the replaced version of a ticket or Document through database triggers, for local edits and incoming sync alike, and removes versions older than 30 days when asked.                                                                                                     |
-| Workspace event log      | `events.rs` logs each committed ticket change through database triggers, with its previous and current values and actor kind; device-local, read by cursor, kept 90 days (ADR 0012).                                                                                                         |
+| Part                           | Responsibility                                                                                                                                                                                                                                                                                                                            |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Device identity                | `device.rs` holds the device code and issues Ticket references. A ticket arriving by sync keeps the reference in its file.                                                                                                                                                                                                                |
+| Change capture                 | `sync/capture.rs` marks the owning record of every synced change in the writing transaction, so writes from the CLI and the desktop are captured alike with no caller involvement.                                                                                                                                                        |
+| Markdown converter             | `sync_files.rs` turns a record into its file and back, validates incoming files, and applies a record to the Workspace. It knows nothing about storage.                                                                                                                                                                                   |
+| Merge rules                    | `sync/merge.rs` is pure: the three-way field merge against the last-synced copy, set merging, and the choice of which dependency to drop from a loop. The rest are in `sync/engine.rs`: merging a record's sections by GUID, and the later refresh of a tracker's fields winning as a whole.                                              |
+| Tag vocabulary and assignments | `sync/ticket_tags.rs` stores group order, membership and scope as one layout and each tag's appearance separately. It projects assignments under the current layout and retries layout changes that overlap saved assignments. Managed Attachment tag records use their own dirty marks and merge bases after the identity manifest runs. |
+| Remote storage interface       | `sync/remote.rs` defines the file operations the engine needs (folders, list, download, conditional write, revisions). Its in-memory fake, `sync/fake_remote.rs`, is built only for tests.                                                                                                                                                |
+| Google Drive adapter           | `drive/remote.rs` implements that interface under `drive.file`, with authorization renewal, pagination, bounded retries and typed recovery states.                                                                                                                                                                                        |
+| Version history                | `versions.rs` saves the replaced version of a ticket or Document through database triggers, for local edits and incoming sync alike, and removes versions older than 30 days when asked.                                                                                                                                                  |
+| Workspace event log            | `events.rs` logs each committed ticket change through database triggers, with its previous and current values and actor kind; device-local, read by cursor, kept 90 days (ADR 0012).                                                                                                                                                      |
 
 A captured mark names a record, not a change. The file is produced from current
 state at upload time and compared with the last-synced copy, so a mark for a

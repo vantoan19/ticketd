@@ -1428,6 +1428,48 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 (no table, column, trigger or unique index changes)
 
 ## 117
++ table attachment_tags
++ table scoped_tag_move_guards
++ column attachment_tags.attachment_id
++ column attachment_tags.tag_name
++ column scoped_tag_move_guards.collection
++ column scoped_tag_move_guards.group_id
++ column scoped_tag_move_guards.item_id
++ column scoped_tag_move_guards.receipt_id
++ column ticket_tag_groups.scope
++ trigger attachment_tag_one_value
++ trigger document_tag_one_value
++ trigger scoped_tag_move_guard_attachment_tags_delete
++ trigger scoped_tag_move_guard_attachment_tags_insert
++ trigger scoped_tag_move_guard_document_tags_delete
++ trigger scoped_tag_move_guard_document_tags_insert
++ trigger scoped_tag_move_guard_ticket_tags_delete
++ trigger scoped_tag_move_guard_ticket_tags_insert
++ trigger workspace_change_attachment_tags_DELETE
++ trigger workspace_change_attachment_tags_INSERT
++ trigger workspace_change_attachment_tags_UPDATE
+
+## 118
++ table document_tag_sync_format
++ column document_tag_sync_format.document_id
++ column sync_capture.scoped_tag_layout
++ column ticket_tag_sync_format.scoped_layout
++ column ticket_tag_sync_known_groups.scope
++ trigger document_tag_sync_format_insert
++ trigger sync_capture_attachment_tags_delete
++ trigger sync_capture_attachment_tags_insert
++ trigger sync_capture_attachment_tags_membership
++ trigger sync_capture_attachment_tags_scope
++ trigger sync_capture_document_tags_membership
++ trigger sync_capture_document_tags_scope
++ trigger sync_capture_ticket_tags_scope
++ trigger ticket_scoped_tag_format_insert
++ trigger ticket_scoped_tag_format_membership
++ trigger ticket_tag_sync_known_group_insert
++ trigger ticket_tag_sync_known_group_scope
+- trigger ticket_tag_sync_known_group
+
+## 119
 + table chat_worktrees
 + table managed_worktrees
 + column chat_worktrees.chat_id

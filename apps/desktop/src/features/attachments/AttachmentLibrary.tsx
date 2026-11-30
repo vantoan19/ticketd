@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Archive, Paperclip, Plus, Search, SearchX } from "lucide-react";
+import { Archive, File, Paperclip, Plus, Search, SearchX } from "lucide-react";
 import { FilterChip } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
@@ -18,6 +18,16 @@ import {
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
+import { GroupHeader, PagedGroupBody } from "@/components/ui/grouped-list";
+import {
+  LibraryTagFilterChips,
+  LibraryTagFilterMenu,
+} from "@/features/tags/LibraryTagControls";
+import {
+  groupLibraryRows,
+  tagOccurrence,
+} from "@/features/tags/library-tag-sections";
+import type { LibraryTagFilter } from "@/lib/api/library-tag-filter";
 import { PaneHeader, ReturnCrumb } from "@/components/ui/list-header";
 import { Pager } from "@/components/ui/pager";
 import { NavigatorSearch } from "@/components/ui/navigator";
@@ -46,6 +56,10 @@ import {
 } from "@/lib/api/attachments";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { useAvailability } from "@/features/sync-review/availability";
+import {
+  isLibraryRowTagEscape,
+  useLibraryTagDisplay,
+} from "@/features/tags/library-tags";
 import { AttachmentCleanup } from "./AttachmentCleanup";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentPicker } from "./AttachmentPicker";
@@ -90,6 +104,13 @@ type Selection = {
   anchor: string;
   stackId?: string | undefined;
   openingRow?: string | undefined;
+  contactSet?:
+    | {
+        source: AttachmentStack["source"];
+        ids?: readonly string[];
+        navigatorFilters?: string;
+      }
+    | undefined;
 } & (
   | { kind: "file"; file: Attachment; renameRequest: number }
   | { kind: "sheet"; source: AttachmentStack["source"] }
@@ -125,6 +146,9 @@ function Library({
   const [searching, setSearching] = useState(false);
   const [sort, setSort] = useState<AttachmentBrowseSort>("added");
   const [fileType, setFileType] = useState<AttachmentBrowseType>("all");
+  const [tagFilter, setTagFilter] = useState<LibraryTagFilter>();
+  const filtersKey = JSON.stringify([fileType, tagFilter]);
+  const [groupedByTag, setGroupedByTag] = useState(false);
   const [quarantined, setQuarantined] = useState(false);
   const [limit, setLimit] = useState(ATTACHMENT_PAGE);
   const [picker, setPicker] = useState(false);
@@ -140,19 +164,27 @@ function Library({
   function selectFile(
     file: Attachment,
     rename = false,
-    fromSheet?: Pick<Selection, "anchor" | "stackId">,
+    from?: Pick<Selection, "openingRow" | "stackId" | "contactSet">,
   ) {
     setSelection((previous) => ({
       kind: "file",
       file,
       anchor: file.id,
-      stackId: fromSheet?.stackId,
-      openingRow: fromSheet?.anchor,
+      ...from,
       renameRequest:
         rename && previous?.kind === "file"
           ? previous.renameRequest + 1
           : Number(rename),
     }));
+  }
+  function contactSetForStack(stack: AttachmentStack) {
+    return {
+      source: stack.source,
+      navigatorFilters: filtersKey,
+      ...((tagFilter || fileType !== "all" || searching) && {
+        ids: stack.files.map(({ attachment }) => attachment.id),
+      }),
+    };
   }
   function selectStack(stack: AttachmentStack) {
     const anchor = stack.files[0]?.attachment.id;
@@ -162,6 +194,7 @@ function Library({
         source: stack.source,
         anchor,
         stackId: stack.id,
+        contactSet: contactSetForStack(stack),
       });
   }
   function openHome(home: AttachmentHome, file: Attachment) {
@@ -188,14 +221,11 @@ function Library({
   }, []);
   const expanded = !narrow && openFiles === "expanded";
   const listShown = !selection || (!narrow && (!expanded || sheet !== null));
+  const openedContactSet = selection?.contactSet;
   const currentSet = useAttachmentHomeSet(
-    expanded ? (chosenFile?.anchor ?? null) : null,
-  );
-  const sheetSet = useAttachmentContactSheet(sheet?.source ?? null);
-  const sheetRows = sheetSet.value;
-  const sheetHome = sheetRows?.[0]?.home;
-  const setMember = currentSet.value?.find(
-    ({ attachment }) => attachment.id === selected?.id,
+    expanded && !openedContactSet && !groupedByTag
+      ? (chosenFile?.anchor ?? null)
+      : null,
   );
   const addTrigger = useRef<HTMLButtonElement>(null);
   const listPane = useRef<HTMLElement>(null);
@@ -216,7 +246,7 @@ function Library({
     returnTo.current =
       selection.kind === "sheet"
         ? [selection.stackId, selection.anchor, selection.openingRow]
-        : [selection.anchor, selection.stackId, selection.openingRow];
+        : [selection.openingRow, selection.anchor, selection.stackId];
     setSelection(null);
   }, [selection]);
   useLayoutEffect(() => {
@@ -236,7 +266,11 @@ function Library({
     const row = target
       .map((id) => id && rows.find((row) => row.dataset.id === id))
       .find(Boolean);
-    (row || search || searchTrigger.current)?.focus();
+    const matchingFile = rows.find(
+      (row) =>
+        row.dataset.attachmentId && target.includes(row.dataset.attachmentId),
+    );
+    (row || matchingFile || search || searchTrigger.current)?.focus();
   }, [selection, searchInput]);
   const closeSearch = () => {
     setSearch("");
@@ -278,7 +312,8 @@ function Library({
   const showRecent = view === "recent" && !searching && !quarantined;
   const showQuarantine = quarantined && !searching;
   const showBrowse = showRecent || showQuarantine;
-  const holdLiveChanges = listShown && (hovered || listFocused);
+  const readNavigator = listShown || groupedByTag || Boolean(openedContactSet);
+  const holdLiveChanges = !tagFilter && listShown && (hovered || listFocused);
   const {
     files: searchFiles,
     matches,
@@ -295,23 +330,31 @@ function Library({
     limit,
     refresh,
     holdLiveChanges,
-    searching && listShown,
+    searching && readNavigator,
     true,
     fileType,
+    tagFilter,
   );
   const openedHere = useAttachmentOpenTimes();
   const files = applyAttachmentOpens(searchFiles, openedHere);
   const current = useAttachmentWork(
-    showCurrent && listShown,
+    showCurrent && readNavigator,
     holdLiveChanges,
     openedHere,
     fileType,
+    tagFilter,
+    groupedByTag,
   );
-  const countRead = useFileTypeCounts(quarantined, listShown, holdLiveChanges);
+  const countRead = useFileTypeCounts(
+    quarantined,
+    readNavigator,
+    holdLiveChanges,
+    tagFilter,
+  );
   const counts = countRead.value ?? null;
   const browse = useBrowseFiles(
-    { fileType, sort, quarantined },
-    showBrowse && listShown,
+    { fileType, sort, quarantined, tagFilter },
+    showBrowse && readNavigator,
     holdLiveChanges,
     countRead.current ? counts?.[fileType] : undefined,
   );
@@ -319,7 +362,7 @@ function Library({
   // after the user leaves the list so an open file cannot jump under the pointer.
   const openOrder = useRef(new Map<string, ReadonlyMap<string, string>>());
   const filesVisible = useVisible();
-  const browseScope = `${quarantined}:${fileType}`;
+  const browseScope = JSON.stringify([quarantined, fileType, tagFilter]);
   const refreshBrowse = browse.refresh;
   useEffect(() => {
     if (
@@ -363,21 +406,78 @@ function Library({
       })) ?? [],
     [matches, openedHere],
   );
+  const flattenedSearchStacks = new Map<string, AttachmentStack>();
+  const searchWorkEntries = searchEntries.flatMap<AttachmentListEntry>(
+    (entry) => {
+      if ((!tagFilter && fileType === "all") || entry.files.length >= 4)
+        return [entry];
+      for (const { attachment } of entry.files)
+        flattenedSearchStacks.set(attachment.id, entry);
+      return [...entry.files];
+    },
+  );
   const searchTotal = matches
     ? matches.names_count + matches.work_count
     : undefined;
   const hasSearchFiles = Boolean(searchTotal);
+  const navigatorEntries: readonly AttachmentListEntry[] = showCurrent
+    ? [
+        ...current.groups.flatMap(({ entries }) => entries),
+        ...current.finishedEntries,
+      ]
+    : showRecent
+      ? recentGroups.flatMap(({ entries }) => entries)
+      : searching
+        ? searchEntries
+        : [];
+  const navigatorFiltersChanged =
+    openedContactSet?.navigatorFilters !== undefined &&
+    openedContactSet.navigatorFilters !== filtersKey;
+  // Read the same members the current navigator stack is showing. A set
+  // opened through Home has no navigator origin and keeps its full order.
+  const followsStack =
+    openedContactSet?.navigatorFilters !== undefined &&
+    (navigatorFiltersChanged || openedContactSet.ids !== undefined);
+  const currentStack = followsStack
+    ? navigatorEntries.find(
+        (entry): entry is AttachmentStack =>
+          "files" in entry && entry.id === selection?.stackId,
+      )
+    : undefined;
+  const missingStack = followsStack && !currentStack;
+  const contactSet =
+    currentStack && openedContactSet
+      ? {
+          ...openedContactSet,
+          ids: currentStack.files.map(({ attachment }) => attachment.id),
+        }
+      : openedContactSet;
+  const sheetSet = useAttachmentContactSheet(
+    missingStack ? null : (sheet?.source ?? contactSet?.source ?? null),
+    contactSet?.ids,
+  );
+  const loadingStack = showCurrent
+    ? (!current.work && !current.failure) ||
+      (current.finished.open &&
+        !current.finished.loaded &&
+        !current.finished.failure)
+    : showBrowse
+      ? !browse.loaded && !browse.failure
+      : !known && !error;
+  const sheetRows = missingStack
+    ? loadingStack
+      ? undefined
+      : []
+    : sheetSet.value;
+  const sheetHome = sheetRows?.[0]?.home;
+  const walkFileExcluded =
+    walkFile &&
+    sheetRows &&
+    !sheetRows.some(({ attachment }) => attachment.id === walkFile.id);
+  if (walkFile && (!sheet || walkFileExcluded)) setWalkFile(null);
   function selectSheetTile(file: Attachment) {
     if (!sheet) return;
-    const entries: readonly AttachmentListEntry[] = showCurrent
-      ? [
-          ...current.groups.flatMap(({ entries }) => entries),
-          ...current.finishedEntries,
-        ]
-      : showRecent
-        ? recentGroups.flatMap(({ entries }) => entries)
-        : searchEntries;
-    const stack = entries.find(
+    const stack = navigatorEntries.find(
       (entry): entry is AttachmentStack =>
         "files" in entry &&
         entry.files.some(({ attachment }) => attachment.id === file.id),
@@ -385,8 +485,9 @@ function Library({
     const stackId = stack?.id ?? sheet.stackId;
     if (stackId) current.folds.setOpen(stackId, true);
     selectFile(file, false, {
-      anchor: sheet.openingRow ?? sheet.anchor,
+      openingRow: sheet.openingRow,
       stackId: sheet.stackId ?? stackId,
+      contactSet: contactSet ?? { source: sheet.source },
     });
   }
   const hasCurrentFiles = Boolean(
@@ -395,6 +496,7 @@ function Library({
   );
   const libraryEmpty =
     fileType === "all" &&
+    !tagFilter &&
     !quarantined &&
     (showCurrent
       ? current.work !== null && !hasCurrentFiles
@@ -405,13 +507,54 @@ function Library({
           !hasSearchFiles &&
           files.length === 0 &&
           answered.search.trim() === "");
-  const visibleFiles = showCurrent
-    ? current.visibleFiles
-    : showBrowse
-      ? browseFiles
-      : matches
-        ? [...searchNames, ...searchEntries.flatMap((entry) => entry.files)]
-        : files;
+  const visibleFiles: (AttachmentSearchResult | AttachmentBrowseRow)[] =
+    showCurrent
+      ? groupedByTag
+        ? [
+            ...current.groups.flatMap(({ files }) => files),
+            ...current.finished.rows,
+            ...current.unused.rows,
+          ]
+        : current.visibleFiles
+      : showBrowse
+        ? browseFiles
+        : matches
+          ? [...searchNames, ...searchEntries.flatMap((entry) => entry.files)]
+          : files;
+  const tagDisplay = useLibraryTagDisplay(
+    "files",
+    readNavigator &&
+      (groupedByTag ||
+        Boolean(tagFilter) ||
+        visibleFiles.some((row) => Boolean(row.tags?.length))),
+  );
+  const tagSections = groupedByTag
+    ? groupLibraryRows(
+        visibleFiles,
+        (row) => row.attachment.id,
+        tagDisplay.vocabulary?.tags.map(({ name }) => name) ?? [],
+      )
+    : null;
+  const tagOccurrences = tagSections?.groups.flatMap(({ key, items }) =>
+    current.folds.isOpen(key)
+      ? items.map((row) => ({
+          row,
+          id: tagOccurrence(key, row.attachment.id),
+        }))
+      : [],
+  );
+  const previewSet = contactSet
+    ? sheetRows
+    : tagOccurrences
+      ? [
+          ...new Map(
+            tagOccurrences.map(({ row }) => [row.attachment.id, row]),
+          ).values(),
+        ]
+      : currentSet.value;
+  const setMember = previewSet?.find(
+    ({ attachment }) => attachment.id === selected?.id,
+  );
   const availability = useAvailability(
     visibleFiles
       .filter(({ attachment }) => attachment.kind === "local_snapshot")
@@ -425,23 +568,32 @@ function Library({
       state !== "downloading"
     );
   };
-  const visibleIds = showCurrent
-    ? current.visibleIds
-    : showRecent && sort === "added"
-      ? recentGroups.flatMap(({ entries }) =>
-          attachmentEntryIds(entries, current.folds.isOpen),
-        )
-      : searching && matches
-        ? attachmentEntryIds(
-            [...searchNames, ...searchEntries],
-            searchFolds.isOpen,
+  const visibleIds = tagSections
+    ? tagSections.groups.flatMap(({ key, items }) => [
+        `group:${key}`,
+        ...(current.folds.isOpen(key)
+          ? items.map(({ attachment }) => tagOccurrence(key, attachment.id))
+          : []),
+      ])
+    : showCurrent
+      ? current.visibleIds
+      : showRecent && sort === "added"
+        ? recentGroups.flatMap(({ entries }) =>
+            attachmentEntryIds(entries, current.folds.isOpen),
           )
-        : visibleFiles.map(({ attachment }) => attachment.id);
+        : searching && matches
+          ? attachmentEntryIds(
+              [...searchNames, ...searchWorkEntries],
+              searchFolds.isOpen,
+            )
+          : visibleFiles.map(({ attachment }) => attachment.id);
   const roving = useGroupedListFocus(
     list,
     visibleIds,
     "attachments-move",
-    selected?.id ?? sheet?.stackId,
+    tagOccurrences
+      ? tagOccurrences.find(({ row }) => row.attachment.id === selected?.id)?.id
+      : (selected?.id ?? sheet?.stackId),
   );
   function restore(file: Attachment) {
     void attachments
@@ -527,6 +679,10 @@ function Library({
     setFileType(next);
     setLimit(ATTACHMENT_PAGE);
   };
+  const chooseTagFilter = (next: LibraryTagFilter | undefined) => {
+    setTagFilter(next);
+    setLimit(ATTACHMENT_PAGE);
+  };
   const leaveQuarantine = () => {
     if (searching) closeSearch();
     setQuarantined(false);
@@ -557,8 +713,8 @@ function Library({
         ) : undefined
       }
       actions={
-        !searching && (
-          <>
+        <>
+          {!searching && (
             <IconButton
               ref={searchTrigger}
               size="icon-compact"
@@ -569,6 +725,28 @@ function Library({
             >
               <Search />
             </IconButton>
+          )}
+          {(!libraryEmpty || searching) && (
+            <LibraryTagFilterMenu
+              collection="files"
+              filter={tagFilter}
+              onChange={chooseTagFilter}
+              fileTypes={{
+                options: Object.entries(FILE_TYPE_LABELS).map(
+                  ([value, label]) => ({ value, label, icon: <File /> }),
+                ),
+                selected: fileType,
+                onSelect: (value) => {
+                  const next = (
+                    Object.keys(FILE_TYPE_LABELS) as AttachmentBrowseType[]
+                  ).find((type) => type === value);
+                  if (next) chooseType(next);
+                },
+                onClear: () => chooseType("all"),
+              }}
+            />
+          )}
+          {!searching && (
             <IconButton
               size="icon-compact"
               label="Add files"
@@ -579,30 +757,42 @@ function Library({
             >
               <Plus aria-hidden="true" />
             </IconButton>
-            {(!libraryEmpty ||
-              openSettings ||
-              Boolean(counts?.quarantined)) && (
-              <AttachmentLibraryMenu
-                sort={sort}
-                fileType={fileType}
-                counts={counts}
-                unusedCount={
-                  fileType === "all" ? current.unusedTotal : undefined
-                }
-                onSort={(order) => {
-                  setSort(order);
-                  if (!quarantined) setView("recent");
-                }}
-                onType={chooseType}
-                onCleanup={libraryEmpty ? undefined : () => setCleanup(true)}
-                onQuarantine={() => setQuarantined(true)}
-                onSettings={
-                  openSettings ? () => openSettings("files") : undefined
-                }
-              />
-            )}
-          </>
-        )
+          )}
+          {(!libraryEmpty ||
+            searching ||
+            openSettings ||
+            Boolean(counts?.quarantined)) && (
+            <AttachmentLibraryMenu
+              grouping={{
+                grouped: groupedByTag,
+                onChange: (next) => {
+                  setGroupedByTag(next);
+                  if (next && sheet?.contactSet) closePreview();
+                },
+                defaultLabel: showCurrent
+                  ? "Group by Plan"
+                  : showRecent && sort === "added"
+                    ? "Group by date"
+                    : "Default grouping",
+              }}
+              displayOnly={searching}
+              sort={sort}
+              fileType={fileType}
+              counts={counts}
+              unusedCount={fileType === "all" ? current.unusedTotal : undefined}
+              onSort={(order) => {
+                setSort(order);
+                if (!quarantined) setView("recent");
+              }}
+              onType={chooseType}
+              onCleanup={libraryEmpty ? undefined : () => setCleanup(true)}
+              onQuarantine={() => setQuarantined(true)}
+              onSettings={
+                openSettings ? () => openSettings("files") : undefined
+              }
+            />
+          )}
+        </>
       }
     >
       {!searching && !quarantined && (
@@ -626,19 +816,30 @@ function Library({
   const renderRow = (
     row: AttachmentSearchResult | AttachmentBrowseRow,
     homeInSet = false,
+    stack?: AttachmentStack,
+    section?: { key: string; tag?: string | undefined },
   ) => {
     const file = row.attachment;
+    const occurrenceId = section && tagOccurrence(section.key, file.id);
+    const from = stack
+      ? { stackId: stack.id, contactSet: contactSetForStack(stack) }
+      : occurrenceId
+        ? { openingRow: occurrenceId }
+        : undefined;
     return (
       <AttachmentRow
-        key={file.id}
+        key={occurrenceId ?? file.id}
         row={row}
+        tags={tagDisplay.tagsFor(row.tags ?? [])}
+        {...(section?.tag && { sectionTag: section.tag })}
+        {...(occurrenceId && { occurrenceId })}
         homeInSet={homeInSet}
         availability={availability.of(file.id)}
         availabilityKnown={availability.known}
         open={selected?.id === file.id}
-        roving={roving.item(file.id)}
-        onOpen={() => selectFile(file)}
-        onRename={() => selectFile(file, true)}
+        roving={roving.item(occurrenceId ?? file.id)}
+        onOpen={() => selectFile(file, false, from)}
+        onRename={() => selectFile(file, true, from)}
         menu={fileActions(file, false)}
         query={searching ? query : ""}
       />
@@ -657,6 +858,13 @@ function Library({
       icon={<Archive />}
       title={quarantineCopy.title}
       description={quarantineCopy.sentence}
+    />
+  );
+  const emptyFiltered = (
+    <EmptyState
+      icon={<SearchX />}
+      title="No matching files"
+      description="Change or clear a filter."
     />
   );
   const emptyType = (
@@ -686,7 +894,7 @@ function Library({
       body = <FailureState failure={current.failure} onRetry={current.retry} />;
     else if (!current.work) body = loadingFiles;
     else if (libraryEmpty) body = empty;
-    else if (!hasCurrentFiles) body = emptyType;
+    else if (!hasCurrentFiles) body = tagFilter ? emptyFiltered : emptyType;
     else
       body = (
         <AttachmentWorkList
@@ -712,7 +920,7 @@ function Library({
       body = <FailureState failure={browse.failure} onRetry={browse.retry} />;
     else if (!browse.loaded) body = loadingFiles;
     else if (libraryEmpty) body = empty;
-    else if (!browseFiles.length) body = emptyType;
+    else if (!browseFiles.length) body = tagFilter ? emptyFiltered : emptyType;
     else
       body = (
         <>
@@ -746,7 +954,11 @@ function Library({
       body = <FailureState failure={browse.failure} onRetry={browse.retry} />;
     else if (!browse.loaded) body = loadingFiles;
     else if (!browseFiles.length)
-      body = fileType === "all" ? emptyQuarantine : emptyType;
+      body = tagFilter
+        ? emptyFiltered
+        : fileType === "all"
+          ? emptyQuarantine
+          : emptyType;
     else
       body = (
         <>
@@ -769,6 +981,7 @@ function Library({
           onClearSearch={closeSearch}
         />
       );
+    else if (tagFilter) body = emptyFiltered;
     else if (quarantined && fileType === "all") body = emptyQuarantine;
     else body = emptyType;
   } else
@@ -800,11 +1013,17 @@ function Library({
                   In tickets and Plans <Count>{matches.work_count}</Count>
                 </h2>
                 <AttachmentListRows
-                  entries={searchEntries}
+                  entries={searchWorkEntries}
                   folds={searchFolds}
                   label="Matching work"
                   item={roving.item}
-                  renderRow={renderRow}
+                  renderRow={(row, homeInSet, stack) =>
+                    renderRow(
+                      row,
+                      homeInSet,
+                      stack ?? flattenedSearchStacks.get(row.attachment.id),
+                    )
+                  }
                   isThumbnailAvailable={isThumbnailAvailable}
                   onSelectStack={selectStack}
                   selectedStackId={sheet?.stackId}
@@ -832,6 +1051,84 @@ function Library({
         )}
       </>
     );
+  const scopeKnown = showCurrent
+    ? current.work !== null
+    : showBrowse
+      ? browse.loaded
+      : known;
+  const resultCount =
+    showCurrent && current.work
+      ? current.work.current + current.finishedCount + current.unusedCount
+      : showBrowse && countRead.current
+        ? counts?.[fileType]
+        : searchTotal;
+  if (tagSections && scopeKnown) {
+    const total = resultCount ?? tagSections.total;
+    const partial =
+      resultCount === undefined && (showBrowse ? browse.more > 0 : more);
+    body = (
+      <section aria-label="Files grouped by tag">
+        <div
+          className="attachment-chip-row text-xs text-muted-foreground"
+          role="status"
+        >
+          {total} {total === 1 ? "file" : "files"}
+          {partial ? " shown" : ""}
+        </div>
+        {total === 0 && emptyFiltered}
+        {tagSections.groups.map((section) => {
+          const open = current.folds.isOpen(section.key);
+          return (
+            <div key={section.key}>
+              <GroupHeader
+                label={section.label}
+                count={section.items.length}
+                open={open}
+                onOpenChange={(next) =>
+                  current.folds.setOpen(section.key, next)
+                }
+                roving={roving.item(`group:${section.key}`)}
+              />
+              {open && (
+                <ul className="attachment-rows" aria-label={section.label}>
+                  {section.items.map((row) =>
+                    renderRow(row, false, undefined, section),
+                  )}
+                </ul>
+              )}
+            </div>
+          );
+        })}
+        {browsePager}
+        {showCurrent && (
+          <>
+            <PagedGroupBody
+              page={current.finished}
+              noun="finished files"
+              loading={loadingFiles}
+            >
+              {() => null}
+            </PagedGroupBody>
+            <PagedGroupBody
+              page={current.unused}
+              noun="unused files"
+              loading={loadingFiles}
+            >
+              {() => null}
+            </PagedGroupBody>
+          </>
+        )}
+        {searching && more && (
+          <Pager
+            more={ATTACHMENT_PAGE}
+            noun="files"
+            loading={pending}
+            onMore={() => setLimit((value) => value + ATTACHMENT_PAGE)}
+          />
+        )}
+      </section>
+    );
+  }
   const staleFailure = showCurrent
     ? current.work && current.failure
     : filePage
@@ -849,6 +1146,7 @@ function Library({
       onKeyDownCapture={(event) => {
         if (
           event.key === "Escape" &&
+          !isLibraryRowTagEscape(event.target) &&
           searching &&
           listShown &&
           !(
@@ -862,6 +1160,11 @@ function Library({
         }
       }}
       onKeyDown={(event) => {
+        if (
+          event.defaultPrevented ||
+          (event.key === "Escape" && isLibraryRowTagEscape(event.target))
+        )
+          return;
         if (
           event.target instanceof HTMLElement &&
           event.target.closest("[role='dialog'], [role='menu']")
@@ -910,14 +1213,26 @@ function Library({
         }}
       >
         {header}
-        {fileType !== "all" && (
-          <div className="attachment-chip-row">
-            <FilterChip
-              dimension="Type"
-              value={FILE_TYPE_LABELS[fileType]}
-              removeLabel={`Remove filter ${FILE_TYPE_LABELS[fileType]}`}
-              onRemove={() => chooseType("all")}
-            />
+        {(fileType !== "all" || tagFilter) && (
+          <div
+            className="attachment-chip-row flex-wrap"
+            aria-label="Applied filters"
+          >
+            {fileType !== "all" && (
+              <FilterChip
+                dimension="Type"
+                value={FILE_TYPE_LABELS[fileType]}
+                removeLabel={`Remove filter ${FILE_TYPE_LABELS[fileType]}`}
+                onRemove={() => chooseType("all")}
+              />
+            )}
+            {tagFilter && (
+              <LibraryTagFilterChips
+                filter={tagFilter}
+                vocabulary={tagDisplay.vocabulary}
+                onChange={chooseTagFilter}
+              />
+            )}
           </div>
         )}
         <div className="attachment-list-scroll" ref={list}>
@@ -953,6 +1268,9 @@ function Library({
                   : sheet.source
               }
               rows={sheetRows}
+              {...(missingStack && {
+                emptyTitle: "This stack is no longer in the results",
+              })}
               failure={sheetSet.failure}
               onRetry={sheetSet.retry}
               onBack={closePreview}
@@ -977,7 +1295,9 @@ function Library({
                         ),
                     }
               }
-              initialHome={setMember?.home}
+              initialHome={
+                setMember && "home" in setMember ? setMember.home : undefined
+              }
               onOpenHome={(home) => openHome(home, selected)}
               onOpenPlan={onOpenPlan}
               notice={
@@ -990,10 +1310,12 @@ function Library({
                 )
               }
               browse={
-                currentSet.value && (!currentSet.failure || setMember)
+                (expanded || contactSet?.ids || groupedByTag) &&
+                previewSet &&
+                (!currentSet.failure || setMember)
                   ? {
                       files: setMember
-                        ? currentSet.value.map(({ attachment }) =>
+                        ? previewSet.map(({ attachment }) =>
                             attachment.id === selected.id
                               ? selected
                               : attachment,
@@ -1024,13 +1346,15 @@ function Library({
           )}
         </section>
       )}
-      {walkFile && sheetRows && (
+      {sheet && walkFile && !walkFileExcluded && (
         <AttachmentPreview
           target={{ id: walkFile.id, initial: walkFile }}
-          browse={{
-            files: sheetRows.map(({ attachment }) => attachment),
-            onSelect: setWalkFile,
-          }}
+          {...(sheetRows && {
+            browse: {
+              files: sheetRows.map(({ attachment }) => attachment),
+              onSelect: setWalkFile,
+            },
+          })}
           onClose={() => setWalkFile(null)}
         />
       )}

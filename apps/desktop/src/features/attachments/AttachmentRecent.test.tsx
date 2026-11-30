@@ -124,7 +124,7 @@ test("Recent puts same-day files from one home in a stack under local day headin
 
 async function filesMenu() {
   const trigger = await screen.findByRole("button", {
-    name: "More library actions",
+    name: "Display",
   });
   fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
   return screen.findByRole("menu");
@@ -204,10 +204,14 @@ test("the Files menu counts types and clears its one Type chip", async () => {
         video: 0,
         quarantined: 0,
       };
-    if (command === "browse_attachments")
-      return args && "fileType" in args && args.fileType === "pdfs"
-        ? [pdf]
-        : [pdf, archive];
+    if (command === "browse_attachments") return [pdf, archive];
+    if (
+      command === "attachment_stack_page" &&
+      args &&
+      "fileType" in args &&
+      args.fileType === "pdfs"
+    )
+      return { rows: [pdf], next_offset: null };
     return bridgeDefault(command);
   });
 

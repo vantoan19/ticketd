@@ -395,7 +395,7 @@ impl Workspace {
             sql.push_str(
                 " AND EXISTS (
                     SELECT 1 FROM ticket_tag_groups g, json_each(?) choice
-                    WHERE g.id = ? AND choice.value IS (
+                    WHERE g.id = ? AND (g.scope & 1) <> 0 AND choice.value IS (
                         SELECT tag.id FROM ticket_tags tt
                         JOIN ticket_tag_definitions tag ON tag.tag_name = tt.tag_name
                         WHERE tt.ticket_id = t.id AND tag.group_id = g.id
