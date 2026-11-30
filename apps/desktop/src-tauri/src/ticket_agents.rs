@@ -575,7 +575,7 @@ mod tests {
 
         let found = requests(&chat(), &live, &records, &tracker);
 
-        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found.len(), 1);
         assert_eq!(
             found
                 .get(&Some("sa-tests".to_owned()))
