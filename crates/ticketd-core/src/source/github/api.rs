@@ -64,13 +64,15 @@ pub(crate) enum RequestError {
     Source(SourceError),
     SharedRateLimit(u64),
     CombinedRateLimit { primary: u64, shared: u64 },
+    LocalPrimaryRateLimit { primary: u64, shared: Option<u64> },
 }
 
 impl RequestError {
     // A PR hold can persist the credential's primary reset. The shared pause stays in Api.
     pub(crate) fn into_credential_error(self) -> SourceError {
         match self {
-            Self::CombinedRateLimit { primary, .. } => SourceError::RateLimited {
+            Self::CombinedRateLimit { primary, .. }
+            | Self::LocalPrimaryRateLimit { primary, .. } => SourceError::RateLimited {
                 retry_after_secs: Some(primary),
             },
             error => error.into(),
@@ -93,6 +95,9 @@ impl From<RequestError> for SourceError {
             },
             RequestError::CombinedRateLimit { primary, shared } => Self::RateLimited {
                 retry_after_secs: Some(primary.max(shared)),
+            },
+            RequestError::LocalPrimaryRateLimit { primary, shared } => Self::RateLimited {
+                retry_after_secs: Some(primary.max(shared.unwrap_or(0))),
             },
         }
     }
@@ -351,7 +356,8 @@ impl Api {
                 .with_detail(error)
             })?;
             let graphql_limit = graphql_rate_limit(&response, operation);
-            if request_is_limited(&response) || graphql_limit.is_some() {
+            let provider_limited = request_is_limited(&response) || graphql_limit.is_some();
+            let (primary, shared) = if provider_limited {
                 let primary = (response.header("x-ratelimit-remaining") == Some("0")).then(|| {
                     primary_reset_after(&response)
                         .unwrap_or(RATE_LIMIT_FALLBACK)
@@ -364,25 +370,38 @@ impl Api {
                         .is_some_and(|message| is_secondary_limit(&message.to_ascii_lowercase()));
                 let shared = (primary.is_none() || secondary)
                     .then(|| retry_after.unwrap_or(RATE_LIMIT_FALLBACK).max(1));
-                if let Ok(mut state) = self.state.lock() {
-                    let limits = state.limits.entry(bucket.clone()).or_default();
-                    let now = Instant::now();
-                    if let Some(reset) =
-                        primary.and_then(|seconds| now.checked_add(Duration::from_secs(seconds)))
-                    {
-                        limits
-                            .primary
-                            .entry(fingerprint)
-                            .and_modify(|until| *until = (*until).max(reset))
-                            .or_insert(reset);
-                    }
-                    if let Some(retry) =
-                        shared.and_then(|seconds| now.checked_add(Duration::from_secs(seconds)))
-                    {
-                        // The secondary pause belongs to the host and bucket in this process.
-                        limits.shared = limits.shared.max(Some(retry));
-                    }
+                (primary, shared)
+            } else if (200..300).contains(&response.status) || response.status == 304 {
+                // A successful response can spend the last of the credential's primary quota.
+                (
+                    primary_reset_after(&response).filter(|seconds| *seconds > 0),
+                    None,
+                )
+            } else {
+                (None, None)
+            };
+            if (primary.is_some() || shared.is_some())
+                && let Ok(mut state) = self.state.lock()
+            {
+                let limits = state.limits.entry(bucket.clone()).or_default();
+                let now = Instant::now();
+                if let Some(reset) =
+                    primary.and_then(|seconds| now.checked_add(Duration::from_secs(seconds)))
+                {
+                    limits
+                        .primary
+                        .entry(fingerprint)
+                        .and_modify(|until| *until = (*until).max(reset))
+                        .or_insert(reset);
                 }
+                if let Some(retry) =
+                    shared.and_then(|seconds| now.checked_add(Duration::from_secs(seconds)))
+                {
+                    // The secondary pause belongs to the host and bucket in this process.
+                    limits.shared = limits.shared.max(Some(retry));
+                }
+            }
+            if provider_limited {
                 rate_limit_result(primary, shared)?;
             }
             if response.status == 304 {
@@ -441,8 +460,13 @@ impl Api {
             });
             if let Some(limits) = state.limits.get(bucket) {
                 let seconds = |until: Instant| retry_seconds(until.duration_since(now));
-                let primary = limits.primary.get(fingerprint).copied().map(seconds);
-                return rate_limit_result(primary, limits.shared.map(seconds));
+                let shared = limits.shared.map(seconds);
+                if let Some(primary) = limits.primary.get(fingerprint).copied().map(seconds) {
+                    return Err(RequestError::LocalPrimaryRateLimit { primary, shared });
+                }
+                if let Some(shared) = shared {
+                    return Err(RequestError::SharedRateLimit(shared));
+                }
             }
         }
         Ok(())
@@ -517,6 +541,22 @@ mod tests {
 
     fn credential(_: &str, _: Option<&str>, _: Duration) -> Result<Secret, SourceError> {
         Ok(Secret::new("fixture-token"))
+    }
+
+    fn epoch_seconds() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    }
+
+    fn remaining_seconds(
+        until: Instant,
+        before: Instant,
+        after: Instant,
+    ) -> std::ops::RangeInclusive<u64> {
+        retry_seconds(until.saturating_duration_since(after))
+            ..=retry_seconds(until.saturating_duration_since(before))
     }
 
     #[test]
@@ -713,7 +753,7 @@ mod tests {
                 "https://api.github.com/repos/o/r/issues",
                 Operation::Write
             ),
-            Err(RequestError::Source(SourceError::RateLimited { .. }))
+            Err(RequestError::LocalPrimaryRateLimit { shared: None, .. })
         ));
         assert_eq!(calls.load(Ordering::Relaxed), 1);
         assert!(
@@ -736,13 +776,82 @@ mod tests {
     }
 
     #[test]
+    fn a_successful_last_page_pauses_its_credential_after_returning_the_page() {
+        const FIRST_PAGE: &[u8] = br#"{"data":{"node":{"pageInfo":{"hasNextPage":true}}}}"#;
+        const LAST_PAGE: &[u8] = br#"{"data":{"node":{"pageInfo":{"hasNextPage":false}}}}"#;
+        let primary_reset = epoch_seconds() + 600;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let budget = Arc::new(AtomicUsize::new(0));
+        let spent = budget.clone();
+        let api = Api::new(
+            |_, account, _| Ok(Secret::new(account.unwrap_or("selected-fixture-token"))),
+            move |_: &HttpRequest| {
+                let (remaining, body) = match counted.fetch_add(1, Ordering::Relaxed) {
+                    0 | 2 => ("1", FIRST_PAGE),
+                    1 => ("0", LAST_PAGE),
+                    _ => panic!("unexpected GraphQL request"),
+                };
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: [
+                        ("x-ratelimit-remaining".into(), remaining.into()),
+                        ("x-ratelimit-reset".into(), primary_reset.to_string()),
+                    ]
+                    .into(),
+                    body: body.to_vec(),
+                })
+            },
+        )
+        .with_request_budget(move |_| {
+            spent.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        });
+        let host = "github.com";
+        let endpoint = "https://api.github.com/graphql";
+        let selected = api.for_workflow(host).unwrap();
+        let other = api
+            .for_account(Some("other-fixture-token"))
+            .for_workflow(host)
+            .unwrap();
+        let request =
+            |api: &Api| api.request(host, endpoint, Operation::GraphQl, Some(b"{}"), None);
+        assert_eq!(request(&selected).unwrap().body, FIRST_PAGE);
+
+        let wall_before = epoch_seconds();
+        let before = Instant::now();
+        assert_eq!(request(&selected).unwrap().body, LAST_PAGE);
+        let after = Instant::now();
+        let wall_after = epoch_seconds();
+        let until = api
+            .retry_until(
+                host,
+                endpoint,
+                Operation::GraphQl,
+                selected.credential_fingerprint().as_ref(),
+            )
+            .unwrap();
+        let earliest = before + Duration::from_secs(primary_reset.saturating_sub(wall_after));
+        let latest = after + Duration::from_secs(primary_reset.saturating_sub(wall_before));
+        assert!((earliest..=latest).contains(&until));
+
+        let before = Instant::now();
+        let paused = request(&selected);
+        let after = Instant::now();
+        assert!(matches!(
+            paused,
+            Err(RequestError::LocalPrimaryRateLimit { primary, shared: None })
+                if remaining_seconds(until, before, after).contains(&primary)
+        ));
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        assert_eq!(budget.load(Ordering::Relaxed), 2);
+        assert_eq!(request(&other).unwrap().body, FIRST_PAGE);
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+        assert_eq!(budget.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
     fn a_combined_rate_limit_tracks_shared_retry_and_primary_reset() {
-        let epoch_seconds = || {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs()
-        };
         let primary_reset = epoch_seconds() + 600;
         let calls = Arc::new(AtomicUsize::new(0));
         let counted = calls.clone();
@@ -785,10 +894,14 @@ mod tests {
         };
         let primary_seconds = || primary_reset.saturating_sub(epoch_seconds()).max(1);
         let most_seconds = primary_seconds();
-        let initial = request(&selected).map_err(SourceError::from);
+        let initial = request(&selected);
         let expected = primary_seconds()..=most_seconds;
         assert!(matches!(
-            initial,
+            &initial,
+            Err(RequestError::CombinedRateLimit { primary, shared: 30 }) if expected.contains(primary)
+        ));
+        assert!(matches!(
+            initial.map_err(SourceError::from),
             Err(SourceError::RateLimited {
                 retry_after_secs: Some(seconds),
             }) if expected.contains(&seconds)
@@ -801,10 +914,6 @@ mod tests {
             let fingerprint = selected.credential_fingerprint().unwrap();
             (limits.primary[&fingerprint], limits.shared.unwrap())
         };
-        let remaining = |until: Instant, before, after| {
-            retry_seconds(until.saturating_duration_since(after))
-                ..=retry_seconds(until.saturating_duration_since(before))
-        };
         let unbound = api
             .clone()
             .with_request_budget(|_| panic!("a paused request must not spend its budget"));
@@ -813,9 +922,9 @@ mod tests {
         let after = Instant::now();
         assert!(matches!(
             combined,
-            Err(RequestError::CombinedRateLimit { primary, shared })
-                if remaining(primary_until, before, after).contains(&primary)
-                    && remaining(shared_until, before, after).contains(&shared)
+            Err(RequestError::LocalPrimaryRateLimit { primary, shared: Some(shared) })
+                if remaining_seconds(primary_until, before, after).contains(&primary)
+                    && remaining_seconds(shared_until, before, after).contains(&shared)
         ));
         let before = Instant::now();
         let shared = request(&other);
@@ -823,7 +932,7 @@ mod tests {
         assert!(matches!(
             shared,
             Err(RequestError::SharedRateLimit(seconds))
-                if remaining(shared_until, before, after).contains(&seconds)
+                if remaining_seconds(shared_until, before, after).contains(&seconds)
         ));
         assert_eq!(calls.load(Ordering::Relaxed), 1);
 
@@ -837,7 +946,7 @@ mod tests {
         assert!(request(&other).is_ok());
         assert!(matches!(
             request(&selected),
-            Err(RequestError::Source(SourceError::RateLimited { .. }))
+            Err(RequestError::LocalPrimaryRateLimit { shared: None, .. })
         ));
         assert_eq!(calls.load(Ordering::Relaxed), 2);
     }
@@ -888,7 +997,7 @@ mod tests {
         assert!(request(Some("other")).is_ok());
         assert!(matches!(
             request(None),
-            Err(RequestError::Source(SourceError::RateLimited { .. }))
+            Err(RequestError::LocalPrimaryRateLimit { shared: None, .. })
         ));
         assert_eq!(calls.load(Ordering::Relaxed), 2);
     }

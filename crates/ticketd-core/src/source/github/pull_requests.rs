@@ -341,11 +341,12 @@ impl GithubConnector {
                 deadline,
             ) {
                 Ok(response) => response,
-                // Provider-wide failures must reach the refresh coordinator so
+                // Source failures and rate limits must reach the refresh coordinator so
                 // it can preserve or revoke the last observation and back off.
                 Err(
                     error @ (RequestError::SharedRateLimit(_)
-                    | RequestError::CombinedRateLimit { .. }),
+                    | RequestError::CombinedRateLimit { .. }
+                    | RequestError::LocalPrimaryRateLimit { .. }),
                 ) => {
                     return Err(error);
                 }

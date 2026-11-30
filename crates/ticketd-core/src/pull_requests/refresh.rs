@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex, OnceLock, PoisonError, TryLockError, Weak},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use chrono::{DateTime, TimeDelta, Utc};
@@ -22,8 +22,8 @@ use crate::{
 };
 
 // Pace PR reads across tickets, while allowing a small burst when a ticket opens.
-const REQUEST_SPACING: TimeDelta = TimeDelta::seconds(3);
-const BURST: i32 = 4;
+const REQUEST_SPACING: Duration = Duration::from_secs(3);
+const BURST: u32 = 4;
 const VERIFICATION_RETRY_INTERVAL: TimeDelta = TimeDelta::minutes(1);
 
 type Fingerprint = [u8; 32];
@@ -70,8 +70,9 @@ enum Trigger {
 }
 
 pub(crate) struct GithubPullRequestRefresher {
-    clock: Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>,
-    budgets: Arc<Mutex<HashMap<Fingerprint, DateTime<Utc>>>>,
+    clock: Box<dyn Fn() -> DateTime<Utc> + Send + Sync>,
+    budget_clock: Arc<dyn Fn() -> Instant + Send + Sync>,
+    budgets: Arc<Mutex<HashMap<Fingerprint, Instant>>>,
     started_at: DateTime<Utc>,
     controls: Mutex<Controls>,
     #[cfg(test)]
@@ -82,12 +83,22 @@ impl GithubPullRequestRefresher {
     pub(crate) fn new(clock: impl Fn() -> DateTime<Utc> + Send + Sync + 'static) -> Self {
         Self {
             started_at: clock(),
-            clock: Arc::new(clock),
+            clock: Box::new(clock),
+            budget_clock: Arc::new(Instant::now),
             budgets: Arc::default(),
             controls: Mutex::default(),
             #[cfg(test)]
             on_ticket_cache_read: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_budget_clock(
+        mut self,
+        clock: impl Fn() -> Instant + Send + Sync + 'static,
+    ) -> Self {
+        self.budget_clock = Arc::new(clock);
+        self
     }
 
     pub(super) fn shared() -> &'static Self {
@@ -244,16 +255,16 @@ impl GithubPullRequestRefresher {
         })
     }
 
-    fn has_budget(&self, fingerprint: Fingerprint, requests: i32) -> bool {
+    fn has_budget(&self, fingerprint: Fingerprint, requests: u32) -> bool {
         let budgets = self.budgets.lock().unwrap_or_else(PoisonError::into_inner);
-        let now = self.now();
+        let now = (self.budget_clock)();
         budgets
             .get(&fingerprint)
             .is_none_or(|next| *next <= now + REQUEST_SPACING * (BURST - requests))
     }
 
     fn with_budget(&self, github: GithubConnector, fingerprint: Fingerprint) -> GithubConnector {
-        let clock = Arc::clone(&self.clock);
+        let clock = Arc::clone(&self.budget_clock);
         let budgets = Arc::clone(&self.budgets);
         github.with_pull_request_budget(move |stop| {
             let wait = {
@@ -261,14 +272,15 @@ impl GithubPullRequestRefresher {
                 let now = clock();
                 budgets.retain(|_, next| *next > now);
                 let next = budgets.entry(fingerprint).or_insert(now);
-                let available = *next - REQUEST_SPACING * (BURST - 1);
-                let wait = (available - now).to_std().unwrap_or_default();
+                let wait = next
+                    .saturating_duration_since(now)
+                    .saturating_sub(REQUEST_SPACING * (BURST - 1));
                 if wait >= stop.saturating_duration_since(Instant::now()) {
                     return Err(SourceError::Unavailable(
                         "The pull request request budget did not free up in time.".into(),
                     ));
                 }
-                *next = (*next).max(now) + REQUEST_SPACING;
+                *next += REQUEST_SPACING;
                 wait
             };
             if !wait.is_zero() {
@@ -500,10 +512,12 @@ impl GithubPullRequestRefresher {
         }
         let attempt = scope.cache.reserve_attempt(started)?;
         plan.commit()?;
-        // Shared pauses are presented from the transport without changing a watch's last attempt.
+        // Present in-memory pauses from the transport and preserve the last watch attempt.
         let account = match scope.github.verify_pull_request_account(scope.pin) {
             Ok(account) => account,
-            Err(RequestError::SharedRateLimit(_)) => return Ok(false),
+            Err(RequestError::SharedRateLimit(_) | RequestError::LocalPrimaryRateLimit { .. }) => {
+                return Ok(false);
+            }
             Err(error) => {
                 let error = error.into_credential_error();
                 let now = self.now();
@@ -581,7 +595,9 @@ impl GithubPullRequestRefresher {
                     cached.observation = Some(observed);
                     cached.problem = None;
                 }
-                Err(RequestError::SharedRateLimit(_)) => break,
+                Err(
+                    RequestError::SharedRateLimit(_) | RequestError::LocalPrimaryRateLimit { .. },
+                ) => break,
                 Err(error) => {
                     let error = error.into_credential_error();
                     let problem = pull_request_problem(&error, scope.pin, self.now());

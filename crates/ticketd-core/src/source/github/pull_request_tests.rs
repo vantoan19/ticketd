@@ -1,12 +1,13 @@
 use std::{
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
+use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::{Value, json};
 
 use super::{
@@ -18,7 +19,23 @@ use super::{
 use crate::{
     EvidenceInput, EvidenceKind, GithubPullRequestCheckSource, GithubPullRequestCheckStatus,
     GithubPullRequestRead, GithubPullRequestState, SyncKind, Ticket, Workspace,
+    pull_requests::GithubPullRequestRefresher,
 };
+
+fn refresher_with_elapsed_clock(
+    started: DateTime<Utc>,
+    elapsed: &Arc<AtomicUsize>,
+) -> GithubPullRequestRefresher {
+    let now = Arc::clone(elapsed);
+    let budget_elapsed = Arc::clone(elapsed);
+    let budget_started = Instant::now();
+    GithubPullRequestRefresher::new(move || {
+        started + TimeDelta::seconds(now.load(Ordering::Relaxed) as i64)
+    })
+    .with_budget_clock(move || {
+        budget_started + Duration::from_secs(budget_elapsed.load(Ordering::Relaxed) as u64)
+    })
+}
 
 #[test]
 fn watch_uses_reported_merge_commit_checks_and_keeps_review_independent() {
@@ -1054,8 +1071,6 @@ fn scheduled_watches_use_the_foreground_interval_only_while_checks_are_active() 
 
     use chrono::{DateTime, TimeDelta, Utc};
 
-    use crate::pull_requests::GithubPullRequestRefresher;
-
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
     let ticket = linked_ticket(&mut workspace);
@@ -1063,10 +1078,7 @@ fn scheduled_watches_use_the_foreground_interval_only_while_checks_are_active() 
         .unwrap()
         .with_timezone(&Utc);
     let elapsed = Arc::new(AtomicUsize::new(0));
-    let clock = Arc::clone(&elapsed);
-    let refresher = GithubPullRequestRefresher::new(move || {
-        started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
-    });
+    let refresher = refresher_with_elapsed_clock(started, &elapsed);
     let connector = github("cadence", |request: &HttpRequest| {
         if request.url.ends_with("/user") {
             return Ok(json_response(json!({"login": "reader", "id": 41})));
@@ -1186,18 +1198,13 @@ fn scheduled_watches_announce_a_shared_rate_limit_once() {
 
     use chrono::{TimeDelta, Utc};
 
-    use crate::pull_requests::GithubPullRequestRefresher;
-
     for (limited_endpoint, warm) in [("/user", false), ("/graphql", true)] {
         let directory = tempfile::tempdir().unwrap();
         let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
         let ticket = linked_ticket(&mut workspace);
         let started = Utc::now();
         let elapsed = Arc::new(AtomicUsize::new(0));
-        let clock = elapsed.clone();
-        let refresher = GithubPullRequestRefresher::new(move || {
-            started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
-        });
+        let refresher = refresher_with_elapsed_clock(started, &elapsed);
         let limit = Arc::new(AtomicBool::new(false));
         let limited = limit.clone();
         let limited_calls = Arc::new(AtomicUsize::new(0));
@@ -1289,17 +1296,14 @@ fn scheduled_watches_skip_verification_for_a_selected_graphql_primary_pause() {
     use chrono::{TimeDelta, Utc};
 
     use super::api::{Operation, RequestError};
-    use crate::{TicketPatch, pull_requests::GithubPullRequestRefresher, source::Engine};
+    use crate::{TicketPatch, source::Engine};
 
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
     let ticket = linked_ticket(&mut workspace);
     let started = Utc::now();
     let elapsed = Arc::new(AtomicUsize::new(0));
-    let clock = Arc::clone(&elapsed);
-    let refresher = GithubPullRequestRefresher::new(move || {
-        started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
-    });
+    let refresher = refresher_with_elapsed_clock(started, &elapsed);
     let calls = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&calls);
     let api = Api::new(
@@ -1426,12 +1430,110 @@ fn scheduled_watches_skip_verification_for_a_selected_graphql_primary_pause() {
 }
 
 #[test]
+fn a_local_primary_pause_cannot_replace_an_in_flight_pull_request_read() {
+    use super::api::{Operation, RequestError};
+    use crate::{GithubPullRequestProblem, source::SourceError};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("work.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let ticket = linked_ticket(&mut workspace);
+    let (delayed_response, started, release) = pause_response("/graphql", PrivatePullRequest);
+    let verifications = Arc::new(AtomicUsize::new(0));
+    let verified = Arc::clone(&verifications);
+    let graphql_requests = Arc::new(AtomicUsize::new(0));
+    let requested = Arc::clone(&graphql_requests);
+    let api = Api::new(
+        |_, _, _| Ok(Secret::new("local-primary-pause")),
+        move |request: &HttpRequest| {
+            if request.url.ends_with("/user") {
+                verified.fetch_add(1, Ordering::Relaxed);
+            } else if request.url.ends_with("/graphql") {
+                if request.body.is_none() {
+                    return Ok(HttpResponse {
+                        status: 403,
+                        headers: [("x-ratelimit-remaining".into(), "0".into())].into(),
+                        ..Default::default()
+                    });
+                }
+                if requested.fetch_add(1, Ordering::Relaxed) == 0 {
+                    return delayed_response.send(request, Duration::ZERO);
+                }
+            }
+            PrivatePullRequest.send(request, Duration::ZERO)
+        },
+    );
+    let connector = GithubConnector::using_api(DEFAULT_API_URL.into(), api.clone());
+    let original = GithubPullRequestRefresher::new(Utc::now);
+    let newer = GithubPullRequestRefresher::new(Utc::now);
+    let (blocked, completed) = std::thread::scope(|scope| {
+        let delayed = scope.spawn(|| {
+            original
+                .read_ticket(
+                    &Workspace::open(&path).unwrap(),
+                    &ticket.reference,
+                    GithubPullRequestRead::Refresh,
+                    &connector,
+                )
+                .unwrap()
+                .remove(0)
+        });
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        // Another workflow hits the quota while the first PR response is in flight.
+        let quota = api.request(
+            "github.com",
+            &format!("{DEFAULT_API_URL}/graphql"),
+            Operation::GraphQl,
+            None,
+            None,
+        );
+        let blocked = newer.read_ticket(
+            &workspace,
+            &ticket.reference,
+            GithubPullRequestRead::Refresh,
+            &connector,
+        );
+        release.send(()).unwrap();
+        let completed = delayed.join().unwrap();
+        assert!(matches!(
+            quota,
+            Err(RequestError::Source(SourceError::RateLimited { .. }))
+        ));
+        (blocked.unwrap().remove(0), completed)
+    });
+    assert_eq!(verifications.load(Ordering::Relaxed), 2);
+    assert_eq!(graphql_requests.load(Ordering::Relaxed), 1);
+    assert!(matches!(
+        blocked.problem,
+        Some(GithubPullRequestProblem::RateLimited { .. })
+    ));
+    assert!(blocked.attempt_order.is_none());
+    assert!(blocked.observation.is_none());
+    assert!(completed.observation.is_some());
+    assert!(completed.attempt_order.is_some());
+
+    let restarted = github("local-primary-pause", Offline);
+    let cached = newer
+        .read_ticket(
+            &workspace,
+            &ticket.reference,
+            GithubPullRequestRead::Cached,
+            &restarted,
+        )
+        .unwrap()
+        .remove(0);
+    assert_eq!(cached.problem, None);
+    assert_eq!(cached.observation, completed.observation);
+    assert_eq!(cached.attempt_order, completed.attempt_order);
+}
+
+#[test]
 fn a_primary_pause_preserves_access_denials_for_unattempted_pull_requests() {
     use std::sync::Arc;
 
-    use chrono::{TimeDelta, Utc};
+    use chrono::Utc;
 
-    use crate::{GithubPullRequestProblem, pull_requests::GithubPullRequestRefresher};
+    use crate::GithubPullRequestProblem;
 
     for limited_endpoint in ["/user", "/graphql"] {
         let directory = tempfile::tempdir().unwrap();
@@ -1439,10 +1541,7 @@ fn a_primary_pause_preserves_access_denials_for_unattempted_pull_requests() {
         let ticket = linked_ticket(&mut workspace);
         let started = Utc::now();
         let elapsed = Arc::new(AtomicUsize::new(0));
-        let clock = Arc::clone(&elapsed);
-        let refresher = GithubPullRequestRefresher::new(move || {
-            started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
-        });
+        let refresher = refresher_with_elapsed_clock(started, &elapsed);
         let denied = github("rate-limit-access", |request: &HttpRequest| {
             if request.url.ends_with("/user") {
                 return PrivatePullRequest.send(request, Duration::ZERO);
@@ -1561,21 +1660,16 @@ fn a_primary_pause_preserves_access_denials_for_unattempted_pull_requests() {
 fn a_scheduled_primary_pause_updates_a_finished_tickets_cached_watch() {
     use std::sync::Arc;
 
-    use chrono::{TimeDelta, Utc};
+    use chrono::Utc;
 
-    use crate::{
-        GithubPullRequestProblem, Status, TicketPatch, pull_requests::GithubPullRequestRefresher,
-    };
+    use crate::{GithubPullRequestProblem, Status, TicketPatch};
 
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
     let finished = linked_ticket(&mut workspace);
     let started = Utc::now();
     let elapsed = Arc::new(AtomicUsize::new(0));
-    let clock = Arc::clone(&elapsed);
-    let refresher = GithubPullRequestRefresher::new(move || {
-        started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
-    });
+    let refresher = refresher_with_elapsed_clock(started, &elapsed);
     let online = github("scheduled-primary-pause", PrivatePullRequest);
     assert!(refresher.tick(&workspace, None, &online).unwrap());
     workspace
@@ -1654,18 +1748,13 @@ fn a_shared_rate_limit_visible_on_cache_reads_does_not_survive_restart() {
 
     use chrono::{TimeDelta, Utc};
 
-    use crate::pull_requests::GithubPullRequestRefresher;
-
     for limited_endpoint in ["/user", "/graphql"] {
         let directory = tempfile::tempdir().unwrap();
         let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
         let ticket = linked_ticket(&mut workspace);
         let now = Utc::now();
         let elapsed = Arc::new(AtomicUsize::new(0));
-        let clock = elapsed.clone();
-        let refresher = GithubPullRequestRefresher::new(move || {
-            now + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
-        });
+        let refresher = refresher_with_elapsed_clock(now, &elapsed);
         let lookups_until_advance = Arc::new(AtomicUsize::new(0));
         let delay = lookups_until_advance.clone();
         let lookup_clock = elapsed.clone();
@@ -1769,7 +1858,7 @@ fn cached_watches_use_the_selected_credentials_primary_rate_limit() {
         let directory = tempfile::tempdir().unwrap();
         let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
         let ticket = linked_ticket(&mut workspace);
-        let now = Utc::now();
+        let now = DateTime::from_timestamp_micros(Utc::now().timestamp_micros()).unwrap();
         let refresher = GithubPullRequestRefresher::new(move || now);
         let read = |mode, github: &GithubConnector| {
             refresher
@@ -1885,10 +1974,7 @@ fn a_new_revision_is_pending_before_later_pages_and_stays_pending_during_backoff
         .unwrap()
         .with_timezone(&Utc);
     let elapsed = Arc::new(AtomicUsize::new(0));
-    let clock = Arc::clone(&elapsed);
-    let refresher = GithubPullRequestRefresher::new(move || {
-        started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
-    });
+    let refresher = refresher_with_elapsed_clock(started, &elapsed);
     let online = || {
         github("rate-fixture", |request: &HttpRequest| {
             if request.url.ends_with("/user") {
@@ -2029,19 +2115,16 @@ fn a_new_revision_is_pending_before_later_pages_and_stays_pending_during_backoff
 fn a_closed_pull_request_on_a_finished_ticket_can_be_rediscovered_without_workspace_changes() {
     use std::sync::Arc;
 
-    use chrono::{TimeDelta, Utc};
+    use chrono::Utc;
 
-    use crate::{Status, TicketPatch, pull_requests::GithubPullRequestRefresher};
+    use crate::{Status, TicketPatch};
 
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
     let ticket = linked_ticket(&mut workspace);
     let started = Utc::now();
     let elapsed = Arc::new(AtomicUsize::new(0));
-    let clock = Arc::clone(&elapsed);
-    let refresher = GithubPullRequestRefresher::new(move || {
-        started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
-    });
+    let refresher = refresher_with_elapsed_clock(started, &elapsed);
     let calls = AtomicUsize::new(0);
     let connector = github("terminal-fixture", move |request: &HttpRequest| {
         if request.url.ends_with("/user") {
@@ -2106,9 +2189,9 @@ fn a_closed_pull_request_on_a_finished_ticket_can_be_rediscovered_without_worksp
 fn cold_watches_back_off_when_github_cannot_verify_the_shared_credential() {
     use std::sync::Arc;
 
-    use chrono::{TimeDelta, Utc};
+    use chrono::Utc;
 
-    use crate::{GithubPullRequestProblem, pull_requests::GithubPullRequestRefresher};
+    use crate::GithubPullRequestProblem;
 
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
@@ -2116,10 +2199,7 @@ fn cold_watches_back_off_when_github_cannot_verify_the_shared_credential() {
     linked_ticket(&mut workspace);
     let started = Utc::now();
     let elapsed = Arc::new(AtomicUsize::new(0));
-    let clock = Arc::clone(&elapsed);
-    let refresher = GithubPullRequestRefresher::new(move || {
-        started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
-    });
+    let refresher = refresher_with_elapsed_clock(started, &elapsed);
     let account_requests = Arc::new(AtomicUsize::new(0));
     let requests = Arc::clone(&account_requests);
     let unavailable = github("cold-verification", move |request: &HttpRequest| {
@@ -2171,17 +2251,14 @@ fn a_warm_watch_retries_when_credential_verification_can_resume() {
 
     use chrono::{TimeDelta, Utc};
 
-    use crate::{GithubPullRequestProblem, pull_requests::GithubPullRequestRefresher};
+    use crate::GithubPullRequestProblem;
 
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
     let ticket = linked_ticket(&mut workspace);
     let started = Utc::now();
     let elapsed = Arc::new(AtomicUsize::new(0));
-    let clock = Arc::clone(&elapsed);
-    let refresher = GithubPullRequestRefresher::new(move || {
-        started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
-    });
+    let refresher = refresher_with_elapsed_clock(started, &elapsed);
     let online = github("warm-verification", PrivatePullRequest);
     let unavailable = github("warm-verification", |request: &HttpRequest| {
         assert!(request.url.ends_with("/user"));
@@ -2614,19 +2691,16 @@ fn an_in_flight_read_cannot_restore_a_revoked_observation() {
 fn a_failed_pull_request_read_waits_for_the_normal_background_interval() {
     use std::sync::Arc;
 
-    use chrono::{TimeDelta, Utc};
+    use chrono::Utc;
 
-    use crate::{GithubPullRequestProblem, pull_requests::GithubPullRequestRefresher};
+    use crate::GithubPullRequestProblem;
 
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
     let ticket = linked_ticket(&mut workspace);
     let started = Utc::now();
     let elapsed = Arc::new(AtomicUsize::new(0));
-    let clock = Arc::clone(&elapsed);
-    let refresher = GithubPullRequestRefresher::new(move || {
-        started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
-    });
+    let refresher = refresher_with_elapsed_clock(started, &elapsed);
     let online = github("pr-read-failure", PrivatePullRequest);
     let unavailable = github("pr-read-failure", |request: &HttpRequest| {
         if request.url.ends_with("/user") {
@@ -2667,12 +2741,8 @@ fn a_failed_pull_request_read_waits_for_the_normal_background_interval() {
 }
 
 #[test]
-fn scheduled_watches_share_the_budget_across_account_verification_and_check_pages() {
-    use std::sync::Arc;
-
-    use chrono::{TimeDelta, Utc};
-
-    use crate::pull_requests::GithubPullRequestRefresher;
+fn scheduled_account_verification_and_check_pages_share_a_monotonic_budget() {
+    use std::sync::atomic::AtomicBool;
 
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
@@ -2690,10 +2760,21 @@ fn scheduled_watches_share_the_budget_across_account_verification_and_check_page
         )
         .unwrap();
     let started = Utc::now();
+    let rolled_back = started - TimeDelta::hours(1);
+    let moved_back = Arc::new(AtomicBool::new(false));
+    let wall_clock = Arc::clone(&moved_back);
     let elapsed = Arc::new(AtomicUsize::new(0));
-    let clock = Arc::clone(&elapsed);
+    let budget_elapsed = Arc::clone(&elapsed);
+    let budget_started = Instant::now();
     let refresher = GithubPullRequestRefresher::new(move || {
-        started + TimeDelta::seconds(clock.load(Ordering::Relaxed) as i64)
+        if wall_clock.load(Ordering::Relaxed) {
+            rolled_back
+        } else {
+            started
+        }
+    })
+    .with_budget_clock(move || {
+        budget_started + Duration::from_secs(budget_elapsed.load(Ordering::Relaxed) as u64)
     });
     let requests = Arc::new(AtomicUsize::new(0));
     let calls = Arc::clone(&requests);
@@ -2735,6 +2816,7 @@ fn scheduled_watches_share_the_budget_across_account_verification_and_check_page
         4,
         "verification and three pages"
     );
+    moved_back.store(true, Ordering::Relaxed);
     elapsed.store(3, Ordering::Relaxed);
     assert!(!refresher.tick(&workspace, None, &provider).unwrap());
     assert_eq!(
@@ -2748,5 +2830,18 @@ fn scheduled_watches_share_the_budget_across_account_verification_and_check_page
         requests.load(Ordering::Relaxed),
         6,
         "verify and fetch the second PR"
+    );
+    let second_watch = refresher
+        .read_ticket(
+            &workspace,
+            &second.reference,
+            GithubPullRequestRead::Cached,
+            &provider,
+        )
+        .unwrap()
+        .remove(0);
+    assert_eq!(
+        second_watch.observation.unwrap().last_checked_at,
+        rolled_back
     );
 }
