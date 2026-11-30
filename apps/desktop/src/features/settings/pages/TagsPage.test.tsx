@@ -963,15 +963,20 @@ test("tag Appearance preserves uploaded artwork on cancellation or rejection, th
   );
 
   fireEvent.click(await screen.findByRole("button", { name: "Edit bug" }));
-  const preview = screen.getByRole("radio", { name: "Uploaded image" });
-  expect(preview.getAttribute("aria-checked")).toBe("true");
-  expect(preview.querySelector("img")?.src).toBe(
+  const iconButton = screen.getByRole("button", {
+    name: "Icon: Uploaded image",
+  });
+  expect(iconButton.querySelector("img")?.src).toBe(
     `data:image/png;base64,${image.png}`,
   );
-  expect(screen.getByRole("button", { name: "Replace image…" })).toBeTruthy();
+  fireEvent.click(iconButton);
+  expect(
+    await screen.findByRole("button", { name: "Replace image…" }),
+  ).toBeTruthy();
+  fireEvent.keyDown(screen.getByLabelText("Search icons"), { key: "Escape" });
   const file = screen.getByLabelText("Choose a tag image");
   fireEvent.change(file, { target: { files: [] } });
-  expect(preview.getAttribute("aria-checked")).toBe("true");
+  expect(iconButton.getAttribute("aria-label")).toBe("Icon: Uploaded image");
   fireEvent.change(file, {
     target: {
       files: [new File(["text"], "wrong.txt", { type: "text/plain" })],
@@ -980,16 +985,25 @@ test("tag Appearance preserves uploaded artwork on cancellation or rejection, th
   expect((await screen.findByRole("alert")).textContent).toContain(
     "Choose a PNG, JPEG, WebP, GIF or SVG image",
   );
-  expect(preview.getAttribute("aria-checked")).toBe("true");
+  expect(iconButton.getAttribute("aria-label")).toBe("Icon: Uploaded image");
 
-  fireEvent.click(screen.getByRole("radio", { name: "Beetle" }));
+  // Searching a keyword and pressing Enter saves the glyph's name at once.
+  fireEvent.click(iconButton);
+  const search = await screen.findByLabelText("Search icons");
+  fireEvent.change(search, { target: { value: "priority" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(invoke).toHaveBeenCalledWith("update_ticket_tag_icon", {
+    id: "tag-1",
+    icon: { kind: "builtin", glyph: "flag" },
+  });
+  const flag = await screen.findByRole("button", { name: "Icon: Flag" });
+  fireEvent.click(flag);
   expect(
-    await screen.findByRole("radio", { name: "Beetle", checked: true }),
+    await screen.findByRole("button", { name: "Upload image…" }),
   ).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Upload image…" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("radio", { name: "No icon" }));
+  fireEvent.click(screen.getByRole("button", { name: "No icon" }));
   expect(
-    await screen.findByRole("radio", { name: "No icon", checked: true }),
+    await screen.findByRole("button", { name: "Icon: No icon" }),
   ).toBeTruthy();
 });
 
@@ -1001,6 +1015,7 @@ test("tag Appearance shows the saved icon while the vocabulary reload is pending
     tags: [tag],
   };
   let saved = false;
+  let finishSave: (() => void) | undefined;
   let finishReload: ((value: unknown) => void) | undefined;
   invoke.mockImplementation((command) => {
     if (command === "ticket_tag_vocabulary") {
@@ -1011,7 +1026,9 @@ test("tag Appearance shows the saved icon while the vocabulary reload is pending
     }
     if (command === "update_ticket_tag_icon") {
       saved = true;
-      return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        finishSave = resolve;
+      });
     }
     throw new Error(`Unexpected command ${command}`);
   });
@@ -1022,21 +1039,24 @@ test("tag Appearance shows the saved icon while the vocabulary reload is pending
   );
 
   fireEvent.click(await screen.findByRole("button", { name: "Edit bug" }));
-  const glyph = screen.getByRole("radio", { name: "Beetle" });
-  glyph.focus();
-  fireEvent.click(glyph);
+  const iconButton = screen.getByRole("button", { name: "Icon: No icon" });
+  iconButton.focus();
+  fireEvent.click(iconButton);
+  const search = await screen.findByLabelText("Search icons");
+  fireEvent.change(search, { target: { value: "beetle" } });
+  fireEvent.keyDown(search, { key: "Enter" });
   try {
+    // Busy, not disabled, so focus can return to the button while the pick saves.
+    await vi.waitFor(() => expect(document.activeElement).toBe(iconButton));
+    expect(iconButton.getAttribute("aria-busy")).toBe("true");
+    finishSave?.();
     await vi.waitFor(() => expect(finishReload).toBeTypeOf("function"));
     expect(
-      await screen.findByRole("radio", { name: "Beetle", checked: true }),
+      await screen.findByRole("button", { name: "Icon: Beetle" }),
     ).toBeTruthy();
-    expect(document.activeElement).toBe(glyph);
-    expect(
-      screen
-        .getByRole("radiogroup", { name: "Icon" })
-        .getAttribute("aria-disabled"),
-    ).toBe("true");
+    expect(document.activeElement).toBe(iconButton);
   } finally {
+    finishSave?.();
     finishReload?.({
       ...vocabulary,
       tags: [{ ...tag, icon: { kind: "builtin", glyph: "bug" } }],

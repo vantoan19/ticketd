@@ -1213,6 +1213,12 @@ body:has([data-slot="dialog-overlay"])
 [data-slot="command-item"][data-size="tall"] {
   min-height: 36px;
 }
+/* A cell in a glyph grid: a 32px square holding one icon. */
+[data-slot="command-item"][data-size="icon"] {
+  justify-content: center;
+  width: 32px;
+  padding: 0;
+}
 /* A disabled menu row's reason: a readable line under the label, aligned
    with the label when the row has an icon (P3). */
 [data-slot="dropdown-menu-item"][data-reason] {

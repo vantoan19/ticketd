@@ -183,7 +183,8 @@ function CommandSeparator({
 
 /**
  * One row of a choice list or picker (P3): 32px, or 36px with `size="tall"`
- * for ticket and record pickers. A disabled row keeps a readable
+ * for ticket and record pickers. `size="icon"` is a 32px square cell for a
+ * glyph grid. A disabled row keeps a readable
  * `--disabled-foreground` label and no opacity. Prefer ChoiceList, which
  * lays out the icon, label, meta and the trailing check.
  */
@@ -193,7 +194,7 @@ function CommandItem({
   children,
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.Item> & {
-  size?: "default" | "tall";
+  size?: "default" | "tall" | "icon";
 }) {
   return (
     <CommandPrimitive.Item

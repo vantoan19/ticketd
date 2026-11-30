@@ -1,9 +1,10 @@
 import { useId, useRef, useState } from "react";
-import { Ban, Tag, Upload } from "lucide-react";
+import { Tag } from "lucide-react";
 import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
+import { TagIconPicker } from "@/features/settings/tags/TagIconPicker";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
 import {
   SettingsList,
@@ -27,19 +28,6 @@ import {
   updateRead,
   useWrote,
 } from "@/lib/workspace-reads";
-
-const glyphNames = {
-  bug: "Beetle",
-  pen_tool: "Pen nib",
-  sparkles: "Sparkles",
-  flask_conical: "Flask",
-  wrench: "Wrench",
-};
-// The picker (T-AX206) will offer every catalog glyph; until then, the five this page always had.
-const glyphOptions = Object.keys(glyphNames) as (keyof typeof glyphNames)[];
-
-const iconButtonClass =
-  "grid size-7 shrink-0 place-items-center rounded-(--radius-segment) text-secondary-foreground [&_.ticket-tag-marker]:text-inherit data-[state=checked]:bg-(--recessed) data-[state=checked]:inset-ring-1 data-[state=checked]:inset-ring-(--control-boundary) focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60";
 
 function tagColorName(color: TicketTagColor) {
   return color.charAt(0).toUpperCase() + color.slice(1);
@@ -73,8 +61,6 @@ export function TagAppearancePage({
     !!(descriptionError || blocked) &&
     draft !== null &&
     draft.trim() !== (tag.description ?? "");
-  const iconValue =
-    tag.icon?.kind === "builtin" ? tag.icon.glyph : (tag.icon?.kind ?? "none");
   async function saveIcon(icon: TicketTagIcon | null, file?: File) {
     if (blocked || iconSaving) return;
     setIconSaving(true);
@@ -202,65 +188,18 @@ export function TagAppearancePage({
                     if (file) void saveIcon(null, file);
                   }}
                 />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  disabled={!!blocked || iconSaving}
-                  onClick={() => fileInput.current?.click()}
-                >
-                  <Upload aria-hidden data-icon="inline-start" />
-                  {tag.icon?.kind === "image"
-                    ? "Replace image…"
-                    : "Upload image…"}
-                </Button>
+                <TagIconPicker
+                  tag={tag}
+                  disabled={!!blocked}
+                  busy={iconSaving}
+                  onPick={(glyph) =>
+                    void saveIcon(glyph ? { kind: "builtin", glyph } : null)
+                  }
+                  onUpload={() => fileInput.current?.click()}
+                />
               </>
             }
-          >
-            <RadioGroup.Root
-              aria-label="Icon"
-              aria-busy={iconSaving || undefined}
-              aria-disabled={iconSaving || undefined}
-              value={iconValue}
-              disabled={!!blocked}
-              onValueChange={(value) => {
-                const glyph = glyphOptions.find((option) => option === value);
-                if (glyph) void saveIcon({ kind: "builtin", glyph });
-                else if (value === "none") void saveIcon(null);
-              }}
-              className="mt-1.5 flex flex-wrap gap-1.5 aria-disabled:opacity-60"
-            >
-              <RadioGroup.Item
-                value="none"
-                aria-label="No icon"
-                title="No icon"
-                className={iconButtonClass}
-              >
-                <Ban size={16} aria-hidden />
-              </RadioGroup.Item>
-              {glyphOptions.map((glyph) => (
-                <RadioGroup.Item
-                  key={glyph}
-                  value={glyph}
-                  aria-label={glyphNames[glyph]}
-                  title={glyphNames[glyph]}
-                  className={iconButtonClass}
-                >
-                  <TagChoiceIcon icon={{ kind: "builtin", glyph }} />
-                </RadioGroup.Item>
-              ))}
-              {tag.icon?.kind === "image" && (
-                <RadioGroup.Item
-                  value="image"
-                  aria-label="Uploaded image"
-                  title="Uploaded image"
-                  className={iconButtonClass}
-                >
-                  <TagChoiceIcon icon={tag.icon} />
-                </RadioGroup.Item>
-              )}
-            </RadioGroup.Root>
-          </SettingsRow>
+          />
           <SettingsRow
             title="Color"
             description={
