@@ -531,7 +531,7 @@ fn a_missing_folder_or_an_emptied_one_is_uploaded_again_and_never_read_as_deleti
             .list(&folder)
             .unwrap()
             .into_iter()
-            .filter(|file| file.key.kind == RemoteKind::Ticket)
+            .filter(|file| !matches!(file.key.kind, RemoteKind::Attachment | RemoteKind::Devices))
             .collect::<Vec<_>>()
     };
 
@@ -551,7 +551,7 @@ fn a_missing_folder_or_an_emptied_one_is_uploaded_again_and_never_read_as_deleti
     assert_eq!(titles(&a), ["Login"]);
     let status = a.sync_recover(&desks.remote).unwrap();
     assert_eq!(recovered(&status), (None, SyncState::Uploaded));
-    assert_eq!(records(&desks.remote).len(), 1);
+    assert_eq!(records(&desks.remote).len(), 3);
 
     // The whole folder is gone.
     desks.remote.remove_folder(&folder);
@@ -564,7 +564,7 @@ fn a_missing_folder_or_an_emptied_one_is_uploaded_again_and_never_read_as_deleti
     assert_eq!(a.ticket_attachments(&reference).unwrap().len(), 1);
     let status = a.sync_recover(&desks.remote).unwrap();
     assert_eq!(recovered(&status), (None, SyncState::Uploaded));
-    assert_eq!(records(&desks.remote).len(), 1);
+    assert_eq!(records(&desks.remote).len(), 3);
 
     // Another desk gets all of it from the folder that was made again.
     let mut b = desks.joined("Desk B", AttachmentDownload::Automatic);
