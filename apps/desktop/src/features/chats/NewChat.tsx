@@ -942,13 +942,6 @@ export function NewChat({
                 refresh={seenFocus}
               />
             )}
-            {/* The check is said, not shown: the picker holds its place
-              meanwhile, so nothing moves when it ends (LIVE-11). */}
-            <p className="sr-only" role="status">
-              {harnesses
-                ? linkedNote
-                : "Checking which harnesses are installed…"}
-            </p>
             {folderMissing && folder === null && (
               <p className="chat-fine">
                 {start ? "Project folder" : "Remembered folder"} isn’t on this
@@ -971,13 +964,18 @@ export function NewChat({
               }
               role="status"
             >
-              {startingWorktree && (
+              {startingWorktree ? (
                 <>
                   <LoaderCircle size={12} className="chat-spin" aria-hidden />
                   {preparedWorktree || pendingCreate?.request.worktree_id
                     ? "Starting the Chat…"
                     : "Creating worktree…"}
                 </>
+              ) : // Announce the harness check without moving the picker (LIVE-11).
+              harnesses ? (
+                linkedNote
+              ) : (
+                "Checking which harnesses are installed…"
               )}
             </p>
             {shownFailure && (
