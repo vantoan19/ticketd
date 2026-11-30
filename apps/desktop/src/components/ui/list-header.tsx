@@ -203,16 +203,19 @@ export function PaneHeader({
 export function PaneHeaderButton({
   icon,
   label,
+  iconOnly = false,
   children,
   ...props
 }: Omit<React.ComponentProps<typeof Button>, "children"> & {
   icon: ReactNode;
   label: string;
+  /** Always the icon, for a header that is compact at any width. */
+  iconOnly?: boolean;
   /** Extra marks after the label, such as an active-filter count. */
   children?: ReactNode;
 }) {
   const collapsed = use(Collapsed);
-  if (collapsed)
+  if (collapsed || iconOnly)
     return (
       <IconButton label={label} {...props}>
         {icon}

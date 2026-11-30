@@ -631,6 +631,13 @@ button.chat-steps:hover .chat-step-command {
 .chat-chip-label {
   border-radius: var(--radius);
 }
+/* The record open beside the Chat. */
+.chat-chip:has(> button[aria-current="true"]) {
+  background: var(--accent);
+}
+.chat-chip:has(> button[aria-current="true"]) > button:last-child {
+  background: var(--accent);
+}
 .chat-chip > button:last-child {
   border-radius: var(--radius);
   background: var(--surface);

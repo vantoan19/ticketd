@@ -152,6 +152,7 @@ import {
   type ViewStep,
 } from "@/features/chats/sub-agents";
 import { ReturnCrumb } from "@/components/ui/list-header";
+import { BesideTicket } from "@/features/tickets/navigation";
 
 /**
  * Sets `code spans` of a notice's sentence in mono. A span that is `path` reads
@@ -1392,6 +1393,9 @@ export function ChatDetail({
   target?: ViewTarget;
 }) {
   const client = useChatClient();
+  // A ticket beside the Chat takes the list's place: the Chat has no list to
+  // return to, and Expand and Close belong to the ticket's pane.
+  const beside = useContext(BesideTicket) !== null;
   const { snapshot, error, retry, history, loadEarlier } = useChat(id);
   const historyControl = snapshot?.earlier && history && (
     <EarlierMessages history={history} loadEarlier={loadEarlier} />
@@ -1499,7 +1503,7 @@ export function ChatDetail({
           ) : (
             <>
               {crumb}
-              {!crumb && single && !expanded && (
+              {!crumb && single && !expanded && !beside && (
                 <IconButton label="Back to Chats" onClick={onReturn}>
                   <ArrowLeft aria-hidden />
                 </IconButton>
@@ -1570,20 +1574,23 @@ export function ChatDetail({
               />
             </>
           )}
-          {expanded ? (
-            <IconButton label="Show beside the list" onClick={onReturn}>
-              <Minimize2 aria-hidden />
-            </IconButton>
-          ) : (
-            !single && (
-              <IconButton label="Expand Chat" onClick={onExpand}>
-                <Maximize2 aria-hidden />
+          {!beside &&
+            (expanded ? (
+              <IconButton label="Show beside the list" onClick={onReturn}>
+                <Minimize2 aria-hidden />
               </IconButton>
-            )
+            ) : (
+              !single && (
+                <IconButton label="Expand Chat" onClick={onExpand}>
+                  <Maximize2 aria-hidden />
+                </IconButton>
+              )
+            ))}
+          {!beside && (
+            <IconButton label="Close Chat" onClick={onClose}>
+              <X aria-hidden />
+            </IconButton>
           )}
-          <IconButton label="Close Chat" onClick={onClose}>
-            <X aria-hidden />
-          </IconButton>
         </div>
         {failure && (
           <FailureAlert

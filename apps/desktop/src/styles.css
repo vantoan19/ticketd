@@ -2591,7 +2591,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   flex-shrink: 0;
   position: relative;
   z-index: 2;
-  box-shadow: 0 1px 0 0 var(--header-boundary);
+  box-shadow: inset 0 -1px 0 0 var(--header-boundary);
   display: flex;
   justify-content: space-between;
   align-items: center;

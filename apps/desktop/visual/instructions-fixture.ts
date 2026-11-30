@@ -11,7 +11,7 @@ import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 
 declare global {
   interface Window {
-    instructionsFixture: { empty: boolean };
+    instructionsFixture: { empty: boolean; plan?: boolean };
     unknownCommands: string[];
   }
 }
@@ -157,7 +157,35 @@ export const chatClient = createMockChatClient({
   ],
 });
 
+// The header scenarios (T-AX216) need a Plan with tickets; the Instructions
+// scenarios do not seed one, so their lists stay empty.
+const plan = { id: "P-lanes", name: "Header lanes", archived: false };
+const planTickets = ["First", "Second", "Third"].map((title, index) => ({
+  id: "ticket-" + (index + 1),
+  local_number: index + 1,
+  reference: "T-HL" + (index + 1),
+  title,
+  body: "",
+  status: "Todo",
+  status_history_number: 1,
+  trashed: false,
+  updated_at: today,
+  latest_update: null,
+  tags: [] as string[],
+  plan_id: plan.id,
+  project_id: null,
+  availability: "Ready",
+  prerequisites: [],
+  duplicate_of: null,
+  duplicates: [],
+  duplicate_redirect: null,
+  source: null,
+  publication: null,
+  parent: null,
+  children: [],
+}));
 const empty = window.instructionsFixture.empty;
+const seededPlan = window.instructionsFixture.plan === true;
 const guides = empty ? [] : [everyday, revised];
 const topics = empty ? [] : [tickets, updates];
 let activeGuide: string | null = empty ? null : everyday.id;
@@ -177,6 +205,10 @@ function find(id: string | undefined) {
   return found;
 }
 
+function fallback(command: string, args: { id?: string | null }) {
+  return bridgeDefault(command, { ...(args.id && { id: args.id }) });
+}
+
 mockWindows("main");
 mockIPC(
   (command, payload) => {
@@ -184,9 +216,36 @@ mockIPC(
       id?: string | null;
       topic?: string;
       projection?: string;
+      reference?: string;
       trashed?: boolean;
     };
     switch (command) {
+      case "list_plans":
+        return seededPlan ? [plan] : fallback(command, args);
+      case "find_tickets":
+        return seededPlan ? planTickets : [];
+      case "show_ticket":
+        return (
+          planTickets.find((ticket) => ticket.reference === args.reference) ??
+          fallback(command, args)
+        );
+      case "show_plan":
+        return seededPlan
+          ? {
+              plan,
+              counts: {
+                todo: 3,
+                in_progress: 0,
+                in_review: 0,
+                done: 0,
+                canceled: 0,
+                duplicate: 0,
+                total: 3,
+              },
+              members: planTickets,
+              documents: [],
+            }
+          : fallback(command, args);
       case "workspace_instructions":
         return {
           active_guide_id: activeGuide,
@@ -283,7 +342,11 @@ mockIPC(
       case "document_tags":
         return [];
       case "find_tickets_with_updates":
-        return args.projection ? { items: [], omitted: false } : [];
+        if (args.projection)
+          return { items: seededPlan ? planTickets : [], omitted: false };
+        return seededPlan
+          ? planTickets.map((ticket) => ({ ticket, latest_update: null }))
+          : [];
       case "plugin:window|inner_size":
         return {
           width: window.innerWidth * window.devicePixelRatio,
@@ -327,9 +390,7 @@ mockIPC(
           status: "unavailable",
         };
       default:
-        return bridgeDefault(command, {
-          ...(args.id && { id: args.id }),
-        });
+        return fallback(command, args);
     }
   },
   { shouldMockEvents: true },

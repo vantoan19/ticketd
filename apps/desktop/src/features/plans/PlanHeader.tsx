@@ -9,6 +9,7 @@ import {
 import {
   Archive,
   ArchiveRestore,
+  ChevronDown,
   FileText,
   MessageCircle,
   MoreHorizontal,
@@ -24,6 +25,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
@@ -55,6 +58,13 @@ import "./plan.css";
 
 export type PlanMode = "overview" | "list" | "board" | "dependencies";
 
+const PLAN_VIEWS: { value: PlanMode; label: string }[] = [
+  { value: "overview", label: "Overview" },
+  { value: "list", label: "List" },
+  { value: "board", label: "Board" },
+  { value: "dependencies", label: "Flow" },
+];
+
 /** The controls shared by all four Plan views. */
 export function PlanHeader({
   plan,
@@ -64,6 +74,7 @@ export function PlanHeader({
   onModeChange,
   onShowTicketView,
   controls,
+  compact = false,
 }: {
   plan: Plan;
   plans: Plan[];
@@ -73,6 +84,13 @@ export function PlanHeader({
   onShowTicketView: () => void;
   /** Filter and Display controls, reached through More. */
   controls?: ReactNode;
+  /**
+   * The header of one pane beside an open ticket: the views fold into a menu
+   * ("List ⌄") and the labelled buttons into icons, so it fits a 48px row in
+   * a 400px pane. The caller places it as that pane's first row; without it
+   * the header spans the whole panel (DESIGN.md section 10).
+   */
+  compact?: boolean;
 }) {
   const { view, loadError, reload, pending, adding, setAdding } = state;
   const { requestChat } = useChatFeature();
@@ -181,23 +199,42 @@ export function PlanHeader({
   const total = view
     ? Object.values(view.counts).reduce((sum, n) => sum + n, 0)
     : null;
-  const viewSwitch = (
+  const viewSwitch = compact ? (
+    // The same trigger as the Chats list's scope menu ("Chats ⌄").
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="sm">
+          <span className="truncate">
+            {PLAN_VIEWS.find((item) => item.value === mode)?.label}
+          </span>
+          <ChevronDown aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuRadioGroup
+          value={mode}
+          onValueChange={(next) => onModeChange(next as PlanMode)}
+        >
+          {PLAN_VIEWS.map((item) => (
+            <DropdownMenuRadioItem key={item.value} value={item.value}>
+              {item.label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  ) : (
     <SegmentedControl
       aria-label="Plan view"
       value={mode}
       onValueChange={onModeChange}
-      options={[
-        { value: "overview", label: "Overview" },
-        { value: "list", label: "List" },
-        { value: "board", label: "Board" },
-        { value: "dependencies", label: "Flow" },
-      ]}
+      options={PLAN_VIEWS}
     />
   );
   return (
     <div className="plan-header" ref={header}>
       <PaneHeader
-        variant="responsive"
+        variant={compact ? "default" : "responsive"}
         title={current.name}
         titleId="tickets-heading"
         titleLevel={mode === "overview" ? null : 1}
@@ -241,7 +278,16 @@ export function PlanHeader({
         }
         actions={
           <>
-            {view && !loadError && (
+            {compact && viewSwitch}
+            {view && !loadError && compact && (
+              <IconButton
+                label="Start a chat with this plan"
+                onClick={startChat}
+              >
+                <MessageCircle />
+              </IconButton>
+            )}
+            {view && !loadError && !compact && (
               <span className="plan-start-chat">
                 <Tooltip content="Start a chat with this plan" side="bottom">
                   <Button
@@ -257,12 +303,13 @@ export function PlanHeader({
                 </Tooltip>
               </span>
             )}
-            {viewSwitch}
+            {!compact && viewSwitch}
             {current.archived ? (
               <PaneHeaderButton
                 variant="outline"
                 icon={<ArchiveRestore />}
                 label="Reactivate"
+                iconOnly={compact}
                 disabled={pending}
                 onClick={reactivate}
               />
@@ -271,6 +318,7 @@ export function PlanHeader({
                 variant="outline"
                 icon={<Plus />}
                 label="Add tickets"
+                iconOnly={compact}
                 disabled={pending}
                 onClick={() => setAdding(true)}
               />

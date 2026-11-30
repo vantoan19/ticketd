@@ -1,5 +1,6 @@
 import { useInboxTriage, triageId } from "./inbox-triage-context";
 import { ChatDetail } from "@/features/chats/ChatDetail";
+import { BesideTicket, TicketNavigation } from "@/features/tickets/navigation";
 import "@/features/chats/chats.css";
 import {
   useEffect,
@@ -54,6 +55,8 @@ const DETAIL_PANEL_STYLE = {
 /** Split mode is measured on the content panel; below 880px the ticket replaces its list. */
 const STACK_MIN_WIDTH = 880;
 const BOARD_SPLIT: Layout = { list: 44, detail: 56 };
+/** The list pane's starting width in px, by split; a Plan's holds its folded header (DESIGN.md section 10). */
+const LIST_WIDTH = { inbox: 392, plan: 400, list: 360, board: 360 } as const;
 
 /**
  * Arranges the list and detail panes and the split, expanded, and narrow
@@ -194,16 +197,23 @@ export function TicketWorkspaceView({
   });
   const boardSplit = useDefaultLayout({ id: "ticketd.workspace.board.v1" });
   const inboxSplit = useDefaultLayout({ id: "ticketd.workspace.inbox.v1" });
-  const splitMode = inboxMode ? "inbox" : ticketLayout;
+  const planSplit = useDefaultLayout({ id: "ticketd.workspace.plan.v1" });
+  const splitMode = inboxMode
+    ? "inbox"
+    : scopedPlan && ticketLayout === "list"
+      ? "plan"
+      : ticketLayout;
   const groupRef = useGroupRef();
   const listPanelRef = usePanelRef();
-  const activeSplit = useRef<"inbox" | "list" | "board">(splitMode);
+  const activeSplit = useRef<keyof typeof LIST_WIDTH>(splitMode);
   const splitLayouts = useRef<{
     list: Layout | undefined;
+    plan: Layout | undefined;
     inbox: Layout | undefined;
     board: Layout;
   }>({
     list: listSplit.defaultLayout,
+    plan: planSplit.defaultLayout,
     inbox: inboxSplit.defaultLayout,
     board: boardSplit.defaultLayout ?? BOARD_SPLIT,
   });
@@ -213,11 +223,26 @@ export function TicketWorkspaceView({
     const layout = splitLayouts.current[splitMode];
     // Change the library's layout without remounting the detail editor or board scrollers.
     if (layout) groupRef.current?.setLayout(layout);
-    else listPanelRef.current?.resize(splitMode === "inbox" ? 392 : 360);
+    else listPanelRef.current?.resize(LIST_WIDTH[splitMode]);
   }, [splitMode, groupRef, listPanelRef]);
-  const focusPane = useRef<"detail" | { reference: string | null } | null>(
-    null,
-  );
+  const focusPane = useRef<
+    "detail" | "chat" | { reference: string | null } | null
+  >(null);
+  // A ticket opened from the Chat open beside the Inbox: the Chat takes the
+  // list's place and the ticket the detail pane. `before` is the selection
+  // to give back when it closes.
+  const [besideChat, setBesideChat] = useState<{
+    before: string | null;
+  } | null>(null);
+  const chatOpen = inboxMode && Boolean(triage?.chatId);
+  if (besideChat && !chatOpen) setBesideChat(null);
+  const chatBeside = besideChat !== null && selected !== null;
+  const closeBeside = () => {
+    if (!besideChat) return;
+    setBesideChat(null);
+    setSelected(besideChat.before);
+    focusPane.current = "chat";
+  };
   const boardScrollLeft = useRef<number | null>(null);
   const overviewTrigger = useRef<{
     reference: string;
@@ -226,7 +251,15 @@ export function TicketWorkspaceView({
   useLayoutEffect(() => {
     if (focusPane.current === "detail")
       document.getElementById("detail-heading")?.focus();
-    if (focusPane.current && focusPane.current !== "detail") {
+    if (focusPane.current === "chat")
+      workspaceRef.current
+        ?.querySelector<HTMLElement>("[data-inbox-chat] #chat-heading")
+        ?.focus();
+    if (
+      focusPane.current &&
+      focusPane.current !== "detail" &&
+      focusPane.current !== "chat"
+    ) {
       const { reference } = focusPane.current;
       const board =
         listRef.current?.querySelector<HTMLElement>(".ticket-board");
@@ -310,6 +343,8 @@ export function TicketWorkspaceView({
       const target = event.target;
       if (
         !["Escape", "j", "k"].includes(event.key) ||
+        // A ticket beside a Chat has no list to walk.
+        (chatBeside && event.key !== "Escape") ||
         event.defaultPrevented ||
         event.metaKey ||
         event.ctrlKey ||
@@ -327,7 +362,8 @@ export function TicketWorkspaceView({
       )
         return;
       event.preventDefault();
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && chatBeside) closeBeside();
+      else if (event.key === "Escape") {
         focusPane.current = { reference: selected };
         setSelected(null);
       } else openAdjacent(event.key === "j" ? 1 : -1);
@@ -369,6 +405,65 @@ export function TicketWorkspaceView({
     setNarrowDetail(true);
     setExpanded(true);
   }
+  // With a ticket open beside the list, the Plan's header is that pane's first
+  // row, level with the ticket's header; otherwise it spans the whole panel.
+  const besideList =
+    mode === "split" && !narrow && !board && !overviewPlan && !dependenciesOpen;
+  const planHeader = scopedPlan && !inboxMode && (
+    <PlanHeader
+      key={scopedPlan.id}
+      plan={scopedPlan}
+      plans={workspace.plans}
+      state={planState}
+      mode={
+        overviewPlan
+          ? "overview"
+          : dependenciesOpen
+            ? "dependencies"
+            : workspace.layout
+      }
+      onModeChange={setPlanMode}
+      onShowTicketView={() => setPlanView("tickets")}
+      compact={besideList}
+      controls={
+        <PlanListControls workspace={workspace} filtersMenu={filtersMenu} />
+      }
+    />
+  );
+  // The Chat open beside the Inbox, where it is shown: in the detail pane, or in
+  // the list's place while a ticket from its chips is beside it.
+  const inboxChat =
+    inboxMode && triage?.chatId ? (
+      <TicketNavigation.Provider
+        value={(reference) => {
+          setBesideChat((open) => open ?? { before: selected });
+          setSelected(reference);
+          focusPane.current = "detail";
+        }}
+      >
+        <BesideTicket.Provider value={chatBeside ? selected : null}>
+          <div className="inbox-chat-detail" data-inbox-chat>
+            <ChatDetail
+              id={triage.chatId}
+              expanded={expanded}
+              single={narrow || expanded}
+              onExpand={() => setExpanded(true)}
+              onReturn={() => triage.choose(null)}
+              onClose={() => triage.choose(null)}
+              // Read once, on mount: a Chat moved beside a ticket keeps focus on it.
+              focusRequest={!chatBeside}
+              onRequestsAnswered={() =>
+                workspaceRef.current
+                  ?.querySelector<HTMLElement>(
+                    '.inbox-entry[aria-current="true"] .inbox-ticket',
+                  )
+                  ?.focus({ preventScroll: true })
+              }
+            />
+          </div>
+        </BesideTicket.Provider>
+      </TicketNavigation.Provider>
+    ) : null;
   return (
     <Visibility hidden={hidden}>
       <div
@@ -377,29 +472,7 @@ export function TicketWorkspaceView({
         hidden={hidden}
         data-plan={scopedPlan ? "" : undefined}
       >
-        {scopedPlan && !inboxMode && (
-          <PlanHeader
-            key={scopedPlan.id}
-            plan={scopedPlan}
-            plans={workspace.plans}
-            state={planState}
-            mode={
-              overviewPlan
-                ? "overview"
-                : dependenciesOpen
-                  ? "dependencies"
-                  : workspace.layout
-            }
-            onModeChange={setPlanMode}
-            onShowTicketView={() => setPlanView("tickets")}
-            controls={
-              <PlanListControls
-                workspace={workspace}
-                filtersMenu={filtersMenu}
-              />
-            }
-          />
-        )}
+        {!besideList && planHeader}
         {dependenciesOpen && (
           <PlanFlow
             key={`flow:${scopedPlan.id}`}
@@ -443,7 +516,9 @@ export function TicketWorkspaceView({
               ? inboxSplit.defaultLayout
               : splitMode === "board"
                 ? (boardSplit.defaultLayout ?? BOARD_SPLIT)
-                : listSplit.defaultLayout
+                : splitMode === "plan"
+                  ? planSplit.defaultLayout
+                  : listSplit.defaultLayout
           }
           onLayoutChanged={(layout, meta) => {
             const mode = activeSplit.current;
@@ -455,7 +530,9 @@ export function TicketWorkspaceView({
                 ? inboxSplit
                 : mode === "board"
                   ? boardSplit
-                  : listSplit
+                  : mode === "plan"
+                    ? planSplit
+                    : listSplit
               ).onLayoutChanged(layout, meta);
           }}
           hidden={hidden || Boolean(dependenciesOpen && !inboxMode)}
@@ -464,14 +541,17 @@ export function TicketWorkspaceView({
             id="list"
             panelRef={listPanelRef}
             minSize={inboxMode ? 360 : 300}
+            // The Chat in the list's place is bounded as the detail pane is.
+            {...(chatBeside && { style: DETAIL_PANEL_STYLE })}
             maxSize={
               !inboxMode && !board && selected && !narrow && !expanded
                 ? 480
                 : undefined
             }
-            defaultSize={inboxMode ? 392 : 360}
+            defaultSize={LIST_WIDTH[splitMode]}
           >
-            {inbox ??
+            {(chatBeside ? inboxChat : null) ??
+              inbox ??
               (overviewPlan ? (
                 <PlanOverview
                   key={overviewPlan.id}
@@ -501,6 +581,7 @@ export function TicketWorkspaceView({
                   planState={planState}
                   projectNotice={projectNotice}
                   {...(scopedPlan && { filtersMenu })}
+                  planHeader={besideList ? planHeader : null}
                   onCreate={onCreate}
                   onOpen={(reference) => {
                     if (workspace.layout === "board")
@@ -533,29 +614,11 @@ export function TicketWorkspaceView({
             // wheel scrolls nothing. Bound it here; `.detail-scroll` is the scroller.
             style={DETAIL_PANEL_STYLE}
           >
-            {inboxMode && triage?.chatId ? (
-              <div className="inbox-chat-detail" data-inbox-chat>
-                <ChatDetail
-                  id={triage.chatId}
-                  expanded={expanded}
-                  single={narrow || expanded}
-                  onExpand={() => setExpanded(true)}
-                  onReturn={() => triage.choose(null)}
-                  onClose={() => triage.choose(null)}
-                  focusRequest
-                  onRequestsAnswered={() =>
-                    workspaceRef.current
-                      ?.querySelector<HTMLElement>(
-                        '.inbox-entry[aria-current="true"] .inbox-ticket',
-                      )
-                      ?.focus({ preventScroll: true })
-                  }
-                />
-              </div>
-            ) : null}
+            {!chatBeside && inboxChat}
             <TicketDetailPane
               workspace={workspace}
-              hidden={inboxMode && !!triage?.chatId}
+              hidden={chatOpen && !chatBeside}
+              beside={chatBeside}
               leaving={detailLeaving}
               peek={peek}
               {...(inboxMode && { context: "inbox" as const })}
@@ -578,6 +641,7 @@ export function TicketWorkspaceView({
                 focusPane.current = { reference: selected };
               }}
               onSelect={(value, mention) => {
+                if (value === null && chatBeside) return closeBeside();
                 if (value === null) focusPane.current = { reference: selected };
                 setSelected(value, mention);
               }}
