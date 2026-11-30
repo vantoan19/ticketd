@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)] // Setup failures fail the test.
+
 //! What `Workspace::open_observed` tells its caller while an old workspace is upgraded.
 
 use std::{cell::RefCell, path::Path};
