@@ -1314,6 +1314,13 @@ export function createMockChatClient(
     queue: (id, text, links = [], files, edit) =>
       saveDraft(queue, id, text, links, files, edit),
     ticketAgents: async (ticketId) => ticketAgents.get(ticketId) ?? [],
+    async dismissTicketWork(id) {
+      for (const [ticketId, agents] of ticketAgents)
+        ticketAgents.set(
+          ticketId,
+          agents.filter((agent) => agent.work?.id !== id),
+        );
+    },
     linkedTo: async (link) =>
       [...chats.values()]
         .filter(

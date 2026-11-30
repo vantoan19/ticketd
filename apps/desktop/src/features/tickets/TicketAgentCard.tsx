@@ -7,7 +7,10 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
+import { ArrowUpRight, History, LoaderCircle, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { Separator } from "@/components/ui/separator";
 import { Kbd } from "@/components/ui/kbd";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Time } from "@/components/ui/time";
@@ -20,13 +23,15 @@ import {
   type TranscriptItem,
 } from "@/features/chats/client";
 import { stepWords } from "@/features/chats/model";
-import { agentName } from "@/features/chats/ticket-agents";
-import { useChat } from "@/features/chats/use-chats";
+import { agentName, type TicketAgent } from "@/features/chats/ticket-agents";
+import { useChat, useChatFeature } from "@/features/chats/use-chats";
 import type { LatestUpdate } from "@/lib/api/progress";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { Elapsed, TicketAgentsLabel } from "./TicketAgentsLabel";
 import { AgentContext } from "./ticket-agent-context";
 import {
+  agentTarget,
+  openAgentChat,
   useOpenTicketAgentChat,
   type TicketAgentState,
 } from "./ticket-agent-state";
@@ -37,12 +42,14 @@ export function TicketAgentCard({
   active,
   report,
   onOpenUpdate,
+  onDismiss,
 }: {
   state: TicketAgentState;
   reference: string;
   active: boolean;
   report: LatestUpdate | null;
   onOpenUpdate: (id: string) => void;
+  onDismiss: (id: string) => Promise<void>;
 }) {
   const first = state.kind === "working" ? state.agents[0] : undefined;
   const { openChat, setOrigin } = useOpenTicketAgentChat(
@@ -50,6 +57,34 @@ export function TicketAgentCard({
     reference,
     active,
   );
+  const tracked =
+    state.kind === "working" || state.kind === "interrupted"
+      ? state.agents.find((agent) => agent.work)
+      : undefined;
+  if (tracked?.work) {
+    const others =
+      state.kind === "working" || state.kind === "interrupted"
+        ? [
+            ...state.agents.filter((agent) => agent.id !== tracked.id),
+            ...(state.kind === "working" ? (state.interrupted ?? []) : []),
+          ]
+        : [];
+    return (
+      <div ref={setOrigin} className="ticket-agent-content">
+        <TrackedWork
+          key={tracked.work.id}
+          agent={tracked}
+          work={tracked.work}
+          others={others}
+          reference={reference}
+          activityId={report?.activity_id ?? tracked.work.id}
+          openChat={openChat}
+          onOpenUpdate={onOpenUpdate}
+          onDismiss={onDismiss}
+        />
+      </div>
+    );
+  }
   const open = (
     <Button
       variant={state.kind === "request" ? "ghost" : "outline"}
@@ -86,19 +121,21 @@ export function TicketAgentCard({
               )}
             </div>
           ) : (
-            <>
-              <p className="ticket-decision-line ticket-decision-title">
-                <StatusDot tone="neutral" size={6} />
-                {state.kind === "silent"
-                  ? `No word from ${agentName(state.chat)} for ${state.minutes} min`
-                  : `${agentName(state.chat)} stopped`}
-              </p>
-              <p className="ticket-decision-byline">
-                {state.kind === "silent"
-                  ? "The turn is still running. Open Chat to see its last step."
-                  : "The turn ended. Open Chat to see where it stopped."}
-              </p>
-            </>
+            state.kind !== "interrupted" && (
+              <>
+                <p className="ticket-decision-line ticket-decision-title">
+                  <StatusDot tone="neutral" size={6} />
+                  {state.kind === "silent"
+                    ? `No word from ${agentName(state.chat)} for ${state.minutes} min`
+                    : `${agentName(state.chat)} stopped`}
+                </p>
+                <p className="ticket-decision-byline">
+                  {state.kind === "silent"
+                    ? "The turn is still running. Open Chat to see its last step."
+                    : "The turn ended. Open Chat to see where it stopped."}
+                </p>
+              </>
+            )
           )}
           <div className="ticket-decision-row">{open}</div>
           {state.kind === "working" && report && (
@@ -120,6 +157,119 @@ export function TicketAgentCard({
         </>
       )}
     </div>
+  );
+}
+
+function TrackedWork({
+  agent,
+  work,
+  others,
+  reference,
+  activityId,
+  openChat,
+  onOpenUpdate,
+  onDismiss,
+}: {
+  agent: TicketAgent;
+  work: NonNullable<TicketAgent["work"]>;
+  others: TicketAgent[];
+  reference: string;
+  activityId: string;
+  openChat: () => void;
+  onOpenUpdate: (id: string) => void;
+  onDismiss: (id: string) => Promise<void>;
+}) {
+  const { requestChat } = useChatFeature();
+  const [dismissing, setDismissing] = useState(false);
+  const interrupted = work.state === "interrupted";
+  return (
+    <>
+      <div className="ticket-agent-content" role="status" aria-atomic="true">
+        <div className="ticket-decision-byline ticket-work-byline">
+          <span className="ticket-decision-line">
+            <HarnessMark
+              harness={agent.harness_id}
+              name={agent.harness_name}
+              decorative
+            />
+            <span className="text-foreground">{agentName(agent)}</span>
+            <span aria-hidden="true">·</span>
+            <Time value={agent.started_at} />
+          </span>
+          <span className="ticket-decision-line ticket-work-trailing">
+            {!interrupted && (
+              <LoaderCircle
+                className="size-3 motion-safe:animate-spin"
+                aria-hidden="true"
+              />
+            )}
+            {interrupted ? "Interrupted" : "Working"}
+          </span>
+        </div>
+        <p className="ticket-work-task">{work.task}</p>
+        {work.unidentified_sub_agent && (
+          <p className="ticket-decision-byline">Sub-agent unidentified</p>
+        )}
+      </div>
+      <Separator />
+      <div className="ticket-decision-row">
+        <Button
+          variant="outline"
+          size="compact"
+          onClick={openChat}
+          aria-keyshortcuts={ariaKeyShortcuts("ticket-agent-chat")}
+        >
+          Open Chat
+          <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
+        </Button>
+        {interrupted && (
+          <div className="ticket-decision-row ticket-work-trailing">
+            <Button
+              variant="ghost"
+              size="compact"
+              onClick={() => onOpenUpdate(activityId)}
+            >
+              <History data-icon="inline-start" aria-hidden="true" />
+              View Activity
+            </Button>
+            <IconButton
+              label="Dismiss"
+              size="icon-sm"
+              disabled={dismissing}
+              onClick={async () => {
+                setDismissing(true);
+                await onDismiss(work.id);
+                setDismissing(false);
+              }}
+            >
+              <X aria-hidden="true" />
+            </IconButton>
+          </div>
+        )}
+      </div>
+      {others.map((other) => (
+        <div className="ticket-decision-row" key={other.id}>
+          <Button
+            variant="ghost"
+            size="compact"
+            onClick={() =>
+              requestChat(openAgentChat(agentTarget(other), reference, true))
+            }
+          >
+            <HarnessMark
+              harness={other.harness_id}
+              name={other.harness_name}
+              decorative
+            />
+            {agentName(other)}
+          </Button>
+          <span className="ticket-decision-byline">
+            {other.work?.state === "interrupted" && "Interrupted · "}
+            {other.work?.task ?? other.title}
+          </span>
+        </div>
+      ))}
+    </>
   );
 }
 
@@ -189,11 +339,16 @@ function AgentRequest({
   open: React.ReactNode;
 }) {
   const snapshot = useAgentChat(state.target.chatId);
+  const requestId =
+    state.request === "approval"
+      ? state.agent?.approval?.id
+      : state.agent?.question?.id;
   const request = snapshot?.items.find(
     (item): item is PendingRequest =>
       item.kind === "request" &&
       item.state === "pending" &&
       item.request === state.request &&
+      (!requestId || item.id === requestId) &&
       (!state.agent ||
         (item.owner ?? null) === (state.agent.sub_agent ?? null)),
   );
@@ -212,7 +367,10 @@ function AgentRequest({
     request?.folder ?? snapshot?.chat.folder.path ?? state.chat?.folder_name;
   const title = approval
     ? approvalTitle(request, name)
-    : (request?.subject ?? request?.title ?? "A question from an agent");
+    : (request?.subject ??
+      request?.title ??
+      state.agent?.question?.summary ??
+      "A question from an agent");
   const announcement = (
     <div role="alert" className="ticket-agent-content">
       <p className="ticket-decision-line ticket-decision-title">

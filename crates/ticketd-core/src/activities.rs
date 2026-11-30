@@ -182,7 +182,7 @@ impl UpdateBrief {
 }
 
 pub(crate) fn latest(conn: &Connection, ticket: &str) -> Result<Option<LatestUpdate>, Error> {
-    Ok(conn.query_row("SELECT id, brief, reported_at, updated_at, editing_agent, supporting_document_id FROM activities WHERE ticket_id = ?1 ORDER BY number DESC LIMIT 1", [ticket], |row| {
+    Ok(conn.query_row("SELECT id, brief, reported_at, updated_at, editing_agent, supporting_document_id FROM activities a WHERE ticket_id = ?1 AND NOT EXISTS (SELECT 1 FROM ticket_work_attempts w WHERE w.id = a.id) ORDER BY number DESC LIMIT 1", [ticket], |row| {
         Ok(LatestUpdate { activity_id: row.get(0)?, supporting_document_id: row.get(5)?, brief: UpdateBrief::of(&row.get::<_, String>(1)?), reported_at: row.get(2)?, updated_at: row.get(3)?, editing_agent: row.get(4)? })
     }).optional()?)
 }

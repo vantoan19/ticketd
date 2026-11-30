@@ -56,6 +56,13 @@ fn planned_write(arguments: &[String]) -> Option<ChatPlannedWrite> {
         "activity" if arguments.get(1).is_some_and(|word| word == "add") => {
             ChatPlannedWriteKind::Activity
         }
+        "work"
+            if arguments
+                .get(1)
+                .is_some_and(|word| matches!(word.as_str(), "start" | "progress" | "finish")) =>
+        {
+            ChatPlannedWriteKind::Work
+        }
         // These move statuses or add Activities among other things.
         "batch" | "write" | "create" | "plan" => ChatPlannedWriteKind::Other,
         _ => return None,

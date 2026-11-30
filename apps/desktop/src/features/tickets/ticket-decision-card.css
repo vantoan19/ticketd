@@ -137,3 +137,15 @@
 .ticket-decision-row.ticket-approval-choices {
   align-items: flex-start;
 }
+
+.ticket-work-byline {
+  justify-content: space-between;
+}
+
+.ticket-work-task {
+  overflow-wrap: anywhere;
+}
+
+.ticket-work-trailing {
+  margin-inline-start: auto;
+}

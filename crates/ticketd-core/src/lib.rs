@@ -217,6 +217,7 @@ pub use chats::{
     ChatSummary, ChatTool, ChatToolState, ChatTurn, ChatTurnOrigin, ChatTurnReceipt,
     ChatTurnStarter, ChatTurnState, ChatWorkflowGuide, ChatWorkflowGuideStatus, ChatWriteCredit,
     FolderChat, NewChat, PreparedChatInput, ReviewHandoff, ReviewHandoffUnavailable,
+    TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker,
     TicketWriteCredits, TicketWritingAgent, sub_agent_title,
 };
 pub use events::{AUTOMATION_RUN_ID_VARIABLE, WorkspaceActor, WorkspaceEvent, WorkspaceEventType};

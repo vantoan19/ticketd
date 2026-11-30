@@ -163,6 +163,8 @@ export const chatSummarySchema = z.object({
   /** The main agent’s reported model and whether its turn is running. */
   model: z.string().nullish(),
   turn_running: z.boolean().optional(),
+  tracked_main_turn: z.boolean().optional(),
+  legacy_ticket_request: z.enum(["approval", "question"]).nullish(),
   first_ticket: z.string().nullish(),
   project: projectRefSchema.nullish(),
   /** The linked tickets, in link order: the row's context item. */
@@ -1134,6 +1136,7 @@ export interface ChatClient {
    * T-UB238 supplies it). Refetch on `revision`; an empty list is no agent at work.
    */
   ticketAgents(ticketId: string): Promise<TicketAgent[]>;
+  dismissTicketWork(id: string): Promise<void>;
   /** Files and folders under `folder` matching `query`, for the composer's `@` menu. */
   folderFiles(folder: string, query: string): Promise<FolderFile[]>;
   removeQueued(id: string, queuedId: string): Promise<void>;

@@ -33,6 +33,8 @@ pub enum ChatPlannedWriteKind {
     Status,
     /// An Activity.
     Activity,
+    /// Explicit work that records an Activity.
+    Work,
     /// A call that may write either (a batch, a script of changes).
     Other,
 }
@@ -178,17 +180,21 @@ impl Window {
 
     /// A plain `ticketd` call this Step names could have made the write.
     fn could_write(&self, feed: Feed, reference: &str) -> bool {
+        self.names(reference, |kind| match kind {
+            ChatPlannedWriteKind::Other => true,
+            ChatPlannedWriteKind::Status => feed == Feed::Status,
+            ChatPlannedWriteKind::Activity | ChatPlannedWriteKind::Work => feed == Feed::Activity,
+        })
+    }
+
+    fn names(&self, reference: &str, matches: impl Fn(ChatPlannedWriteKind) -> bool) -> bool {
         self.writes.iter().any(|plan| {
-            let kind = match plan.kind {
-                ChatPlannedWriteKind::Other => true,
-                ChatPlannedWriteKind::Status => feed == Feed::Status,
-                ChatPlannedWriteKind::Activity => feed == Feed::Activity,
-            };
-            kind && (plan.references.is_empty()
-                || plan
-                    .references
-                    .iter()
-                    .any(|word| word.eq_ignore_ascii_case(reference)))
+            matches(plan.kind)
+                && (plan.references.is_empty()
+                    || plan
+                        .references
+                        .iter()
+                        .any(|word| word.eq_ignore_ascii_case(reference)))
         })
     }
 }
@@ -282,13 +288,141 @@ impl Placing {
     }
 }
 
+/// The current worker responsible for the CLI command, when its receipt identifies one.
+pub(super) enum WorkCaller {
+    Main {
+        turn_id: Option<String>,
+        tool_id: Option<String>,
+    },
+    SubAgent {
+        native_id: String,
+        position: i64,
+        tool_id: String,
+    },
+    Unknown,
+}
+
+type CallingStep = (String, Option<String>, i64, Option<String>, bool);
+
+fn calling_step(
+    connection: &Connection,
+    chat: &str,
+    call: &str,
+) -> Result<Option<CallingStep>, Error> {
+    Ok(connection
+        .query_row(
+            "SELECT id, sub_agent_id, position, turn_id, state = 'running' FROM chat_tools
+             WHERE chat_id = ?1 AND (id = ?2 OR substr(id, -length(?2) - 1) = ':' || ?2)
+             ORDER BY position DESC LIMIT 1",
+            params![chat, call],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .optional()?)
+}
+
+pub(super) fn work_call_observed(
+    connection: &Connection,
+    chat: &str,
+    call: &str,
+) -> Result<bool, Error> {
+    Ok(calling_step(connection, chat, call)?.is_some())
+}
+
+pub(super) fn work_caller(
+    connection: &Connection,
+    chat: &str,
+    call: Option<&str>,
+    reference: &str,
+) -> Result<WorkCaller, Error> {
+    if let Some(call) = call {
+        return match calling_step(connection, chat, call)? {
+            Some((id, None, _, turn_id, true)) => Ok(WorkCaller::Main {
+                turn_id,
+                tool_id: Some(id),
+            }),
+            Some((tool_id, Some(native_id), position, _, true)) => Ok(WorkCaller::SubAgent {
+                native_id,
+                position,
+                tool_id,
+            }),
+            Some((_, _, _, _, false)) => Err(invalid("the calling command has already ended")),
+            None => Ok(WorkCaller::Unknown),
+        };
+    }
+    // Harnesses without a per-call key place the write in the currently open
+    // shell Steps. In an overlap, only a unique matching Step can stand in.
+    let placing = Placing::load(connection, chat)?;
+    let open: Vec<_> = placing
+        .windows
+        .iter()
+        .filter(|window| window.open && window.activities.1.is_none())
+        .collect();
+    let chosen = match open.as_slice() {
+        [only] => Some(*only),
+        [] => {
+            let child_active: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = ?1 AND state = 'running')",
+                [chat], |row| row.get(0),
+            )?;
+            return Ok(if child_active {
+                WorkCaller::Unknown
+            } else {
+                WorkCaller::Main {
+                    turn_id: None,
+                    tool_id: None,
+                }
+            });
+        }
+        several => {
+            let mut named = several.iter().copied().filter(|window| {
+                window.names(reference, |kind| {
+                    matches!(
+                        kind,
+                        ChatPlannedWriteKind::Work | ChatPlannedWriteKind::Other
+                    )
+                })
+            });
+            let found = named.next();
+            if named.next().is_none() { found } else { None }
+        }
+    };
+    let Some(window) = chosen else {
+        return Ok(WorkCaller::Unknown);
+    };
+    let (tool_id, turn_id) = connection.query_row(
+        "SELECT id, turn_id FROM chat_tools WHERE chat_id = ?1 AND position = ?2",
+        params![chat, window.position],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok(if let Some(native_id) = &window.owner {
+        WorkCaller::SubAgent {
+            native_id: native_id.clone(),
+            position: window.position,
+            tool_id,
+        }
+    } else {
+        WorkCaller::Main {
+            turn_id,
+            tool_id: Some(tool_id),
+        }
+    })
+}
+
 /// The credit of every tagged status move and Activity on a ticket.
 pub(super) fn ticket_credits(
     connection: &Connection,
     ticket_id: &str,
     reference: &str,
 ) -> Result<TicketWriteCredits, Error> {
-    ticket_credits_scoped(connection, ticket_id, reference, None)
+    read_ticket_credits(connection, ticket_id, reference, None, true)
 }
 
 /// The credit of the tagged writes on a ticket, only those of the Activities and status
@@ -299,6 +433,16 @@ pub(super) fn ticket_credits_scoped(
     ticket_id: &str,
     reference: &str,
     scope: Option<(&[String], &[i64])>,
+) -> Result<TicketWriteCredits, Error> {
+    read_ticket_credits(connection, ticket_id, reference, scope, true)
+}
+
+fn read_ticket_credits(
+    connection: &Connection,
+    ticket_id: &str,
+    reference: &str,
+    scope: Option<(&[String], &[i64])>,
+    include_work: bool,
 ) -> Result<TicketWriteCredits, Error> {
     let (activities, statuses) = match scope {
         Some((activities, statuses)) => (
@@ -315,24 +459,27 @@ pub(super) fn ticket_credits_scoped(
          UNION ALL
          SELECT 1, a.number, a.id, w.chat_id, w.call_id
          FROM activities a JOIN chat_record_writes w ON w.activity_id = a.id
-         WHERE a.ticket_id = ?1
+         WHERE a.ticket_id = ?1 AND (?4 OR w.explicit_work = 0)
            AND (?2 IS NULL OR a.id IN (SELECT value FROM json_each(?2)))
          ORDER BY 1, 2",
     )?;
     let writes = statement
-        .query_map(params![ticket_id, activities, statuses], |row| {
-            Ok(Write {
-                feed: if row.get::<_, i64>(0)? == 0 {
-                    Feed::Status
-                } else {
-                    Feed::Activity
-                },
-                number: row.get(1)?,
-                activity_id: row.get(2)?,
-                chat_id: row.get(3)?,
-                call_id: row.get(4)?,
-            })
-        })?
+        .query_map(
+            params![ticket_id, activities, statuses, include_work],
+            |row| {
+                Ok(Write {
+                    feed: if row.get::<_, i64>(0)? == 0 {
+                        Feed::Status
+                    } else {
+                        Feed::Activity
+                    },
+                    number: row.get(1)?,
+                    activity_id: row.get(2)?,
+                    chat_id: row.get(3)?,
+                    call_id: row.get(4)?,
+                })
+            },
+        )?
         .collect::<Result<Vec<_>, _>>()?;
     let mut placings: HashMap<String, Placing> = HashMap::new();
     let mut credits = TicketWriteCredits::default();
@@ -367,7 +514,7 @@ pub(super) fn writing_agents(
     ticket_id: &str,
     reference: &str,
 ) -> Result<Vec<TicketWritingAgent>, Error> {
-    let credits = ticket_credits(connection, ticket_id, reference)?;
+    let credits = read_ticket_credits(connection, ticket_id, reference, None, false)?;
     let mut every: Vec<&ChatWriteCredit> = credits
         .statuses
         .values()

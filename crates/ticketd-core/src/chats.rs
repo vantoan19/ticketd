@@ -25,6 +25,10 @@ pub use credit::{
     ChatPlannedWrite, ChatPlannedWriteKind, ChatWriteCredit, TicketWriteCredits, TicketWritingAgent,
 };
 mod receipt;
+pub(crate) mod ticket_work;
+pub use ticket_work::{
+    TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker,
+};
 pub(crate) mod review_handoff;
 pub use review_handoff::{ReviewHandoff, ReviewHandoffUnavailable};
 pub(crate) mod sub_agents;
@@ -4047,7 +4051,7 @@ impl Workspace {
                       OR EXISTS (SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = chats.id AND state = 'running')))
                  SELECT DISTINCT t.id, t.reference FROM tickets t WHERE t.id IN (
                      SELECT a.ticket_id FROM activities a JOIN chat_record_writes w ON w.activity_id = a.id
-                     WHERE w.chat_id IN (SELECT id FROM running)
+                     WHERE w.chat_id IN (SELECT id FROM running) AND w.explicit_work = 0
                      UNION
                      SELECT h.ticket_id FROM ticket_history h JOIN chat_record_writes w ON w.history_number = h.number
                      WHERE h.kind = 'status' AND w.chat_id IN (SELECT id FROM running))

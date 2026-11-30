@@ -4894,7 +4894,10 @@ fn an_approval_comes_first_then_chat_by_chat_main_agent_before_its_sub_agents() 
         title: chat.to_owned(),
         started_at: started.to_owned(),
         doing: None,
-        approval: approval.then(|| crate::ticket_agents::ApprovalView {
+        question: None,
+        work: None,
+        approval: approval.then(|| crate::ticket_agents::RequestView {
+            id: "request".to_owned(),
             summary: "npm test".to_owned(),
         }),
     };
