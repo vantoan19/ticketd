@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import {
   useChatClient,
@@ -33,6 +33,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [overview, setOverview] = useState<ChatOverview>(NO_CHAT_OVERVIEW);
   const [revision, setRevision] = useState(0);
   const [workspaceGeneration, setWorkspaceGeneration] = useState(0);
+  const currentWorkspace = useRef(0);
   const [openRequest, setOpenRequest] = useState<{
     request: OpenRequest;
     n: number;
@@ -56,8 +57,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let current = true;
     let receivedEvent = false;
+    const stillCurrent = () =>
+      current && currentWorkspace.current === workspaceGeneration;
     const apply = (next: ChatOverview) => {
-      if (!current) return;
+      if (!stillCurrent()) return;
       setOverview((previous) =>
         next.ticket_agents == null && previous.ticket_agents
           ? { ...next, ticket_agents: previous.ticket_agents }
@@ -77,7 +80,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     );
     const stopOpen = client.onOpenRequested(
       (request) =>
-        current &&
+        stillCurrent() &&
         setOpenRequest((last) => ({ request, n: (last?.n ?? 0) + 1 })),
     );
     return () => {
@@ -100,9 +103,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       openRequest,
       chatRequest,
       replaceWorkspace: () => {
+        currentWorkspace.current += 1;
         discardChatDrafts(client);
         setOverview(NO_CHAT_OVERVIEW);
-        setWorkspaceGeneration((generation) => generation + 1);
+        setWorkspaceGeneration(currentWorkspace.current);
         setOpenRequest(null);
         setChatRequest(null);
       },

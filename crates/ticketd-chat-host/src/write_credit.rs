@@ -61,7 +61,14 @@ fn planned_write(arguments: &[String]) -> Option<ChatPlannedWrite> {
                 .get(1)
                 .is_some_and(|word| matches!(word.as_str(), "start" | "progress" | "finish")) =>
         {
-            ChatPlannedWriteKind::Work
+            return Some(ChatPlannedWrite {
+                kind: ChatPlannedWriteKind::Work,
+                references: work_reference(arguments)
+                    .filter(|reference| reference.len() <= REFERENCE_WORD_LIMIT)
+                    .cloned()
+                    .into_iter()
+                    .collect(),
+            });
         }
         // These move statuses or add Activities among other things.
         "batch" | "write" | "create" | "plan" => ChatPlannedWriteKind::Other,
@@ -78,6 +85,21 @@ fn planned_write(arguments: &[String]) -> Option<ChatPlannedWrite> {
         .cloned()
         .collect();
     Some(ChatPlannedWrite { kind, references })
+}
+
+fn work_reference(arguments: &[String]) -> Option<&String> {
+    let mut words = arguments.iter().skip(2);
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "--task" | "--brief" | "--request-id" => {
+                words.next()?;
+            }
+            "--" => return words.next(),
+            option if option.starts_with('-') => {}
+            _ => return Some(word),
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -128,6 +150,20 @@ mod tests {
     fn a_batch_may_write_either() {
         let found = writes("ticketd batch --file plan.json").unwrap();
         assert_eq!(found[0].kind, ChatPlannedWriteKind::Other);
+    }
+
+    #[test]
+    fn planned_work_names_its_ticket_without_matching_the_task_or_update() {
+        for command in [
+            "ticketd work start T-UB237 --task T-KQ1",
+            "ticketd work progress --brief=T-KQ1 T-UB237",
+            "ticketd work finish --request-id T-KQ1 --brief T-QX2 T-UB237",
+        ] {
+            let found = writes(command).unwrap();
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].kind, ChatPlannedWriteKind::Work);
+            assert_eq!(found[0].references, ["T-UB237"]);
+        }
     }
 
     #[test]

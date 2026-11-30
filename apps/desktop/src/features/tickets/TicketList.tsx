@@ -455,14 +455,21 @@ export function TicketList({
               ? []
               : liveTicketAgents(digest?.get(ticket.id));
             const hasAgentSignal = agents.length > 0;
+            const needsSyncReview = needsReview.has(ticket.id);
+            const workWarning = needsSyncReview
+              ? "Needs review"
+              : externalSource(ticket)?.unavailable
+                ? "Source unavailable"
+                : null;
+            const warningId = `ticket-work-warning-${ticket.id}`;
             const workPicker = hasAgentSignal && (
               <TicketAgentPicker
                 agents={agents}
                 reference={ticket.reference}
                 keyboard={ticket.id === tabStop}
+                warning={workWarning}
               />
             );
-            const needsSyncReview = needsReview.has(ticket.id);
             const chat = ticketChats.get(ticket.reference);
             const projectedAttention = pullRequestAttention.get(
               ticket.reference,
@@ -575,7 +582,9 @@ export function TicketList({
                         ? descriptionId
                         : navigator
                           ? `ticket-caption-${ticket.id}`
-                          : undefined
+                          : hasAgentSignal && workWarning
+                            ? warningId
+                            : undefined
                     }
                     tabIndex={ticket.id === tabStop ? 0 : -1}
                     onClick={(event) => {
@@ -674,7 +683,23 @@ export function TicketList({
                     />
                   )}
                   {!navigator && workPicker && (
-                    <span className="ticket-row-work">{workPicker}</span>
+                    <span
+                      className="ticket-row-work"
+                      data-warning={workWarning ? "" : undefined}
+                    >
+                      {workPicker}
+                      {workWarning && (
+                        <span
+                          className="ticket-row-work-warning"
+                          id={warningId}
+                        >
+                          <StatusDot tone="attention" size={6} />
+                          <span className="ticket-row-work-warning-label">
+                            {workWarning}
+                          </span>
+                        </span>
+                      )}
+                    </span>
                   )}
                   {!navigator && primaryTag?.icon && (
                     <span className="ticket-list-primary-icon ticket-primary-icon">
@@ -884,6 +909,7 @@ function RowDetails({
   const harness = editingHarness(update?.editing_agent);
   const due = reminder && Date.parse(reminder) <= now;
   const live = linkedTicketSignal(chat);
+  const showState = !hasAgentSignal || needsReview || unavailable;
   const label =
     prAttention?.label ??
     (needsReview
@@ -949,9 +975,7 @@ function RowDetails({
           <span
             className="ticket-navigator-summary"
             id={`ticket-caption-${ticket.id}`}
-            aria-label={
-              !hasAgentSignal && !prAttention && label ? label : undefined
-            }
+            aria-label={showState && !prAttention && label ? label : undefined}
           >
             {prAttention ? (
               <PullRequestAttentionFlag
@@ -959,7 +983,7 @@ function RowDetails({
                 labelClassName="truncate"
               />
             ) : (
-              !hasAgentSignal &&
+              showState &&
               (label ||
                 (update
                   ? `${update.editing_agent ?? "You"} · ${progressBrief(update.brief.text)}`

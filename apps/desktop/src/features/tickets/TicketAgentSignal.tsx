@@ -100,10 +100,12 @@ export function TicketAgentPicker({
   agents,
   reference,
   keyboard,
+  warning,
 }: {
   agents: readonly TicketAgent[];
   reference: string;
   keyboard: boolean;
+  warning?: string | null;
 }) {
   const { requestChat } = useChatFeature();
   const requests = ticketAgentRequests(agents);
@@ -133,7 +135,9 @@ export function TicketAgentPicker({
   );
   const details = (
     <span className="whitespace-pre-line">
-      {ticketAgentDetails(agents, requests)}
+      {[ticketAgentDetails(agents, requests), warning]
+        .filter(Boolean)
+        .join("\n")}
     </span>
   );
   if (requests.length + others.length === 1) {

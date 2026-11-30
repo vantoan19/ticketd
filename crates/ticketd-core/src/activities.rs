@@ -1,5 +1,5 @@
 use crate::{
-    Error, RecordOrigin,
+    Error, RecordOrigin, TicketWorkAction,
     provenance::{self, Kind},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -93,6 +93,16 @@ pub(crate) fn add(
     brief: &str,
     agent: Option<&str>,
 ) -> Result<Activity, Error> {
+    add_with_work_action(conn, ticket, brief, agent, None)
+}
+
+pub(crate) fn add_with_work_action(
+    conn: &Connection,
+    ticket: &str,
+    brief: &str,
+    agent: Option<&str>,
+    work_action: Option<TicketWorkAction>,
+) -> Result<Activity, Error> {
     if is_blank_brief(brief) {
         return Err(Error::EmptyActivityBrief);
     }
@@ -104,7 +114,8 @@ pub(crate) fn add(
         params![id, ticket, brief, agent],
         |row| row.get(0),
     )?;
-    let origin = RecordOrigin::capture(conn, reported_at, agent, None)?;
+    let mut origin = RecordOrigin::capture(conn, reported_at, agent, None)?;
+    origin.work_action = work_action;
     provenance::save(conn, Kind::Activity, &id, Some(ticket), &origin, None)?;
     crate::document_links::index_activity(conn, &id, brief)?;
     get(conn, ticket, &id)
@@ -197,7 +208,7 @@ impl UpdateBrief {
 
 pub(crate) fn latest(conn: &Connection, ticket: &str) -> Result<Option<LatestUpdate>, Error> {
     let origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
-    Ok(conn.query_row(&format!("SELECT id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 AND NOT EXISTS (SELECT 1 FROM ticket_work_attempts w WHERE w.id = a.id) ORDER BY number DESC LIMIT 1"), [ticket], |row| {
+    Ok(conn.query_row(&format!("SELECT id, brief, reported_at, updated_at, editing_agent, supporting_document_id, {origin} FROM activities a WHERE ticket_id = ?1 AND NOT EXISTS (SELECT 1 FROM record_origins o WHERE o.kind = 'activity' AND o.record_id = a.id AND o.ticket_id = a.ticket_id AND o.work_action = 'start') ORDER BY number DESC LIMIT 1"), [ticket], |row| {
         Ok(LatestUpdate { activity_id: row.get(0)?, supporting_document_id: row.get(5)?, brief: UpdateBrief::of(&row.get::<_, String>(1)?), reported_at: row.get(2)?, updated_at: row.get(3)?, editing_agent: row.get(4)?, origin: provenance::projected(row, 6)? })
     }).optional()?)
 }
@@ -216,18 +227,17 @@ pub(crate) fn latest_review_report(
              FROM activities a
              WHERE a.ticket_id = ?1
                AND a.reported_at > COALESCE((
-                   SELECT h.timestamp FROM ticket_history h
+                   SELECT h.timestamp FROM visible_ticket_history h
                    WHERE h.ticket_id = ?1 AND h.kind = 'status'
                      AND h.from_value IN ('In review', 'Done', 'Canceled', 'Duplicate')
-                   ORDER BY h.number DESC LIMIT 1
+                   ORDER BY h.timestamp DESC, h.number DESC LIMIT 1
                ), '')
-               AND (
-                   NOT EXISTS (SELECT 1 FROM chat_record_writes r
-                               WHERE r.activity_id = a.id AND r.explicit_work = 1)
-                   OR EXISTS (SELECT 1 FROM ticket_work_attempts w
-                             WHERE w.ticket_id = ?1 AND w.result_activity_id = a.id)
+               AND NOT EXISTS (
+                   SELECT 1 FROM record_origins o
+                   WHERE o.kind = 'activity' AND o.record_id = a.id AND o.ticket_id = a.ticket_id
+                     AND o.work_action IN ('start', 'progress')
                )
-             ORDER BY a.number DESC LIMIT 1"),
+             ORDER BY a.reported_at DESC, a.id DESC LIMIT 1"),
             [ticket],
             |row| {
                 Ok(LatestUpdate {

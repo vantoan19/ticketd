@@ -286,7 +286,17 @@ async fn an_interrupted_worker_leaves_the_other_worker_and_their_activities_inta
         &["work", "start", reference, "--task", "Check the edge case"],
     );
     assert_eq!(ambiguous["worker"]["kind"], "unidentified_sub_agent");
-    assert_eq!(core.visible_ticket_work().unwrap().len(), 3);
+    let another_ambiguous = work(
+        &h,
+        None,
+        &["work", "start", reference, "--task", "Check the edge case"],
+    );
+    assert_eq!(
+        another_ambiguous["worker"]["kind"],
+        "unidentified_sub_agent"
+    );
+    assert_ne!(another_ambiguous["attempt_id"], ambiguous["attempt_id"]);
+    assert_eq!(core.visible_ticket_work().unwrap().len(), 4);
 
     h.stop_sub_agent(first["worker"]["native_id"].as_str().unwrap())
         .await;
@@ -305,8 +315,8 @@ async fn an_interrupted_worker_leaves_the_other_worker_and_their_activities_inta
             .any(|work| work.id == second_id && work.state == TicketWorkState::Working)
     );
     core.dismiss_ticket_work(first_id).unwrap();
-    assert_eq!(core.visible_ticket_work().unwrap().len(), 2);
-    assert_eq!(core.activities(reference, 100, 0).unwrap().len(), 3);
+    assert_eq!(core.visible_ticket_work().unwrap().len(), 3);
+    assert_eq!(core.activities(reference, 100, 0).unwrap().len(), 4);
 
     h.play_all().await;
     h.finish().await;

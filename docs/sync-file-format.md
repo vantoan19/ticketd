@@ -233,6 +233,7 @@ The item and the fact can arrive in either order.
 | `source_label`   | Short item source label when known                                                                |
 | `from_status`    | Previous status, required for a status origin                                                     |
 | `to_status`      | New status, required for a status origin                                                          |
+| `work_action`    | `start`, `progress`, or `finish` for an Activity recorded by a work command                       |
 
 These files have no body. Labels have at most 80 characters, with no path separators or
 control characters. Older versions skip the separate record kind and ignore the status

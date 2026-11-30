@@ -5,7 +5,7 @@ use ticketd_core::{
     ChatListFilter, ChatMessage, ChatObservation, ChatOwner, ChatQueueEdit, ChatRecord,
     ChatSessionOrigin, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper,
     ChatSubmissionIntent, ChatToolState, ChatTurnState, Error, NewChat, Status, TicketPatch,
-    TicketWorkAction, Workspace,
+    TicketWorkAction, TicketWorkState, Workspace,
 };
 
 /// A Workspace file as format `version` left it, holding one Chat (`chat-1`) with one
@@ -164,6 +164,91 @@ fn review_keeps_the_recorded_result_during_concurrent_progress_in_the_same_cycle
             .unwrap()
             .activity_id,
         manual.id
+    );
+}
+
+#[test]
+fn work_can_finish_during_an_archived_chats_active_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    let ticket = workspace.create_ticket("Check the changes").unwrap();
+    start_turn(&mut workspace, &chat, "Run checks", "turn-1");
+    workspace.act_for_chat(&chat.id).unwrap();
+    workspace
+        .record_ticket_work(
+            &ticket.reference,
+            TicketWorkAction::Start,
+            "Run checks",
+            None,
+        )
+        .unwrap();
+    workspace.set_chat_archived(&chat.id, true).unwrap();
+    workspace
+        .record_ticket_work(
+            &ticket.reference,
+            TicketWorkAction::Progress,
+            "Running",
+            None,
+        )
+        .unwrap();
+    workspace
+        .record_ticket_work(&ticket.reference, TicketWorkAction::Finish, "Passed", None)
+        .unwrap();
+    assert_eq!(
+        workspace.ticket_work_attempts(&ticket.reference).unwrap()[0].state,
+        TicketWorkState::Finished
+    );
+}
+
+#[test]
+fn pickup_on_another_ticket_keeps_the_old_interruption_dismissible() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    let first = workspace.create_ticket("Check sign-in").unwrap();
+    let second = workspace.create_ticket("Check sign-out").unwrap();
+    start_turn(&mut workspace, &chat, "Check sign-in", "turn-1");
+    workspace.act_for_chat(&chat.id).unwrap();
+    let attempt = workspace
+        .record_ticket_work(
+            &first.reference,
+            TicketWorkAction::Start,
+            "Check sign-in",
+            None,
+        )
+        .unwrap();
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![ChatObservation::TurnEnded {
+                turn_id: "turn-1".into(),
+                state: ChatTurnState::Failed,
+                detail: None,
+                problem: None,
+                problem_resets_at: None,
+                ending: None,
+            }],
+        )
+        .unwrap();
+    start_turn(&mut workspace, &chat, "Check sign-out", "turn-2");
+    workspace
+        .record_ticket_work(
+            &second.reference,
+            TicketWorkAction::Start,
+            "Check sign-out",
+            None,
+        )
+        .unwrap();
+    assert!(workspace.visible_ticket_work().unwrap().iter().any(|work| {
+        work.id == attempt.attempt_id && work.state == TicketWorkState::Interrupted
+    }));
+    workspace.dismiss_ticket_work(&attempt.attempt_id).unwrap();
+    assert_eq!(
+        workspace.visible_ticket_work().unwrap()[0].ticket_id,
+        second.id
+    );
+    assert_eq!(
+        workspace.ticket_work_attempts(&first.reference).unwrap()[0].state,
+        TicketWorkState::Dismissed
     );
 }
 

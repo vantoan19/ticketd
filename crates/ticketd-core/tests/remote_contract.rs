@@ -365,6 +365,15 @@ fn recorded_work_reaches_an_independent_workspace(
         .unwrap();
     sync(&mut reader, reader_remote);
 
+    let independent = reader
+        .add_activity_with_details(
+            reference,
+            "Reviewed the previous sign-in behavior",
+            None,
+            None,
+            None,
+        )
+        .unwrap();
     let checkout = directory.path().join("sign-in-fix");
     let checkout = checkout.to_str().unwrap();
     let chat = origin
@@ -440,6 +449,22 @@ fn recorded_work_reaches_an_independent_workspace(
             Some("finish"),
         )
         .unwrap();
+    let later_start = origin
+        .record_ticket_work(
+            reference,
+            TicketWorkAction::Start,
+            "Compare the next candidate",
+            Some("next-start"),
+        )
+        .unwrap();
+    let later_progress = origin
+        .record_ticket_work(
+            reference,
+            TicketWorkAction::Progress,
+            "Comparing another candidate",
+            Some("next-progress"),
+        )
+        .unwrap();
     origin
         .change_ticket(
             reference,
@@ -485,15 +510,6 @@ fn recorded_work_reaches_an_independent_workspace(
         .set_sync_settings("Renamed desktop", 60, AttachmentDownload::Automatic)
         .unwrap();
 
-    let independent = reader
-        .add_activity_with_details(
-            reference,
-            "Reviewed the previous sign-in behavior",
-            None,
-            None,
-            None,
-        )
-        .unwrap();
     sync(&mut origin, origin_remote);
     sync(&mut reader, reader_remote);
     sync(&mut origin, origin_remote);
@@ -508,8 +524,23 @@ fn recorded_work_reaches_an_independent_workspace(
                 ActivityFeedEntry::Automatic { .. } => None,
             })
             .collect();
-        assert_eq!(activities.len(), 3);
-        for activity in [&started.activity, &finished.activity, &independent] {
+        assert_eq!(activities.len(), 5);
+        assert_eq!(
+            workspace
+                .latest_review_report(reference)
+                .unwrap()
+                .unwrap()
+                .activity_id,
+            finished.activity.id,
+            "later progress stays out of review on each desktop"
+        );
+        for activity in [
+            &started.activity,
+            &finished.activity,
+            &later_start.activity,
+            &later_progress.activity,
+            &independent,
+        ] {
             assert!(
                 activities.contains(activity),
                 "missing Activity {}",
@@ -538,11 +569,16 @@ fn recorded_work_reaches_an_independent_workspace(
     let received_evidence = reader.evidence(reference, 10, 0).unwrap().remove(0);
     assert_eq!(received_evidence.id, evidence.id);
     assert_eq!(received_evidence.value, "sign-in-fix");
+    assert!(evidence.origin.is_some());
     assert_eq!(received_evidence.origin, evidence.origin);
     let received_file = reader.ticket_files(reference).unwrap().remove(0);
+    assert!(original_file.origin.is_some());
+    assert!(original_file.link_origin.is_some());
     assert_eq!(received_file.origin, original_file.origin);
     assert_eq!(received_file.link_origin, original_file.link_origin);
     let received_doc = reader.context_links(reference, 10, 0).unwrap().remove(0);
+    assert!(original_doc.origin.is_some());
+    assert!(original_doc.link_origin.is_some());
     assert_eq!(received_doc.origin, original_doc.origin);
     assert_eq!(received_doc.link_origin, original_doc.link_origin);
     assert_eq!(
@@ -557,6 +593,7 @@ fn recorded_work_reaches_an_independent_workspace(
     assert!(reader.chat(&chat.id).is_err());
     assert!(reader.ticket_work_attempts(reference).unwrap().is_empty());
 
+    let escaped_checkout = checkout.replace('\\', "\\\\");
     for file in reader_remote.list(&folder).unwrap() {
         if file.key.kind == RemoteKind::Attachment {
             continue;
@@ -565,6 +602,7 @@ fn recorded_work_reaches_an_independent_workspace(
             String::from_utf8(get(reader_remote, &folder, &file.key, &file.version)).unwrap();
         for local in [
             checkout,
+            escaped_checkout.as_str(),
             &chat.id,
             "private Chat input",
             "private tool output",

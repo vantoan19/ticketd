@@ -107,6 +107,20 @@
   padding-inline-start: 20px;
   pointer-events: none;
 }
+.ticket-row-work-warning {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-inline-start: 6px;
+}
+.ticket-row-work-warning > [data-slot="status-dot"] {
+  flex: none;
+}
+.ticket-row-work-warning-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .ticket-row-state-content {
   display: flex;
   align-items: center;
@@ -249,7 +263,16 @@
   --ticket-tags-width: 0px;
 }
 .ticket-list:where([data-width~="max-619"]) li:has(.ticket-row-work) {
-  --ticket-state-width: min(40%, calc(30px + var(--ticket-agent-count) * 18px));
+  --ticket-state-width: min(
+    40%,
+    calc(
+      30px + var(--ticket-agent-count) * 18px + var(--ticket-warning-width, 0px)
+    )
+  );
+}
+.ticket-list:where([data-width~="max-619"])
+  li:has(.ticket-row-work[data-warning]) {
+  --ticket-warning-width: 14px;
 }
 :where([data-width~="max-619"]) .ticket-row-tags-lane {
   display: none;
@@ -261,7 +284,12 @@
   padding-inline-start: 8px;
 }
 :where([data-width~="max-619"])
-  :is(.ticket-row-state-label, .ticket-row-work .ticket-agent-signal-label),
+  :is(
+    .ticket-row-state-label,
+    .ticket-row-work .ticket-agent-signal-label,
+    .ticket-row-work-warning-label
+  ),
+.ticket-row-work[data-warning] .ticket-agent-signal-label,
 .ticket-navigator-caption .ticket-agent-signal-label {
   position: absolute;
   width: 1px;

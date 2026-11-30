@@ -49,12 +49,30 @@ pub struct TicketWorkAttempt {
     pub origin: Option<crate::RecordOrigin>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TicketWorkAction {
     Start,
     Progress,
     Finish,
+}
+
+impl TicketWorkAction {
+    pub(crate) const KEYS: &[&str] = &["start", "progress", "finish"];
+
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Progress => "progress",
+            Self::Finish => "finish",
+        }
+    }
+
+    pub(crate) fn parse(key: &str) -> Option<Self> {
+        [Self::Start, Self::Progress, Self::Finish]
+            .into_iter()
+            .find(|action| action.key() == key)
+    }
 }
 
 /// The durable Activity created by one operation and the local attempt it describes.
@@ -159,10 +177,9 @@ impl Worker {
         chat: &Chat,
         call: Option<&str>,
         reference: &str,
-        task: &str,
     ) -> Result<Self, Error> {
         let inactive = || invalid("track work from a currently active worker in this Chat");
-        if chat.trashed || chat.archived {
+        if chat.trashed {
             return Err(inactive());
         }
         let caller = credit::work_caller(connection, &chat.id, call, reference)?;
@@ -210,7 +227,10 @@ impl Worker {
                 // An uncertain caller has no authority over known workers, or over
                 // another uncertain caller's attempt. Exact but unresolved calls
                 // can still retry under their own tool identifier.
-                let key = format!("unknown:{turn}:{reference}:{}", call.unwrap_or(task));
+                let command = call
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                let key = format!("unknown:{turn}:{reference}:{command}");
                 Ok(Self {
                     owner: TicketWorkWorker::UnidentifiedSubAgent,
                     key,
@@ -231,16 +251,17 @@ fn record(
     action: TicketWorkAction,
     text: &str,
 ) -> Result<TicketWorkReceipt, Error> {
-    let active: Option<(String, String, String, bool)> = scope
+    let active: Option<(String, String, String, bool, TicketWorkState)> = scope
         .query_row(
-            "SELECT id, ticket_id, task, turn_id IS ?3 AND sub_agent_run_id IS ?4
-             FROM ticket_work_attempts WHERE chat_id = ?1 AND worker_key = ?2 AND state = 'working'",
+            &format!("SELECT w.id, w.ticket_id, w.task, w.turn_id IS ?3 AND w.sub_agent_run_id IS ?4, {STATE}
+             FROM ticket_work_attempts w {JOINS}
+             WHERE w.chat_id = ?1 AND w.worker_key = ?2 AND w.state = 'working'"),
             params![chat.id, worker.key, worker.turn, worker.run],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, named(row, 4)?)),
         )
         .optional()?;
     if action == TicketWorkAction::Start
-        && let Some((id, current_ticket, task, true)) = &active
+        && let Some((id, current_ticket, task, true, _)) = &active
         && current_ticket == ticket_id
         && task == text
         && let Ok(activity) = activities::get(scope, ticket_id, id)
@@ -253,10 +274,14 @@ fn record(
     }
     let attempt = match action {
         TicketWorkAction::Start => {
-            if let Some((id, _, _, _)) = active {
+            if let Some((id, _, _, _, state)) = active {
+                let settled = match state {
+                    TicketWorkState::Working => TicketWorkState::ChangedFocus,
+                    other => other,
+                };
                 scope.execute(
-                    "UPDATE ticket_work_attempts SET state = 'changed_focus' WHERE id = ?1",
-                    [id],
+                    "UPDATE ticket_work_attempts SET state = ?2 WHERE id = ?1",
+                    params![id, name(settled)?],
                 )?;
             }
             None
@@ -269,7 +294,7 @@ fn record(
             }
             Some(
                 active
-                    .filter(|(_, current_ticket, _, same_run)| {
+                    .filter(|(_, current_ticket, _, same_run, _)| {
                         current_ticket == ticket_id && *same_run
                     })
                     .ok_or_else(|| {
@@ -283,7 +308,13 @@ fn record(
         TicketWorkAction::Start => format!("Started work · {text}"),
         TicketWorkAction::Progress | TicketWorkAction::Finish => text.to_owned(),
     };
-    let activity = activities::add(scope, ticket_id, &brief, Some(&chat.harness))?;
+    let activity = activities::add_with_work_action(
+        scope,
+        ticket_id,
+        &brief,
+        Some(&chat.harness),
+        Some(action),
+    )?;
     // Keep the established worker on the ordinary Activity receipt. A stored
     // tool ID resolves exact credit even when a different kind of write in an
     // overlapping shell Step could otherwise match this Activity.
@@ -396,7 +427,7 @@ impl Workspace {
             }
             let ticket = scope.editable_ticket(reference)?;
             let chat = read_chat(scope, &chat_id)?;
-            let worker = Worker::resolve(scope, &chat, call.as_deref(), &ticket.reference, text)?;
+            let worker = Worker::resolve(scope, &chat, call.as_deref(), &ticket.reference)?;
             let result = record(scope, &chat, worker, &ticket.id, action, text)?;
             if let Some(id) = request_id {
                 scope.execute(
@@ -420,7 +451,9 @@ impl Workspace {
         self.read(|connection| {
             attempts(
                 &connection.connection,
-                &format!("w.state = 'working' AND ({STATE}) IN ('working', 'interrupted')"),
+                &format!(
+                    "w.state IN ('working', 'interrupted') AND ({STATE}) IN ('working', 'interrupted')"
+                ),
                 None,
             )
         })

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::sync_files::{self, SyncRecord};
-use crate::{Error, Workspace, change_token, format, history};
+use crate::{Error, TicketWorkAction, Workspace, change_token, format, history};
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 const LABEL_LEN: usize = 80;
@@ -24,6 +24,8 @@ pub struct RecordOrigin {
     pub checkout_label: Option<String>,
     pub channel: Option<OriginChannel>,
     pub source_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_action: Option<TicketWorkAction>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,7 +102,8 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
             channel TEXT,
             source_label TEXT,
             from_status TEXT,
-            to_status TEXT
+            to_status TEXT,
+            work_action TEXT
         );
         CREATE INDEX record_origins_by_target
             ON record_origins(kind, record_id, ticket_id, created_at DESC);",
@@ -185,6 +188,7 @@ impl RecordOrigin {
             checkout_label,
             channel,
             source_label: source.and_then(label),
+            work_action: None,
         })
     }
 }
@@ -206,8 +210,8 @@ pub(crate) fn save(
         .prepare_cached(
             "INSERT OR IGNORE INTO record_origins(
             id, kind, record_id, ticket_id, created_at, actor, device_label,
-            checkout_label, channel, source_label, from_status, to_status
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            checkout_label, channel, source_label, from_status, to_status, work_action
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         )?
         .execute(params![
             origin.id,
@@ -221,7 +225,8 @@ pub(crate) fn save(
             channel,
             origin.source_label,
             transition.map(|(from, _)| from),
-            transition.map(|(_, to)| to)
+            transition.map(|(_, to)| to),
+            origin.work_action.map(TicketWorkAction::key)
         ])?;
     Ok(())
 }
@@ -235,7 +240,7 @@ pub(crate) fn projection(kind: Kind, record_id: &str, ticket_id: &str) -> String
     format!(
         "(SELECT json_object('id', o.id, 'created_at', o.created_at, 'actor', o.actor,
                     'device_label', o.device_label, 'checkout_label', o.checkout_label,
-                    'channel', o.channel, 'source_label', o.source_label)
+                    'channel', o.channel, 'source_label', o.source_label, 'work_action', o.work_action)
             FROM record_origins o WHERE o.kind = '{}' AND o.record_id = {record_id}
                AND o.ticket_id IS {ticket_id}
             ORDER BY o.created_at {order}, o.id {order} LIMIT 1)",
@@ -255,6 +260,11 @@ pub(crate) fn validate_sync_record(record: &SyncRecord) -> Result<(), Error> {
         ));
     }
     let (from, to) = (field("from_status"), field("to_status"));
+    if field("work_action").is_some() && !matches!(kind, Kind::Activity) {
+        return Err(Error::SyncFile(
+            "only an Activity origin can describe a work action".into(),
+        ));
+    }
     if matches!(kind, Kind::Status) {
         if field("record_id") != Some(&record.id) || from.is_none() || to.is_none() || from == to {
             return Err(Error::SyncFile(
@@ -292,6 +302,7 @@ pub(crate) fn apply_sync_record(connection: &Connection, record: &SyncRecord) ->
         checkout_label: field("checkout_label").map(str::to_owned),
         channel: field("channel").and_then(OriginChannel::parse),
         source_label: field("source_label").map(str::to_owned),
+        work_action: field("work_action").and_then(TicketWorkAction::parse),
     };
     save(
         connection,

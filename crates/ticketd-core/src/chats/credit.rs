@@ -48,6 +48,16 @@ pub struct ChatPlannedWrite {
     pub references: Vec<String>,
 }
 
+impl ChatPlannedWrite {
+    fn names(&self, reference: &str) -> bool {
+        self.references.is_empty()
+            || self
+                .references
+                .iter()
+                .any(|word| word.eq_ignore_ascii_case(reference))
+    }
+}
+
 /// The agent a write is credited to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatWriteCredit {
@@ -189,14 +199,9 @@ impl Window {
     }
 
     fn names(&self, reference: &str, matches: impl Fn(ChatPlannedWriteKind) -> bool) -> bool {
-        self.writes.iter().any(|plan| {
-            matches(plan.kind)
-                && (plan.references.is_empty()
-                    || plan
-                        .references
-                        .iter()
-                        .any(|word| word.eq_ignore_ascii_case(reference)))
-        })
+        self.writes
+            .iter()
+            .any(|plan| matches(plan.kind) && plan.names(reference))
     }
 }
 
@@ -360,14 +365,32 @@ pub(super) fn work_caller(
     }
     // Harnesses without a per-call key place the write in the currently open
     // shell Steps. In an overlap, only a unique matching Step can stand in.
-    let placing = Placing::load(connection, chat)?;
-    let open: Vec<_> = placing
-        .windows
-        .iter()
-        .filter(|window| window.open && window.activities.1.is_none())
-        .collect();
+    struct OpenWindow {
+        tool_id: String,
+        owner: Option<String>,
+        position: i64,
+        turn_id: Option<String>,
+        writes: Vec<ChatPlannedWrite>,
+    }
+    let mut statement = connection.prepare_cached(
+        "SELECT t.id, t.sub_agent_id, t.position, t.turn_id, w.writes
+         FROM chat_step_windows w JOIN chat_tools t ON t.id = w.tool_id
+         WHERE w.chat_id = ?1 AND t.state = 'running' AND w.activities_end IS NULL",
+    )?;
+    let open = statement
+        .query_map([chat], |row| {
+            let writes: String = row.get(4)?;
+            Ok(OpenWindow {
+                tool_id: row.get(0)?,
+                owner: row.get(1)?,
+                position: row.get(2)?,
+                turn_id: row.get(3)?,
+                writes: serde_json::from_str(&writes).unwrap_or_default(),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
     let chosen = match open.as_slice() {
-        [only] => Some(*only),
+        [only] => Some(only),
         [] => {
             let child_active: bool = connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = ?1 AND state = 'running')",
@@ -383,12 +406,12 @@ pub(super) fn work_caller(
             });
         }
         several => {
-            let mut named = several.iter().copied().filter(|window| {
-                window.names(reference, |kind| {
+            let mut named = several.iter().filter(|window| {
+                window.writes.iter().any(|plan| {
                     matches!(
-                        kind,
+                        plan.kind,
                         ChatPlannedWriteKind::Work | ChatPlannedWriteKind::Other
-                    )
+                    ) && plan.names(reference)
                 })
             });
             let found = named.next();
@@ -398,21 +421,16 @@ pub(super) fn work_caller(
     let Some(window) = chosen else {
         return Ok(WorkCaller::Unknown);
     };
-    let (tool_id, turn_id) = connection.query_row(
-        "SELECT id, turn_id FROM chat_tools WHERE chat_id = ?1 AND position = ?2",
-        params![chat, window.position],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
     Ok(if let Some(native_id) = &window.owner {
         WorkCaller::SubAgent {
             native_id: native_id.clone(),
             position: window.position,
-            tool_id,
+            tool_id: window.tool_id.clone(),
         }
     } else {
         WorkCaller::Main {
-            turn_id,
-            tool_id: Some(tool_id),
+            turn_id: window.turn_id.clone(),
+            tool_id: Some(window.tool_id.clone()),
         }
     })
 }

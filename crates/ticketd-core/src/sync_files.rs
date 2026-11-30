@@ -234,6 +234,11 @@ const RECORD_ORIGIN: &[Field] = &[
     ("source_label", Type::OriginLabel, false),
     ("from_status", Type::Status, false),
     ("to_status", Type::Status, false),
+    (
+        "work_action",
+        Type::Choice(crate::TicketWorkAction::KEYS),
+        false,
+    ),
 ];
 
 const TICKET: &[Field] = &[
@@ -1691,10 +1696,10 @@ fn read_record_before_source_presentation(
         )],
         SyncKind::RecordOrigin => &[(
             "SELECT kind, record_id, ticket_id, created_at, actor, device_label, checkout_label,
-                    channel, source_label, from_status, to_status FROM record_origins WHERE id = ?1",
+                    channel, source_label, from_status, to_status, work_action FROM record_origins WHERE id = ?1",
             &[
                 "record_kind", "record_id", "ticket_id", "created_at", "actor", "device_label",
-                "checkout_label", "channel", "source_label", "from_status", "to_status",
+                "checkout_label", "channel", "source_label", "from_status", "to_status", "work_action",
             ],
         )],
         SyncKind::Document => &[(

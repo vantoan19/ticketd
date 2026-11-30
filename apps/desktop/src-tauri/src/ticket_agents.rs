@@ -257,7 +257,12 @@ impl<'a> Reader<'a> {
         live: &'a HashMap<String, ChatLive>,
         summarize: &'a Summarize<'a>,
     ) -> Outcome<Self> {
-        let focus = workspace.active_ticket_work_focus()?;
+        let (focus, mut work) = workspace.read(|workspace| {
+            Ok((
+                workspace.active_ticket_work_focus()?,
+                workspace.visible_ticket_work()?,
+            ))
+        })?;
         let owners = focus
             .iter()
             .map(|work| {
@@ -267,7 +272,6 @@ impl<'a> Reader<'a> {
                 )
             })
             .collect();
-        let mut work = workspace.visible_ticket_work()?;
         work.extend(focus.into_iter().filter(|attempt| {
             attempt.state == TicketWorkState::Finished
                 && live
