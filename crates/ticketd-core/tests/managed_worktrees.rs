@@ -3,7 +3,7 @@
 use std::{path::Path, process::Command};
 
 use tempfile::TempDir;
-use ticketd_core::{NewManagedWorktree, Workspace};
+use ticketd_core::{ChatStartPicks, Error, NewChat, NewManagedWorktree, Workspace};
 use uuid::Uuid;
 
 #[path = "support/worktree_git.rs"]
@@ -109,6 +109,77 @@ fn repository(path: &Path) {
             "first",
         ],
     );
+}
+
+#[test]
+fn a_fresh_first_send_requires_the_id_of_a_checkout_root_and_preserves_older_receipts() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    repository(&source);
+    let mut workspace = Workspace::open(temp.path().join("workspace.sqlite3")).unwrap();
+    workspace
+        .create_project("Example", source.to_str().unwrap())
+        .unwrap();
+    let checkout = workspace
+        .create_managed_worktree(
+            Uuid::new_v4(),
+            &source,
+            None,
+            &NewManagedWorktree {
+                base_ref: "main".into(),
+                branch: "ticketd/reuse".into(),
+            },
+        )
+        .unwrap();
+    let chat = |folder: &Path| NewChat {
+        title: Some("Review the checkout".into()),
+        harness: "codex".into(),
+        execution_folder: folder.to_str().unwrap().into(),
+        folder_managed: false,
+        links: Vec::new(),
+    };
+    let mut first_send = |id: &str, folder: &Path| {
+        workspace.create_chat_for_first_message(
+            id,
+            chat(folder),
+            ChatStartPicks::default(),
+            "Review the checkout",
+            &[],
+        )
+    };
+    assert!(matches!(
+        first_send("new-root", &checkout.path),
+        Err(Error::WorktreeSelectionRequired)
+    ));
+    #[cfg(unix)]
+    {
+        let alias = temp.path().join("alias");
+        std::os::unix::fs::symlink(&checkout.path, &alias).unwrap();
+        assert!(matches!(
+            first_send("alias-root", &alias),
+            Err(Error::WorktreeSelectionRequired)
+        ));
+    }
+    let nested = checkout.path.join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    let nested_chat = first_send("new-nested", &nested).unwrap();
+    assert_eq!(Path::new(&nested_chat.execution_folder), nested);
+    assert_eq!(workspace.chat_worktree_id(&nested_chat.id).unwrap(), None);
+
+    let historical = workspace
+        .create_chat(Some("historical"), chat(&checkout.path))
+        .unwrap();
+    let replay = workspace
+        .create_chat_for_first_message(
+            "historical",
+            chat(&checkout.path),
+            ChatStartPicks::default(),
+            "Review the checkout",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(replay.id, historical.id);
+    assert_eq!(workspace.chat_worktree_id(&replay.id).unwrap(), None);
 }
 
 #[test]

@@ -2723,6 +2723,12 @@ impl Workspace {
                 }
                 return Ok(chat);
             }
+            if worktree_id.is_none() && !chat.folder_managed {
+                crate::managed_worktrees::require_worktree_selection(
+                    connection,
+                    std::path::Path::new(&chat.execution_folder),
+                )?;
+            }
             if text.trim().is_empty() && files.is_empty() {
                 return Err(invalid("Chat input must not be empty"));
             }

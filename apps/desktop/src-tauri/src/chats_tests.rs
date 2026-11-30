@@ -5615,7 +5615,7 @@ done
 }
 
 #[tokio::test(start_paused = true)]
-async fn first_send_retries_a_failed_launch_in_the_same_owned_worktree() {
+async fn first_send_retries_a_failed_save_and_launch_in_the_same_owned_worktree() {
     let f = Fixture::new().await;
     let source = f.dir.path().join("project");
     init_worktree_project(&source);
@@ -5640,6 +5640,25 @@ async fn first_send_retries_a_failed_launch_in_the_same_owned_worktree() {
         .unwrap();
     assert_eq!(choices.default_ref, "refs/heads/main");
 
+    let db = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse_worktree_chat BEFORE INSERT ON chat_worktrees
+         BEGIN SELECT RAISE(ABORT, 'fixture: Chat association failed'); END;",
+    )
+    .unwrap();
+    let save_failure = f.chats.create(input.clone()).await.unwrap_err();
+    assert!(save_failure.message.contains("Chat association failed"));
+    let prepared_before_save = save_failure.prepared_worktree.unwrap();
+    assert_eq!(prepared_before_save.id.to_string(), input.command_id);
+    assert!(
+        f.core()
+            .list_chats(ChatListFilter::Active)
+            .unwrap()
+            .is_empty()
+    );
+    db.execute_batch("DROP TRIGGER refuse_worktree_chat;")
+        .unwrap();
+
     f.fake.fail_next_open(Problem {
         kind: ProblemKind::Other,
         message: "Install the missing harness dependency".to_owned(),
@@ -5660,6 +5679,7 @@ async fn first_send_retries_a_failed_launch_in_the_same_owned_worktree() {
     let prepared = refused.prepared_worktree.unwrap();
     assert_eq!(prepared.id, owned[0].id);
     assert_eq!(Some(prepared.path.as_str()), owned[0].path.to_str());
+    assert_eq!(prepared, prepared_before_save);
 
     let mut changed = input.clone();
     changed.message = "A different prompt".to_owned();
@@ -5742,6 +5762,16 @@ async fn reuse_keeps_the_worktree_and_chat_history_through_folder_recovery() {
         "message": "A shared first message"
     }))
     .unwrap();
+    let mut without_identity = input.clone();
+    without_identity.worktree_id = None;
+    let blocked = f.chats.create(without_identity).await.unwrap_err();
+    assert_eq!(blocked.code, "worktree_selection_required");
+    assert!(
+        workspace
+            .list_chats(ChatListFilter::Active)
+            .unwrap()
+            .is_empty()
+    );
     let created = f.chats.create(input.clone()).await.unwrap();
     settle().await;
     assert_eq!(f.chats.create(input).await.unwrap(), created);

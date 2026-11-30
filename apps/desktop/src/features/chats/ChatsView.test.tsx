@@ -5160,6 +5160,71 @@ test("New Chat keeps the displayed folder when a picker refresh reports a differ
   await screen.findByRole("heading", { name: "Review my checkout" });
 });
 
+test("New Chat keeps the prompt until a browsed checkout is selected from Worktrees", async () => {
+  const worktree = {
+    id: "eba1b407-ff2f-4a7e-8dff-6053588f2726",
+    path: "/work/checkout",
+    branch: "ticketd/try",
+    ticket_id: null,
+  };
+  const client = await open([], undefined, {
+    wrapClient: (client) => {
+      vi.spyOn(client, "worktreeFolders").mockRejectedValue(
+        new Error("Couldn’t load worktrees"),
+      );
+      return client;
+    },
+  });
+  client.nextFolder = worktree.path;
+  const instruction =
+    "Select this checkout from Worktrees, or choose another folder.";
+  const create = vi
+    .spyOn(client, "createChat")
+    .mockRejectedValueOnce(
+      new ChatError("worktree_selection_required", instruction),
+    );
+  const description = "Describe a task or ask a question";
+  const prompt = "Review my checkout";
+
+  openMenu("Scratch folder");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Choose a folder…" }),
+  );
+  await screen.findByRole("button", { name: `Folder: ${worktree.path}` });
+  type(prompt, description);
+  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
+  fireEvent.click(button("Send"));
+
+  const alert = await screen.findByRole("alert");
+  expect(within(alert).getByText(instruction)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(composer(description)).toHaveProperty("value", prompt);
+  expect(create.mock.calls[0]?.[0].folder).toBe(worktree.path);
+  expect(create.mock.calls[0]?.[0].worktree_id).toBeUndefined();
+
+  vi.mocked(client.worktreeFolders).mockResolvedValue([worktree]);
+  openMenu(`Folder: ${worktree.path}`);
+  const worktrees = await screen.findByRole("group", { name: "Worktrees" });
+  fireEvent.click(
+    within(worktrees).getByRole("menuitem", {
+      name: `${worktree.branch} ${worktree.path}`,
+    }),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(composer(description)).toHaveProperty("value", prompt);
+  fireEvent.click(button("Send"));
+
+  await screen.findByRole("heading", { name: prompt });
+  expect(create.mock.calls[1]?.[0]).toMatchObject({
+    folder: worktree.path,
+    worktree_id: worktree.id,
+    message: prompt,
+  });
+  expect(create.mock.calls[1]?.[0].command_id).not.toBe(
+    create.mock.calls[0]?.[0].command_id,
+  );
+});
+
 test("linking a Project with a folder in New Chat starts the Chat there", async () => {
   localStorage.clear();
   const client = await open([]);

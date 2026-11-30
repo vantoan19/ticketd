@@ -1056,7 +1056,12 @@ export interface Stopping {
 export class ChatError extends Error {
   constructor(
     readonly code:
-      "stale" | "gone" | "failed" | "project_archived" | "contact_lost",
+      | "stale"
+      | "gone"
+      | "failed"
+      | "project_archived"
+      | "worktree_selection_required"
+      | "contact_lost",
     message: string,
     readonly preparedWorktree?: PreparedWorktree,
   ) {

@@ -97,7 +97,14 @@ export function tauriBridge(): HostBridge {
 }
 
 const failureSchema = z.object({
-  code: z.enum(["stale", "gone", "failed", "project_archived", "contact_lost"]),
+  code: z.enum([
+    "stale",
+    "gone",
+    "failed",
+    "project_archived",
+    "worktree_selection_required",
+    "contact_lost",
+  ]),
   message: z.string(),
   prepared_worktree: worktreeFolderSchema
     .pick({ id: true, path: true })

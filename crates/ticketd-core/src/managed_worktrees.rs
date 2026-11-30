@@ -428,6 +428,49 @@ impl StoredWorktree {
 const RECORDS: &str =
     "SELECT id, project_id, ticket_id, path, branch, creation, ready FROM managed_worktrees";
 
+fn workspace_worktrees_path(connection: &Connection) -> Option<PathBuf> {
+    let workspace = connection.path().filter(|path| !path.is_empty())?;
+    Some(PathBuf::from(format!("{workspace}.worktrees")))
+}
+
+/// A new Chat in the exact checkout root needs its stored ID, including when
+/// that root was picked through an alias. Descendants keep their own working
+/// directory and use the existing runtime claim on the containing checkout.
+pub(crate) fn require_worktree_selection(
+    connection: &Connection,
+    folder: &Path,
+) -> Result<(), Error> {
+    let Some(root) = workspace_worktrees_path(connection) else {
+        return Ok(());
+    };
+    let mut query = connection.prepare(RECORDS)?;
+    let mut records = query.query_map([], StoredWorktree::read)?.peekable();
+    if records.peek().is_none() {
+        return Ok(());
+    }
+    let root = root.canonicalize().unwrap_or(root);
+    let canonical = folder.canonicalize().ok();
+    let identity = canonical
+        .as_deref()
+        .and_then(|path| FileIdentity::read(path).ok());
+    let folder = crate::restore::reported_path(folder.to_owned());
+    for row in records {
+        let stored = StoredWorktree::decode(row?)?;
+        let path = stored.worktree.path;
+        if path.parent() != Some(&root) {
+            continue;
+        }
+        if canonical.as_ref() == Some(&path)
+            || crate::restore::reported_path(path) == folder
+            || (stored.creation.removed_branch.is_none()
+                && identity.as_ref() == Some(&stored.creation.folder_identity))
+        {
+            return Err(Error::WorktreeSelectionRequired);
+        }
+    }
+    Ok(())
+}
+
 /// Recognize device-local execution folders when writing a portable export.
 pub(crate) fn local_worktree_folder_filter(
     connection: &Connection,
@@ -749,12 +792,8 @@ impl Workspace {
     }
 
     fn worktree_root_path(&self) -> Result<PathBuf, Error> {
-        let workspace = self
-            .connection
-            .path()
-            .filter(|path| !path.is_empty())
-            .ok_or_else(|| error("open a local Workspace to create a worktree"))?;
-        Ok(PathBuf::from(format!("{workspace}.worktrees")))
+        workspace_worktrees_path(&self.connection)
+            .ok_or_else(|| error("open a local Workspace to create a worktree"))
     }
 
     fn worktree_root(&self) -> Result<PathBuf, Error> {

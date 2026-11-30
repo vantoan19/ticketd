@@ -212,6 +212,8 @@ export function NewChat({
       setSuggestedBranch(
         suggestBranch(start && "ticket" in start ? start.ticket.reference : ""),
       );
+    } else if (pendingCreate?.failure?.code === "worktree_selection_required") {
+      draft.setPendingCreate(null);
     }
     rememberFolderChoice(path);
     setFolderChoice({ path, worktree });

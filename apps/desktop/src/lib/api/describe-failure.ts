@@ -90,6 +90,7 @@ function plainCause(
       return message.trim();
     case "project_source_host_mismatch":
     case "project_checkout_required":
+    case "worktree_selection_required":
     case "source_repository_not_listed":
       return sentence(message);
     case "too_large":
@@ -169,6 +170,7 @@ function nextStep(code: FailureCode): FailureDescription["action"] {
     case "cycle":
     case "not_found":
     case "publication_mismatch":
+    case "worktree_selection_required":
       return "choose_another";
     case "forbidden":
     case "drive_unconfigured":

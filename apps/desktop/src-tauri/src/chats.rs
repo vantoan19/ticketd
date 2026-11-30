@@ -85,7 +85,7 @@ const RESTORING_WORKSPACE: &str =
 pub struct ChatFailure {
     pub code: &'static str,
     pub message: String,
-    /// The checkout of a saved Chat when its first turn failed to start.
+    /// The saved checkout when preparing or sending the first turn failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prepared_worktree: Option<PreparedWorktree>,
 }
@@ -124,7 +124,11 @@ fn stale(message: impl Into<String>) -> ChatFailure {
 
 impl From<ticketd_core::Error> for ChatFailure {
     fn from(error: ticketd_core::Error) -> Self {
-        if matches!(error, ticketd_core::Error::ProjectArchived(_)) {
+        if matches!(
+            error,
+            ticketd_core::Error::ProjectArchived(_)
+                | ticketd_core::Error::WorktreeSelectionRequired
+        ) {
             return Self {
                 code: error.kind().code(),
                 message: error.to_string(),
@@ -1987,18 +1991,23 @@ impl Chats {
                     )?
                 };
                 new_chat.execution_folder = checkout.path.to_string_lossy().into_owned();
-                let chat = workspace.create_chat_for_first_message_in_worktree(
-                    &create,
-                    new_chat,
-                    ChatStartPicks {
-                        model: settings.model.as_deref(),
-                        effort: settings.effort.as_deref(),
-                        permission: settings.permission.as_deref(),
-                    },
-                    &input.message,
-                    &attachments,
-                    checkout.id,
-                )?;
+                let chat = workspace
+                    .create_chat_for_first_message_in_worktree(
+                        &create,
+                        new_chat,
+                        ChatStartPicks {
+                            model: settings.model.as_deref(),
+                            effort: settings.effort.as_deref(),
+                            permission: settings.permission.as_deref(),
+                        },
+                        &input.message,
+                        &attachments,
+                        checkout.id,
+                    )
+                    .map_err(|error| {
+                        ChatFailure::from(error)
+                            .with_worktree(checkout.id, &checkout.path.to_string_lossy())
+                    })?;
                 Ok((chat, attachments, input.message))
             })
             .await

@@ -313,6 +313,8 @@ pub enum Error {
     ChatSubmissionUnresolved(String),
     #[error("worktree: {0}")]
     Worktree(String),
+    #[error("Select this checkout from Worktrees, or choose another folder.")]
+    WorktreeSelectionRequired,
     #[error("invalid Chat record: {0}")]
     Chat(String),
     #[error("backup or restore failed: {0}")]

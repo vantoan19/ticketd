@@ -26,6 +26,8 @@ pub enum FailureKind {
     Conflict,
     /// The Project must be reactivated before it can receive a new assignment.
     ProjectArchived,
+    /// A recorded checkout must be selected with its verified ID.
+    WorktreeSelectionRequired,
     /// A file is larger than the workspace upload limit.
     TooLarge,
     /// An account must be connected or reconnected first.
@@ -48,6 +50,7 @@ impl FailureKind {
             Self::Cycle => "cycle",
             Self::Conflict => "conflict",
             Self::ProjectArchived => "project_archived",
+            Self::WorktreeSelectionRequired => "worktree_selection_required",
             Self::TooLarge => "too_large",
             Self::NotSignedIn => "not_signed_in",
             Self::Offline => "offline",
@@ -116,6 +119,7 @@ impl Error {
             },
             Self::UploadLimit { .. } => FailureKind::TooLarge,
             Self::ProjectArchived(_) => FailureKind::ProjectArchived,
+            Self::WorktreeSelectionRequired => FailureKind::WorktreeSelectionRequired,
             Self::TicketChanged(_)
             | Self::TicketTagGroupValueChanged(_)
             | Self::TagBecameGroupChoice
