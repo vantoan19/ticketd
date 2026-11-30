@@ -1336,13 +1336,17 @@ fn a_scheduled_primary_pause_updates_a_finished_tickets_cached_watch() {
             ..Default::default()
         })
     });
+    // Inspect the durable hold separately from the running client's monotonic deadline.
+    let cache_reader = github("scheduled-primary-pause", |_: &HttpRequest| {
+        panic!("a cached read must not send a GitHub request")
+    });
     let cached = || {
         refresher
             .read_ticket(
                 &workspace,
                 &finished.reference,
                 GithubPullRequestRead::Cached,
-                &limited,
+                &cache_reader,
             )
             .unwrap()
             .remove(0)
