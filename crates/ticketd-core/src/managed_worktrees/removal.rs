@@ -4,7 +4,7 @@ use std::{
     collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 use rusqlite::params;
@@ -121,7 +121,7 @@ impl Workspace {
         review: &str,
         acknowledge_ignored: bool,
     ) -> Result<WorktreeRemovalOutcome, Error> {
-        let Ok(_claim) = self.lock_managed_worktree_removal(id) else {
+        let Ok(claim) = self.lock_managed_worktree_removal(id) else {
             return Ok(self
                 .removal_record(id)?
                 .creation
@@ -149,6 +149,7 @@ impl Workspace {
         // Save intent before Git can remove the checkout or its administration data.
         let prior_intent = std::mem::replace(&mut stored.creation.removing_branch, preview.branch);
         self.save_removal_receipt(&stored)?;
+        let git_process = claim.prepare_child()?;
 
         // Git's own safety check excludes ignored files. Check reviewed file data
         // after the last Git probe and receipt write, with the usage claim held.
@@ -156,6 +157,7 @@ impl Workspace {
             .fingerprint(&stored)
             .is_ok_and(|(_, fingerprint)| fingerprint == review);
         if !fresh || (!git_review.ignored.is_empty() && !acknowledge_ignored) {
+            git_process.confirm_exit();
             stored.creation.removing_branch = prior_intent;
             self.save_removal_receipt(&stored)?;
             if !fresh {
@@ -165,11 +167,33 @@ impl Workspace {
                 "acknowledge the ignored files before removing this worktree",
             ));
         }
-        let result = repo_git(&stored.creation)
+        let launched = repo_git(&stored.creation)
             .args(["worktree", "remove", "--"])
             .arg(crate::restore::reported_path(stored.worktree.path.clone()))
-            .output()
-            .map_err(|cause| error(format!("could not run Git to remove the worktree: {cause}")))?;
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn();
+        let child = match launched {
+            Ok(child) => child,
+            Err(cause) => {
+                git_process.confirm_exit();
+                stored.creation.removing_branch = prior_intent;
+                self.save_removal_receipt(&stored)?;
+                return Err(error(format!(
+                    "could not run Git to remove the worktree: {cause}"
+                )));
+            }
+        };
+        // The reservation still protects the checkout if publication fails.
+        // Wait for ordinary Git to finish so an interrupted deletion can be reconciled.
+        let _ = git_process.record_pid(child.id());
+        let result = child.wait_with_output().map_err(|cause| {
+            error(format!(
+                "could not confirm Git finished removing the worktree: {cause}"
+            ))
+        })?;
+        git_process.confirm_exit();
         if let Some(branch) = self.finish_removal_if_absent(&mut stored)? {
             return Ok(WorktreeRemovalOutcome::Removed { branch });
         }
