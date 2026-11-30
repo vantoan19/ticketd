@@ -393,6 +393,7 @@ fn successful_checkout_preserves_changes_from_a_post_checkout_hook() {
 #[test]
 fn interruption_after_git_registered_the_checkout_reconciles_on_retry() {
     use std::os::unix::fs::PermissionsExt;
+    use ticketd_core::NewChat;
 
     let temp = TempDir::new().unwrap();
     let source = temp.path().join("source");
@@ -420,7 +421,47 @@ fn interruption_after_git_registered_the_checkout_reconciles_on_retry() {
         .unwrap_err();
     assert!(error.to_string().contains("retry"));
     let registrations = git(&source, &["worktree", "list", "--porcelain"]);
-    assert!(registrations.contains("branch refs/heads/ticketd/interrupted"));
+    let pending = registrations
+        .split("\n\n")
+        .find(|registration| registration.contains("branch refs/heads/ticketd/interrupted"))
+        .and_then(|registration| registration.lines().next()?.strip_prefix("worktree "))
+        .map(Path::new)
+        .unwrap();
+    let alias = temp.path().join("pending-alias");
+    std::os::unix::fs::symlink(pending, &alias).unwrap();
+    let ordinary = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: source.to_str().unwrap().to_owned(),
+                folder_managed: false,
+                links: vec![],
+            },
+        )
+        .unwrap();
+    for folder in [pending, alias.as_path()] {
+        let start = workspace.admit_managed_worktree_runtime(folder);
+        assert!(
+            start
+                .unwrap_err()
+                .to_string()
+                .contains("still being prepared")
+        );
+        let selection =
+            workspace.set_chat_execution_folder(&ordinary.id, folder.to_str().unwrap(), false);
+        assert!(
+            selection
+                .unwrap_err()
+                .to_string()
+                .contains("still being prepared")
+        );
+    }
+    assert_eq!(
+        workspace.chat(&ordinary.id).unwrap().execution_folder,
+        ordinary.execution_folder
+    );
     drop(workspace);
 
     std::fs::remove_file(failing_hook).unwrap();
@@ -440,6 +481,13 @@ fn interruption_after_git_registered_the_checkout_reconciles_on_retry() {
         registrations
     );
     assert_eq!(workspace.managed_worktrees().unwrap(), [retried]);
+    assert!(
+        workspace
+            .admit_managed_worktree_runtime(&alias)
+            .unwrap()
+            .1
+            .is_some()
+    );
 }
 
 #[cfg(unix)]

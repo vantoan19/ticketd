@@ -152,7 +152,7 @@ impl Workspace {
         let git_process = claim.prepare_child()?;
 
         // Git's own safety check excludes ignored files. Check reviewed file data
-        // after the last Git probe and receipt write, with the usage claim held.
+        // and the attached branch after saving intent, with the usage claim held.
         let fresh = git_review
             .fingerprint(&stored)
             .is_ok_and(|(_, fingerprint)| fingerprint == review);
@@ -168,6 +168,7 @@ impl Workspace {
             ));
         }
         let launched = repo_git(&stored.creation)
+            .args(["-c", "status.showUntrackedFiles=all"])
             .args(["worktree", "remove", "--"])
             .arg(crate::restore::reported_path(stored.worktree.path.clone()))
             .stdin(Stdio::null())
@@ -455,14 +456,21 @@ impl GitReview {
         &self,
         stored: &StoredWorktree,
     ) -> Result<(u64, String), WorktreeRemovalBlocker> {
-        use WorktreeRemovalBlocker::{FilesystemBoundary, Unverified};
+        use WorktreeRemovalBlocker::{FilesystemBoundary, GitUnavailable, Unverified};
         let root = &stored.worktree.path;
         if !boundary::is_on_parent_mount(root).map_err(|_| FilesystemBoundary)? {
             return Err(FilesystemBoundary);
         }
         let ignored = self.ignored.iter().map(Vec::as_slice).collect();
         let (size, files) = filesystem_state(root, &ignored)?;
-        if !stored.worktree.still_at_original_folder(&stored.creation) {
+        let attached = git_registration(&stored.creation, root)
+            .map_err(|_| GitUnavailable)?
+            .is_some_and(|registration| {
+                !registration.locked
+                    && registration.branch.as_deref() == Some(self.reference.as_bytes())
+                    && registration.commit.as_deref() == Some(self.commit.as_bytes())
+            });
+        if !attached || !stored.worktree.still_at_original_folder(&stored.creation) {
             return Err(Unverified);
         }
         let mut review = Sha256::new();

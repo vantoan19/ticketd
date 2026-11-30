@@ -815,7 +815,8 @@ fn removal_reports_git_refusal_and_can_retry_after_a_fresh_review() {
     const FIXTURE_ROOT: &str = "TICKETD_TEST_WORKTREE_REMOVAL_RACE";
     if let Some(root) = env::var_os(FIXTURE_ROOT) {
         let temp = TempDir::new_in(root).unwrap();
-        let (workspace, _, checkout) = removal_fixture(&temp);
+        let (workspace, source, checkout) = removal_fixture(&temp);
+        git(&source, &["config", "status.showUntrackedFiles", "no"]);
         let preview = || {
             workspace
                 .preview_managed_worktree_removal(checkout.id)
@@ -833,7 +834,9 @@ fn removal_reports_git_refusal_and_can_retry_after_a_fresh_review() {
             Some(WorktreeRemovalBlocker::LocalChanges)
         );
         assert_eq!(workspace.managed_worktrees().unwrap().len(), 1);
-        fs::remove_file(checkout.path.join("arrived-during-removal")).unwrap();
+        let arriving_file = checkout.path.join("arrived-during-removal");
+        assert!(arriving_file.is_file());
+        fs::remove_file(arriving_file).unwrap();
         let next = preview().review.unwrap();
         assert!(matches!(
             workspace
@@ -865,6 +868,72 @@ if [ "$operation" = remove ] && [ ! -e "$TICKETD_TEST_WORKTREE_REMOVAL_RACE/atte
     : > "$TICKETD_TEST_WORKTREE_REMOVAL_RACE/attempted"
     : > "$previous/arrived-during-removal"
 fi
+exec "$TICKETD_TEST_REMOVAL_REAL_GIT" "$@"
+"#,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn removal_requires_review_when_the_attached_branch_changes_during_checks() {
+    use std::{env, fs};
+    const FIXTURE_ROOT: &str = "TICKETD_TEST_LATE_BRANCH_ROOT";
+    if let Some(root) = env::var_os(FIXTURE_ROOT) {
+        let root = Path::new(&root);
+        let temp = TempDir::new_in(root).unwrap();
+        let (workspace, source, checkout) = removal_fixture(&temp);
+        git(&source, &["branch", "replacement", "ticketd/cleanup"]);
+        let preview = workspace
+            .preview_managed_worktree_removal(checkout.id)
+            .unwrap();
+        assert_eq!(preview.branch.as_deref(), Some("ticketd/cleanup"));
+        fs::write(root.join("armed"), checkout.path.to_str().unwrap()).unwrap();
+        assert_eq!(
+            workspace
+                .remove_managed_worktree(checkout.id, &preview.review.unwrap(), false)
+                .unwrap(),
+            WorktreeRemovalOutcome::ReviewAgain
+        );
+        let fresh = workspace
+            .preview_managed_worktree_removal(checkout.id)
+            .unwrap();
+        assert_eq!(fresh.branch.as_deref(), Some("replacement"));
+        assert_eq!(fresh.commit, preview.commit);
+        assert_eq!(
+            workspace
+                .remove_managed_worktree(checkout.id, &fresh.review.unwrap(), false)
+                .unwrap(),
+            WorktreeRemovalOutcome::Removed {
+                branch: "replacement".into()
+            }
+        );
+        assert_eq!(
+            git(&source, &["rev-parse", "replacement"]),
+            git(&source, &["rev-parse", "ticketd/cleanup"])
+        );
+        return;
+    }
+
+    // Keep the commit and the checkout files identical while changing only HEAD.
+    run_with_git_wrapper(
+        "removal_requires_review_when_the_attached_branch_changes_during_checks",
+        FIXTURE_ROOT,
+        r#"#!/bin/sh
+case " $* " in
+    *" status --porcelain=v1 "*)
+        armed="$TICKETD_TEST_LATE_BRANCH_ROOT/armed"
+        if [ -f "$armed" ]; then
+            "$TICKETD_TEST_REMOVAL_REAL_GIT" "$@" || exit $?
+            checkout=$(cat "$armed") || exit 2
+            case "$checkout" in
+                "$TICKETD_TEST_LATE_BRANCH_ROOT"/*) ;;
+                *) exit 2 ;;
+            esac
+            rm "$armed"
+            exec "$TICKETD_TEST_REMOVAL_REAL_GIT" -C "$checkout" symbolic-ref HEAD refs/heads/replacement
+        fi
+        ;;
+esac
 exec "$TICKETD_TEST_REMOVAL_REAL_GIT" "$@"
 "#,
     );

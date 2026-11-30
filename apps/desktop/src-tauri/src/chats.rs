@@ -1008,6 +1008,8 @@ pub struct Chats {
     context: Option<ContextSource>,
     /// Serializes the start of replacement with admission and the New Chat save.
     restore_state: Mutex<RestoreState>,
+    /// A restore can await this without blocking Chat and Automation admission.
+    worktree_creations: tokio::sync::RwLock<()>,
     restore_owner: tokio::sync::Mutex<()>,
     host: Mutex<Option<ChatHost>>,
     /// Per Chat, the failed turn after which "Check again" found the harness usable.
@@ -1067,6 +1069,7 @@ impl Chats {
             unavailable,
             context,
             restore_state: Mutex::default(),
+            worktree_creations: tokio::sync::RwLock::new(()),
             restore_owner: tokio::sync::Mutex::new(()),
             host: Mutex::new(None),
             checked: Mutex::new(HashMap::new()),
@@ -1261,7 +1264,10 @@ impl Chats {
             if let Ok(result) = check {
                 result?;
             }
-            lock(&chats.restore_state).replacing = true;
+            {
+                let _worktrees = chats.worktree_creations.write().await;
+                lock(&chats.restore_state).replacing = true;
+            }
             let _admission = RestoreAdmission(&chats);
             let unconfirmed = chats.stop_for_restore().await.map_err(|blocked| {
                 format!(
@@ -1933,7 +1939,8 @@ impl Chats {
             let chats = Arc::clone(self);
             let settings = picks.clone();
             tokio::task::spawn_blocking(move || -> Outcome<_> {
-                let _fence = chats.new_chat_save_fence(generation)?;
+                let _worktrees = chats.worktree_creations.blocking_read();
+                drop(chats.new_chat_save_fence(generation)?);
                 let mut workspace = chats.workspace()?;
                 let mut new_chat = new_chat;
                 workspace.validate_chat_links(&new_chat.links)?;

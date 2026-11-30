@@ -117,7 +117,7 @@ impl ManagedWorktreeRemovalClaim {
 impl Workspace {
     /// An advisory indication for review. Final removal has to claim exclusive use.
     pub fn managed_worktree_in_use(&self, id: Uuid) -> Result<bool, Error> {
-        let Some(stored) = self.stored_worktree(id)? else {
+        let Some(stored) = self.stored_worktree(id)?.filter(|stored| stored.ready) else {
             return Ok(false);
         };
         let Some(root) = self.local_usage_root(&stored)? else {
@@ -154,6 +154,7 @@ impl Workspace {
             .ok_or_else(|| error("the worktree is no longer recorded"))?;
         let root = self
             .local_usage_root(&stored)?
+            .filter(|_| stored.ready)
             .ok_or_else(|| error("the worktree does not belong to this Workspace folder"))?;
         let Some(lock) = try_usage_lock(&root, id, fs2::FileExt::try_lock_exclusive)? else {
             return Err(error(
@@ -203,9 +204,7 @@ impl Workspace {
         folder: &Path,
         canonical: Option<&Path>,
     ) -> Result<Option<ManagedWorktreeUse>, Error> {
-        let mut query = self
-            .connection
-            .prepare(&format!("{RECORDS} WHERE ready = 1"))?;
+        let mut query = self.connection.prepare(RECORDS)?;
         let records = query
             .query_map([], StoredWorktree::read)?
             .collect::<Result<Vec<_>, _>>()?;
@@ -240,6 +239,11 @@ impl Workspace {
             let Some(root) = self.local_usage_root(&stored)? else {
                 continue;
             };
+            if !stored.ready {
+                return Err(error(
+                    "this worktree is still being prepared. Finish the original New Chat retry, or pick another folder",
+                ));
+            }
             let Some(lock) =
                 try_usage_lock(&root, stored.worktree.id, fs2::FileExt::try_lock_shared)?
             else {
@@ -271,7 +275,7 @@ impl Workspace {
             Err(cause) if cause.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(cause) => return Err(cause.into()),
         };
-        Ok((stored.ready && stored.worktree.path.parent() == Some(&root)).then_some(root))
+        Ok((stored.worktree.path.parent() == Some(&root)).then_some(root))
     }
 }
 

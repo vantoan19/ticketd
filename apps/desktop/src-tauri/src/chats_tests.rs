@@ -5530,11 +5530,8 @@ async fn review_handoff_does_not_dispatch_before_a_fresh_runtime_identifies_itse
     ));
 }
 
-#[tokio::test(start_paused = true)]
-async fn first_send_retries_a_failed_launch_in_the_same_owned_worktree() {
-    let f = Fixture::new().await;
-    let source = f.dir.path().join("project");
-    std::fs::create_dir(&source).unwrap();
+fn init_worktree_project(source: &Path) {
+    std::fs::create_dir(source).unwrap();
     for args in [
         &["init", "-b", "main"][..],
         &[
@@ -5550,7 +5547,7 @@ async fn first_send_retries_a_failed_launch_in_the_same_owned_worktree() {
         ],
     ] {
         let output = std::process::Command::new("git")
-            .current_dir(&source)
+            .current_dir(source)
             .args(args)
             .output()
             .unwrap();
@@ -5560,6 +5557,76 @@ async fn first_send_retries_a_failed_launch_in_the_same_owned_worktree() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn slow_worktree_creation_leaves_chat_admission_responsive() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new().await;
+    let source = f.dir.path().join("project");
+    init_worktree_project(&source);
+    f.core()
+        .create_project("Project", source.to_str().unwrap())
+        .unwrap();
+    let hooks = source.join(".git/hooks");
+    let hook = hooks.join("post-checkout");
+    std::fs::write(
+        &hook,
+        r#"#!/bin/sh
+hooks_dir=$(dirname "$0")
+: > "$hooks_dir/entered"
+attempts=0
+while [ ! -f "$hooks_dir/release" ]; do
+    [ "$attempts" -lt 500 ] || exit 1
+    attempts=$((attempts + 1))
+    sleep 0.05
+done
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let configured = std::process::Command::new("git")
+        .current_dir(&source)
+        .args(["config", "core.hooksPath", hooks.to_str().unwrap()])
+        .status()
+        .unwrap();
+    assert!(configured.success());
+
+    let mut input = f.input("Start in a new checkout");
+    input.folder = Some(source.to_str().unwrap().to_owned());
+    input.new_worktree = Some(ticketd_core::NewManagedWorktree {
+        base_ref: "main".into(),
+        branch: "ticketd/slow-checkout".into(),
+    });
+    let chats = Arc::clone(&f.chats);
+    let create = tokio::spawn(async move { chats.create(input).await });
+    let entered = hooks.join("entered");
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !entered.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Git reached the checkout hook");
+
+    let chats = Arc::clone(&f.chats);
+    let admission = tokio::task::spawn_blocking(move || chats.changed());
+    let responsive = tokio::time::timeout(Duration::from_secs(3), admission).await;
+    std::fs::write(hooks.join("release"), "").unwrap();
+    responsive
+        .expect("Chat admission remains responsive during Git checkout")
+        .unwrap()
+        .unwrap();
+    assert_eq!(create.await.unwrap().unwrap().send_error, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn first_send_retries_a_failed_launch_in_the_same_owned_worktree() {
+    let f = Fixture::new().await;
+    let source = f.dir.path().join("project");
+    init_worktree_project(&source);
     let project = f
         .core()
         .create_project("Project", source.to_str().unwrap())
@@ -5648,32 +5715,7 @@ async fn reuse_keeps_the_worktree_and_chat_history_through_folder_recovery() {
     let f = Fixture::new().await;
     let mut workspace = f.core();
     let source = f.dir.path().join("source");
-    std::fs::create_dir(&source).unwrap();
-    for args in [
-        &["init", "-b", "main"][..],
-        &[
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.test",
-            "commit",
-            "--allow-empty",
-            "--no-gpg-sign",
-            "-m",
-            "first",
-        ],
-    ] {
-        let result = std::process::Command::new("git")
-            .current_dir(&source)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-    }
+    init_worktree_project(&source);
     let project = workspace
         .create_project("Project", source.to_str().unwrap())
         .unwrap();

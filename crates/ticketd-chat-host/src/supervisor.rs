@@ -2380,7 +2380,21 @@ impl Supervisor {
             }
         };
         self.start_settings = settings;
-        let (session, origin, preamble) = native_session(&chat);
+        // Codex can identify a thread before saving any native history. A
+        // first-send retry can start over if no input or turn was recorded.
+        let (session, origin, preamble) = if chat.native_session_id.is_some()
+            && !self.permission_restart_pending
+            && self
+                .core(|core| {
+                    Ok(core.chat_first_input_text(&chat.id)?.is_none()
+                        && core.chat_latest_turn(&chat.id)?.is_none())
+                })
+                .unwrap_or(false)
+        {
+            (SessionStart::New, ChatSessionOrigin::New, None)
+        } else {
+            native_session(&chat)
+        };
         self.open(&chat, session, origin, preamble, Some(reply));
     }
 

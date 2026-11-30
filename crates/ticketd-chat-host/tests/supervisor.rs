@@ -1659,6 +1659,49 @@ async fn a_turn_with_no_final_event_stays_active_until_contact_is_lost() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn first_send_retries_when_codex_identified_a_thread_before_receiving_input() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let mut core = f.core();
+    let checkout = managed_checkout(&mut core, f._dir.path());
+    core.set_chat_execution_folder(&f.chat.id, checkout.path.to_str().unwrap(), false)
+        .unwrap();
+    let prepare = || {
+        f.host
+            .prepare_first_send(&f.chat.id, StartSettings::default())
+    };
+
+    prepare().await.unwrap();
+    f.emit(EventKind::SessionIdentified {
+        native_session: NativeSessionId::new("thread-without-input"),
+    })
+    .await;
+    assert_eq!(
+        core.chat(&f.chat.id).unwrap().native_session_id.as_deref(),
+        Some("thread-without-input")
+    );
+    assert!(core.chat_first_input_text(&f.chat.id).unwrap().is_none());
+    f.fake.lose_process().await;
+    settle().await;
+
+    prepare().await.unwrap();
+    f.emit(EventKind::SessionIdentified {
+        native_session: NativeSessionId::new("retry-thread"),
+    })
+    .await;
+    let opens = f.fake.opens();
+    assert_eq!(opens.len(), 2);
+    assert_eq!(opens[1].session, SessionStart::New);
+    assert_eq!(opens[0].working_directory, opens[1].working_directory);
+    assert_eq!(
+        core.chat(&f.chat.id).unwrap().native_session_id.as_deref(),
+        Some("retry-thread")
+    );
+    f.send("first input").await;
+    assert_eq!(f.submits().len(), 1);
+    assert_eq!(f.submits()[0].text, "first input");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_failed_native_resume_keeps_the_chat_readable_and_a_fresh_session_is_explicit() {
     let f = Fixture::new(FakeAdapter::codex());
     f.send("first").await;

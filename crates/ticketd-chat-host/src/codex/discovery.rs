@@ -3,6 +3,7 @@
 
 use std::{
     fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -89,13 +90,14 @@ pub(super) fn worktree_executable(
             .map(Path::to_owned)
     };
     let Some(package) = package else {
-        return if indirect_windows {
-            Err(
-                "Choose Codex’s native executable to start in a worktree. ticketd cannot track the app-server through this launcher.",
-            )
-        } else {
-            Ok((launcher, None))
+        let native = match os {
+            Os::Windows if !indirect_windows => Some(launcher),
+            Os::Windows => None,
+            _ => canonical.filter(|path| native_unix_binary(path, os)),
         };
+        return native.map(|path| (path, None)).ok_or(
+            "Choose Codex’s native executable to start in a worktree. ticketd cannot track the app-server through this launcher.",
+        );
     };
     let (platform, triple) = match (os, arch) {
         (Os::Windows, "x86_64") => ("win32-x64", "x86_64-pc-windows-msvc"),
@@ -115,9 +117,35 @@ pub(super) fn worktree_executable(
     .into_iter()
     .map(|dependency| dependency.join(triple_path(os, triple)))
     .chain(std::iter::once(bundled))
-    .find(|path| path.is_file())
+    .find(|path| path.is_file() && (os == Os::Windows || native_unix_binary(path, os)))
     .ok_or("Could not find Codex’s app-server in this installation. Reinstall Codex or choose its native executable, then retry.")?;
     Ok((native, Some(package)))
+}
+
+fn native_unix_binary(path: &Path, os: Os) -> bool {
+    let mut magic = [0; 4];
+    if !path.is_file()
+        || fs::File::open(path)
+            .and_then(|mut file| file.read_exact(&mut magic))
+            .is_err()
+    {
+        return false;
+    }
+    match os {
+        Os::Mac => matches!(
+            u32::from_be_bytes(magic),
+            0xfeedface
+                | 0xcefaedfe
+                | 0xfeedfacf
+                | 0xcffaedfe
+                | 0xcafebabe
+                | 0xbebafeca
+                | 0xcafebabf
+                | 0xbfbafeca
+        ),
+        Os::Linux => &magic == b"\x7fELF",
+        Os::Windows => false,
+    }
 }
 
 fn triple_path(os: Os, triple: &str) -> PathBuf {
@@ -279,7 +307,7 @@ mod tests {
         fs::create_dir_all(package.join("bin")).unwrap();
         fs::write(package.join("bin/codex.js"), "").unwrap();
         fs::create_dir_all(native.parent().unwrap()).unwrap();
-        fs::write(&native, "").unwrap();
+        fs::write(&native, [0xcf, 0xfa, 0xed, 0xfe]).unwrap();
         let launcher = temp.path().join("codex");
         std::os::unix::fs::symlink(package.join("bin/codex.js"), &launcher).unwrap();
 
@@ -291,7 +319,21 @@ mod tests {
         assert_eq!(install, Some(package.canonicalize().unwrap()));
         assert_eq!(
             worktree_executable(native.clone(), Os::Mac, "aarch64").unwrap(),
-            (native, None)
+            (native.canonicalize().unwrap(), None)
+        );
+    }
+
+    #[test]
+    fn managed_unix_requires_a_native_executable_for_an_unrecognized_launcher() {
+        let temp = tempfile::tempdir().unwrap();
+        let launcher = temp.path().join("codex");
+        fs::write(&launcher, "#!/bin/sh\nexit 0\n").unwrap();
+        assert!(worktree_executable(launcher.clone(), Os::Mac, "aarch64").is_err());
+        assert!(worktree_executable(launcher.clone(), Os::Linux, "x86_64").is_err());
+        fs::write(&launcher, b"\x7fELF").unwrap();
+        assert_eq!(
+            worktree_executable(launcher.clone(), Os::Linux, "x86_64").unwrap(),
+            (launcher.canonicalize().unwrap(), None)
         );
     }
 
