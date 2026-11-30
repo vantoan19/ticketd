@@ -1,0 +1,242 @@
+import { useMemo, useReducer, useRef } from "react";
+import type { View } from "@/components/layout/WorkspaceSidebar";
+
+/**
+ * The shell's navigation module: the one owner of where you are.
+ *
+ * It holds the current destination (a sidebar item), the graph shown over it,
+ * and the way back that Settings and Documents each remember. The shell and the
+ * views read and change them only through `useNavigation`. State lives in
+ * memory for the window; it is never saved or synced (ADR 0011).
+ *
+ * Back and Forward retrace history in a later change. Today Back follows the
+ * way back the current place names, and Forward does nothing.
+ */
+
+/** The graph id that stands for the whole Workspace's graph. */
+export const WORKSPACE_GRAPH = "__workspace__";
+
+/** Each destination by name, for "Back to …". */
+const DESTINATION_NAMES = {
+  tickets: "tickets",
+  projects: "Projects",
+  "archived-projects": "Projects",
+  plans: "Plans",
+  "archived-plans": "Archived Plans",
+  settings: "Settings",
+  inbox: "Inbox",
+  documents: "Documents",
+  attachments: "Files",
+  chats: "Chats",
+  automations: "Automations",
+} as const satisfies Record<View, string>;
+
+/** What a record's origin says about the way back to it. */
+export interface Origin {
+  /** The whole accessible label, or null to use the destination's name. */
+  label: string | null;
+  /** Show the return crumb in place of the reader's own Back button. */
+  preferReturnCrumb: boolean;
+}
+
+/** The named control that returns to the place a jump or link replaced. */
+export interface WayBack extends Origin {
+  to: View;
+  /** The destination's sidebar name. */
+  name: string;
+}
+
+export interface Place {
+  view: View;
+  /** The graph on screen over the view, or null. */
+  graphOrigin: string | null;
+}
+
+/** Graphs stay mounted (hidden) once opened, so coming back restores them. */
+export interface GraphState {
+  local: string | null;
+  workspaceOpen: boolean;
+  workspaceMounted: boolean;
+}
+
+interface State {
+  view: View;
+  graphOrigin: string | null;
+  graph: GraphState;
+  settingsReturn: View;
+  documentReturn: (Origin & { to: View }) | null;
+}
+
+/** `close` shuts every graph, `hide` keeps them open but off screen. */
+type GraphMode = "close" | "hide" | "leave";
+
+type Action =
+  | { type: "go"; view: View; graph: GraphMode }
+  | { type: "open"; view: View; origin?: Origin; graph: GraphMode }
+  | { type: "graph"; id: string }
+  | { type: "show"; id: string | null }
+  | { type: "close"; which: "workspace" | "local" }
+  | { type: "clear" }
+  | { type: "back" };
+
+const initial: State = {
+  view: "tickets",
+  graphOrigin: null,
+  graph: { local: null, workspaceOpen: false, workspaceMounted: false },
+  settingsReturn: "tickets",
+  documentReturn: null,
+};
+
+function go(state: State, view: View, mode: GraphMode): State {
+  const next: State = { ...state, view };
+  if (mode === "hide") next.graphOrigin = null;
+  if (mode === "close") {
+    next.graphOrigin = null;
+    next.graph = { ...state.graph, local: null, workspaceOpen: false };
+  }
+  if (view === "settings" && state.view !== "settings")
+    next.settingsReturn = state.view;
+  return next;
+}
+
+function wayBackOf(state: State): WayBack | null {
+  if (state.view === "settings")
+    return {
+      to: state.settingsReturn,
+      name: DESTINATION_NAMES[state.settingsReturn],
+      label: null,
+      preferReturnCrumb: false,
+    };
+  const record = state.documentReturn;
+  if (state.view === "documents" && record)
+    return { ...record, name: DESTINATION_NAMES[record.to] };
+  return null;
+}
+
+function reduce(state: State, action: Action): State {
+  switch (action.type) {
+    case "go":
+      return go(state, action.view, action.graph);
+    case "open": {
+      const next = go(state, action.view, action.graph);
+      // Documents is the one destination that remembers where a record came from.
+      if (
+        action.view === "documents" &&
+        action.origin &&
+        state.view !== "documents"
+      )
+        next.documentReturn = { ...action.origin, to: state.view };
+      return next;
+    }
+    case "graph": {
+      const workspace = action.id === WORKSPACE_GRAPH;
+      return {
+        ...state,
+        graphOrigin: action.id,
+        graph: {
+          local: workspace ? null : action.id,
+          workspaceOpen: workspace,
+          workspaceMounted: state.graph.workspaceMounted || workspace,
+        },
+      };
+    }
+    case "show": {
+      const local = action.id && action.id !== WORKSPACE_GRAPH;
+      return {
+        ...state,
+        graphOrigin: action.id,
+        graph: local ? { ...state.graph, local: action.id } : state.graph,
+      };
+    }
+    case "close":
+      return action.which === "workspace"
+        ? {
+            ...state,
+            graphOrigin: null,
+            graph: { ...state.graph, workspaceOpen: false },
+          }
+        : { ...state, graph: { ...state.graph, local: null } };
+    case "clear":
+      return { ...state, documentReturn: null };
+    case "back": {
+      const wayBack = wayBackOf(state);
+      if (!wayBack) return state;
+      const next = go(state, wayBack.to, "close");
+      if (state.view === "documents") next.documentReturn = null;
+      return next;
+    }
+  }
+}
+
+export interface GoToOptions {
+  /** Change the destination without touching the graph state. */
+  graph?: "leave";
+}
+
+export interface Navigation {
+  /** What is on screen: the destination and any graph over it. */
+  place: Place;
+  graph: GraphState;
+  /** Where Back goes from this place, when a jump or link replaced one. */
+  wayBack: WayBack | null;
+  /** A lateral move: show a destination (a sidebar move). */
+  goTo: (view: View, options?: GoToOptions) => void;
+  /** Open a record in a destination; `origin` names how to return from it. */
+  openRecord: (view: View, origin?: Origin) => void;
+  /** Open a graph: a ticket's or the whole Workspace's. */
+  openGraph: (id: string) => void;
+  /** Show a graph already open, or none. */
+  showGraph: (id: string | null) => void;
+  closeGraph: (which: "workspace" | "local") => void;
+  /** Run `change` so any moves it makes hide the graph rather than close it. */
+  keepGraph: (change: () => void) => void;
+  /** End the Documents return trip, as following a link out of it does. */
+  clearWayBack: () => void;
+  back: () => void;
+  forward: () => void;
+}
+
+export function useNavigation(): Navigation {
+  const [state, dispatch] = useReducer(reduce, initial);
+  const keeping = useRef(false);
+  const methods = useMemo(
+    () => ({
+      goTo: (view: View, options?: GoToOptions) =>
+        dispatch({
+          type: "go",
+          view,
+          graph: options?.graph ?? (keeping.current ? "hide" : "close"),
+        }),
+      openRecord: (view: View, origin?: Origin) =>
+        dispatch({
+          type: "open",
+          view,
+          graph: keeping.current ? "hide" : "close",
+          ...(origin && { origin }),
+        }),
+      openGraph: (id: string) => dispatch({ type: "graph", id }),
+      showGraph: (id: string | null) => dispatch({ type: "show", id }),
+      closeGraph: (which: "workspace" | "local") =>
+        dispatch({ type: "close", which }),
+      keepGraph: (change: () => void) => {
+        keeping.current = true;
+        try {
+          change();
+        } finally {
+          keeping.current = false;
+        }
+      },
+      clearWayBack: () => dispatch({ type: "clear" }),
+      back: () => dispatch({ type: "back" }),
+      // ponytail: stub until history lands; Forward has nothing to redo yet.
+      forward: () => {},
+    }),
+    [],
+  );
+  return {
+    place: { view: state.view, graphOrigin: state.graphOrigin },
+    graph: state.graph,
+    wayBack: wayBackOf(state),
+    ...methods,
+  };
+}
