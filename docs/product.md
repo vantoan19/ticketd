@@ -935,7 +935,12 @@ shows its setup and skill status with usage marked “Not reported.”
   folder (an existing one or a persistent managed one). Ticket detail lists a ticket's Chats.
   A Plan link opens the Plan from the Chat. Use the Link picker to attach a Plan to an
   existing Chat.
-  Opening a ticket link from the Chats view shows the ticket at full width.
+  Opening a ticket link from a Chat (a linked-record chip, a mention or a receipt)
+  shows the ticket beside the Chat, which takes the Chats list's place, with
+  Chats still the current view and the ticket's chip highlighted. Escape or the
+  ticket's close button brings the Chats list back with the Chat's draft, scroll
+  and pending request as they were. The same holds for a Chat open beside the
+  Inbox list. In a narrow window the ticket replaces the Chat.
   Before sending, the person picks the harness and, from what it reports, its model,
   effort, and permission mode. Full access, where the harness edits and runs
   commands without asking, is a choice for a person's Chat.

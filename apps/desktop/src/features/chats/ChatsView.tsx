@@ -14,7 +14,9 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Reference } from "@/components/ui/reference";
-import { TicketNavigation } from "@/features/tickets/navigation";
+import { BesideTicket, TicketNavigation } from "@/features/tickets/navigation";
+import { ChatTicketPane } from "@/features/chats/ChatTicketPane";
+import type { Plan } from "@/lib/api/plans";
 import type { Project } from "@/lib/api/client";
 import type { ChatStart } from "@/features/chats/ticket-chat";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
@@ -63,6 +65,8 @@ const EMPTY = {
 } as const;
 /** The list pane's 300px plus the detail pane's 480px: below this one pane shows. */
 const STACK_MIN_WIDTH = 780;
+/** The Chat's 480px plus the ticket's 520px: below this the ticket replaces the Chat. */
+const BESIDE_MIN_WIDTH = 1000;
 const PANEL_STYLE = {
   display: "flex",
   flexDirection: "column",
@@ -241,8 +245,13 @@ type Open =
   | null;
 
 /** "← T-KQ12 /": back to the ticket the Chat was opened from. */
-function TicketCrumb({ reference }: { reference: string }) {
-  const openTicket = useContext(TicketNavigation);
+function TicketCrumb({
+  reference,
+  openTicket,
+}: {
+  reference: string;
+  openTicket: ((reference: string) => void) | null;
+}) {
   return (
     <Button
       variant="ghost"
@@ -265,8 +274,14 @@ function TicketCrumb({ reference }: { reference: string }) {
 export function ChatsView({
   newChatRequest = 0,
   projects,
+  plans = [],
+  active = true,
 }: {
   projects?: readonly Project[];
+  /** For the ticket open beside a Chat. */
+  plans?: Plan[];
+  /** This is the view on screen: a ticket beside a Chat is mounted only then. */
+  active?: boolean;
   /** Rises when New Chat is chosen elsewhere, such as the sidebar's compose menu. */
   newChatRequest?: number;
 }) {
@@ -274,6 +289,12 @@ export function ChatsView({
   const [open, setOpen] = useState<Open>(null);
   const takenOver = useTakenOverLine(open?.kind === "chat" ? open.id : null);
   const [expanded, setExpanded] = useState(false);
+  // A ticket opened from a Chat's chip opens beside it; the Chat takes the
+  // list's place until the ticket closes. The shell's own navigation is still
+  // for the crumb back to a ticket and for Expand, which leave this view.
+  const openInShell = useContext(TicketNavigation);
+  const [beside, setBeside] = useState<string | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
   const [seenRequest, setSeenRequest] = useState(0);
   /** Rises when New Chat is asked for: its message box takes focus. */
   const [newFocus, setNewFocus] = useState(0);
@@ -341,6 +362,32 @@ export function ChatsView({
   const single = narrow || expanded;
   const current = SCOPES.find((item) => item.id === scope) ?? SCOPES[0];
   const openKey = open?.kind === "chat" ? open.id : open?.kind;
+  // The ticket belongs to the Chat it was opened from.
+  const [besideFor, setBesideFor] = useState(openKey);
+  if (besideFor !== openKey) {
+    setBesideFor(openKey);
+    setBeside(null);
+  }
+  const stacked = useNarrowPane(workspaceRef, BESIDE_MIN_WIDTH);
+  const openBeside = (reference: string) => {
+    if (!beside && document.activeElement instanceof HTMLElement)
+      opener.current = document.activeElement;
+    setBeside(reference);
+  };
+  // Opening takes focus to the ticket; closing gives it back to the chip.
+  const closingBeside = useRef(false);
+  const showsBeside = beside !== null;
+  useLayoutEffect(() => {
+    if (showsBeside) {
+      workspaceRef.current
+        ?.querySelector<HTMLElement>("#detail-heading")
+        ?.focus({ preventScroll: true });
+    } else if (closingBeside.current) {
+      closingBeside.current = false;
+      const chip = opener.current?.isConnected ? opener.current : null;
+      (chip ?? document.getElementById("chat-heading"))?.focus();
+    }
+  }, [showsBeside]);
   // Opening a Chat moves focus to its title where the list is no longer beside it.
   const focusDetail = useRef(false);
   const focusedOpen = useRef(seenOpen);
@@ -502,7 +549,7 @@ export function ChatsView({
     </section>
   );
   const paneProps = {
-    expanded,
+    expanded: expanded && !beside,
     single,
     onExpand: () => setExpanded(true),
     onReturn: () => {
@@ -523,7 +570,9 @@ export function ChatsView({
           closed.current = open.id;
           show(null);
         }}
-        {...(open.from && { crumb: <TicketCrumb reference={open.from} /> })}
+        {...(open.from && {
+          crumb: <TicketCrumb reference={open.from} openTicket={openInShell} />,
+        })}
         {...(open.target && { target: open.target })}
         focusRequest={Boolean(open.notified)}
       />
@@ -539,7 +588,12 @@ export function ChatsView({
         {...(open?.start && { start: open.start })}
         {...(open?.start &&
           "ticket" in open.start && {
-            crumb: <TicketCrumb reference={open.start.ticket.reference} />,
+            crumb: (
+              <TicketCrumb
+                reference={open.start.ticket.reference}
+                openTicket={openInShell}
+              />
+            ),
           })}
         onCreated={(id) => {
           setScope("active");
@@ -554,7 +608,9 @@ export function ChatsView({
     <div ref={workspaceRef} className="plan-workspace">
       <div
         className="ticket-workspace chats-workspace"
-        data-single={single ? (open ? "detail" : "list") : undefined}
+        data-single={
+          beside ? "detail" : single ? (open ? "detail" : "list") : undefined
+        }
       >
         <ResizablePanelGroup
           orientation="horizontal"
@@ -567,7 +623,36 @@ export function ChatsView({
           </ResizablePanel>
           <ResizableHandle aria-label="Resize Chat list" />
           <ResizablePanel id="chat-detail" minSize={480} style={PANEL_STYLE}>
-            {detailPane}
+            {/* The Chat stays in this one place whether or not a ticket is
+                beside it, so its draft and scroll never move. */}
+            <TicketNavigation.Provider value={openBeside}>
+              <BesideTicket.Provider value={beside}>
+                <div
+                  className="chat-beside"
+                  data-beside={
+                    beside ? (stacked ? "stacked" : "split") : undefined
+                  }
+                >
+                  <div className="chat-beside-chat">{detailPane}</div>
+                  {beside && active && (
+                    <ChatTicketPane
+                      reference={beside}
+                      projects={projects ?? []}
+                      plans={plans}
+                      onSelect={setBeside}
+                      onExpand={() => {
+                        setBeside(null);
+                        openInShell?.(beside);
+                      }}
+                      onClose={() => {
+                        closingBeside.current = true;
+                        setBeside(null);
+                      }}
+                    />
+                  )}
+                </div>
+              </BesideTicket.Provider>
+            </TicketNavigation.Provider>
           </ResizablePanel>
         </ResizablePanelGroup>
       </div>

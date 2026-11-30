@@ -21,6 +21,7 @@ export function TicketDetailPane({
   overview,
   leaving = false,
   peek = false,
+  beside = false,
 }: {
   workspace: TicketWorkspace;
   hidden?: boolean;
@@ -30,6 +31,8 @@ export function TicketDetailPane({
    */
   leaving?: boolean;
   peek?: boolean;
+  /** Opened from a Chat beside it: there is no list to walk. */
+  beside?: boolean;
   /** Opened from the Inbox: no list position, no "outside the results". */
   context?: "list" | "inbox";
   overview?: {
@@ -106,14 +109,15 @@ export function TicketDetailPane({
         preview={resultTickets.find((ticket) => ticket.reference === selected)}
         projects={projects}
         plans={plans}
-        position={position}
+        position={beside ? null : position}
         leaving={leaving}
         peek={peek}
-        onAdjacent={
-          context === "inbox"
-            ? (triage?.adjacent ?? openAdjacent)
-            : (overview?.onAdjacent ?? openAdjacent)
-        }
+        {...(!beside && {
+          onAdjacent:
+            context === "inbox"
+              ? (triage?.adjacent ?? openAdjacent)
+              : (overview?.onAdjacent ?? openAdjacent),
+        })}
         returnLabel={context === "inbox" ? "Inbox" : workspace.scopeName}
       />
     </StatusLineRegion>
