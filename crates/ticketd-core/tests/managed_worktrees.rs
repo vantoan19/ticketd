@@ -3,7 +3,7 @@
 use std::{path::Path, process::Command};
 
 use tempfile::TempDir;
-use ticketd_core::{ChatStartPicks, Error, NewChat, NewManagedWorktree, Workspace};
+use ticketd_core::{ChatStartPicks, Error, NewChat, NewManagedWorktree, TicketPatch, Workspace};
 use uuid::Uuid;
 
 #[path = "support/worktree_git.rs"]
@@ -108,6 +108,146 @@ fn repository(path: &Path) {
             "-m",
             "first",
         ],
+    );
+}
+
+#[test]
+fn a_worktree_attempt_rejects_a_different_requested_ticket() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    repository(&source);
+    let mut workspace = Workspace::open(temp.path().join("workspace.sqlite3")).unwrap();
+    let project = workspace
+        .create_project("Example", source.to_str().unwrap())
+        .unwrap();
+    let original = workspace
+        .create_ticket_in_project("First ticket", Some(&project.id))
+        .unwrap();
+    let other = workspace
+        .create_ticket_in_project("Other ticket", Some(&project.id))
+        .unwrap();
+
+    let id = Uuid::new_v4();
+    let options = NewManagedWorktree {
+        base_ref: "main".into(),
+        branch: "ticketd/with-ticket".into(),
+    };
+    let checkout = workspace
+        .create_managed_worktree(id, &source, Some(&original.id), &options)
+        .unwrap();
+    assert_eq!(checkout.ticket_id.as_deref(), Some(original.id.as_str()));
+    for changed in [Some(other.id.as_str()), None] {
+        assert!(matches!(
+            workspace.create_managed_worktree(id, &source, changed, &options),
+            Err(Error::RequestConflict(conflict)) if conflict == id.to_string()
+        ));
+    }
+
+    let unlinked_id = Uuid::new_v4();
+    let unlinked_options = NewManagedWorktree {
+        base_ref: "main".into(),
+        branch: "ticketd/without-ticket".into(),
+    };
+    workspace
+        .create_managed_worktree(unlinked_id, &source, None, &unlinked_options)
+        .unwrap();
+    assert!(matches!(
+        workspace.create_managed_worktree(unlinked_id, &source, Some(&original.id), &unlinked_options),
+        Err(Error::RequestConflict(conflict)) if conflict == unlinked_id.to_string()
+    ));
+}
+
+#[test]
+fn a_worktree_retry_uses_the_requested_ticket_after_it_moves_or_is_trashed() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    let other_source = temp.path().join("other");
+    repository(&source);
+    std::fs::create_dir(&other_source).unwrap();
+    let db = temp.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    let project = workspace
+        .create_project("Example", source.to_str().unwrap())
+        .unwrap();
+    let other_project = workspace
+        .create_project("Other", other_source.to_str().unwrap())
+        .unwrap();
+    let ticket = workspace
+        .create_ticket_in_project("Review the checkout", Some(&project.id))
+        .unwrap();
+    let id = Uuid::new_v4();
+    let options = NewManagedWorktree {
+        base_ref: "main".into(),
+        branch: "ticketd/with-ticket".into(),
+    };
+    let checkout = workspace
+        .create_managed_worktree(id, &source, Some(&ticket.id), &options)
+        .unwrap();
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                project_id: Some(Some(other_project.id)),
+                ..TicketPatch::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        workspace
+            .create_managed_worktree(id, &source, Some(&ticket.id), &options)
+            .unwrap(),
+        checkout
+    );
+
+    workspace
+        .set_trashed(&ticket.reference, true, None)
+        .unwrap();
+    drop(workspace);
+    let workspace = Workspace::open(&db).unwrap();
+    assert_eq!(
+        workspace
+            .create_managed_worktree(id, &source, Some(&ticket.id), &options)
+            .unwrap(),
+        checkout
+    );
+
+    let unlinked_id = Uuid::new_v4();
+    let unlinked_options = NewManagedWorktree {
+        base_ref: "main".into(),
+        branch: "ticketd/with-ineligible-ticket".into(),
+    };
+    let unlinked_checkout = workspace
+        .create_managed_worktree(unlinked_id, &source, Some(&ticket.id), &unlinked_options)
+        .unwrap();
+    assert_eq!(unlinked_checkout.ticket_id, None);
+    assert_eq!(
+        workspace
+            .create_managed_worktree(unlinked_id, &source, Some(&ticket.id), &unlinked_options)
+            .unwrap(),
+        unlinked_checkout
+    );
+    assert!(matches!(
+        workspace.create_managed_worktree(unlinked_id, &source, None, &unlinked_options),
+        Err(Error::RequestConflict(conflict)) if conflict == unlinked_id.to_string()
+    ));
+
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute(
+        "UPDATE managed_worktrees SET creation = json_remove(creation, '$.requested_ticket')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        workspace
+            .create_managed_worktree(id, &source, Some(&ticket.id), &options)
+            .unwrap(),
+        checkout
+    );
+    assert_eq!(
+        workspace
+            .create_managed_worktree(unlinked_id, &source, Some(&ticket.id), &unlinked_options)
+            .unwrap(),
+        unlinked_checkout
     );
 }
 

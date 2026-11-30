@@ -63,9 +63,17 @@ struct Creation {
     folder_identity: FileIdentity,
     admin: Option<AdminIdentity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    requested_ticket: Option<RequestedTicket>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     removed_branch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     removing_branch: Option<String>,
+}
+
+/// An explicit no-ticket request differs from a legacy record with no fingerprint.
+#[derive(Deserialize, Serialize)]
+struct RequestedTicket {
+    id: Option<String>,
 }
 
 #[derive(PartialEq, Eq, Deserialize, Serialize)]
@@ -413,9 +421,26 @@ impl StoredWorktree {
         })
     }
 
-    fn match_request(&self, source: &Path, options: &NewManagedWorktree) -> Result<(), Error> {
-        if self.creation.source != source
-            && source.canonicalize().ok().as_ref() != Some(&self.creation.source)
+    fn match_request(
+        &self,
+        source: &Path,
+        ticket_id: Option<&str>,
+        options: &NewManagedWorktree,
+    ) -> Result<(), Error> {
+        let different_source = self.creation.source != source
+            && source.canonicalize().ok().as_ref() != Some(&self.creation.source);
+        let different_ticket = if let Some(requested) = &self.creation.requested_ticket {
+            requested.id.as_deref() != ticket_id
+        } else {
+            // A linked ticket identifies the argument on older records. If no
+            // link was saved, those records may have received an ineligible ticket.
+            self.worktree
+                .ticket_id
+                .as_deref()
+                .is_some_and(|saved| Some(saved) != ticket_id)
+        };
+        if different_source
+            || different_ticket
             || self.creation.base_ref != options.base_ref
             || self.worktree.branch != options.branch
         {
@@ -621,12 +646,13 @@ impl Workspace {
         &self,
         id: Uuid,
         source: &Path,
+        ticket_id: Option<&str>,
         options: &NewManagedWorktree,
     ) -> Result<Option<PathBuf>, Error> {
         let Some(stored) = self.stored_worktree(id)? else {
             return Ok(None);
         };
-        stored.match_request(source, options)?;
+        stored.match_request(source, ticket_id, options)?;
         Ok(stored.ready.then_some(stored.worktree.path))
     }
 
@@ -826,7 +852,7 @@ impl Workspace {
         fs2::FileExt::lock_exclusive(&lock)?;
         let mut stored = match self.stored_worktree(id)? {
             Some(stored) => {
-                stored.match_request(source, options)?;
+                stored.match_request(source, ticket_id, options)?;
                 stored
             }
             None => self.reserve_worktree(&root, id, source, ticket_id, options)?,
@@ -945,6 +971,9 @@ impl Workspace {
             repository,
             folder_identity: FileIdentity::read(folder.path())?,
             admin: None,
+            requested_ticket: Some(RequestedTicket {
+                id: ticket_id.map(str::to_owned),
+            }),
             removed_branch: None,
             removing_branch: None,
         };

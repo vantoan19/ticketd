@@ -5659,6 +5659,23 @@ async fn first_send_retries_a_failed_save_and_launch_in_the_same_owned_worktree(
     db.execute_batch("DROP TRIGGER refuse_worktree_chat;")
         .unwrap();
 
+    let ticket = f
+        .core()
+        .create_ticket_in_project("Another association", Some(&project.id))
+        .unwrap();
+    let mut changed_ticket = input.clone();
+    changed_ticket.links.push(LinkRef {
+        kind: LinkKind::Ticket,
+        id: ticket.id,
+    });
+    let different = f.chats.create(changed_ticket).await.unwrap_err();
+    assert!(
+        different
+            .message
+            .contains("already used for different content")
+    );
+    assert!(different.prepared_worktree.is_none());
+
     f.fake.fail_next_open(Problem {
         kind: ProblemKind::Other,
         message: "Install the missing harness dependency".to_owned(),

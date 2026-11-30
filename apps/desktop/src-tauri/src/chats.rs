@@ -1827,8 +1827,13 @@ impl Chats {
             let has_receipt = workspace.has_chat_creation_receipt(&create)?;
             // Beside the Workspace, one folder per Chat, named by the request.
             let worktree_path = if has_receipt && let Some((source, options)) = &new_worktree {
+                let ticket_id = input
+                    .links
+                    .iter()
+                    .find(|link| link.kind == LinkKind::Ticket)
+                    .map(|link| link.id.as_str());
                 let path = workspace
-                    .replay_managed_worktree_path(request_id, source, options)?
+                    .replay_managed_worktree_path(request_id, source, ticket_id, options)?
                     .ok_or_else(|| ticketd_core::Error::RequestConflict(create.clone()))?;
                 Some(path.to_string_lossy().into_owned())
             } else {
