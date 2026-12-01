@@ -16807,3 +16807,190 @@ test("Back to a Documents step shows the Document that step opened", async () =>
   ).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "Document B" })).toBeNull();
 });
+
+test("a palette jump from Trash opens the active ticket on its row in All tickets, and Back to Trash returns to Trash as left", async ({
+  onTestFinished,
+}) => {
+  const user = userEvent.setup();
+  // jsdom has no scrollIntoView: a jump asks for its row to be brought into view.
+  const scrolled = vi.fn();
+  Element.prototype.scrollIntoView = scrolled;
+  onTestFinished(() => {
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+  const active = bulkTicket(1, { title: "Active row" });
+  const trashed = bulkTicket(2, { title: "Trashed row", trashed: true });
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "find_tickets") return [active];
+    if (command === "list_trash") return [trashed];
+    if (command === "show_ticket")
+      return [active, trashed].find(
+        (ticket) =>
+          ticket.reference === (args as { reference: string }).reference,
+      );
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Trash" }));
+  await user.click(await screen.findByRole("button", { name: /Trashed row/ }));
+  expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Back to/ })).toBeNull();
+
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  fireEvent.change(
+    await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    }),
+    { target: { value: "T-KQ1" } },
+  );
+  await user.click(await screen.findByRole("option", { name: /T-KQ1/ }));
+
+  expect(
+    await screen.findByRole("heading", { name: "All tickets" }),
+  ).toBeTruthy();
+  expect(
+    (await screen.findByRole("button", { name: /Active row/ })).getAttribute(
+      "aria-pressed",
+    ),
+  ).toBe("true");
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  const row = screen.getByRole("button", { name: /Active row/ });
+  expect(scrolled.mock.contexts).toContain(row);
+  // The way back names a place: no slash follows it.
+  const wayBack = screen.getByRole("button", { name: "Back to Trash" });
+  expect(wayBack.textContent).toBe("Trash");
+  expect(wayBack.parentElement?.textContent).toBe("Trash");
+
+  await user.click(wayBack);
+  expect(await screen.findByRole("heading", { name: "Trash" })).toBeTruthy();
+  expect(
+    (await screen.findByRole("button", { name: /Trashed row/ })).getAttribute(
+      "aria-pressed",
+    ),
+  ).toBe("true");
+  expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Back to/ })).toBeNull();
+});
+
+test("a palette jump clears the remembered filters of All tickets that would hide the ticket", async ({
+  onTestFinished,
+}) => {
+  const user = userEvent.setup();
+  // The palette's list scrolls its highlighted option into view.
+  Element.prototype.scrollIntoView = vi.fn();
+  onTestFinished(() => {
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+  const hidden = bulkTicket(1, { title: "Untagged row" });
+  const tagged = bulkTicket(2, { title: "Tagged row", tags: ["board"] });
+  const tickets = [hidden, tagged];
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "search_tags") return ["board"];
+    if (command === "find_tickets") {
+      const { tags } = (args as { filter: { tags: string[] } }).filter;
+      return tickets.filter((ticket) =>
+        tags.every((tag) => ticket.tags.includes(tag)),
+      );
+    }
+    if (command === "show_ticket")
+      return tickets.find(
+        (ticket) =>
+          ticket.reference === (args as { reference: string }).reference,
+      );
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Filters" }));
+  await user.click(await screen.findByRole("menuitem", { name: /^Tags/ }));
+  await user.click(
+    await screen.findByRole("menuitemcheckbox", { name: "board" }),
+  );
+  await user.keyboard("{Escape}");
+  expect(await screen.findByLabelText("Active filters")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Untagged row/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Trash" }));
+  expect(await screen.findByRole("heading", { name: "Trash" })).toBeTruthy();
+
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  fireEvent.change(
+    await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    }),
+    { target: { value: "T-KQ1" } },
+  );
+  await user.click(await screen.findByRole("option", { name: /T-KQ1/ }));
+
+  expect(
+    (await screen.findByRole("button", { name: /Untagged row/ })).getAttribute(
+      "aria-pressed",
+    ),
+  ).toBe("true");
+  expect(screen.queryByLabelText("Active filters")).toBeNull();
+});
+
+test("a link to a ticket that no longer exists shows its error with the way back", async () => {
+  const user = userEvent.setup();
+  const file = {
+    id: "gone-file",
+    display_name: "linked.txt",
+    original_filename: "linked.txt",
+    size_bytes: 17,
+    kind: "local_snapshot",
+    locator: "fixture/linked",
+    added_at: "2026-11-14T10:46:00Z",
+  };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "find_tickets") return [bulkTicket(1)];
+    if (command === "show_ticket") {
+      if ((args as { reference: string }).reference === "T-KQ9")
+        throw { code: "not_found", message: "T-KQ9 was not found" };
+      return bulkTicket(1);
+    }
+    if (command === "browse_attachments")
+      return [attachmentBrowseFixture(file, "text")];
+    if (command === "attachment_preview")
+      return {
+        attachment: file,
+        status: "unsupported",
+        media_type: null,
+        message: null,
+        can_open: true,
+        text_excerpt: { text: "Linked preview", truncated: false },
+        usage: {
+          total: 1,
+          legacy_drafts_pending: false,
+          entries: [
+            {
+              kind: "ticket_attachment",
+              owner: "9",
+              label: "T-KQ9 · Deleted ticket",
+              trashed: false,
+              target: { kind: "ticket", id: "T-KQ9" },
+            },
+          ],
+        },
+      };
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Files" }));
+  await user.click(await screen.findByRole("radio", { name: "Recent" }));
+  await user.click(await screen.findByRole("button", { name: "linked.txt" }));
+  const pane = await screen.findByRole("region", { name: "linked.txt" });
+  const details = within(pane).getByRole("button", { name: "Details" });
+  if (details.getAttribute("aria-pressed") !== "true")
+    await user.click(details);
+  await user.click(
+    await within(
+      await within(pane).findByRole("complementary", { name: "Details" }),
+    ).findByRole("button", { name: "T-KQ9 · Deleted ticket" }),
+  );
+
+  expect(await screen.findByText("Couldn't load T-KQ9")).toBeTruthy();
+  const wayBack = screen.getByRole("button", { name: "Back to Files" });
+  expect(wayBack.parentElement?.textContent).toBe("Files");
+  await user.click(wayBack);
+  expect(
+    await screen.findByRole("region", { name: "linked.txt" }),
+  ).toBeTruthy();
+});

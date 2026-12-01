@@ -255,6 +255,9 @@ export function useTicketWorkspace(
   // The view of the Plan on screen; other scopes ignore it.
   const [planView, setPlanView] = useState<PlanViewMode>("overview");
   const [mention, setMention] = useState<FollowedMention | null>(null);
+  // The ticket a jump asked the list to scroll to, until its row is in view.
+  const [reveal, setReveal] = useState<string | null>(null);
+  const clearReveal = useCallback(() => setReveal(null), []);
   // The Tickets opened in this session, least recently selected first. The
   // most recent keep their pages mounted (hidden unless selected); see TicketDetails.
   const [opened, setOpened] = useState<string[]>([]);
@@ -262,6 +265,7 @@ export function useTicketWorkspace(
   const setSelected = useCallback(
     (reference: string | null, target?: MentionTarget) => {
       selectTicket(reference);
+      setReveal((asked) => (asked === reference ? asked : null));
       if (reference)
         setOpened((items) =>
           items.at(-1) === reference
@@ -832,6 +836,14 @@ export function useTicketWorkspace(
     project = "all",
     planId = "",
   ) {
+    setView("tickets", { key: showScope(next, project, planId) });
+  }
+  /** Show a scope as it was left, and return its key; the caller adds the step. */
+  function showScope(
+    next: "all" | "ready" | "progress" | "trash",
+    project: string,
+    planId: string,
+  ): string {
     // Choosing the scope already on screen starts it afresh; coming back to a
     // scope shows it as it was left. Checks of earlier recalls no longer apply.
     recall.current++;
@@ -862,7 +874,6 @@ export function useTicketWorkspace(
       setSelected(null);
     setNavigation({ kind: next, project, plan: planId });
     setPlanView(place?.planView ?? "overview");
-    setView("tickets", { key });
     setTrash(next === "trash");
     setFilter(project);
     setPlan(filters.plan);
@@ -884,6 +895,44 @@ export function useTicketWorkspace(
       settling.current = true;
       loadStarted.current = false;
     }
+    return key;
+  }
+  /**
+   * A palette jump: show the ticket where it lives, on its row. That is Trash
+   * for a trashed ticket and otherwise All tickets, whose remembered filters are
+   * cleared when any is on, since one could hide the ticket. Returns the scope's
+   * key; the caller adds the history step.
+   */
+  function jump(reference: string, trashed: boolean): string {
+    const key = showScope(trashed ? "trash" : "all", "all", "");
+    const filters = places?.recall("tickets", key)?.filters;
+    // ponytail: any narrowing clears, not only one that hides the ticket;
+    // checking would cost a read per jump. Narrow it if that annoys.
+    if (
+      !trashed &&
+      filters &&
+      (filters.query ||
+        filters.plan ||
+        filters.status ||
+        filters.availability ||
+        filters.tags ||
+        filters.tagGroups.length ||
+        filters.family ||
+        filters.source !== "all")
+    ) {
+      setQuery("");
+      setPlan("");
+      setStatus("");
+      setAvailability("");
+      setTags("");
+      setTagGroups([]);
+      setFamily("");
+      setSourceFilter("all");
+    }
+    setSelected(reference);
+    setExpanded(false);
+    setReveal(reference);
+    return key;
   }
   /**
    * Show the place a history step names: its scope as it was left, and the
@@ -975,7 +1024,10 @@ export function useTicketWorkspace(
     mention,
     clearMention,
     setSelected,
+    reveal,
+    clearReveal,
     open,
+    jump,
     restore,
     opened,
     clearOpened,

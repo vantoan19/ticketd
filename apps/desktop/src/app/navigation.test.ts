@@ -256,3 +256,47 @@ test("places stay in memory: nothing is saved", () => {
   expect(localStorage.length).toBe(0);
   expect(sessionStorage.length).toBe(0);
 });
+
+const TRASH = "trash:all:";
+
+test("a jump names the place it replaced, until the next step", () => {
+  const { result } = setup();
+  act(() => result.current.goTo("tickets", { key: TRASH }));
+  act(() =>
+    result.current.openRecord("tickets", {
+      key: ALL_TICKETS,
+      record: "T-1",
+      from: "Trash",
+    }),
+  );
+  expect(result.current.wayBack).toEqual({
+    to: "tickets",
+    name: "Trash",
+    label: null,
+    preferReturnCrumb: false,
+  });
+
+  // Walking the list is not a step: Back would still go to Trash.
+  act(() => result.current.walk("T-2"));
+  expect(result.current.wayBack?.name).toBe("Trash");
+
+  act(() => result.current.goTo("chats"));
+  expect(result.current.wayBack).toBeNull();
+
+  act(() => result.current.back());
+  act(() => result.current.back());
+  expect(result.current.place).toMatchObject({ key: TRASH, record: null });
+  expect(result.current.wayBack).toBeNull();
+});
+
+test("opening a record in the place you are in names no way back", () => {
+  const { result } = setup();
+  act(() =>
+    result.current.openRecord("tickets", {
+      key: ALL_TICKETS,
+      record: "T-1",
+      from: "All tickets",
+    }),
+  );
+  expect(result.current.wayBack).toBeNull();
+});

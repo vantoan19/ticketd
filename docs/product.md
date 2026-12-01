@@ -241,6 +241,15 @@ opens the graph to understand dependency chains.
   returns to the previous place with its filters, open item and scroll as far as
   the place remembers them. The keys leave a text field or editor that has focus
   alone.
+- **Palette jumps open a ticket where it lives.** Choosing a ticket in the
+  command palette opens it in All tickets, on its row, selected and scrolled into
+  view, or in Trash if the ticket is trashed, so the list beside it is truthful.
+  If All tickets' remembered filters or search are on, they are cleared for the
+  jump. The jump is a history step. The top left of the list's header then names the
+  place the jump replaced, such as "← Trash", with no path after it, and its
+  accessible name is "Back to Trash". Clicking it does what Back does and returns
+  to that place as you left it. The next step clears it. A link to a ticket that was
+  deleted meanwhile shows its error beside the same way back.
 - **Plan view.** Opening a Plan starts on its Overview, which shows its purpose,
   progress and linked Documents. Progress updates in one continuous track with
   proportional status bands. The track opens member tickets beside the Overview
