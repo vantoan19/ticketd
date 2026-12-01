@@ -20,4 +20,14 @@ export interface TicketsPlace {
   /** The open ticket takes the full width rather than sitting beside the list. */
   expanded: boolean;
   scroll: number;
+  /** A Plan scope: the view it is on. */
+  planView?: PlanViewMode;
+}
+
+/** A Plan's view: its Overview, its List or Board, or its Flow. */
+export type PlanViewMode = "overview" | "tickets" | "dependencies";
+
+/** What the Inbox shows when you leave it: the entry selected, by its triage id. */
+export interface InboxPlace {
+  selected: string | null;
 }

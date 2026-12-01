@@ -220,6 +220,11 @@ opens the graph to understand dependency chains.
   afresh. Places last for the session on this computer only: a new launch starts
   clean, and nothing is synced. A ticket that was deleted, trashed or restored
   meanwhile drops out of its place quietly.
+- **Plans, Chats and Inbox keep their place.** A Plan comes back on the view you left
+  (Overview, List, Board or Flow) with its selection and open ticket. Chats keeps
+  the open Chat with its unsent draft and scroll, and the ticket open beside it.
+  The Inbox keeps its selected entry, if it is still listed. Like every place,
+  these last for the session on this computer only.
 - **Plan view.** Opening a Plan starts on its Overview, which shows its purpose,
   progress and linked Documents. Progress updates in one continuous track with
   proportional status bands. The track opens member tickets beside the Overview
