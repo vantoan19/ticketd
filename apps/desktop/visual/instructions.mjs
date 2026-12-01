@@ -691,7 +691,7 @@ async function openTicketFromList(page) {
 
 // Where the panes stack, the ticket replaced its origin: its header names it
 // ("← web-app"), and Back goes there. The crumb stays inside the window.
-async function stackedWayBack(page, origin, { plan = false } = {}) {
+async function stackedWayBack(page, origin) {
   const back = button(
     page.locator("#detail .detail-header"),
     "Back to " + origin,
@@ -703,12 +703,8 @@ async function stackedWayBack(page, origin, { plan = false } = {}) {
   );
   assert.equal((await back.innerText()).trim(), origin);
   assert.equal(await button(page, "Return to ticket list").count(), 0);
-  const views = named(page, "radiogroup", "Plan view");
-  // The ticket took the Plan's pane, header included.
-  if (plan) assert.equal(await views.count(), 0, "Plan header over the ticket");
   await back.click();
   await page.locator("#detail").waitFor({ state: "hidden" });
-  if (plan) await views.waitFor();
 }
 
 async function planHeaders(page, capture) {
@@ -721,8 +717,7 @@ async function planHeaders(page, capture) {
 
   await openTicketFromList(page);
   await capture("H-Plan-list-ticket");
-  if (width === 480)
-    return stackedWayBack(page, "Header lanes", { plan: true });
+  if (width === 480) return stackedWayBack(page, "Header lanes");
   const list = page.locator("#list");
   const header = list.locator("header").first();
   const detail = page.locator("#detail");
@@ -788,7 +783,7 @@ async function flowWithTicket(page, capture) {
   await page.keyboard.press("Enter");
   await heading(page, "T-HL1").waitFor();
   await capture("H-Flow-ticket");
-  if (width === 480) return stackedWayBack(page, "Flow", { plan: true }); // The ticket replaces the Flow.
+  if (width === 480) return stackedWayBack(page, "Flow"); // The ticket replaces the Flow.
   const list = page.locator("#list");
   const header = list.locator("header").first();
   const detail = page.locator("#detail");

@@ -45,6 +45,7 @@ import {
 } from "@/lib/workspace-reads";
 import type { MentionTarget } from "./Backlinks";
 import type { PlaceStore } from "@/app/navigation";
+import { toFailure } from "@/lib/api/bridge-failure";
 import {
   ticketScopeKey,
   ticketScopeOf,
@@ -280,6 +281,9 @@ export function useTicketWorkspace(
   // scope's list loads (`loadStarted` once that read has begun), so the scrolling
   // that load causes is not remembered.
   const scrolled = useRef(0);
+  // Counts every recall and scope change, so that a recalled ticket's check can
+  // tell whether it still owns the selection when it answers.
+  const recall = useRef(0);
   const settling = useRef(false);
   const loadStarted = useRef(false);
   const scopeKey = ticketScopeKey(navigation);
@@ -330,6 +334,8 @@ export function useTicketWorkspace(
    * Where to scroll the list now, or null while a new scope's list is still
    * loading. Call it each time the workspace is shown or its loading changes.
    */
+  /** How far the scope on screen is scrolled, or was when it was left. */
+  const scrollTop = useCallback(() => scrolled.current, []);
   const settleScroll = useCallback((loadingNow: boolean) => {
     if (settling.current) {
       if (loadingNow) loadStarted.current = true;
@@ -341,15 +347,19 @@ export function useTicketWorkspace(
   }, []);
   // A remembered ticket that was deleted, or trashed or restored, since it was
   // left drops out without a word.
+  // Only a ticket the core says is missing, or is in the other Trash state, is
+  // gone. A read that failed says nothing, so it keeps the selection.
   function resolveSelected(reference: string, trashed: boolean) {
+    const mine = ++recall.current;
     void client
       .showTicket(reference)
       .then(
         (ticket) => ticket.trashed === trashed,
-        () => false,
+        (reason: unknown) => toFailure(reason).code !== "not_found",
       )
       .then((found) => {
-        if (!found) selectTicket((open) => (open === reference ? null : open));
+        if (!found && mine === recall.current)
+          selectTicket((open) => (open === reference ? null : open));
       });
   }
   /** Reopen the ticket this scope had open, as the Inbox gave up its own. */
@@ -835,7 +845,8 @@ export function useTicketWorkspace(
     planId: string,
   ): string {
     // Choosing the scope already on screen starts it afresh; coming back to a
-    // scope shows it as it was left.
+    // scope shows it as it was left. Checks of earlier recalls no longer apply.
+    recall.current++;
     const key = ticketScopeKey({ kind: next, project, plan: planId });
     const place =
       key === scopeKey && active ? undefined : places?.recall("tickets", key);
@@ -1009,6 +1020,7 @@ export function useTicketWorkspace(
     setPlanView,
     rememberScroll,
     settleScroll,
+    scrollTop,
     mention,
     clearMention,
     setSelected,

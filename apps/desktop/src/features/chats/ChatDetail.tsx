@@ -1371,6 +1371,7 @@ export function ChatDetail({
   title,
   target,
   returnLabel = "Chats",
+  visible = true,
 }: {
   id: string;
   /** Where a narrow window's way back goes: the list this Chat replaced. */
@@ -1394,6 +1395,8 @@ export function ChatDetail({
   onRequestsAnswered?: () => void;
   /** Asked from outside: open this sub-agent's view, or leave any view for the Chat. */
   target?: ViewTarget;
+  /** The Chat is on screen. A hidden Chat holds no Back layer. */
+  visible?: boolean;
 }) {
   const client = useChatClient();
   // A ticket beside the Chat takes the list's place: the Chat has no list to
@@ -1439,7 +1442,7 @@ export function ChatDetail({
   };
   const depth = path.length;
   // The window's Back closes a sub-agent's view before it leaves the Chat.
-  useBackLayer(depth > 0, () => back(depth - 1));
+  useBackLayer(visible && depth > 0, () => back(depth - 1));
   useLayoutEffect(() => {
     const row = returning.current;
     returning.current = null;

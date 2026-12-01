@@ -26,6 +26,7 @@ import { setPreference, usePreferences } from "@/lib/preferences";
 import { PlanEmptyState } from "@/features/plans/PlanEmptyState";
 import { PlanFlow } from "@/features/plans/PlanFlow";
 import { PlanHeader, type PlanMode } from "@/features/plans/PlanHeader";
+import { usePlanHeaderState } from "@/features/plans/usePlanHeaderState";
 import { PlanOverview } from "@/features/plans/PlanOverview";
 import { usePlanLastLook } from "@/features/plans/plan-last-look";
 import { overviewWork as projectOverviewWork } from "@/features/plans/plan-overview-work";
@@ -119,7 +120,7 @@ export function TicketWorkspaceView({
   const reportPlanActivity = usePlanLastLook(
     hidden || inboxMode ? "" : planScope,
   );
-  const { planView, setPlanView } = workspace;
+  const { planView, setPlanView, scrollTop: rememberedScroll } = workspace;
   useEffect(() => {
     if (!workspace.navigation.plan) return;
     // A new Plan opens with its title in view, not where the last one scrolled.
@@ -129,11 +130,14 @@ export function TicketWorkspaceView({
       node = node.parentElement
     )
       node.scrollTop = 0;
+    // Only a Plan that opens as new starts at the top: a restored one keeps the
+    // scroll it was left at, which is 0 for a new one.
     const rows = listRef.current?.querySelector(
       ".ticket-scroll, .plan-overview-scroll",
     );
-    if (rows) rows.scrollTop = 0;
-  }, [workspace.navigation]);
+    if (rows)
+      rows.scrollTop = rows.matches(".ticket-scroll") ? rememberedScroll() : 0;
+  }, [workspace.navigation, rememberedScroll]);
   // A scope's list comes back to where it was left, once its rows are shown.
   const { loading, settleScroll } = workspace;
   useLayoutEffect(() => {
@@ -423,9 +427,11 @@ export function TicketWorkspaceView({
   // With a ticket open beside the list, the Plan's header is that pane's first
   // row, level with the ticket's header; otherwise it spans the whole panel.
   const besideList = mode === "split" && !narrow && !board && !overviewPlan;
+  const planHeaderState = usePlanHeaderState(scopedPlan?.id);
   const planHeader = scopedPlan && !inboxMode && (
     <PlanHeader
       key={scopedPlan.id}
+      edit={planHeaderState}
       plan={scopedPlan}
       plans={workspace.plans}
       state={planState}
@@ -459,6 +465,7 @@ export function TicketWorkspaceView({
           <div className="inbox-chat-detail" data-inbox-chat>
             <ChatDetail
               id={triage.chatId}
+              visible={!hidden}
               expanded={expanded}
               single={narrow || expanded}
               returnLabel="Inbox"
@@ -525,10 +532,7 @@ export function TicketWorkspaceView({
         hidden={hidden}
         data-plan={scopedPlan ? "" : undefined}
       >
-        {/* Where the ticket replaced the Plan's pane, its header is the first one. */}
-        {!besideList &&
-          !(narrow && narrowDetail && displayedSelection) &&
-          planHeader}
+        {!besideList && planHeader}
         <ResizablePanelGroup
           orientation="horizontal"
           resizeTargetMinimumSize={{ fine: 8, coarse: 44 }}

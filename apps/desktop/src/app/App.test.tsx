@@ -16928,6 +16928,54 @@ test("Back first closes a ticket beside its Chat, then leaves the Chat", async (
   ).toBe("page");
 });
 
+test("Back to a Documents step shows the Document that step opened", async () => {
+  const user = userEvent.setup();
+  const docs = ["a", "b"].map((id) => ({
+    id,
+    title: `Document ${id.toUpperCase()}`,
+    body: `Body of ${id}`,
+    created_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+    trashed: false,
+  }));
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "recent_documents")
+      return docs.map(({ id, title }) => ({ id, heading: title }));
+    if (command === "search_documents")
+      return docs.map(({ id, title }) => ({ id, heading: title }));
+    if (command === "open_document" || command === "show_document")
+      return docs.find((doc) => doc.id === (args as { id: string }).id);
+    if (command === "document_tags") return [];
+    if (command === "document_version") return [docs[0]!.updated_at, false];
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  const openFromPalette = async (title: string) => {
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    const input = await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    });
+    fireEvent.change(input, { target: { value: title } });
+    await user.click(
+      await screen.findByRole("option", { name: new RegExp(title) }),
+    );
+    await screen.findByRole("heading", { name: title });
+  };
+  await screen.findByRole("button", { name: "Files" });
+  await openFromPalette("Document A");
+  await user.click(screen.getByRole("button", { name: /^Inbox/ }));
+  await screen.findByRole("heading", { name: "Inbox" });
+  await openFromPalette("Document B");
+
+  fireEvent.keyDown(document.body, altBack);
+  await screen.findByRole("heading", { name: "Inbox" });
+  fireEvent.keyDown(document.body, altBack);
+  expect(
+    await screen.findByRole("heading", { name: "Document A" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Document B" })).toBeNull();
+});
+
 test("a palette jump from Trash opens the active ticket on its row in All tickets, and Back to Trash returns to Trash as left", async ({
   onTestFinished,
 }) => {

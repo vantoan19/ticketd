@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { closeBackLayer } from "@/lib/back-layers";
 import { ChatClientContext } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
@@ -175,6 +176,41 @@ test("a sub-agent the Chat does not know leaves the Chat open", async () => {
     subAgent: "sa-gone",
   });
   await ask(chat.chat.title);
+  expect(
+    await screen.findByRole("heading", { name: chat.chat.title }),
+  ).toBeTruthy();
+});
+
+test("the window's Back closes a sub-agent's view only while the Chat is on screen", async () => {
+  const chat = subAgentFixtures().running;
+  const client = createMockChatClient({ chats: [chat] });
+  const tree = (active: boolean) => (
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <Asker
+          request={{
+            kind: "open",
+            chatId: chat.chat.id,
+            retention: "active",
+            subAgent: "sa-tests",
+          }}
+        />
+        <TestReads>
+          <ChatsView active={active} />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>
+  );
+  const { rerender } = render(tree(true));
+  await ask(chat.chat.title);
+  await screen.findByRole("heading", { name: "Check limiter test coverage" });
+
+  rerender(tree(false));
+  // A hidden Chat holds no layer: Back leaves the destination instead.
+  expect(closeBackLayer()).toBe(false);
+
+  rerender(tree(true));
+  act(() => void expect(closeBackLayer()).toBe(true));
   expect(
     await screen.findByRole("heading", { name: chat.chat.title }),
   ).toBeTruthy();

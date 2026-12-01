@@ -737,3 +737,46 @@ function browseCounts(pdfs: number) {
     quarantined: 0,
   };
 }
+
+test("Files comes back with the sort it was left on", async () => {
+  const stored = new Map<string, unknown>();
+  const places = {
+    recall: (destination: string, key: string) =>
+      stored.get(`${destination}/${key}`),
+    remember: (destination: string, key: string, place: unknown) =>
+      void stored.set(`${destination}/${key}`, place),
+    forget: (destination: string, key: string) =>
+      void stored.delete(`${destination}/${key}`),
+  } as NonNullable<Parameters<typeof AttachmentLibrary>[0]["places"]>;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "browse_attachments")
+      return [file("Follow-up plan.pdf", addedOn(0))];
+    return bridgeDefault(command);
+  });
+
+  const first = render(<AttachmentLibrary places={places} />, {
+    wrapper: TestReads,
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await choose("Sort by", "Name");
+  await waitFor(() =>
+    expect(vi.mocked(invoke).mock.calls.at(-1)).toEqual([
+      "browse_attachments",
+      expect.objectContaining({ sort: "name" }),
+    ]),
+  );
+  first.unmount();
+
+  vi.mocked(invoke).mockClear();
+  render(<AttachmentLibrary places={places} />, { wrapper: TestReads });
+  await waitFor(() =>
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith(
+      "browse_attachments",
+      expect.objectContaining({ sort: "name" }),
+    ),
+  );
+  expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(
+    "browse_attachments",
+    expect.objectContaining({ sort: "added" }),
+  );
+});

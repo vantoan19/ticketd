@@ -241,11 +241,17 @@ export function Documents({
   }, [active, selected?.id, places]);
   // A Document that no longer exists when Documents is shown again closes
   // without a word.
+  const activation = useRef(0);
   useEffect(() => {
     const open = openNow.current;
+    const check = ++activation.current;
     if (!active || !open) return;
     void documents.version(open.id).catch((reason: unknown) => {
       if (toFailure(reason).code !== "not_found") return;
+      // An answer for an earlier activation, or for a Document no longer open,
+      // is not about what is open now: it must not close it or forget its place.
+      if (check !== activation.current || openNow.current?.id !== open.id)
+        return;
       setSelected((now) => (now?.id === open.id ? null : now));
       places?.forget("documents", DOCUMENTS_PLACE_KEY);
     });
