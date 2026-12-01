@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use ticketd_core::{
     ActivityPatch, Availability, BatchOperation, ContextOptions, DocumentPatch, EvidenceInput,
     EvidenceKind, LibraryTagFilter, ProjectRemoteChange, Status, TagCollection, TicketFilter,
-    TicketPatch, TicketTagGroupFilter, Workspace, WriteRequest, WriteResult,
+    TicketPatch, TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest, WriteResult,
 };
 
 mod instructions;
@@ -575,6 +575,11 @@ enum Command {
     Activity {
         #[command(subcommand)]
         command: ActivityCommand,
+    },
+    /// Track optional work from the current ticketd Chat
+    Work {
+        #[command(subcommand)]
+        command: WorkCommand,
     },
     /// List workspace tag groups and their tags
     TagGroups,
@@ -1410,6 +1415,43 @@ enum EvidenceCommand {
         offset: u32,
     },
 }
+#[derive(Args)]
+struct WorkTicket {
+    /// Ticket reference
+    reference: String,
+    /// Repeating this ID with the same input returns the first receipt
+    #[arg(long)]
+    request_id: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum WorkCommand {
+    /// Start or change focus to this ticket, recording the task as an Activity
+    Start {
+        #[command(flatten)]
+        ticket: WorkTicket,
+        /// The task the calling worker has taken on
+        #[arg(long, allow_hyphen_values = true)]
+        task: String,
+    },
+    /// Post a progress Activity for the ticket the calling worker is tracking
+    Progress {
+        #[command(flatten)]
+        ticket: WorkTicket,
+        /// What the worker has done so far, in Markdown
+        #[arg(long, allow_hyphen_values = true)]
+        brief: String,
+    },
+    /// Record the result as an Activity and end the work attempt
+    Finish {
+        #[command(flatten)]
+        ticket: WorkTicket,
+        /// The result and any remaining checks, in Markdown
+        #[arg(long, allow_hyphen_values = true)]
+        brief: String,
+    },
+}
+
 #[derive(Subcommand)]
 enum ActivityCommand {
     /// Append an activity, reading --file - from stdin
@@ -1823,6 +1865,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     }
     let mut workspace = open_workspace()?;
     tracing::debug!("workspace opened");
+    workspace.act_from_command_line()?;
     // Run by a Chat's harness: what this command writes is credited to that Chat.
     if let Some(chat) = &origin.chat_id {
         workspace.act_for_chat_call(chat, origin.call_id.as_deref())?;
@@ -2328,6 +2371,27 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 offset,
             } => serde_json::to_string(&workspace.evidence(&reference, limit, offset)?)?,
         },
+        Command::Work { command } => {
+            let (ticket, action, text) = match command {
+                WorkCommand::Start { ticket, task } => (ticket, TicketWorkAction::Start, task),
+                WorkCommand::Progress { ticket, brief } => (ticket, TicketWorkAction::Progress, brief),
+                WorkCommand::Finish { ticket, brief } => (ticket, TicketWorkAction::Finish, brief),
+            };
+            // The harness can launch the command before its Step reaches the host.
+            // A short grace period lets the exact per-call receipt win over a Chat-only link.
+            for _ in 0..10 {
+                if workspace.ticket_work_call_observed()? {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            serde_json::to_string(&workspace.record_ticket_work(
+                &ticket.reference,
+                action,
+                &text,
+                ticket.request_id.as_deref(),
+            )?)?
+        }
         Command::Activity { command } => match command {
             ActivityCommand::Add {
                 reference,

@@ -86,6 +86,64 @@ const note = {
   editing_agent: "cli-agent",
 };
 
+test("an edited update keeps its original author and work location", async () => {
+  bridge.invoke.mockImplementation(async (command: string) => {
+    if (command === "activity_feed")
+      return [
+        {
+          type: "authored",
+          activity: {
+            ...note,
+            editing_agent: "Later editor",
+            updated_at: "2026-10-31T10:30:00Z",
+            origin: {
+              id: "original-update",
+              created_at: note.reported_at,
+              actor: "Codex",
+              device_label: "Studio Mac",
+              checkout_label: "sign-in-timeout",
+              channel: "command_line",
+              source_label: null,
+            },
+          },
+        },
+      ];
+    throw new Error(`Unexpected ${command}`);
+  });
+
+  render(<Activity {...props} reference="T-KQ20" />);
+  const update = await screen.findByRole("article", {
+    name: "Update by Codex",
+  });
+  expect(within(update).getByText("Codex")).toBeTruthy();
+  expect(
+    within(update).getByText("Ticketd CLI · Studio Mac · sign-in-timeout"),
+  ).toBeTruthy();
+  expect(within(update).getByText("edited")).toBeTruthy();
+});
+
+test("an older edited update names the editor without assuming authorship", async () => {
+  bridge.invoke.mockImplementation(async (command: string) => {
+    if (command === "activity_feed") {
+      return [
+        {
+          type: "authored",
+          activity: {
+            ...note,
+            editing_agent: "Known editor",
+            updated_at: "2026-10-31T10:30:00Z",
+          },
+        },
+      ];
+    }
+    throw new Error(`Unexpected ${command}`);
+  });
+
+  render(<Activity {...props} reference="T-KQ20" />);
+  const update = await screen.findByRole("article", { name: "Update" });
+  expect(within(update).getByText("Last edited by Known editor")).toBeTruthy();
+});
+
 test("opens on the newest three updates and remembers All for the next ticket", async () => {
   bridge.invoke.mockImplementation(async (command: string) => {
     if (command === "activity_feed")

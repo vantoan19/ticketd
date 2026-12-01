@@ -18,6 +18,8 @@ import type { GithubPullRequestWatch } from "@/lib/api/github-pull-requests";
 import { formatDateTime } from "@/lib/format";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { PullRequestChecks, PullRequestReview } from "./PullRequestOutcomes";
+import { RecordOriginLine } from "./RecordOriginLine";
+import { evidenceOriginParts } from "./record-origin";
 import {
   pullRequestId,
   useLinkedPullRequests,
@@ -196,6 +198,7 @@ export function LinkedPullRequests({
                   ) : (
                     <span>Status unavailable</span>
                   )}
+                  <RecordOriginLine parts={evidenceOriginParts(item)} />
                 </div>
               </li>
             );

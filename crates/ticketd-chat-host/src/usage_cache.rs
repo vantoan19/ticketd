@@ -1,0 +1,397 @@
+//! In-memory cache, coalescing, failure backoff, and force-refresh queueing for
+//! device-local harness usage probes.
+//!
+//! Entries live only in process memory and are never written to Workspace
+//! storage, disk, or diagnostic logs.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use tokio::sync::{broadcast, watch};
+use tokio::time::Instant;
+
+use crate::{HarnessAdapter, HarnessUsage, UsageState};
+
+/// How long a settled usage reading stays fresh before the next automatic read.
+pub const USAGE_CACHE_TTL: Duration = Duration::from_secs(60);
+
+/// Maximum automatic retry delay after repeated transient `unavailable` reads.
+pub const USAGE_FAILURE_BACKOFF_MAX: Duration = Duration::from_secs(15 * 60);
+
+const MAX_FAILURE_STREAK: u32 = 8;
+const USAGE_EVENT_BUFFER: usize = 32;
+
+/// A settled usage reading published by the host cache.
+#[derive(Clone, serde::Serialize)]
+pub struct HarnessUsageUpdate {
+    pub harness_id: &'static str,
+    pub usage: HarnessUsage,
+}
+
+#[derive(Clone)]
+struct CachedEntry {
+    usage: HarnessUsage,
+    next_auto_at: Instant,
+    failure_streak: u32,
+}
+
+struct ActiveProbe {
+    is_forced: bool,
+    generation: u64,
+    result: watch::Receiver<Option<HarnessUsage>>,
+}
+
+struct QueuedProbe {
+    is_forced: bool,
+    generation: u64,
+    result_tx: watch::Sender<Option<HarnessUsage>>,
+    result_rx: watch::Receiver<Option<HarnessUsage>>,
+}
+
+#[derive(Default)]
+struct UsageSlot {
+    generation: u64,
+    cached: Option<CachedEntry>,
+    active: Option<ActiveProbe>,
+    queued: Option<QueuedProbe>,
+}
+
+impl UsageSlot {
+    fn has_current_probe(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|active| active.generation == self.generation)
+            || self
+                .queued
+                .as_ref()
+                .is_some_and(|queued| queued.generation == self.generation)
+    }
+
+    fn record(&mut self, usage: HarnessUsage, now: Instant) {
+        let failure_streak = if usage.state == UsageState::Unavailable {
+            self.cached
+                .as_ref()
+                .map_or(0, |entry| entry.failure_streak)
+                .saturating_add(1)
+                .min(MAX_FAILURE_STREAK)
+        } else {
+            0
+        };
+        let next_auto_at = now
+            + if failure_streak == 0 {
+                USAGE_CACHE_TTL
+            } else {
+                backoff_for_streak(failure_streak)
+            };
+        self.cached = Some(CachedEntry {
+            usage,
+            next_auto_at,
+            failure_streak,
+        });
+    }
+}
+
+pub(crate) fn backoff_for_streak(streak: u32) -> Duration {
+    let shift = streak.saturating_sub(1).min(4);
+    let secs = USAGE_CACHE_TTL.as_secs().saturating_mul(1u64 << shift);
+    Duration::from_secs(secs).min(USAGE_FAILURE_BACKOFF_MAX)
+}
+
+enum ReadPlan {
+    Hit(HarnessUsage),
+    Wait(watch::Receiver<Option<HarnessUsage>>),
+    Spawn {
+        generation: u64,
+        result_tx: watch::Sender<Option<HarnessUsage>>,
+        result_rx: watch::Receiver<Option<HarnessUsage>>,
+    },
+}
+
+pub(crate) struct UsageCache {
+    slots: Mutex<HashMap<&'static str, UsageSlot>>,
+    updates: broadcast::Sender<HarnessUsageUpdate>,
+}
+
+impl Default for UsageCache {
+    fn default() -> Self {
+        let (updates, _) = broadcast::channel(USAGE_EVENT_BUFFER);
+        Self {
+            slots: Mutex::new(HashMap::new()),
+            updates,
+        }
+    }
+}
+
+impl UsageCache {
+    fn slots(&self) -> MutexGuard<'_, HashMap<&'static str, UsageSlot>> {
+        self.slots.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<HarnessUsageUpdate> {
+        self.updates.subscribe()
+    }
+
+    pub(crate) fn cached(&self, key: &str) -> Option<HarnessUsage> {
+        self.slots()
+            .get(key)
+            .and_then(|slot| slot.cached.as_ref())
+            .map(|entry| entry.usage.clone())
+    }
+
+    pub(crate) fn cached_all(&self) -> Vec<HarnessUsageUpdate> {
+        self.slots()
+            .iter()
+            .filter_map(|(&harness_id, slot)| {
+                slot.cached.as_ref().map(|entry| HarnessUsageUpdate {
+                    harness_id,
+                    usage: entry.usage.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// Harnesses from `keys` that are missing or past their next automatic refresh time
+    /// and do not already have a current-generation probe active or queued.
+    pub(crate) fn due_harnesses(&self, keys: &[&'static str], now: Instant) -> Vec<&'static str> {
+        let slots = self.slots();
+        keys.iter()
+            .copied()
+            .filter(|key| match slots.get(key) {
+                None => true,
+                Some(slot) => {
+                    if slot.has_current_probe() {
+                        return false;
+                    }
+                    slot.cached
+                        .as_ref()
+                        .is_none_or(|entry| now >= entry.next_auto_at)
+                }
+            })
+            .collect()
+    }
+
+    /// The earliest instant at which any harness in `keys` will be due for an automatic
+    /// refresh. Returns `Some(now)` when one is already due; `None` when `keys` is empty
+    /// or every harness already has a current-generation probe active or queued.
+    pub(crate) fn next_refresh_at(&self, keys: &[&'static str], now: Instant) -> Option<Instant> {
+        let slots = self.slots();
+        let mut earliest: Option<Instant> = None;
+        for key in keys {
+            let due_at = match slots.get(key) {
+                None => Some(now),
+                Some(slot) => {
+                    if slot.has_current_probe() {
+                        None
+                    } else {
+                        Some(
+                            slot.cached
+                                .as_ref()
+                                .map_or(now, |entry| entry.next_auto_at.max(now)),
+                        )
+                    }
+                }
+            };
+            if let Some(at) = due_at {
+                earliest = Some(match earliest {
+                    Some(current) => current.min(at),
+                    None => at,
+                });
+            }
+        }
+        earliest
+    }
+
+    /// Drops the cached reading for `key` and prevents an earlier in-flight probe from
+    /// repopulating it.
+    pub(crate) fn invalidate(&self, key: &str) {
+        let mut slots = self.slots();
+        if let Some(slot) = slots.get_mut(key) {
+            slot.generation = slot.generation.wrapping_add(1);
+            slot.cached = None;
+            if let Some(queued) = slot.queued.as_mut() {
+                // The queued probe has not started yet, so it will observe the new state.
+                queued.generation = slot.generation;
+            }
+        }
+    }
+
+    pub(crate) fn invalidate_all(&self) {
+        let mut slots = self.slots();
+        for slot in slots.values_mut() {
+            slot.generation = slot.generation.wrapping_add(1);
+            slot.cached = None;
+            if let Some(queued) = slot.queued.as_mut() {
+                queued.generation = slot.generation;
+            }
+        }
+    }
+
+    pub(crate) fn trigger_refresh(
+        self: &Arc<Self>,
+        key: &'static str,
+        adapter: Arc<dyn HarnessAdapter>,
+    ) {
+        if !adapter.harness().supports_usage {
+            return;
+        }
+        if let ReadPlan::Spawn {
+            generation,
+            result_tx,
+            ..
+        } = self.plan_read(key, false, Instant::now())
+        {
+            let cache = Arc::clone(self);
+            tokio::spawn(async move {
+                cache.run_worker(key, adapter, generation, result_tx).await;
+            });
+        }
+    }
+
+    pub(crate) async fn read(
+        self: &Arc<Self>,
+        key: &'static str,
+        adapter: Arc<dyn HarnessAdapter>,
+        force: bool,
+    ) -> HarnessUsage {
+        if !adapter.harness().supports_usage {
+            return HarnessUsage::empty(UsageState::NotReported);
+        }
+
+        let plan = self.plan_read(key, force, Instant::now());
+        let mut rx = match plan {
+            ReadPlan::Hit(usage) => return usage,
+            ReadPlan::Wait(rx) => rx,
+            ReadPlan::Spawn {
+                generation,
+                result_tx,
+                result_rx,
+            } => {
+                let cache = Arc::clone(self);
+                // The probe owns its process lifecycle even if every caller stops waiting.
+                tokio::spawn(async move {
+                    cache.run_worker(key, adapter, generation, result_tx).await;
+                });
+                result_rx
+            }
+        };
+
+        rx.wait_for(Option::is_some)
+            .await
+            .ok()
+            .and_then(|usage| (*usage).clone())
+            .unwrap_or_else(|| HarnessUsage::empty(UsageState::Unavailable))
+    }
+
+    fn plan_read(&self, key: &'static str, force: bool, now: Instant) -> ReadPlan {
+        let mut slots = self.slots();
+        let slot = slots.entry(key).or_default();
+
+        if !force {
+            if let Some(entry) = slot.cached.as_ref()
+                && now < entry.next_auto_at
+            {
+                return ReadPlan::Hit(entry.usage.clone());
+            }
+            if let Some(active) = slot.active.as_ref() {
+                if active.generation == slot.generation {
+                    return ReadPlan::Wait(active.result.clone());
+                }
+                return ReadPlan::Wait(Self::queue_follow_up(slot, false));
+            }
+            let (result_tx, result_rx) = watch::channel(None);
+            slot.active = Some(ActiveProbe {
+                is_forced: false,
+                generation: slot.generation,
+                result: result_rx.clone(),
+            });
+            return ReadPlan::Spawn {
+                generation: slot.generation,
+                result_tx,
+                result_rx,
+            };
+        }
+
+        // Forced read: bypass TTL and backoff.
+        if let Some(active) = slot.active.as_ref() {
+            if active.is_forced && active.generation == slot.generation && slot.queued.is_none() {
+                return ReadPlan::Wait(active.result.clone());
+            }
+            return ReadPlan::Wait(Self::queue_follow_up(slot, true));
+        }
+
+        let (result_tx, result_rx) = watch::channel(None);
+        slot.active = Some(ActiveProbe {
+            is_forced: true,
+            generation: slot.generation,
+            result: result_rx.clone(),
+        });
+        ReadPlan::Spawn {
+            generation: slot.generation,
+            result_tx,
+            result_rx,
+        }
+    }
+
+    fn queue_follow_up(slot: &mut UsageSlot, force: bool) -> watch::Receiver<Option<HarnessUsage>> {
+        if let Some(queued) = slot.queued.as_mut()
+            && queued.generation == slot.generation
+        {
+            if force {
+                queued.is_forced = true;
+            }
+            return queued.result_rx.clone();
+        }
+        let (result_tx, result_rx) = watch::channel(None);
+        slot.queued = Some(QueuedProbe {
+            is_forced: force,
+            generation: slot.generation,
+            result_tx,
+            result_rx: result_rx.clone(),
+        });
+        result_rx
+    }
+
+    async fn run_worker(
+        self: Arc<Self>,
+        key: &'static str,
+        adapter: Arc<dyn HarnessAdapter>,
+        mut generation: u64,
+        mut result_tx: watch::Sender<Option<HarnessUsage>>,
+    ) {
+        loop {
+            let usage = adapter.read_usage().await;
+            let now = Instant::now();
+            let next = {
+                let mut slots = self.slots();
+                let slot = slots.entry(key).or_default();
+                if generation == slot.generation {
+                    slot.record(usage.clone(), now);
+                    let _ = self.updates.send(HarnessUsageUpdate {
+                        harness_id: key,
+                        usage: usage.clone(),
+                    });
+                }
+                let _ = result_tx.send(Some(usage));
+                if let Some(queued) = slot.queued.take() {
+                    slot.active = Some(ActiveProbe {
+                        is_forced: queued.is_forced,
+                        generation: queued.generation,
+                        result: queued.result_rx,
+                    });
+                    Some((queued.generation, queued.result_tx))
+                } else {
+                    slot.active = None;
+                    None
+                }
+            };
+            match next {
+                Some((next_gen, next_tx)) => {
+                    generation = next_gen;
+                    result_tx = next_tx;
+                }
+                None => break,
+            }
+        }
+    }
+}

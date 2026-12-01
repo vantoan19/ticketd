@@ -95,6 +95,7 @@ export function ChoiceList({
   size = "default",
   rows,
   autoFocus = true,
+  wrapLabels = false,
 }: {
   /** Names the list for assistive technology ("Project choices"). */
   label: string;
@@ -117,6 +118,8 @@ export function ChoiceList({
   size?: "default" | "tall";
   rows?: number;
   autoFocus?: boolean;
+  /** Keep technical identifiers, such as Git refs, visible on narrow panels. */
+  wrapLabels?: boolean;
 }) {
   const [ownQuery, setOwnQuery] = useState("");
   const query = controlledQuery ?? ownQuery;
@@ -149,7 +152,9 @@ export function ChoiceList({
       {choice.icon}
       {choice.reference && <Reference>{choice.reference}</Reference>}
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate">{choice.label}</span>
+        <span className={wrapLabels ? "wrap-anywhere" : "truncate"}>
+          {choice.label}
+        </span>
         {choice.reason && (
           <span className="text-xs text-muted-foreground">{choice.reason}</span>
         )}

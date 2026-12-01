@@ -6,6 +6,11 @@ import type { Ticket } from "@/lib/api/client";
 import { TicketList } from "./TicketList";
 import type { RowScope } from "./ticket-row";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { ticketAgentFixtures } from "@/features/chats/ticket-agent-fixtures";
+import {
+  ChatFeatureContext,
+  NO_CHAT_OVERVIEW,
+} from "@/features/chats/use-chats";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
@@ -62,6 +67,127 @@ const prerequisite = (reference: string, status: string) => ({
   // The core says which statuses still block; only Done does.
   unresolved: status !== "Done",
 });
+
+test("opens a worker from the List state and keeps the ticket opening action", async () => {
+  const user = userEvent.setup();
+  const open = vi.fn();
+  const requestChat = vi.fn();
+  const agents = ticketAgentFixtures().two;
+  render(
+    <TestReads>
+      <ChatFeatureContext
+        value={{
+          overview: { ...NO_CHAT_OVERVIEW, ticket_agents: [["1", agents]] },
+          revision: 1,
+          openRequest: null,
+          chatRequest: null,
+          requestChat,
+        }}
+      >
+        <TicketList
+          tickets={[ticket()]}
+          selected={null}
+          onOpen={open}
+          bulkSelection={[]}
+          onToggle={vi.fn()}
+          selectable={false}
+          scope={scope}
+        />
+      </ChatFeatureContext>
+    </TestReads>,
+  );
+
+  const row = screen.getByRole("button", { name: /First ticket/ });
+  row.focus();
+  await user.keyboard("{Enter}");
+  expect(open).toHaveBeenCalledWith("T-KQ1");
+  const state = screen.getByRole("button", { name: "Working on T-KQ1" });
+  state.focus();
+  await user.keyboard("{Enter}");
+  const subAgent = screen.getByRole("menuitem", {
+    name: /Check limiter test coverage/,
+  });
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(state);
+  await user.keyboard("{Enter}");
+  expect(subAgent).toBeTruthy();
+  await user.click(
+    screen.getByRole("menuitem", {
+      name: /Check limiter test coverage/,
+    }),
+  );
+  expect(requestChat).toHaveBeenCalledWith({
+    kind: "open",
+    chatId: "c-limiter",
+    subAgent: "sa-tests",
+    from: "T-KQ1",
+    retention: "active",
+  });
+});
+
+test.each([null, "T-KQ1"])(
+  "a live worker keeps the source warning visible (selected: %s)",
+  (selected) => {
+    const unavailable = ticket({
+      source: {
+        provider: "github",
+        provider_name: "GitHub",
+        place: "acme/api",
+        number: "#98",
+        id: "42",
+        locator: "acme/api#98",
+        display: "acme/api#98",
+        url: "https://github.com/acme/api/issues/98",
+        origin: "imported",
+        ownership: "external",
+        state: { category: "open", name: "Open" },
+        closure_unrecognized: false,
+        last_refreshed_at: "2026-11-30T00:00:00Z",
+        last_attempt_at: "2026-11-30T00:00:00Z",
+        last_error: null,
+        content_locked: true,
+        status_locked: false,
+        duplicate_target: null,
+        status_choices: ["Todo", "In progress", "In review"],
+        unavailable: {
+          code: "unavailable",
+          message: "Source temporarily offline",
+          since: "2026-11-30T00:00:00Z",
+        },
+      },
+    });
+    render(
+      <TestReads>
+        <ChatFeatureContext
+          value={{
+            overview: {
+              ...NO_CHAT_OVERVIEW,
+              ticket_agents: [["1", ticketAgentFixtures().two]],
+            },
+            revision: 1,
+            openRequest: null,
+            chatRequest: null,
+            requestChat: vi.fn(),
+          }}
+        >
+          <TicketList
+            tickets={[unavailable]}
+            selected={selected}
+            onOpen={vi.fn()}
+            bulkSelection={[]}
+            onToggle={vi.fn()}
+            selectable={false}
+            scope={scope}
+          />
+        </ChatFeatureContext>
+      </TestReads>,
+    );
+    expect(
+      screen.getByRole("button", { name: "Working on T-KQ1" }),
+    ).toBeTruthy();
+    expect(screen.getByText("Source unavailable")).toBeTruthy();
+  },
+);
 
 test.each([null, "T-KQ1"])(
   "ticket rows show both pull request attention reasons on keyboard focus (selected: %s)",

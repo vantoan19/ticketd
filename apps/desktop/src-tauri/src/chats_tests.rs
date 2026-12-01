@@ -19,6 +19,9 @@ use crate::chat_view::BranchView;
 use super::*;
 use ticketd_chat_host::conditions::ChatProblemKind;
 
+#[path = "../../../../crates/ticketd-core/tests/support/worktree_git.rs"]
+mod worktree_git;
+
 struct Fixture {
     dir: tempfile::TempDir,
     fake: FakeAdapter,
@@ -148,6 +151,8 @@ impl Fixture {
             command_id: uuid::Uuid::new_v4().to_string(),
             harness_id: self.fake.harness().key.as_str().to_owned(),
             folder: Some(self.dir.path().to_string_lossy().into_owned()),
+            new_worktree: None,
+            worktree_id: None,
             links: Vec::new(),
             message: message.to_owned(),
             attachments: Vec::new(),
@@ -4350,7 +4355,7 @@ fn a_failed_background_action_logs_the_chat_and_the_kind_but_not_the_failure_tex
 
 use crate::ticket_agents::TicketAgentView;
 use ticketd_chat_host::{NativeSubAgentId, SubAgentOutcome, SubAgentStart};
-use ticketd_core::{ChatObservation, ChatOwner, ChatPlannedWrite, ChatToolState};
+use ticketd_core::{ChatObservation, ChatOwner, ChatPlannedWrite, ChatToolState, TicketWorkAction};
 
 impl Fixture {
     /// A Chat linked to `ticket_id` whose first turn runs.
@@ -4783,6 +4788,117 @@ async fn a_sub_agent_asking_after_the_main_turn_ended_still_puts_its_ticket_in_t
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_linked_sub_agents_question_in_the_digest_names_the_exact_live_request() {
+    let f = Fixture::new().await;
+    let ticket = f.core().create_ticket("Windows QA").unwrap();
+    let chat = f.linked_chat(&ticket.id).await;
+    f.start_sub_agent("sa-windows", json!({ "description": "Run Windows QA" }))
+        .await;
+    let prompt = "Which Windows build should I use?";
+    f.emit(EventKind::InteractionRequested(InteractionRequest {
+        request: NativeRequestId::new("windows-question"),
+        turn: None,
+        owner: Some(NativeSubAgentId::new("sa-windows")),
+        item: None,
+        kind: InteractionKind::Question {
+            questions: vec![ticketd_chat_host::Question {
+                id: "build".to_owned(),
+                prompt: prompt.to_owned(),
+                options: vec!["Release candidate".to_owned()],
+                multi_select: false,
+            }],
+        },
+        detail: None,
+    }))
+    .await;
+    f.end_turn().await;
+
+    let digest = f.chats.ticket_agents_digest().unwrap();
+    let (_, agents) = digest.iter().find(|(id, _)| id == &ticket.id).unwrap();
+    let worker = agents
+        .iter()
+        .find(|agent| agent.question.is_some())
+        .unwrap();
+    assert_eq!(worker.chat_id, chat);
+    assert_eq!(worker.sub_agent.as_deref(), Some("sa-windows"));
+    let question = worker.question.as_ref().unwrap();
+    assert_eq!(question.summary, prompt);
+    assert!(!question.id.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_handoff_approval_after_finish_stays_on_the_latest_explicit_ticket() {
+    let f = Fixture::new().await;
+    let mut core = f.core();
+    let linked = core.create_ticket("Initial fix").unwrap();
+    let handoff = core.create_ticket("Review the related fix").unwrap();
+    let chat = f.linked_chat(&linked.id).await;
+    core.act_for_chat(&chat).unwrap();
+    for ticket in [&linked, &handoff] {
+        core.record_ticket_work(
+            &ticket.reference,
+            TicketWorkAction::Start,
+            "Verify the fix",
+            None,
+        )
+        .unwrap();
+        core.record_ticket_work(
+            &ticket.reference,
+            TicketWorkAction::Finish,
+            "Checks passed",
+            None,
+        )
+        .unwrap();
+    }
+    assert!(f.chats.ticket_agents_digest().unwrap().is_empty());
+
+    let command = "Record the separate review status";
+    f.emit(EventKind::InteractionRequested(InteractionRequest {
+        request: NativeRequestId::new("handoff-approval"),
+        turn: Some(turn()),
+        owner: None,
+        item: None,
+        kind: InteractionKind::Approval {
+            description: command.to_owned(),
+            reason: None,
+            decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
+        },
+        detail: None,
+    }))
+    .await;
+
+    assert!(f.agents(&linked.id).is_empty());
+    let agents = f.agents(&handoff.id);
+    assert_eq!(
+        agents.len(),
+        1,
+        "the finished focus still owns its pending approval"
+    );
+    assert_eq!(agents[0].chat_id, chat);
+    assert!(agents[0].request_after_finish);
+    assert!(agents[0].work.is_none());
+    let approval = agents[0].approval.as_ref().unwrap();
+    assert_eq!(approval.summary, command);
+    assert_eq!(
+        f.chats.ticket_agents_digest().unwrap(),
+        [(handoff.id, agents.clone())]
+    );
+
+    f.chats
+        .answer(
+            &chat,
+            &approval.id,
+            Answer::Choice {
+                option_id: "allow".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    settle().await;
+    assert!(f.chats.ticket_agents_digest().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_unrelated_sub_agents_approval_is_not_added_to_a_ticket_another_one_wrote_to() {
     let f = Fixture::new().await;
     let ticket = f.core().create_ticket("Rate limiter").unwrap();
@@ -4894,7 +5010,11 @@ fn an_approval_comes_first_then_chat_by_chat_main_agent_before_its_sub_agents() 
         title: chat.to_owned(),
         started_at: started.to_owned(),
         doing: None,
-        approval: approval.then(|| crate::ticket_agents::ApprovalView {
+        question: None,
+        request_after_finish: false,
+        work: None,
+        approval: approval.then(|| crate::ticket_agents::RequestView {
+            id: "request".to_owned(),
             summary: "npm test".to_owned(),
         }),
     };
@@ -5526,4 +5646,328 @@ async fn review_handoff_does_not_dispatch_before_a_fresh_runtime_identifies_itse
         f.core().review_handoff_status(&ticket.reference, "return-review").unwrap(),
         Some(ReviewHandoff::Queued { chat_id }) if chat_id == id
     ));
+}
+
+fn init_worktree_project(source: &Path) {
+    std::fs::create_dir(source).unwrap();
+    for args in [
+        &["init", "-b", "main"][..],
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--allow-empty",
+            "--no-gpg-sign",
+            "-m",
+            "first",
+        ],
+    ] {
+        worktree_git::git(source, args);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn slow_worktree_creation_leaves_chat_admission_responsive() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new().await;
+    let source = f.dir.path().join("project");
+    init_worktree_project(&source);
+    f.core()
+        .create_project("Project", source.to_str().unwrap())
+        .unwrap();
+    let hooks = source.join(".git/hooks");
+    let hook = hooks.join("post-checkout");
+    std::fs::write(
+        &hook,
+        r#"#!/bin/sh
+hooks_dir=$(dirname "$0")
+: > "$hooks_dir/entered"
+attempts=0
+while [ ! -f "$hooks_dir/release" ]; do
+    [ "$attempts" -lt 500 ] || exit 1
+    attempts=$((attempts + 1))
+    sleep 0.05
+done
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    worktree_git::git(
+        &source,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+
+    let mut input = f.input("Start in a new checkout");
+    input.folder = Some(source.to_str().unwrap().to_owned());
+    input.new_worktree = Some(ticketd_core::NewManagedWorktree {
+        base_ref: "main".into(),
+        branch: "ticketd/slow-checkout".into(),
+    });
+    let chats = Arc::clone(&f.chats);
+    let create = tokio::spawn(async move { chats.create(input).await });
+    let entered = hooks.join("entered");
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !entered.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Git reached the checkout hook");
+
+    let chats = Arc::clone(&f.chats);
+    let admission = tokio::task::spawn_blocking(move || chats.changed());
+    let responsive = tokio::time::timeout(Duration::from_secs(3), admission).await;
+    std::fs::write(hooks.join("release"), "").unwrap();
+    responsive
+        .expect("Chat admission remains responsive during Git checkout")
+        .unwrap()
+        .unwrap();
+    assert_eq!(create.await.unwrap().unwrap().send_error, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn first_send_retries_a_failed_save_and_launch_in_the_same_owned_worktree() {
+    let f = Fixture::new().await;
+    let source = f.dir.path().join("project");
+    init_worktree_project(&source);
+    let project = f
+        .core()
+        .create_project("Project", source.to_str().unwrap())
+        .unwrap();
+    let mut input = f.input("Keep this prompt");
+    input.links.push(LinkRef {
+        kind: LinkKind::Project,
+        id: project.id.clone(),
+    });
+    input.folder = Some(source.to_string_lossy().into_owned());
+    input.new_worktree = Some(ticketd_core::NewManagedWorktree {
+        base_ref: "refs/heads/main".into(),
+        branch: "ticketd/try".into(),
+    });
+    let choices = f
+        .chats
+        .worktree_branch_choices(source.to_str().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(choices.default_ref, "refs/heads/main");
+
+    let db = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse_worktree_chat BEFORE INSERT ON chat_worktrees
+         BEGIN SELECT RAISE(ABORT, 'fixture: Chat association failed'); END;",
+    )
+    .unwrap();
+    let save_failure = f.chats.create(input.clone()).await.unwrap_err();
+    assert!(save_failure.message.contains("Chat association failed"));
+    let prepared_before_save = save_failure.prepared_worktree.unwrap();
+    assert_eq!(prepared_before_save.id.to_string(), input.command_id);
+    assert!(
+        f.core()
+            .list_chats(ChatListFilter::Active)
+            .unwrap()
+            .is_empty()
+    );
+    db.execute_batch("DROP TRIGGER refuse_worktree_chat;")
+        .unwrap();
+
+    let ticket = f
+        .core()
+        .create_ticket_in_project("Another association", Some(&project.id))
+        .unwrap();
+    let mut changed_ticket = input.clone();
+    changed_ticket.links.push(LinkRef {
+        kind: LinkKind::Ticket,
+        id: ticket.id,
+    });
+    let different = f.chats.create(changed_ticket).await.unwrap_err();
+    assert!(
+        different
+            .message
+            .contains("already used for different content")
+    );
+    assert!(different.prepared_worktree.is_none());
+
+    f.fake.fail_next_open(Problem {
+        kind: ProblemKind::Other,
+        message: "Install the missing harness dependency".to_owned(),
+        detail: None,
+        resets_at: None,
+    });
+    let refused = f.chats.create(input.clone()).await.unwrap_err();
+    assert!(
+        refused
+            .message
+            .contains("Install the missing harness dependency")
+    );
+    assert!(f.submitted().is_empty());
+    let created_chat = &f.core().list_chats(ChatListFilter::Active).unwrap()[0].id;
+    f.core().set_project_archived(&project.id, true).unwrap();
+    let owned = f.core().managed_worktrees().unwrap();
+    assert_eq!(owned.len(), 1);
+    let prepared = refused.prepared_worktree.unwrap();
+    assert_eq!(prepared.id, owned[0].id);
+    assert_eq!(Some(prepared.path.as_str()), owned[0].path.to_str());
+    assert_eq!(prepared, prepared_before_save);
+
+    let mut changed = input.clone();
+    changed.message = "A different prompt".to_owned();
+    let mismatch = f.chats.create(changed).await.unwrap_err();
+    assert!(mismatch.prepared_worktree.is_none());
+    assert!(
+        mismatch
+            .message
+            .contains("already used for different content"),
+        "{mismatch:?}"
+    );
+    let mut fresh = input.clone();
+    fresh.command_id = uuid::Uuid::new_v4().to_string();
+    assert_eq!(
+        f.chats.create(fresh).await.unwrap_err().code,
+        "project_archived"
+    );
+    assert_eq!(f.core().managed_worktrees().unwrap(), owned);
+
+    let retried = f.chats.create(input.clone()).await.unwrap();
+    assert_eq!(&retried.chat_id, created_chat);
+    assert_eq!(retried.send_error, None);
+    settle().await;
+    assert_eq!(f.submitted(), ["Keep this prompt"]);
+    assert_eq!(
+        f.fake
+            .opens()
+            .last()
+            .unwrap()
+            .working_directory
+            .canonicalize()
+            .unwrap(),
+        owned[0].path.canonicalize().unwrap()
+    );
+    assert_eq!(
+        f.core().chat_worktree_id(&retried.chat_id).unwrap(),
+        Some(owned[0].id)
+    );
+    assert_eq!(f.chats.create(input).await.unwrap(), retried);
+    assert_eq!(f.core().managed_worktrees().unwrap(), owned);
+    assert_eq!(
+        f.core().list_chats(ChatListFilter::Active).unwrap().len(),
+        1
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn reuse_keeps_the_worktree_and_chat_history_through_folder_recovery() {
+    let f = Fixture::new().await;
+    let mut workspace = f.core();
+    let source = f.dir.path().join("source");
+    init_worktree_project(&source);
+    let project = workspace
+        .create_project("Project", source.to_str().unwrap())
+        .unwrap();
+    let ticket = workspace
+        .create_ticket_in_project("Search index", Some(&project.id))
+        .unwrap();
+    let worktree = workspace
+        .create_managed_worktree(
+            uuid::Uuid::new_v4(),
+            &source,
+            Some(&ticket.id),
+            &NewManagedWorktree {
+                base_ref: "main".into(),
+                branch: "search-index".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        f.chats.worktree_folders().unwrap(),
+        std::slice::from_ref(&worktree)
+    );
+    let input: NewChatInput = serde_json::from_value(json!({
+        "command_id": uuid::Uuid::new_v4(),
+        "harness_id": f.fake.harness().key.as_str(),
+        "folder": worktree.path,
+        "worktree_id": worktree.id,
+        "links": [{"kind": "ticket", "id": ticket.id}],
+        "message": "A shared first message"
+    }))
+    .unwrap();
+    let mut without_identity = input.clone();
+    without_identity.worktree_id = None;
+    let blocked = f.chats.create(without_identity).await.unwrap_err();
+    assert_eq!(blocked.code, "worktree_selection_required");
+    assert!(
+        workspace
+            .list_chats(ChatListFilter::Active)
+            .unwrap()
+            .is_empty()
+    );
+    let created = f.chats.create(input.clone()).await.unwrap();
+    settle().await;
+    assert_eq!(f.chats.create(input).await.unwrap(), created);
+    let id = &created.chat_id;
+    assert_eq!(workspace.chat_worktree_id(id).unwrap(), Some(worktree.id));
+    assert_eq!(
+        workspace.managed_worktrees().unwrap(),
+        std::slice::from_ref(&worktree)
+    );
+    let opened_folder = || {
+        f.fake
+            .opens()
+            .last()
+            .unwrap()
+            .working_directory
+            .canonicalize()
+            .unwrap()
+    };
+    assert_eq!(opened_folder(), worktree.path.canonicalize().unwrap());
+    f.fake.lose_process().await;
+    settle().await;
+
+    f.chats
+        .host()
+        .unwrap()
+        .resume(id, ResumeMode::Native)
+        .await
+        .unwrap();
+    assert_eq!(opened_folder(), worktree.path.canonicalize().unwrap());
+    f.fake.lose_process().await;
+    settle().await;
+
+    let moved = f.dir.path().join("moved");
+    std::fs::rename(&worktree.path, moved).unwrap();
+    std::fs::create_dir(&worktree.path).unwrap();
+    f.chats.recheck_folders().await.unwrap();
+    let (opened, _) = f.open(id).await;
+    assert_eq!(
+        opened.snapshot.chat.problem.unwrap().kind,
+        ChatProblemKind::FolderMissing
+    );
+    assert!(
+        opened.snapshot.items.iter().any(
+            |item| matches!(item, Item::User { text, .. } if text == "A shared first message")
+        )
+    );
+    assert!(
+        f.chats
+            .host()
+            .unwrap()
+            .resume(id, ResumeMode::Native)
+            .await
+            .is_err()
+    );
+    f.chats
+        .set_folder(id, source.to_str().unwrap())
+        .await
+        .unwrap();
+    f.chats
+        .host()
+        .unwrap()
+        .resume(id, ResumeMode::Native)
+        .await
+        .unwrap();
+    assert_eq!(opened_folder(), source.canonicalize().unwrap());
+    assert_eq!(workspace.chat_worktree_id(id).unwrap(), Some(worktree.id));
 }

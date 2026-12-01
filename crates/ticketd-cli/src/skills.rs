@@ -73,7 +73,7 @@ const GUIDES: &[Guide] = &[
     },
     Guide {
         name: "chat",
-        description: "Working from a ticketd Chat: read linked records first, write progress back",
+        description: "Linked records, optional work tracking, and reporting in ticketd Chats",
         content: include_str!("../skill-data/chat.md"),
     },
 ];

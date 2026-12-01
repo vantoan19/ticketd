@@ -14,12 +14,15 @@ import { afterEach, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import {
   ChatClientContext,
+  ChatError,
   type ChatClient,
   type ChatSnapshot,
+  type FolderFile,
   type HarnessSetting,
   type LinkedRecord,
   type Step,
   type TranscriptItem,
+  type WorktreeFolder,
 } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { notificationClient } from "@/lib/api/notifications";
@@ -47,6 +50,7 @@ import {
 } from "@/features/chats/mock-client";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+Element.prototype.scrollIntoView ??= () => {};
 window.ResizeObserver = class {
   observe() {}
   unobserve() {}
@@ -1165,6 +1169,182 @@ test("New Chat keeps a pending first message and its retry identity across navig
   fireEvent.click(button("New Chat"));
   expect(box()).toHaveProperty("value", "");
   noButton("Remove first.txt");
+});
+
+test.each([
+  "retry",
+  "retry after a lost reply",
+  "send unchanged",
+  "send an edit",
+  "choose another folder",
+])(
+  "New Chat keeps the draft after a worktree launch failure and can %s",
+  async (action) => {
+    const client = await open(one({ id: "c1", title: "Limiter" }));
+    client.projectCheckouts = [
+      { project: { id: "p1", title: "Storefront" }, path: "/work/storefront" },
+    ];
+    vi.spyOn(client, "worktreeBranchChoices").mockResolvedValue({
+      default_ref: "refs/heads/main",
+      local_branches: ["main", "release"],
+    });
+    const prepared = "/worktrees/storefront/experiment";
+    const worktreeId = "36b18bc7-470b-4b8d-be22-3f432479bc83";
+    const createChat = client.createChat;
+    let releaseRetry!: () => void;
+    const canRetry = new Promise<void>((resolve) => {
+      releaseRetry = resolve;
+    });
+    const create = vi
+      .spyOn(client, "createChat")
+      .mockRejectedValueOnce(
+        new ChatError("failed", "Install the missing harness dependency", {
+          id: worktreeId,
+          path: prepared,
+        }),
+      )
+      .mockImplementationOnce(async (request) => {
+        await canRetry;
+        if (action === "retry after a lost reply")
+          throw new ChatError("contact_lost", "The retry reply was lost.");
+        return createChat(request);
+      });
+
+    fireEvent.click(button("New Chat"));
+    expect(screen.queryByRole("checkbox", { name: "New worktree" })).toBeNull();
+    fireEvent.keyDown(button("Scratch folder"), { key: "Enter" });
+    fireEvent.click(
+      await screen.findByRole("menuitem", {
+        name: "Storefront /work/storefront",
+      }),
+    );
+    const checkbox = await screen.findByRole("checkbox", {
+      name: "New worktree",
+    });
+    expect(checkbox).toHaveProperty("checked", false);
+    fireEvent.click(checkbox);
+    fireEvent.click(button("Worktree options: From main"));
+    expect(button("Branch from").textContent).toBe("main");
+    fireEvent.click(button("Branch from"));
+    fireEvent.click(await screen.findByRole("option", { name: "release" }));
+    fireEvent.change(screen.getByLabelText("Branch name"), {
+      target: { value: "ticketd/experiment" },
+    });
+    fireEvent.keyDown(screen.getByLabelText("Branch name"), { key: "Escape" });
+
+    const description = "Describe a task or ask a question";
+    type("First prompt stays", description);
+    await waitFor(() =>
+      expect(button("Send")).toHaveProperty("disabled", false),
+    );
+    fireEvent.click(button("Send"));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(
+      screen.getByText(
+        /Install the missing harness dependency.*Retry uses the saved prompt and worktree/,
+      ),
+    ).toBeTruthy();
+    expect(button(`Folder: ${prepared}`).textContent).toContain("experiment");
+    expect(screen.queryByRole("checkbox", { name: "New worktree" })).toBeNull();
+    expect(composer(description)).toHaveProperty("value", "First prompt stays");
+    expect(create.mock.calls[0]?.[0].new_worktree).toEqual({
+      base_ref: "refs/heads/release",
+      branch: "ticketd/experiment",
+    });
+    if (action === "choose another folder") {
+      openMenu(`Folder: ${prepared}`);
+      fireEvent.click(
+        await screen.findByRole("menuitem", {
+          name: "Storefront /work/storefront",
+        }),
+      );
+      expect(button("Folder: /work/storefront")).toBeTruthy();
+      expect(
+        await screen.findByRole("checkbox", { name: "New worktree" }),
+      ).toHaveProperty("checked", false);
+      expect(composer(description)).toHaveProperty(
+        "value",
+        "First prompt stays",
+      );
+    }
+    if (action === "send an edit") type("An edited prompt", description);
+    const exactRetry =
+      action === "retry" || action === "retry after a lost reply";
+    fireEvent.click(exactRetry ? retry : button("Send"));
+    if (action !== "choose another folder") {
+      expect(screen.getByText("Starting the Chat…")).toBeTruthy();
+    }
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    await act(async () => releaseRetry());
+    if (action === "retry after a lost reply") {
+      const again = await screen.findByRole("button", { name: "Retry" });
+      expect(button(`Folder: ${prepared}`).textContent).toContain("experiment");
+      expect(composer(description)).toHaveProperty(
+        "value",
+        "First prompt stays",
+      );
+      fireEvent.click(again);
+    }
+    await screen.findByRole("heading", {
+      name:
+        action === "send an edit" ? "An edited prompt" : "First prompt stays",
+    });
+    const sent = create.mock.calls[1]?.[0];
+    if (exactRetry || action === "send unchanged") {
+      expect(sent).toEqual(create.mock.calls[0]?.[0]);
+      if (action === "retry after a lost reply")
+        expect(create.mock.calls[2]?.[0]).toEqual(sent);
+    } else {
+      expect(sent?.new_worktree).toBeUndefined();
+      expect(sent?.command_id).not.toBe(create.mock.calls[0]?.[0]?.command_id);
+      expect(sent?.folder).toBe(
+        action === "send an edit" ? prepared : "/work/storefront",
+      );
+      expect(sent?.worktree_id).toBe(
+        action === "send an edit" ? worktreeId : undefined,
+      );
+    }
+  },
+);
+
+test("New Chat can disable worktree creation after branch refresh fails", async () => {
+  const signal = fakeChangeSignal();
+  const client = await open([], undefined, { signal });
+  client.projectCheckouts = [
+    { project: { id: "p1", title: "Storefront" }, path: "/work/storefront" },
+  ];
+  const choices = vi.spyOn(client, "worktreeBranchChoices").mockResolvedValue({
+    default_ref: "refs/heads/main",
+    local_branches: ["main"],
+  });
+
+  openMenu("Scratch folder");
+  fireEvent.click(
+    await screen.findByRole("menuitem", {
+      name: "Storefront /work/storefront",
+    }),
+  );
+  const checkbox = await screen.findByRole("checkbox", {
+    name: "New worktree",
+  });
+  fireEvent.click(checkbox);
+  fireEvent.click(button("Worktree options: From main"));
+  fireEvent.change(screen.getByLabelText("Branch name"), {
+    target: { value: "" },
+  });
+  fireEvent.keyDown(screen.getByLabelText("Branch name"), { key: "Escape" });
+  type("Review the checkout", "Describe a task or ask a question");
+  expect(button("Send")).toHaveProperty("disabled", true);
+
+  choices.mockRejectedValue(new Error("Could not read local refs"));
+  await act(async () => signal.change());
+  expect(choices).toHaveBeenCalledTimes(2);
+  fireEvent.click(button("Worktree options: From main"));
+  expect(button("Branch from")).toHaveProperty("disabled", true);
+  expect(screen.getByLabelText("Branch name")).toHaveProperty("value", "");
+  fireEvent.keyDown(screen.getByLabelText("Branch name"), { key: "Escape" });
+  fireEvent.click(checkbox);
+  expect(button("Send")).toHaveProperty("disabled", false);
 });
 
 test("an edited New Chat uses current harness picks after reopening the draft", async () => {
@@ -4905,6 +5085,144 @@ test("New Chat uses Scratch when the remembered folder is missing", async () => 
   });
   await screen.findByText(/Remembered folder isn’t on this computer/);
   expect(button("Scratch folder")).toBeTruthy();
+});
+
+test("New Chat drops a picked worktree when the remembered folder check fails", async () => {
+  const worktree = {
+    id: "6a81f386-814a-42c4-82b6-5d99642eee1e",
+    path: "/work/missing",
+    branch: "try",
+    ticket_id: null,
+  };
+  localStorage.setItem("ticketd.chat-folder", worktree.path);
+  const inspection = deferred<FolderFile[]>();
+  const client = await open([], undefined, {
+    wrapClient: (client) => {
+      vi.spyOn(client, "folderFiles").mockReturnValueOnce(inspection.promise);
+      vi.spyOn(client, "worktreeFolders").mockResolvedValue([worktree]);
+      return client;
+    },
+  });
+  client.projectFolders.set("p1", "/work/storefront");
+  const create = vi.spyOn(client, "createChat");
+  openMenu("Folder: /work/missing");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "try /work/missing" }),
+  );
+  await act(async () => inspection.reject(new Error("Folder is missing")));
+  await screen.findByText(/Remembered folder isn’t on this computer/);
+
+  fireEvent.click(button("Link a record"));
+  fireEvent.click(await screen.findByRole("option", { name: /Storefront/ }));
+  await screen.findByRole("button", { name: "Folder: /work/storefront" });
+  type("Review Storefront", "Describe a task or ask a question");
+  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
+  fireEvent.click(button("Send"));
+  expect(create.mock.calls[0]?.[0].folder).toBe("/work/storefront");
+  expect(create.mock.calls[0]?.[0].worktree_id).toBeUndefined();
+  await screen.findByRole("heading", { name: "Review Storefront" });
+});
+
+test("New Chat keeps the displayed folder when a picker refresh reports a different path", async () => {
+  const worktree = {
+    id: "eba1b407-ff2f-4a7e-8dff-6053588f2726",
+    path: "/work/checkout",
+    branch: "try",
+    ticket_id: null,
+  };
+  const refresh = deferred<WorktreeFolder[]>();
+  const client = await open([], undefined, {
+    wrapClient: (client) => {
+      vi.spyOn(client, "worktreeFolders")
+        .mockResolvedValueOnce([worktree])
+        .mockReturnValue(refresh.promise);
+      return client;
+    },
+  });
+  const create = vi.spyOn(client, "createChat");
+  await act(async () => {});
+  openMenu("Scratch folder");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "try /work/checkout" }),
+  );
+  await act(async () =>
+    refresh.resolve([{ ...worktree, path: "/work/moved" }]),
+  );
+  expect(button("Folder: /work/checkout")).toBeTruthy();
+
+  type("Review my checkout", "Describe a task or ask a question");
+  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
+  fireEvent.click(button("Send"));
+  expect(create.mock.calls[0]?.[0]).toMatchObject({
+    folder: worktree.path,
+    worktree_id: worktree.id,
+  });
+  await screen.findByRole("heading", { name: "Review my checkout" });
+});
+
+test("New Chat keeps the prompt until a browsed checkout is selected from Worktrees", async () => {
+  const worktree = {
+    id: "eba1b407-ff2f-4a7e-8dff-6053588f2726",
+    path: "/work/checkout",
+    branch: "ticketd/try",
+    ticket_id: null,
+  };
+  const client = await open([], undefined, {
+    wrapClient: (client) => {
+      vi.spyOn(client, "worktreeFolders").mockRejectedValue(
+        new Error("Couldn’t load worktrees"),
+      );
+      return client;
+    },
+  });
+  client.nextFolder = worktree.path;
+  const instruction =
+    "Select this checkout from Worktrees, or choose another folder.";
+  const create = vi
+    .spyOn(client, "createChat")
+    .mockRejectedValueOnce(
+      new ChatError("worktree_selection_required", instruction),
+    );
+  const description = "Describe a task or ask a question";
+  const prompt = "Review my checkout";
+
+  openMenu("Scratch folder");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Choose a folder…" }),
+  );
+  await screen.findByRole("button", { name: `Folder: ${worktree.path}` });
+  type(prompt, description);
+  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
+  fireEvent.click(button("Send"));
+
+  const alert = await screen.findByRole("alert");
+  expect(within(alert).getByText(instruction)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(composer(description)).toHaveProperty("value", prompt);
+  expect(create.mock.calls[0]?.[0].folder).toBe(worktree.path);
+  expect(create.mock.calls[0]?.[0].worktree_id).toBeUndefined();
+
+  vi.mocked(client.worktreeFolders).mockResolvedValue([worktree]);
+  openMenu(`Folder: ${worktree.path}`);
+  const worktrees = await screen.findByRole("group", { name: "Worktrees" });
+  fireEvent.click(
+    within(worktrees).getByRole("menuitem", {
+      name: `${worktree.branch} ${worktree.path}`,
+    }),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(composer(description)).toHaveProperty("value", prompt);
+  fireEvent.click(button("Send"));
+
+  await screen.findByRole("heading", { name: prompt });
+  expect(create.mock.calls[1]?.[0]).toMatchObject({
+    folder: worktree.path,
+    worktree_id: worktree.id,
+    message: prompt,
+  });
+  expect(create.mock.calls[1]?.[0].command_id).not.toBe(
+    create.mock.calls[0]?.[0].command_id,
+  );
 });
 
 test("linking a Project with a folder in New Chat starts the Chat there", async () => {

@@ -9,6 +9,7 @@ type ChatTarget = {
   chatId: string;
   retention: ChatSummary["retention"];
   subAgent?: string;
+  requestId?: string;
 };
 
 export type TicketAgentState =
@@ -19,26 +20,47 @@ export type TicketAgentState =
       agent?: TicketAgent;
       chat?: ChatSummary;
     }
+  | { kind: "interrupted"; agents: TicketAgent[] }
   | { kind: "stopped"; chat: ChatSummary }
   | { kind: "silent"; chat: ChatSummary; minutes: number }
-  | { kind: "working"; agents: TicketAgent[]; chat?: ChatSummary };
+  | {
+      kind: "working";
+      agents: TicketAgent[];
+      chat?: ChatSummary;
+      interrupted?: TicketAgent[];
+    };
 
 export function agentCardName(state: TicketAgentState) {
-  return state.kind === "request"
-    ? "Request from an agent"
-    : "Agents on this ticket";
+  if (state.kind === "request") return "Request from an agent";
+  if (state.kind === "interrupted") return "Interrupted";
+  if (state.kind === "working" && state.agents.some((agent) => agent.work))
+    return "Working";
+  return "Agents on this ticket";
 }
 
-export function agentTarget(agent: TicketAgent): ChatTarget {
+export function showsTrackedWork(state: TicketAgentState | null) {
+  return (
+    state?.kind === "interrupted" ||
+    (state?.kind === "working" && state.agents.some((agent) => agent.work)) ||
+    (state?.kind === "request" &&
+      Boolean(state.agent?.work || state.agent?.request_after_finish))
+  );
+}
+
+export function agentTarget(
+  agent: TicketAgent,
+  requestId?: string,
+): ChatTarget {
   return {
     chatId: agent.chat_id,
     retention: agent.retention,
     ...(agent.sub_agent && { subAgent: agent.sub_agent }),
+    ...(requestId && { requestId }),
   };
 }
 
 export function openAgentChat(
-  { chatId, retention, subAgent }: ChatTarget,
+  { chatId, retention, subAgent, requestId }: ChatTarget,
   reference: string,
   view = false,
 ): ChatRequest {
@@ -48,13 +70,20 @@ export function openAgentChat(
     retention,
     from: reference,
     ...(view && subAgent && { subAgent }),
+    ...(requestId && { requestId }),
   };
 }
 
 function chatTarget(state: TicketAgentState): ChatTarget | undefined {
   if (state.kind === "request") return state.target;
-  const first = state.kind === "working" ? state.agents[0] : undefined;
-  if (first) return agentTarget(first);
+  if (state.kind === "interrupted") {
+    const first = state.agents[0];
+    return first && agentTarget(first);
+  }
+  if (state.kind === "working") {
+    const first = state.agents.find((agent) => agent.work) ?? state.agents[0];
+    if (first) return agentTarget(first);
+  }
   const chat = state.chat;
   return chat && { chatId: chat.id, retention: chat.retention };
 }
@@ -70,7 +99,16 @@ export function useOpenTicketAgentChat(
   const target = state && chatTarget(state);
   const openChat = () => {
     if (target)
-      requestChat(openAgentChat(target, reference, state?.kind === "request"));
+      requestChat(
+        openAgentChat(
+          target,
+          reference,
+          state?.kind === "request" ||
+            state?.kind === "interrupted" ||
+            (state?.kind === "working" &&
+              state.agents.some((agent) => agent.work)),
+        ),
+      );
   };
   const openOnKey = useEffectEvent((event: KeyboardEvent) => {
     const target = event.target;
@@ -113,6 +151,17 @@ function turnIsWorking(chat: ChatSummary) {
   return chat.status.rank === "working" && chat.turn_running !== false;
 }
 
+/** Compatibility for links still described by a Chat summary. */
+export function linkedTicketSignal(chat: ChatSummary | undefined) {
+  if (!chat) return null;
+  const pending =
+    chat.legacy_ticket_request === undefined && !chat.tracked_main_turn
+      ? chat.status.rank
+      : chat.legacy_ticket_request;
+  if (pending === "approval" || pending === "question") return pending;
+  return !chat.tracked_main_turn && turnIsWorking(chat) ? "working" : null;
+}
+
 const minute = 60_000;
 const silence = 10 * minute;
 
@@ -153,12 +202,27 @@ export function agentState(
     return {
       kind: "request",
       request: "approval",
-      target: agentTarget(asking),
+      target: agentTarget(asking, asking.approval?.id),
       agent: asking,
     };
-  const approval = chats.find((chat) => chat.status.rank === "approval");
-  const question = chats.find((chat) => chat.status.rank === "question");
-  const request = approval ?? question;
+  const legacyChats = chats.filter((chat) => !chat.tracked_main_turn);
+  const legacyRequest = (chat: ChatSummary) =>
+    chat.legacy_ticket_request === undefined
+      ? chat.tracked_main_turn
+        ? null
+        : chat.status.rank
+      : chat.legacy_ticket_request;
+  const approval = chats.find((chat) => legacyRequest(chat) === "approval");
+  const askingQuestion = agents.find((agent) => agent.question);
+  if (!approval && askingQuestion)
+    return {
+      kind: "request",
+      request: "question",
+      target: agentTarget(askingQuestion, askingQuestion.question?.id),
+      agent: askingQuestion,
+    };
+  const request =
+    approval ?? chats.find((chat) => legacyRequest(chat) === "question");
   if (request)
     return {
       kind: "request",
@@ -166,11 +230,19 @@ export function agentState(
       target: { chatId: request.id, retention: request.retention },
       chat: request,
     };
-  const stopped = chats.find(
+  const running = agents.filter((agent) => agent.work?.state !== "interrupted");
+  const interrupted = agents.filter(
+    (agent) => agent.work?.state === "interrupted",
+  );
+  if (running.some((agent) => agent.work))
+    return { kind: "working", agents: running, interrupted };
+  if (interrupted.length)
+    return { kind: "interrupted", agents: [...interrupted, ...running] };
+  const stopped = legacyChats.find(
     (chat) => chat.interruption === "stopped" || chat.interruption === "quit",
   );
   if (stopped) return { kind: "stopped", chat: stopped };
-  const silent = chats.find(
+  const silent = legacyChats.find(
     (chat) =>
       turnIsWorking(chat) && now - Date.parse(chat.updated_at) >= silence,
   );
@@ -180,8 +252,8 @@ export function agentState(
       chat: silent,
       minutes: Math.floor((now - Date.parse(silent.updated_at)) / minute),
     };
-  const working = chats.find((chat) => chat.status.rank === "working");
-  return agents.length || working
-    ? { kind: "working", agents, ...(working && { chat: working }) }
+  const working = legacyChats.find((chat) => chat.status.rank === "working");
+  return running.length || working
+    ? { kind: "working", agents: running, ...(working && { chat: working }) }
     : null;
 }

@@ -139,8 +139,16 @@ always-running service are not selected for the initial design.
 The Agents group reads subscription windows through a bounded adapter probe
 independent of the Chat supervisor's running sessions. The response contains
 only the account display name, plan, time of the read, and reported window
-labels, percentages and resets. The desktop holds it in memory and drops stale
-results as the popup rechecks readiness or the account. Usage probes discard
+labels, percentages and resets. `ChatHost` caches each usage-capable harness's
+latest settled reading in memory for one minute and applies per-harness
+exponential backoff (up to 15 minutes) on repeated transient `unavailable`
+reads. While the desktop window is visible and focused, a background scheduler
+(deferred one second past startup) refreshes ready harnesses every minute and
+pushes settled readings to the interface; polling pauses while unfocused or
+hidden and catches up stale harnesses on refocus. An explicit force refresh
+bypasses the cache and backoff, queueing one follow-up probe when an automatic
+probe is already in flight so callers observe post-click state. Readiness or
+binding changes invalidate the affected cache entry. Usage probes discard
 provider stderr and do not write account or usage data to the Workspace or logs.
 
 Claude Code's packaged bridge checks its installed CLI against the pinned Agent
@@ -782,6 +790,57 @@ queries such as New Chat's suggestions and a folder's Project live in the core.
 The [plug-in design](#harness-registration-and-step-readers) puts Step
 classification in the host's readers, beside the shared shell classifier
 (`step_kind`).
+
+The core keeps managed worktree ownership beside the Workspace's other local
+records. A first-send request reserves the selected local Git repository and
+starting commit before creating its branch and linked checkout. The same
+request ID reconciles a finished checkout after interruption. Git runs the
+registered repository's configured checkout hooks as it creates the checkout.
+Ownership verification checks the linked Git registration and the physical
+identity of the checkout folder, its administration directory, and the shared
+repository directory. The Chat saves its worktree ID alongside the existing execution
+folder. The desktop waits for the harness to open in that folder before
+saving the first prompt. A first-send retry can start a new session in the same
+checkout if the previous session identified itself before any input or turn
+was recorded.
+
+The common Chat host takes a shared worktree claim for the actual execution
+folder before starting a Chat or Automation harness. It matches nested folders
+and filesystem aliases, starts the harness in the resolved folder, and holds
+the claim through confirmed exit. The lock is outside the checkout. Per-child
+markers let a later desktop detect processes that survived the host. The host
+tracks the Claude bridge, which reserves a separate marker just before starting
+native Claude Code. The bridge publishes the native PID and retires its marker
+after the native child exits or a launch is refused. Worktree sessions supervise
+the native Codex app-server directly, including installations found through a
+standard npm launcher. For other Codex installations, select the native
+executable to use managed worktrees. On Linux and macOS, a marker with a boot ID
+can be retired when the same host has rebooted. Unknown process evidence
+continues to block removal. Pending checkout preparation also blocks runtime
+admission until Git and the ownership record agree.
+
+Worktree storage uses the same ownership records, including archived Projects.
+The desktop reads measurements on a background worker. Core measures regular
+file lengths without descending through link or mount boundaries and asks Git
+to classify edit candidates from paths the walk already visited. The desktop
+holds the last completed readings in memory.
+
+Removal reviews check the repository's linked registration, filesystem
+boundaries, Git activity and index, and the files Git reports as ignored. The
+review proves the checkout and current branch at a specific commit. The core
+records removal intent under the exclusive usage claim. It compares a final
+filesystem snapshot, including ignored regular file contents, and rechecks the
+attached branch and commit before running Git's standard worktree removal. The
+removal marker protects the checkout while Git may still be running after the
+desktop exits. Recovery completes the receipt after verifying that the checkout
+path, administration directory, and Git registration are all absent. If Git
+removed the registration but left files, Storage directs the person to review
+and move the remaining folder before checking again. The receipt retains the
+original checkout path and Chat attribution.
+Git's own removal check covers tracked changes and unignored files. ticketd
+sets the untracked-file check explicitly for removal. Programs outside ticketd
+can still change ignored files between the final scan and Git removal, so stop
+those programs before reviewing the checkout.
 
 List rows and counts follow the `chat-overview` event, which comes from the host and
 not from the workspace poll. Each wake rebuilds only the rows of Chats written

@@ -1,3 +1,4 @@
+import { recordOriginSchema } from "@/lib/api/provenance";
 import type { LibraryTagFilter } from "@/lib/api/library-tag-filter";
 import { Channel, convertFileSrc } from "@tauri-apps/api/core";
 import { invoke } from "@/lib/api/bridge-failure";
@@ -18,6 +19,8 @@ export const attachmentSchema = lazySchema(() =>
     quarantined: z.boolean().optional(),
     purge_state: z.enum(["retained", "pending", "purged"]).optional(),
     added_at: z.string().nullable().optional(),
+    origin: recordOriginSchema.nullish(),
+    link_origin: recordOriginSchema.nullish(),
   }),
 );
 export type Attachment = z.infer<typeof attachmentSchema>;

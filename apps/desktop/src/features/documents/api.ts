@@ -1,3 +1,4 @@
+import { recordOriginSchema } from "@/lib/api/provenance";
 import type { LibraryTagFilter } from "@/lib/api/library-tag-filter";
 import { invoke } from "@/lib/api/bridge-failure";
 import { z } from "zod";
@@ -47,6 +48,9 @@ const linkSchema = z.object({
   source_trashed: z.boolean(),
   target_trashed: z.boolean(),
   explicit: z.boolean().optional(),
+  origin: recordOriginSchema.nullish(),
+  link_origin: recordOriginSchema.nullish(),
+  target_created_at: z.string().nullish(),
   /** The update that mentions the target, when the link comes from one. */
   activity_id: z.string().nullable().optional(),
 });

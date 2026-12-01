@@ -5,7 +5,7 @@ import { useChatClient, type TranscriptItem } from "@/features/chats/client";
 import { ActivityDock } from "@/features/chats/ActivityDock";
 import { DockSlot } from "@/features/chats/DockSlot";
 import { draftOf } from "@/features/chats/drafts";
-import { type PendingRequest } from "@/features/chats/model";
+import { prioritizeRequest, type PendingRequest } from "@/features/chats/model";
 import { SubAgentControl } from "@/features/chats/SubAgentView";
 import type { SubAgentViewData } from "@/features/chats/sub-agents";
 
@@ -23,6 +23,7 @@ export function SubAgentTray({
   onStop,
   onReview,
   onLeave,
+  target,
 }: {
   view: SubAgentViewData;
   /** Every item of the Chat. */
@@ -32,6 +33,7 @@ export function SubAgentTray({
   onReview: (agent: string | null) => void;
   /** After an answer: the view takes the keyboard back. */
   onLeave: () => void;
+  target?: { id: string; n: number } | undefined;
 }) {
   const client = useChatClient();
   const { agent, chat } = view;
@@ -41,7 +43,10 @@ export function SubAgentTray({
     (item): item is PendingRequest =>
       item.kind === "request" && item.state === "pending",
   );
-  const own = pending.filter((request) => request.owner === agent.id);
+  const own = prioritizeRequest(
+    pending.filter((request) => request.owner === agent.id),
+    target?.id,
+  );
   const other = pending.find((request) => request.owner !== agent.id);
   const stoppable = agent.status === "running" && agent.capabilities.stop;
   if (!own.length && !other && !stoppable) return null;
@@ -55,6 +60,9 @@ export function SubAgentTray({
         <ActivityDock
           chat={chat}
           requests={own}
+          focusRequest={
+            target?.id === own[0]?.id ? (target?.n ?? false) : false
+          }
           asker={{ agents: chat.sub_agents }}
           answerDraft={own[0] && answerDrafts.get(own[0].id)}
           questionDrafts={drafts}

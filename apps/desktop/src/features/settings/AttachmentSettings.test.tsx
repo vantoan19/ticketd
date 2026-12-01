@@ -103,7 +103,7 @@ const googleDrive = () => tile(/Google Drive/);
 const calls = (command: string) =>
   vi.mocked(invoke).mock.calls.filter(([name]) => name === command);
 
-test("two choices say where new files go and what each gives", async () => {
+test("two choices say where new attachments go and what each gives", async () => {
   answer();
   page();
   const local = await thisComputer();
@@ -116,7 +116,7 @@ test("two choices say where new files go and what each gives", async () => {
     "Workspace sync’s sign-in · Not in backups",
   );
   expect(
-    screen.getByText("Files you already attached stay where they are."),
+    screen.getByText("Existing attachments stay where they are."),
   ).toBeTruthy();
   // The knob nobody needs is gone, with the notes about how it works.
   expect(screen.queryByRole("spinbutton")).toBeNull();

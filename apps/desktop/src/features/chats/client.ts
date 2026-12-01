@@ -3,6 +3,8 @@ import { z } from "zod";
 import { attachmentSchema } from "@/lib/api/attachments";
 import type { TicketAgent } from "@/features/chats/ticket-agents";
 import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
+import type { ChatOverview } from "./chat-overview";
+export type { ChatOverview } from "./chat-overview";
 
 /**
  * What the desktop host tells the Chat screens, and what they may ask of it.
@@ -151,6 +153,20 @@ export type ChatStatus = z.infer<typeof chatStatusSchema>;
 export const projectRefSchema = z.object({ id: z.string(), title: z.string() });
 export type ProjectRef = z.infer<typeof projectRefSchema>;
 export type ProjectFolder = { project: ProjectRef; path: string };
+export const worktreeFolderSchema = z.object({
+  id: z.uuid(),
+  ticket_id: z.string().nullable(),
+  path: z.string(),
+  branch: z.string(),
+});
+export type WorktreeFolder = z.infer<typeof worktreeFolderSchema>;
+export type PreparedWorktree = Pick<WorktreeFolder, "id" | "path">;
+export const worktreeBranchChoicesSchema = z.object({
+  default_ref: z.string(),
+  local_branches: z.array(z.string()),
+});
+export type WorktreeBranchChoices = z.infer<typeof worktreeBranchChoicesSchema>;
+export type NewWorktree = { base_ref: string; branch: string };
 
 export const chatSummarySchema = z.object({
   id: z.string(),
@@ -163,6 +179,8 @@ export const chatSummarySchema = z.object({
   /** The main agent’s reported model and whether its turn is running. */
   model: z.string().nullish(),
   turn_running: z.boolean().optional(),
+  tracked_main_turn: z.boolean().optional(),
+  legacy_ticket_request: z.enum(["approval", "question"]).nullish(),
   first_ticket: z.string().nullish(),
   project: projectRefSchema.nullish(),
   /** The linked tickets, in link order: the row's context item. */
@@ -187,17 +205,6 @@ export const chatSummarySchema = z.object({
   muted: z.boolean(),
 });
 export type ChatSummary = z.infer<typeof chatSummarySchema>;
-
-export const chatOverviewSchema = z.object({
-  /** Waiting for the person, muted Chats included: the sidebar count. */
-  needs_you: z.number().int().nonnegative(),
-  /** An unseen outcome that does not wait for the person: the blue dot. */
-  unread: z.number().int().nonnegative(),
-  /** Waiting Chats that are not muted: the app-icon count. */
-  app_icon: z.number().int().nonnegative(),
-  working: z.number().int().nonnegative(),
-});
-export type ChatOverview = z.infer<typeof chatOverviewSchema>;
 
 export const harnessStatusSchema = z.object({
   id: z.string(),
@@ -1042,8 +1049,14 @@ export interface Stopping {
 export class ChatError extends Error {
   constructor(
     readonly code:
-      "stale" | "gone" | "failed" | "project_archived" | "contact_lost",
+      | "stale"
+      | "gone"
+      | "failed"
+      | "project_archived"
+      | "worktree_selection_required"
+      | "contact_lost",
     message: string,
+    readonly preparedWorktree?: PreparedWorktree,
   ) {
     super(message);
   }
@@ -1075,6 +1088,9 @@ export interface ChatClient {
   folderUse(path: string): Promise<number>;
   /** The Project whose checkout holds `path`, for New Chat's folder button. */
   folderProject(path: string): Promise<ProjectRef | null>;
+  /** Locally available refs for a registered Git checkout. */
+  worktreeBranchChoices(path: string): Promise<WorktreeBranchChoices | null>;
+  worktreeFolders(): Promise<WorktreeFolder[]>;
   /** A Project's folder on this computer, for New Chat when it is linked; null without one. */
   projectFolder(projectId: string): Promise<string | null>;
   /**
@@ -1086,6 +1102,8 @@ export interface ChatClient {
     command_id: string;
     harness_id: string;
     folder: string | null;
+    new_worktree?: NewWorktree;
+    worktree_id?: string;
     links: LinkRef[];
     message: string;
     attachments?: ChatAttachmentInput[];
@@ -1134,6 +1152,7 @@ export interface ChatClient {
    * T-UB238 supplies it). Refetch on `revision`; an empty list is no agent at work.
    */
   ticketAgents(ticketId: string): Promise<TicketAgent[]>;
+  dismissTicketWork(id: string): Promise<void>;
   /** Files and folders under `folder` matching `query`, for the composer's `@` menu. */
   folderFiles(folder: string, query: string): Promise<FolderFile[]>;
   removeQueued(id: string, queuedId: string): Promise<void>;

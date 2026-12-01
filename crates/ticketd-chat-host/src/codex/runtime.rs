@@ -122,7 +122,7 @@ impl Peer for CodexPeer {
     }
 
     fn disconnected(&mut self) {
-        if let Some(tool) = &self.ticket_tool {
+        if let Some(tool) = self.ticket_tool.take() {
             tool.close();
         }
         self.attachment_files.clear();

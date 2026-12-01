@@ -5,8 +5,8 @@ import {
   Bot,
   CircleDot,
   Contrast,
-  Folder,
   GitBranch,
+  HardDrive,
   Info,
   Keyboard,
   ListChecks,
@@ -65,10 +65,10 @@ export const SETTINGS_SECTIONS = [
   },
   {
     id: "files",
-    label: "Files",
+    label: "Storage",
     group: "Workspace",
-    icon: Folder,
-    job: "Where files you attach to tickets and Documents are kept.",
+    icon: HardDrive,
+    job: "Local worktrees and attachment storage.",
   },
   {
     id: "backups-export",
