@@ -2747,7 +2747,7 @@ async fn cancelling_login_probe_closes_stdin_and_kills_a_hanging_child() {
 
     #[async_trait::async_trait]
     impl ChildProcess for HangingChild {
-        async fn wait(&mut self) -> Option<i32> {
+        async fn wait(&mut self) -> std::io::Result<Option<i32>> {
             std::future::pending().await
         }
 
