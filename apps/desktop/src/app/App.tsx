@@ -1856,6 +1856,7 @@ function AppContent() {
                                               preserveInbox) && {
                                               inbox: (
                                                 <Inbox
+                                                  places={nav.places}
                                                   active={view === "inbox"}
                                                   revision={revision}
                                                   selected={workspace.selected}

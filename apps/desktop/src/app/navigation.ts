@@ -4,6 +4,7 @@ import type { DocumentsPlace } from "@/features/documents/documents-place";
 import type { FilesPlace } from "@/features/attachments/files-place";
 import {
   ALL_TICKETS,
+  type InboxPlace,
   type TicketsPlace,
 } from "@/features/tickets/tickets-place";
 import { closeBackLayer } from "@/lib/back-layers";
@@ -64,6 +65,7 @@ export interface Places {
   /** Files: the sidebar item is named `attachments`. */
   attachments: FilesPlace;
   documents: DocumentsPlace;
+  inbox: InboxPlace;
 }
 
 /**
