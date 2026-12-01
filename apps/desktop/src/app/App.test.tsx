@@ -6766,10 +6766,24 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
   );
   fireEvent.keyDown(document.activeElement!, { key: "Enter" });
   expect(await screen.findByRole("heading", { name: "T-KQ14" })).toBeTruthy();
-  // The ticket is open beside the list, so the views are a menu.
-  screen.getByRole("button", { name: "List" }).focus();
-  await userEvent.keyboard("{Enter}");
-  fireEvent.click(await screen.findByRole("menuitemradio", { name: "Flow" }));
+  // The Plan stays on Flow with the card selected: its views are a menu that
+  // reads "Flow", and the ticket sits beside the lanes.
+  expect(screen.getByRole("button", { name: "Flow" })).toBeTruthy();
+  expect(screen.queryByRole("radio", { name: "Flow" })).toBeNull();
+  expect(
+    screen
+      .getByRole("button", { name: /^T-KQ14 / })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  // Escape returns to the full Flow with the card still selected and focused.
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "T-KQ14" })).toBeNull(),
+  );
+  const returned = screen.getByRole("button", { name: /^T-KQ14 / });
+  expect(returned.getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("radio", { name: "Flow" })).toBeTruthy();
+  await vi.waitFor(() => expect(document.activeElement).toBe(returned));
   const cardBeforeNavigation = await screen.findByRole("button", {
     name: "T-KQ15 Drop indicator",
   });
@@ -6814,6 +6828,55 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
     }),
   );
   rect.mockRestore();
+});
+
+test("A Flow card opens beside the Flow, and the close button returns to the full Flow", async () => {
+  const plan = { id: "P-beside", name: "Beside flow", archived: false };
+  const tickets = [
+    bulkTicket(1, { title: "First", plan_id: plan.id, availability: "Ready" }),
+    bulkTicket(2, { title: "Second", plan_id: plan.id, availability: "Ready" }),
+  ];
+  bridge.invoke.mockImplementation(
+    (command: string, args: Record<string, unknown>) => {
+      if (command === "list_plans") return [plan];
+      if (command === "find_tickets")
+        return Number(args.offset ?? 0) === 0 ? tickets : [];
+      if (command === "show_plan")
+        return {
+          plan,
+          counts: counted({ todo: 2 }),
+          members: tickets,
+          documents: [],
+        };
+      if (command === "plan_flow")
+        return planFlowFixture(tickets, [["T-KQ1", "T-KQ2"], [], []]);
+      if (command === "show_ticket")
+        return (
+          tickets.find((ticket) => ticket.reference === args.reference) ??
+          tickets[0]
+        );
+      return bridgeDefault(command, args);
+    },
+  );
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: /^Beside flow/ }));
+  fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
+  const card = await screen.findByRole("button", { name: "T-KQ2 Second" });
+  fireEvent.click(card);
+  fireEvent.keyDown(card, { key: "Enter" });
+  expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+  // No list to walk: the ticket shows no position or Previous and Next.
+  expect(screen.queryByRole("button", { name: "Next ticket" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Close ticket details" }));
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "T-KQ2" })).toBeNull(),
+  );
+  expect(screen.getByRole("radio", { name: "Flow" })).toBeTruthy();
+  expect(
+    screen
+      .getByRole("button", { name: "T-KQ2 Second" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
 });
 
 test("Flow refuses to invent lanes when a Plan exceeds its bounded member window", async () => {
@@ -16291,4 +16354,100 @@ test("the Inbox keeps its selected entry across a visit to Files", async () => {
   expect(
     await screen.findByRole("heading", { name: "Waiting Chat" }),
   ).toBeTruthy();
+});
+
+test("Files comes back on Recent with its preview open, and a file deleted meanwhile drops out", async () => {
+  const user = userEvent.setup();
+  const file = {
+    id: "place-file",
+    display_name: "kept.txt",
+    original_filename: "kept.txt",
+    size_bytes: 17,
+    kind: "local_snapshot",
+    locator: "fixture/kept",
+    added_at: "2026-11-14T10:46:00Z",
+  };
+  let deleted = false;
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "browse_attachments")
+      return [attachmentBrowseFixture(file, "text")];
+    if (command === "attachment_preview") {
+      if (deleted) throw { code: "not_found", message: "no such file" };
+      return {
+        attachment: file,
+        status: "unsupported",
+        media_type: null,
+        message: null,
+        can_open: true,
+        text_excerpt: { text: "Kept preview", truncated: false },
+        usage: { total: 0, legacy_drafts_pending: false, entries: [] },
+      };
+    }
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Files" }));
+  await user.click(await screen.findByRole("radio", { name: "Recent" }));
+  await user.click(await screen.findByRole("button", { name: "kept.txt" }));
+  await screen.findByText("Kept preview");
+  const list = document.querySelector(".attachment-list-scroll")!;
+  fireEvent.scroll(list, { target: { scrollTop: 120 } });
+
+  await user.click(screen.getByRole("button", { name: "Documents" }));
+  await screen.findByRole("heading", { name: "Documents" });
+  expect(screen.queryByRole("region", { name: "kept.txt" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Files" }));
+
+  expect(
+    screen.getByRole("radio", { name: "Recent" }).getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(await screen.findByRole("region", { name: "kept.txt" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "kept.txt" })).toBeTruthy();
+  await vi.waitFor(() =>
+    expect(document.querySelector(".attachment-list-scroll")!.scrollTop).toBe(
+      120,
+    ),
+  );
+
+  deleted = true;
+  await user.click(screen.getByRole("button", { name: "Documents" }));
+  await screen.findByRole("heading", { name: "Documents" });
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  await screen.findByRole("button", { name: "kept.txt" });
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("region", { name: "kept.txt" })).toBeNull(),
+  );
+});
+
+test("Documents comes back with the same Document open", async () => {
+  const user = userEvent.setup();
+  const doc = {
+    id: "place-doc",
+    title: "Kept reader",
+    body: "Paragraph kept open",
+    created_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+    trashed: false,
+  };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "recent_documents")
+      return [{ id: doc.id, heading: doc.title }];
+    if (command === "open_document" || command === "show_document") return doc;
+    if (command === "document_tags") return [];
+    if (command === "document_version") return [doc.updated_at, false];
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Documents" }));
+  await user.click(await screen.findByRole("button", { name: doc.title }));
+  await screen.findByRole("heading", { name: doc.title });
+  const reader = () => document.querySelector(".document-main")!;
+  fireEvent.scroll(reader(), { target: { scrollTop: 80 } });
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  await screen.findByRole("heading", { name: "Files" });
+  // A hidden reader loses its scroll, as a browser drops it with display: none.
+  reader().scrollTop = 0;
+  await user.click(screen.getByRole("button", { name: "Documents" }));
+  expect(await screen.findByRole("heading", { name: doc.title })).toBeTruthy();
+  expect(reader().scrollTop).toBe(80);
 });

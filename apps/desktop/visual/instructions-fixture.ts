@@ -8,6 +8,7 @@ import type {
 import type { WorkspaceInstructions } from "@/features/instructions/api";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
+import { planFlowFixture } from "@/test/plan-work-fixture";
 
 declare global {
   interface Window {
@@ -245,6 +246,18 @@ mockIPC(
               members: planTickets,
               documents: [],
             }
+          : fallback(command, args);
+      case "plan_flow":
+        // One ticket per lane, so all three lanes share the pane beside a ticket.
+        return seededPlan
+          ? planFlowFixture(
+              planTickets,
+              [["T-HL1"], ["T-HL2"], ["T-HL3"]],
+              [
+                { blocker: "T-HL1", dependent: "T-HL2" },
+                { blocker: "T-HL2", dependent: "T-HL3" },
+              ],
+            )
           : fallback(command, args);
       case "workspace_instructions":
         return {

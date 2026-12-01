@@ -649,10 +649,13 @@ export function AttachmentPreviewPane({
   paneWidth,
   browse,
   notice,
+  onMissing,
 }: {
   file: Attachment;
   onClose: () => void;
   onChanged: () => void;
+  /** The file no longer exists: the pane drops out without a word. */
+  onMissing?: () => void;
   menuItems?: ReactNode;
   /** Bumped by the list's "Rename…" to start renaming in the header. */
   renameRequest?: number;
@@ -670,6 +673,11 @@ export function AttachmentPreviewPane({
     initial.id,
     preview.info !== null && !preview.gone,
   );
+  const missingFile =
+    preview.info === null && preview.error?.code === "not_found";
+  useEffect(() => {
+    if (missingFile) onMissing?.();
+  }, [missingFile, onMissing]);
   const details = usePreviewDetails();
   const compact = useCompact();
   const [renaming, setRenaming] = useState(renameRequest > 0);
