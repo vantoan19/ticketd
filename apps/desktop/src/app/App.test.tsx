@@ -400,9 +400,7 @@ test("refreshes clean content and preserves a draft when saved content changes",
     "value",
     "My draft",
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Return to ticket list" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Back to All tickets" }));
   expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty(
     "value",
     "My draft",
@@ -1427,9 +1425,7 @@ test("moves focus to the visible pane when expanding and returning", async () =>
   expect(document.activeElement).toBe(
     screen.getByRole("heading", { name: "T-KQ1" }),
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Return to ticket list" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Back to All tickets" }));
   expect(document.activeElement).toBe(row);
 });
 
@@ -1466,9 +1462,7 @@ test("moves focus into the ticket on narrow screens and back to the row", async 
   expect(document.activeElement).toBe(
     screen.getByRole("heading", { name: "T-KQ1" }),
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Return to ticket list" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Back to All tickets" }));
   expect(document.activeElement).toBe(row);
 });
 
@@ -2371,9 +2365,7 @@ test("opens a ticket from the list at full width when Open tickets says so", asy
   });
   fireEvent.click(screen.getByRole("button", { name: /First/ }));
   expect(container.querySelector(".ticket-workspace.expanded")).not.toBeNull();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Return to ticket list" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Back to All tickets" }));
   expect(container.querySelector(".ticket-workspace.expanded")).toBeNull();
 });
 
@@ -2504,6 +2496,182 @@ test("a notification for the Chat already open beside a ticket closes the ticket
     expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull(),
   );
   expect(screen.getByRole("button", { name: "Close Chat" })).toBeTruthy();
+});
+
+test("narrow windows: a ticket opened from a list replaces it and its header names the list to go back to", async () => {
+  narrowViewport = true;
+  const ticket = bulkTicket(1);
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "find_tickets") return [ticket];
+    if (command === "show_ticket") return ticket;
+    return bridgeDefault(command, args);
+  });
+  const { container } = render(<App />);
+  const row = await screen.findByRole("button", { name: /First/ });
+  fireEvent.click(row);
+  await screen.findByRole("heading", { name: "T-KQ1" });
+  expect(container.querySelector(".narrow-detail")).not.toBeNull();
+  // The unnamed arrow is gone: the leading slot says where Back goes.
+  expect(
+    screen.queryByRole("button", { name: "Return to ticket list" }),
+  ).toBeNull();
+  const back = screen.getByRole("button", { name: "Back to All tickets" });
+  expect(back.textContent).toBe("All tickets");
+  expect(back.closest('[data-slot="return-crumb"]')?.textContent).not.toContain(
+    "/",
+  );
+  fireEvent.click(back);
+  expect(container.querySelector(".narrow-detail")).toBeNull();
+  expect(document.activeElement).toBe(row);
+});
+
+test("narrow windows: a ticket opened from a Plan's Flow replaces it and names the Flow", async () => {
+  narrowViewport = true;
+  const plan = { id: "P-narrow", name: "Narrow flow", archived: false };
+  const tickets = [
+    bulkTicket(1, { title: "First", plan_id: plan.id, availability: "Ready" }),
+    bulkTicket(2, { title: "Second", plan_id: plan.id, availability: "Ready" }),
+  ];
+  bridge.invoke.mockImplementation(
+    (command: string, args: Record<string, unknown>) => {
+      if (command === "list_plans") return [plan];
+      if (command === "find_tickets")
+        return Number(args.offset ?? 0) === 0 ? tickets : [];
+      if (command === "show_plan")
+        return {
+          plan,
+          counts: counted({ todo: 2 }),
+          members: tickets,
+          documents: [],
+        };
+      if (command === "plan_flow")
+        return planFlowFixture(tickets, [["T-KQ1", "T-KQ2"], [], []]);
+      if (command === "show_ticket")
+        return (
+          tickets.find((ticket) => ticket.reference === args.reference) ??
+          tickets[0]
+        );
+      return bridgeDefault(command, args);
+    },
+  );
+  const { container } = render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Open navigation/ }),
+  );
+  const sheet = await screen.findByRole("dialog", { name: "Navigation" });
+  fireEvent.click(within(sheet).getByRole("button", { name: /^Narrow flow/ }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Flow" }));
+  const card = await screen.findByRole("button", { name: "T-KQ2 Second" });
+  fireEvent.keyDown(card, { key: "Enter" });
+  await screen.findByRole("heading", { name: "T-KQ2" });
+  const back = screen.getByRole("button", { name: "Back to Flow" });
+  expect(back.textContent).toBe("Flow");
+  expect(container.querySelector(".narrow-detail")).not.toBeNull();
+  fireEvent.click(back);
+  // The Flow is the pane again, with the card still selected.
+  expect(container.querySelector(".narrow-detail")).toBeNull();
+  expect(
+    screen
+      .getByRole("button", { name: "T-KQ2 Second" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+});
+
+test("narrow windows: a Chat names Chats, and a ticket opened from it names the Chat", async () => {
+  narrowViewport = true;
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const ticket = bulkTicket(1);
+  const link = {
+    kind: "ticket" as const,
+    id: ticket.id,
+    reference: ticket.reference,
+    title: "First",
+    status: "Todo",
+  };
+  const client = createMockChatClient({
+    records: [link],
+    chats: [
+      {
+        chat: chatState({
+          id: "narrow-chat",
+          title: "Alert on-call when logins spike",
+          links: [link],
+        }),
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "find_tickets") return [ticket];
+    if (command === "show_ticket") return ticket;
+    return bridgeDefault(command, args);
+  });
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Open navigation/ }),
+  );
+  const sheet = await screen.findByRole("dialog", { name: "Navigation" });
+  fireEvent.click(within(sheet).getByRole("button", { name: /^Chats/ }));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: /^Alert on-call when logins spike/,
+    }),
+  );
+  const toChats = await screen.findByRole("button", { name: "Back to Chats" });
+  expect(toChats.textContent).toBe("Chats");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open T-KQ1 First" }),
+  );
+  await screen.findByRole("heading", { name: "T-KQ1" });
+  const back = screen.getByRole("button", {
+    name: "Back to Alert on-call when logins spike",
+  });
+  expect(back.textContent).toBe("Alert on-call when logins spike");
+  fireEvent.click(back);
+  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Back to Chats" })).toBeTruthy();
+});
+
+test("narrow windows: a Chat opened from the Inbox names the Inbox, and the navigation button counts what needs you there", async () => {
+  narrowViewport = true;
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "broke",
+          title: "Failed Chat",
+          activity: "failed",
+        }),
+        items: [],
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Open navigation, 1 needs you in Inbox",
+    }),
+  );
+  const sheet = await screen.findByRole("dialog", { name: "Navigation" });
+  fireEvent.click(
+    within(sheet).getByRole("button", { name: "Inbox, 1 needs you" }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Failed Chat/ }));
+  const back = await screen.findByRole("button", { name: "Back to Inbox" });
+  expect(back.textContent).toBe("Inbox");
 });
 
 test("the narrow navigation trigger sits in the view's header and gets focus back when the sheet closes", async () => {
@@ -16764,6 +16932,11 @@ test("a palette jump from Trash opens the active ticket on its row in All ticket
   onTestFinished,
 }) => {
   const user = userEvent.setup();
+  // The ticket header's own way back belongs to narrow windows (CSS hides it here).
+  const shownWayBacks = () =>
+    screen
+      .queryAllByRole("button", { name: /^Back to/ })
+      .filter((button) => !button.closest(".return-to-list"));
   // jsdom has no scrollIntoView: a jump asks for its row to be brought into view.
   const scrolled = vi.fn();
   Element.prototype.scrollIntoView = scrolled;
@@ -16786,7 +16959,7 @@ test("a palette jump from Trash opens the active ticket on its row in All ticket
   await user.click(await screen.findByRole("button", { name: "Trash" }));
   await user.click(await screen.findByRole("button", { name: /Trashed row/ }));
   expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /^Back to/ })).toBeNull();
+  expect(shownWayBacks()).toEqual([]);
 
   fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
   fireEvent.change(
@@ -16821,7 +16994,7 @@ test("a palette jump from Trash opens the active ticket on its row in All ticket
     ),
   ).toBe("true");
   expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /^Back to/ })).toBeNull();
+  expect(shownWayBacks()).toEqual([]);
 });
 
 test("a palette jump clears the remembered filters of All tickets that would hide the ticket", async ({

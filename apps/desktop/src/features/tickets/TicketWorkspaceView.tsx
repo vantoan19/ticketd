@@ -240,6 +240,14 @@ export function TicketWorkspaceView({
   // The Flow is not a list: a ticket beside it has nothing to step through.
   const listless =
     chatBeside || (Boolean(dependenciesOpen) && selected !== null);
+  // Where the ticket replaces its origin, the way back names it: the Chat it
+  // sits beside, or the Flow.
+  const backTo =
+    triage?.selection?.kind === "chat" && chatBeside
+      ? triage.selection.chat.title
+      : dependenciesOpen && selected !== null
+        ? "Flow"
+        : undefined;
   const closeBeside = () => {
     if (!besideChat) return;
     setBesideChat(null);
@@ -453,6 +461,7 @@ export function TicketWorkspaceView({
               id={triage.chatId}
               expanded={expanded}
               single={narrow || expanded}
+              returnLabel="Inbox"
               onExpand={() => setExpanded(true)}
               onReturn={() => triage.choose(null)}
               onClose={() => triage.choose(null)}
@@ -475,6 +484,7 @@ export function TicketWorkspaceView({
       workspace={workspace}
       hidden={chatOpen && !chatBeside}
       beside={listless}
+      {...(backTo && { backTo })}
       leaving={detailLeaving}
       peek={peek}
       {...(inboxMode && { context: "inbox" as const })}
@@ -492,6 +502,8 @@ export function TicketWorkspaceView({
         focusPane.current = "detail";
       }}
       onReturn={() => {
+        // A ticket that replaced its Chat goes back to the Chat.
+        if (chatBeside && !expanded) return closeBeside();
         setExpanded(false);
         setNarrowDetail(false);
         focusPane.current = { reference: selected };
@@ -513,7 +525,10 @@ export function TicketWorkspaceView({
         hidden={hidden}
         data-plan={scopedPlan ? "" : undefined}
       >
-        {!besideList && planHeader}
+        {/* Where the ticket replaced the Plan's pane, its header is the first one. */}
+        {!besideList &&
+          !(narrow && narrowDetail && displayedSelection) &&
+          planHeader}
         <ResizablePanelGroup
           orientation="horizontal"
           resizeTargetMinimumSize={{ fine: 8, coarse: 44 }}

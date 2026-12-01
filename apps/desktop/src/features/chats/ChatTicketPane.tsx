@@ -15,6 +15,7 @@ import type { Plan } from "@/lib/api/plans";
  */
 export function ChatTicketPane({
   reference,
+  chatTitle,
   projects,
   plans,
   onSelect,
@@ -22,6 +23,8 @@ export function ChatTicketPane({
   onClose,
 }: {
   reference: string;
+  /** The Chat the ticket sits beside; where it replaces the Chat, its way back. */
+  chatTitle: string;
   projects: readonly Project[];
   plans: Plan[];
   /** Another ticket was opened from this one. */
@@ -82,6 +85,7 @@ export function ChatTicketPane({
           projects={projectList}
           plans={plans}
           returnLabel="Chats"
+          backTo={chatTitle}
         />
       </StatusLineRegion>
     </div>

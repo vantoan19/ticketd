@@ -5,7 +5,6 @@ import { useNow } from "@/lib/use-now";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import {
-  ArrowLeft,
   ChevronDown,
   ChevronUp,
   Maximize2,
@@ -86,11 +85,17 @@ export function TicketHeader({
   onAdjacent,
   projects = [],
   returnLabel = "All tickets",
+  backTo = returnLabel,
   scrolled = false,
   narrow = false,
 }: {
   /** The name of the list the ticket was opened from, for the return crumb. */
   returnLabel?: string;
+  /**
+   * What the way back names where the ticket replaced a pane (narrow windows)
+   * or filled the window: the list, the Flow or the Chat it was opened from.
+   */
+  backTo?: string;
   scrolled?: boolean;
   narrow?: boolean;
   /** For the Project folder a Chat about the ticket is offered. */
@@ -261,18 +266,18 @@ export function TicketHeader({
             {selected && <ShellLeading navOnly />}
 
             {selected && expanded && (
-              // The list it came from, by name (P14), not a hard-coded "All tickets".
-              <ReturnCrumb
-                origin={returnLabel}
-                label="Return to ticket list"
-                onReturn={onReturn}
-              />
+              // The place it came from, by name (P14), not a hard-coded "All tickets".
+              <ReturnCrumb origin={backTo} onReturn={onReturn} />
             )}
             {selected && !expanded && (
+              // Shown only where the ticket replaced a pane (styles.css): a place,
+              // not a path, so no slash after it.
               <span className="return-to-list">
-                <IconButton label="Return to ticket list" onClick={onReturn}>
-                  <ArrowLeft size={16} />
-                </IconButton>
+                <ReturnCrumb
+                  origin={backTo}
+                  separator={false}
+                  onReturn={onReturn}
+                />
               </span>
             )}
             <h2

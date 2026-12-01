@@ -1400,7 +1400,6 @@ function AppContent() {
                                         onOpenPalette={(origin) =>
                                           openPalette(null, origin)
                                         }
-                                        waitingChats={chat.overview.needs_you}
                                         waitingRuns={
                                           counts?.runs_needing_you ?? 0
                                         }

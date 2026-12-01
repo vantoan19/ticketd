@@ -689,6 +689,28 @@ async function openTicketFromList(page) {
   await heading(page, "T-HL1").waitFor();
 }
 
+// Where the panes stack, the ticket replaced its origin: its header names it
+// ("← web-app"), and Back goes there. The crumb stays inside the window.
+async function stackedWayBack(page, origin, { plan = false } = {}) {
+  const back = button(
+    page.locator("#detail .detail-header"),
+    "Back to " + origin,
+  );
+  const rect = await box(back);
+  assert(
+    rect.x >= 0 && rect.x + rect.width <= width,
+    "Way back fits the window",
+  );
+  assert.equal((await back.innerText()).trim(), origin);
+  assert.equal(await button(page, "Return to ticket list").count(), 0);
+  const views = named(page, "radiogroup", "Plan view");
+  // The ticket took the Plan's pane, header included.
+  if (plan) assert.equal(await views.count(), 0, "Plan header over the ticket");
+  await back.click();
+  await page.locator("#detail").waitFor({ state: "hidden" });
+  if (plan) await views.waitFor();
+}
+
 async function planHeaders(page, capture) {
   await openNavigation(page);
   await page.getByRole("button", { name: /^Header lanes/ }).click();
@@ -699,7 +721,8 @@ async function planHeaders(page, capture) {
 
   await openTicketFromList(page);
   await capture("H-Plan-list-ticket");
-  if (width === 480) return; // The panes stack: no pane beside the ticket.
+  if (width === 480)
+    return stackedWayBack(page, "Header lanes", { plan: true });
   const list = page.locator("#list");
   const header = list.locator("header").first();
   const detail = page.locator("#detail");
@@ -745,12 +768,12 @@ async function filteredList(page, capture) {
   await capture("H-Filtered");
   await openTicketFromList(page);
   await capture("H-Filtered-ticket");
-  if (width === 1280)
-    await sameLine(
-      header,
-      page.locator("#detail .detail-header"),
-      "List and ticket headers",
-    );
+  if (width === 480) return stackedWayBack(page, "All tickets");
+  await sameLine(
+    header,
+    page.locator("#detail .detail-header"),
+    "List and ticket headers",
+  );
 }
 
 async function flowWithTicket(page, capture) {
@@ -765,7 +788,7 @@ async function flowWithTicket(page, capture) {
   await page.keyboard.press("Enter");
   await heading(page, "T-HL1").waitFor();
   await capture("H-Flow-ticket");
-  if (width === 480) return; // The panes stack: the ticket replaces the Flow.
+  if (width === 480) return stackedWayBack(page, "Flow", { plan: true }); // The ticket replaces the Flow.
   const list = page.locator("#list");
   const header = list.locator("header").first();
   const detail = page.locator("#detail");

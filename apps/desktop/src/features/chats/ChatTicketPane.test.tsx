@@ -36,6 +36,7 @@ function pane(reference: string, onSelect = vi.fn()) {
   const element = (reference: string) => (
     <ChatTicketPane
       reference={reference}
+      chatTitle="Discuss the ticket"
       projects={[]}
       plans={[]}
       onSelect={onSelect}
