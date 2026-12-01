@@ -466,6 +466,73 @@ describe("usage", () => {
     ]);
     expect(h.queries[0]?.closed).toBe(true);
   });
+
+  it("matches display subscription labels from accountInfo against short usage plan names", async () => {
+    const h = harness(undefined, (fake) =>
+      Object.assign(fake, {
+        accountInfo: async () => ({
+          email: "sample@example.com",
+          subscriptionType: "Claude Max",
+        }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET:
+          async () => ({
+            subscription_type: "max",
+            rate_limits_available: true,
+            rate_limits: {
+              five_hour: {
+                utilization: 42,
+                resets_at: "2026-11-29T09:00:00Z",
+              },
+            },
+          }),
+      }),
+    );
+    await h.send({ cmd: "usage", claude_executable: CLAUDE });
+    expect(h.named("usage")).toEqual([
+      {
+        v: 1,
+        id: "c1",
+        event: "usage",
+        state: "reported",
+        account: "sample@example.com",
+        plan: "Max",
+        windows: [
+          { label: "Session", used_percent: 42, resets_at: 1795942800 },
+        ],
+      },
+    ]);
+  });
+
+  it("marks usage unavailable when accountInfo and usage report different plans", async () => {
+    const h = harness(undefined, (fake) =>
+      Object.assign(fake, {
+        accountInfo: async () => ({
+          email: "sample@example.com",
+          subscriptionType: "Claude Pro",
+        }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET:
+          async () => ({
+            subscription_type: "max",
+            rate_limits_available: true,
+            rate_limits: {
+              five_hour: { utilization: 10, resets_at: null },
+            },
+          }),
+      }),
+    );
+    await h.send({ cmd: "usage", claude_executable: CLAUDE });
+    expect(h.named("usage")).toEqual([
+      {
+        v: 1,
+        id: "c1",
+        event: "usage",
+        state: "unavailable",
+        account: null,
+        plan: null,
+        windows: [],
+      },
+    ]);
+  });
 });
 
 describe("open", () => {

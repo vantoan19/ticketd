@@ -11,15 +11,16 @@ use ticketd_core::{
     ChatLink, ChatMessage, ChatQueueEdit, ChatSnapshot, Error, ManagedWorktreeUse,
     PreparedChatInput, WorkspaceGuard,
 };
-use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, mpsc, oneshot, watch};
-use tokio::time::timeout;
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, broadcast, mpsc, oneshot, watch};
+use tokio::time::{Instant, timeout};
 
 use crate::supervisor::{Command, Reply, Supervisor, bounded_close};
 use crate::unattended::{UnattendedChat, set_aside_first_message};
+use crate::usage_cache::{HarnessUsageUpdate, UsageCache};
 use crate::{
     ContextUsage, HarnessAdapter, HarnessCommand, HarnessOptions, HarnessRuntime, HarnessSettings,
     HarnessUsage, Inspection, InteractionAnswer, InteractionKind, Problem, ProblemKind, SettingKey,
-    SettingOutcome, StartSettings, SteeringBehavior, Subscription, UsageState,
+    SettingOutcome, StartSettings, SteeringBehavior, Subscription,
 };
 use crate::{StopReason, TurnEnding};
 
@@ -388,14 +389,12 @@ impl Board {
     }
 }
 
-type PendingUsage = watch::Receiver<Option<HarnessUsage>>;
-
 struct Inner {
     open_workspace: WorkspaceOpener,
     context: Option<ContextSource>,
     board: Arc<Board>,
     adapters: HashMap<&'static str, Arc<dyn HarnessAdapter>>,
-    usage_reads: Mutex<HashMap<&'static str, PendingUsage>>,
+    usage_cache: Arc<UsageCache>,
     chats: Mutex<HashMap<String, mpsc::Sender<Command>>>,
     /// The settings of each Chat that is running unattended, read when its
     /// supervisor starts.
@@ -670,7 +669,7 @@ impl ChatHost {
                     .into_iter()
                     .map(|adapter| (adapter.harness().key.as_str(), adapter))
                     .collect(),
-                usage_reads: Mutex::new(HashMap::new()),
+                usage_cache: Arc::new(UsageCache::default()),
                 chats: Mutex::new(HashMap::new()),
                 unattended: Mutex::new(HashMap::new()),
                 prompt_fences: Mutex::new(HashMap::new()),
@@ -711,49 +710,80 @@ impl ChatHost {
         Ok(adapter.inspect().await)
     }
 
+    /// Reads usage for `harness`, returning the in-memory cached reading while fresh
+    /// (and during failure backoff) or running/coalescing a probe when due.
     pub async fn read_usage(&self, harness: &str) -> Result<HarnessUsage, HostError> {
+        self.read_usage_with(harness, false).await
+    }
+
+    /// Forces a fresh usage probe for `harness`, bypassing the cache TTL and failure
+    /// backoff. When an automatic probe is already running, one immediate follow-up
+    /// probe is queued and awaited so callers observe state after their request.
+    pub async fn force_read_usage(&self, harness: &str) -> Result<HarnessUsage, HostError> {
+        self.read_usage_with(harness, true).await
+    }
+
+    pub async fn read_usage_with(
+        &self,
+        harness: &str,
+        force: bool,
+    ) -> Result<HarnessUsage, HostError> {
         let (&key, adapter) = self
             .inner
             .adapters
             .get_key_value(harness)
             .ok_or_else(|| HostError::HarnessUnavailable(harness.to_owned()))?;
-        if !adapter.harness().supports_usage {
-            return Ok(HarnessUsage::empty(UsageState::NotReported));
-        }
-
-        let mut pending = {
-            let mut reads = self.usage_reads();
-            if let Some(pending) = reads.get(key).filter(|pending| !pending.is_closed()) {
-                pending.clone()
-            } else {
-                let (result, pending) = watch::channel(None);
-                reads.insert(key, pending.clone());
-                let host = self.clone();
-                let adapter = adapter.clone();
-                // The probe owns its process lifecycle even if every caller stops waiting.
-                tokio::spawn(async move {
-                    let usage = adapter.read_usage().await;
-                    // Only callers already waiting for this probe receive its observation.
-                    host.usage_reads().remove(key);
-                    let _ = result.send(Some(usage));
-                });
-                pending
-            }
-        };
-
-        Ok(pending
-            .wait_for(Option::is_some)
-            .await
-            .ok()
-            .and_then(|usage| (*usage).clone())
-            .unwrap_or_else(|| HarnessUsage::empty(UsageState::Unavailable)))
+        Ok(self
+            .inner
+            .usage_cache
+            .read(key, adapter.clone(), force)
+            .await)
     }
 
-    fn usage_reads(&self) -> MutexGuard<'_, HashMap<&'static str, PendingUsage>> {
-        self.inner
-            .usage_reads
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    /// Starts a background automatic usage probe for `harness` if it is due and not
+    /// already active, marking it active synchronously before returning.
+    pub fn trigger_usage_refresh(&self, harness: &str) {
+        if let Some((&key, adapter)) = self.inner.adapters.get_key_value(harness) {
+            self.inner.usage_cache.trigger_refresh(key, adapter.clone());
+        }
+    }
+
+    /// Returns the currently cached usage reading for `harness`, if any, without
+    /// starting a probe.
+    pub fn cached_usage(&self, harness: &str) -> Option<HarnessUsage> {
+        self.inner.usage_cache.cached(harness)
+    }
+
+    /// Returns all currently cached harness usage readings without starting probes.
+    pub fn cached_usages(&self) -> Vec<HarnessUsageUpdate> {
+        self.inner.usage_cache.cached_all()
+    }
+
+    /// Returns harnesses from `keys` that are due for an automatic usage refresh at `now`.
+    pub fn usage_due_harnesses(&self, keys: &[&'static str], now: Instant) -> Vec<&'static str> {
+        self.inner.usage_cache.due_harnesses(keys, now)
+    }
+
+    /// Returns the earliest instant any harness in `keys` becomes due for an automatic
+    /// usage refresh, or `None` when `keys` is empty or all have active probes.
+    pub fn next_usage_refresh_at(&self, keys: &[&'static str], now: Instant) -> Option<Instant> {
+        self.inner.usage_cache.next_refresh_at(keys, now)
+    }
+
+    /// Clears the cached usage reading for `harness` and prevents an earlier in-flight
+    /// probe from repopulating it.
+    pub fn invalidate_usage(&self, harness: &str) {
+        self.inner.usage_cache.invalidate(harness);
+    }
+
+    /// Clears all cached usage readings.
+    pub fn invalidate_all_usage(&self) {
+        self.inner.usage_cache.invalidate_all();
+    }
+
+    /// Subscribes to settled harness usage updates published by the host cache.
+    pub fn subscribe_usage(&self) -> broadcast::Receiver<HarnessUsageUpdate> {
+        self.inner.usage_cache.subscribe()
     }
 
     /// A snapshot and the updates that follow it. Attaching never starts a harness.

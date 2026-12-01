@@ -83,6 +83,7 @@ export function bridgeDefault(
       return null;
     case "chat_list":
     case "chat_harnesses":
+    case "chat_harness_usage_cached":
     case "chat_linked_to":
     case "chat_ticket_agents":
     case "automation_agent_list":

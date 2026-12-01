@@ -169,6 +169,14 @@ function usageText(value: unknown, maxLength: number) {
     : null;
 }
 
+/** Normalizes plan labels across `accountInfo` ("Claude Max") and `usage` ("max"). */
+function planKey(plan: string) {
+  return plan
+    .trim()
+    .toLowerCase()
+    .replace(/^claude\s+/, "");
+}
+
 function usageReport(info: unknown, report: unknown): UsageReport {
   const account = isObject(info) ? usageText(info.email, 254) : null;
   const accountPlan = isObject(info)
@@ -180,7 +188,7 @@ function usageReport(info: unknown, report: unknown): UsageReport {
   if (
     accountPlan &&
     reportedPlan &&
-    accountPlan.toLowerCase() !== reportedPlan.toLowerCase()
+    planKey(accountPlan) !== planKey(reportedPlan)
   )
     return { state: "unavailable", account: null, plan: null, windows: [] };
   const plan = reportedPlan ?? accountPlan;
