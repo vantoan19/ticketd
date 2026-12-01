@@ -901,17 +901,124 @@ test('a new Workspace shows neither placeholders nor "No tickets yet" while it i
 });
 
 test("Settings' way back names the view it returns to", async () => {
-  vi.useFakeTimers();
-  bridge.invoke.mockImplementation(bridgeDefault);
-  render(<App />);
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(0);
+  const user = userEvent.setup();
+  const file = {
+    id: "login-file",
+    display_name: "login-form.html",
+    original_filename: "login-form.html",
+    size_bytes: 17,
+    kind: "local_snapshot",
+    locator: "fixture/login",
+    added_at: "2026-11-14T10:46:00Z",
+  };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "browse_attachments")
+      return [attachmentBrowseFixture(file, "text")];
+    if (command === "attachment_preview")
+      return {
+        attachment: file,
+        status: "unsupported",
+        media_type: null,
+        message: null,
+        can_open: true,
+        text_excerpt: { text: "Login preview", truncated: false },
+        usage: { total: 0, legacy_drafts_pending: false, entries: [] },
+      };
+    return bridgeDefault(command, args);
   });
-  fireEvent.click(screen.getByRole("button", { name: "Files" }));
-  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Files" }));
   // Shell SH-21: it said "Back to tickets" whatever the origin.
-  fireEvent.click(screen.getByRole("button", { name: "Back to Files" }));
-  expect(screen.getByRole("heading", { name: "Files" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Back to Files" }),
+  );
+  await user.click(await screen.findByRole("radio", { name: "Recent" }));
+  await user.click(
+    await screen.findByRole("button", { name: "login-form.html" }),
+  );
+  await screen.findByText("Login preview");
+  fireEvent.scroll(document.querySelector(".attachment-list-scroll")!, {
+    target: { scrollTop: 120 },
+  });
+
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  // With a record open it names the record, not the destination.
+  await user.click(
+    await screen.findByRole("button", { name: "Back to login-form.html" }),
+  );
+
+  expect(
+    screen.getByRole("radio", { name: "Recent" }).getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(
+    await screen.findByRole("region", { name: "login-form.html" }),
+  ).toBeTruthy();
+  await vi.waitFor(() =>
+    expect(document.querySelector(".attachment-list-scroll")!.scrollTop).toBe(
+      120,
+    ),
+  );
+});
+
+test("Settings' way back names the open Document, or the sidebar name of where you were", async () => {
+  const user = userEvent.setup();
+  const doc = {
+    id: "back-doc",
+    title: "Release notes",
+    body: "Body",
+    created_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+    trashed: false,
+  };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "recent_documents")
+      return [{ id: doc.id, heading: doc.title }];
+    if (command === "open_document" || command === "show_document") return doc;
+    if (command === "document_tags") return [];
+    if (command === "document_version") return [doc.updated_at, false];
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Settings" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Back to All tickets" }),
+  );
+  await user.click(await screen.findByRole("button", { name: "Documents" }));
+  await user.click(await screen.findByRole("button", { name: doc.title }));
+  await screen.findByRole("heading", { name: doc.title });
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Back to Release notes" }),
+  );
+  expect(await screen.findByRole("heading", { name: doc.title })).toBeTruthy();
+});
+
+test("Settings' way back names the open ticket and reopens it", async () => {
+  const user = userEvent.setup();
+  const tickets = [bulkTicket(1, { title: "Kept row" })];
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "find_tickets") return tickets;
+    if (command === "show_ticket")
+      return tickets.find(
+        ({ reference }) =>
+          reference === (args as { reference: string }).reference,
+      );
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: /Kept row/ }));
+  await screen.findByRole("heading", { name: tickets[0]!.reference });
+
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  await user.click(
+    await screen.findByRole("button", {
+      name: `Back to ${tickets[0]!.reference}`,
+    }),
+  );
+  expect(
+    await screen.findByRole("heading", { name: tickets[0]!.reference }),
+  ).toBeTruthy();
 });
 
 test("C opens New ticket from anywhere, but not while typing", async () => {
@@ -1758,7 +1865,7 @@ test("a Drive download that replaces the Workspace drops the old selection and a
   );
   for (let i = 0; i < 4; i += 1) await turn();
   expect(downloaded).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: /Back to tickets/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Back to All tickets/ }));
   for (let i = 0; i < 2; i += 1) await turn();
 
   // The old selection and the batch it sent belong to the replaced Workspace.
@@ -2531,7 +2638,7 @@ test("Settings reads fresh data on every visit, checks the CLI at startup and ag
       .getByRole("region", { name: "Location" })
       .querySelector(".settings-list-footer-text")?.textContent,
   ).toContain("1 ticket ");
-  fireEvent.click(screen.getByRole("button", { name: /Back to tickets/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Back to All tickets/ }));
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: "Settings" }),
   );
@@ -10599,7 +10706,7 @@ test("first-run Set up ticketd settles successful reads and keeps Settings navig
   expect(
     screen.getByRole("heading", { level: 1, name: "Appearance" }),
   ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: /Back to tickets/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Back to All tickets/ }));
   expect(
     await screen.findByRole("region", { name: "Your workspace is ready" }),
   ).toBeTruthy();
@@ -10873,7 +10980,7 @@ test("first run reads completed steps and opens the exact existing Settings sect
   expect(
     await screen.findByRole("heading", { level: 1, name: "Set up ticketd" }),
   ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: /Back to tickets/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Back to All tickets/ }));
   fireEvent.click(
     within(
       await screen.findByRole("region", { name: "Your workspace is ready" }),
@@ -13710,7 +13817,7 @@ test("responsive navigation preserves logical focus when the focused sidebar con
   const settings = await screen.findByRole("button", { name: "Settings" });
   fireEvent.click(settings);
   fireEvent.click(
-    await screen.findByRole("button", { name: "Back to tickets" }),
+    await screen.findByRole("button", { name: "Back to All tickets" }),
   );
   const returned = await screen.findByRole("button", { name: "Settings" });
   expect(document.activeElement).toBe(returned);

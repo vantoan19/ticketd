@@ -1279,7 +1279,12 @@ function AppContent() {
                               resolveReturnFocus={resolveSettingsFocus}
                               selected={settingsSection}
                               onSelect={setSettingsSection}
-                              {...(nav.wayBack && { origin: nav.wayBack.name })}
+                              {...(nav.wayBack && {
+                                origin:
+                                  (nav.wayBack.to === "tickets"
+                                    ? workspace.selected
+                                    : null) ?? nav.wayBack.name,
+                              })}
                               onBack={() => {
                                 returnToSettingsEntry.current = true;
                                 setProjectSource(null);

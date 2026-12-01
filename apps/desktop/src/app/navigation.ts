@@ -1,7 +1,13 @@
 import { useMemo, useReducer, useRef, useState } from "react";
 import type { View } from "@/components/layout/WorkspaceSidebar";
-import type { DocumentsPlace } from "@/features/documents/documents-place";
-import type { FilesPlace } from "@/features/attachments/files-place";
+import {
+  DOCUMENTS_PLACE_KEY,
+  type DocumentsPlace,
+} from "@/features/documents/documents-place";
+import {
+  FILES_PLACE_KEY,
+  type FilesPlace,
+} from "@/features/attachments/files-place";
 import type {
   InboxPlace,
   TicketsPlace,
@@ -27,7 +33,7 @@ export const WORKSPACE_GRAPH = "__workspace__";
 
 /** Each destination by name, for "Back to …". */
 const DESTINATION_NAMES = {
-  tickets: "tickets",
+  tickets: "All tickets",
   projects: "Projects",
   "archived-projects": "Projects",
   plans: "Plans",
@@ -51,7 +57,10 @@ export interface Origin {
 /** The named control that returns to the place a jump or link replaced. */
 export interface WayBack extends Origin {
   to: View;
-  /** The destination's sidebar name. */
+  /**
+   * What the way back names: the record left open there (a file name or a
+   * Document title), else the destination's sidebar name.
+   */
   name: string;
 }
 
@@ -156,11 +165,25 @@ function go(state: State, view: View, mode: GraphMode): State {
   return next;
 }
 
-function wayBackOf(state: State): WayBack | null {
+/**
+ * The record a destination has open, by name, for Settings' way back. Tickets
+ * are named by the shell, which knows the scope that holds the open ticket.
+ */
+function openRecordName(to: View, places?: PlaceStore): string | undefined {
+  if (to === "attachments")
+    return places?.recall("attachments", FILES_PLACE_KEY)?.open?.display_name;
+  if (to === "documents")
+    return places?.recall("documents", DOCUMENTS_PLACE_KEY)?.title || undefined;
+  return undefined;
+}
+
+function wayBackOf(state: State, places?: PlaceStore): WayBack | null {
   if (state.view === "settings")
     return {
       to: state.settingsReturn,
-      name: DESTINATION_NAMES[state.settingsReturn],
+      name:
+        openRecordName(state.settingsReturn, places) ??
+        DESTINATION_NAMES[state.settingsReturn],
       label: null,
       preferReturnCrumb: false,
     };
@@ -297,7 +320,7 @@ export function useNavigation(): Navigation {
     place: { view: state.view, graphOrigin: state.graphOrigin },
     places,
     graph: state.graph,
-    wayBack: wayBackOf(state),
+    wayBack: wayBackOf(state, places),
     ...methods,
   };
 }
