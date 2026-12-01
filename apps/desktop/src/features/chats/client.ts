@@ -153,6 +153,20 @@ export type ChatStatus = z.infer<typeof chatStatusSchema>;
 export const projectRefSchema = z.object({ id: z.string(), title: z.string() });
 export type ProjectRef = z.infer<typeof projectRefSchema>;
 export type ProjectFolder = { project: ProjectRef; path: string };
+export const worktreeFolderSchema = z.object({
+  id: z.uuid(),
+  ticket_id: z.string().nullable(),
+  path: z.string(),
+  branch: z.string(),
+});
+export type WorktreeFolder = z.infer<typeof worktreeFolderSchema>;
+export type PreparedWorktree = Pick<WorktreeFolder, "id" | "path">;
+export const worktreeBranchChoicesSchema = z.object({
+  default_ref: z.string(),
+  local_branches: z.array(z.string()),
+});
+export type WorktreeBranchChoices = z.infer<typeof worktreeBranchChoicesSchema>;
+export type NewWorktree = { base_ref: string; branch: string };
 
 export const chatSummarySchema = z.object({
   id: z.string(),
@@ -1035,8 +1049,14 @@ export interface Stopping {
 export class ChatError extends Error {
   constructor(
     readonly code:
-      "stale" | "gone" | "failed" | "project_archived" | "contact_lost",
+      | "stale"
+      | "gone"
+      | "failed"
+      | "project_archived"
+      | "worktree_selection_required"
+      | "contact_lost",
     message: string,
+    readonly preparedWorktree?: PreparedWorktree,
   ) {
     super(message);
   }
@@ -1068,6 +1088,9 @@ export interface ChatClient {
   folderUse(path: string): Promise<number>;
   /** The Project whose checkout holds `path`, for New Chat's folder button. */
   folderProject(path: string): Promise<ProjectRef | null>;
+  /** Locally available refs for a registered Git checkout. */
+  worktreeBranchChoices(path: string): Promise<WorktreeBranchChoices | null>;
+  worktreeFolders(): Promise<WorktreeFolder[]>;
   /** A Project's folder on this computer, for New Chat when it is linked; null without one. */
   projectFolder(projectId: string): Promise<string | null>;
   /**
@@ -1079,6 +1102,8 @@ export interface ChatClient {
     command_id: string;
     harness_id: string;
     folder: string | null;
+    new_worktree?: NewWorktree;
+    worktree_id?: string;
     links: LinkRef[];
     message: string;
     attachments?: ChatAttachmentInput[];

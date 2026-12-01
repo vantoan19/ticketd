@@ -32,6 +32,7 @@ mod updates;
 mod wake;
 mod webview_report;
 mod workspace_session;
+mod worktree_storage_commands;
 
 use ticketd_core::{
     Activity, ActivityPatch, BackupInspection, BatchOperation, ContextGraph, ContextGraphPage,
@@ -3501,6 +3502,8 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_mark_read,
             chat_commands::chat_read_through,
             chat_commands::chat_folder_project,
+            chat_commands::chat_worktree_branch_choices,
+            chat_commands::chat_worktree_folders,
             chat_commands::chat_mark_unread,
             chat_commands::chat_set_muted,
             chat_commands::chat_list,
@@ -3542,6 +3545,11 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_suggestions,
             chat_commands::chat_open_file,
             chat_commands::chat_open_folder,
+            worktree_storage_commands::worktree_storage_list,
+            worktree_storage_commands::worktree_storage_measure,
+            worktree_storage_commands::worktree_storage_open_folder,
+            worktree_storage_commands::worktree_storage_preview_removal,
+            worktree_storage_commands::worktree_storage_remove,
             project_icon,
             chat_commands::chat_answer_quit,
             chat_commands::close_keeps_running,

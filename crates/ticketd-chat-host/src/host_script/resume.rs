@@ -93,10 +93,7 @@ async fn a_sub_agent_the_main_agent_resumes_is_the_same_record_with_a_new_run_an
 /// The Chat's stored history now must equal the file (made stable), which the desktop
 /// builds the view of a Chat at that moment from.
 fn pinned(h: &HostScript, name: &str) {
-    let snapshot = h
-        .core()
-        .chat_snapshot(h.chat_id(), 5_000)
-        .expect("the Chat's history");
+    let snapshot = h.snapshot_for_fixture();
     let stored = super::sub_agents::made_stable(
         &serde_json::to_string_pretty(&snapshot).expect("it serializes"),
     );

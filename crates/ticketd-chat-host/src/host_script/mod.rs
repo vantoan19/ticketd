@@ -91,7 +91,8 @@
 //! - In Claude frames every `"generation"` number is the generation the host opened
 //!   the runtime with (1 for the first start, then counting up), so write 7 as the
 //!   existing unit fixtures do, or any number.
-//! - The Chat's folder is `/work/chat-1` unless the builder says `.folder(...)`.
+//! - The fixture calls the Chat's temporary folder `/work/chat-1` unless the
+//!   builder says `.folder(...)`.
 //!
 //! ## From a research capture
 //!
@@ -129,8 +130,8 @@ use crate::{
     SendMode, WorkspaceOpener,
 };
 use ticketd_core::{
-    Chat, ChatInteractionState, ChatItem, ChatMessage, ChatOwner, ChatRole, ChatSubAgent, ChatTool,
-    ChatTurn, NewChat, Workspace, WorkspaceSession,
+    Chat, ChatInteractionState, ChatItem, ChatMessage, ChatOwner, ChatRole, ChatSnapshot,
+    ChatSubAgent, ChatTool, ChatTurn, NewChat, Workspace, WorkspaceSession,
 };
 
 #[cfg(test)]
@@ -208,6 +209,8 @@ impl Harness {
 struct Shared {
     harness: Harness,
     workspace: PathBuf,
+    folder: PathBuf,
+    fixture_folder: String,
     chat_id: String,
     processes: Mutex<VecDeque<Vec<Fixture>>>,
     /// The provider side of the process that is running now.
@@ -343,14 +346,21 @@ impl HarnessAdapter for ScriptedAdapter {
         self.runtime.real.record_permission(recorded, value)
     }
 
-    async fn open(&self, request: OpenRequest) -> Result<OpenedRuntime, Problem> {
+    async fn open(&self, mut request: OpenRequest) -> Result<OpenedRuntime, Problem> {
         let shared = &self.shared;
+        if request.working_directory.canonicalize().ok().as_ref() != Some(&shared.folder) {
+            return Err(failed(
+                "the host did not open the fixture's temporary folder".into(),
+            ));
+        }
         let generation = request.generation.0;
         shared
             .opens
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(request.clone());
+        // The wire recording uses a stable folder name across machines.
+        request.working_directory = PathBuf::from(&shared.fixture_folder);
         let process = shared
             .processes
             .lock()
@@ -428,6 +438,9 @@ impl Builder {
         assert_clock_is_paused();
         let dir = tempfile::tempdir().expect("a temporary Workspace folder");
         let path = dir.path().join("workspace.sqlite3");
+        let folder = dir.path().join("work");
+        std::fs::create_dir(&folder).expect("a temporary execution folder");
+        let folder = folder.canonicalize().expect("the execution folder exists");
         let runtime = self.harness.runtime();
         let key = runtime.real.harness().key.as_str().to_owned();
         let harness_name = runtime.real.harness().name;
@@ -438,7 +451,7 @@ impl Builder {
                 NewChat {
                     title: None,
                     harness: key,
-                    execution_folder: self.folder,
+                    execution_folder: folder.to_str().expect("a Unicode execution folder").into(),
                     folder_managed: false,
                     links: Vec::new(),
                 },
@@ -447,6 +460,8 @@ impl Builder {
         let shared = Arc::new(Shared {
             harness: self.harness,
             workspace: path.clone(),
+            folder,
+            fixture_folder: self.folder,
             chat_id: chat.id.clone(),
             processes: Mutex::new(self.processes.into()),
             current: tokio::sync::Mutex::new(None),
@@ -540,6 +555,19 @@ impl HostScript {
         Workspace::open(&self.path).expect("the temporary Workspace")
     }
 
+    /// A stored snapshot with the recording's stable folder name for comparison.
+    fn snapshot_for_fixture(&self) -> ChatSnapshot {
+        let mut snapshot = self
+            .core()
+            .chat_snapshot(self.chat_id(), 5_000)
+            .expect("the Chat's history");
+        snapshot
+            .chat
+            .execution_folder
+            .clone_from(&self.shared.fixture_folder);
+        snapshot
+    }
+
     // --- acting ---------------------------------------------------------------
 
     /// The person sends a message, as the composer does (a new turn when idle).
@@ -628,6 +656,8 @@ impl HostScript {
         let shared = Arc::new(Shared {
             harness: self.shared.harness,
             workspace: path.clone(),
+            folder: self.shared.folder.clone(),
+            fixture_folder: self.shared.fixture_folder.clone(),
             chat_id: self.chat.id.clone(),
             processes: Mutex::new(remaining.into()),
             current: tokio::sync::Mutex::new(None),

@@ -248,6 +248,10 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
         "chat_step_windows",
         "bookkeeping for crediting CLI writes to the sub-agent whose shell Step was running",
     ),
+    (
+        "chat_worktrees",
+        "Chat associations with checkouts owned by this device",
+    ),
     ("device", "this installation's device code and counter"),
     ("document_fts", "a search index derived from Documents"),
     (
@@ -385,6 +389,10 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
         "workspace_events",
         "the device-local event log Automations read; kept 90 days",
     ),
+    (
+        "managed_worktrees",
+        "device-local Git checkout paths and ownership evidence",
+    ),
 ];
 
 /// Columns of exported tables the export leaves out on purpose, each with the reason.
@@ -474,7 +482,7 @@ impl Workspace {
                     .iter()
                     .map(|s| (*s).into())
                     .collect();
-                let rows = statement
+                let mut rows = statement
                     .query_map([], |row| {
                         let mut object = Map::new();
                         for (index, name) in names.iter().enumerate() {
@@ -506,6 +514,9 @@ impl Workspace {
                         Ok(Value::Object(object))
                     })?
                     .collect::<Result<Vec<_>, _>>()?;
+                if table == "chats" {
+                    hide_managed_worktree_folders(tx, &mut rows)?;
+                }
                 result.insert(table.into(), Value::Array(rows));
             }
             Ok(Value::Object(result))
@@ -532,6 +543,22 @@ impl Workspace {
             })?;
         Ok(())
     }
+}
+
+fn hide_managed_worktree_folders(
+    connection: &rusqlite::Connection,
+    chats: &mut [Value],
+) -> Result<(), Error> {
+    let is_worktree_folder = crate::managed_worktrees::local_worktree_folder_filter(connection)?;
+    for chat in chats {
+        if chat["execution_folder"]
+            .as_str()
+            .is_some_and(|folder| is_worktree_folder(Path::new(folder)))
+        {
+            chat["execution_folder"] = Value::Null;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -89,6 +89,14 @@ pub use retry::{WriteRequest, WriteResult};
 mod graph;
 mod hierarchy;
 pub use graph::{DependencyGraph, GraphEdge, GraphNode};
+mod managed_worktrees;
+mod worktree_storage;
+pub use managed_worktrees::{
+    ManagedWorktree, ManagedWorktreeChild, ManagedWorktreeRemovalClaim, ManagedWorktreeUse,
+    NewManagedWorktree, WorktreeAvailability, WorktreeBranchChoices, WorktreeRemovalBlocker,
+    WorktreeRemovalOutcome, WorktreeRemovalPreview,
+};
+pub use worktree_storage::WorktreeStorageMeasurement;
 mod project_remote;
 mod projects;
 mod relationships;
@@ -307,6 +315,10 @@ pub enum Error {
         "input '{0}' already has a submission that may have been delivered; it is not submitted again"
     )]
     ChatSubmissionUnresolved(String),
+    #[error("worktree: {0}")]
+    Worktree(String),
+    #[error("Select this checkout from Worktrees, or choose another folder.")]
+    WorktreeSelectionRequired,
     #[error("invalid Chat record: {0}")]
     Chat(String),
     #[error("backup or restore failed: {0}")]

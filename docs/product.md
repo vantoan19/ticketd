@@ -567,8 +567,9 @@ system's secure store.
   Last-known metadata survives offline and provider failures, and each access failure
   has its own recovery. Removing a reference never deletes the Drive file or changes
   sharing. CLI: `attachment drive-add`, `drive-resolve`, `drive-authorize`.
-- **Uploads.** Settings › Files says where new files go: this computer (works offline,
-  included in backups) or Google Drive (not in backups). Files already attached stay
+- **Uploads.** Settings › Storage lets you choose where new attachments go
+  on this computer (works offline, included in backups) or in Google Drive
+  (not in backups). Files already attached stay
   where they are. Each upload keeps its destination through retry and restart, and a
   provider failure never silently falls back to local storage. Uploads are durable
   operations whose retry verifies provenance, size, and digest. An uploaded copy is not
@@ -966,6 +967,26 @@ shows its setup and skill status with usage marked “Not reported.”
   folder is missing, New Chat opens on Scratch. If an existing Chat's folder
   goes missing, it can continue in another Project checkout or a folder chosen
   through the system chooser.
+- **New worktree.** In New Chat, opt in beside a registered Git folder to
+  create a linked checkout from the Project's default branch or another local
+  branch or commit. The branch name is editable. First Send creates the checkout
+  and starts the agent there. If creation or launch fails, the prompt stays in
+  the draft. Retry uses the checkout already created for that send.
+- **Reuse a worktree.** New Chat lists available worktrees in Folder, with
+  worktrees linked to the ticket first. A Chat resumes in its selected
+  checkout. If the folder becomes unavailable, the Chat keeps its history and
+  offers folder recovery. A worktree is in use from the start of a Chat or
+  Automation session until its process exits, including while it waits for work.
+- **Worktree storage.** Settings › Storage lists the worktrees ticketd created on
+  this computer, including archived Projects. Sort by Size or Last file edit,
+  refresh the measurements or open a checkout folder. Size counts regular files
+  including ignored output. Last file edit uses tracked files and unignored
+  new files.
+- **Review worktree removal.** The Storage row menu opens a fresh review of the
+  exact folder, size, current branch, Git state, and any ignored paths. Confirm
+  deletion of ignored files before removing the checkout. Active use, local
+  changes, or unverified ownership block removal. Review again if the checkout
+  changes. Removing the checkout retains the branch, ticket, and Chat history.
 - **Workflow guide.** The guide in use goes with the first message of a new Chat,
   including a Chat with no linked records or a Chat started by an Automation.
   The Chat keeps that copy for later context sends. The context Step names the

@@ -28,6 +28,10 @@ use crate::{
     Submission, SubmissionId, SubmissionKind, UsageState,
 };
 
+#[cfg(unix)]
+#[path = "../../../ticketd-core/tests/support/worktree_git.rs"]
+mod worktree_git;
+
 const GENERATION: RuntimeGeneration = RuntimeGeneration(7);
 const CLAUDE: &str = "/opt/claude/bin/claude";
 
@@ -767,6 +771,144 @@ async fn the_usage_probe_stops_before_the_experimental_read_on_an_older_cli() {
     assert!(report.windows.is_empty());
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_native_claude_process_blocks_removal_after_the_bridge_is_lost() {
+    use std::fs;
+    use std::process::{Command, Stdio};
+    use ticketd_core::{NewManagedWorktree, Workspace};
+    use uuid::Uuid;
+
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("repo");
+    fs::create_dir(&source).unwrap();
+    for args in [
+        &["init", "-b", "main"][..],
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--allow-empty",
+            "--no-gpg-sign",
+            "-m",
+            "first",
+        ],
+    ] {
+        worktree_git::git(&source, args);
+    }
+    let db = temp.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    workspace
+        .create_project("Fixture", source.to_str().unwrap())
+        .unwrap();
+    let checkout = workspace
+        .create_managed_worktree(
+            Uuid::new_v4(),
+            &source,
+            None,
+            &NewManagedWorktree {
+                base_ref: "main".into(),
+                branch: "ticketd/native".into(),
+            },
+        )
+        .unwrap();
+    let use_claim = workspace
+        .acquire_managed_worktree_use(&checkout.path)
+        .unwrap();
+    let request = OpenRequest {
+        generation: GENERATION,
+        chat_id: "chat-1".into(),
+        working_directory: checkout.path.clone(),
+        session: SessionStart::New,
+        unattended: None,
+        ticketd_cli: None,
+        taken_over: false,
+        recorded_settings: None,
+        settings: StartSettings::default(),
+    };
+
+    async fn open_marker(peer: &mut Peer) -> std::path::PathBuf {
+        let hello = peer.written().await;
+        assert_eq!(hello["cmd"], "hello");
+        peer.send("{\"v\":1,\"event\":\"hello\",\"id\":\"c1\",\"protocol\":1,\"managed_process_markers\":2}\n").await;
+        let inspect = peer.written().await;
+        assert_eq!(inspect["cmd"], "inspect");
+        peer.send("{\"v\":1,\"event\":\"inspection\",\"id\":\"c2\",\"claude_version\":\"2.1.322\",\"sdk_claude_code_version\":\"2.1.322\"}\n").await;
+        let open = peer.written().await;
+        assert_eq!(open["cmd"], "open");
+        let [marker] = open["managed_process_markers"]
+            .as_array()
+            .unwrap()
+            .as_slice()
+        else {
+            panic!("the bridge must receive one planned marker");
+        };
+        let marker = std::path::PathBuf::from(marker.as_str().unwrap());
+        assert!(!marker.exists());
+        marker
+    }
+
+    let (mut peer, io) = pipes();
+    let opening = crate::stdio::OPENING_WORKTREE.scope(
+        use_claim.clone(),
+        open_over(io, &request, Path::new(CLAUDE), Options::default()),
+    );
+    let (opened, marker) = tokio::join!(opening, async {
+        let marker = open_marker(&mut peer).await;
+        peer.exit(1);
+        marker
+    });
+    assert!(opened.is_err());
+    assert!(!marker.exists());
+
+    let (mut peer, io) = pipes();
+    let opening = crate::stdio::OPENING_WORKTREE.scope(
+        use_claim,
+        open_over(io, &request, Path::new(CLAUDE), Options::default()),
+    );
+    let (opened, native) = tokio::join!(opening, async {
+        let marker = open_marker(&mut peer).await;
+        fs::File::create_new(&marker).unwrap();
+        let native = Command::new("/bin/cat")
+            .current_dir(&checkout.path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        fs::write(marker, native.id().to_le_bytes()).unwrap();
+        // Lose the bridge before session initialization while native Claude stays alive.
+        peer.exit(1);
+        native
+    });
+    assert!(opened.is_err());
+    drop(workspace);
+    let workspace = Workspace::open(&db).unwrap();
+    let blocked = workspace
+        .claim_managed_worktree_removal(checkout.id)
+        .is_err();
+    let mut native = native;
+    assert!(native.try_wait().unwrap().is_none());
+    drop(native.stdin.take());
+    assert!(native.wait().unwrap().success());
+    assert!(blocked);
+
+    let _removal = workspace
+        .claim_managed_worktree_removal(checkout.id)
+        .unwrap();
+    worktree_git::git(
+        &source,
+        &["worktree", "remove", "--", checkout.path.to_str().unwrap()],
+    );
+    assert!(!checkout.path.exists());
+    worktree_git::git(
+        &source,
+        &["show-ref", "--verify", "refs/heads/ticketd/native"],
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_new_session_opens_with_new_chats_picks() {
     let (mut peer, io) = pipes();
@@ -1223,7 +1365,7 @@ async fn the_built_bridge_answers_hello() {
     assert!(event["sdk_claude_code_version"].is_string());
     // Closing its input makes the bridge exit.
     drop(io.stdin);
-    assert_eq!(io.child.wait().await, Some(0));
+    assert_eq!(io.child.wait().await.unwrap(), Some(0));
 }
 
 #[test]

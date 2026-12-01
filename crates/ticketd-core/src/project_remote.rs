@@ -107,7 +107,20 @@ pub fn detect_project_remote(checkout: &Path) -> ProjectRemoteDetection {
     if !output.status.success() {
         return ProjectRemoteDetection::default();
     }
-    let mut candidates: Vec<_> = String::from_utf8_lossy(&output.stdout)
+    let mut candidates = checkout_remote_candidates(&output.stdout);
+    let preferred = ["upstream", "origin"].into_iter().find_map(|name| {
+        candidates
+            .iter()
+            .position(|candidate| candidate.name == name)
+    });
+    ProjectRemoteDetection {
+        suggested: preferred.map(|index| candidates.remove(index).remote),
+        candidates,
+    }
+}
+
+pub(crate) fn checkout_remote_candidates(output: &[u8]) -> Vec<ProjectRemoteCandidate> {
+    let mut candidates: Vec<_> = String::from_utf8_lossy(output)
         .lines()
         .filter_map(|line| {
             let (name, url) = line.strip_suffix(" (fetch)")?.split_once('\t')?;
@@ -118,15 +131,7 @@ pub fn detect_project_remote(checkout: &Path) -> ProjectRemoteDetection {
         })
         .collect();
     candidates.sort_by(|a, b| a.name.cmp(&b.name));
-    let preferred = ["upstream", "origin"].into_iter().find_map(|name| {
-        candidates
-            .iter()
-            .position(|candidate| candidate.name == name)
-    });
-    ProjectRemoteDetection {
-        suggested: preferred.map(|index| candidates.remove(index).remote),
-        candidates,
-    }
+    candidates
 }
 
 #[cfg(test)]

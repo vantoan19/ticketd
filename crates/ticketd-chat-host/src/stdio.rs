@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use ticketd_core::{ManagedWorktreeChild, ManagedWorktreeUse};
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt,
 };
@@ -24,6 +25,16 @@ pub(crate) const MAX_STDERR_TAIL_BYTES: usize = 8 * 1024;
 const MAX_VERSION_OUTPUT_BYTES: usize = 64 * 1024;
 const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
+tokio::task_local! {
+    /// Carries the supervisor's admission to the real child owner, including a
+    /// child spawned before an adapter's handshake fails.
+    pub(crate) static OPENING_WORKTREE: Option<ManagedWorktreeUse>;
+}
+
+pub(crate) fn opening_worktree_use() -> Option<ManagedWorktreeUse> {
+    OPENING_WORKTREE.try_with(Clone::clone).ok().flatten()
+}
+
 pub(crate) type Reader = Box<dyn AsyncRead + Send + Unpin>;
 pub(crate) type Writer = Box<dyn AsyncWrite + Send + Unpin>;
 
@@ -31,7 +42,7 @@ pub(crate) type Writer = Box<dyn AsyncWrite + Send + Unpin>;
 #[async_trait]
 pub(crate) trait ChildProcess: Send {
     /// Waits for the process to exit. Repeated calls report the same exit code.
-    async fn wait(&mut self) -> Option<i32>;
+    async fn wait(&mut self) -> io::Result<Option<i32>>;
     async fn kill(&mut self);
 }
 
@@ -320,13 +331,14 @@ pub(crate) fn spawn_configured(
     if let Some(recording) = recording {
         command.current_dir(recording.work());
     }
-    let mut child = command.spawn()?;
+    let mut process = Process::spawn(&mut command, opening_worktree_use().as_ref())?;
+    let child = process.child()?;
     let missing = || io::Error::other("the process has no standard streams");
     let io = Io {
         stdin: Box::new(child.stdin.take().ok_or_else(missing)?),
         stdout: Box::new(child.stdout.take().ok_or_else(missing)?),
         stderr: child.stderr.take().map(|stderr| Box::new(stderr) as Reader),
-        child: Box::new(Process(child)),
+        child: Box::new(process),
     };
     #[cfg(all(debug_assertions, unix))]
     if let Some(recording) = recording {
@@ -457,17 +469,92 @@ fn hide_console(command: &mut Command) {
     let _ = command;
 }
 
-struct Process(Child);
+pub(crate) struct Process {
+    child: Option<Child>,
+    worktree_child: Option<ManagedWorktreeChild>,
+}
+
+impl Process {
+    pub(crate) fn spawn(
+        command: &mut Command,
+        worktree: Option<&ManagedWorktreeUse>,
+    ) -> io::Result<Self> {
+        let worktree_child = worktree
+            .map(ManagedWorktreeUse::prepare_child)
+            .transpose()
+            .map_err(io::Error::other)?;
+        let child = match command.spawn() {
+            Ok(child) => child,
+            Err(cause) => {
+                if let Some(marker) = worktree_child {
+                    marker.confirm_exit();
+                }
+                return Err(cause);
+            }
+        };
+        let id = child.id();
+        let process = Self {
+            child: Some(child),
+            worktree_child,
+        };
+        if let Some(marker) = &process.worktree_child {
+            marker
+                .record_pid(id.unwrap_or_default())
+                .map_err(io::Error::other)?;
+        }
+        Ok(process)
+    }
+
+    pub(crate) fn child(&mut self) -> io::Result<&mut Child> {
+        self.child
+            .as_mut()
+            .ok_or_else(|| io::Error::other("the child process is unavailable"))
+    }
+
+    pub(crate) async fn exit_status(&mut self) -> io::Result<std::process::ExitStatus> {
+        let status = self.child()?.wait().await?;
+        if let Some(marker) = self.worktree_child.take() {
+            marker.confirm_exit();
+        }
+        Ok(status)
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        // An adapter can lose contact or fail its open after spawning. Keep the
+        // shared claim in the reaper even if nobody still owns its protocol pipes.
+        let (Some(marker), Some(mut child)) = (self.worktree_child.take(), self.child.take())
+        else {
+            return;
+        };
+        if child.try_wait().is_ok_and(|exit| exit.is_some()) {
+            marker.confirm_exit();
+            return;
+        }
+        let _ = child.start_kill();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                while child.wait().await.is_err() {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+                marker.confirm_exit();
+            });
+        }
+        // A disappearing desktop leaves the durable marker for the next process.
+    }
+}
 
 #[async_trait]
 impl ChildProcess for Process {
-    async fn wait(&mut self) -> Option<i32> {
-        self.0.wait().await.ok().and_then(|status| status.code())
+    async fn wait(&mut self) -> io::Result<Option<i32>> {
+        Ok(self.exit_status().await?.code())
     }
 
     async fn kill(&mut self) {
-        // A process that already exited needs no kill.
-        let _ = self.0.kill().await;
+        if let Ok(child) = self.child() {
+            let _ = child.start_kill();
+        }
     }
 }
 
@@ -498,25 +585,30 @@ pub(crate) async fn write_bounded(
 }
 
 /// Closes the process's input, which asks it to exit, and waits up to `bound` for the
-/// exit. Returns the exit code, or `None` after killing a process that did not exit.
+/// exit. Reports wait failure separately from a successful exit without a code.
 /// The bound covers waiting for a write in progress, so a harness that stopped reading
 /// cannot hold this up.
 async fn close_process(
     stdin: &AsyncMutex<Option<Writer>>,
     child: &AsyncMutex<Box<dyn ChildProcess>>,
     bound: Duration,
-) -> Option<Option<i32>> {
+) -> Result<Option<i32>, CloseFailure> {
     let exited = timeout(bound, async {
         *stdin.lock().await = None;
         child.lock().await.wait().await
     });
-    match exited.await {
-        Ok(exit_code) => Some(exit_code),
-        Err(_) => {
-            child.lock().await.kill().await;
-            None
-        }
-    }
+    let failure = match exited.await {
+        Ok(Ok(exit_code)) => return Ok(exit_code),
+        Ok(Err(cause)) => CloseFailure::Wait(cause),
+        Err(_) => CloseFailure::TimedOut,
+    };
+    child.lock().await.kill().await;
+    Err(failure)
+}
+
+enum CloseFailure {
+    Wait(io::Error),
+    TimedOut,
 }
 
 /// How long a loss waits to learn the exit code before reporting without one.
@@ -534,14 +626,19 @@ pub(crate) async fn close_outcome(
     may_run: &str,
 ) -> CloseOutcome {
     match close_process(stdin, child, bound).await {
-        Some(exit_code) => CloseOutcome::Confirmed { exit_code },
-        None => CloseOutcome::Unconfirmed {
-            reason: format!(
-                "{who} did not exit within {} seconds of its input closing and was \
-                 killed; {may_run}",
-                bound.as_secs()
-            ),
-        },
+        Ok(exit_code) => CloseOutcome::Confirmed { exit_code },
+        Err(failure) => {
+            let detail = match failure {
+                CloseFailure::Wait(cause) => format!("could not confirm {who} exited ({cause})"),
+                CloseFailure::TimedOut => format!(
+                    "{who} did not exit within {} seconds of its input closing",
+                    bound.as_secs()
+                ),
+            };
+            CloseOutcome::Unconfirmed {
+                reason: format!("{detail}. ticketd requested termination. {may_run}"),
+            }
+        }
     }
 }
 
@@ -556,7 +653,9 @@ pub(crate) async fn runtime_lost(
     *stdin.lock().await = None;
     let exit_code = timeout(EXIT_OBSERVATION, async { child.lock().await.wait().await })
         .await
-        .unwrap_or(None);
+        .ok()
+        .and_then(Result::ok)
+        .flatten();
     EventKind::RuntimeLost {
         exit_code,
         diagnostics: stderr.readable(),
@@ -835,7 +934,7 @@ mod tests {
                     io.stdout.read_to_end(&mut echoed).await.expect("receive");
                     assert_eq!(echoed, prompt);
                     drop(io.stdout);
-                    assert_eq!(io.child.wait().await, Some(0));
+                    assert_eq!(io.child.wait().await.unwrap(), Some(0));
 
                     let deadline = std::time::Instant::now() + Duration::from_secs(2);
                     while pending.exists() && std::time::Instant::now() < deadline {
@@ -913,7 +1012,7 @@ mod tests {
                     io.stdout.read_to_end(&mut echoed).await.expect("receive");
                     assert_eq!(echoed, STIMULUS);
                     drop(io.stdout);
-                    assert_eq!(io.child.wait().await, Some(0));
+                    assert_eq!(io.child.wait().await.unwrap(), Some(0));
                 }
                 if mode == "enabled" {
                     std::fs::hard_link(&workspace, directory.join("linked-workspace.sqlite3"))

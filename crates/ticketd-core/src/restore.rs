@@ -28,7 +28,7 @@ fn sibling(workspace: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn reported_path(path: PathBuf) -> PathBuf {
+pub(crate) fn reported_path(path: PathBuf) -> PathBuf {
     // canonicalize supplies Windows' internal verbatim prefix; keep the public
     // safety-path contract usable with ordinary paths and CLI consumers.
     #[cfg(windows)]

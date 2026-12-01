@@ -580,6 +580,21 @@ pub fn chat_folder_project(
     bridge.chats.folder_project(&path)
 }
 
+#[tauri::command(async)]
+pub fn chat_worktree_branch_choices(
+    bridge: State<'_, ChatBridge>,
+    path: String,
+) -> Outcome<Option<ticketd_core::WorktreeBranchChoices>> {
+    bridge.chats.worktree_branch_choices(&path)
+}
+
+#[tauri::command(async)]
+pub fn chat_worktree_folders(
+    bridge: State<'_, ChatBridge>,
+) -> Outcome<Vec<ticketd_core::ManagedWorktree>> {
+    bridge.chats.worktree_folders()
+}
+
 #[tauri::command]
 pub async fn chat_create(bridge: State<'_, ChatBridge>, input: NewChatInput) -> Outcome<Created> {
     bridge.chats.create(input).await
@@ -799,6 +814,7 @@ pub fn chat_open_folder(
         .map_err(|error| ChatFailure {
             code: "failed",
             message: format!("Couldn't open the folder: {error}"),
+            prepared_worktree: None,
         })
 }
 
@@ -821,6 +837,7 @@ fn open_failure(path: &std::path::Path, error: &str) -> ChatFailure {
     ChatFailure {
         code: "failed",
         message: format!("Couldn't open {name}. {reason}"),
+        prepared_worktree: None,
     }
 }
 
