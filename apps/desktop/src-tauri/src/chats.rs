@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -26,6 +27,7 @@ use ticketd_core::{
     Workspace, WorkspaceGuard, WorktreeAvailability, WorktreeBranchChoices,
 };
 use tokio::sync::{oneshot, watch};
+use tokio::time::Instant;
 
 use crate::chat_reports::{self, HarnessOptionsView, SettingChangeView};
 use crate::chat_view::HarnessFound;
@@ -76,6 +78,9 @@ pub(crate) fn live_requests_outside(
 const MAX_TEXT_BYTES: usize = 1024 * 1024;
 const MAX_LAST_MESSAGES: usize = 200;
 const HISTORY_ITEMS: usize = 10_000;
+/// How long a harness's listed models are reused before asking again.
+/// Model catalogs can change server-side while the CLI version stays the same.
+const OPTIONS_TTL: Duration = Duration::from_secs(5 * 60);
 const RESTORING_WORKSPACE: &str =
     "The workspace is being restored from a backup. Try again when it has finished.";
 
@@ -1033,6 +1038,12 @@ struct UsageBinding {
     path: Option<String>,
 }
 
+struct CachedOptions {
+    version: Option<String>,
+    asked_at: Instant,
+    view: HarnessOptionsView,
+}
+
 pub struct Chats {
     open_workspace: WorkspaceOpener,
     adapters: Vec<Arc<dyn HarnessAdapter>>,
@@ -1058,9 +1069,10 @@ pub struct Chats {
     focused: AtomicBool,
     /// Settings > Attention > Chat notifications. The interface keeps the choice.
     notify: AtomicBool,
-    /// What each harness offered when last asked, with the version it was asked at:
-    /// probing starts a harness process, so it is repeated only for a new version.
-    options: Mutex<HashMap<&'static str, (Option<String>, HarnessOptionsView)>>,
+    /// What each harness offered when last asked, with the version and time it was
+    /// asked at: probing starts a harness process, so it is reused for `OPTIONS_TTL`
+    /// while the version stays the same.
+    options: Mutex<HashMap<&'static str, CachedOptions>>,
     /// The version each harness reported at its last check.
     versions: Mutex<HashMap<&'static str, Option<String>>>,
     /// Usage-capable harnesses' last observed ready binding.
@@ -1685,9 +1697,13 @@ impl Chats {
                 Ok(inspection) => {
                     let status = harness_status(descriptor, inspection);
                     lock(&self.versions).insert(id, status.version.clone());
+                    if !status.usable {
+                        lock(&self.options).remove(id);
+                    }
                     status
                 }
                 Err(_) => {
+                    lock(&self.options).remove(id);
                     let reason = self.unavailable(id);
                     HarnessStatus {
                         mark_id: descriptor.mark_id,
@@ -1804,8 +1820,8 @@ impl Chats {
     }
 
     /// What the installed harness offers before a session: its models with their
-    /// efforts and its permission modes, as it reported them. Asked once per
-    /// version the last check found; nothing is sent to a model.
+    /// efforts and its permission modes, as it reported them. Reused for
+    /// `OPTIONS_TTL` while the version stays the same; nothing is sent to a model.
     pub async fn options(&self, harness_id: &str) -> Outcome<HarnessOptionsView> {
         let host = self.host()?;
         let descriptor = self
@@ -1816,16 +1832,26 @@ impl Chats {
         let id = descriptor.key.as_str();
         let name = descriptor.name;
         let version = lock(&self.versions).get(id).cloned().flatten();
-        if let Some((asked_at, view)) = lock(&self.options).get(id)
-            && *asked_at == version
+        if let Some(cached) = lock(&self.options).get(id)
+            && cached.version == version
+            && cached.asked_at.elapsed() < OPTIONS_TTL
         {
-            return Ok(view.clone());
+            return Ok(cached.view.clone());
         }
         let reported = host.options(id).await.map_err(ChatFailure::from)?;
         let view = chat_reports::options_view(id, name, reported);
         // A failed probe is asked again next time rather than remembered.
         if view.unavailable.is_none() {
-            lock(&self.options).insert(id, (version, view.clone()));
+            lock(&self.options).insert(
+                id,
+                CachedOptions {
+                    version,
+                    asked_at: Instant::now(),
+                    view: view.clone(),
+                },
+            );
+        } else {
+            lock(&self.options).remove(id);
         }
         Ok(view)
     }

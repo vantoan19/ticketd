@@ -289,6 +289,61 @@ async fn options_are_asked_once_per_version_and_say_why_when_there_are_none() {
     assert_eq!(f.fake.options_asked(), 2);
 }
 
+#[tokio::test(start_paused = true)]
+async fn options_refresh_after_ttl_or_when_harness_becomes_unusable() {
+    let f = Fixture::new().await;
+    let installed = |login| Inspection::Installed {
+        executable: PathBuf::from("harness"),
+        version: Some("1.5.20".to_owned()),
+        login,
+        capabilities: ticketd_chat_host::Capabilities {
+            steering: ticketd_chat_host::Capability::Unknown {
+                reason: String::new(),
+            },
+        },
+    };
+    f.fake.set_inspection(installed(LoginState::SignedIn));
+    f.chats.harnesses().await.unwrap();
+
+    f.fake.set_options(codex_options());
+    let initial = f.chats.options("codex").await.unwrap();
+    assert_eq!(initial.models.len(), 2);
+    assert_eq!(f.fake.options_asked(), 1);
+
+    // Server-side catalog updates while the CLI version stays unchanged.
+    let mut updated = codex_options();
+    updated.models.push(ticketd_chat_host::ModelChoice {
+        model: offered("gpt-c", false),
+        efforts: Vec::new(),
+        runs_as: None,
+    });
+    f.fake.set_options(updated);
+
+    // Within OPTIONS_TTL, the cached list is reused.
+    tokio::time::advance(OPTIONS_TTL - Duration::from_secs(1)).await;
+    assert_eq!(f.chats.options("codex").await.unwrap().models.len(), 2);
+    assert_eq!(f.fake.options_asked(), 1);
+
+    // Once OPTIONS_TTL elapses, options are probed again even at the same version.
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let refreshed = f.chats.options("codex").await.unwrap();
+    let models: Vec<_> = refreshed
+        .models
+        .iter()
+        .map(|m| m.model.id.as_str())
+        .collect();
+    assert_eq!(models, ["gpt-a", "gpt-b", "gpt-c"]);
+    assert_eq!(f.fake.options_asked(), 2);
+
+    // Becoming unusable clears the cache so returning to usable re-asks immediately.
+    f.fake.set_inspection(installed(LoginState::SignedOut));
+    f.chats.harnesses().await.unwrap();
+    f.fake.set_inspection(installed(LoginState::SignedIn));
+    f.chats.harnesses().await.unwrap();
+    f.chats.options("codex").await.unwrap();
+    assert_eq!(f.fake.options_asked(), 3);
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn new_chat_retries_failed_antigravity_model_discovery_and_remembers_the_models() {
