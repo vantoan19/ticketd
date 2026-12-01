@@ -45,7 +45,7 @@ import {
 } from "@/lib/workspace-reads";
 import type { MentionTarget } from "./Backlinks";
 import type { PlaceStore } from "@/app/navigation";
-import type { TicketsPlace } from "./tickets-place";
+import type { PlanViewMode, TicketsPlace } from "./tickets-place";
 export const PAGE_SIZE = 50;
 
 /**
@@ -245,6 +245,8 @@ export function useTicketWorkspace(
   const [selected, selectTicket] = useState<string | null>(null);
   // The open ticket takes the full width rather than sitting beside the list.
   const [expanded, setExpanded] = useState(false);
+  // The view of the Plan on screen; other scopes ignore it.
+  const [planView, setPlanView] = useState<PlanViewMode>("overview");
   const [mention, setMention] = useState<FollowedMention | null>(null);
   // The Tickets opened in this session, least recently selected first. The
   // most recent keep their pages mounted (hidden unless selected); see TicketDetails.
@@ -289,6 +291,7 @@ export function useTicketWorkspace(
       selected,
       expanded,
       scroll: scrolled.current,
+      planView,
     });
   }, [
     active,
@@ -304,6 +307,7 @@ export function useTicketWorkspace(
     source,
     selected,
     expanded,
+    planView,
   ]);
   /** Remember where the list is scrolled. */
   function rememberScroll(top: number) {
@@ -840,6 +844,7 @@ export function useTicketWorkspace(
     )
       setSelected(null);
     setNavigation({ kind: next, project, plan: planId });
+    setPlanView(place?.planView ?? "overview");
     setView("tickets");
     setTrash(next === "trash");
     setFilter(project);
@@ -927,6 +932,8 @@ export function useTicketWorkspace(
     expanded,
     setExpanded,
     recallOpenTicket,
+    planView,
+    setPlanView,
     rememberScroll,
     settleScroll,
     mention,

@@ -119,9 +119,7 @@ export function TicketWorkspaceView({
   const reportPlanActivity = usePlanLastLook(
     hidden || inboxMode ? "" : planScope,
   );
-  const [planView, setPlanView] = useState<
-    "overview" | "tickets" | "dependencies"
-  >("overview");
+  const { planView, setPlanView } = workspace;
   useEffect(() => {
     if (!workspace.navigation.plan) return;
     // A new Plan opens with its title in view, not where the last one scrolled.
@@ -401,7 +399,6 @@ export function TicketWorkspaceView({
   );
   if (previousNavigation !== workspace.navigation) {
     setPreviousNavigation(workspace.navigation);
-    setPlanView("overview");
     // A scope that brought back its open ticket shows it.
     if (!selectionChanged) setNarrowDetail(false);
   }

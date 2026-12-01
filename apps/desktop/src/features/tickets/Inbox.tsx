@@ -1,3 +1,4 @@
+import type { PlaceStore } from "@/app/navigation";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { StatusLineContext } from "@/components/ui/use-status-line";
@@ -440,6 +441,8 @@ function SyncRow({
  * read in a row without leaving the Inbox.
  */
 export function Inbox(props: {
+  /** Where the selected entry is remembered when you leave the Inbox. */
+  places?: PlaceStore;
   active?: boolean;
   revision: number;
   select: (reference: string | null, noteId?: string) => void;
@@ -459,11 +462,13 @@ export function Inbox(props: {
 }
 
 function InboxContent({
+  places,
   active = true,
   revision,
   select,
   selected = null,
 }: {
+  places?: PlaceStore;
   active?: boolean;
   revision: number;
   select: (reference: string | null, noteId?: string) => void;
@@ -722,6 +727,23 @@ function InboxContent({
       else select(entry.reference);
     }
   }
+  // The Inbox mounts on each visit with nothing selected. Once its entries have
+  // loaded it reselects the one left open, if it is still listed; until then the
+  // place is not overwritten. An entry that has gone drops out quietly.
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!active || restored.current || loading) return;
+    restored.current = true;
+    const left = places?.recall("inbox", "inbox")?.selected;
+    const entry = left && queue.find((item) => triageId(item) === left);
+    // After the effect: selecting changes the shell's state too.
+    if (entry) queueMicrotask(() => openSelection(entry));
+  });
+  const selectedId = triage?.selection ? triageId(triage.selection) : null;
+  useEffect(() => {
+    if (active && restored.current)
+      places?.remember("inbox", "inbox", { selected: selectedId });
+  }, [active, places, selectedId]);
   async function walk(direction: 1 | -1) {
     const visit = activeVisit.current;
     if (visit === null) return;
