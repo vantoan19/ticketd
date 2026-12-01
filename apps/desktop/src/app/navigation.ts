@@ -47,6 +47,9 @@ const DESTINATION_NAMES = {
   automations: "Automations",
 } as const satisfies Record<View, string>;
 
+/** A destination's name in the sidebar. */
+export const destinationName = (view: View): string => DESTINATION_NAMES[view];
+
 /** What a record's origin says about the way back to it. */
 export interface Origin {
   /** The whole accessible label, or null to use the destination's name. */
@@ -128,6 +131,8 @@ export interface Place {
 interface Step extends Place {
   /** How a record in Documents was reached, for its way back. */
   origin?: Origin;
+  /** The place a jump or link replaced, by name: "Trash". */
+  from?: string;
 }
 
 /** Graphs stay mounted (hidden) once opened, so coming back restores them. */
@@ -158,6 +163,7 @@ type Action =
       type: "open";
       view: View;
       origin?: Origin;
+      from?: string;
       key?: string;
       record?: string;
       graph: GraphMode;
@@ -228,7 +234,12 @@ function arrive(
   state: State,
   view: View,
   mode: GraphMode,
-  options: { key?: string; record?: string; origin?: Origin } = {},
+  options: {
+    key?: string;
+    record?: string;
+    origin?: Origin;
+    from?: string;
+  } = {},
 ): State {
   const here = currentOf(state);
   const last =
@@ -247,6 +258,9 @@ function arrive(
   // Documents is the one destination that remembers where a record came from.
   if (view === "documents" && options.origin && here.view !== "documents")
     step.origin = options.origin;
+  // Only a move to another place replaced something worth naming.
+  if (options.from && (view !== here.view || key !== here.key))
+    step.from = options.from;
   return push(
     { ...state, shown: graphOrigin, graph: graphAfter(state, mode) },
     step,
@@ -281,6 +295,13 @@ function wayBackOf(state: State, places?: PlaceStore): WayBack | null {
     };
   }
   const previous = state.steps[state.index - 1];
+  if (here.from && previous)
+    return {
+      to: previous.view,
+      name: here.from,
+      label: null,
+      preferReturnCrumb: false,
+    };
   if (here.view === "documents" && here.origin && previous)
     return {
       ...here.origin,
@@ -311,6 +332,7 @@ function reduce(state: State, action: Action): State {
         ...(action.key !== undefined && { key: action.key }),
         ...(action.record !== undefined && { record: action.record }),
         ...(action.origin && { origin: action.origin }),
+        ...(action.from && { from: action.from }),
       });
     case "graph": {
       const here = { ...currentOf(state), graphOrigin: action.id };
@@ -400,6 +422,11 @@ export interface OpenRecordOptions {
   key?: string;
   /** The record that opens, or beside its origin. */
   record?: string;
+  /**
+   * The place a jump or link replaced, by name ("Trash"), for the way back it
+   * leaves at the top left. Ignored when the record opens in the place you are in.
+   */
+  from?: string;
 }
 
 export interface NavigationOptions {
