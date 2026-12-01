@@ -58,6 +58,7 @@ export function TicketDetails({
   position = null,
   onAdjacent,
   returnLabel,
+  backTo,
   outsideResults = false,
   readReviewQueue,
   leaving = false,
@@ -73,6 +74,8 @@ export function TicketDetails({
   position?: TicketListPosition | null;
   /** The list's name, for the expanded view's return crumb. */
   returnLabel?: string;
+  /** What the way back names, when it is not the list: the Flow or a Chat. */
+  backTo?: string;
   /** Open the ticket before (-1) or after (1) the selected one in the list. */
   onAdjacent?: (direction: 1 | -1) => void;
   selected: string | null;
@@ -196,6 +199,7 @@ export function TicketDetails({
                 outsideResults={outsideResults}
                 projects={projects}
                 {...(returnLabel && { returnLabel })}
+                {...(backTo && { backTo })}
                 {...(onAdjacent && { onAdjacent })}
               />
               <div

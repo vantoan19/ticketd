@@ -657,6 +657,10 @@ export function ChatsView({
                   {beside && active && (
                     <ChatTicketPane
                       reference={beside}
+                      chatTitle={
+                        list?.chats.find((row) => row.id === openKey)?.title ??
+                        "Chat"
+                      }
                       projects={projects ?? []}
                       plans={plans}
                       onSelect={(reference) => setBeside(reference)}

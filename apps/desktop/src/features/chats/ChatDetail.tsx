@@ -13,7 +13,6 @@ import {
   type ReactNode,
 } from "react";
 import {
-  ArrowLeft,
   ArrowUpRight,
   Bot,
   ChevronDown,
@@ -1371,9 +1370,12 @@ export function ChatDetail({
   onRequestsAnswered,
   title,
   target,
+  returnLabel = "Chats",
   visible = true,
 }: {
   id: string;
+  /** Where a narrow window's way back goes: the list this Chat replaced. */
+  returnLabel?: string;
   /** The title to show until the Chat is read, when the opener knows it. */
   title?: string | undefined;
   /** What ticketd says above the composer about this Chat, where it is open. */
@@ -1510,9 +1512,11 @@ export function ChatDetail({
             <>
               {crumb}
               {!crumb && single && !expanded && !beside && (
-                <IconButton label="Back to Chats" onClick={onReturn}>
-                  <ArrowLeft aria-hidden />
-                </IconButton>
+                <ReturnCrumb
+                  origin={returnLabel}
+                  separator={false}
+                  onReturn={onReturn}
+                />
               )}
               {chat && (
                 <HarnessMark

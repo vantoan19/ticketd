@@ -187,6 +187,9 @@
 .inbox-detail[data-beside="split"] > :not(.inbox-chat-detail) {
   border-inline-start: 1px solid var(--border);
 }
+.inbox-detail[data-beside="stacked"] .return-to-list {
+  display: inline-flex;
+}
 .inbox-detail[data-beside="stacked"] > .inbox-chat-detail {
   position: absolute;
   inset: 0;
