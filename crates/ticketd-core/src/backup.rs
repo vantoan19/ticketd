@@ -250,7 +250,9 @@ const STAGE_RANDOM: usize = 8;
 
 /// Remove link folders a killed backup of `workspace` left beside it: a staged
 /// `<workspace>.pre-migration-stage-<8 random characters>.files` folder with its staged file, and a
-/// `<workspace>.pre-migration-*.files` folder whose backup file is not there. The caller holds
+/// `<workspace>.pre-migration-<uuid>-for-<version>.sqlite3.files` folder whose backup file is not
+/// there. Publishing renames the folder into place before the file, but both happen inside
+/// `migration_backup` under the same uploads lock, so this never sees that gap for its own workspace. The caller holds
 /// this workspace's migration lock, so its staged names are stale; nothing else in the folder,
 /// including another workspace's staged files, is ours.
 fn remove_stale_link_folders(workspace: &Path) {
@@ -276,10 +278,31 @@ fn remove_stale_link_folders(workspace: &Path) {
         if generated {
             let _ = std::fs::remove_dir_all(entry.path());
             let _ = std::fs::remove_file(folder.join(backup));
-        } else if !folder.join(backup).exists() {
+        } else if published_shape(backup, &owned) && !folder.join(backup).exists() {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
+}
+
+/// Whether `backup` is exactly what `migration_backup` publishes for the workspace whose name
+/// with the marker is `owned`: `<owned><uuid>-for-<version>.sqlite3`. Another workspace whose
+/// name only starts with ours puts its own text where the UUID goes, so it does not match.
+fn published_shape(backup: &str, owned: &str) -> bool {
+    let Some(rest) = backup.strip_prefix(owned) else {
+        return false;
+    };
+    let Some((uuid, rest)) = rest.split_at_checked(36) else {
+        return false;
+    };
+    let Some(version) = rest
+        .strip_prefix(PRE_MIGRATION_VERSION_MARKER)
+        .and_then(|rest| rest.strip_suffix(".sqlite3"))
+    else {
+        return false;
+    };
+    Uuid::try_parse(uuid).is_ok_and(|id| id.hyphenated().to_string() == uuid)
+        && !version.is_empty()
+        && !version.contains(PRE_MIGRATION_MARKER)
 }
 
 /// How a snapshot holds the retained attachment files.
@@ -509,7 +532,13 @@ mod tests {
         let path = dir.path().join("workspace.sqlite3");
         let workspace = Workspace::open(&path).unwrap();
         let make = |name: &str| std::fs::create_dir(dir.path().join(name)).unwrap();
-        let orphan = format!("workspace.sqlite3{PRE_MIGRATION_MARKER}a.sqlite3.files");
+        let id = Uuid::new_v4();
+        let shape = format!("{id}{PRE_MIGRATION_VERSION_MARKER}1.2.3.sqlite3.files");
+        let orphan = format!("workspace.sqlite3{PRE_MIGRATION_MARKER}{shape}");
+        let not_uuid = format!("workspace.sqlite3{PRE_MIGRATION_MARKER}notauuid.files");
+        // The backups' folder of a workspace named `workspace.sqlite3.pre-migration-x`.
+        let other_backups =
+            format!("workspace.sqlite3{PRE_MIGRATION_MARKER}x{PRE_MIGRATION_MARKER}{shape}");
         let kept = format!("workspace.sqlite3{PRE_MIGRATION_MARKER}b.sqlite3");
         let own = format!("workspace.sqlite3{PRE_MIGRATION_MARKER}stage-Ab3dE9xZ");
         let neighbour = format!("other.sqlite3{PRE_MIGRATION_MARKER}stage-Qw8Rt2Lm");
@@ -518,6 +547,8 @@ mod tests {
             make(&format!("{staged}.files"));
         }
         make(&orphan);
+        make(&not_uuid);
+        make(&other_backups);
         make(&format!("{kept}.files"));
         std::fs::write(dir.path().join(&kept), b"backup").unwrap();
         make("notes.files");
@@ -530,6 +561,7 @@ mod tests {
 
         let exists = |name: &str| dir.path().join(name).exists();
         assert!(!exists(&format!("{own}.files")) && !exists(&own) && !exists(&orphan));
+        assert!(exists(&not_uuid) && exists(&other_backups));
         // Another workspace's staged pair, and a folder that is not ours, stay.
         assert!(exists(&format!("{neighbour}.files")) && exists(&neighbour));
         assert!(exists(".tmpfoo.files") && exists(".tmpfoo"));
