@@ -631,6 +631,8 @@ function TicketListBody({
                       ])}
                       cascade={cascade}
                       onCascaded={cascaded}
+                      reveal={workspace.reveal}
+                      onRevealed={workspace.clearReveal}
                       tickets={visibleTickets}
                       hideSharedContext={Boolean(scopedPlan)}
                       empty={emptyView}

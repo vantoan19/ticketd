@@ -234,14 +234,18 @@ export function PaneHeaderButton({
 /**
  * The way back to where the person came from, in a pane header's leading
  * slot: `← {Origin} /`, the origin truncated at 18ch. It replaces "Back to …"
- * strips. Clicking it returns to that place. The keys that go back (Alt+←, ⌘[ on
- * macOS) belong to the window's history, not to the crumb; Escape does not.
+ * strips. Clicking it returns to that place. `separator={false}` is the form
+ * for a place rather than a path ("← Trash"): the slash stays for real
+ * hierarchy, such as an expanded ticket's "← web-app / T-…". The keys that go
+ * back (Alt+←, ⌘[ on macOS) belong to the window's history, not to the crumb;
+ * Escape does not.
  */
 export function ReturnCrumb({
   origin,
   onReturn,
   label = `Back to ${origin}`,
   arrow = true,
+  separator = true,
 }: {
   origin: string;
   onReturn: () => void;
@@ -249,6 +253,8 @@ export function ReturnCrumb({
   label?: string;
   /** Without the arrow, a crumb that continues the path of the one before it. */
   arrow?: boolean;
+  /** The trailing "/" that opens a path; off when the origin is a place. */
+  separator?: boolean;
 }) {
   return (
     <span data-slot="return-crumb" className="ui-return-crumb">
@@ -256,7 +262,7 @@ export function ReturnCrumb({
         {arrow && <ArrowLeft aria-hidden="true" />}
         <span className="ui-return-crumb-origin">{origin}</span>
       </Button>
-      <span aria-hidden="true">/</span>
+      {separator && <span aria-hidden="true">/</span>}
     </span>
   );
 }

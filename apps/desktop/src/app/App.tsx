@@ -47,7 +47,12 @@ import {
   WorkspaceSidebar,
   type View,
 } from "@/components/layout/WorkspaceSidebar";
-import { useNavigation, WORKSPACE_GRAPH, type Place } from "./navigation";
+import {
+  destinationName,
+  useNavigation,
+  WORKSPACE_GRAPH,
+  type Place,
+} from "./navigation";
 import { useHistoryKeys } from "./use-history-keys";
 import { ticketScopeKey } from "@/features/tickets/tickets-place";
 import { useReminderNotifications } from "@/features/tickets/useReminderNotifications";
@@ -596,6 +601,9 @@ function AppContent() {
     navigation,
   } = workspace;
   const ticketsKey = ticketScopeKey(navigation);
+  // The place on screen, for the way back a jump or link leaves.
+  const placeName =
+    view === "tickets" ? workspace.scopeName : destinationName(view);
   useEffect(() => {
     arrive.current = (place) => {
       if (place.view === "tickets") workspace.restore(place.key, place.record);
@@ -1008,7 +1016,11 @@ function AppContent() {
             setSelected(reference);
             if (view === "chats")
               setFullWidthTicketRequest((count) => count + 1);
-            nav.openRecord("tickets", { key: ticketsKey, record: reference });
+            nav.openRecord("tickets", {
+              key: ticketsKey,
+              record: reference,
+              from: placeName,
+            });
           }}
         >
           <PlanNavigation.Provider
@@ -1286,11 +1298,12 @@ function AppContent() {
                                     }
                                   : null
                               }
-                              ticket={(reference) => {
-                                setSelected(reference);
+                              ticket={(reference, trashed) => {
+                                const from = placeName;
                                 nav.openRecord("tickets", {
-                                  key: ticketsKey,
+                                  key: workspace.jump(reference, trashed),
                                   record: reference,
+                                  from,
                                 });
                               }}
                             />
@@ -1397,7 +1410,7 @@ function AppContent() {
                                   }
                                   crumb={
                                     (workspaceGraphOpen || localGraphOrigin) &&
-                                    graphOrigin === null && (
+                                    graphOrigin === null ? (
                                       <ReturnCrumb
                                         origin={
                                           localGraphOrigin
@@ -1415,6 +1428,17 @@ function AppContent() {
                                           )
                                         }
                                       />
+                                    ) : (
+                                      view === "tickets" &&
+                                      nav.wayBack && (
+                                        // A jump or link replaced a place: the
+                                        // list header names it, and does what Back does.
+                                        <ReturnCrumb
+                                          origin={nav.wayBack.name}
+                                          separator={false}
+                                          onReturn={nav.back}
+                                        />
+                                      )
                                     )
                                   }
                                 >
