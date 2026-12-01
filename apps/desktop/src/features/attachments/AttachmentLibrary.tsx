@@ -158,7 +158,7 @@ function Library({
   const [view, setView] = useState(start.view);
   const [search, setSearch] = useState(start.search);
   const [searching, setSearching] = useState(start.searching);
-  const [sort, setSort] = useState<AttachmentBrowseSort>("added");
+  const [sort, setSort] = useState<AttachmentBrowseSort>(start.sort);
   const [fileType, setFileType] = useState<AttachmentBrowseType>("all");
   const [tagFilter, setTagFilter] = useState<LibraryTagFilter>();
   const filtersKey = JSON.stringify([fileType, tagFilter]);
@@ -332,9 +332,10 @@ function Library({
       searching,
       search,
       open: selected,
+      sort,
       scroll: scrolled.current,
     });
-  }, [places, view, searching, search, selected]);
+  }, [places, view, searching, search, selected, sort]);
   const [hovered, setHovered] = useState(false);
   const [listFocused, setListFocused] = useState(false);
   const wrote = useWrote();

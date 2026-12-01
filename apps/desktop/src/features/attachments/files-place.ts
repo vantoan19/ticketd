@@ -1,4 +1,4 @@
-import type { Attachment } from "@/lib/api/attachments";
+import type { Attachment, AttachmentBrowseSort } from "@/lib/api/attachments";
 
 /**
  * What Files shows when you leave it. Files unmounts on leave, so the
@@ -9,6 +9,7 @@ import type { Attachment } from "@/lib/api/attachments";
  *   is open at all (it can be open and empty).
  * - `open`: the file whose preview is open, or null. Only a file's preview is
  *   kept; a contact sheet opens again from its row.
+ * - `sort`: the order of Recent. The scroll offset belongs to it.
  * - `scroll`: how far the file list is scrolled.
  *
  * Settings returns to this place ("Back to login-form.html").
@@ -18,6 +19,7 @@ export interface FilesPlace {
   searching: boolean;
   search: string;
   open: Attachment | null;
+  sort: AttachmentBrowseSort;
   scroll: number;
 }
 
@@ -29,5 +31,6 @@ export const freshFilesPlace: FilesPlace = {
   searching: false,
   search: "",
   open: null,
+  sort: "added",
   scroll: 0,
 };

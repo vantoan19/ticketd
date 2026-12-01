@@ -607,6 +607,9 @@ function AppContent() {
   useEffect(() => {
     arrive.current = (place) => {
       if (place.view === "tickets") workspace.restore(place.key, place.record);
+      // A Documents step names the Document it opened; the reader shows it again.
+      else if (place.view === "documents" && place.record)
+        setDocumentTarget({ id: place.record, key: Date.now() });
     };
   });
   // The ticket on screen belongs to the current step: walking a list replaces
@@ -793,7 +796,7 @@ function AppContent() {
     nav.showGraph(null);
     if (node.kind === "document") {
       setDocumentTarget({ id: node.id, key: Date.now() });
-      nav.openRecord("documents");
+      nav.openRecord("documents", { record: node.id });
     } else if (node.kind === "plan") {
       scope("all", "all", node.id);
       nav.goTo("tickets");
@@ -1038,6 +1041,7 @@ function AppContent() {
                 value={(id, backLabel) => {
                   setDocumentTarget({ id, key: Date.now() });
                   nav.openRecord("documents", {
+                    record: id,
                     origin: {
                       label:
                         backLabel ??

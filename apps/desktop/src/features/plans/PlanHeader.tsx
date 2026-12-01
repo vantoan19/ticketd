@@ -1,8 +1,8 @@
 import {
   useContext,
   useEffect,
+  useEffectEvent,
   useRef,
-  useState,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
@@ -54,6 +54,7 @@ import {
   usePlanAction,
   type PlanViewState,
 } from "./usePlanView";
+import type { PlanHeaderState } from "./usePlanHeaderState";
 import "./plan.css";
 
 export type PlanMode = "overview" | "list" | "board" | "dependencies";
@@ -75,6 +76,7 @@ export function PlanHeader({
   onShowTicketView,
   controls,
   compact = false,
+  edit,
 }: {
   plan: Plan;
   plans: Plan[];
@@ -91,16 +93,25 @@ export function PlanHeader({
    * the header spans the whole panel (DESIGN.md section 10).
    */
   compact?: boolean;
+  /** The header's transient state, held by the workspace so it outlives a move. */
+  edit: PlanHeaderState;
 }) {
   const { view, loadError, reload, pending, adding, setAdding } = state;
   const { requestChat } = useChatFeature();
   const act = usePlanAction(state);
   const openGraph = useContext(ContextGraphNavigation);
-  const [renaming, setRenaming] = useState(false);
-  const [name, setName] = useState("");
-  const [nameError, setNameError] = useState("");
-  const [linking, setLinking] = useState(false);
-  const [optionsOpen, setOptionsOpen] = useState(false);
+  const {
+    renaming,
+    setRenaming,
+    name,
+    setName,
+    nameError,
+    setNameError,
+    linking,
+    setLinking,
+    optionsOpen,
+    setOptionsOpen,
+  } = edit;
   // The list's own copy is current after a change; the loaded view adds counts.
   const current = view?.plan.id === plan.id ? view.plan : plan;
   const archive = useArchivePlan(current, state);
@@ -133,11 +144,14 @@ export function PlanHeader({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [renameAvailable, current.name]);
-  useEffect(() => {
-    if (!renaming) return;
+  }, [renameAvailable, current.name, setName, setNameError, setRenaming]);
+  // A rename that carried over to a moved header keeps what was typed.
+  const focusName = useEffectEvent(() => {
     nameInput.current?.focus();
-    nameInput.current?.select();
+    if (name === current.name) nameInput.current?.select();
+  });
+  useEffect(() => {
+    if (renaming) focusName();
   }, [renaming]);
   function endRename() {
     setRenaming(false);
