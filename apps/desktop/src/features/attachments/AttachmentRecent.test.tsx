@@ -829,3 +829,73 @@ test("renaming the open file updates the name its place keeps for Settings' way 
     }),
   );
 });
+
+function memoryPlaces() {
+  const stored = new Map<string, unknown>();
+  const places = {
+    recall: (destination: string, key: string) =>
+      stored.get(`${destination}/${key}`),
+    remember: (destination: string, key: string, place: unknown) =>
+      void stored.set(`${destination}/${key}`, place),
+    forget: (destination: string, key: string) =>
+      void stored.delete(`${destination}/${key}`),
+  } as NonNullable<Parameters<typeof AttachmentLibrary>[0]["places"]>;
+  return { stored, places };
+}
+
+test("Files comes back with the type filter its scroll offset was measured over", async () => {
+  const { stored, places } = memoryPlaces();
+  const pdf = file("Report.pdf", addedOn(0));
+  const archive = file("Archive.zip", addedOn(0));
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_browse_counts") return browseCounts(1);
+    const rows =
+      (args as { fileType?: string }).fileType === "pdfs"
+        ? [pdf]
+        : [pdf, archive];
+    if (command === "browse_attachments") return rows;
+    if (command === "attachment_stack_page") return { rows, next_offset: null };
+    return bridgeDefault(command);
+  });
+
+  const first = render(<AttachmentLibrary places={places} />, {
+    wrapper: TestReads,
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await screen.findByRole("button", { name: "Archive.zip" });
+  const menu = await filesMenu();
+  fireEvent.click(
+    within(within(menu).getByRole("group", { name: "Type" })).getByRole(
+      "menuitemradio",
+      { name: /^PDFs\s*1$/ },
+    ),
+  );
+  await screen.findByRole("button", { name: "Remove filter PDFs" });
+  fireEvent.scroll(document.querySelector(".attachment-list-scroll")!, {
+    target: { scrollTop: 120 },
+  });
+  expect(stored.get("attachments/files")).toMatchObject({
+    fileType: "pdfs",
+    scroll: 120,
+  });
+  first.unmount();
+
+  vi.mocked(invoke).mockClear();
+  render(<AttachmentLibrary places={places} />, { wrapper: TestReads });
+  await screen.findByRole("button", { name: "Remove filter PDFs" });
+  await screen.findByRole("button", { name: "Report.pdf" });
+  expect(screen.queryByRole("button", { name: "Archive.zip" })).toBeNull();
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) =>
+        ["browse_attachments", "attachment_stack_page"].includes(command),
+      )
+      .every(([, args]) => (args as { fileType?: string }).fileType === "pdfs"),
+  ).toBe(true);
+  await waitFor(() =>
+    expect(document.querySelector(".attachment-list-scroll")!.scrollTop).toBe(
+      120,
+    ),
+  );
+});

@@ -159,12 +159,14 @@ function Library({
   const [search, setSearch] = useState(start.search);
   const [searching, setSearching] = useState(start.searching);
   const [sort, setSort] = useState<AttachmentBrowseSort>(start.sort);
-  const [fileType, setFileType] = useState<AttachmentBrowseType>("all");
-  const [tagFilter, setTagFilter] = useState<LibraryTagFilter>();
+  const [fileType, setFileType] = useState<AttachmentBrowseType>(
+    start.fileType,
+  );
+  const [tagFilter, setTagFilter] = useState(start.tagFilter);
   const filtersKey = JSON.stringify([fileType, tagFilter]);
-  const [groupedByTag, setGroupedByTag] = useState(false);
-  const [quarantined, setQuarantined] = useState(false);
-  const [limit, setLimit] = useState(ATTACHMENT_PAGE);
+  const [groupedByTag, setGroupedByTag] = useState(start.groupedByTag);
+  const [quarantined, setQuarantined] = useState(start.quarantined);
+  const [limit, setLimit] = useState(start.limit);
   const [picker, setPicker] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [cleanup, setCleanup] = useState(false);
@@ -333,9 +335,26 @@ function Library({
       search,
       open: selected,
       sort,
+      fileType,
+      ...(tagFilter && { tagFilter }),
+      groupedByTag,
+      quarantined,
+      limit,
       scroll: scrolled.current,
     });
-  }, [places, view, searching, search, selected, sort]);
+  }, [
+    places,
+    view,
+    searching,
+    search,
+    selected,
+    sort,
+    fileType,
+    tagFilter,
+    groupedByTag,
+    quarantined,
+    limit,
+  ]);
   const [hovered, setHovered] = useState(false);
   const [listFocused, setListFocused] = useState(false);
   const wrote = useWrote();
@@ -1092,13 +1111,22 @@ function Library({
     : showBrowse
       ? browse.loaded
       : known;
-  // The list scrolls back once, when it first has its rows to scroll over.
+  // The list scrolls back once, when its rows can reach the saved offset: the
+  // browser clamps a higher one, and the clamped position would then be saved
+  // over it. Until then (or the last page is in) the saved offset stays.
+  const moreRows = showCurrent ? false : showBrowse ? browse.more > 0 : more;
   useLayoutEffect(() => {
-    if (scrollRestored.current || !listShown || !scopeKnown || !list.current)
+    const scroller = list.current;
+    if (scrollRestored.current || !listShown || !scopeKnown || !scroller)
+      return;
+    if (
+      moreRows &&
+      scroller.scrollHeight - scroller.clientHeight < scrolled.current
+    )
       return;
     scrollRestored.current = true;
-    list.current.scrollTop = scrolled.current;
-  }, [listShown, scopeKnown]);
+    scroller.scrollTop = scrolled.current;
+  });
   const resultCount =
     showCurrent && current.work
       ? current.work.current + current.finishedCount + current.unusedCount
@@ -1282,7 +1310,8 @@ function Library({
           className="attachment-list-scroll"
           ref={list}
           onScroll={(event) => {
-            if (!scrollRestored.current) return;
+            // Moving the list before the restore means the person took over.
+            scrollRestored.current = true;
             scrolled.current = event.currentTarget.scrollTop;
             const place = places?.recall("attachments", FILES_PLACE_KEY);
             if (place)
