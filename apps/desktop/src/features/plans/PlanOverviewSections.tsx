@@ -1,13 +1,37 @@
 import { useId, useState, type ReactNode } from "react";
-import { MessageSquare, Paperclip } from "lucide-react";
+import { ArrowUpRight, MessageSquare, Paperclip } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
 import { Disclosure } from "@/components/ui/disclosure";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Reference } from "@/components/ui/reference";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Time } from "@/components/ui/time";
+import {
+  agentTask,
+  liveTicketAgents,
+  ticketAgentRequests,
+  type TicketAgent,
+  type TicketAgentRequest,
+} from "@/features/chats/ticket-agents";
+import { useChatFeature } from "@/features/chats/use-chats";
+import { useTicketAgentDigest } from "@/features/chats/use-ticket-agents";
 import { useChatAboutTicket } from "@/features/chats/use-ticket-chats";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
+import {
+  TicketAgentChoice,
+  TicketAgentSignal,
+} from "@/features/tickets/TicketAgentSignal";
+import {
+  agentTarget,
+  openAgentChat,
+} from "@/features/tickets/ticket-agent-state";
 import type { Project } from "@/lib/api/client";
 import type { PlanTicketFiles, View } from "@/lib/api/plans";
 import { firstSentence } from "@/lib/plain-text";
@@ -17,6 +41,7 @@ import "./plan-overview-work.css";
 type WorkSections = PlanOverviewWork["sections"];
 type WorkItem = WorkSections[keyof WorkSections][number];
 type OpenTicket = (reference: string, trigger?: HTMLElement) => void;
+type AIWork = { agents: TicketAgent[]; requests: TicketAgentRequest[] };
 
 export function PlanOverviewSections({
   work,
@@ -39,18 +64,46 @@ export function PlanOverviewSections({
 }) {
   const { inReview, inProgress, ready, blocked, held, done, notCounted } =
     work.sections;
+  const digest = useTicketAgentDigest();
+  const liveWork = new Map<string, AIWork>();
+  const pending: WorkItem[] = [];
   const subtickets = new Map<string, number>();
-  for (const { ticket } of Object.values(work.sections).flat()) {
+  for (const item of Object.values(work.sections).flat()) {
+    const { ticket } = item;
     const parent = ticket.parent?.reference;
     if (parent) subtickets.set(parent, (subtickets.get(parent) ?? 0) + 1);
+    if (!ticket.id) continue;
+    const agents = liveTicketAgents(digest?.get(ticket.id));
+    if (!agents.length) continue;
+    const requests = ticketAgentRequests(agents);
+    liveWork.set(ticket.reference, { agents, requests });
+    if (requests.length) pending.push(item);
   }
+  const ordinary = (items: WorkItem[]) =>
+    items.filter(
+      ({ ticket }) => !liveWork.get(ticket.reference)?.requests.length,
+    );
+  const waiting = ordinary(blocked);
   const sections = [
-    { label: "Needs you", items: inReview, attention: true },
-    { label: "In progress", items: inProgress },
-    { label: "Ready", items: ready },
-    { label: "Blocked", items: blocked, folded: blocked.length > 3 },
-    { label: "Held by source", items: held },
-    { label: "Done", items: done, folded: true, extra: notCounted },
+    {
+      label: "Needs you",
+      items: [...pending, ...ordinary(inReview)],
+      attention: true,
+    },
+    { label: "In progress", items: ordinary(inProgress) },
+    { label: "Ready", items: ordinary(ready) },
+    {
+      label: "Blocked",
+      items: waiting,
+      folded: waiting.length > 3,
+    },
+    { label: "Held by source", items: ordinary(held) },
+    {
+      label: "Done",
+      items: ordinary(done),
+      folded: true,
+      extra: ordinary(notCounted),
+    },
   ];
   const rows = (items: readonly WorkItem[]) => (
     <ul className="plan-overview-ticket-rows" role="list">
@@ -71,6 +124,7 @@ export function PlanOverviewSections({
           onOpen={onOpen}
           files={files.get(item.ticket.reference)}
           onOpenFiles={onOpenFiles}
+          live={liveWork.get(item.ticket.reference)}
         />
       ))}
     </ul>
@@ -193,6 +247,7 @@ function PlanOverviewRow({
   onOpen,
   files,
   onOpenFiles,
+  live,
 }: {
   item: WorkItem;
   brief: string;
@@ -203,19 +258,27 @@ function PlanOverviewRow({
   onOpen: OpenTicket;
   files: PlanTicketFiles | undefined;
   onOpenFiles: (group: PlanTicketFiles) => void;
+  live: AIWork | undefined;
 }) {
   const chat = useChatAboutTicket(
-    group === "Ready" && ticket.id
+    !live && group === "Ready" && ticket.id
       ? { ...ticket, id: ticket.id, trashed: false }
       : undefined,
     folder,
   );
   const noteId = useId();
   const metaId = useId();
+  const firstAgent = live?.agents[0];
+  const requests = live?.requests ?? [];
   const note =
-    group === "In review" || group === "In progress"
-      ? firstSentence(brief)
-      : "";
+    requests.length > 1
+      ? ""
+      : (requests[0]?.summary ??
+        (firstAgent
+          ? agentTask(firstAgent)
+          : group === "In review" || group === "In progress"
+            ? firstSentence(brief)
+            : ""));
   const blocker = group === "Blocked" ? waitsOn[0] : undefined;
   let meta = "";
   if (blocker) {
@@ -250,7 +313,7 @@ function PlanOverviewRow({
         type="button"
         aria-label={name}
         aria-describedby={
-          [note && noteId, meta && !blocker && metaId]
+          [(note || live) && noteId, meta && !blocker && metaId]
             .filter(Boolean)
             .join(" ") || undefined
         }
@@ -272,27 +335,39 @@ function PlanOverviewRow({
             {meta}
           </span>
         )}
-        {note && (
+        {(note || live) && (
           <span className="plan-overview-row-note" id={noteId}>
-            {note}
+            {live ? (
+              <span className="plan-overview-live-note">
+                <TicketAgentSignal agents={live.agents} requests={requests} />
+                {note && <span className="truncate">{note}</span>}
+              </span>
+            ) : (
+              note
+            )}
           </span>
         )}
       </button>
-      {files && (group === "In review" || group === "In progress") && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="card"
-          className="min-h-6 min-w-8"
-          data-overview-files=""
-          aria-label={`${files.files.length} ${files.files.length === 1 ? "file" : "files"} for ${ticket.reference}`}
-          onClick={() => onOpenFiles(files)}
-        >
-          <span className="inline-flex items-center gap-1 px-1">
-            <Paperclip data-icon="inline-start" aria-hidden="true" />
-            <Count>{files.files.length}</Count>
-          </span>
-        </Button>
+      {!requests.length &&
+        files &&
+        (group === "In review" || group === "In progress") && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="card"
+            className="min-h-6 min-w-8"
+            data-overview-files=""
+            aria-label={`${files.files.length} ${files.files.length === 1 ? "file" : "files"} for ${ticket.reference}`}
+            onClick={() => onOpenFiles(files)}
+          >
+            <span className="inline-flex items-center gap-1 px-1">
+              <Paperclip data-icon="inline-start" aria-hidden="true" />
+              <Count>{files.files.length}</Count>
+            </span>
+          </Button>
+        )}
+      {requests.length > 0 && (
+        <PlanRequestAction reference={ticket.reference} requests={requests} />
       )}
       {chat && (
         <Button
@@ -313,5 +388,64 @@ function PlanOverviewRow({
         </span>
       )}
     </li>
+  );
+}
+
+function PlanRequestAction({
+  reference,
+  requests,
+}: {
+  reference: string;
+  requests: TicketAgentRequest[];
+}) {
+  const { requestChat } = useChatFeature();
+  const open = ({ agent, id }: TicketAgentRequest) =>
+    requestChat(openAgentChat(agentTarget(agent, id), reference, true));
+  const first = requests[0];
+  if (!first) return null;
+  if (requests.length === 1)
+    return (
+      <Button
+        variant="outline"
+        size="compact"
+        data-overview-request=""
+        aria-label={`Open request for ${reference}`}
+        onClick={() => open(first)}
+      >
+        Open request
+        <ArrowUpRight data-icon="inline-end" aria-hidden />
+      </Button>
+    );
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="outline"
+          size="compact"
+          data-overview-request=""
+          aria-label={`Review ${requests.length} requests for ${reference}`}
+        >
+          Review {requests.length} requests
+          <ArrowUpRight data-icon="inline-end" aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        aria-label="Pending requests"
+        className="w-70 max-w-(--radix-dropdown-menu-content-available-width)"
+        align="end"
+      >
+        <DropdownMenuLabel>Pending requests</DropdownMenuLabel>
+        <DropdownMenuGroup>
+          {requests.map((request) => (
+            <TicketAgentChoice
+              key={request.id ?? `${request.agent.id}:${request.kind}`}
+              agent={request.agent}
+              request={request}
+              onSelect={() => open(request)}
+            />
+          ))}
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

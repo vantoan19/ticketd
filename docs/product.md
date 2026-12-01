@@ -165,7 +165,7 @@ tickets. Marking a ticket Duplicate follows [Duplicates](#duplicates).
 
 ### Reviewing from a ticket
 
-The Ready for review card shows the latest report, acceptance and blocker counts, and implementation evidence. Choose **Move to Done** to finish a locally owned ticket, or **Send back** to write what needs to change. Send back saves the reason as your update and moves the ticket to In progress together. On a GitHub-owned ticket, the card offers **Open on GitHub** for closure, and the Send back update stays in ticketd.
+The Ready for review card shows the latest report, acceptance and blocker counts, and implementation evidence. An update can put unchecked Markdown checklist items under an `## Open checks` heading to show those checks beside Evidence. Choose **Move to Done** to finish a locally owned ticket, or **Send back** to write what needs to change. Send back saves the reason as your update and moves the ticket to In progress together. On a GitHub-owned ticket, the card offers **Open on GitHub** for closure, and the Send back update stays in ticketd.
 
 When the status change that opened the review is credited to an active, person-driven Chat, the desktop queues a ticketd prompt that points to the saved update. An idle Chat can resume its existing session. A busy Chat takes the prompt in queue order, and a paused queue waits for the person to resume it. The card shows the handoff or recovery action separately from the saved review decision. A Chat in Archive or Trash, a Chat still owned by an Automation, or a Chat without resumable history cannot pick up the feedback automatically.
 
@@ -209,7 +209,9 @@ opens the graph to understand dependency chains.
   total, and offers Load more. Dragging a card, or the Change status action, uses the
   same validation as elsewhere and implies no order within a column. There is no
   manual rank, swimlane, or custom column. List is the default, and the choice is
-  remembered locally.
+  remembered locally. Board and List show live work reported by the local Chat
+  host. Hover or focus reveals the task. The List also opens the worker's Chat
+  or sub-agent view from its state lane.
 - **Ticket detail.** Description, Activities and history, links, hierarchy,
   dependencies, tags, Documents, attachments, evidence, reminder, and Chats.
 - **Plan view.** Opening a Plan starts on its Overview, which shows its purpose,
@@ -218,8 +220,10 @@ opens the graph to understand dependency chains.
   and shows status counts above 60 counted tickets. Start chat opens an editable
   draft with the Plan preselected as a linked record. Work appears under Needs you,
   In progress, Ready, Blocked, Held by source and Done. Tickets held by their source
-  still count toward progress. Reviews and active work
-  show the first sentence of their latest update. A paperclip opens attached
+  still count toward progress. Needs you lists tickets with pending Chat requests
+  before reviews, and each request opens on its originating Chat or sub-agent.
+  Rows show current local AI work when available. Reviews and active tickets
+  otherwise show the first sentence of their latest update. A paperclip opens attached
   files. Ready favors tickets that unblock more Plan work and offers Start in
   Chat while Chats are on. Blocked
   names what each ticket waits on and folds above three tickets. Done starts
@@ -406,6 +410,10 @@ change`; an empty value clears it) or by a person in the reader's Edit mode. The
 - Activity details stay out of ordinary Document browsing and search until the person
   chooses Keep in Documents or sets one as a Plan spec; neither changes its identity.
   Deleting an Activity keeps its details and makes them discoverable.
+- Ticket detail shows the original author and known device and short checkout
+  labels on recorded work. File and Document links can name who linked them
+  separately from their source. Edits preserve the original details and older
+  records show the parts their Workspace already knew.
 - Automatic events cannot be edited individually. External source conversations are
   separate, read-only provenance.
 
@@ -746,6 +754,11 @@ below applies to both unless it names one.
   unencrypted, and the live SQLite
   database is never synchronized. Inbox read state, checkout paths, credentials, source
   settings, window layout, drafts, and upload queues stay local.
+- **Recorded work.** Other desktops can read saved Activities, status history and
+  available evidence. Origin details include known actors and short device and checkout
+  labels from the time of the work. A Worktree's full local path stays on the computer
+  that recorded it. Chats, tool output, live work indicators, and controls for approvals,
+  replies, and stops stay on the Chat's host.
 - **Setup.** Settings › Workspace sync takes four steps. First the person says whether
   this computer starts a Workspace or joins one; Start is the default when this computer
   holds tickets or Documents, Join when it is empty, and Join says what it would replace.

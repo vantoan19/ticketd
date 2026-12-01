@@ -2,9 +2,6 @@
 //! the status model, through the shared-core interface against the fake storage.
 #![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
 
-#[path = "support/old_workspace.rs"]
-mod old_workspace;
-
 use std::io::Cursor;
 use std::path::PathBuf;
 
@@ -531,7 +528,7 @@ fn a_missing_folder_or_an_emptied_one_is_uploaded_again_and_never_read_as_deleti
             .list(&folder)
             .unwrap()
             .into_iter()
-            .filter(|file| file.key.kind == RemoteKind::Ticket)
+            .filter(|file| !matches!(file.key.kind, RemoteKind::Attachment | RemoteKind::Devices))
             .collect::<Vec<_>>()
     };
 
@@ -551,7 +548,7 @@ fn a_missing_folder_or_an_emptied_one_is_uploaded_again_and_never_read_as_deleti
     assert_eq!(titles(&a), ["Login"]);
     let status = a.sync_recover(&desks.remote).unwrap();
     assert_eq!(recovered(&status), (None, SyncState::Uploaded));
-    assert_eq!(records(&desks.remote).len(), 1);
+    assert_eq!(records(&desks.remote).len(), 3);
 
     // The whole folder is gone.
     desks.remote.remove_folder(&folder);
@@ -564,7 +561,7 @@ fn a_missing_folder_or_an_emptied_one_is_uploaded_again_and_never_read_as_deleti
     assert_eq!(a.ticket_attachments(&reference).unwrap().len(), 1);
     let status = a.sync_recover(&desks.remote).unwrap();
     assert_eq!(recovered(&status), (None, SyncState::Uploaded));
-    assert_eq!(records(&desks.remote).len(), 1);
+    assert_eq!(records(&desks.remote).len(), 3);
 
     // Another desk gets all of it from the folder that was made again.
     let mut b = desks.joined("Desk B", AttachmentDownload::Automatic);
@@ -2319,39 +2316,19 @@ const IDENTITY: &str = "arn:aws:sts::123456789012:assumed-role/Admin/mina";
 #[test]
 fn a_format_97_workspace_with_a_drive_binding_becomes_a_google_drive_binding_and_keeps_syncing() {
     let desks = desks();
-    let (desk, _, _) = desks.uploaded("a");
-    let folder = desk.sync_status().unwrap().folder.unwrap();
-    drop(desk);
     let path = desks.directory.path().join("a");
+    ticketd_core::create_workspace_at_format_version(&path, 97).unwrap();
     let fixture = rusqlite::Connection::open(&path).unwrap();
-    old_workspace::remove_ticket_tag_group_schema(&fixture).unwrap();
-    old_workspace::remove_chat_custom_title(&fixture).unwrap();
-    old_workspace::remove_github_integration(&fixture);
-    old_workspace::remove_workspace_instructions(&fixture).unwrap();
-    let mut columns = String::new();
-    for column in [
-        "provider",
-        "s3_bucket",
-        "s3_prefix",
-        "aws_profile",
-        "aws_cli_path",
-        "last_provider",
-        "last_bucket",
-        "last_prefix",
-    ] {
-        columns += &format!("ALTER TABLE sync_state DROP COLUMN {column};");
-    }
+    let folder: String = fixture
+        .query_row("SELECT id FROM attachment_workspace", [], |row| row.get(0))
+        .unwrap();
+    desks.remote.ensure_folder(&folder, "ticketd Home").unwrap();
     fixture
-        .execute_batch(&format!(
-            "{columns}
-             DROP TRIGGER backlink_passages_activity_delete;
-             DROP TABLE backlink_passages;
-             DROP TABLE attachment_pdf_pages;
-             DROP TABLE attachment_opens;
-             ALTER TABLE projects DROP COLUMN archived;
-             ALTER TABLE projects DROP COLUMN archive_change;
-             PRAGMA user_version = 97;"
-        ))
+        .execute(
+            "UPDATE sync_state SET connection = 'connection-1', account = 'person@example.com',
+             folder = ?1, folder_name = 'ticketd Home'",
+            [&folder],
+        )
         .unwrap();
     drop(fixture);
 
@@ -2359,7 +2336,7 @@ fn a_format_97_workspace_with_a_drive_binding_becomes_a_google_drive_binding_and
     let binding = desk.sync_binding().unwrap().unwrap();
     assert_eq!(binding.provider, SyncProvider::GoogleDrive);
     assert_eq!(binding.s3, None);
-    assert_eq!(binding.folder_id, folder.id);
+    assert_eq!(binding.folder_id, folder);
     let status = desk.sync_status().unwrap();
     assert_eq!(status.provider, SyncProvider::GoogleDrive);
     assert_eq!(status.s3, None);
@@ -2381,27 +2358,14 @@ fn a_format_97_workspace_with_a_drive_binding_becomes_a_google_drive_binding_and
 fn a_format_98_s3_binding_has_no_endpoint_recorded_until_the_desktop_records_one() {
     let desks = desks();
     let path = desks.directory.path().join("a");
-    let mut desk = Workspace::open(&path).unwrap();
-    desk.sync_connect_s3(&s3("notes-bucket", "ticketd/", "work"), IDENTITY)
-        .unwrap();
-    desk.sync_upload_workspace(&desks.remote, "ticketd Home")
-        .unwrap();
-    drop(desk);
+    ticketd_core::create_workspace_at_format_version(&path, 98).unwrap();
     let fixture = rusqlite::Connection::open(&path).unwrap();
-    old_workspace::remove_ticket_tag_group_schema(&fixture).unwrap();
-    old_workspace::remove_chat_custom_title(&fixture).unwrap();
-    old_workspace::remove_github_integration(&fixture);
-    old_workspace::remove_workspace_instructions(&fixture).unwrap();
     fixture
-        .execute_batch(
-            "DROP TRIGGER backlink_passages_activity_delete;
-             DROP TABLE backlink_passages;
-             DROP TABLE attachment_pdf_pages;
-             DROP TABLE attachment_opens;
-             ALTER TABLE sync_state DROP COLUMN s3_endpoint;
-             ALTER TABLE projects DROP COLUMN archived;
-             ALTER TABLE projects DROP COLUMN archive_change;
-             PRAGMA user_version = 98;",
+        .execute(
+            "UPDATE sync_state SET provider = 's3', s3_bucket = 'notes-bucket', s3_prefix = 'ticketd/',
+             aws_profile = 'work', account = ?1, folder = (SELECT id FROM attachment_workspace),
+             folder_name = 'ticketd Home'",
+            [IDENTITY],
         )
         .unwrap();
     drop(fixture);

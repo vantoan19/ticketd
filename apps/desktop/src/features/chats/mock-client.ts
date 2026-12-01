@@ -628,6 +628,13 @@ export function createMockChatClient(
       ).length,
       app_icon: rows.filter((row) => row.needs_you && !row.muted).length,
       working: all.filter((entry) => live(entry.chat)).length,
+      ...(seed.ticketAgents !== undefined || ticketAgents.size > 0
+        ? {
+            ticket_agents: [...ticketAgents].filter(
+              ([, agents]) => agents.length,
+            ),
+          }
+        : {}),
     };
   };
   const summary = (entry: Stored): ChatSummary => {
@@ -1314,6 +1321,13 @@ export function createMockChatClient(
     queue: (id, text, links = [], files, edit) =>
       saveDraft(queue, id, text, links, files, edit),
     ticketAgents: async (ticketId) => ticketAgents.get(ticketId) ?? [],
+    async dismissTicketWork(id) {
+      for (const [ticketId, agents] of ticketAgents)
+        ticketAgents.set(
+          ticketId,
+          agents.filter((agent) => agent.work?.id !== id),
+        );
+    },
     linkedTo: async (link) =>
       [...chats.values()]
         .filter(
@@ -1456,6 +1470,23 @@ export function createMockChatClient(
         "option_id" in answer
           ? request.options.find((item) => item.id === answer.option_id)
           : undefined;
+      for (const [ticket, agents] of ticketAgents) {
+        if (
+          !agents.some(
+            (agent) =>
+              agent.chat_id === id && agent[request.request]?.id === requestId,
+          )
+        )
+          continue;
+        ticketAgents.set(
+          ticket,
+          agents.map((agent) =>
+            agent.chat_id === id && agent[request.request]?.id === requestId
+              ? { ...agent, [request.request]: null }
+              : agent,
+          ),
+        );
+      }
       push(id, {
         ...request,
         state: "answered",

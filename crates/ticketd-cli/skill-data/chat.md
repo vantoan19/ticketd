@@ -34,25 +34,84 @@ ticketd chat rename "Fix the cache after sign-in"
 Use the task or outcome as the title and keep it to one line. Rename it again if
 the focus changes substantially.
 
-## Write progress back as you go
+## Follow the Workspace's reporting instructions
 
-Record progress when it happens, not only at the end:
+Use the workflow guide sent with the Chat's first message. `ticketd instructions`
+shows the Workspace's current guide for new Chats and lists the saved topics.
+Before working on a topic, run `ticketd instructions <topic>` for the latest
+directions. Use `updates` for work reports and other Activities, `evidence` for
+proof, and `tickets` for status. Topic instructions take precedence for their
+work, and the person's request comes first.
+
+## Track work when requested
+
+Inside an active ticketd Chat, `ticketd work start TICKET --task "TASK"` records
+pickup as an Activity. Give the task in one short line. A worker tracks one
+ticket at a time. Starting on another ticket changes that worker's focus.
+Several workers can track the same ticket.
+
+The worker can post a milestone with `ticketd work progress TICKET --brief "UPDATE"`
+and record the outcome with `ticketd work finish TICKET --brief "RESULT"`. Both
+write an Activity for the ticket the worker is tracking. Finish ends the work
+attempt. Use `ticketd change TICKET --status STATUS` separately when the workflow
+calls for a status change, including a review handoff.
+
+Give each intended work operation a unique `--request-id`. Save the command and
+retry it with the same arguments and ID if the result is uncertain.
+
+The main agent and sub-agents run their own work commands. When delegating, give
+the worker the ticket, the expected result, and the Chat's workflow guide. If
+ticketd reports an unidentified sub-agent, use `ticketd activity add` to report
+progress or the result.
+
+Use `ticketd activity add TICKET --brief "UPDATE"` for a standalone Activity.
+Activities, evidence, and Document links work independently of tracking. See
+`ticketd skills get context` for attaching a Document to an Activity and
+`ticketd skills get tickets` for evidence and status.
+
+## Example with pickup and outcome
+
+This example guide asks for pickup and outcome only. A person gives the main
+agent this request.
+
+> Investigate the sign-in timeout on T-KQ1. Reproduce it and record the outcome.
 
 ```sh
-ticketd change T-1 --status "In progress" --agent AGENT_NAME
-ticketd activity add T-1 --brief "Found the cause" --agent AGENT_NAME
-ticketd document create --title "Findings" --body-file findings.md
-ticketd document link-ticket DOCUMENT_ID T-1
-ticketd evidence add T-1 --kind verification --name checks --value "passed" --agent AGENT_NAME
+ticketd work start T-KQ1 --task "Reproduce the sign-in timeout" --request-id PICKUP_ID
+ticketd work finish T-KQ1 --brief "Reproduced the timeout on a slow connection" --request-id OUTCOME_ID
 ```
 
-- Status: set it when you begin, hand off for review, or finish.
-- Activities: post one when beginning, reaching a result, changing direction,
-  needing input, pausing, or handing off.
-- Documents: save findings, designs, and decisions worth keeping, then link them
-  to the ticket or attach one to an Activity with `--document`.
-- Implementation evidence: record the branch, commits, pull request, and the
-  verification you actually ran.
+## Example with milestones and review
+
+This example guide asks for milestone Activities, the revision and checks, and
+human review. The main agent gives a sub-agent this prompt.
+
+> Verify the sign-in fix on T-KQ1. Record the exact revision, the check results,
+> and any open checks. Follow this Chat's workflow guide and the current topic
+> instructions for reporting and handing off the result.
+
+```sh
+ticketd work start T-KQ1 --task "Verify the sign-in fix" --request-id PICKUP_ID
+ticketd work progress T-KQ1 --brief "Reproduced the timeout on the previous revision" --request-id MILESTONE_ID
+ticketd evidence add T-KQ1 --kind commit --name revision --value 0123456789abcdef0123456789abcdef01234567 --agent codex
+ticketd evidence add T-KQ1 --kind verification --name checks --value "12 sign-in retry runs passed" --agent codex
+ticketd work finish T-KQ1 --brief "Sign-in retry passed on the attached revision. Windows remains unchecked. Please review." --request-id OUTCOME_ID
+ticketd change T-KQ1 --status "In review" --agent codex
+```
+
+When the Workspace workflow calls for reporting unchecked work, you can include
+an `Open checks` section in the Markdown review report. Explicitly reported
+unchecked items appear beside Evidence in the review card.
+
+```markdown
+## Open checks
+
+- [ ] Windows smoke check
+```
+
+Use actual ticket references, check results, agent names, and new request IDs
+when adapting either example. The workflow sets the cadence, evidence, and
+review decisions for your task.
 
 ticketd asks for no approval before these writes. Your harness's own permission
 prompts still apply; never work around them. A Chat message becomes an Activity

@@ -41,7 +41,7 @@ const PENDING_PAGE: usize = 50;
 /// a higher number is not rewritten from here.
 const SHARED_FORMAT: u64 = 1;
 /// The `sync_files.kind` values of records, as opposed to the shared files.
-const RECORDS: &str = "('ticket', 'document', 'plan', 'project', 'automation_agent', 'automation', 'ticket_tag_layout', 'ticket_tag_appearance', 'attachment_tags')";
+const RECORDS: &str = "('ticket', 'document', 'plan', 'project', 'automation_agent', 'automation', 'ticket_tag_layout', 'ticket_tag_appearance', 'attachment_tags', 'record_origin')";
 
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(
@@ -668,14 +668,23 @@ fn state(connection: &Connection) -> Result<State, Error> {
 
 // ponytail: the environment and /etc/hostname only. A desktop that knows a
 // better name sets it through `set_sync_settings`.
+pub(crate) fn known_desktop_name(connection: &Connection) -> Result<Option<String>, Error> {
+    let configured: Option<String> =
+        connection.query_row("SELECT device_name FROM sync_state", [], |row| row.get(0))?;
+    Ok(configured.or_else(hostname))
+}
+
 fn computer_name() -> String {
+    hostname().unwrap_or_else(|| "This desktop".into())
+}
+
+fn hostname() -> Option<String> {
     ["COMPUTERNAME", "HOSTNAME"]
         .into_iter()
         .filter_map(|name| std::env::var(name).ok())
         .chain(std::fs::read_to_string("/etc/hostname").ok())
         .map(|name| name.trim().to_owned())
         .find(|name| !name.is_empty())
-        .unwrap_or_else(|| "This desktop".into())
 }
 
 fn not_connected() -> Error {
@@ -846,7 +855,7 @@ fn item(connection: &Connection, kind: RecordKind, id: &str) -> Result<Option<Sy
         RecordKind::Automation => "SELECT NULL, name FROM automations WHERE id = ?1",
         RecordKind::AutomationAgent => "SELECT NULL, name FROM automation_agents WHERE id = ?1",
         // Named by what the storage holds, not by a mark.
-        RecordKind::Attachment => return Ok(None),
+        RecordKind::Attachment | RecordKind::RecordOrigin => return Ok(None),
     };
     Ok(connection
         .query_row(sql, [id], |row| {
@@ -1218,6 +1227,7 @@ impl Workspace {
                         OR d.kind = 'ticket_tag_layout'
                         OR (d.kind = 'attachment_tags' AND d.id IN (SELECT id FROM attachments WHERE kind = 'local_snapshot'))
                         OR (d.kind = 'ticket_tag_appearance' AND d.id IN (SELECT id FROM ticket_tag_definitions))
+                        OR (d.kind = 'record_origin' AND d.id IN (SELECT id FROM portable_record_origins))
                     )"
                 ),
             )? + attachments.len() as u64;
@@ -1290,7 +1300,7 @@ impl Workspace {
                     SyncDirection::Upload => {
                         count(
                             connection,
-                            "SELECT (SELECT COUNT(*) FROM tickets) + (SELECT COUNT(*) FROM documents) + (SELECT COUNT(*) FROM plans) + (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM automations) + (SELECT COUNT(*) FROM automation_agents) + (SELECT COUNT(*) FROM attachments WHERE kind = 'local_snapshot')",
+                            "SELECT (SELECT COUNT(*) FROM tickets) + (SELECT COUNT(*) FROM documents) + (SELECT COUNT(*) FROM plans) + (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM automations) + (SELECT COUNT(*) FROM automation_agents) + (SELECT COUNT(*) FROM attachments WHERE kind = 'local_snapshot') + (SELECT COUNT(*) FROM portable_record_origins)",
                         )? + super::ticket_tags::ids(connection, SyncKind::TicketTagLayout)?.len()
                             as u64
                             + super::ticket_tags::ids(connection, SyncKind::TicketTagAppearance)?

@@ -3,6 +3,8 @@ import { z } from "zod";
 import { attachmentSchema } from "@/lib/api/attachments";
 import type { TicketAgent } from "@/features/chats/ticket-agents";
 import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
+import type { ChatOverview } from "./chat-overview";
+export type { ChatOverview } from "./chat-overview";
 
 /**
  * What the desktop host tells the Chat screens, and what they may ask of it.
@@ -163,6 +165,8 @@ export const chatSummarySchema = z.object({
   /** The main agent’s reported model and whether its turn is running. */
   model: z.string().nullish(),
   turn_running: z.boolean().optional(),
+  tracked_main_turn: z.boolean().optional(),
+  legacy_ticket_request: z.enum(["approval", "question"]).nullish(),
   first_ticket: z.string().nullish(),
   project: projectRefSchema.nullish(),
   /** The linked tickets, in link order: the row's context item. */
@@ -187,17 +191,6 @@ export const chatSummarySchema = z.object({
   muted: z.boolean(),
 });
 export type ChatSummary = z.infer<typeof chatSummarySchema>;
-
-export const chatOverviewSchema = z.object({
-  /** Waiting for the person, muted Chats included: the sidebar count. */
-  needs_you: z.number().int().nonnegative(),
-  /** An unseen outcome that does not wait for the person: the blue dot. */
-  unread: z.number().int().nonnegative(),
-  /** Waiting Chats that are not muted: the app-icon count. */
-  app_icon: z.number().int().nonnegative(),
-  working: z.number().int().nonnegative(),
-});
-export type ChatOverview = z.infer<typeof chatOverviewSchema>;
 
 export const harnessStatusSchema = z.object({
   id: z.string(),
@@ -1134,6 +1127,7 @@ export interface ChatClient {
    * T-UB238 supplies it). Refetch on `revision`; an empty list is no agent at work.
    */
   ticketAgents(ticketId: string): Promise<TicketAgent[]>;
+  dismissTicketWork(id: string): Promise<void>;
   /** Files and folders under `folder` matching `query`, for the composer's `@` menu. */
   folderFiles(folder: string, query: string): Promise<FolderFile[]>;
   removeQueued(id: string, queuedId: string): Promise<void>;

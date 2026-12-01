@@ -1,3 +1,4 @@
+import { recordOriginSchema } from "@/lib/api/provenance";
 import { z } from "zod";
 import { retentionSchema } from "@/features/chats/client";
 
@@ -32,7 +33,20 @@ export const ticketAgentSchema = z.object({
   /** A main agent's current step in words ("Waiting for 2 sub-agents", "Running npm test"). Not read for a sub-agent: its title is its line. */
   doing: z.string().nullish(),
   /** A request waiting for the person: `summary` is the command (or subject) it asks to run. */
-  approval: z.object({ summary: z.string() }).nullish(),
+  approval: z
+    .object({ id: z.string().optional(), summary: z.string() })
+    .nullish(),
+  question: z.object({ id: z.string(), summary: z.string() }).nullish(),
+  request_after_finish: z.boolean().optional(),
+  work: z
+    .object({
+      id: z.string(),
+      task: z.string(),
+      state: z.enum(["working", "interrupted"]),
+      unidentified_sub_agent: z.boolean(),
+      origin: recordOriginSchema.nullish(),
+    })
+    .nullish(),
 });
 export type TicketAgent = z.infer<typeof ticketAgentSchema>;
 /** What a host may send: the defaults are filled in on parsing. */
@@ -42,3 +56,55 @@ export const ticketAgentsSchema = z.array(ticketAgentSchema);
 /** What the agent is called on the ticket: its model, else the harness. */
 export const agentName = (agent: Pick<TicketAgent, "model" | "harness_name">) =>
   agent.model?.trim() || agent.harness_name;
+
+export function liveTicketAgents(agents: readonly TicketAgent[] = []) {
+  return agents.filter((agent) => agent.work?.state !== "interrupted");
+}
+
+export type TicketAgentRequest = {
+  agent: TicketAgent;
+  kind: "approval" | "question";
+  id: string | undefined;
+  summary: string;
+};
+
+export function ticketAgentRequests(
+  agents: readonly TicketAgent[],
+): TicketAgentRequest[] {
+  const approvals: TicketAgentRequest[] = [];
+  const questions: TicketAgentRequest[] = [];
+  for (const agent of agents) {
+    if (agent.approval)
+      approvals.push({
+        agent,
+        kind: "approval",
+        id: agent.approval.id,
+        summary: agent.approval.summary,
+      });
+    if (agent.question)
+      questions.push({ agent, kind: "question", ...agent.question });
+  }
+  return [...approvals, ...questions];
+}
+
+export const agentTask = (agent: TicketAgent) =>
+  agent.work?.task ?? agent.doing ?? agent.title;
+
+export const requestLabel = (kind: TicketAgentRequest["kind"]) =>
+  kind === "approval" ? "Approval needed" : "Needs reply";
+
+export function ticketAgentDetails(
+  agents: readonly TicketAgent[],
+  requests: readonly TicketAgentRequest[],
+) {
+  return [
+    ...requests.map(
+      ({ agent, kind, summary }) =>
+        `${agentName(agent)} · ${requestLabel(kind)} · ${summary}`,
+    ),
+    ...agents.map(
+      (agent) =>
+        `${agentName(agent)} · ${agentTask(agent)}${agent.work?.unidentified_sub_agent ? " · Sub-agent unidentified" : ""}`,
+    ),
+  ].join("\n");
+}

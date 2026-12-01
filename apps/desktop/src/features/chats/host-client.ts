@@ -3,10 +3,10 @@ import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { z } from "zod";
 import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
+import { chatOverviewSchema } from "@/features/chats/chat-overview";
 import {
   ChatError,
   chatChangeSchema,
-  chatOverviewSchema,
   chatSnapshotSchema,
   chatSummarySchema,
   createdChatSchema,
@@ -364,6 +364,7 @@ export function createHostChatClient(
       z.array(chatSummarySchema).parse(await call("chat_linked_to", { link })),
     ticketAgents: async (ticketId) =>
       ticketAgentsSchema.parse(await call("chat_ticket_agents", { ticketId })),
+    dismissTicketWork: (id) => run("chat_dismiss_ticket_work", { id }),
     folderFiles: async (folder, query) =>
       z
         .array(folderFileSchema)

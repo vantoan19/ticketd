@@ -92,7 +92,7 @@
 .board-card-title {
   color: var(--foreground);
   font-size: var(--text-ui);
-  font-weight: 600;
+  font-weight: 400;
   line-height: var(--text-ui-line);
 }
 .board-card-footer,
