@@ -16258,6 +16258,216 @@ test("each Project keeps its own place, and a ticket trashed meanwhile drops out
   );
 });
 
+test("a Plan keeps its Flow view and the ticket open beside it across a visit to the Inbox", async () => {
+  const user = userEvent.setup();
+  const plan = { id: "P-place", name: "Place plan", archived: false };
+  const ticket = bulkTicket(1, { title: "Kept card", plan_id: plan.id });
+  bridge.invoke.mockImplementation(
+    (command: string, args: Record<string, unknown>) => {
+      if (command === "list_plans") return [plan];
+      if (command === "find_tickets") return [ticket];
+      if (command === "show_ticket") return ticket;
+      if (command === "show_plan")
+        return {
+          plan,
+          members: [ticket],
+          documents: [],
+          counts: counted({ todo: 1 }),
+        };
+      if (command === "plan_flow")
+        return planFlowFixture([ticket], [[ticket.reference], [], []]);
+      return bridgeDefault(command, args);
+    },
+  );
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: /^Place plan/ }));
+  await user.click(screen.getByRole("radio", { name: "Flow" }));
+  const card = await screen.findByRole("button", { name: /T-KQ1 Kept card/ });
+  card.focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  await user.click(screen.getByRole("button", { name: /^Inbox/ }));
+  expect(await screen.findByRole("heading", { name: "Inbox" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /^Place plan/ }));
+
+  expect(await screen.findByRole("region", { name: "Plan Flow" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+});
+
+test("a Plan keeps its open ticket across a visit to the Inbox", async () => {
+  const user = userEvent.setup();
+  const plan = { id: "P-open", name: "Open place", archived: false };
+  const ticket = bulkTicket(1, { title: "Kept card", plan_id: plan.id });
+  bridge.invoke.mockImplementation(
+    (command: string, args: Record<string, unknown>) => {
+      if (command === "list_plans") return [plan];
+      if (command === "find_tickets") return [ticket];
+      if (command === "show_ticket") return ticket;
+      if (command === "show_plan")
+        return {
+          plan,
+          members: [ticket],
+          documents: [],
+          counts: counted({ todo: 1 }),
+        };
+      return bridgeDefault(command, args);
+    },
+  );
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: /^Open place/ }));
+  await user.click(screen.getByRole("radio", { name: "List" }));
+  await user.click(await screen.findByRole("button", { name: /Kept card/ }));
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  await user.click(screen.getByRole("button", { name: /^Inbox/ }));
+  expect(await screen.findByRole("heading", { name: "Inbox" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /^Open place/ }));
+
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+});
+
+test("a Plan keeps its Board view across a visit to Files", async () => {
+  const user = userEvent.setup();
+  const plan = { id: "P-board", name: "Board place", archived: false };
+  const ticket = bulkTicket(1, { title: "Board card", plan_id: plan.id });
+  bridge.invoke.mockImplementation(
+    (command: string, args: Record<string, unknown>) => {
+      if (command === "list_plans") return [plan];
+      if (command === "find_tickets") return [ticket];
+      if (command === "show_plan")
+        return {
+          plan,
+          members: [ticket],
+          documents: [],
+          counts: counted({ todo: 1 }),
+        };
+      return bridgeDefault(command, args);
+    },
+  );
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: /^Board place/ }));
+  await user.click(screen.getByRole("radio", { name: "Board" }));
+  expect(
+    screen.getByRole("radio", { name: "Board" }).getAttribute("aria-checked"),
+  ).toBe("true");
+
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  await user.click(screen.getByRole("button", { name: /^Board place/ }));
+
+  expect(
+    screen.getByRole("radio", { name: "Board" }).getAttribute("aria-checked"),
+  ).toBe("true");
+});
+
+test("Chats keeps the open Chat, its unsent draft and the ticket beside it across a visit to Files", async () => {
+  const user = userEvent.setup();
+  await import("@/features/chats/ChatsView");
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const ticket = bulkTicket(1);
+  const link = {
+    kind: "ticket" as const,
+    id: ticket.id,
+    reference: ticket.reference,
+    title: "First",
+    status: "Todo",
+  };
+  const client = createMockChatClient({
+    records: [link],
+    chats: [
+      {
+        chat: chatState({
+          id: "place-chat",
+          title: "Kept Chat",
+          links: [link],
+        }),
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "find_tickets") return [ticket];
+    if (command === "show_ticket") return ticket;
+    return bridgeDefault(command, args);
+  });
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  await user.click(await screen.findByRole("button", { name: "Chats" }));
+  await user.click(await screen.findByRole("button", { name: /^Kept Chat/ }));
+  fireEvent.change(await screen.findByLabelText(/^Message /), {
+    target: { value: "Unsent words" },
+  });
+  await user.click(
+    await screen.findByRole("button", { name: "Open T-KQ1 First" }),
+  );
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  await user.click(screen.getByRole("button", { name: "Chats" }));
+
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  expect(
+    (await screen.findByLabelText(/^Message /)) as HTMLTextAreaElement,
+  ).toHaveProperty("value", "Unsent words");
+});
+
+test("the Inbox keeps its selected entry across a visit to Files", async () => {
+  const user = userEvent.setup();
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "inbox-place",
+          title: "Waiting Chat",
+          activity: "idle",
+        }),
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation((command: string, args?: object) =>
+    command === "inbox" ? [] : bridgeDefault(command, args),
+  );
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  act(() =>
+    client.push("inbox-place", {
+      kind: "request",
+      id: "inbox-place-request",
+      at: "2026-11-16T00:00:00Z",
+      request: "approval",
+      title: "wants to run",
+      command: "npm test",
+      options: [{ id: "allow", label: "Allow once" }],
+      state: "pending",
+      free_text: false,
+    }),
+  );
+  await user.click(await screen.findByRole("button", { name: /^Inbox/ }));
+  await user.click(
+    await screen.findByRole("button", { name: /^Waiting Chat/ }),
+  );
+  expect(
+    await screen.findByRole("heading", { name: "Waiting Chat" }),
+  ).toBeTruthy();
+
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  await user.click(screen.getByRole("button", { name: /^Inbox/ }));
+
+  expect(
+    await screen.findByRole("heading", { name: "Waiting Chat" }),
+  ).toBeTruthy();
+});
+
 test("Files comes back on Recent with its preview open, and a file deleted meanwhile drops out", async () => {
   const user = userEvent.setup();
   const file = {

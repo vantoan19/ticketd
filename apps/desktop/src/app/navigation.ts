@@ -8,7 +8,10 @@ import {
   FILES_PLACE_KEY,
   type FilesPlace,
 } from "@/features/attachments/files-place";
-import type { TicketsPlace } from "@/features/tickets/tickets-place";
+import type {
+  InboxPlace,
+  TicketsPlace,
+} from "@/features/tickets/tickets-place";
 
 /**
  * The shell's navigation module: the one owner of where you are.
@@ -70,6 +73,7 @@ export interface Places {
   /** Files: the sidebar item is named `attachments`. */
   attachments: FilesPlace;
   documents: DocumentsPlace;
+  inbox: InboxPlace;
 }
 
 /**
