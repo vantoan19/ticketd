@@ -345,7 +345,11 @@ export function ChatsView({
         kind: "chat",
         id: request.chatId,
         ...(request.from && { from: request.from }),
-        target: { agent: request.subAgent ?? null, n: chatRequest.n },
+        target: {
+          agent: request.subAgent ?? null,
+          n: chatRequest.n,
+          ...(request.requestId && { requestId: request.requestId }),
+        },
       });
     } else {
       setScope("active");

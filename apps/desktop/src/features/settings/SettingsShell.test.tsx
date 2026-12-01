@@ -168,7 +168,7 @@ test("the nav lists the decided groups and pages in order, with no entry per con
     // Above the groups, with no heading, until it is finished or hidden.
     ["Setup", [expect.stringMatching(/^Set up ticketd \d of 5$/)]],
     ["Preferences", ["Appearance", "Attention"]],
-    ["Workspace", ["Workspace sync", "Files", "Backups & export", "Tags"]],
+    ["Workspace", ["Workspace sync", "Storage", "Backups & export", "Tags"]],
     [
       "AI",
       ["Command line", "Agent skills", "Agents", "Instructions", "Automations"],
@@ -196,7 +196,7 @@ test("every page opens with its title and one job line, and no page says changes
   const jobs: [string, string][] = [
     ["Appearance", "How ticketd looks on this computer."],
     ["Attention", "What reaches your Inbox, and when ticketd notifies you."],
-    ["Files", "Where files you attach to tickets and Documents are kept."],
+    ["Storage", "Local worktrees and attachment storage."],
     [
       "Backups & export",
       "Where this Workspace lives, copies you can go back to, and how to take it with you.",
@@ -257,8 +257,9 @@ test("choosing a page opens only it and moves focus to its title", async () => {
 
 test("the old page names land on the page that replaced them", async () => {
   const landings: [SettingsPageId | string, string][] = [
-    ["attachments", "Files"],
-    ["google-drive", "Files"],
+    ["files", "Storage"],
+    ["attachments", "Storage"],
+    ["google-drive", "Storage"],
     ["location", "Backups & export"],
     ["backups", "Backups & export"],
     ["export", "Backups & export"],

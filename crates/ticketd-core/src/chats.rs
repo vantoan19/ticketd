@@ -7,6 +7,7 @@
 //! delivered or completed one. Nothing here dispatches work.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
@@ -25,6 +26,27 @@ pub use credit::{
     ChatPlannedWrite, ChatPlannedWriteKind, ChatWriteCredit, TicketWriteCredits, TicketWritingAgent,
 };
 mod receipt;
+
+/// The harness and actual folder of the Chat writing through this connection.
+pub(crate) fn origin_chat(
+    connection: &Connection,
+) -> Result<Option<(String, String, bool)>, Error> {
+    let Some((chat_id, _)) = receipt::writer(connection)? else {
+        return Ok(None);
+    };
+    Ok(connection
+        .query_row(
+            "SELECT harness, execution_folder, folder_managed FROM chats WHERE id = ?1",
+            [chat_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?)
+}
+
+pub(crate) mod ticket_work;
+pub use ticket_work::{
+    TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker,
+};
 pub(crate) mod review_handoff;
 pub use review_handoff::{ReviewHandoff, ReviewHandoffUnavailable};
 pub(crate) mod sub_agents;
@@ -2679,12 +2701,54 @@ impl Workspace {
         text: &str,
         files: &[ChatAttachmentContent],
     ) -> Result<Chat, Error> {
+        self.create_chat_for_first_message_at(command_id, chat, picks, text, files, None)
+    }
+
+    /// Creates the Chat and attaches the stable checkout ID in the same transaction.
+    pub fn create_chat_for_first_message_in_worktree(
+        &mut self,
+        command_id: &str,
+        chat: NewChat,
+        picks: ChatStartPicks<'_>,
+        text: &str,
+        files: &[ChatAttachmentContent],
+        worktree_id: Uuid,
+    ) -> Result<Chat, Error> {
+        self.create_chat_for_first_message_at(
+            command_id,
+            chat,
+            picks,
+            text,
+            files,
+            Some(worktree_id),
+        )
+    }
+
+    fn create_chat_for_first_message_at(
+        &mut self,
+        command_id: &str,
+        chat: NewChat,
+        picks: ChatStartPicks<'_>,
+        text: &str,
+        files: &[ChatAttachmentContent],
+        worktree_id: Option<Uuid>,
+    ) -> Result<Chat, Error> {
         let (request, settings_only, legacy) = creation_requests(&chat, picks, text, files);
         self.chat_write(|connection| {
             if let Some(ChatCreationReplay::Exact(chat) | ChatCreationReplay::Legacy(chat)) =
                 replay_chat_creation(connection, command_id, &request, &settings_only, &legacy)?
             {
+                if crate::managed_worktrees::chat_worktree_id(connection, &chat.id)? != worktree_id
+                {
+                    return Err(Error::RequestConflict(command_id.to_owned()));
+                }
                 return Ok(chat);
+            }
+            if worktree_id.is_none() && !chat.folder_managed {
+                crate::managed_worktrees::require_worktree_selection(
+                    connection,
+                    std::path::Path::new(&chat.execution_folder),
+                )?;
             }
             if text.trim().is_empty() && files.is_empty() {
                 return Err(invalid("Chat input must not be empty"));
@@ -2695,8 +2759,20 @@ impl Workspace {
                     file.ensure_fits(limit)?;
                 }
             }
-            create_chat_with_request(connection, Some(command_id), chat, request)
+            let created = create_chat_with_request(connection, Some(command_id), chat, request)?;
+            if let Some(id) = worktree_id {
+                crate::managed_worktrees::attach_chat(connection, &created, id)?;
+            }
+            Ok(created)
         })
+    }
+
+    /// Preflight before allocating an external resource for a first send.
+    pub fn validate_chat_links(&self, links: &[ChatLink]) -> Result<(), Error> {
+        for link in links {
+            ensure_link_target(&self.connection, link)?;
+        }
+        Ok(())
     }
 
     pub fn chat(&self, id: &str) -> Result<Chat, Error> {
@@ -2914,6 +2990,18 @@ impl Workspace {
         if folder.trim().is_empty() {
             return Err(invalid("a Chat needs an execution folder"));
         }
+        if self.chat_worktree_id(id)?.is_some() {
+            let mut chat = self.chat(id)?;
+            chat.execution_folder = folder.to_owned();
+            if !self.chat_execution_folder_available(&chat)? {
+                return Err(crate::managed_worktrees::error(
+                    "restore the original worktree, or choose another folder",
+                ));
+            }
+        }
+        // Folder recovery can also pick a checkout with no prior Chat link.
+        // Hold the shared claim through the write so removal cannot win in between.
+        let _worktree_use = self.acquire_managed_worktree_use(Path::new(folder))?;
         self.update_chat(id, |connection| {
             connection.execute(
                 "UPDATE chats SET execution_folder = ?2, folder_managed = ?3 WHERE id = ?1",
@@ -4047,7 +4135,7 @@ impl Workspace {
                       OR EXISTS (SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = chats.id AND state = 'running')))
                  SELECT DISTINCT t.id, t.reference FROM tickets t WHERE t.id IN (
                      SELECT a.ticket_id FROM activities a JOIN chat_record_writes w ON w.activity_id = a.id
-                     WHERE w.chat_id IN (SELECT id FROM running)
+                     WHERE w.chat_id IN (SELECT id FROM running) AND w.explicit_work = 0
                      UNION
                      SELECT h.ticket_id FROM ticket_history h JOIN chat_record_writes w ON w.history_number = h.number
                      WHERE h.kind = 'status' AND w.chat_id IN (SELECT id FROM running))

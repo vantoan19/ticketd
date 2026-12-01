@@ -29,9 +29,11 @@ mod tag_group_organizing_commands;
 mod ticket_agents;
 mod ticket_credit;
 mod updates;
+mod usage_scheduler;
 mod wake;
 mod webview_report;
 mod workspace_session;
+mod worktree_storage_commands;
 
 use ticketd_core::{
     Activity, ActivityPatch, BackupInspection, BatchOperation, ContextGraph, ContextGraphPage,
@@ -626,6 +628,9 @@ fn document_context_links(
                         source_trashed: false,
                         target_trashed: false,
                         explicit: !spec,
+                        origin: None,
+                        link_origin: None,
+                        target_created_at: None,
                     });
                 }
             }
@@ -1433,6 +1438,13 @@ fn delete_evidence(reference: String, id: String, request_id: String) -> Result<
 fn latest_update(reference: String) -> Result<Option<LatestUpdate>, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| workspace.latest_update(&reference))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn latest_review_report(reference: String) -> Result<Option<LatestUpdate>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.latest_review_report(&reference))
         .map_err(BridgeFailure::from)
 }
 
@@ -3161,6 +3173,7 @@ pub fn run() -> Result<(), tauri::Error> {
             tauri::Manager::manage(app, chat);
             chat_commands::on_notification_click(app.handle());
             chat_commands::watch_overview(app.handle());
+            usage_scheduler::start(app.handle());
             updates::start(app.handle());
             agent_skills::refresh_at_launch();
             publish_source_refresh_activity(app.handle().clone(), coordinator.activity());
@@ -3447,6 +3460,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ticket_document_mentions,
             source_conversation,
             latest_update,
+            latest_review_report,
             activity_feed,
             activity_update_count,
             first_agent_update,
@@ -3490,11 +3504,14 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_mark_read,
             chat_commands::chat_read_through,
             chat_commands::chat_folder_project,
+            chat_commands::chat_worktree_branch_choices,
+            chat_commands::chat_worktree_folders,
             chat_commands::chat_mark_unread,
             chat_commands::chat_set_muted,
             chat_commands::chat_list,
             chat_commands::chat_harnesses,
             chat_commands::chat_harness_usage,
+            chat_commands::chat_harness_usage_cached,
             chat_commands::chat_harness_catalog,
             chat_commands::chat_harness_options,
             chat_commands::chat_harness_skills,
@@ -3507,6 +3524,7 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_export_attachment,
             chat_commands::chat_linked_to,
             chat_commands::chat_ticket_agents,
+            chat_commands::chat_dismiss_ticket_work,
             chat_commands::chat_files,
             chat_commands::chat_step_output,
             chat_commands::chat_remove_queued,
@@ -3530,6 +3548,11 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_suggestions,
             chat_commands::chat_open_file,
             chat_commands::chat_open_folder,
+            worktree_storage_commands::worktree_storage_list,
+            worktree_storage_commands::worktree_storage_measure,
+            worktree_storage_commands::worktree_storage_open_folder,
+            worktree_storage_commands::worktree_storage_preview_removal,
+            worktree_storage_commands::worktree_storage_remove,
             project_icon,
             chat_commands::chat_answer_quit,
             chat_commands::close_keeps_running,

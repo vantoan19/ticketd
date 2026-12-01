@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { listen } from "@tauri-apps/api/event";
 import type { HarnessStatus } from "@/features/chats/client";
 import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
@@ -19,7 +20,13 @@ const harnessUsage = z.object({
   windows: z.array(usageWindow),
 });
 
+const harnessUsageUpdate = z.object({
+  harness_id: z.string().min(1),
+  usage: harnessUsage,
+});
+
 export type HarnessUsage = z.infer<typeof harnessUsage>;
+export type HarnessUsageUpdate = z.infer<typeof harnessUsageUpdate>;
 export type UsageWindow = z.infer<typeof usageWindow>;
 export type UsageReading = {
   binding: string | null;
@@ -43,10 +50,31 @@ export function formatUsageResetTime(reset: number, now: number) {
 }
 
 export const agentUsageClient = {
-  async read(harnessId: string): Promise<HarnessUsage> {
+  async read(
+    harnessId: string,
+    options?: { force?: boolean },
+  ): Promise<HarnessUsage> {
     return harnessUsage.parse(
-      await invoke("chat_harness_usage", { harnessId }),
+      await invoke("chat_harness_usage", {
+        harnessId,
+        force: options?.force ?? false,
+      }),
     );
+  },
+  async cached(): Promise<HarnessUsageUpdate[]> {
+    if (!("__TAURI_INTERNALS__" in window)) return [];
+    return z
+      .array(harnessUsageUpdate)
+      .parse(await invoke("chat_harness_usage_cached"));
+  },
+  async listen(
+    onUpdate: (update: HarnessUsageUpdate) => void,
+  ): Promise<() => void> {
+    if (!("__TAURI_INTERNALS__" in window)) return () => {};
+    return listen("chat-harness-usage", ({ payload }) => {
+      const parsed = harnessUsageUpdate.safeParse(payload);
+      if (parsed.success) onUpdate(parsed.data);
+    });
   },
 };
 
@@ -63,6 +91,7 @@ function bindingOf(agent: HarnessStatus) {
 function complete(
   previous: UsageReading,
   answer: HarnessUsage | null,
+  phase: "done" | "reading" = "done",
 ): UsageReading {
   const observation = previous.observation;
   const confirmed =
@@ -84,7 +113,7 @@ function complete(
   const retained = confirmed && answer.state === "unavailable";
   return {
     ...previous,
-    phase: "done",
+    phase,
     answer,
     observation: usable ? answer : retained ? observation : null,
   };
@@ -97,9 +126,11 @@ type Reader = {
 };
 
 function usageStore() {
-  let visible = false;
+  let configured = false;
   let snapshot: ReadonlyMap<string, UsageReading> = new Map();
   const readers = new Map<string, Reader>();
+  const pendingCached = new Map<string, HarnessUsage>();
+  const pendingLive = new Set<string>();
   const listeners = new Set<() => void>();
 
   function publish(id: string, reader: Reader, state: UsageReading) {
@@ -108,7 +139,7 @@ function usageStore() {
     listeners.forEach((notify) => notify());
   }
 
-  function refresh(id: string) {
+  function request(id: string, force: boolean) {
     const reader = readers.get(id);
     if (!reader?.state.binding || reader.pending?.epoch === reader.epoch)
       return;
@@ -118,7 +149,11 @@ function usageStore() {
     const read = (reader.pending?.read ?? Promise.resolve())
       .then(async () => {
         if (expected !== reader.epoch) return;
-        const answer = await agentUsageClient.read(id).catch(() => null);
+        const answer = await (
+          force
+            ? agentUsageClient.read(id, { force: true })
+            : agentUsageClient.read(id)
+        ).catch(() => null);
         if (expected === reader.epoch)
           publish(id, reader, complete(reader.state, answer));
       })
@@ -135,6 +170,7 @@ function usageStore() {
       return () => void listeners.delete(listener);
     },
     configure(agents: readonly HarnessStatus[], shown: boolean) {
+      if (agents.length > 0) configured = true;
       const bindings = new Map(
         agents.map((agent) => [agent.id, bindingOf(agent)]),
       );
@@ -142,31 +178,59 @@ function usageStore() {
         if (!readers.has(id))
           readers.set(id, { epoch: 0, pending: null, state: idle(null) });
       }
-      const opened = shown && !visible;
-      visible = shown;
       for (const [id, reader] of readers) {
         const binding = bindings.get(id) ?? null;
         const changed = binding !== reader.state.binding;
-        if (changed || (opened && reader.state.phase !== "idle")) {
+        if (changed) {
           reader.epoch++;
-          publish(id, reader, idle(binding));
+          const stashed =
+            binding !== null && reader.state.binding === null
+              ? pendingCached.get(id)
+              : undefined;
+          pendingCached.delete(id);
+          publish(
+            id,
+            reader,
+            stashed ? complete(idle(binding), stashed) : idle(binding),
+          );
         }
-        if (binding !== null && shown && (opened || changed)) refresh(id);
+        if (binding !== null && shown && reader.state.phase === "idle") {
+          request(id, false);
+        }
+      }
+      if (configured) {
+        pendingCached.clear();
+        pendingLive.clear();
       }
     },
-    windowFocused() {
-      for (const [id, reader] of readers) {
-        const binding = reader.state.binding;
-        if (!binding) continue;
-        // A login can change outside ticketd while the window is unfocused.
-        if (reader.state.phase !== "idle") {
-          reader.epoch++;
-          publish(id, reader, idle(binding));
+    hydrate(updates: readonly HarnessUsageUpdate[]) {
+      for (const { harness_id: id, usage } of updates) {
+        const reader = readers.get(id);
+        if (!reader) {
+          if (!configured && !pendingLive.has(id)) pendingCached.set(id, usage);
+          continue;
         }
-        if (visible) refresh(id);
+        if (!reader.state.binding || reader.state.phase !== "idle") continue;
+        publish(id, reader, complete(reader.state, usage));
       }
     },
-    refresh,
+    receive({ harness_id: id, usage }: HarnessUsageUpdate) {
+      const reader = readers.get(id);
+      if (!reader) {
+        if (!configured) {
+          pendingLive.add(id);
+          pendingCached.set(id, usage);
+        }
+        return;
+      }
+      if (!reader.state.binding) return;
+      // Preserve the reading indicator until an explicit caller's force refresh settles.
+      const phase = reader.pending?.epoch === reader.epoch ? "reading" : "done";
+      publish(id, reader, complete(reader.state, usage, phase));
+    },
+    refresh(id: string) {
+      request(id, true);
+    },
   };
 }
 
@@ -180,8 +244,27 @@ export function useAgentUsage(
     store.configure(agents, visible);
   }, [agents, store, visible]);
   useEffect(() => {
-    window.addEventListener("focus", store.windowFocused);
-    return () => window.removeEventListener("focus", store.windowFocused);
+    let active = true;
+    void agentUsageClient
+      .cached()
+      .then((updates) => {
+        if (active && updates.length) store.hydrate(updates);
+      })
+      .catch(() => undefined);
+    let stop: (() => void) | undefined;
+    void agentUsageClient
+      .listen((update) => {
+        if (active) store.receive(update);
+      })
+      .then((unlisten) => {
+        if (active) stop = unlisten;
+        else unlisten();
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      stop?.();
+    };
   }, [store]);
   return {
     reading(agent: HarnessStatus) {

@@ -14,16 +14,22 @@ import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Badge } from "@/components/ui/badge";
 import { HarnessMark } from "@/features/chats/HarnessMark";
-import { rankSchema, type ChatSummary } from "@/features/chats/client";
+import {
+  rankSchema,
+  useChatClient,
+  type ChatSummary,
+} from "@/features/chats/client";
 import { useLinkedChats } from "@/features/chats/use-chats";
 import { useTicketAgents } from "@/features/chats/use-ticket-agents";
 import type { Ticket } from "@/lib/api/client";
+import { describeFailure } from "@/lib/api/describe-failure";
 import { ariaKeyShortcuts } from "@/lib/shortcuts";
 import { useInboxAttention } from "./use-inbox-attention";
 import { useLatestUpdateOf, type TicketState } from "./open-ticket";
 import { AgentContext } from "./ticket-agent-context";
 import {
   agentState,
+  showsTrackedWork,
   useOpenTicketAgentChat,
   useAgentActivityTime,
 } from "./ticket-agent-state";
@@ -40,14 +46,23 @@ function mergeChatSummaries(projected: ChatSummary[], linked: ChatSummary[]) {
     // have the same timestamp, keep the higher-ranked request from either.
     const recency =
       Date.parse(chat.updated_at) - Date.parse(previous.updated_at);
-    if (
+    const useLinked =
       recency > 0 ||
       (!recency &&
         (chat.status.rank === "approval" || chat.status.rank === "question") &&
         rankSchema.options.indexOf(chat.status.rank) <
-          rankSchema.options.indexOf(previous.status.rank))
-    )
-      byId.set(chat.id, chat);
+          rankSchema.options.indexOf(previous.status.rank));
+    byId.set(chat.id, {
+      ...(useLinked ? chat : previous),
+      // The ticket's direct read knows where the Chat's current work belongs,
+      // even when the Inbox projection has the same transcript timestamp.
+      ...(chat.tracked_main_turn !== undefined && {
+        tracked_main_turn: chat.tracked_main_turn,
+      }),
+      ...(chat.legacy_ticket_request !== undefined && {
+        legacy_ticket_request: chat.legacy_ticket_request,
+      }),
+    });
   }
   return [...byId.values()];
 }
@@ -66,6 +81,10 @@ export function TicketAgentSession({
 }) {
   const ticket = record.value === undefined ? preview : record.value;
   const { show } = useStatusLine();
+  const client = useChatClient();
+  const [dismissals, setDismissals] = useState<
+    { id: string; reference: string | undefined }[]
+  >([]);
   const selection = useMemo(() => ({ reference: selected }), [selected]);
   const currentSelection = useRef<typeof selection | null>(null);
   const dismissUnknownAnswer = useRef<(() => void) | void>(undefined);
@@ -109,7 +128,30 @@ export function TicketAgentSession({
     ) ?? [];
   const chats = mergeChatSummaries(projected, linked);
   const now = useAgentActivityTime(chats);
-  const state = agentState(chats, agents ?? [], now);
+  const state = agentState(
+    chats,
+    agents?.filter(
+      (agent) => !dismissals.some(({ id }) => id === agent.work?.id),
+    ) ?? [],
+    now,
+  );
+  async function dismissWork(id: string) {
+    try {
+      await client.dismissTicketWork(id);
+      if (currentSelection.current !== selection) return false;
+      setDismissals((previous) => [...previous, { id, reference }]);
+      return true;
+    } catch (error) {
+      if (currentSelection.current === selection) {
+        const failure = describeFailure(error, "dismiss interrupted work");
+        show({
+          tone: "error",
+          message: `${failure.title}. ${failure.sentence}`,
+        });
+      }
+      return false;
+    }
+  }
   const [opening, setOpening] = useState<{
     reference: string | undefined;
     withCard: boolean | null;
@@ -144,6 +186,10 @@ export function TicketAgentSession({
         ready,
         openedWithCard: sameOpening ? opening.withCard : null,
         state,
+        dismissWork,
+        dismissedWork: dismissals.some(
+          (dismissal) => dismissal.reference === reference,
+        ),
         reportUnknownAnswer,
         update:
           latest.value === undefined
@@ -161,7 +207,8 @@ export function TicketAgentHeader({ reference }: { reference: string }) {
   const showingCue =
     agent?.ready &&
     agent.openedWithCard === false &&
-    agent.reference === reference;
+    agent.reference === reference &&
+    !showsTrackedWork(agent.state);
   const state =
     showingCue &&
     (agent.state?.kind === "working" || agent.state?.kind === "request")

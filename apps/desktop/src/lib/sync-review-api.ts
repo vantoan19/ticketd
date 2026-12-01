@@ -21,6 +21,7 @@ const recordKindSchema = z.enum([
   "ticket_tag_layout",
   "ticket_tag_appearance",
   "attachment_tags",
+  "record_origin",
 ]);
 export type RecordKind = z.infer<typeof recordKindSchema>;
 export type VersionedKind = "ticket" | "document";

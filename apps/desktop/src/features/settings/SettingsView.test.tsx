@@ -1,18 +1,22 @@
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
 import { SettingsView } from "@/features/settings/SettingsView";
 import { loadPreferences } from "@/lib/preferences";
 import { workspaceClient } from "@/lib/api/workspace";
 import { cliClient } from "@/lib/api/cli";
+import { formatDateTime } from "@/lib/format";
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi
     .fn()
@@ -118,13 +122,15 @@ test("a page opens at its top, not where the previous page was scrolled", () => 
   expect(scroller.scrollTop).toBe(0);
 });
 
-test("the removed Google Drive page opens Files, where Drive is chosen for new uploads", () => {
+test("the removed Google Drive page opens Storage for new attachments", () => {
   render(<SettingsView selected="google-drive" onRestore={async () => {}} />);
-  expect(screen.getByRole("heading", { level: 1, name: "Files" })).toBeTruthy();
+  expect(
+    screen.getByRole("heading", { level: 1, name: "Storage" }),
+  ).toBeTruthy();
   expect(screen.queryByRole("region", { name: "Appearance" })).toBeNull();
 });
 
-test("Workspace sync opens as its own page, apart from Files", () => {
+test("Workspace sync opens as its own page, apart from Storage", () => {
   render(<SettingsView selected="workspace-sync" onRestore={async () => {}} />);
   expect(
     screen.getByRole("heading", { level: 1, name: "Workspace sync" }),
@@ -216,4 +222,569 @@ test("Location, Backups and Export are one page in that order", async () => {
         ["Location", "Restore points", "Export"].includes(text ?? ""),
       ),
   ).toEqual(["Location", "Restore points", "Export"]);
+});
+
+test("Storage compares owned worktrees and opens a checkout folder", async () => {
+  const fast = "57cbd258-751d-414b-b381-3ff3bf4311a3";
+  const big = "2c151da4-6ab4-4a43-8c8c-6ae5aadb7ece";
+  const missing = "3ae0f40c-aa9c-4ca0-8178-5c6d20787ce7";
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "worktree_storage_list":
+        return [
+          {
+            id: fast,
+            path: "/workspace/fast",
+            branch: "recent-edit",
+            availability: "available",
+            project_name: "Current",
+            project_archived: false,
+            in_use: null,
+          },
+          {
+            id: big,
+            path: "/workspace/big",
+            branch: "ticketd/large-build",
+            availability: "available",
+            project_name: "Example",
+            project_archived: true,
+            in_use: false,
+          },
+          {
+            id: missing,
+            path: "/workspace/moved",
+            branch: "moved-work",
+            availability: "moved",
+            project_name: "Example",
+            project_archived: false,
+            in_use: null,
+          },
+        ];
+      case "worktree_storage_measure":
+        return [
+          {
+            id: fast,
+            measurement: {
+              size_bytes: 12,
+              size_complete: true,
+              edit_complete: true,
+              last_file_edit: "2026-11-27T15:10:00Z",
+            },
+          },
+          {
+            id: big,
+            measurement: {
+              size_bytes: 1039,
+              size_complete: true,
+              edit_complete: true,
+              last_file_edit: "2026-11-25T15:10:00Z",
+            },
+          },
+        ];
+      case "attachment_upload_destination":
+        return { kind: "local" };
+      default:
+        return undefined;
+    }
+  });
+  render(<SettingsView selected="files" onRestore={async () => {}} />);
+  const table = await screen.findByRole("table", { name: "Worktrees" });
+  await within(table).findByText("1.0 KB");
+  const rows = () => within(table).getAllByRole("row").slice(1);
+  expect(rows()[0]?.textContent).toContain("large-build");
+  expect(rows()[0]?.textContent).toContain("Archived");
+  expect(rows()[1]?.textContent).toContain("12 B");
+  expect(rows()[1]?.textContent).toContain("Usage unknown");
+
+  const tooltipOnFocus = async (element: HTMLElement, text: string) => {
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => element.focus());
+    expect(document.activeElement).toBe(element);
+    expect((await screen.findByRole("tooltip")).textContent).toBe(text);
+    act(() => element.blur());
+  };
+  const name = within(table).getByText("large-build");
+  fireEvent.keyDown(document.body, { key: "Tab" });
+  act(() => name.focus());
+  const identity = await screen.findByRole("tooltip");
+  expect(within(identity).getByText("ticketd/large-build")).toBeTruthy();
+  expect(within(identity).getByText("/workspace/big")).toBeTruthy();
+  act(() => name.blur());
+  await tooltipOnFocus(
+    within(table).getByText("1.0 KB"),
+    `${(1039).toLocaleString()} bytes`,
+  );
+  const exactDate = "2026-11-25T15:10:00Z";
+  const time = table.querySelector<HTMLElement>(
+    `time[datetime="${exactDate}"]`,
+  );
+  expect(time).not.toBeNull();
+  expect(time?.tabIndex).toBe(0);
+  if (time) await tooltipOnFocus(time, formatDateTime(exactDate));
+  fireEvent.click(
+    within(table).getByRole("button", { name: "Last file edit" }),
+  );
+  expect(rows()[0]?.textContent).toContain("recent-edit");
+  expect(
+    within(table)
+      .getByRole("columnheader", { name: "Last file edit" })
+      .getAttribute("aria-sort"),
+  ).toBe("descending");
+  fireEvent.keyDown(
+    within(table).getByRole("button", { name: "Actions for recent-edit" }),
+    { key: "Enter" },
+  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Open folder" }));
+  expect(invoke).toHaveBeenCalledWith("worktree_storage_open_folder", {
+    id: fast,
+  });
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  fireEvent.keyDown(
+    within(table).getByRole("button", { name: "Actions for moved-work" }),
+    { key: "Enter" },
+  );
+  const disabled = await screen.findByRole("menuitem", {
+    name: /^Open folder/,
+  });
+  expect(disabled.getAttribute("aria-disabled")).toBe("true");
+  expect(within(disabled).getByText("Folder moved")).toBeTruthy();
+});
+
+test("Storage keeps last readings during a refresh and identifies incomplete results", async () => {
+  const older = "dff916c7-75c3-4311-8a22-6f301c765c97";
+  const newPartial = "2cf7a779-96fb-4845-b9e3-704dcba422c4";
+  const entries = [
+    {
+      id: older,
+      path: "/workspace/older",
+      branch: "cached",
+      availability: "available",
+      project_name: "Example",
+      project_archived: false,
+      in_use: false,
+    },
+    {
+      id: newPartial,
+      path: "/workspace/partial",
+      branch: "partial",
+      availability: "available",
+      project_name: "Example",
+      project_archived: false,
+      in_use: false,
+    },
+  ];
+  let finishRefresh: (result: unknown) => void = () => {};
+  const refresh = new Promise((resolve) => {
+    finishRefresh = resolve;
+  });
+  let read = 0;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "worktree_storage_list":
+        return entries;
+      case "worktree_storage_measure":
+        if (read++ > 0) return refresh;
+        return [
+          {
+            id: older,
+            measurement: {
+              size_bytes: 24,
+              size_complete: true,
+              edit_complete: true,
+              last_file_edit: "2026-11-25T15:10:00Z",
+            },
+          },
+          {
+            id: newPartial,
+            measurement: {
+              size_bytes: null,
+              size_complete: false,
+              edit_complete: false,
+              last_file_edit: null,
+            },
+          },
+        ];
+      case "attachment_upload_destination":
+        return { kind: "local" };
+      default:
+        return undefined;
+    }
+  });
+
+  render(<SettingsView selected="files" onRestore={async () => {}} />);
+  const table = await screen.findByRole("table", { name: "Worktrees" });
+  expect(await within(table).findByText("24 B")).toBeTruthy();
+  expect(
+    await within(table).findByText("Example · Measurement unavailable"),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh worktrees" }));
+  expect(screen.getByText("Measuring worktrees…")).toBeTruthy();
+  expect(within(table).getByText("24 B")).toBeTruthy();
+  await act(async () =>
+    finishRefresh(
+      [older, newPartial].map((id) => ({
+        id,
+        measurement: {
+          size_bytes: 50,
+          size_complete: false,
+          edit_complete: false,
+          last_file_edit: null,
+        },
+      })),
+    ),
+  );
+  expect(
+    await within(table).findByText("Example · Previous reading"),
+  ).toBeTruthy();
+  expect(within(table).getByText("24 B")).toBeTruthy();
+  expect(within(table).getByText("≥ 50 B")).toBeTruthy();
+  expect(screen.queryByText("Measuring worktrees…")).toBeNull();
+});
+
+test("Storage keeps each complete reading when other measurements fail", async () => {
+  const id = "ea4f838b-f1be-4e58-adf9-b19747f2706c";
+  const firstEdit = "2026-11-25T15:10:00Z";
+  const latestEdit = "2026-11-26T11:30:00Z";
+  const results = [
+    {
+      size_bytes: 24,
+      size_complete: true,
+      edit_complete: true,
+      last_file_edit: firstEdit,
+    },
+    {
+      size_bytes: 100,
+      size_complete: true,
+      edit_complete: false,
+      last_file_edit: null,
+    },
+    {
+      size_bytes: 50,
+      size_complete: false,
+      edit_complete: true,
+      last_file_edit: latestEdit,
+    },
+  ];
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "worktree_storage_list":
+        return [
+          {
+            id,
+            path: "/workspace/cache",
+            branch: "readings",
+            availability: "available",
+            project_name: "Example",
+            project_archived: false,
+            in_use: false,
+          },
+        ];
+      case "worktree_storage_measure": {
+        const measurement = results.shift();
+        if (!measurement) throw new Error("Could not read the checkout");
+        return [{ id, measurement }];
+      }
+      case "attachment_upload_destination":
+        return { kind: "local" };
+      default:
+        return undefined;
+    }
+  });
+
+  render(<SettingsView selected="files" onRestore={async () => {}} />);
+  const row = await screen.findByRole("row", { name: /^readings/ });
+  await within(row).findByText("24 B");
+  const refresh = () =>
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: "Refresh worktrees",
+    });
+  const measure = async () => {
+    fireEvent.click(refresh());
+    await waitFor(() => expect(refresh().disabled).toBe(false));
+  };
+
+  await measure();
+  expect(within(row).getByText("100 B")).toBeTruthy();
+  expect(row.querySelector("time")?.dateTime).toBe(firstEdit);
+  await measure();
+  expect(within(row).getByText("100 B")).toBeTruthy();
+  expect(row.querySelector("time")?.dateTime).toBe(latestEdit);
+
+  await measure();
+  expect(screen.getByText("Couldn't measure worktree storage.")).toBeTruthy();
+  expect(within(row).getByText("Example · Previous reading")).toBeTruthy();
+  expect(within(row).getByText("100 B")).toBeTruthy();
+  expect(row.querySelector("time")?.dateTime).toBe(latestEdit);
+});
+
+test("Storage clears ignored-file approval when removal needs a fresh review", async () => {
+  const id = "6289da21-5cd1-4399-aace-a46d227b1a97";
+  const next = "81356447-c853-42e4-abcb-48e66bd82ba9";
+  const path = "/workspace/long worktree folder/cleanup";
+  let previews = 0;
+  let attempts = 0;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "worktree_storage_list":
+        return [
+          {
+            id,
+            path,
+            branch: "cleanup",
+            availability: "available",
+            project_name: "Example",
+            project_archived: false,
+            in_use: false,
+          },
+          {
+            id: next,
+            path: "/workspace/next",
+            branch: "next",
+            availability: "available",
+            project_name: "Example",
+            project_archived: false,
+            in_use: false,
+          },
+        ];
+      case "worktree_storage_measure":
+        return [];
+      case "worktree_storage_preview_removal":
+        return {
+          path,
+          branch: "cleanup",
+          commit: "324fcc2",
+          size_bytes: 21,
+          clean: true,
+          ignored_paths: [previews === 0 ? ".env.local" : "dist/"],
+          related_chats: [],
+          blocker: null,
+          review: `review-${++previews}`,
+        };
+      case "worktree_storage_remove":
+        return ++attempts === 1
+          ? { kind: "review_again" }
+          : { kind: "removed", branch: "cleanup" };
+      case "attachment_upload_destination":
+        return { kind: "local" };
+      default:
+        return undefined;
+    }
+  });
+  render(<SettingsView selected="files" onRestore={async () => {}} />);
+  const trigger = await screen.findByRole("button", {
+    name: "Actions for cleanup",
+  });
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Review removal…" }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByText(".env.local");
+  expect(within(dialog).getByText(path)).toBeTruthy();
+  expect(within(dialog).getByText("21 B")).toBeTruthy();
+  expect(document.activeElement).toBe(
+    within(dialog).getByRole("button", { name: "Cancel" }),
+  );
+  const remove = () =>
+    within(dialog).getByRole<HTMLButtonElement>("button", {
+      name: "Remove worktree",
+    });
+  const acknowledge = () =>
+    within(dialog).getByRole<HTMLInputElement>("checkbox", {
+      name: "Delete these ignored files",
+    });
+  expect(remove().disabled).toBe(true);
+  fireEvent.click(acknowledge());
+  fireEvent.click(remove());
+  await within(dialog).findByText(/The checkout changed/);
+  expect(within(dialog).queryByText("Clean working tree")).toBeNull();
+  expect(within(dialog).queryByText("21 B")).toBeNull();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Review again" }));
+  await within(dialog).findByText("dist/");
+  expect(acknowledge().checked).toBe(false);
+  expect(remove().disabled).toBe(true);
+  fireEvent.click(acknowledge());
+  fireEvent.click(remove());
+  await screen.findByText("Removed cleanup. Branch kept.");
+  expect(invoke).toHaveBeenLastCalledWith("worktree_storage_remove", {
+    id,
+    review: "review-2",
+    acknowledgeIgnored: true,
+  });
+  expect(
+    screen.queryByRole("button", { name: "Actions for cleanup" }),
+  ).toBeNull();
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Actions for next" }),
+    ),
+  );
+});
+
+test("Storage explains active use and retries a Git refusal after a fresh review", async () => {
+  const id = "0af60176-5fdc-4b8e-9dd3-df0ade0094dd";
+  let inUse = true;
+  let previews = 0;
+  let attempts = 0;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "worktree_storage_list":
+        return [
+          {
+            id,
+            path: "/workspace/cleanup",
+            branch: "cleanup",
+            availability: "available",
+            project_name: "Example",
+            project_archived: false,
+            in_use: true,
+          },
+        ];
+      case "worktree_storage_measure":
+        return [];
+      case "worktree_storage_preview_removal":
+        return {
+          path: "/workspace/cleanup",
+          branch: "cleanup",
+          commit: "324fcc2",
+          size_bytes: 21,
+          clean: true,
+          ignored_paths: inUse ? ["dist/"] : [],
+          related_chats: ["Review the rollout"],
+          blocker: inUse ? "active_use" : null,
+          review: inUse ? null : `preview-${++previews}`,
+        };
+      case "worktree_storage_remove":
+        return ++attempts === 1
+          ? { kind: "git_refused", details: "Permission denied by Git fixture" }
+          : { kind: "removed", branch: "cleanup" };
+      case "attachment_upload_destination":
+        return { kind: "local" };
+      default:
+        return undefined;
+    }
+  });
+  render(<SettingsView selected="files" onRestore={async () => {}} />);
+  await screen.findByText("Example · In use");
+  const trigger = screen.getByRole("button", { name: "Actions for cleanup" });
+  async function openReview() {
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Review removal…" }),
+    );
+    return screen.findByRole("dialog");
+  }
+
+  let dialog = await openReview();
+  await within(dialog).findByText(
+    /A Chat or Automation is using this worktree/,
+  );
+  expect(within(dialog).getByText("Review the rollout")).toBeTruthy();
+  expect(within(dialog).getByText("dist/")).toBeTruthy();
+  expect(
+    within(dialog).queryByText("Ignored files will be deleted"),
+  ).toBeNull();
+  expect(within(dialog).queryByRole("checkbox")).toBeNull();
+  expect(
+    within(dialog).queryByRole("button", { name: "Remove worktree" }),
+  ).toBeNull();
+  fireEvent.keyDown(within(dialog).getByRole("button", { name: "Close" }), {
+    key: "Escape",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+
+  inUse = false;
+  dialog = await openReview();
+  fireEvent.click(
+    await within(dialog).findByRole("button", { name: "Remove worktree" }),
+  );
+  await within(dialog).findByText("Couldn’t remove the worktree");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Details" }));
+  expect(
+    within(dialog).getByText("Permission denied by Git fixture"),
+  ).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Review again" }));
+  fireEvent.click(
+    await within(dialog).findByRole("button", { name: "Remove worktree" }),
+  );
+  await screen.findByText("Removed cleanup. Branch kept.");
+  expect(invoke).toHaveBeenLastCalledWith("worktree_storage_remove", {
+    id,
+    review: "preview-2",
+    acknowledgeIgnored: false,
+  });
+  const empty = screen.getByText("No worktrees yet.");
+  await waitFor(() =>
+    expect(document.activeElement?.contains(empty)).toBe(true),
+  );
+});
+
+test("Storage checks a partially removed checkout after its remaining files are moved", async () => {
+  const id = "bdd28079-9362-451b-bd97-9a92064236b2";
+  const path = "/workspace/cleanup";
+  let blocker: "partial_removal" | "removed" | null = null;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "worktree_storage_list":
+        return [
+          {
+            id,
+            path,
+            branch: "cleanup",
+            availability: "available",
+            project_name: "Example",
+            project_archived: false,
+            in_use: false,
+          },
+        ];
+      case "worktree_storage_measure":
+        return [];
+      case "worktree_storage_preview_removal":
+        return {
+          path,
+          branch: "cleanup",
+          commit: null,
+          size_bytes: null,
+          clean: null,
+          ignored_paths: [],
+          related_chats: [],
+          blocker,
+          review: blocker === null ? "preview" : null,
+        };
+      case "worktree_storage_remove":
+        blocker = "partial_removal";
+        return { kind: "partial_removal", details: "Permission denied" };
+      case "attachment_upload_destination":
+        return { kind: "local" };
+      default:
+        return undefined;
+    }
+  });
+  render(<SettingsView selected="files" onRestore={async () => {}} />);
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "Actions for cleanup" }),
+    { key: "Enter" },
+  );
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Review removal…" }),
+  );
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.click(
+    await dialog.findByRole("button", { name: "Remove worktree" }),
+  );
+  await dialog.findByText("Files remain in the checkout folder");
+  fireEvent.click(dialog.getByRole("button", { name: "Check folder again" }));
+  await dialog.findByText(/move the folder to a safe location/);
+  expect(dialog.queryByRole("button", { name: "Remove worktree" })).toBeNull();
+
+  blocker = "removed";
+  fireEvent.click(dialog.getByRole("button", { name: "Check folder again" }));
+  await screen.findByText("Removed cleanup. Branch kept.");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "worktree_storage_remove"),
+  ).toHaveLength(1);
 });

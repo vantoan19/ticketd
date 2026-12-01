@@ -143,6 +143,18 @@ fn attachment_preview_backups_inspect_and_restore_with_their_chat_data() {
         let backup = dir.path().join(format!("preview-{version}.sqlite3"));
         std::fs::copy(&source, &backup).unwrap();
         let fixture = Connection::open(&backup).unwrap();
+        fixture
+            .execute_batch(
+                "DROP VIEW visible_ticket_history;
+                 DROP VIEW portable_record_origins;
+                 DROP INDEX history_by_origin;
+                 DROP TABLE record_origins;
+                 DROP TABLE ticket_work_attempts;
+                 ALTER TABLE ticket_history DROP COLUMN sync_snapshot;
+                 ALTER TABLE ticket_history DROP COLUMN origin_id;
+                 ALTER TABLE chat_record_writes DROP COLUMN explicit_work;",
+            )
+            .unwrap();
         old_workspace::remove_ticket_tag_group_schema(&fixture).unwrap();
         old_workspace::remove_chat_custom_title(&fixture).unwrap();
         old_workspace::remove_github_integration(&fixture);

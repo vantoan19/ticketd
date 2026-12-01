@@ -285,7 +285,10 @@ async fn tagging_a_ticket_runs_the_agent_as_a_chat_owned_by_the_run() {
     assert_eq!(opens.len(), 1);
     let run = f.runs().remove(0);
     assert_eq!(run.status, AutomationRunStatus::Running);
-    assert_eq!(opens[0].working_directory, f.folder);
+    assert_eq!(
+        opens[0].working_directory.canonicalize().unwrap(),
+        f.folder.canonicalize().unwrap()
+    );
     let unattended = opens[0].unattended.clone().unwrap();
     assert_eq!(unattended.run_id, run.id);
     assert_eq!(unattended.model.as_deref(), Some("gpt-test"));
@@ -344,7 +347,10 @@ async fn either_harness_is_told_the_steps_folder_and_the_cli() {
         f.agent_working().await;
 
         let open = f.fake.opens().remove(0);
-        assert_eq!(open.working_directory, f.folder);
+        assert_eq!(
+            open.working_directory.canonicalize().unwrap(),
+            f.folder.canonicalize().unwrap()
+        );
         let unattended = open.unattended.unwrap();
         assert!(!unattended.tools.edit_files);
         assert_eq!(open.ticketd_cli, ticketd_chat_host::cli::executable());

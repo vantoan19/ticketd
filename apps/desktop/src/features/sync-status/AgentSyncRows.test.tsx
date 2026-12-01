@@ -17,13 +17,20 @@ import { agentSkillsClient } from "@/lib/api/agent-skills";
 import { workspaceClient } from "@/lib/api/workspace";
 import { SettingsStateContext } from "@/features/settings/use-settings-state";
 import { SidebarSyncStatus } from "./SidebarSyncStatus";
-import { agentUsageClient, type HarnessUsage } from "./agent-usage";
+import {
+  agentUsageClient,
+  type HarnessUsage,
+  type HarnessUsageUpdate,
+} from "./agent-usage";
 
 vi.mock("@/lib/api/agent-skills", () => ({
   agentSkillsClient: { install: vi.fn() },
 }));
 
 const read = vi.spyOn(agentUsageClient, "read");
+const cached = vi.spyOn(agentUsageClient, "cached");
+const listenUsage = vi.spyOn(agentUsageClient, "listen");
+let emitUsageUpdate: ((update: HarnessUsageUpdate) => void) | null = null;
 const openSettings = vi.fn();
 const refreshIndicators = vi.fn();
 const readUsage = (percent: number): HarnessUsage => ({
@@ -43,6 +50,14 @@ const readUsage = (percent: number): HarnessUsage => ({
 
 beforeEach(() => {
   read.mockReset();
+  cached.mockReset().mockResolvedValue([]);
+  emitUsageUpdate = null;
+  listenUsage.mockReset().mockImplementation(async (onUpdate) => {
+    emitUsageUpdate = onUpdate;
+    return () => {
+      if (emitUsageUpdate === onUpdate) emitUsageUpdate = null;
+    };
+  });
   vi.spyOn(workspaceClient, "restorePoints").mockResolvedValue({
     points: [],
     total_bytes: 0,
@@ -189,28 +204,30 @@ test("keeps the skill fix while usage is unavailable and skips refresh for Antig
   ).toBeNull();
 });
 
-test("drops an in-flight reading when the window regains focus and checks the new account", async () => {
+test("drops an in-flight reading when readiness changes on focus and checks the new account", async () => {
+  const client = mockAgents();
   let settleFirst!: (value: HarnessUsage) => void;
   read.mockReturnValueOnce(
     new Promise((resolve) => {
       settleFirst = resolve;
     }),
   );
-  read.mockResolvedValueOnce({
-    state: "signed_out",
-    plan: null,
-    account: null,
-    read_at: null,
-    windows: [],
-  });
-  const row = await openPopup();
+  const row = await openPopup("installed", client);
   expect(await screen.findByText("Reading usage…")).toBeTruthy();
   await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+
+  client.setHarnesses([
+    {
+      id: "codex",
+      name: "Codex",
+      supports_usage: true,
+      status: "not_signed_in",
+    },
+  ]);
   fireEvent.focus(window);
-  expect(read).toHaveBeenCalledTimes(1);
-  await act(async () => settleFirst(readUsage(100)));
   expect(await screen.findByText("Signed out")).toBeTruthy();
-  expect(read).toHaveBeenCalledTimes(2);
+  await act(async () => settleFirst(readUsage(100)));
+  expect(read).toHaveBeenCalledTimes(1);
   expect(screen.queryByText("Limit reached")).toBeNull();
   fireEvent.click(row, { detail: 1 });
   expect(screen.queryByText("sam@example.com")).toBeNull();
@@ -355,36 +372,210 @@ test("a failed refresh can retain the most recent limit for a confirmed account"
   expect(card.getByRole("progressbar", { name: "Weekly" })).toBeTruthy();
 });
 
-test("regaining focus hides a prior account and waits for the new usage read", async () => {
-  read.mockResolvedValueOnce({ ...readUsage(100), identity: "workspace-a" });
-  let confirm!: (usage: HarnessUsage) => void;
+test("reopening the popup and refocusing reuse cached usage, while Refresh forces a fresh read", async () => {
+  read.mockResolvedValueOnce({ ...readUsage(72), identity: "workspace-a" });
+  read.mockResolvedValueOnce({ ...readUsage(85), identity: "workspace-a" });
+  const row = await openPopup();
+  expect(await screen.findByText("72% used")).toBeTruthy();
+  expect(read).toHaveBeenCalledExactlyOnceWith("codex");
+
+  // Refocusing does not wipe cached usage or re-read when binding is unchanged.
+  fireEvent.focus(window);
+  expect(screen.getByText("72% used")).toBeTruthy();
+  expect(screen.queryByText("Reading usage…")).toBeNull();
+  expect(read).toHaveBeenCalledTimes(1);
+
+  // Closing and reopening shows cached usage immediately without another read.
+  const trigger = screen.getByRole("button", { name: /Sync status/ });
+  fireEvent.click(trigger);
+  fireEvent.click(trigger);
+  expect(await screen.findByText("72% used")).toBeTruthy();
+  expect(read).toHaveBeenCalledTimes(1);
+
+  // Clicking Refresh forces a fresh probe with `{ force: true }`.
+  fireEvent.click(row, { detail: 1 });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh Codex usage" }));
+  expect(await screen.findByText("85% used")).toBeTruthy();
+  expect(read).toHaveBeenNthCalledWith(2, "codex", { force: true });
+});
+
+test("pushed host usage updates the sidebar attention state before opening and updates open cards without flashing", async () => {
+  const client = mockAgents();
+  render(
+    <ChatClientContext value={client}>
+      <SettingsNavigation value={openSettings}>
+        <SettingsStateContext.Provider
+          value={{
+            query: "",
+            setQuery: () => {},
+            openPage: openSettings,
+            needsSetup: {},
+            refreshIndicators,
+            agentSkills: [],
+          }}
+        >
+          <SidebarSyncStatus />
+        </SettingsStateContext.Provider>
+      </SettingsNavigation>
+    </ChatClientContext>,
+    { wrapper: RestorePointsProvider },
+  );
+  await waitFor(() => expect(emitUsageUpdate).not.toBeNull());
+
+  // Background push while popup is closed flags attention on the sidebar trigger.
+  await act(async () => {
+    emitUsageUpdate?.({
+      harness_id: "codex",
+      usage: { ...readUsage(84), identity: "workspace-a" },
+    });
+  });
+  expect(
+    screen.getByRole("button", { name: /Sync status: 1 thing needs you/ }),
+  ).toBeTruthy();
+
+  // Opening the popup renders the pushed value immediately without calling read.
+  fireEvent.click(
+    screen.getByRole("button", { name: /Sync status: 1 thing needs you/ }),
+  );
+  expect(await screen.findByText("84% used")).toBeTruthy();
+  expect(read).not.toHaveBeenCalled();
+
+  // Another pushed update refreshes the open popup smoothly in place.
+  await act(async () => {
+    emitUsageUpdate?.({
+      harness_id: "codex",
+      usage: { ...readUsage(55), identity: "workspace-a" },
+    });
+  });
+  expect(await screen.findByText("55% used")).toBeTruthy();
+  expect(screen.queryByText("Reading usage…")).toBeNull();
+});
+
+test("keeps the reading state active if a background push settles before a manual force refresh completes", async () => {
+  read.mockResolvedValueOnce({ ...readUsage(60), identity: "workspace-a" });
+  let resolveForced!: (usage: HarnessUsage) => void;
   read.mockReturnValueOnce(
     new Promise((resolve) => {
-      confirm = resolve;
+      resolveForced = resolve;
     }),
   );
   const row = await openPopup();
-  expect(await screen.findByText("Limit reached")).toBeTruthy();
+  expect(await screen.findByText("60% used")).toBeTruthy();
   fireEvent.click(row, { detail: 1 });
   const card = within(screen.getByRole("region", { name: "Codex details" }));
-  expect(card.getByText("sam@example.com")).toBeTruthy();
 
-  fireEvent.focus(window);
-  expect(card.queryByText("sam@example.com")).toBeNull();
-  expect(card.queryByRole("progressbar")).toBeNull();
-  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh Codex usage" }));
+  expect(card.getByText(/reading usage/i)).toBeTruthy();
+
+  // An in-flight automatic probe settles first and pushes an update, while force refresh is still pending.
+  await act(async () => {
+    emitUsageUpdate?.({
+      harness_id: "codex",
+      usage: { ...readUsage(65), identity: "workspace-a" },
+    });
+  });
+  expect(card.getByText(/reading usage/i)).toBeTruthy();
+  expect(screen.getByText("65% used")).toBeTruthy();
+
+  // Once the forced read completes, the spinner clears with the post-click observation.
   await act(async () =>
-    confirm({
-      state: "unavailable",
-      account: null,
-      plan: null,
-      read_at: null,
-      windows: [],
+    resolveForced({ ...readUsage(70), identity: "workspace-a" }),
+  );
+  expect(await screen.findByText("70% used")).toBeTruthy();
+  expect(card.queryByText(/reading usage/i)).toBeNull();
+});
+
+test("hydrates already-cached backend usage even when cached() resolves before harness checks finish", async () => {
+  cached.mockResolvedValueOnce([
+    {
+      harness_id: "codex",
+      usage: { ...readUsage(88), identity: "workspace-a" },
+    },
+  ]);
+  await openPopup();
+  expect(await screen.findByText("88% used")).toBeTruthy();
+  expect(read).not.toHaveBeenCalled();
+});
+
+test("keeps a live usage push when an older cached() snapshot resolves afterward before configuration", async () => {
+  const client = mockAgents();
+  let resolveHarnesses!: (
+    harnesses: Awaited<ReturnType<typeof client.harnesses>>,
+  ) => void;
+  vi.spyOn(client, "harnesses").mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveHarnesses = resolve;
     }),
   );
-  expect(card.getByText("Usage unavailable")).toBeTruthy();
-  expect(card.queryByText("sam@example.com")).toBeNull();
-  expect(card.queryByText("Plus")).toBeNull();
+  let resolveCached!: (updates: HarnessUsageUpdate[]) => void;
+  cached.mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveCached = resolve;
+    }),
+  );
+  render(
+    <ChatClientContext value={client}>
+      <SettingsNavigation value={openSettings}>
+        <SettingsStateContext.Provider
+          value={{
+            query: "",
+            setQuery: () => {},
+            openPage: openSettings,
+            needsSetup: {},
+            refreshIndicators,
+            agentSkills: [],
+          }}
+        >
+          <SidebarSyncStatus />
+        </SettingsStateContext.Provider>
+      </SettingsNavigation>
+    </ChatClientContext>,
+    { wrapper: RestorePointsProvider },
+  );
+  await waitFor(() => expect(emitUsageUpdate).not.toBeNull());
+
+  // Live update arrives before harnesses() or cached() settle.
+  await act(async () => {
+    emitUsageUpdate?.({
+      harness_id: "codex",
+      usage: { ...readUsage(91), identity: "workspace-a" },
+    });
+  });
+  // Older cached() snapshot resolves afterward and must not clobber the live push.
+  await act(async () => {
+    resolveCached([
+      {
+        harness_id: "codex",
+        usage: { ...readUsage(42), identity: "workspace-a" },
+      },
+    ]);
+  });
+  await act(async () => {
+    resolveHarnesses([
+      {
+        id: "codex",
+        name: "Codex",
+        supports_usage: true,
+        status: "ready",
+        usable: true,
+        word: { word: "Ready", dot: false },
+        problem: null,
+        message: null,
+        command: null,
+        sign_in_command: "codex login",
+        minimum_version: null,
+        help_url: null,
+        path: "/usr/local/bin/codex",
+        version: "1.0.0",
+        mark_id: "codex",
+        sync_status_mark_id: null,
+      },
+    ]);
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: /Sync status/ }));
+  expect(await screen.findByText("91% used")).toBeTruthy();
+  expect(read).not.toHaveBeenCalled();
 });
 
 test("a different known identity clears its predecessor's usage even if the reread fails", async () => {

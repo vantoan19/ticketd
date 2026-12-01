@@ -2534,3 +2534,255 @@ async fn stop_notifies_antigravity_and_cancels_its_unanswered_permission() {
     )));
     opened.runtime.close().await;
 }
+
+#[tokio::test]
+async fn login_probe_distinguishes_signed_in_signed_out_and_unknown() {
+    use crate::LoginState;
+
+    let init_with_list = json!({
+        "protocolVersion": 1,
+        "agentCapabilities": {
+            "sessionCapabilities": { "list": {} }
+        }
+    });
+
+    // Signed in: initialize advertises session/list and session/list succeeds.
+    {
+        let (mut peer, io) = pipes();
+        let probe = runtime::probe_login(io);
+        let (login, ()) = tokio::join!(probe, async {
+            let init = peer.written().await;
+            assert_eq!(init["method"], "initialize");
+            send(
+                &mut peer,
+                &json!({"jsonrpc": "2.0", "id": init["id"], "result": init_with_list}),
+            )
+            .await;
+            let list = peer.written().await;
+            assert_eq!(list["method"], "session/list");
+            send(
+                &mut peer,
+                &json!({"jsonrpc": "2.0", "id": list["id"], "result": {"sessions": []}}),
+            )
+            .await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        });
+        assert_eq!(login, LoginState::SignedIn);
+    }
+
+    // Signed out: session/list returns ACP -32000 "Authentication required".
+    {
+        let (mut peer, io) = pipes();
+        let probe = runtime::probe_login(io);
+        let (login, ()) = tokio::join!(probe, async {
+            let init = peer.written().await;
+            send(
+                &mut peer,
+                &json!({"jsonrpc": "2.0", "id": init["id"], "result": init_with_list}),
+            )
+            .await;
+            let list = peer.written().await;
+            assert_eq!(list["method"], "session/list");
+            send(
+                &mut peer,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": list["id"],
+                    "error": {"code": -32000, "message": "Authentication required"}
+                }),
+            )
+            .await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        });
+        assert_eq!(login, LoginState::SignedOut);
+    }
+
+    // Older ACP without session/list capability stays Unknown without sending session/list.
+    {
+        let (mut peer, io) = pipes();
+        let probe = runtime::probe_login(io);
+        let (login, ()) = tokio::join!(probe, async {
+            let init = peer.written().await;
+            send(
+                &mut peer,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": init["id"],
+                    "result": { "protocolVersion": 1, "agentCapabilities": {} }
+                }),
+            )
+            .await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        });
+        assert_eq!(login, LoginState::Unknown);
+    }
+
+    // Non-auth RPC error stays Unknown.
+    {
+        let (mut peer, io) = pipes();
+        let probe = runtime::probe_login(io);
+        let (login, ()) = tokio::join!(probe, async {
+            let init = peer.written().await;
+            send(
+                &mut peer,
+                &json!({"jsonrpc": "2.0", "id": init["id"], "result": init_with_list}),
+            )
+            .await;
+            let list = peer.written().await;
+            send(
+                &mut peer,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": list["id"],
+                    "error": {"code": -32603, "message": "Internal error"}
+                }),
+            )
+            .await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        });
+        assert_eq!(login, LoginState::Unknown);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn inspection_probes_login_over_acp_with_auto_update_disabled_and_options_skips_it() {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    use crate::{HarnessAdapter, Inspection, LoginState};
+
+    const CHILD: &str = "TICKETD_TEST_ANTIGRAVITY_LOGIN_PROBE";
+    const TEST: &str = "antigravity::tests::inspection_probes_login_over_acp_with_auto_update_disabled_and_options_skips_it";
+    if let Some(marker) = std::env::var_os(CHILD) {
+        let marker = PathBuf::from(marker);
+        let inspection = super::Antigravity.inspect().await;
+        assert!(
+            matches!(
+                &inspection,
+                Inspection::Installed {
+                    version: Some(version),
+                    login: LoginState::SignedIn,
+                    ..
+                } if version == "1.5.20"
+            ),
+            "{inspection:?}"
+        );
+        let acp_calls_before_options = fs::read_to_string(&marker).unwrap_or_default();
+        assert_eq!(acp_calls_before_options, "acp\n");
+
+        let options = super::Antigravity.options().await.unwrap();
+        assert_eq!(options.models.len(), 1);
+        assert_eq!(fs::read_to_string(&marker).unwrap_or_default(), "acp\n");
+        return;
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let executable = directory.path().join("agy");
+    let marker = directory.path().join("acp-calls");
+    fs::write(
+        &executable,
+        r#"#!/bin/sh
+[ "$AGY_CLI_DISABLE_AUTO_UPDATE" = 1 ] || exit 3
+case "$1" in
+  --version)
+    printf '1.5.20\n'
+    ;;
+  models)
+    printf 'gemini-4-neon-high  Gemini 4 Neon (High)\n'
+    ;;
+  acp)
+    printf 'acp\n' >> "$TICKETD_TEST_ANTIGRAVITY_LOGIN_PROBE"
+    while IFS= read -r line; do
+      case "$line" in
+        *'"method":"initialize"'*)
+          printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"list":{}}}}}\n'
+          ;;
+        *'"method":"session/list"'*)
+          printf '{"jsonrpc":"2.0","id":2,"result":{"sessions":[]}}\n'
+          ;;
+      esac
+    done
+    ;;
+  *)
+    exit 2
+    ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&executable, Permissions::from_mode(0o700)).unwrap();
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", TEST])
+        .env("PATH", directory.path())
+        .env("SHELL", "/usr/bin/false")
+        .env("HOME", directory.path())
+        .env(CHILD, &marker)
+        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "0")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelling_login_probe_closes_stdin_and_kills_a_hanging_child() {
+    use std::sync::Arc;
+    use tokio::io::{AsyncBufReadExt, BufReader, duplex};
+    use tokio::sync::Notify;
+
+    use crate::ADAPTER_CLOSE_TIMEOUT;
+    use crate::stdio::{ChildProcess, Io};
+
+    struct HangingChild(Arc<Notify>);
+
+    #[async_trait::async_trait]
+    impl ChildProcess for HangingChild {
+        async fn wait(&mut self) -> Option<i32> {
+            std::future::pending().await
+        }
+
+        async fn kill(&mut self) {
+            self.0.notify_one();
+        }
+    }
+
+    let killed = Arc::new(Notify::new());
+    let (stdin, from_adapter) = duplex(64 * 1024);
+    let (_keep_stdout_open, stdout) = duplex(64 * 1024);
+    let io = Io {
+        stdin: Box::new(stdin),
+        stdout: Box::new(stdout),
+        stderr: None,
+        child: Box::new(HangingChild(Arc::clone(&killed))),
+    };
+
+    let mut from_adapter = BufReader::new(from_adapter);
+    let probe = Box::pin(runtime::probe_login(io));
+    let mut line = String::new();
+    tokio::select! {
+        _ = probe => panic!("probe should wait for initialize reply"),
+        read = from_adapter.read_line(&mut line) => {
+            assert!(read.unwrap() > 0, "initialize frame was sent");
+        }
+    }
+
+    // Dropping the probe future cancels it; stdin closes and the hanging child is killed.
+    line.clear();
+    assert_eq!(from_adapter.read_line(&mut line).await.unwrap(), 0);
+    tokio::time::timeout(
+        ADAPTER_CLOSE_TIMEOUT + Duration::from_secs(1),
+        killed.notified(),
+    )
+    .await
+    .expect("hanging child should be killed after probe cancellation");
+}

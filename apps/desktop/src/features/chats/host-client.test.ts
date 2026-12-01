@@ -4,6 +4,7 @@ import {
   createHostChatClient,
   type HostBridge,
 } from "@/features/chats/host-client";
+import { ticketAgentFixtures } from "@/features/chats/ticket-agent-fixtures";
 import { deferred } from "@/lib/workspace-reads/test-support";
 
 const chat = {
@@ -72,6 +73,24 @@ const opened = (subscription = 7) => ({
 });
 
 describe("the desktop Chat client", () => {
+  it("reads ticket work from the initial Chat overview and its updates", async () => {
+    const counts = { needs_you: 0, unread: 0, app_icon: 0, working: 1 };
+    const agents = ticketAgentFixtures().subAgent;
+    const overview = { ...counts, ticket_agents: [["ticket-a", agents]] };
+    const stub = stubBridge({ chat_overview: overview });
+    const client = createHostChatClient(stub.bridge);
+    expect(await client.overview()).toEqual(overview);
+
+    const seen = vi.fn();
+    const stop = client.subscribeOverview(seen);
+    await Promise.resolve();
+    const moved = { ...counts, ticket_agents: [["ticket-b", agents]] };
+    stub.events.get("chat-overview")?.(moved);
+    expect(seen).toHaveBeenCalledWith(moved);
+    expect(stub.invoke).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
   it("sends the Chat identity and explicit title to the desktop", async () => {
     const stub = stubBridge();
     await createHostChatClient(stub.bridge).rename(
@@ -339,6 +358,40 @@ describe("the desktop Chat client", () => {
 
     const old = createHostChatClient(stubBridge({ chat_create: "c1" }).bridge);
     await expect(old.createChat(input)).rejects.toThrow();
+  });
+
+  it("preserves the checkout in a saved worktree Chat's launch failure", async () => {
+    const client = createHostChatClient(
+      stubBridge({
+        chat_create: {
+          code: "failed",
+          message: "The agent couldn’t start.",
+          prepared_worktree: {
+            id: "0b9a1c4e-0000-4000-8000-000000000001",
+            path: "/worktrees/index-recovery",
+          },
+        },
+      }).bridge,
+    );
+    await expect(
+      client.createChat({
+        command_id: "0b9a1c4e-0000-4000-8000-000000000001",
+        harness_id: "codex",
+        folder: "/workspace/project",
+        links: [],
+        message: "first",
+        new_worktree: {
+          base_ref: "refs/heads/main",
+          branch: "ticketd/recover",
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: "failed",
+      preparedWorktree: {
+        id: "0b9a1c4e-0000-4000-8000-000000000001",
+        path: "/worktrees/index-recovery",
+      },
+    });
   });
 
   it("CH-47: finds a typed reference's ticket first, once, and never a trashed one", async () => {

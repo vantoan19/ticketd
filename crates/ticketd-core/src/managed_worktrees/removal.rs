@@ -1,0 +1,725 @@
+//! A fresh review authorizes removal of one verified, idle checkout.
+
+use std::{
+    collections::HashSet,
+    fs, io,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+use rusqlite::params;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use super::{
+    Creation, StoredWorktree, WorktreeAvailability, checked_git, current_ref, error, git_command,
+    resolve_commit,
+};
+use crate::{
+    Error, Workspace,
+    worktree_storage::{
+        self,
+        boundary::{self, Entry},
+    },
+};
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorktreeRemovalBlocker {
+    ActiveUse,
+    LocalChanges,
+    Unverified,
+    Missing,
+    Moved,
+    Removed,
+    PartialRemoval,
+    DetachedHead,
+    GitLocked,
+    GitOperation,
+    UnsupportedSubmodule,
+    HiddenIndexChanges,
+    FilesystemBoundary,
+    GitUnavailable,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WorktreeRemovalPreview {
+    pub path: PathBuf,
+    pub branch: Option<String>,
+    pub commit: Option<String>,
+    pub size_bytes: Option<u64>,
+    pub clean: Option<bool>,
+    pub ignored_paths: Vec<String>,
+    pub related_chats: Vec<String>,
+    pub blocker: Option<WorktreeRemovalBlocker>,
+    pub review: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WorktreeRemovalOutcome {
+    Removed { branch: String },
+    ReviewAgain,
+    GitRefused { details: String },
+    PartialRemoval { details: String },
+}
+
+impl Workspace {
+    /// Advisory usage is checked outside the exclusive removal claim.
+    pub fn preview_managed_worktree_removal(
+        &self,
+        id: Uuid,
+    ) -> Result<WorktreeRemovalPreview, Error> {
+        let mut stored = self.removal_record(id)?;
+        self.reconcile_interrupted_removal(&mut stored)?;
+        let (mut preview, git_review) = self.inspect_removal(&stored)?;
+        if let Some(git_review) = git_review {
+            match git_review.fingerprint(&stored) {
+                Ok((size, review)) => {
+                    preview.size_bytes = Some(size);
+                    preview.review = Some(review);
+                }
+                Err(blocker) => preview.blocker = Some(blocker),
+            }
+        }
+        if preview.blocker.is_none() {
+            match self.managed_worktree_in_use(id) {
+                Ok(false) => {}
+                Ok(true) => preview.blocker = Some(WorktreeRemovalBlocker::ActiveUse),
+                Err(_) => preview.blocker = Some(WorktreeRemovalBlocker::Unverified),
+            }
+        }
+        if preview.blocker.is_some() {
+            preview.review = None;
+        }
+        let mut related = self.connection.prepare(
+            "SELECT chats.title FROM chats
+             LEFT JOIN chat_worktrees ON chat_worktrees.chat_id = chats.id
+             WHERE chats.trashed = 0 AND chats.automation_run_id IS NULL
+               AND (chat_worktrees.worktree_id = ?1 OR chats.execution_folder = ?2)
+             ORDER BY chats.archived, chats.created_at DESC, chats.id LIMIT 5",
+        )?;
+        preview.related_chats = related
+            .query_map(
+                params![id.to_string(), super::path_text(&preview.path)?],
+                |row| {
+                    Ok(row
+                        .get::<_, Option<String>>(0)?
+                        .unwrap_or_else(|| "Untitled Chat".into()))
+                },
+            )?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(preview)
+    }
+
+    /// A reviewed checkout may be removed only while startup and other removal
+    /// attempts are excluded. The claim remains held until Git and the receipt agree.
+    pub fn remove_managed_worktree(
+        &self,
+        id: Uuid,
+        review: &str,
+        acknowledge_ignored: bool,
+    ) -> Result<WorktreeRemovalOutcome, Error> {
+        let Ok(claim) = self.lock_managed_worktree_removal(id) else {
+            return Ok(self
+                .removal_record(id)?
+                .creation
+                .removed_branch
+                .map_or(WorktreeRemovalOutcome::ReviewAgain, |branch| {
+                    WorktreeRemovalOutcome::Removed { branch }
+                }));
+        };
+        let mut stored = self.removal_record(id)?;
+        if let Some(branch) = stored.creation.removed_branch.clone() {
+            return Ok(WorktreeRemovalOutcome::Removed { branch });
+        }
+        if let Some(branch) = self.finish_removal_if_absent(&mut stored)? {
+            return Ok(WorktreeRemovalOutcome::Removed { branch });
+        }
+        let (preview, git_review) = self.inspect_removal(&stored)?;
+        if preview.blocker == Some(WorktreeRemovalBlocker::PartialRemoval) {
+            return Ok(WorktreeRemovalOutcome::PartialRemoval {
+                details: String::new(),
+            });
+        }
+        let Some(git_review) = git_review else {
+            return Ok(WorktreeRemovalOutcome::ReviewAgain);
+        };
+        // Save intent before Git can remove the checkout or its administration data.
+        let prior_intent = std::mem::replace(&mut stored.creation.removing_branch, preview.branch);
+        self.save_removal_receipt(&stored)?;
+        let git_process = claim.prepare_child()?;
+
+        // Git's own safety check excludes ignored files. Check reviewed file data
+        // and the attached branch after saving intent, with the usage claim held.
+        let fresh = git_review
+            .fingerprint(&stored)
+            .is_ok_and(|(_, fingerprint)| fingerprint == review);
+        if !fresh || (!git_review.ignored.is_empty() && !acknowledge_ignored) {
+            git_process.confirm_exit();
+            stored.creation.removing_branch = prior_intent;
+            self.save_removal_receipt(&stored)?;
+            if !fresh {
+                return Ok(WorktreeRemovalOutcome::ReviewAgain);
+            }
+            return Err(error(
+                "acknowledge the ignored files before removing this worktree",
+            ));
+        }
+        let launched = repo_git(&stored.creation)
+            .args(["-c", "status.showUntrackedFiles=all"])
+            .args(["worktree", "remove", "--"])
+            .arg(crate::restore::reported_path(stored.worktree.path.clone()))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn();
+        let child = match launched {
+            Ok(child) => child,
+            Err(cause) => {
+                git_process.confirm_exit();
+                stored.creation.removing_branch = prior_intent;
+                self.save_removal_receipt(&stored)?;
+                return Err(error(format!(
+                    "could not run Git to remove the worktree: {cause}"
+                )));
+            }
+        };
+        // The reservation still protects the checkout if publication fails.
+        // Wait for ordinary Git to finish so an interrupted deletion can be reconciled.
+        let _ = git_process.record_pid(child.id());
+        let result = child.wait_with_output().map_err(|cause| {
+            error(format!(
+                "could not confirm Git finished removing the worktree: {cause}"
+            ))
+        })?;
+        git_process.confirm_exit();
+        if let Some(branch) = self.finish_removal_if_absent(&mut stored)? {
+            return Ok(WorktreeRemovalOutcome::Removed { branch });
+        }
+        if self.removal_leftover(&stored)? {
+            return Ok(WorktreeRemovalOutcome::PartialRemoval {
+                details: String::from_utf8_lossy(&result.stderr).trim().to_owned(),
+            });
+        }
+        if !result.status.success() {
+            if stored.worktree.availability(&stored.creation) == WorktreeAvailability::Available {
+                stored.creation.removing_branch = None;
+                self.save_removal_receipt(&stored)?;
+            }
+            return Ok(WorktreeRemovalOutcome::GitRefused {
+                details: String::from_utf8_lossy(&result.stderr).trim().to_owned(),
+            });
+        }
+        Ok(WorktreeRemovalOutcome::GitRefused {
+            details: "Git did not remove both the folder and its linked registration.".into(),
+        })
+    }
+
+    pub(super) fn reconcile_interrupted_removal(
+        &self,
+        stored: &mut StoredWorktree,
+    ) -> Result<(), Error> {
+        if stored.creation.removing_branch.is_some()
+            && let Ok(_claim) = self.lock_managed_worktree_removal(stored.worktree.id)
+        {
+            // The inventory record may predate an attempt that held this lock.
+            *stored = self.removal_record(stored.worktree.id)?;
+            self.finish_removal_if_absent(stored)?;
+        }
+        Ok(())
+    }
+
+    fn finish_removal_if_absent(
+        &self,
+        stored: &mut StoredWorktree,
+    ) -> Result<Option<String>, Error> {
+        let Some(branch) = &stored.creation.removing_branch else {
+            return Ok(None);
+        };
+        let path = &stored.worktree.path;
+        if !absent(path).unwrap_or(false)
+            || !self.removal_registration_absent(stored)?
+            || !absent(path).unwrap_or(false)
+        {
+            return Ok(None);
+        }
+        let branch = branch.clone();
+        stored.creation.removing_branch = None;
+        stored.creation.removed_branch = Some(branch.clone());
+        self.save_removal_receipt(stored)?;
+        Ok(Some(branch))
+    }
+
+    fn removal_leftover(&self, stored: &StoredWorktree) -> Result<bool, Error> {
+        let path = &stored.worktree.path;
+        let is_original = || {
+            stored.creation.folder_identity.matches(path)
+                && path.canonicalize().as_ref().ok() == Some(path)
+        };
+        Ok(stored.creation.removing_branch.is_some()
+            && is_original()
+            && self.removal_registration_absent(stored)?
+            && is_original())
+    }
+
+    fn removal_registration_absent(&self, stored: &StoredWorktree) -> Result<bool, Error> {
+        let creation = &stored.creation;
+        let Some(admin) = &creation.admin else {
+            return Ok(false);
+        };
+        let path = &stored.worktree.path;
+        let local_root = self.worktree_root_path()?;
+        let missing_admin = || {
+            local_root.canonicalize().ok().as_deref() == path.parent()
+                && creation.repository_identity.matches(&creation.repository)
+                && absent(&admin.path).unwrap_or(false)
+        };
+        Ok(stored.ready
+            && missing_admin()
+            && matches!(git_registration(creation, path), Ok(None))
+            && missing_admin())
+    }
+
+    fn save_removal_receipt(&self, stored: &StoredWorktree) -> Result<(), Error> {
+        self.connection.execute(
+            "UPDATE managed_worktrees SET creation = ?2 WHERE id = ?1",
+            params![
+                stored.worktree.id.to_string(),
+                serde_json::to_string(&stored.creation)?
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn removal_record(&self, id: Uuid) -> Result<StoredWorktree, Error> {
+        self.stored_worktree(id)?
+            .ok_or_else(|| error("the worktree is no longer recorded"))
+    }
+
+    fn inspect_removal(
+        &self,
+        stored: &StoredWorktree,
+    ) -> Result<(WorktreeRemovalPreview, Option<GitReview>), Error> {
+        let mut preview = WorktreeRemovalPreview {
+            path: stored.worktree.path.clone(),
+            branch: stored.creation.removed_branch.clone(),
+            commit: None,
+            size_bytes: None,
+            clean: None,
+            ignored_paths: Vec::new(),
+            related_chats: Vec::new(),
+            blocker: None,
+            review: None,
+        };
+        if self.removal_leftover(stored)? {
+            preview.branch = stored.creation.removing_branch.clone();
+            preview.blocker = Some(WorktreeRemovalBlocker::PartialRemoval);
+            return Ok((preview, None));
+        }
+        let available = stored.ready
+            && self.worktree_root_path()?.canonicalize().ok().as_deref() == preview.path.parent();
+        preview.blocker = match stored.worktree.availability(&stored.creation) {
+            WorktreeAvailability::Available if available => match inspect_git(stored, &mut preview)
+            {
+                Ok(git_review) => return Ok((preview, Some(git_review))),
+                Err(blocker) => Some(blocker),
+            },
+            WorktreeAvailability::Available | WorktreeAvailability::Unverified => {
+                Some(WorktreeRemovalBlocker::Unverified)
+            }
+            WorktreeAvailability::Missing => Some(WorktreeRemovalBlocker::Missing),
+            WorktreeAvailability::Moved => Some(WorktreeRemovalBlocker::Moved),
+            WorktreeAvailability::Removed => Some(WorktreeRemovalBlocker::Removed),
+        };
+        Ok((preview, None))
+    }
+}
+
+fn repo_git(creation: &Creation) -> Command {
+    let mut git = git_command(&creation.repository);
+    git.arg("--git-dir")
+        .arg(crate::restore::reported_path(creation.repository.clone()))
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.ignoreStat=false",
+            "-c",
+            "core.trustctime=true",
+            "-c",
+            "core.checkStat=default",
+        ]);
+    git
+}
+
+fn absent(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(false),
+        Err(cause) if cause.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(cause) => Err(cause),
+    }
+}
+
+fn inspect_git(
+    stored: &StoredWorktree,
+    preview: &mut WorktreeRemovalPreview,
+) -> Result<GitReview, WorktreeRemovalBlocker> {
+    use WorktreeRemovalBlocker::{
+        DetachedHead, GitLocked, GitUnavailable, LocalChanges, Unverified,
+    };
+    let root = &stored.worktree.path;
+    // Guard Git itself against unexpected mounts and nested Git metadata.
+    let size = check_checkout_boundaries(root)?;
+    preview.size_bytes = Some(size);
+    let registration = git_registration(&stored.creation, root)
+        .map_err(|_| GitUnavailable)?
+        .ok_or(Unverified)?;
+    let reference = current_ref(root, "HEAD")
+        .map_err(|_| GitUnavailable)?
+        .ok_or(DetachedHead)?;
+    let branch = reference.strip_prefix("refs/heads/").ok_or(DetachedHead)?;
+    let commit = resolve_commit(root, "HEAD").map_err(|_| GitUnavailable)?;
+    preview.branch = Some(branch.to_owned());
+    preview.commit = Some(commit.clone());
+    if registration.locked {
+        return Err(GitLocked);
+    }
+    if registration.branch.as_deref() != Some(reference.as_bytes())
+        || registration.commit.as_deref() != Some(commit.as_bytes())
+    {
+        return Err(Unverified);
+    }
+    let admin = &stored.creation.admin.as_ref().ok_or(Unverified)?.path;
+    check_git_activity(&stored.creation, admin, &reference)?;
+    check_index(root)?;
+    let git = checked_git(
+        root,
+        &[
+            "--no-optional-locks",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.ignoreStat=false",
+            "-c",
+            "core.trustctime=true",
+            "-c",
+            "core.checkStat=default",
+            "-c",
+            "core.untrackedCache=false",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+            "--ignored=matching",
+            "--ignore-submodules=none",
+        ],
+        "could not check Git status",
+    )
+    .map_err(|_| GitUnavailable)?;
+    let mut ignored = Vec::new();
+    let mut clean = true;
+    for entry in nul_records(&git.stdout).ok_or(GitUnavailable)? {
+        if let Some(path) = entry.strip_prefix(b"!! ") {
+            ignored.push(path.to_vec());
+        } else {
+            clean = false;
+        }
+    }
+    preview.clean = Some(clean);
+    ignored.sort_unstable();
+    preview.ignored_paths = ignored.iter().map(|path| display_path(path)).collect();
+    if !clean {
+        return Err(LocalChanges);
+    }
+
+    if resolve_commit(root, &reference).map_err(|_| GitUnavailable)? != commit {
+        return Err(Unverified);
+    }
+    Ok(GitReview {
+        reference,
+        commit,
+        ignored,
+    })
+}
+
+struct GitReview {
+    reference: String,
+    commit: String,
+    ignored: Vec<Vec<u8>>,
+}
+
+impl GitReview {
+    fn fingerprint(
+        &self,
+        stored: &StoredWorktree,
+    ) -> Result<(u64, String), WorktreeRemovalBlocker> {
+        use WorktreeRemovalBlocker::{FilesystemBoundary, GitUnavailable, Unverified};
+        let root = &stored.worktree.path;
+        if !boundary::is_on_parent_mount(root).map_err(|_| FilesystemBoundary)? {
+            return Err(FilesystemBoundary);
+        }
+        let ignored = self.ignored.iter().map(Vec::as_slice).collect();
+        let (size, files) = filesystem_state(root, &ignored)?;
+        let attached = git_registration(&stored.creation, root)
+            .map_err(|_| GitUnavailable)?
+            .is_some_and(|registration| {
+                !registration.locked
+                    && registration.branch.as_deref() == Some(self.reference.as_bytes())
+                    && registration.commit.as_deref() == Some(self.commit.as_bytes())
+            });
+        if !attached || !stored.worktree.still_at_original_folder(&stored.creation) {
+            return Err(Unverified);
+        }
+        let mut review = Sha256::new();
+        review.update(stored.worktree.id.as_bytes());
+        review.update(root.as_os_str().as_encoded_bytes());
+        review.update([0]);
+        review.update(self.reference.as_bytes());
+        review.update([0]);
+        review.update(self.commit.as_bytes());
+        review.update(files);
+        for path in &self.ignored {
+            review.update(path);
+            review.update([0]);
+        }
+        Ok((size, format!("{:x}", review.finalize())))
+    }
+}
+
+struct Registration {
+    branch: Option<Vec<u8>>,
+    commit: Option<Vec<u8>>,
+    locked: bool,
+}
+
+fn git_registration(creation: &Creation, root: &Path) -> Result<Option<Registration>, Error> {
+    let output = repo_git(creation)
+        .args(["worktree", "list", "--porcelain", "-z"])
+        .output()?;
+    if !output.status.success() || !output.stdout.ends_with(&[0, 0]) {
+        return Err(error(
+            "Git could not verify the linked checkout registration",
+        ));
+    }
+    let mut found = None;
+    let root = crate::restore::reported_path(root.to_path_buf());
+    let mut records = output.stdout.split(|&byte| byte == 0);
+    while let Some(first) = records.next().filter(|entry| !entry.is_empty()) {
+        let path = first
+            .strip_prefix(b"worktree ")
+            .ok_or_else(|| error("Git returned an invalid worktree registration"))?;
+        let fields = records.by_ref().take_while(|entry| !entry.is_empty());
+        let matches = std::str::from_utf8(path).is_ok_and(|path| Path::new(path) == root);
+        if matches {
+            let mut entry = Registration {
+                branch: None,
+                commit: None,
+                locked: false,
+            };
+            for field in fields {
+                if let Some(branch) = field.strip_prefix(b"branch ") {
+                    entry.branch = Some(branch.to_vec());
+                } else if let Some(commit) = field.strip_prefix(b"HEAD ") {
+                    entry.commit = Some(commit.to_vec());
+                } else if field == b"locked" || field.starts_with(b"locked ") {
+                    entry.locked = true;
+                } else if field == b"prunable"
+                    || field.starts_with(b"prunable ")
+                    || field == b"bare"
+                {
+                    return Err(error("Git did not report an active linked checkout"));
+                }
+            }
+            if found.replace(entry).is_some() {
+                return Err(error("Git reported the checkout path more than once"));
+            }
+        } else {
+            // The next worktree starts after the empty record.
+            fields.for_each(|_| {});
+        }
+    }
+    Ok(found)
+}
+
+pub(super) fn check_git_activity(
+    creation: &Creation,
+    admin: &Path,
+    reference: &str,
+) -> Result<(), WorktreeRemovalBlocker> {
+    use WorktreeRemovalBlocker::{GitLocked, GitOperation, GitUnavailable};
+    let ref_lock = creation.repository.join(format!("{reference}.lock"));
+    for lock in [
+        admin.join("locked"),
+        admin.join("index.lock"),
+        admin.join("HEAD.lock"),
+        creation.repository.join("packed-refs.lock"),
+        creation.repository.join("config.lock"),
+        creation.repository.join("shallow.lock"),
+        ref_lock,
+    ] {
+        if !absent(&lock).map_err(|_| GitUnavailable)? {
+            return Err(GitLocked);
+        }
+    }
+    for operation in [
+        "MERGE_HEAD",
+        "MERGE_AUTOSTASH",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "REBASE_HEAD",
+        "BISECT_START",
+        "rebase-merge",
+        "rebase-apply",
+        "sequencer",
+    ] {
+        if !absent(&admin.join(operation)).map_err(|_| GitUnavailable)? {
+            return Err(GitOperation);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn check_index(root: &Path) -> Result<(), WorktreeRemovalBlocker> {
+    use WorktreeRemovalBlocker::{GitUnavailable, HiddenIndexChanges, UnsupportedSubmodule};
+    let index = checked_git(
+        root,
+        &["ls-files", "-v", "--stage", "-z"],
+        "could not check the Git index",
+    )
+    .map_err(|_| GitUnavailable)?;
+    for record in nul_records(&index.stdout).ok_or(GitUnavailable)? {
+        let (flag, entry) = record.split_first().ok_or(GitUnavailable)?;
+        if *flag == b'S' || flag.is_ascii_lowercase() {
+            return Err(HiddenIndexChanges);
+        }
+        if entry.starts_with(b" 160000 ") {
+            return Err(UnsupportedSubmodule);
+        }
+    }
+    Ok(())
+}
+
+fn nul_records(bytes: &[u8]) -> Option<impl Iterator<Item = &[u8]>> {
+    (bytes.is_empty() || bytes.ends_with(&[0])).then(|| {
+        bytes
+            .strip_suffix(&[0])
+            .unwrap_or(bytes)
+            .split(|byte| *byte == 0)
+            .filter(|entry| !entry.is_empty())
+    })
+}
+
+fn display_path(path: &[u8]) -> String {
+    let Ok(path) = std::str::from_utf8(path) else {
+        return path.escape_ascii().to_string();
+    };
+    let mut display = String::with_capacity(path.len());
+    for character in path.chars() {
+        if character.is_control() || character == '\\' {
+            display.extend(character.escape_default());
+        } else {
+            display.push(character);
+        }
+    }
+    display
+}
+
+pub(super) fn check_checkout_boundaries(root: &Path) -> Result<u64, WorktreeRemovalBlocker> {
+    use WorktreeRemovalBlocker::FilesystemBoundary;
+    if !boundary::is_on_parent_mount(root).map_err(|_| FilesystemBoundary)? {
+        return Err(FilesystemBoundary);
+    }
+    filesystem_state(root, &HashSet::new()).map(|(size, _)| size)
+}
+
+fn filesystem_state(
+    root: &Path,
+    ignored: &HashSet<&[u8]>,
+) -> Result<(u64, [u8; 32]), WorktreeRemovalBlocker> {
+    use WorktreeRemovalBlocker::FilesystemBoundary;
+    let mut size = 0_u64;
+    let mut entries = Vec::new();
+    let mut complete = true;
+    let mut nested_git = false;
+    boundary::walk(
+        root,
+        |path| !path.ancestors().skip(1).any(is_git_entry),
+        |path| !ignored.is_empty() && !is_git_entry(path) && ignored_file(path, ignored),
+        |path, entry| {
+            if is_git_entry(path) {
+                if path == Path::new(".git") {
+                    complete &= matches!(entry, Entry::File { .. });
+                } else {
+                    nested_git = true;
+                }
+                return;
+            }
+            let mut digest = Sha256::new();
+            match entry {
+                Entry::Directory => digest.update(b"directory"),
+                Entry::File {
+                    bytes,
+                    modified: Some((seconds, nanos)),
+                    contents,
+                } => {
+                    digest.update(b"file");
+                    digest.update(bytes.to_le_bytes());
+                    digest.update(seconds.to_le_bytes());
+                    digest.update(nanos.to_le_bytes());
+                    if let Some(contents) = contents {
+                        digest.update(contents);
+                    }
+                    if let Some(total) = size.checked_add(bytes) {
+                        size = total;
+                    } else {
+                        complete = false;
+                    }
+                }
+                Entry::Symlink => {
+                    digest.update(b"symlink");
+                    if let Ok(target) = fs::read_link(root.join(path)) {
+                        digest.update(target.as_os_str().as_encoded_bytes());
+                    } else {
+                        complete = false;
+                    }
+                }
+                _ => complete = false,
+            }
+            entries.push((path.to_owned(), digest.finalize()));
+        },
+    )
+    .map_err(|_| FilesystemBoundary)?;
+    if !complete {
+        return Err(FilesystemBoundary);
+    }
+    if nested_git {
+        return Err(WorktreeRemovalBlocker::UnsupportedSubmodule);
+    }
+    entries.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+    let mut digest = Sha256::new();
+    for (path, entry) in entries {
+        digest.update(path.as_os_str().as_encoded_bytes());
+        digest.update([0]);
+        digest.update(entry);
+    }
+    Ok((size, digest.finalize().into()))
+}
+
+fn ignored_file(path: &Path, ignored: &HashSet<&[u8]>) -> bool {
+    let Some(path) = worktree_storage::git_path(path) else {
+        return true;
+    };
+    ignored.contains(path.as_slice())
+        || path
+            .iter()
+            .enumerate()
+            .any(|(index, &byte)| byte == b'/' && ignored.contains(&path[..=index]))
+}
+
+fn is_git_entry(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(".git"))
+}

@@ -113,7 +113,7 @@ function Request({
   position: number;
   count: number;
   /** Take focus on the title when shown: the Chat was opened from its notification. */
-  focusTitle?: boolean;
+  focusTitle?: boolean | number;
   onAnswer: (answer: RequestAnswer) => Promise<void>;
   answerInComposer: boolean;
   answerDraft?: AnswerDraft | undefined;
@@ -527,9 +527,9 @@ export function ActivityDock({
   focusRequest = false,
 }: {
   chat: ChatState;
-  /** The Chat was opened from a notification: the shown request's title takes focus. */
-  focusRequest?: boolean;
-  /** Pending requests, oldest first; the first one is shown. */
+  /** Focuses the request title. A new navigation number focuses it again. */
+  focusRequest?: boolean | number;
+  /** Pending requests in display order; the first one is shown. */
   requests: PendingRequest[];
   /** The plan pill, when the turn has a plan. */
   plan?: ReactNode;

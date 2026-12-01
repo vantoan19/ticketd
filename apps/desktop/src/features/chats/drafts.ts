@@ -2,6 +2,7 @@ import type {
   ChatClient,
   HarnessOptions,
   LinkedRecord,
+  PreparedWorktree,
   QueueEditSave,
   QueueEditStatus,
 } from "@/features/chats/client";
@@ -37,6 +38,7 @@ export type PendingCreate = {
   pick: HarnessPick;
   submitted: Pick<Snapshot, "text" | "tokens" | "items">;
   failure: FailureDescription | null;
+  preparedWorktree?: PreparedWorktree | undefined;
 };
 
 type QueuedDraft = {

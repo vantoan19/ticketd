@@ -123,6 +123,7 @@ import {
   turns,
   turnStatus,
   visibleChatProblem,
+  prioritizeRequest,
   type NoticeAction,
   type PendingRequest,
 } from "@/features/chats/model";
@@ -418,6 +419,7 @@ function Conversation({
   snapshot,
   historyControl,
   focusRequest,
+  requestTarget,
   onRequestsAnswered,
   notice,
   openSubAgent,
@@ -426,6 +428,7 @@ function Conversation({
   snapshot: ChatSnapshot;
   historyControl: ReactNode;
   focusRequest: boolean;
+  requestTarget?: { id: string; n: number } | undefined;
   onRequestsAnswered?: () => void;
   notice?: ReactNode;
   openSubAgent: (item: ItemOf<"sub_agent">, origin: HTMLElement) => void;
@@ -584,9 +587,12 @@ function Conversation({
     ],
   );
   // A sub-agent's request is answered here too until its view takes it.
-  const pending = all.filter(
-    (item): item is PendingRequest =>
-      item.kind === "request" && item.state === "pending",
+  const pending = prioritizeRequest(
+    all.filter(
+      (item): item is PendingRequest =>
+        item.kind === "request" && item.state === "pending",
+    ),
+    requestTarget?.id,
   );
   const [answered, setAnswered] = useState<{
     id: string;
@@ -1103,8 +1109,10 @@ function Conversation({
                 <ActivityDock
                   chat={chat}
                   focusRequest={
-                    notifiedRequest !== undefined &&
-                    pending[0]?.id === notifiedRequest
+                    requestTarget && pending[0]?.id === requestTarget.id
+                      ? requestTarget.n
+                      : notifiedRequest !== undefined &&
+                        pending[0]?.id === notifiedRequest
                   }
                   requests={pending}
                   {...(plan && { plan: <PlanPill item={plan} /> })}
@@ -1354,7 +1362,11 @@ function Conversation({
 }
 
 /** Where a request from outside (a ticket's label) wants the pane: a sub-agent's view, or the Chat itself (`agent` null). `n` rises with each ask. */
-export type ViewTarget = { agent: string | null; n: number };
+export type ViewTarget = {
+  agent: string | null;
+  n: number;
+  requestId?: string;
+};
 
 /** One open Chat: its header, linked records, conversation and composer. */
 export function ChatDetail({
@@ -1412,12 +1424,19 @@ export function ChatDetail({
   // The sub-agent views open on top of the Chat, outermost first, each with the
   // row that opened it so going back returns focus there.
   const [steps, setSteps] = useState<ViewStep[]>([]);
+  const [requestTarget, setRequestTarget] = useState<{
+    id: string;
+    n: number;
+  }>();
   // An ask from outside is taken once, as soon as the Chat is read: its views
   // open outermost first, with no row to return focus to.
   const [taken, setTaken] = useState(0);
   if (target && chat && taken !== target.n) {
     setTaken(target.n);
     setSteps(target.agent ? targetSteps(chat, target.agent) : []);
+    setRequestTarget(
+      target.requestId ? { id: target.requestId, n: target.n } : undefined,
+    );
   }
   const path = chat ? viewPath(chat, steps) : [];
   const open = path.at(-1);
@@ -1427,16 +1446,17 @@ export function ChatDetail({
       : undefined;
   const returning = useRef<string | null>(null);
   /** Opens a sub-agent from the part that names it; from another view it replaces that one. */
-  const showSubAgent = useCallback<ShowSubAgent>(
-    (agent, row) => setSteps((current) => [...current, { agent, row }]),
-    [],
-  );
+  const showSubAgent = useCallback<ShowSubAgent>((agent, row) => {
+    setRequestTarget(undefined);
+    setSteps((current) => [...current, { agent, row }]);
+  }, []);
   const openSubAgent = useCallback(
     (item: ItemOf<"sub_agent">) => showSubAgent(item.sub_agent, item.id),
     [showSubAgent],
   );
   /** Goes back to the view (or Chat) at depth `to`; focus returns to the row that opened what was left. */
   const back = (to: number) => {
+    setRequestTarget(undefined);
     returning.current = path[to]?.row ?? null;
     setSteps(path.slice(0, to));
   };
@@ -1629,14 +1649,16 @@ export function ChatDetail({
             <SubAgentTray
               view={view}
               items={snapshot.items}
+              target={requestTarget}
               onStop={() =>
                 retain(`stop ${view.agent.title}`, () =>
                   client.stopSubAgent(id, view.agent.id),
                 )
               }
-              onReview={(agent) =>
-                setSteps(agent ? [{ agent, row: "needs-you" }] : [])
-              }
+              onReview={(agent) => {
+                setRequestTarget(undefined);
+                setSteps(agent ? [{ agent, row: "needs-you" }] : []);
+              }}
               onLeave={() => document.getElementById("chat-heading")?.focus()}
             />
           }
@@ -1648,6 +1670,7 @@ export function ChatDetail({
           snapshot={snapshot}
           historyControl={historyControl}
           focusRequest={focusRequest}
+          requestTarget={requestTarget}
           {...(onRequestsAnswered && { onRequestsAnswered })}
           notice={notice}
           openSubAgent={openSubAgent}

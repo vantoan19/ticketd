@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use ticketd_core::ChatAttachmentContent;
 use ticketd_core::harnesses::ANTIGRAVITY;
 use tokio::sync::mpsc;
+use tokio::time::timeout;
 
 use crate::attachment_input::AttachmentFiles;
 use crate::json_rpc::{
@@ -23,11 +24,11 @@ use crate::{
     ADAPTER_CLOSE_TIMEOUT, ApprovalOption, CHECK_TIMEOUT, CloseOutcome, ContextUsage,
     DeliveryEvidence, DispatchOutcome, EventKind, FileChange, HarnessCommand, HarnessRuntime,
     InteractionAnswer, InteractionKind, InteractionRequest, InteractionResponse, InterruptOutcome,
-    InterruptRequest, NativeItemId, NativeRequestId, NativeSessionId, NativeSubAgentId,
+    InterruptRequest, LoginState, NativeItemId, NativeRequestId, NativeSessionId, NativeSubAgentId,
     NativeTurnId, NoticeKind, OpenRequest, OpenedRuntime, Plan, PlanStep, PlanStepStatus, Problem,
-    ProblemKind, ProviderDetail, Refusal, RespondOutcome, RuntimeEvent, SessionStart,
-    SettingChange, SettingKey, SettingOutcome, SubAgentOutcome, SubAgentStart, Submission,
-    SubmissionId, TurnOutcome,
+    ProblemKind, ProviderDetail, Refusal, RespondOutcome, RuntimeEvent, RuntimeGeneration,
+    SessionStart, SettingChange, SettingKey, SettingOutcome, SubAgentOutcome, SubAgentStart,
+    Submission, SubmissionId, TurnOutcome,
 };
 
 use super::{capabilities, problem, settings, steps};
@@ -38,6 +39,7 @@ const MAX_PERMISSION_REQUESTS_PER_PROMPT: usize = 32;
 
 enum Call {
     Initialize,
+    ListSessions,
     Open(SessionStart),
     Configure(SettingKey, String),
     Prompt(NativeTurnId),
@@ -758,10 +760,18 @@ fn prompt_outcome(reply: &Reply) -> TurnOutcome {
     TurnOutcome::Failed(problem(ProblemKind::Other, message))
 }
 
+fn is_authentication_required(error: &json_rpc::RpcError) -> bool {
+    error.code == -32000
+        && error
+            .message
+            .to_ascii_lowercase()
+            .contains("authentication required")
+}
+
 fn rpc_problem(error: &json_rpc::RpcError, fallback: ProblemKind) -> Problem {
     let lower = error.message.to_ascii_lowercase();
     let authentication_required = "authentication required";
-    if error.code == -32000 && lower.contains(authentication_required) {
+    if is_authentication_required(error) {
         let message = if lower.trim().trim_end_matches('.') == authentication_required {
             ANTIGRAVITY.sign_in_guidance
         } else {
@@ -1121,6 +1131,95 @@ fn opening_setting_problem(setting: SettingKey, outcome: SettingOutcome) -> Prob
         _ => fallback.to_owned(),
     };
     problem(kind, reason)
+}
+
+/// Ensures a cancelled login probe still closes stdin and tears down the child process.
+struct CloseOnCancel(Option<Arc<Connection<Session>>>);
+
+impl Drop for CloseOnCancel {
+    fn drop(&mut self) {
+        if let Some(connection) = self.0.take() {
+            connection.close_on_drop();
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    connection
+                        .close(
+                            ADAPTER_CLOSE_TIMEOUT,
+                            "Antigravity ACP",
+                            "tools it started may still be running",
+                        )
+                        .await;
+                });
+            }
+        }
+    }
+}
+
+/// Probes Antigravity sign-in over ACP (`initialize` then `session/list`) without
+/// starting a session or reading private credentials. The process is closed afterwards.
+pub(super) async fn probe_login(io: Io) -> LoginState {
+    let (connection, _events, _sender) = Connection::start(
+        io,
+        Session::default(),
+        RuntimeGeneration(0),
+        json_rpc::Options {
+            harness: &ANTIGRAVITY,
+            include_version: true,
+            reply_timeout: CHECK_TIMEOUT,
+        },
+    );
+    let mut guard = CloseOnCancel(Some(Arc::clone(&connection)));
+    let read = async {
+        let hello = acp::InitializeRequest::new(ProtocolVersion::V1).client_info(
+            acp::Implementation::new("ticketd", env!("CARGO_PKG_VERSION")),
+        );
+        let Ok(payload) = params(hello) else {
+            return LoginState::Unknown;
+        };
+        let CallOutcome::Reply(value) = connection
+            .call("initialize", |_| Ok((payload, Call::Initialize)))
+            .await
+        else {
+            return LoginState::Unknown;
+        };
+        let Ok(hello) = serde_json::from_value::<acp::InitializeResponse>(value.clone()) else {
+            return LoginState::Unknown;
+        };
+        if hello.protocol_version != ProtocolVersion::V1 {
+            return LoginState::Unknown;
+        }
+        let supports_list = value
+            .pointer("/agentCapabilities/sessionCapabilities/list")
+            .or_else(|| value.pointer("/agentCapabilities/session_capabilities/list"))
+            .is_some_and(|capability| !capability.is_null());
+        if !supports_list {
+            return LoginState::Unknown;
+        }
+        match connection
+            .call("session/list", |_| Ok((json!({}), Call::ListSessions)))
+            .await
+        {
+            CallOutcome::Reply(_) => LoginState::SignedIn,
+            CallOutcome::Error(error) if is_authentication_required(&error) => {
+                LoginState::SignedOut
+            }
+            _ => LoginState::Unknown,
+        }
+    };
+    let login = timeout(CHECK_TIMEOUT, read)
+        .await
+        .unwrap_or(LoginState::Unknown);
+    if let Some(connection) = guard.0.as_ref() {
+        connection
+            .close(
+                ADAPTER_CLOSE_TIMEOUT,
+                "Antigravity ACP",
+                "tools it started may still be running",
+            )
+            .await;
+    }
+    guard.0 = None;
+    login
 }
 
 pub(super) async fn open(

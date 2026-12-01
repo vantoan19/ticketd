@@ -650,10 +650,7 @@ async fn the_stored_history_of_nested_codex_sub_agents_is_the_file_the_desktop_b
     h.send("Review the refund calls with sub-agents").await;
     h.play_to("the nested sub-agent runs its command").await;
 
-    let snapshot = h
-        .core()
-        .chat_snapshot(h.chat_id(), 5_000)
-        .expect("the Chat's history");
+    let snapshot = h.snapshot_for_fixture();
     let stored = super::sub_agents::made_stable(
         &serde_json::to_string_pretty(&snapshot).expect("it serializes"),
     );

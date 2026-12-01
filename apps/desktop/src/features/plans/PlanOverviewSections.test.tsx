@@ -13,6 +13,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { App } from "@/app/App";
 import { ChatClientContext } from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
+import { subAgentFixtures } from "@/features/chats/sub-agent-fixtures";
+import { ticketAgentFixtures } from "@/features/chats/ticket-agent-fixtures";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { planWorkFixture } from "@/test/plan-work-fixture";
 
@@ -87,6 +89,7 @@ async function openPlan(
   latest_updates: Record<string, Update> = {},
   facts: { status_since?: Record<string, string>; pull_request?: string } = {},
   ranks?: Parameters<typeof planWorkFixture>[2],
+  seed?: Parameters<typeof createMockChatClient>[0],
 ) {
   const count = (status: string) =>
     members.filter((ticket) => ticket.status === status).length;
@@ -128,7 +131,7 @@ async function openPlan(
       }
     },
   );
-  const client = createMockChatClient({ chats: [] });
+  const client = createMockChatClient(seed ?? { chats: [] });
   const create = vi.spyOn(client, "createChat");
   render(
     <ChatClientContext value={client}>
@@ -146,6 +149,121 @@ afterEach(() => {
   cleanup();
   invoke.mockReset();
   vi.restoreAllMocks();
+});
+
+test("puts a mid-Chat request before a review and opens the chosen sub-agent question", async () => {
+  const user = userEvent.setup();
+  const chat = subAgentFixtures().running;
+  const worker = ticketAgentFixtures().subAgent[0]!;
+  const approval = {
+    id: "windows-approval",
+    summary: "Run the Windows checks",
+  };
+  const question = {
+    id: "windows-question",
+    summary: "Which Windows build should I use?",
+  };
+  const { overview } = await openPlan(
+    [
+      member(21, "Check the copy", "In review"),
+      member(22, "Run Windows QA", "In progress"),
+      member(23, "Check sign-in", "In progress"),
+    ],
+    {},
+    {},
+    undefined,
+    {
+      chats: [
+        {
+          ...chat,
+          items: [
+            ...(chat.items ?? []),
+            {
+              id: approval.id,
+              owner: "sa-tests",
+              at: "2026-11-28T02:00:00Z",
+              kind: "request",
+              request: "approval",
+              title: approval.summary,
+              options: [{ id: "once", label: "Allow once" }],
+              free_text: false,
+              state: "pending",
+            },
+            {
+              id: question.id,
+              owner: "sa-tests",
+              at: "2026-11-28T02:01:00Z",
+              kind: "request",
+              request: "question",
+              title: question.summary,
+              options: [{ id: "latest", label: "Release candidate" }],
+              free_text: false,
+              state: "pending",
+            },
+          ],
+        },
+      ],
+      ticketAgents: {
+        "ticket-22": [{ ...worker, chat_id: chat.chat.id, approval, question }],
+        "ticket-23": [
+          {
+            ...worker,
+            work: {
+              id: "work-23",
+              task: "Reproduce intermittent sign-in",
+              state: "working",
+              unidentified_sub_agent: false,
+            },
+          },
+        ],
+      },
+    },
+  );
+
+  const needsYou = within(
+    await within(overview).findByRole("region", { name: "Needs you" }),
+  );
+  expect(
+    needsYou.getAllByRole("listitem").map((row) => row.textContent),
+  ).toEqual([
+    expect.stringContaining("Run Windows QA"),
+    expect.stringContaining("Check the copy"),
+  ]);
+  expect(
+    within(overview)
+      .getAllByRole("listitem")
+      .filter((row) => row.textContent?.includes("Run Windows QA")),
+  ).toHaveLength(1);
+  expect(
+    within(overview).getByText("Reproduce intermittent sign-in"),
+  ).toBeTruthy();
+  await user.click(needsYou.getByRole("button", { name: /Review 2 requests/ }));
+  await user.click(
+    screen.getByRole("menuitem", { name: /Which Windows build should I use/ }),
+  );
+  expect(
+    await screen.findByRole("heading", { name: "Check limiter test coverage" }),
+  ).toBeTruthy();
+  const exact = await screen.findByRole("heading", { name: question.summary });
+  await waitFor(() => expect(exact).toBe(document.activeElement));
+  expect(
+    screen.getByRole("button", { name: "Release candidate" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Release candidate" }));
+  expect(
+    await screen.findByRole("button", { name: "Allow once" }),
+  ).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Launch" }));
+  const current = await screen.findByRole("region", { name: "Needs you" });
+  const remaining = within(current).getByRole("button", {
+    name: "Open request for T-22",
+  });
+  await user.click(remaining);
+  const stillPending = await screen.findByRole("heading", {
+    name: /Run the Windows checks/,
+  });
+  await waitFor(() => expect(stillPending).toBe(document.activeElement));
 });
 
 test("groups the work in reading order and puts the reviews and ready tickets that unblock the most first", async () => {

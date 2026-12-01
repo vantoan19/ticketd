@@ -661,6 +661,8 @@ pub struct Summary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     pub turn_running: bool,
+    pub tracked_main_turn: bool,
+    pub legacy_ticket_request: Option<ChatInteractionKind>,
     pub first_ticket: Option<String>,
     /// The Chat's Project, as the header names its folder's Project.
     pub project: Option<ProjectRef>,
@@ -2936,6 +2938,8 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
             .then(|| last_component(&chat.execution_folder)),
         model: main_agent_model(live),
         turn_running: chat.active_turn.is_some() && live.activity != Activity::Idle,
+        tracked_main_turn: false,
+        legacy_ticket_request: None,
         first_ticket: around.links.iter().find_map(|link| match link {
             LinkedRecord::Ticket { reference, .. } => Some(reference.clone()),
             LinkedRecord::Document { .. }

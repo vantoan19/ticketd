@@ -43,10 +43,17 @@ impl Workspace {
                     Some(true) => return Err(Error::DocumentTrashed(document_id.to_owned())),
                     Some(false) => {}
                 }
-                tx.execute(
-                "INSERT OR IGNORE INTO ticket_documents(ticket_id, document_id) VALUES (?1, ?2)",
-                params![ticket_id, document_id],
-            )?;
+                if tx.execute(
+                    "INSERT OR IGNORE INTO ticket_documents(ticket_id, document_id) VALUES (?1, ?2)",
+                    params![ticket_id, document_id],
+                )? == 1 {
+                    let time = crate::provenance::now(tx)?;
+                    let origin = crate::RecordOrigin::capture(tx, time, None, None)?;
+                    crate::provenance::save(
+                        tx, crate::provenance::Kind::DocumentLink, document_id, Some(&ticket_id),
+                        &origin, None,
+                    )?;
+                }
                 // Attaching Activity details is a decision to keep them as a Document.
                 tx.execute("UPDATE documents SET kept = 1 WHERE id = ?1", [document_id])?;
             } else {

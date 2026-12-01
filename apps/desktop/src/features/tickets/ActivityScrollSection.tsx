@@ -33,6 +33,14 @@ export class ActivityScrollSection extends Component<Props> {
   private scrollHold:
     { scroller: HTMLElement; release: () => void } | undefined;
 
+  selectedUpdate(id: string) {
+    // Selection can change on a mounted Motion row, which keeps its original ref.
+    const row = this.section.current?.querySelector<HTMLLIElement>(
+      'li[tabindex="-1"][data-update-id]',
+    );
+    return row?.dataset.updateId === id ? row : null;
+  }
+
   private changedView(previous: Props) {
     const { view, earlierOpen, targetKey } = this.props;
     return (

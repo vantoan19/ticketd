@@ -132,7 +132,7 @@ export function AttachmentLibraryMenu({
             {onSettings && (
               <DropdownMenuItem onSelect={onSettings}>
                 <Settings aria-hidden="true" />
-                Files settings
+                Storage settings
               </DropdownMenuItem>
             )}
           </>

@@ -79,6 +79,28 @@ fn a_ticket_exports_as_one_markdown_file_with_a_yaml_header() {
 }
 
 #[test]
+fn older_worktree_evidence_is_read_as_a_single_safe_label() {
+    for (value, expected) in [
+        ("/private/checkout/review", "review"),
+        (r"copied from D:\private\checkout\windows", "windows"),
+        ("file://machine/home/review", "review"),
+        ("/", "Worktree"),
+        ("name: invalid label", "Worktree"),
+        ("manual review", "manual review"),
+    ] {
+        let yaml = serde_json::to_string(value).unwrap();
+        let ticket = format!(
+            "---\nkind: ticket\nformat: 1\nid: \"3f2c9a1e-0000-4000-8000-000000000001\"\nref: \"T-KQ1\"\ntitle: \"Proof\"\nstatus: \"Todo\"\n---\n<!-- ticketd:evidence -->\n---\nid: \"0e9d8c7b-6a5f-4e3d-9c2b-1a0f9e8d7c6b\"\nkind: \"worktree\"\nname: \"Checkout\"\nvalue: {yaml}\ncreated_at: \"2026-11-11T09:30:00Z\"\nupdated_at: \"2026-11-11T09:30:00Z\"\n---\n"
+        );
+        let record = SyncRecord::parse(&ticket).unwrap();
+        assert_eq!(
+            record.parts[0].fields["value"],
+            SyncValue::Text(expected.into())
+        );
+    }
+}
+
+#[test]
 fn a_group_value_exports_even_without_the_empty_list_marker() {
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = workspace(&directory, "a.sqlite3");
@@ -205,7 +227,7 @@ fn every_record_kind_round_trips_into_an_empty_workspace() {
     assert_eq!(
         SyncKind::ALL.map(|kind| source.sync_record_ids(kind).unwrap().len()),
         // Vocabulary, Agents and Automations round-trip in their own integration tests.
-        [0, 0, 0, 1, 3, 1, 1, 4, 0, 0]
+        [0, 0, 0, 1, 3, 1, 1, 4, 0, 0, 10]
     );
 
     // Reversed: every relationship arrives before its target.

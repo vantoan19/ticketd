@@ -158,3 +158,71 @@ test("a Codex Chat can find skills after its Project folder is missing", async (
   ).toBeNull();
   fireEvent.change(box, { target: { value: "" } });
 });
+
+test("New Chat offers the ticket's worktree first and sends its stable identity", async () => {
+  const worktree = {
+    id: "d9693126-37d3-4182-a02e-342677ad2863",
+    project_id: "p1",
+    ticket_id: ticket.id,
+    branch: "search-index",
+    path: "/managed/search-index-a1",
+  };
+  const client = {
+    ...createMockChatClient({ records: [ticket] }),
+    worktreeFolders: vi.fn().mockResolvedValue([
+      {
+        ...worktree,
+        id: "unlinked",
+        ticket_id: null,
+        branch: "other",
+        path: "/managed/other",
+      },
+      worktree,
+    ]),
+  };
+  const create = vi.spyOn(client, "createChat");
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <LinkedChats
+          ticket={{ ...ticket, trashed: false }}
+          folder="/work/api"
+        />
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Chat about this ticket" }),
+  );
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "Folder: /work/api" }),
+    {
+      key: "Enter",
+    },
+  );
+  const option = await screen.findByRole("menuitem", {
+    name: "search-index /managed/search-index-a1",
+  });
+  expect(screen.getByText("Linked to T-KQ12")).toBeTruthy();
+  expect(screen.getAllByRole("menuitem")[0]).toBe(option);
+  fireEvent.click(option);
+  expect(
+    screen.getByRole("button", { name: "Folder: /managed/search-index-a1" })
+      .textContent,
+  ).toContain("search-index");
+  expect(screen.queryByRole("checkbox", { name: "New worktree" })).toBeNull();
+  const send = await screen.findByRole<HTMLButtonElement>("button", {
+    name: "Send",
+  });
+  await waitFor(() => expect(send.disabled).toBe(false));
+  fireEvent.click(send);
+  await waitFor(() => expect(create).toHaveBeenCalled());
+  expect(create.mock.calls[0]?.[0]).toMatchObject({
+    folder: worktree.path,
+    worktree_id: worktree.id,
+  });
+  expect(create.mock.calls[0]?.[0]).not.toHaveProperty("new_worktree");
+});

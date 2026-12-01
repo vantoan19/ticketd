@@ -104,7 +104,8 @@ test("one match reads in the singular", () => {
   );
 });
 
-test("the page's own title ranks first: files and attachments list the Files page before rows that mention it", () => {
+test("files and attachments rank Storage before rows that only mention them", () => {
+  const storage = "Workspace › Storage";
   for (const query of ["files", "attachments"]) {
     const { unmount } = render(
       <Harness openSetting={() => {}} query={query} />,
@@ -113,10 +114,10 @@ test("the page's own title ranks first: files and attachments list the Files pag
       (link) =>
         link.querySelector(".settings-list-row-description")?.textContent,
     );
-    expect(where[0], query).toBe("Workspace › Files");
-    const lastFiles = where.lastIndexOf("Workspace › Files");
-    expect(where.slice(0, lastFiles + 1), query).toEqual(
-      Array(lastFiles + 1).fill("Workspace › Files"),
+    expect(where[0], query).toBe(storage);
+    const lastStorage = where.lastIndexOf(storage);
+    expect(where.slice(0, lastStorage + 1), query).toEqual(
+      Array(lastStorage + 1).fill(storage),
     );
     unmount();
   }
