@@ -231,6 +231,16 @@ opens the graph to understand dependency chains.
   you left them; choosing Documents while you are in it returns to its list. Like
   the ticket views, these last for the session on this computer only. A file or
   Document that was deleted meanwhile drops out of its place quietly.
+- **Back and Forward.** The window keeps one history for the session, on this computer
+  only. Alt+← and Alt+→ (⌘[ and ⌘] on macOS) and the mouse's Back and Forward buttons
+  retrace it. A sidebar move, a link, a chip, a palette jump, Settings and a record
+  opened beside where it came from (a ticket beside a Chat) each add a step. Walking
+  a list with J and K, or clicking rows in the same list, replaces the current step
+  instead, so Back never replays every row. A new step after Back drops Forward.
+  Back first closes a record open beside its origin, or a sub-agent's view, then
+  returns to the previous place with its filters, open item and scroll as far as
+  the place remembers them. The keys leave a text field or editor that has focus
+  alone.
 - **Plan view.** Opening a Plan starts on its Overview, which shows its purpose,
   progress and linked Documents. Progress updates in one continuous track with
   proportional status bands. The track opens member tickets beside the Overview

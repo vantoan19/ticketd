@@ -1,4 +1,4 @@
-import { useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { View } from "@/components/layout/WorkspaceSidebar";
 import {
   DOCUMENTS_PLACE_KEY,
@@ -8,24 +8,25 @@ import {
   FILES_PLACE_KEY,
   type FilesPlace,
 } from "@/features/attachments/files-place";
-import type {
-  InboxPlace,
-  TicketsPlace,
+import {
+  ALL_TICKETS,
+  type InboxPlace,
+  type TicketsPlace,
 } from "@/features/tickets/tickets-place";
+import { closeBackLayer } from "@/lib/back-layers";
 
 /**
  * The shell's navigation module: the one owner of where you are.
  *
- * It holds the current destination (a sidebar item), the graph shown over it,
- * and the way back that Settings and Documents each remember. The shell and the
- * views read and change them only through `useNavigation`. State lives in
+ * It holds the window's history (see `Step`), the graph shown over the current
+ * step, and the way back that Settings and Documents each name. The shell and
+ * the views read and change them only through `useNavigation`. State lives in
  * memory for the window; it is never saved or synced (ADR 0011).
  *
  * Each destination also keeps its Place: what it shows when you leave it (see
- * `PlaceStore`).
- *
- * Back and Forward retrace history in a later change. Today Back follows the
- * way back the current place names, and Forward does nothing.
+ * `PlaceStore`). A step says which place to come back to (its destination, the
+ * place key and the open record); the place store holds the rest, as far as it
+ * does.
  */
 
 /** The graph id that stands for the whole Workspace's graph. */
@@ -102,7 +103,7 @@ export interface PlaceStore {
 
 function placeStore(): PlaceStore {
   const places = new Map<string, unknown>();
-  const at = (destination: string, key: string) => `${destination}\u0000${key}`;
+  const at = (destination: string, key: string) => `${destination}\0${key}`;
   return {
     recall: <D extends keyof Places>(destination: D, key: string) =>
       places.get(at(destination, key)) as Places[D] | undefined,
@@ -112,10 +113,21 @@ function placeStore(): PlaceStore {
   };
 }
 
+/** Where you are: a step of the history, without how you got there. */
 export interface Place {
   view: View;
   /** The graph on screen over the view, or null. */
   graphOrigin: string | null;
+  /** The destination's own place key, such as a ticket scope; null for none. */
+  key: string | null;
+  /** The record open in the destination, or beside its origin; null for none. */
+  record: string | null;
+}
+
+/** One step of the window's history. */
+interface Step extends Place {
+  /** How a record in Documents was reached, for its way back. */
+  origin?: Origin;
 }
 
 /** Graphs stay mounted (hidden) once opened, so coming back restores them. */
@@ -126,43 +138,119 @@ export interface GraphState {
 }
 
 interface State {
-  view: View;
-  graphOrigin: string | null;
+  /** The window's history, oldest first. Steps after `index` are Forward. */
+  steps: Step[];
+  index: number;
+  /**
+   * The graph on screen over the step. A step keeps the graph it opened with, so
+   * hiding the graph for a jump still lets Back return to it.
+   */
+  shown: string | null;
   graph: GraphState;
-  settingsReturn: View;
-  documentReturn: (Origin & { to: View }) | null;
 }
 
 /** `close` shuts every graph, `hide` keeps them open but off screen. */
 type GraphMode = "close" | "hide" | "leave";
 
 type Action =
-  | { type: "go"; view: View; graph: GraphMode }
-  | { type: "open"; view: View; origin?: Origin; graph: GraphMode }
+  | { type: "go"; view: View; key?: string; graph: GraphMode }
+  | {
+      type: "open";
+      view: View;
+      origin?: Origin;
+      key?: string;
+      record?: string;
+      graph: GraphMode;
+    }
   | { type: "graph"; id: string }
   | { type: "show"; id: string | null }
   | { type: "close"; which: "workspace" | "local" }
   | { type: "clear" }
-  | { type: "back" };
+  | { type: "walk"; record: string | null }
+  | { type: "back" }
+  | { type: "forward" };
 
 const initial: State = {
-  view: "tickets",
-  graphOrigin: null,
+  steps: [
+    { view: "tickets", graphOrigin: null, key: ALL_TICKETS, record: null },
+  ],
+  index: 0,
+  shown: null,
   graph: { local: null, workspaceOpen: false, workspaceMounted: false },
-  settingsReturn: "tickets",
-  documentReturn: null,
 };
 
-function go(state: State, view: View, mode: GraphMode): State {
-  const next: State = { ...state, view };
-  if (mode === "hide") next.graphOrigin = null;
-  if (mode === "close") {
-    next.graphOrigin = null;
-    next.graph = { ...state.graph, local: null, workspaceOpen: false };
-  }
-  if (view === "settings" && state.view !== "settings")
-    next.settingsReturn = state.view;
-  return next;
+const replaceAt = (steps: Step[], at: number, step: Step) =>
+  steps.map((old, index) => (index === at ? step : old));
+
+function lastOf(steps: Step[], test: (step: Step) => boolean) {
+  for (let at = steps.length - 1; at >= 0; at--)
+    if (test(steps[at] as Step)) return steps[at];
+  return undefined;
+}
+
+const currentOf = (state: State): Step => state.steps[state.index] as Step;
+
+const samePlace = (a: Place, b: Place) =>
+  a.view === b.view &&
+  a.key === b.key &&
+  a.record === b.record &&
+  a.graphOrigin === b.graphOrigin;
+
+/** Show `id` over its view, opening the graph it names if it was not open. */
+function withGraph(graph: GraphState, id: string): GraphState {
+  const workspace = id === WORKSPACE_GRAPH;
+  return {
+    local: workspace ? graph.local : id,
+    workspaceOpen: workspace || graph.workspaceOpen,
+    workspaceMounted: graph.workspaceMounted || workspace,
+  };
+}
+
+/** Add a step after the current one, dropping Forward, unless it changes nothing. */
+function push(state: State, step: Step): State {
+  if (samePlace(currentOf(state), step)) return state;
+  const steps = [...state.steps.slice(0, state.index + 1), step];
+  return { ...state, steps, index: steps.length - 1 };
+}
+
+function graphAfter(state: State, mode: GraphMode): State["graph"] {
+  return mode === "close"
+    ? { ...state.graph, local: null, workspaceOpen: false }
+    : state.graph;
+}
+
+/**
+ * A move to `view`. The key defaults to the scope on screen when the view does
+ * not change, and otherwise to the one the view last had. The record is the one
+ * the view had under that key, so a view comes back as it was left.
+ */
+function arrive(
+  state: State,
+  view: View,
+  mode: GraphMode,
+  options: { key?: string; record?: string; origin?: Origin } = {},
+): State {
+  const here = currentOf(state);
+  const last =
+    view === here.view
+      ? here
+      : lastOf(state.steps.slice(0, state.index + 1), (s) => s.view === view);
+  const key = options.key ?? last?.key ?? null;
+  const record =
+    options.record !== undefined
+      ? options.record
+      : last && last.key === key
+        ? last.record
+        : null;
+  const graphOrigin = mode === "leave" ? state.shown : null;
+  const step: Step = { view, graphOrigin, key, record };
+  // Documents is the one destination that remembers where a record came from.
+  if (view === "documents" && options.origin && here.view !== "documents")
+    step.origin = options.origin;
+  return push(
+    { ...state, shown: graphOrigin, graph: graphAfter(state, mode) },
+    step,
+  );
 }
 
 /**
@@ -178,93 +266,167 @@ function openRecordName(to: View, places?: PlaceStore): string | undefined {
 }
 
 function wayBackOf(state: State, places?: PlaceStore): WayBack | null {
-  if (state.view === "settings")
+  const here = currentOf(state);
+  if (here.view === "settings") {
+    const before = lastOf(
+      state.steps.slice(0, state.index),
+      (step) => step.view !== "settings",
+    );
+    const to = before?.view ?? "tickets";
     return {
-      to: state.settingsReturn,
-      name:
-        openRecordName(state.settingsReturn, places) ??
-        DESTINATION_NAMES[state.settingsReturn],
+      to,
+      name: openRecordName(to, places) ?? DESTINATION_NAMES[to],
       label: null,
       preferReturnCrumb: false,
     };
-  const record = state.documentReturn;
-  if (state.view === "documents" && record)
-    return { ...record, name: DESTINATION_NAMES[record.to] };
+  }
+  const previous = state.steps[state.index - 1];
+  if (here.view === "documents" && here.origin && previous)
+    return {
+      ...here.origin,
+      to: previous.view,
+      name: DESTINATION_NAMES[previous.view],
+    };
   return null;
+}
+
+/** Move to another step, showing the graph that step had open. */
+function moveTo(state: State, index: number): State {
+  const step = state.steps[index];
+  if (!step) return state;
+  const graph = step.graphOrigin
+    ? { ...state.graph, ...withGraph(state.graph, step.graphOrigin) }
+    : state.graph;
+  return { ...state, index, shown: step.graphOrigin, graph };
 }
 
 function reduce(state: State, action: Action): State {
   switch (action.type) {
     case "go":
-      return go(state, action.view, action.graph);
-    case "open": {
-      const next = go(state, action.view, action.graph);
-      // Documents is the one destination that remembers where a record came from.
-      if (
-        action.view === "documents" &&
-        action.origin &&
-        state.view !== "documents"
-      )
-        next.documentReturn = { ...action.origin, to: state.view };
-      return next;
-    }
+      return arrive(state, action.view, action.graph, {
+        ...(action.key !== undefined && { key: action.key }),
+      });
+    case "open":
+      return arrive(state, action.view, action.graph, {
+        ...(action.key !== undefined && { key: action.key }),
+        ...(action.record !== undefined && { record: action.record }),
+        ...(action.origin && { origin: action.origin }),
+      });
     case "graph": {
-      const workspace = action.id === WORKSPACE_GRAPH;
+      const here = { ...currentOf(state), graphOrigin: action.id };
       return {
         ...state,
-        graphOrigin: action.id,
-        graph: {
-          local: workspace ? null : action.id,
-          workspaceOpen: workspace,
-          workspaceMounted: state.graph.workspaceMounted || workspace,
-        },
+        shown: action.id,
+        steps: replaceAt(state.steps, state.index, here),
+        graph: withGraph(state.graph, action.id),
       };
     }
     case "show": {
       const local = action.id && action.id !== WORKSPACE_GRAPH;
+      // Hiding the graph for a jump leaves the step that shows it as it was, so
+      // Back returns to the graph.
+      const steps = action.id
+        ? replaceAt(state.steps, state.index, {
+            ...currentOf(state),
+            graphOrigin: action.id,
+          })
+        : state.steps;
       return {
         ...state,
-        graphOrigin: action.id,
+        steps,
+        shown: action.id,
         graph: local ? { ...state.graph, local: action.id } : state.graph,
       };
     }
-    case "close":
+    case "close": {
+      const here = currentOf(state);
+      const steps =
+        here.graphOrigin &&
+        (action.which === "workspace"
+          ? here.graphOrigin === WORKSPACE_GRAPH
+          : here.graphOrigin !== WORKSPACE_GRAPH)
+          ? replaceAt(state.steps, state.index, { ...here, graphOrigin: null })
+          : state.steps;
       return action.which === "workspace"
         ? {
             ...state,
-            graphOrigin: null,
+            steps,
+            shown: null,
             graph: { ...state.graph, workspaceOpen: false },
           }
-        : { ...state, graph: { ...state.graph, local: null } };
-    case "clear":
-      return { ...state, documentReturn: null };
-    case "back": {
-      const wayBack = wayBackOf(state);
-      if (!wayBack) return state;
-      const next = go(state, wayBack.to, "close");
-      if (state.view === "documents") next.documentReturn = null;
-      return next;
+        : {
+            ...state,
+            steps,
+            shown: null,
+            graph: { ...state.graph, local: null },
+          };
     }
+    case "clear": {
+      const here = { ...currentOf(state) };
+      delete here.origin;
+      return { ...state, steps: replaceAt(state.steps, state.index, here) };
+    }
+    case "walk": {
+      const here = currentOf(state);
+      if (here.record === action.record) return state;
+      const walked = { ...here, record: action.record };
+      const previous = state.steps[state.index - 1];
+      // Closing what a step opened leaves the step before it, not a twin of it.
+      if (previous && samePlace(previous, walked))
+        return {
+          ...state,
+          steps: state.steps.filter((_, at) => at !== state.index),
+          index: state.index - 1,
+        };
+      return { ...state, steps: replaceAt(state.steps, state.index, walked) };
+    }
+    case "back":
+      return state.index > 0 ? moveTo(state, state.index - 1) : state;
+    case "forward":
+      return moveTo(state, state.index + 1);
   }
 }
 
 export interface GoToOptions {
   /** Change the destination without touching the graph state. */
   graph?: "leave";
+  /** The destination's own place key, such as a ticket scope. */
+  key?: string;
+}
+
+export interface OpenRecordOptions {
+  /** How to return from a record in Documents. */
+  origin?: Origin;
+  key?: string;
+  /** The record that opens, or beside its origin. */
+  record?: string;
+}
+
+export interface NavigationOptions {
+  /** Back or Forward arrived on a step: the views restore their place for it. */
+  onArrive?: (place: Place) => void;
 }
 
 export interface Navigation {
-  /** What is on screen: the destination and any graph over it. */
+  /** What is on screen: the destination, any graph over it, and its record. */
   place: Place;
   /** What each destination shows when you come back to it. */
   places: PlaceStore;
   graph: GraphState;
   /** Where Back goes from this place, when a jump or link replaced one. */
   wayBack: WayBack | null;
-  /** A lateral move: show a destination (a sidebar move). */
+  /** A lateral move: show a destination (a sidebar move). Adds a step. */
   goTo: (view: View, options?: GoToOptions) => void;
-  /** Open a record in a destination; `origin` names how to return from it. */
-  openRecord: (view: View, origin?: Origin) => void;
+  /**
+   * Open a record in a destination, from a link, a chip, the palette, Settings
+   * or beside its origin. Adds a step.
+   */
+  openRecord: (view: View, options?: OpenRecordOptions) => void;
+  /**
+   * The record on screen changed within its list (J and K, a row clicked): the
+   * current step takes it instead of adding one. Null closes the record.
+   */
+  walk: (record: string | null) => void;
   /** Open a graph: a ticket's or the whole Workspace's. */
   openGraph: (id: string) => void;
   /** Show a graph already open, or none. */
@@ -274,33 +436,53 @@ export interface Navigation {
   keepGraph: (change: () => void) => void;
   /** End the Documents return trip, as following a link out of it does. */
   clearWayBack: () => void;
+  /** Close the foremost open layer, or else step back in the history. */
   back: () => void;
   forward: () => void;
 }
 
-export function useNavigation(): Navigation {
-  const [state, dispatch] = useReducer(reduce, initial);
+export function useNavigation(options: NavigationOptions = {}): Navigation {
+  const [state, setState] = useState(initial);
+  // The latest state, so that several changes in one event build on each other
+  // and Back can tell what it arrived on.
+  const latest = useRef(state);
   const keeping = useRef(false);
+  const arrived = useRef(options.onArrive);
+  useEffect(() => {
+    arrived.current = options.onArrive;
+  });
   const [places] = useState(placeStore);
-  const methods = useMemo(
-    () => ({
+  const methods = useMemo(() => {
+    const apply = (action: Action) => {
+      const next = reduce(latest.current, action);
+      if (next === latest.current) return;
+      latest.current = next;
+      setState(next);
+    };
+    const graphMode = () => (keeping.current ? "hide" : "close");
+    const step = (action: Action) => {
+      const before = latest.current.index;
+      apply(action);
+      if (latest.current.index !== before) {
+        const place = currentOf(latest.current);
+        arrived.current?.(place);
+      }
+    };
+    return {
       goTo: (view: View, options?: GoToOptions) =>
-        dispatch({
+        apply({
           type: "go",
           view,
-          graph: options?.graph ?? (keeping.current ? "hide" : "close"),
+          graph: options?.graph ?? graphMode(),
+          ...(options?.key !== undefined && { key: options.key }),
         }),
-      openRecord: (view: View, origin?: Origin) =>
-        dispatch({
-          type: "open",
-          view,
-          graph: keeping.current ? "hide" : "close",
-          ...(origin && { origin }),
-        }),
-      openGraph: (id: string) => dispatch({ type: "graph", id }),
-      showGraph: (id: string | null) => dispatch({ type: "show", id }),
+      openRecord: (view: View, options?: OpenRecordOptions) =>
+        apply({ type: "open", view, graph: graphMode(), ...options }),
+      walk: (record: string | null) => apply({ type: "walk", record }),
+      openGraph: (id: string) => apply({ type: "graph", id }),
+      showGraph: (id: string | null) => apply({ type: "show", id }),
       closeGraph: (which: "workspace" | "local") =>
-        dispatch({ type: "close", which }),
+        apply({ type: "close", which }),
       keepGraph: (change: () => void) => {
         keeping.current = true;
         try {
@@ -309,15 +491,21 @@ export function useNavigation(): Navigation {
           keeping.current = false;
         }
       },
-      clearWayBack: () => dispatch({ type: "clear" }),
-      back: () => dispatch({ type: "back" }),
-      // ponytail: stub until history lands; Forward has nothing to redo yet.
-      forward: () => {},
-    }),
-    [],
-  );
+      clearWayBack: () => apply({ type: "clear" }),
+      back: () => {
+        if (!closeBackLayer()) step({ type: "back" });
+      },
+      forward: () => step({ type: "forward" }),
+    };
+  }, []);
+  const here = currentOf(state);
   return {
-    place: { view: state.view, graphOrigin: state.graphOrigin },
+    place: {
+      view: here.view,
+      graphOrigin: state.shown,
+      key: here.key,
+      record: here.record,
+    },
     places,
     graph: state.graph,
     wayBack: wayBackOf(state, places),

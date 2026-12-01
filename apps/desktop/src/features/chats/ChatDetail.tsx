@@ -144,6 +144,7 @@ import { RestartNotice } from "@/features/chats/SubAgentNotices";
 import { SubAgentTray } from "@/features/chats/SubAgentTray";
 import { SubAgentStrip, type StripFocus } from "@/features/chats/SubAgentStrip";
 import { backKey } from "@/features/chats/sub-agent-words";
+import { useBackLayer } from "@/lib/back-layers";
 import {
   STRIP_OPENER,
   subAgentView,
@@ -1435,6 +1436,8 @@ export function ChatDetail({
     setSteps(path.slice(0, to));
   };
   const depth = path.length;
+  // The window's Back closes a sub-agent's view before it leaves the Chat.
+  useBackLayer(depth > 0, () => back(depth - 1));
   useLayoutEffect(() => {
     const row = returning.current;
     returning.current = null;

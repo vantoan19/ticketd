@@ -9,6 +9,7 @@ import {
   SCOPE_CAPTIONS,
   SHORTCUTS,
   SHORTCUT_SCOPES,
+  shortcutKeys,
   spokenKeys,
   type Shortcut,
   type ShortcutScope,
@@ -26,7 +27,7 @@ function matches(shortcut: Shortcut, query: string) {
   return [
     shortcut.label,
     shortcut.note ?? "",
-    spokenKeys(shortcut.keys, undefined, shortcut.sequences),
+    spokenKeys(shortcutKeys(shortcut), undefined, shortcut.sequences),
     shortcut.scope,
   ]
     .join(" ")
@@ -73,8 +74,8 @@ export function KeyboardShortcutsPage() {
                 trailing={
                   <span className="shortcut-keys">
                     <KeyChords
-                      keys={item.shown ?? item.keys}
-                      spoken={item.keys}
+                      keys={item.shown ?? shortcutKeys(item)}
+                      spoken={shortcutKeys(item)}
                       sequences={item.sequences}
                     />
                   </span>

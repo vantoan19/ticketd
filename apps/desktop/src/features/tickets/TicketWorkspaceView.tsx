@@ -499,7 +499,8 @@ export function TicketWorkspaceView({
       onSelect={(value, mention) => {
         if (value === null && chatBeside) return closeBeside();
         if (value === null) focusPane.current = { reference: selected };
-        setSelected(value, mention);
+        if (value) workspace.open(value, mention);
+        else setSelected(value, mention);
       }}
     />
   );
@@ -614,7 +615,7 @@ export function TicketWorkspaceView({
                           )
                         }
                         onOpen={(reference) => {
-                          setSelected(reference);
+                          workspace.open(reference);
                           setNarrowDetail(true);
                           focusPane.current = "detail";
                         }}

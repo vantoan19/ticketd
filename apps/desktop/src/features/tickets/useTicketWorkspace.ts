@@ -45,7 +45,12 @@ import {
 } from "@/lib/workspace-reads";
 import type { MentionTarget } from "./Backlinks";
 import type { PlaceStore } from "@/app/navigation";
-import type { PlanViewMode, TicketsPlace } from "./tickets-place";
+import {
+  ticketScopeKey,
+  ticketScopeOf,
+  type PlanViewMode,
+  type TicketsPlace,
+} from "./tickets-place";
 export const PAGE_SIZE = 50;
 
 /**
@@ -101,10 +106,6 @@ export function markReady(
     ? { ...mention, ready: true }
     : mention;
 }
-type ScopeNavigation = { kind: string; project: string; plan: string };
-/** A scope's key in the ticket places: scopes differ by kind, Project and Plan. */
-const placeKey = ({ kind, project, plan }: ScopeNavigation) =>
-  `${kind}:${project}:${plan}`;
 
 /**
  * The ticket scopes keep their places (filters, open ticket, list scroll) in
@@ -112,9 +113,14 @@ const placeKey = ({ kind, project, plan }: ScopeNavigation) =>
  * screen shown, as it is not while the Inbox or another view is.
  */
 export function useTicketWorkspace(
-  setView: (view: View) => void,
+  setView: (view: View, options?: { key?: string }) => void,
   setCreating: (value: boolean) => void,
-  memory?: { places: PlaceStore; active: boolean },
+  memory?: {
+    places: PlaceStore;
+    active: boolean;
+    /** A ticket opened from a link, a chip or beside its origin: a history step. */
+    onOpen?: (reference: string, scopeKey: string) => void;
+  },
 ) {
   const places = memory?.places;
   const active = memory?.active ?? true;
@@ -272,7 +278,7 @@ export function useTicketWorkspace(
   const scrolled = useRef(0);
   const settling = useRef(false);
   const loadStarted = useRef(false);
-  const scopeKey = placeKey(navigation);
+  const scopeKey = ticketScopeKey(navigation);
   // The place is written as the person works, while the workspace is on screen.
   // Leaving to the Inbox clears the open ticket without touching the place.
   useEffect(() => {
@@ -818,7 +824,7 @@ export function useTicketWorkspace(
   ) {
     // Choosing the scope already on screen starts it afresh; coming back to a
     // scope shows it as it was left.
-    const key = placeKey({ kind: next, project, plan: planId });
+    const key = ticketScopeKey({ kind: next, project, plan: planId });
     const place =
       key === scopeKey && active ? undefined : places?.recall("tickets", key);
     const filters: TicketsPlace["filters"] = place?.filters ?? {
@@ -845,7 +851,7 @@ export function useTicketWorkspace(
       setSelected(null);
     setNavigation({ kind: next, project, plan: planId });
     setPlanView(place?.planView ?? "overview");
-    setView("tickets");
+    setView("tickets", { key });
     setTrash(next === "trash");
     setFilter(project);
     setPlan(filters.plan);
@@ -867,6 +873,24 @@ export function useTicketWorkspace(
       settling.current = true;
       loadStarted.current = false;
     }
+  }
+  /**
+   * Show the place a history step names: its scope as it was left, and the
+   * ticket that step had open. A ticket that is gone drops out quietly.
+   */
+  function restore(key: string | null, record: string | null) {
+    const target = key ? ticketScopeOf(key) : null;
+    if (target && !(key === scopeKey && active))
+      scope(target.kind, target.project, target.plan);
+    setSelected(record);
+    if (record)
+      resolveSelected(record, (target?.kind ?? navigation.kind) === "trash");
+    else setExpanded(false);
+  }
+  /** Open a ticket from a link, a chip or beside its origin: a step of its own. */
+  function open(reference: string, target?: MentionTarget) {
+    setSelected(reference, target);
+    memory?.onOpen?.(reference, scopeKey);
   }
   return {
     layout,
@@ -939,6 +963,8 @@ export function useTicketWorkspace(
     mention,
     clearMention,
     setSelected,
+    open,
+    restore,
     opened,
     clearOpened,
     markMentionReady,
