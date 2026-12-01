@@ -8,5 +8,7 @@ export const AgentContext = createContext<{
   ready: boolean;
   state: TicketAgentState | null;
   reportUnknownAnswer: () => void;
+  dismissWork?: (id: string) => Promise<boolean>;
+  dismissedWork?: boolean;
   update: LatestUpdate | null;
 } | null>(null);

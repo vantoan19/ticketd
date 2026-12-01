@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use ticketd_core::{
     AutomationRun, AutomationRunStatus, ChatAttachmentContent, ChatInputChange, ChatInputReceipt,
-    ChatLink, ChatMessage, ChatQueueEdit, ChatSnapshot, Error, PreparedChatInput, WorkspaceGuard,
+    ChatLink, ChatMessage, ChatQueueEdit, ChatSnapshot, Error, ManagedWorktreeUse,
+    PreparedChatInput, WorkspaceGuard,
 };
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, broadcast, mpsc, oneshot, watch};
 use tokio::time::{Instant, timeout};
@@ -443,9 +444,12 @@ impl Drop for TakeOver {
     }
 }
 
+#[derive(Clone)]
 struct RetiredRuntime {
     handle: Arc<dyn HarnessRuntime>,
     blocks_restore: bool,
+    _worktree_use: Option<ManagedWorktreeUse>,
+    closing: Arc<AsyncMutex<()>>,
 }
 
 /// Eligibility and process cleanup outlive any one supervisor.
@@ -525,18 +529,48 @@ impl HostLifecycle {
     }
 
     pub(crate) fn retire_runtime(
-        &self,
+        self: &Arc<Self>,
         chat_id: &str,
         handle: Arc<dyn HarnessRuntime>,
         blocks_restore: bool,
+        worktree_use: Option<ManagedWorktreeUse>,
     ) {
+        let observe_exit = worktree_use.is_some();
+        let closing = Arc::new(AsyncMutex::new(()));
         self.retired_permission_runtimes().insert(
             chat_id.to_owned(),
             RetiredRuntime {
                 handle,
                 blocks_restore,
+                _worktree_use: worktree_use,
+                closing: Arc::clone(&closing),
             },
         );
+        if observe_exit {
+            let lifecycle = Arc::clone(self);
+            let chat_id = chat_id.to_owned();
+            tokio::spawn(async move {
+                loop {
+                    let previous = lifecycle
+                        .retired_permission_runtimes()
+                        .get(&chat_id)
+                        .cloned();
+                    let Some(previous) =
+                        previous.filter(|entry| Arc::ptr_eq(&entry.closing, &closing))
+                    else {
+                        break;
+                    };
+                    if lifecycle
+                        .close_retired_runtime(&chat_id, previous)
+                        .await
+                        .is_none()
+                    {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            });
+        }
     }
 
     async fn confirm_restore_cleanup(&self) -> Result<Vec<String>, UnconfirmedCleanup> {
@@ -573,17 +607,29 @@ impl HostLifecycle {
     }
 
     pub(crate) async fn close_retired_permission_runtime(&self, chat_id: &str) -> Option<String> {
-        let handle = self
+        let previous = self.retired_permission_runtimes().get(chat_id)?.clone();
+        self.close_retired_runtime(chat_id, previous).await
+    }
+
+    async fn close_retired_runtime(
+        &self,
+        chat_id: &str,
+        previous: RetiredRuntime,
+    ) -> Option<String> {
+        let _closing = previous.closing.lock().await;
+        if !self
             .retired_permission_runtimes()
-            .get(chat_id)?
-            .handle
-            .clone();
-        let unconfirmed = bounded_close(handle.as_ref()).await;
+            .get(chat_id)
+            .is_some_and(|current| Arc::ptr_eq(&current.closing, &previous.closing))
+        {
+            return None;
+        }
+        let unconfirmed = bounded_close(previous.handle.as_ref()).await;
         if unconfirmed.is_none() {
             let mut retired = self.retired_permission_runtimes();
             if retired
                 .get(chat_id)
-                .is_some_and(|current| Arc::ptr_eq(&current.handle, &handle))
+                .is_some_and(|current| Arc::ptr_eq(&current.closing, &previous.closing))
             {
                 retired.remove(chat_id);
             }
@@ -1231,6 +1277,20 @@ impl ChatHost {
             .send(Command::StartWith(settings))
             .await
             .map_err(|_| HostError::Quitting)
+    }
+
+    /// Waits for a viable first session before the caller saves its first input.
+    /// A retry can use a session that already started.
+    pub async fn prepare_first_send(
+        &self,
+        chat_id: &str,
+        settings: StartSettings,
+    ) -> Result<(), HostError> {
+        self.ask(chat_id, |reply| Command::PrepareFirstSend {
+            settings,
+            reply,
+        })
+        .await
     }
 
     /// What the harness offers before any session: models, efforts, permissions.

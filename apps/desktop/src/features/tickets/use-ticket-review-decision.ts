@@ -11,6 +11,7 @@ import {
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import { useKnownTicket, useOpenTicket } from "./open-ticket";
 import { AgentContext } from "./ticket-agent-context";
+import { showsTrackedWork } from "./ticket-agent-state";
 import { externalSource } from "./ticket-source";
 import {
   keepTicketUpdateDraft,
@@ -81,10 +82,12 @@ export function useTicketReviewDecision(
   const { id, reference } = ticket;
   const reviewNumber = ticket.status_history_number ?? 0;
   const agent = useContext(AgentContext);
-  const agentShowing =
-    agent?.reference === reference && agent.openedWithCard && agent.state;
+  const requestShowing =
+    agent?.reference === reference &&
+    agent.state?.kind === "request" &&
+    (agent.openedWithCard || (agent.ready && showsTrackedWork(agent.state)));
   const reviewVisible =
-    !ticket.trashed && ticket.status === "In review" && !agentShowing;
+    !ticket.trashed && ticket.status === "In review" && !requestShowing;
   const line = useStatusLine();
   const { revision: chatRevision, requestChat } = useChatFeature();
   const blocked = editingBlockedReason(useWorkspaceState()) !== null;

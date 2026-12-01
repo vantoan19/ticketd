@@ -157,10 +157,12 @@ pub(crate) fn latest_updates(
     connection: &Connection,
     ids: &Ids,
 ) -> Result<HashMap<String, Vec<LatestUpdate>>, Error> {
+    let origin =
+        crate::provenance::projection(crate::provenance::Kind::Activity, "a.id", "a.ticket_id");
     grouped(
         connection,
-        "SELECT j.value, a.id, a.brief, a.reported_at, a.updated_at, a.editing_agent, a.supporting_document_id
-           FROM json_each(?1) j JOIN activities a ON a.number = (SELECT number FROM activities WHERE ticket_id = j.value ORDER BY number DESC LIMIT 1)",
+        &format!("SELECT j.value, a.id, a.brief, a.reported_at, a.updated_at, a.editing_agent, a.supporting_document_id, {origin}
+           FROM json_each(?1) j JOIN activities a ON a.number = (SELECT number FROM activities WHERE ticket_id = j.value ORDER BY number DESC LIMIT 1)"),
         ids,
         |row| {
             Ok(LatestUpdate {
@@ -170,6 +172,7 @@ pub(crate) fn latest_updates(
                 updated_at: row.get(4)?,
                 editing_agent: row.get(5)?,
                 supporting_document_id: row.get(6)?,
+                origin: crate::provenance::projected(row, 7)?,
             })
         },
     )

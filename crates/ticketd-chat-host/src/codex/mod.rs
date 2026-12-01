@@ -29,7 +29,7 @@ use std::process::Stdio;
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
-use crate::stdio::{Serving, spawn, spawn_configured, version_output};
+use crate::stdio::{Serving, opening_worktree_use, spawn, spawn_configured, version_output};
 use crate::{
     Harness, HarnessAdapter, HarnessOptions, HarnessSkill, HarnessUsage, Inspection, OpenRequest,
     OpenedRuntime, Problem, ProblemKind, ProviderDetail, Refusal, Setting, Unattended, UsageState,
@@ -318,6 +318,17 @@ impl HarnessAdapter for CodexAdapter {
             detail: None,
             resets_at: None,
         })?;
+        let (executable, package) = if opening_worktree_use().is_some() {
+            discovery::worktree_executable(executable, Os::current(), std::env::consts::ARCH)
+                .map_err(|message| Problem {
+                    kind: ProblemKind::Other,
+                    message: message.to_owned(),
+                    detail: None,
+                    resets_at: None,
+                })?
+        } else {
+            (executable, None)
+        };
         // The version floor holds for every open, attended or not (8A4).
         let reported = version_output(&executable, &[])
             .await
@@ -330,12 +341,19 @@ impl HarnessAdapter for CodexAdapter {
         if let Some(problem) = too_old(&reported) {
             return Err(problem);
         }
-        let io = spawn(
+        let io = spawn_configured(
             &executable,
             ARGUMENTS,
             Serving::of(&request),
             self.harness(),
             Some(&request.working_directory),
+            |command| {
+                if let Some(package) = package {
+                    command
+                        .env("CODEX_MANAGED_PACKAGE_ROOT", package)
+                        .env("CODEX_MANAGED_BY_NPM", "1");
+                }
+            },
         )
         .map_err(|error| Problem {
             kind: ProblemKind::Other,

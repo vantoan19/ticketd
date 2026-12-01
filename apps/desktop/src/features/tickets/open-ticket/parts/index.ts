@@ -4,6 +4,7 @@ import {
   useActivityNote,
   useActivityUpdateCount,
   useLatestUpdate,
+  useReviewReport,
 } from "./activity";
 import { useFollowing, useReminder } from "./attention";
 import {
@@ -35,6 +36,7 @@ const declared = {
   activityUpdateCount: useActivityUpdateCount,
   activityNote: useActivityNote,
   latestUpdate: useLatestUpdate,
+  reviewReport: useReviewReport,
   reminder: useReminder,
   following: useFollowing,
   attachments: useAttachments,

@@ -1,3 +1,5 @@
+import { RecordOriginLine } from "./RecordOriginLine";
+import { evidenceOriginParts } from "./record-origin";
 import { useSources } from "@/features/settings/sources/use-sources";
 import type { SourceEntry } from "@/lib/api/sources";
 import { useStatusLine } from "@/components/ui/use-status-line";
@@ -36,6 +38,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -405,18 +408,23 @@ export function Evidence({
           </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          {link.evidence.map((item) =>
-            link.evidence.length === 1 ? (
-              itemActions(item)
-            ) : (
+          {link.evidence.map((item) => {
+            if (link.evidence.length === 1) return itemActions(item);
+            const origin = evidenceOriginParts(item);
+            return (
               <DropdownMenuSub key={item.id}>
                 <DropdownMenuSubTrigger>{item.name}</DropdownMenuSubTrigger>
                 <DropdownMenuSubContent>
+                  {origin.some(Boolean) && (
+                    <DropdownMenuLabel>
+                      <RecordOriginLine parts={origin} />
+                    </DropdownMenuLabel>
+                  )}
                   {itemActions(item)}
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
-            ),
-          )}
+            );
+          })}
         </DropdownMenuContent>
       </DropdownMenu>
     );
@@ -432,7 +440,10 @@ export function Evidence({
         >
           <Icon aria-hidden="true" />
         </span>
-        <strong className="evidence-item-name">{item.name}</strong>
+        <div className="evidence-item-name">
+          <strong className="block truncate">{item.name}</strong>
+          <RecordOriginLine parts={evidenceOriginParts(item)} />
+        </div>
         <EvidenceValue
           sources={sources}
           item={item}

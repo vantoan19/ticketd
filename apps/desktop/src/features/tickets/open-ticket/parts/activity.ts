@@ -1,5 +1,5 @@
 import { client, type AuthoredActivity, type Ticket } from "@/lib/api/client";
-import { latestUpdate } from "@/lib/api/progress";
+import { latestReviewReport, latestUpdate } from "@/lib/api/progress";
 import {
   byOffset,
   fillRead,
@@ -53,6 +53,20 @@ const latestUpdateRead = read({
   call: (reference: string) => latestUpdate(reference),
   failure: "load the latest update",
 });
+
+const reviewReportRead = read({
+  key: "latest-review-report",
+  call: latestReviewReport,
+  failure: "load the review report",
+});
+
+/** The report to inspect for review, even if work continues. */
+export function useReviewReport(record: Ticket | undefined, enabled: boolean) {
+  return useRead(
+    reviewReportRead,
+    enabled ? (record?.reference ?? skip) : skip,
+  );
+}
 
 /** The Ticket's feed of authored updates and recorded changes, 50 at a time. */
 export function useActivity(

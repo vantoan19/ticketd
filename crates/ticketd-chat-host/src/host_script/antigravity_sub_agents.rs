@@ -510,10 +510,7 @@ async fn the_stored_history_of_an_ended_antigravity_sub_agent_is_the_file_the_de
     h.play_all().await;
     h.finish().await;
 
-    let snapshot = h
-        .core()
-        .chat_snapshot(h.chat_id(), 5_000)
-        .expect("the Chat's history");
+    let snapshot = h.snapshot_for_fixture();
     let stored = super::sub_agents::made_stable(
         &serde_json::to_string_pretty(&snapshot).expect("it serializes"),
     );

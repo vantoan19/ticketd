@@ -11,6 +11,7 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { managedClaudeProcess } from "./managed-process";
 import {
   PROTOCOL_VERSION,
   SDK_CLAUDE_CODE_VERSION,
@@ -393,6 +394,7 @@ export function createBridge(deps: BridgeDeps) {
       event: "hello",
       id: command.id,
       protocol: PROTOCOL_VERSION,
+      managed_process_markers: 2,
       sdk_version: SDK_VERSION,
       sdk_claude_code_version: SDK_CLAUDE_CODE_VERSION,
     });
@@ -554,8 +556,23 @@ export function createBridge(deps: BridgeDeps) {
       subAgents: new Set(),
       ended: false,
     };
+    const managed = command.managed_process_markers
+      ? managedClaudeProcess(
+          command.claude_executable,
+          command.managed_process_markers,
+          deps.diagnostic,
+        )
+      : undefined;
     const options: Options = {
       cwd: command.cwd,
+      ...(managed && {
+        spawnClaudeCodeProcess: managed,
+        // The SDK skips its automatic native debug file with a custom spawn.
+        // Keep Claude Code's own per-session debug logs enabled on request.
+        debug: ["1", "true", "yes", "on"].includes(
+          (process.env.DEBUG_CLAUDE_AGENT_SDK ?? "").trim().toLowerCase(),
+        ),
+      }),
       // Always the user's installed Claude Code, never a binary bundled with the SDK.
       pathToClaudeCodeExecutable: command.claude_executable,
       // The SDK defaults to an empty system prompt; these keep Claude Code's own

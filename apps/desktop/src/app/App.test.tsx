@@ -9,6 +9,7 @@ import { DraftRecoveryProvider } from "@/lib/draft-recovery";
 import type { Ticket } from "@/lib/api/client";
 import * as pullRequestApi from "@/lib/api/github-pull-requests";
 import type { SourceHealth } from "@/lib/api/sources";
+import type { StorageWorktree } from "@/lib/api/worktree-storage";
 import {
   reportWorkspaceFailure,
   clearWorkspaceFailure,
@@ -282,22 +283,39 @@ test("Files opens from the existing Context navigation without replacing ticket 
   expect(screen.queryByRole("region", { name: "Files" })).toBeNull();
 });
 
-test("Files settings opens the upload settings", async () => {
-  bridge.invoke.mockImplementation(bridgeDefault);
+test("Storage settings opens worktrees and the upload settings", async () => {
+  const worktrees: StorageWorktree[] = [];
+  bridge.invoke.mockImplementation((command, args) =>
+    command === "worktree_storage_list"
+      ? worktrees
+      : bridgeDefault(command, args),
+  );
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Files" }));
   fireEvent.keyDown(await screen.findByRole("button", { name: "Display" }), {
     key: "Enter",
   });
   fireEvent.click(
-    await screen.findByRole("menuitem", { name: "Files settings" }),
+    await screen.findByRole("menuitem", { name: "Storage settings" }),
   );
   const nav = await screen.findByRole("navigation", {
     name: "Settings sections",
   });
   expect(nav.querySelector("[aria-current=page]")?.textContent).toContain(
-    "Files",
+    "Storage",
   );
+  expect(await screen.findByText("No worktrees yet.")).toBeTruthy();
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "worktree_storage_list",
+    undefined,
+  );
+  const uploads = screen.getByRole("radiogroup", { name: "New attachments" });
+  expect(
+    await within(uploads).findByRole("radio", {
+      name: /^This computer/,
+      checked: true,
+    }),
+  ).toBeTruthy();
 });
 
 async function openManageMenu(label: string, item: string) {

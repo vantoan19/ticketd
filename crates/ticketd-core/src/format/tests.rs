@@ -142,6 +142,7 @@ fn ledger() -> String {
                 ("table", &from.tables, &to.tables),
                 ("column", &from.columns, &to.columns),
                 ("trigger", &from.triggers, &to.triggers),
+                ("view", &from.views, &to.views),
                 ("unique index", &from.unique_indexes, &to.unique_indexes),
             ] {
                 for name in after.difference(before) {

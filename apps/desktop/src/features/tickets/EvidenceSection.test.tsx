@@ -90,6 +90,15 @@ test("keeps authored PR evidence usable when access is lost during a refresh", a
     editing_agent: null,
     created_at: time,
     updated_at: time,
+    origin: {
+      id: "origin-a",
+      created_at: time,
+      actor: "codex",
+      device_label: null,
+      checkout_label: null,
+      channel: "command_line",
+      source_label: "GitHub",
+    },
   };
   const alternate = {
     ...primary,
@@ -102,6 +111,7 @@ test("keeps authored PR evidence usable when access is lost during a refresh", a
     id: "c",
     name: "Enterprise PR",
     value: "https://git.example.com/upstream/repo/pull/5",
+    origin: undefined,
   };
   const key = { repository: "upstream/repo", number: 5 };
   const watch = {
@@ -183,6 +193,7 @@ test("keeps authored PR evidence usable when access is lost during a refresh", a
     }),
   ).toBeTruthy();
   expect(screen.getByText("Draft")).toBeTruthy();
+  expect(screen.getByText("GitHub · Added by Codex")).toBeTruthy();
   expect(
     screen.getByRole("button", { name: "Open Enterprise PR" }),
   ).toBeTruthy();

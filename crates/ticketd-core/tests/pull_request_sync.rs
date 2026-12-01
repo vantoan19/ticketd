@@ -45,7 +45,8 @@ fn linked_pull_request_syncs_as_evidence_and_each_desktop_observes_it_independen
     }
     first.set_following(reference, true).unwrap();
     assert!(first.github_repositories().unwrap().is_empty());
-    assert_eq!(devices.sync(0).uploaded, 1);
+    // One ticket with two authored evidence records, each with its own origin file.
+    assert_eq!(devices.sync(0).uploaded, 3);
 
     let first = &devices.workspaces[0];
     let before = first.show_ticket(reference).unwrap();
