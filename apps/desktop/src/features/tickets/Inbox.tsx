@@ -736,8 +736,18 @@ function InboxContent({
     restored.current = true;
     const left = places?.recall("inbox", "inbox")?.selected;
     const entry = left && queue.find((item) => triageId(item) === left);
+    // An update paged out of the first page is still listed: show its page.
+    const paged = left
+      ? updates.findIndex((item) => `entry:${item.id}` === left)
+      : -1;
     // After the effect: selecting changes the shell's state too.
     if (entry) queueMicrotask(() => openSelection(entry));
+    else if (paged >= 0) {
+      queueMicrotask(() => {
+        setPages(Math.floor(paged / PAGE_SIZE) + 1);
+        openSelection({ kind: "entry", entry: updates[paged]! });
+      });
+    }
   });
   const selectedId = triage?.selection ? triageId(triage.selection) : null;
   useEffect(() => {

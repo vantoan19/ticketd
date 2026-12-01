@@ -584,6 +584,7 @@ export function ChatsView({
         key={open.id}
         id={open.id}
         notice={takenOver}
+        visible={active}
         {...paneProps}
         onClose={() => {
           closed.current = open.id;

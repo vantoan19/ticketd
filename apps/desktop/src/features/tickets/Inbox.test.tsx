@@ -21,6 +21,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, vi, test, expect } from "vitest";
+import type { PlaceStore } from "@/app/navigation";
 import { Inbox } from "./Inbox";
 import { InboxAttentionProvider } from "./inbox-attention";
 import { useInboxAttention } from "./use-inbox-attention";
@@ -786,4 +787,22 @@ test("Inbox lists exactly the Chats the Chat overview counts as needing you", as
   expect(
     screen.getByRole("heading", { name: /Needs you/ }).textContent,
   ).toContain(String(needs_you));
+});
+
+test("returning to the Inbox reselects an entry that sits beyond the first page", async () => {
+  store = Array.from({ length: 60 }, (_, i) =>
+    entry({ id: i + 1, timestamp: hours(i / 100) }),
+  );
+  const select = vi.fn();
+  const places: PlaceStore = {
+    recall: (() => ({ selected: "entry:60" })) as PlaceStore["recall"],
+    remember: vi.fn(),
+    forget: vi.fn(),
+  };
+  render(
+    <Inbox revision={0} select={select} onBrowse={vi.fn()} places={places} />,
+  );
+  await waitFor(() => expect(select).toHaveBeenCalledWith("T-KQ60"));
+  // Its page is revealed so the row it selects is on screen.
+  expect(screen.getAllByRole("listitem")).toHaveLength(60);
 });

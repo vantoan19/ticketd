@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
-import { act, renderHook } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
 import { ALL_TICKETS } from "@/features/tickets/tickets-place";
 import { useBackLayer } from "@/lib/back-layers";
 import { useNavigation } from "./navigation";
+
+// Without globals nothing unmounts by itself, and a Back layer left registered
+// would take the next test's Back.
+afterEach(cleanup);
 
 const setup = () => renderHook(() => useNavigation());
 type Hook = ReturnType<typeof setup>["result"];
@@ -162,4 +166,16 @@ test("Back closes an open layer before it leaves the place", () => {
   act(() => result.current.back());
   expect(closed).toBe(1);
   expect(view(result)).toBe("chats");
+});
+
+test("Back and Forward keep the scope a destination was last used with", () => {
+  const { result } = setup();
+  act(() => result.current.goTo("inbox"));
+  act(() => result.current.goTo("tickets", { key: READY }));
+  act(() => result.current.goTo("chats"));
+  act(() => result.current.back());
+  act(() => result.current.back());
+  expect(view(result)).toBe("inbox");
+  act(() => result.current.goTo("tickets"));
+  expect(result.current.place.key).toBe(READY);
 });

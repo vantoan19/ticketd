@@ -142,6 +142,11 @@ interface State {
   steps: Step[];
   index: number;
   /**
+   * The scope and record each destination was last used with. It lives outside
+   * the history, so Back and Forward never lose what a destination was left on.
+   */
+  used: Partial<Record<View, Pick<Place, "key" | "record">>>;
+  /**
    * The graph on screen over the step. A step keeps the graph it opened with, so
    * hiding the graph for a jump still lets Back return to it.
    */
@@ -175,6 +180,7 @@ const initial: State = {
     { view: "tickets", graphOrigin: null, key: ALL_TICKETS, record: null },
   ],
   index: 0,
+  used: { tickets: { key: ALL_TICKETS, record: null } },
   shown: null,
   graph: { local: null, workspaceOpen: false, workspaceMounted: false },
 };
@@ -189,6 +195,12 @@ function lastOf(steps: Step[], test: (step: Step) => boolean) {
 }
 
 const currentOf = (state: State): Step => state.steps[state.index] as Step;
+
+/** The step on screen is now what its destination was last used with. */
+function using(state: State): State {
+  const { view, key, record } = currentOf(state);
+  return { ...state, used: { ...state.used, [view]: { key, record } } };
+}
 
 const samePlace = (a: Place, b: Place) =>
   a.view === b.view &&
@@ -210,7 +222,7 @@ function withGraph(graph: GraphState, id: string): GraphState {
 function push(state: State, step: Step): State {
   if (samePlace(currentOf(state), step)) return state;
   const steps = [...state.steps.slice(0, state.index + 1), step];
-  return { ...state, steps, index: steps.length - 1 };
+  return using({ ...state, steps, index: steps.length - 1 });
 }
 
 function graphAfter(state: State, mode: GraphMode): State["graph"] {
@@ -221,8 +233,8 @@ function graphAfter(state: State, mode: GraphMode): State["graph"] {
 
 /**
  * A move to `view`. The key defaults to the scope on screen when the view does
- * not change, and otherwise to the one the view last had. The record is the one
- * the view had under that key, so a view comes back as it was left.
+ * not change, and otherwise to the one the view was last used with, wherever Back
+ * and Forward have since moved. The record is the one the view had under that key, so a view comes back as it was left.
  */
 function arrive(
   state: State,
@@ -231,10 +243,7 @@ function arrive(
   options: { key?: string; record?: string; origin?: Origin } = {},
 ): State {
   const here = currentOf(state);
-  const last =
-    view === here.view
-      ? here
-      : lastOf(state.steps.slice(0, state.index + 1), (s) => s.view === view);
+  const last = state.used[view];
   const key = options.key ?? last?.key ?? null;
   const record =
     options.record !== undefined
@@ -297,7 +306,7 @@ function moveTo(state: State, index: number): State {
   const graph = step.graphOrigin
     ? { ...state.graph, ...withGraph(state.graph, step.graphOrigin) }
     : state.graph;
-  return { ...state, index, shown: step.graphOrigin, graph };
+  return using({ ...state, index, shown: step.graphOrigin, graph });
 }
 
 function reduce(state: State, action: Action): State {
@@ -373,12 +382,15 @@ function reduce(state: State, action: Action): State {
       const previous = state.steps[state.index - 1];
       // Closing what a step opened leaves the step before it, not a twin of it.
       if (previous && samePlace(previous, walked))
-        return {
+        return using({
           ...state,
           steps: state.steps.filter((_, at) => at !== state.index),
           index: state.index - 1,
-        };
-      return { ...state, steps: replaceAt(state.steps, state.index, walked) };
+        });
+      return using({
+        ...state,
+        steps: replaceAt(state.steps, state.index, walked),
+      });
     }
     case "back":
       return state.index > 0 ? moveTo(state, state.index - 1) : state;
