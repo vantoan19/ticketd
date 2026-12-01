@@ -400,9 +400,10 @@ function AppContent() {
     if (page && page !== "setup") setPreference("settingsPage", page);
   }, [view, settingsSection]);
   const openView = (next: View, evidence?: HTMLElement) => {
-    if (next === "documents") {
-      // Sidebar "Documents" returns to the list, not to where a reader came from.
-      // The reader stays mounted while hidden, so ask it to close from any view.
+    if (next === "documents" && view === "documents") {
+      // Sidebar "Documents" while in Documents returns to the list, not to where
+      // a reader came from. From another destination it comes back to the place
+      // Documents kept, so a detour does not close the Document.
       nav.clearWayBack();
       setDocumentTarget(null);
       setDocumentListRequest((count) => count + 1);
@@ -1556,6 +1557,7 @@ function AppContent() {
                                     {view === "attachments" &&
                                       graphOrigin === null && (
                                         <AttachmentLibrary
+                                          places={nav.places}
                                           onCommandsChange={
                                             setAttachmentCommands
                                           }
@@ -1632,6 +1634,7 @@ function AppContent() {
                                         }
                                       >
                                         <Documents
+                                          places={nav.places}
                                           onCommandsChange={setDocumentCommands}
                                           key={`documents:${recoveryGeneration}`}
                                           active={view === "documents"}

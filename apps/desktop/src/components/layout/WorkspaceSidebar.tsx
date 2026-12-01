@@ -299,6 +299,10 @@ export function WorkspaceSidebar({
   // Chats shows what runs and what finished unseen. Chats waiting on the person
   // are counted once, in the Inbox.
   const unreadChats = chat.overview.unread;
+  // Said politely whatever the view. The Chats count the host keeps (an
+  // approval, a question or a failure) is the source, not the Inbox badge: the
+  // badge also counts reminders and agent reviews, so it is not "Chats waiting".
+  const waitingChats = chat.overview.needs_you;
   const working = chat.overview.working;
   const chatCounts = [
     working > 0 && `${working} working`,
@@ -540,6 +544,11 @@ export function WorkspaceSidebar({
         </span>
         <span role="status" className="sr-only">
           {runsWaiting > 0 ? automationsLabel : ""}
+        </span>
+        <span role="status" className="sr-only">
+          {waitingChats > 0
+            ? `${waitingChats} ${waitingChats === 1 ? "Chat" : "Chats"} waiting`
+            : ""}
         </span>
         <div className="sidebar-scroll">
           <ArrivingGroup present={projects.length > 0 || hasTickets}>

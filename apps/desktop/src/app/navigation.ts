@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { View } from "@/components/layout/WorkspaceSidebar";
+import type { DocumentsPlace } from "@/features/documents/documents-place";
+import type { FilesPlace } from "@/features/attachments/files-place";
 import {
   ALL_TICKETS,
   type TicketsPlace,
@@ -59,6 +61,9 @@ export interface WayBack extends Origin {
  */
 export interface Places {
   tickets: TicketsPlace;
+  /** Files: the sidebar item is named `attachments`. */
+  attachments: FilesPlace;
+  documents: DocumentsPlace;
 }
 
 /**
