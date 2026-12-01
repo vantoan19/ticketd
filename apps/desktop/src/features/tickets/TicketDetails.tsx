@@ -8,6 +8,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { TicketHeader } from "@/features/tickets/TicketHeader";
 import { useContext, useEffect } from "react";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
+import { ReadingPlaceContext } from "./reading-place";
 import { type Project, type Ticket } from "@/lib/api/client";
 import { OpenTicket, useKnownTicket, useTicket } from "./open-ticket";
 import { hasTicketDraft } from "./ticket-draft";
@@ -121,6 +122,7 @@ export function TicketDetails({
   }, []);
   const narrowHeader = useNarrowPane(pane, 560);
   const scroller = useRef<HTMLDivElement>(null);
+  const place = useContext(ReadingPlaceContext);
   const narrow = useNarrowPane(scroller, TICKET_RAIL_MIN_WIDTH, true);
   const [scrolledReference, setScrolledReference] = useState<string | null>(
     null,
@@ -218,6 +220,7 @@ export function TicketDetails({
                   setScrolledReference(
                     scroller.scrollTop > titleBottom ? selected : null,
                   );
+                  if (selected) place?.remember(selected, scroller.scrollTop);
                 }}
               >
                 {agentLoading && (

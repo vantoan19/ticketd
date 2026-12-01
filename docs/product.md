@@ -209,21 +209,25 @@ opens the graph to understand dependency chains.
   total, and offers Load more. Dragging a card, or the Change status action, uses the
   same validation as elsewhere and implies no order within a column. There is no
   manual rank, swimlane, or custom column. List is the default, and the choice is
-  remembered locally. Board and List show live work reported by the local Chat
+  remembered locally; a Plan also keeps its own List or Board choice for the
+  session. Board and List show live work reported by the local Chat
   host. Hover or focus reveals the task. The List also opens the worker's Chat
   or sub-agent view from its state lane.
 - **Ticket detail.** Description, Activities and history, links, hierarchy,
   dependencies, tags, Documents, attachments, evidence, reminder, and Chats.
 - **Places.** All tickets, Ready, In progress, each Project and Trash keep their
   place while you visit another view: their filters, their open ticket (beside the
-  list or at full width) and the list's scroll. Coming back, including from the
+  list or at full width), the list's or Board's scroll and how far that ticket is read. Coming back, including from the
   Inbox, shows the view as you left it. A Project's place is its own, apart from All
   tickets and from other Projects. Choosing the view you are already in starts it
   afresh. Places last for the session on this computer only: a new launch starts
   clean, and nothing is synced. A ticket that was deleted, trashed or restored
   meanwhile drops out of its place quietly.
 - **Plans, Chats and Inbox keep their place.** A Plan comes back on the view you left
-  (Overview, List, Board or Flow) with its selection and open ticket. Chats keeps
+  (Overview, List, Board or Flow) with its selection, open ticket and scroll. Each Plan
+  keeps its own List or Board choice, so choosing Board in one Plan and List in
+  another does not change either; a Plan not yet chosen for opens on the choice
+  remembered on this computer. Chats keeps
   the open Chat with its unsent draft and scroll, and the ticket open beside it.
   The Inbox keeps its selected entry, if it is still listed. Like every place,
   these last for the session on this computer only.
@@ -246,8 +250,10 @@ opens the graph to understand dependency chains.
 - **Palette jumps open a ticket where it lives.** Choosing a ticket in the
   command palette opens it in All tickets, on its row, selected and scrolled into
   view, or in Trash if the ticket is trashed, so the list beside it is truthful.
-  If All tickets' remembered filters or search are on, they are cleared for the
-  jump. The jump is a history step. The top left of the list's header then names the
+  Only the filters and search of All tickets that would hide the ticket are
+  cleared, and only for that visit: the others stay on, and every remembered filter
+  is back when the ticket closes or you leave. If the ticket is on a page of the list
+  not yet loaded, the list loads pages until its row appears. The jump is a history step. The top left of the list's header then names the
   place the jump replaced, such as "← Trash", with no path after it, and its
   accessible name is "Back to Trash". Clicking it does what Back does and returns
   to that place as you left it. The next step clears it. A link to a ticket that was
@@ -270,6 +276,15 @@ opens the graph to understand dependency chains.
   the Plan appear as boundary nodes. A Plan can be archived and reactivated.
   List folds Done by default and remembers the choice per Plan on this computer.
   Shared parent or project labels are hidden when every displayed row has the same one.
+- **A ticket opens beside its Plan.** With a ticket open beside a Plan's Overview,
+  List or Flow, the Plan's header becomes that pane's own first row, level with the
+  ticket's header: the Plan's name and count, its view as a menu ("Overview ⌄",
+  "List ⌄" or "Flow ⌄"), Start chat and Add tickets as icons, and Plan actions. The
+  List's pane starts at 400 px. Opening a card in the Flow opens its ticket beside the
+  Flow, which stays on Flow with the card selected, and its lanes share the narrower
+  pane; Escape or × returns to the full Flow. The Board keeps its peek over the board.
+  Where the panes stack, the ticket replaces the pane and names the way back, as
+  "← Flow".
 - **Plans.** Two-line rows show progress, current status words, and the latest
   member change. Plans with reviews come first, then newest changes, with the
   order held while the page is open. An orange dot marks reviews or a Plan

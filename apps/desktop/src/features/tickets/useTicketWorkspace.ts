@@ -45,11 +45,14 @@ import {
 } from "@/lib/workspace-reads";
 import type { MentionTarget } from "./Backlinks";
 import type { PlaceStore } from "@/app/navigation";
+import type { ReadingPlace } from "./reading-place";
 import { toFailure } from "@/lib/api/bridge-failure";
 import {
   ticketScopeKey,
   ticketScopeOf,
+  type BoardScroll,
   type PlanViewMode,
+  type TicketLayout,
   type TicketsPlace,
 } from "./tickets-place";
 export const PAGE_SIZE = 50;
@@ -71,6 +74,50 @@ async function readPages(filter: FindFilter, pages: number) {
   }
   // A ticket that moved between reads is listed once.
   return [...new Map(tickets.map((ticket) => [ticket.id, ticket])).values()];
+}
+type Filters = TicketsPlace["filters"];
+/** What each filter holds when it says nothing. */
+const NO_FILTERS: Filters = {
+  query: "",
+  plan: "",
+  status: "",
+  availability: "",
+  tags: "",
+  tagGroups: [],
+  family: "",
+  source: "all",
+};
+/** The reading position a place owes the ticket it holds open, if it has one. */
+const owedBy = (place: TicketsPlace | undefined) =>
+  place?.selected && place.reading
+    ? { reference: place.selected, top: place.reading }
+    : null;
+const sourceCriterion = (
+  source: string,
+): NonNullable<FindFilter["source"]> | null =>
+  source === "all" ? null : source === "local" ? "Local" : { Provider: source };
+/** The tag part of a read: names the vocabulary knows go by id. */
+function tagCriteria(
+  tags: string,
+  groups: TicketTagGroupFilter[],
+  definitions: readonly { id: string; name: string }[] | undefined,
+) {
+  const names = tags
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+  const tagIds: string[] = [];
+  const unmatchedNames: string[] = [];
+  for (const name of names) {
+    const id = definitions?.find((tag) => tag.name === name)?.id;
+    if (id) tagIds.push(id);
+    else unmatchedNames.push(name);
+  }
+  return {
+    tags: unmatchedNames,
+    ...(tagIds.length > 0 && { tag_ids: tagIds }),
+    ...(groups.length > 0 && { tag_groups: groups }),
+  };
 }
 const sourceCatalogRead = read({
   key: "source-catalog",
@@ -254,10 +301,32 @@ export function useTicketWorkspace(
   const [expanded, setExpanded] = useState(false);
   // The view of the Plan on screen; other scopes ignore it.
   const [planView, setPlanView] = useState<PlanViewMode>("overview");
+  // The List or Board this Plan was given; null until it is chosen, when the
+  // shared preference applies.
+  const [planLayout, setPlanLayout] = useState<TicketLayout | null>(null);
   const [mention, setMention] = useState<FollowedMention | null>(null);
+  // The other scrolls the place keeps, and the reading position a recalled
+  // ticket is still owed (given once, when its page is shown).
+  const parts = useRef<{
+    board?: BoardScroll;
+    overview?: number;
+    reading?: { reference: string; top: number };
+  }>({});
+  const owedReading = useRef<{ reference: string; top: number } | null>(null);
   // The ticket a jump asked the list to scroll to, until its row is in view.
   const [reveal, setReveal] = useState<string | null>(null);
-  const clearReveal = useCallback(() => setReveal(null), []);
+  // The same request, for the list read that decides whether to load more pages.
+  const revealing = useRef<string | null>(null);
+  // While a jump finds out which filters hide its ticket, no list read is final.
+  const checkingFilters = useRef(false);
+  const selectedNow = useRef<string | null>(null);
+  // The filters a jump set aside for its visit: the place keeps `kept` while the
+  // list shows `shown`, and `kept` returns when the ticket closes.
+  const aside = useRef<{ kept: Filters; shown: Filters } | null>(null);
+  const clearReveal = useCallback(() => {
+    revealing.current = null;
+    setReveal(null);
+  }, []);
   // The Tickets opened in this session, least recently selected first. The
   // most recent keep their pages mounted (hidden unless selected); see TicketDetails.
   const [opened, setOpened] = useState<string[]>([]);
@@ -265,7 +334,13 @@ export function useTicketWorkspace(
   const setSelected = useCallback(
     (reference: string | null, target?: MentionTarget) => {
       selectTicket(reference);
-      setReveal((asked) => (asked === reference ? asked : null));
+      selectedNow.current = reference;
+      if (owedReading.current?.reference !== reference)
+        owedReading.current = null;
+      if (revealing.current !== reference) {
+        revealing.current = null;
+        setReveal(null);
+      }
       if (reference)
         setOpened((items) =>
           items.at(-1) === reference
@@ -291,21 +366,36 @@ export function useTicketWorkspace(
   // Leaving to the Inbox clears the open ticket without touching the place.
   useEffect(() => {
     if (!active) return;
+    const shown: Filters = {
+      query,
+      plan,
+      status,
+      availability,
+      tags,
+      tagGroups: groupChoices,
+      family,
+      source,
+    };
+    // A visit's cleared filters are not the person's; changing one takes over.
+    if (
+      aside.current &&
+      JSON.stringify(shown) !== JSON.stringify(aside.current.shown)
+    )
+      aside.current = null;
     places?.remember("tickets", scopeKey, {
-      filters: {
-        query,
-        plan,
-        status,
-        availability,
-        tags,
-        tagGroups: groupChoices,
-        family,
-        source,
-      },
+      filters: aside.current?.kept ?? shown,
       selected,
       expanded,
       scroll: scrolled.current,
       planView,
+      ...(planLayout && { layout: planLayout }),
+      ...(parts.current.board && { board: parts.current.board }),
+      ...(parts.current.overview !== undefined && {
+        overview: parts.current.overview,
+      }),
+      ...(parts.current.reading?.reference === selected && {
+        reading: parts.current.reading.top,
+      }),
     });
   }, [
     active,
@@ -322,14 +412,56 @@ export function useTicketWorkspace(
     selected,
     expanded,
     planView,
+    planLayout,
   ]);
+  function patchPlace(patch: Partial<TicketsPlace>) {
+    const place = places?.recall("tickets", scopeKey);
+    if (place) places?.remember("tickets", scopeKey, { ...place, ...patch });
+  }
   /** Remember where the list is scrolled. */
   function rememberScroll(top: number) {
     if (settling.current) return;
     scrolled.current = top;
-    const place = places?.recall("tickets", scopeKey);
-    if (place) places?.remember("tickets", scopeKey, { ...place, scroll: top });
+    patchPlace({ scroll: top });
   }
+  /** Remember where the Board is scrolled, across and in each column. */
+  function rememberBoard(board: BoardScroll) {
+    if (settling.current) return;
+    parts.current.board = board;
+    patchPlace({ board });
+  }
+  function rememberOverview(top: number) {
+    parts.current.overview = top;
+    patchPlace({ overview: top });
+  }
+  // Ticket pages hold this object, so it reads the latest place from a ref.
+  const latest = useRef({ places, scopeKey });
+  useLayoutEffect(() => {
+    latest.current = { places, scopeKey };
+  });
+  const reading = useMemo<ReadingPlace>(
+    () => ({
+      /** Remember how far the open ticket is read down. */
+      remember(reference, top) {
+        parts.current.reading = { reference, top };
+        owedReading.current = null;
+        const { places, scopeKey } = latest.current;
+        const place = places?.recall("tickets", scopeKey);
+        if (place?.selected === reference)
+          places?.remember("tickets", scopeKey, { ...place, reading: top });
+      },
+      /**
+       * Where to read the ticket now shown from: the position a recalled place
+       * owes it, else the top. Selecting another ticket, or reading on, ends
+       * the debt.
+       */
+      of: (reference) =>
+        owedReading.current?.reference === reference
+          ? owedReading.current.top
+          : 0,
+    }),
+    [],
+  );
   /**
    * Where to scroll the list now, or null while a new scope's list is still
    * loading. Call it each time the workspace is shown or its loading changes.
@@ -367,8 +499,29 @@ export function useTicketWorkspace(
     const place = places?.recall("tickets", scopeKey);
     setSelected(place?.selected ?? null);
     setExpanded(place?.expanded ?? false);
-    if (place?.selected) resolveSelected(place.selected, trash);
+    if (place?.selected) {
+      resolveSelected(place.selected, trash);
+      owedReading.current = owedBy(place);
+    }
   }
+  const showFilters = useCallback((filters: Filters) => {
+    setPlan(filters.plan);
+    setStatus(filters.status);
+    setAvailability(filters.availability);
+    setTags(filters.tags);
+    setTagGroups(filters.tagGroups);
+    setFamily(filters.family);
+    setSourceFilter(filters.source);
+    setQuery(filters.query);
+    setPages(1);
+  }, []);
+  // The visit ends with its ticket: the place's own filters come back.
+  useEffect(() => {
+    const held = aside.current;
+    if (selected !== null || !held) return;
+    aside.current = null;
+    showFilters(held.kept);
+  }, [selected, showFilters]);
   const markMentionReady = useCallback(
     (reference: string) =>
       setMention((current) => markReady(current, reference)),
@@ -405,26 +558,14 @@ export function useTicketWorkspace(
   // refetch whenever the same scope is chosen again.
   const scopeKind = navigation.kind;
   const scopePlan = navigation.plan;
-  const layout = !trash ? ticketLayout : "list";
+  const layout = trash
+    ? "list"
+    : (navigation.plan && planLayout) || ticketLayout;
   const tagDefinitions = tags ? tagVocabulary?.tags : undefined;
-  const tagFilters = useMemo(() => {
-    const names = tags
-      .split(",")
-      .map((tag) => tag.trim())
-      .filter(Boolean);
-    const tagIds: string[] = [];
-    const unmatchedNames: string[] = [];
-    for (const name of names) {
-      const id = tagDefinitions?.find((tag) => tag.name === name)?.id;
-      if (id) tagIds.push(id);
-      else unmatchedNames.push(name);
-    }
-    return {
-      tags: unmatchedNames,
-      ...(tagIds.length > 0 && { tag_ids: tagIds }),
-      ...(tagGroups.length > 0 && { tag_groups: tagGroups }),
-    };
-  }, [tags, tagGroups, tagDefinitions]);
+  const tagFilters = useMemo(
+    () => tagCriteria(tags, tagGroups, tagDefinitions),
+    [tags, tagGroups, tagDefinitions],
+  );
   const filterArgs = useMemo<FindFilter>(
     () => ({
       query,
@@ -435,12 +576,7 @@ export function useTicketWorkspace(
       ...tagFilters,
       availability: availability || null,
       family: family || null,
-      source:
-        source === "all"
-          ? null
-          : source === "local"
-            ? "Local"
-            : { Provider: source },
+      source: sourceCriterion(source),
       order: query ? "Newest" : "Workflow",
       limit: PAGE_SIZE,
       offset: 0,
@@ -508,6 +644,17 @@ export function useTicketWorkspace(
         setQueryError(false);
         setRefreshFailed(false);
         setListFailure(null);
+        // A jump's ticket is on a page not yet read: read on until its row is
+        // listed (the list scrolls to it) or the result ends.
+        const asked = revealing.current;
+        if (asked && !checkingFilters.current) {
+          const listed = result[0].some((item) => item.reference === asked);
+          const more = !trash && result[0].length < (result[2]?.total ?? 0);
+          if (layout === "board" || (!listed && !more)) {
+            revealing.current = null;
+            setReveal(null);
+          } else if (!listed) setPages((value) => Math.max(value, pages + 1));
+        }
         // The same data again changes nothing, so views are not told to reload.
         const snapshot = JSON.stringify([trash, pages, result]);
         if (snapshot === lastSnapshot.current) return;
@@ -550,6 +697,10 @@ export function useTicketWorkspace(
     currentRefresh.current = refresh;
   }, [refresh]);
   const refreshCurrentScope = useCallback(() => currentRefresh.current(), []);
+  // A jump asks for a read at once: nothing else may change.
+  useEffect(() => {
+    if (reveal) void currentRefresh.current();
+  }, [reveal]);
   const readSourceHealth = useCallback(
     (verified?: { connection: string; account: string }) => {
       const request = ++healthRead.current;
@@ -843,23 +994,23 @@ export function useTicketWorkspace(
     next: "all" | "ready" | "progress" | "trash",
     project: string,
     planId: string,
+    afresh = true,
   ): string {
     // Choosing the scope already on screen starts it afresh; coming back to a
     // scope shows it as it was left. Checks of earlier recalls no longer apply.
     recall.current++;
     const key = ticketScopeKey({ kind: next, project, plan: planId });
     const place =
-      key === scopeKey && active ? undefined : places?.recall("tickets", key);
-    const filters: TicketsPlace["filters"] = place?.filters ?? {
-      query: "",
+      key === scopeKey && active && afresh
+        ? undefined
+        : places?.recall("tickets", key);
+    const filters: Filters = place?.filters ?? {
+      ...NO_FILTERS,
       plan: planId,
       status: next === "progress" ? "In progress" : "",
       availability: next === "ready" ? "Ready" : "",
-      tags: "",
-      tagGroups: [],
-      family: "",
-      source: "all",
     };
+    aside.current = null;
     // Trash lists only trashed tickets; an open ticket from another scope would
     // sit beside it as "outside the current results", so entering or leaving
     // Trash starts without a selection.
@@ -874,23 +1025,27 @@ export function useTicketWorkspace(
       setSelected(null);
     setNavigation({ kind: next, project, plan: planId });
     setPlanView(place?.planView ?? "overview");
+    setPlanLayout(place?.layout ?? null);
     setTrash(next === "trash");
     setFilter(project);
-    setPlan(filters.plan);
-    setStatus(filters.status);
-    setAvailability(filters.availability);
-    setTags(filters.tags);
-    setTagGroups(filters.tagGroups);
-    setFamily(filters.family);
-    setSourceFilter(filters.source);
-    setQuery(filters.query);
-    setPages(1);
+    showFilters(filters);
     if (place) {
       setSelected(place.selected);
       setExpanded(place.expanded);
       if (place.selected) resolveSelected(place.selected, next === "trash");
     }
-    if (key !== scopeKey || !active) scrolled.current = place?.scroll ?? 0;
+    owedReading.current = owedBy(place);
+    if (key !== scopeKey || !active) {
+      scrolled.current = place?.scroll ?? 0;
+      parts.current = {
+        ...(place?.board && { board: place.board }),
+        ...(place?.overview !== undefined && { overview: place.overview }),
+        ...(place?.selected &&
+          place.reading !== undefined && {
+            reading: { reference: place.selected, top: place.reading },
+          }),
+      };
+    }
     if (key !== scopeKey) {
       settling.current = true;
       loadStarted.current = false;
@@ -899,40 +1054,88 @@ export function useTicketWorkspace(
   }
   /**
    * A palette jump: show the ticket where it lives, on its row. That is Trash
-   * for a trashed ticket and otherwise All tickets, whose remembered filters are
-   * cleared when any is on, since one could hide the ticket. Returns the scope's
-   * key; the caller adds the history step.
+   * for a trashed ticket and otherwise All tickets, as it was left. Only the
+   * filters that would hide the ticket are cleared, and only for this visit: the
+   * place keeps them, and they return when the ticket closes. Returns the
+   * scope's key; the caller adds the history step.
    */
   function jump(reference: string, trashed: boolean): string {
-    const key = showScope(trashed ? "trash" : "all", "all", "");
-    const filters = places?.recall("tickets", key)?.filters;
-    // ponytail: any narrowing clears, not only one that hides the ticket;
-    // checking would cost a read per jump. Narrow it if that annoys.
-    if (
-      !trashed &&
-      filters &&
-      (filters.query ||
-        filters.plan ||
-        filters.status ||
-        filters.availability ||
-        filters.tags ||
-        filters.tagGroups.length ||
-        filters.family ||
-        filters.source !== "all")
-    ) {
-      setQuery("");
-      setPlan("");
-      setStatus("");
-      setAvailability("");
-      setTags("");
-      setTagGroups([]);
-      setFamily("");
-      setSourceFilter("all");
-    }
+    const key = showScope(trashed ? "trash" : "all", "all", "", false);
     setSelected(reference);
     setExpanded(false);
+    revealing.current = reference;
     setReveal(reference);
+    const kept = places?.recall("tickets", key)?.filters;
+    if (!trashed && kept) void setAsideHiding(reference, kept, recall.current);
     return key;
+  }
+  /**
+   * Finds which of `kept`'s filters hide the ticket, by asking the core whether
+   * it matches each one alone, and shows the list without them.
+   */
+  async function setAsideHiding(
+    reference: string,
+    kept: Filters,
+    visit: number,
+  ) {
+    const base: FindFilter = {
+      query: "",
+      project: null,
+      unlinked: false,
+      plan: null,
+      status: null,
+      tags: [],
+      availability: null,
+      family: null,
+      order: "Workflow",
+      limit: 1,
+      offset: 0,
+    };
+    const definitions = kept.tags ? tagVocabulary?.tags : undefined;
+    const narrowing: [keyof Filters, Partial<FindFilter>][] = [
+      ["query", { query: kept.query, order: "Newest" }],
+      ["plan", { plan: kept.plan || null }],
+      ["status", { status: kept.status || null }],
+      ["availability", { availability: kept.availability || null }],
+      ["tags", tagCriteria(kept.tags, [], definitions)],
+      ["tagGroups", tagCriteria("", kept.tagGroups, undefined)],
+      ["family", { family: kept.family || null }],
+      ["source", { source: sourceCriterion(kept.source) }],
+    ];
+    const narrowed = narrowing.filter(
+      ([name]) =>
+        JSON.stringify(kept[name]) !== JSON.stringify(NO_FILTERS[name]),
+    );
+    if (!narrowed.length) return;
+    checkingFilters.current = true;
+    let hiding: (keyof Filters)[] = [];
+    try {
+      const { id } = await client.showTicket(reference);
+      const found = await Promise.all(
+        narrowed.map(async ([name, criteria]) => {
+          const { items } = await client.findTicketMetadata(
+            { ...base, ...criteria },
+            [id],
+          );
+          return items.length > 0 ? null : name;
+        }),
+      );
+      hiding = found.filter((name) => name !== null);
+    } catch {
+      // A read that failed says nothing: the filters stay as they were.
+    }
+    checkingFilters.current = false;
+    if (
+      hiding.length > 0 &&
+      visit === recall.current &&
+      selectedNow.current !== null
+    ) {
+      const shown = { ...kept };
+      for (const name of hiding)
+        (shown as Record<keyof Filters, unknown>)[name] = NO_FILTERS[name];
+      aside.current = { kept, shown };
+      showFilters(shown);
+    } else void currentRefresh.current();
   }
   /**
    * Show the place a history step names: its scope as it was left, and the
@@ -1018,7 +1221,14 @@ export function useTicketWorkspace(
     recallOpenTicket,
     planView,
     setPlanView,
+    planLayout,
+    setPlanLayout,
     rememberScroll,
+    rememberBoard,
+    rememberOverview,
+    reading,
+    boardScroll: () => parts.current.board,
+    overviewScroll: () => parts.current.overview ?? 0,
     settleScroll,
     scrollTop,
     mention,

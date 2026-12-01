@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -119,6 +120,7 @@ afterEach(() => {
     Object.defineProperty(HTMLElement.prototype, "clientWidth", clientWidth);
   paneWidth = 1000;
   vi.unstubAllGlobals();
+  localStorage.clear();
   observers.length = 0;
   bridge.invoke.mockReset();
 });
@@ -229,4 +231,195 @@ test("a Plan header's unfinished rename survives the workspace folding to its na
   }) as HTMLInputElement;
   expect(document.querySelector(".ticket-list")?.contains(kept)).toBe(false);
   expect(kept.value).toBe("Launch, half typed");
+});
+
+const second = { ...plan, id: "P-2", name: "Ship" };
+/** Two Plans, each answering for its own tickets. */
+function twoPlans() {
+  const base = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      // A real read takes a moment, which is what lets a loading list be seen.
+      if (command === "find_tickets_with_updates")
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      if (command === "list_plans") return [plan, second];
+      if (command === "show_plan") {
+        const id = (args as { id: string }).id;
+        return {
+          plan: id === second.id ? second : plan,
+          members: [ticket],
+          documents: [],
+          counts,
+        };
+      }
+      return base(command, args);
+    },
+  );
+}
+
+test("each Plan keeps its own List or Board choice", async () => {
+  twoPlans();
+  render(
+    <TestReads>
+      <Harness places={store()} />
+    </TestReads>,
+  );
+  await waitFor(() => expect(handle.workspace?.plans).toHaveLength(2));
+  const board = () =>
+    screen.queryByRole("region", { name: "Ticket status board" });
+  const choose = (view: string) =>
+    fireEvent.click(screen.getByRole("radio", { name: view }));
+
+  act(() => handle.workspace!.scope("all", "all", plan.id));
+  choose("Board");
+  await waitFor(() => expect(board()).not.toBeNull());
+  act(() => handle.workspace!.scope("all", "all", second.id));
+  choose("List");
+  await screen.findByRole("button", { name: /First/ });
+  expect(board()).toBeNull();
+
+  // Back in the first Plan, the Board is as it was left, not the last choice made.
+  act(() => handle.workspace!.scope("all", "all", plan.id));
+  await waitFor(() => expect(board()).not.toBeNull());
+});
+
+test("a Plan's Overview beside an open ticket wears the compact header over its own pane", async () => {
+  await openPlan();
+  act(() => handle.workspace!.setPlanView("overview"));
+  await screen.findByRole("radiogroup", { name: "Plan view" });
+  act(() => handle.workspace!.open("T-KQ1"));
+  const overview = () => document.querySelector(".plan-overview");
+  await waitFor(() =>
+    expect(
+      overview()?.querySelector(
+        ":scope > .plan-header [data-slot=pane-header]",
+      ),
+    ).not.toBeNull(),
+  );
+  expect(screen.queryByRole("radiogroup", { name: "Plan view" })).toBeNull();
+  const views = within(overview() as HTMLElement).getByRole("button", {
+    name: "Overview",
+  });
+  expect(views.getAttribute("aria-haspopup")).toBe("menu");
+});
+
+test("a Plan's Board, Overview and open ticket keep their scroll through a visit elsewhere", async () => {
+  twoPlans();
+  render(
+    <TestReads>
+      <Harness places={store()} />
+    </TestReads>,
+  );
+  await waitFor(() => expect(handle.workspace?.plans).toHaveLength(2));
+  // A scope's first load is not the person's scrolling: let it finish.
+  const loaded = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+  // jsdom lays nothing out: scrolling is whatever a test sets.
+  const scrolled = (selector: string, top: number, left = 0) => {
+    const node = document.querySelector<HTMLElement>(selector)!;
+    node.scrollTop = top;
+    node.scrollLeft = left;
+    fireEvent.scroll(node);
+  };
+
+  // Board: across, and a column's own.
+  act(() => handle.workspace!.scope("all", "all", plan.id));
+  fireEvent.click(screen.getByRole("radio", { name: "Board" }));
+  await screen.findByRole("region", { name: "Ticket status board" });
+  await loaded();
+  scrolled(".ticket-board", 0, 220);
+  scrolled('[data-board-status="Todo"] .board-column-body', 90);
+
+  // Overview.
+  act(() => handle.workspace!.scope("all", "all", second.id));
+  await screen.findByRole("radiogroup", { name: "Plan view" });
+  await waitFor(() =>
+    expect(document.querySelector(".plan-overview-column")).not.toBeNull(),
+  );
+  await loaded();
+  scrolled(".plan-overview-scroll", 310);
+
+  // The open ticket's reading position.
+  act(() => handle.workspace!.open("T-KQ1"));
+  await screen.findByRole("heading", { name: "T-KQ1" });
+  await loaded();
+  scrolled(".detail-scroll", 450);
+
+  // Away to the first Plan and back.
+  act(() => handle.workspace!.scope("all", "all", plan.id));
+  await screen.findByRole("region", { name: "Ticket status board" });
+  await loaded();
+  expect(document.querySelector<HTMLElement>(".ticket-board")!.scrollLeft).toBe(
+    220,
+  );
+  expect(
+    document.querySelector<HTMLElement>(
+      '[data-board-status="Todo"] .board-column-body',
+    )!.scrollTop,
+  ).toBe(90);
+
+  act(() => handle.workspace!.scope("all", "all", second.id));
+  await screen.findByRole("heading", { name: "T-KQ1" });
+  await waitFor(() =>
+    expect(
+      document.querySelector<HTMLElement>(".detail-scroll")!.scrollTop,
+    ).toBe(450),
+  );
+  act(() => handle.workspace!.setPlanView("overview"));
+  await waitFor(() =>
+    expect(
+      document.querySelector<HTMLElement>(".plan-overview-scroll")!.scrollTop,
+    ).toBe(310),
+  );
+});
+
+test("a jump to a ticket on a page not yet loaded loads pages until its row is listed, then scrolls to it", async () => {
+  const many = Array.from({ length: 120 }, (_, index) => ({
+    ...ticket,
+    id: String(index + 1),
+    reference: `T-KQ${index + 1}`,
+    title: `Row ${index + 1}`,
+    plan_id: null,
+  }));
+  const base = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (command === "find_tickets_with_updates") {
+        const { filter } = args as {
+          filter: { offset: number; limit: number };
+        };
+        return many
+          .slice(filter.offset, filter.offset + filter.limit)
+          .map((item) => ({ ticket: item, latest_update: null }));
+      }
+      if (command === "count_tickets") return { ...counts, total: many.length };
+      return base(command, args);
+    },
+  );
+  const scrolled = vi.fn();
+  Element.prototype.scrollIntoView = scrolled;
+  render(
+    <TestReads>
+      <Harness places={store()} />
+    </TestReads>,
+  );
+  await waitFor(() =>
+    expect(
+      document.querySelector('[data-ticket-reference="T-KQ1"]'),
+    ).not.toBeNull(),
+  );
+  act(() => void handle.workspace!.jump("T-KQ120", false));
+  const row = await waitFor(() => {
+    const found = document.querySelector('[data-ticket-reference="T-KQ120"]');
+    expect(found).not.toBeNull();
+    return found;
+  });
+  await waitFor(() => expect(scrolled.mock.contexts).toContain(row));
+  expect(handle.workspace!.reveal).toBeNull();
+
+  // A ticket no page lists ends the search and clears the request.
+  act(() => void handle.workspace!.jump("T-KQ999", false));
+  await waitFor(() => expect(handle.workspace!.reveal).toBeNull());
 });

@@ -8,7 +8,7 @@ import type {
 import type { WorkspaceInstructions } from "@/features/instructions/api";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
-import { planFlowFixture } from "@/test/plan-work-fixture";
+import { planFlowFixture, planWorkFixture } from "@/test/plan-work-fixture";
 
 declare global {
   interface Window {
@@ -122,8 +122,18 @@ const unlinked = document(
 );
 
 const chatTitle = "The session expires while I'm typing a long comment";
+// A ticket the second Chat links, which the header scenarios (T-AX216, T-AX215)
+// open beside it. It matches the first of the Plan's tickets below.
+const linked = {
+  kind: "ticket" as const,
+  id: "ticket-1",
+  reference: "T-HL1",
+  title: "First",
+  status: "Todo",
+};
 export const chatClient = createMockChatClient({
   now: today,
+  records: [linked],
   chats: [
     {
       chat: chatState({
@@ -154,6 +164,14 @@ export const chatClient = createMockChatClient({
           state: "complete",
         },
       ],
+    },
+    {
+      chat: chatState({
+        id: "linked",
+        title: "Discuss the first ticket",
+        harness: { id: "claude-code", name: "Claude Code" },
+        links: [linked],
+      }),
     },
   ],
 });
@@ -245,6 +263,8 @@ mockIPC(
               },
               members: planTickets,
               documents: [],
+              // The Overview lists the tickets by what they need.
+              work: planWorkFixture(planTickets),
             }
           : fallback(command, args);
       case "plan_flow":

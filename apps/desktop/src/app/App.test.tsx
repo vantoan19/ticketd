@@ -16946,6 +16946,114 @@ test("Back first closes a ticket beside its Chat, then leaves the Chat", async (
   ).toBe("page");
 });
 
+test("Escape closes a menu over a ticket beside a Chat first, and the ticket stays", async () => {
+  const user = userEvent.setup();
+  await import("@/features/chats/ChatsView");
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const ticket = bulkTicket(1);
+  const link = {
+    kind: "ticket" as const,
+    id: ticket.id,
+    reference: ticket.reference,
+    title: "First",
+    status: "Todo",
+  };
+  const client = createMockChatClient({
+    records: [link],
+    chats: [
+      {
+        chat: chatState({
+          id: "escape-layers",
+          title: "Discuss the first ticket",
+          links: [link],
+        }),
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "find_tickets") return [ticket];
+    if (command === "show_ticket") return ticket;
+    return bridgeDefault(command, args);
+  });
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Chats" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Discuss the first ticket/ }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open T-KQ1 First" }),
+  );
+  await screen.findByRole("heading", { name: "T-KQ1" });
+
+  fireEvent.keyDown(screen.getByRole("button", { name: "Ticket actions" }), {
+    key: "Enter",
+  });
+  const menu = await screen.findByRole("menu");
+  await user.keyboard("{Escape}");
+  await vi.waitFor(() => expect(menu.isConnected).toBe(false));
+  expect(screen.getByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  // With the menu gone, the next Escape closes the ticket.
+  fireEvent.keyDown(screen.getByRole("heading", { name: "T-KQ1" }), {
+    key: "Escape",
+  });
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull(),
+  );
+});
+
+test("Escape closes a menu over a ticket beside the Flow first, and the ticket stays", async () => {
+  const user = userEvent.setup();
+  const plan = { id: "P-layers", name: "Layered flow", archived: false };
+  const tickets = [
+    bulkTicket(1, { title: "First", plan_id: plan.id, availability: "Ready" }),
+  ];
+  bridge.invoke.mockImplementation(
+    (command: string, args: Record<string, unknown>) => {
+      if (command === "list_plans") return [plan];
+      if (command === "find_tickets")
+        return Number(args.offset ?? 0) === 0 ? tickets : [];
+      if (command === "show_plan")
+        return {
+          plan,
+          counts: counted({ todo: 1 }),
+          members: tickets,
+          documents: [],
+        };
+      if (command === "plan_flow")
+        return planFlowFixture(tickets, [["T-KQ1"], [], []]);
+      if (command === "show_ticket") return tickets[0];
+      return bridgeDefault(command, args);
+    },
+  );
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: /^Layered flow/ }));
+  fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "T-KQ1 First" }),
+    {
+      key: "Enter",
+    },
+  );
+  await screen.findByRole("heading", { name: "T-KQ1" });
+
+  fireEvent.keyDown(screen.getByRole("button", { name: "Ticket actions" }), {
+    key: "Enter",
+  });
+  const menu = await screen.findByRole("menu");
+  await user.keyboard("{Escape}");
+  await vi.waitFor(() => expect(menu.isConnected).toBe(false));
+  expect(screen.getByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  // The Plan is still on Flow: its compact header names the view.
+  expect(screen.getByRole("button", { name: "Flow" })).toBeTruthy();
+});
+
 test("Back to a Documents step shows the Document that step opened", async () => {
   const user = userEvent.setup();
   const docs = ["a", "b"].map((id) => ({
@@ -17117,6 +17225,97 @@ test("a palette jump clears the remembered filters of All tickets that would hid
     ),
   ).toBe("true");
   expect(screen.queryByLabelText("Active filters")).toBeNull();
+});
+
+test("a palette jump clears only the filters that hide the ticket, for that visit, and the place keeps them all", async ({
+  onTestFinished,
+}) => {
+  const user = userEvent.setup();
+  Element.prototype.scrollIntoView = vi.fn();
+  onTestFinished(() => {
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+  const hidden = bulkTicket(1, { title: "Untagged row" });
+  const tagged = bulkTicket(2, { title: "Tagged row", tags: ["board"] });
+  const tickets = [hidden, tagged];
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "search_tags") return ["board"];
+    if (command === "find_tickets") {
+      const { tags, status } = (
+        args as { filter: { tags: string[]; status: string | null } }
+      ).filter;
+      return tickets.filter(
+        (ticket) =>
+          tags.every((tag) => ticket.tags.includes(tag)) &&
+          (!status || ticket.status === status),
+      );
+    }
+    if (command === "show_ticket")
+      return tickets.find(
+        (ticket) =>
+          ticket.reference === (args as { reference: string }).reference,
+      );
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  // Two filters: Tags board hides the Untagged row; Status Todo hides nothing.
+  await user.click(await screen.findByRole("button", { name: "Filters" }));
+  await user.click(await screen.findByRole("menuitem", { name: /^Tags/ }));
+  await user.click(
+    await screen.findByRole("menuitemcheckbox", { name: "board" }),
+  );
+  await user.keyboard("{Escape}");
+  await user.click(await screen.findByRole("button", { name: /^Filters/ }));
+  await user.click(await screen.findByRole("menuitem", { name: /^Status/ }));
+  await user.click(await screen.findByRole("menuitemradio", { name: /^Todo/ }));
+  await user.keyboard("{Escape}");
+  const chips = () => screen.getByLabelText("Active filters").textContent;
+  await vi.waitFor(() => {
+    expect(chips()).toContain("board");
+    expect(chips()).toContain("Todo");
+  });
+  await user.click(screen.getByRole("button", { name: "Trash" }));
+  expect(await screen.findByRole("heading", { name: "Trash" })).toBeTruthy();
+
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  fireEvent.change(
+    await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    }),
+    { target: { value: "T-KQ1" } },
+  );
+  await user.click(await screen.findByRole("option", { name: /T-KQ1/ }));
+
+  // The filter that hides the ticket is off for the visit; the other stays on.
+  expect(
+    (await screen.findByRole("button", { name: /Untagged row/ })).getAttribute(
+      "aria-pressed",
+    ),
+  ).toBe("true");
+  await vi.waitFor(() => {
+    expect(chips()).not.toContain("board");
+    expect(chips()).toContain("Todo");
+  });
+
+  // Closing the ticket ends the visit: the remembered filters are all back.
+  fireEvent.keyDown(await screen.findByRole("heading", { name: "T-KQ1" }), {
+    key: "Escape",
+  });
+  await vi.waitFor(() => {
+    expect(chips()).toContain("board");
+    expect(chips()).toContain("Todo");
+  });
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("button", { name: /Untagged row/ })).toBeNull(),
+  );
+
+  // And a visit left by the sidebar leaves the place unchanged too.
+  await user.click(screen.getByRole("button", { name: "Trash" }));
+  await user.click(screen.getByRole("button", { name: /^All tickets/ }));
+  await vi.waitFor(() => {
+    expect(chips()).toContain("board");
+    expect(chips()).toContain("Todo");
+  });
 });
 
 test("a link to a ticket that no longer exists shows its error with the way back", async () => {

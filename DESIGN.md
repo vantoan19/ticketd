@@ -705,7 +705,7 @@ the space below the shared pane header for tickets.
   and Open graph. Below a 640px pane, the shared responsive PaneHeader keeps
   the Plan name and count above the actions.
 - **Header beside a ticket:** with nothing open the header above keeps this form
-  over the whole panel. When a ticket opens beside the List, the header becomes
+  over the whole panel. When a ticket opens beside the List or the Overview, the header becomes
   the list pane's own 48px header, level with the ticket's, so the divider runs
   the full height (section 5). `PlanHeader` takes `compact` for it, and the
   Flow reuses it. It shows the name and count, the views as a menu ("List ⌄",
@@ -713,7 +713,7 @@ the space below the shared pane header for tickets.
   icon buttons named by their tooltips, then More. The Plan's list pane starts
   at 400px beside a ticket, within the usual 300px to 480px; its width is
   remembered apart from the other lists. The Board keeps its peek, and Close
-  returns the full header. Beside the Flow the same header reads "Flow ⌄".
+  returns the full header. Beside the Flow the same header reads "Flow ⌄", and beside the Overview "Overview ⌄".
 - **Overview:** the list pane shows one centered column on `--surface`, at most
   640px wide, with 36px above, 32px at the sides, and 40px between sections.
   The Plan name uses `--text-doc-title`. Purpose edits in place and shows two

@@ -1,3 +1,4 @@
+import { readBoardScroll } from "./ticket-board-scroll";
 import {
   createContext,
   memo,
@@ -377,6 +378,11 @@ export function TicketBoard({
         role="region"
         aria-label="Ticket status board"
         tabIndex={-1}
+        // The columns scroll inside the board; a scroll does not bubble, but
+        // its capture does, so one place remembers all of them.
+        onScrollCapture={(event) =>
+          workspace.rememberBoard(readBoardScroll(event.currentTarget))
+        }
         onKeyDown={(event) => {
           if (!event.key.startsWith("Arrow")) return;
           const board = event.currentTarget;

@@ -22,6 +22,20 @@ export interface TicketsPlace {
   scroll: number;
   /** A Plan scope: the view it is on. */
   planView?: PlanViewMode;
+  /** A Plan scope: the List or Board it was last given, before the shared default. */
+  layout?: TicketLayout;
+  /** The Board's scroll: across, and each column's own by status. */
+  board?: BoardScroll;
+  /** A Plan scope: how far its Overview is scrolled. */
+  overview?: number;
+  /** How far the open ticket is read down, for the ticket in `selected`. */
+  reading?: number;
+}
+
+export type TicketLayout = "list" | "board";
+export interface BoardScroll {
+  left: number;
+  columns: Record<string, number>;
 }
 
 /** A Plan's view: its Overview, its List or Board, or its Flow. */

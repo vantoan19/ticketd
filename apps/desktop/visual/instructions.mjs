@@ -813,6 +813,72 @@ async function flowWithTicket(page, capture) {
   assert.equal(await card.getAttribute("aria-pressed"), "true");
 }
 
+// A Plan's Overview with a ticket open wears the compact header over its own pane.
+async function planOverviewTicket(page, capture) {
+  await openNavigation(page);
+  await page.getByRole("button", { name: /^Header lanes/ }).click();
+  // A Plan opens on its Overview, with its full header over the panel.
+  await named(page, "radiogroup", "Plan view").waitFor();
+  await capture("H-Overview");
+  await page.locator('[data-overview-reference="T-HL1"]').first().click();
+  await heading(page, "T-HL1").waitFor();
+  await capture("H-Overview-ticket");
+  if (width === 480) return stackedWayBack(page, "Header lanes");
+  const list = page.locator("#list");
+  const header = list.locator("header").first();
+  const detail = page.locator("#detail");
+  assert.equal(await named(page, "radiogroup", "Plan view").count(), 0);
+  await button(header, "Overview").waitFor();
+  await button(header, "Add tickets").waitFor();
+  pixels((await box(header)).height, 48, "Plan header height");
+  await sameLine(
+    header,
+    page.locator("#detail .detail-header"),
+    "Overview and ticket headers",
+  );
+  await sameLine(list, detail, "Pane tops");
+  pixels(
+    (await box(header)).width,
+    (await box(list)).width,
+    "Plan header spans its pane",
+  );
+}
+
+// A ticket opened from a Chat's linked record sits beside the Chat: the two
+// headers share one line and one divider runs the full height.
+async function chatWithTicket(page, capture) {
+  await openNavigation(page);
+  await page.getByText("Chats", { exact: true }).click();
+  if (width === 480) await button(page, "New Chat").waitFor();
+  await page.getByRole("button", { name: /^Discuss the first ticket/ }).click();
+  await button(page, "Open T-HL1 First").click();
+  await heading(page, "T-HL1").waitFor();
+  await capture("H-Chat-ticket");
+  if (width === 480) return;
+  const chat = page.locator(".chat-beside-chat");
+  const ticket = page.locator(".chat-beside-ticket");
+  await sameLine(
+    chat.locator(".detail-header"),
+    ticket.locator(".detail-header"),
+    "Chat and ticket headers",
+  );
+  await sameLine(chat, ticket, "Chat and ticket panes");
+  // One divider, drawn by the ticket pane over the full height.
+  assert.equal(
+    await ticket.evaluate((node) => getComputedStyle(node).borderLeftWidth),
+    "1px",
+    "Divider",
+  );
+  assert.equal(
+    await chat.evaluate((node) => getComputedStyle(node).borderRightWidth),
+    "0px",
+    "Chat pane draws no second divider",
+  );
+  // Escape returns to the Chat.
+  await page.keyboard.press("Escape");
+  await ticket.waitFor({ state: "detached" });
+}
+
 await mkdir(target, { recursive: true });
 const outputRoot = values.output ? path.resolve(values.output) : target;
 await mkdir(outputRoot, { recursive: true });
@@ -866,6 +932,8 @@ try {
       planHeaders,
       filteredList,
       flowWithTicket,
+      planOverviewTicket,
+      chatWithTicket,
     ]) {
       const context = await browser.newContext({
         viewport: { width, height: 800 },
@@ -913,9 +981,13 @@ try {
           {
             theme,
             empty: scenario === emptyInstructions,
-            plan: [planHeaders, filteredList, flowWithTicket].includes(
-              scenario,
-            ),
+            plan: [
+              planHeaders,
+              filteredList,
+              flowWithTicket,
+              planOverviewTicket,
+              chatWithTicket,
+            ].includes(scenario),
           },
         );
         await page.goto(origin, { waitUntil: "load" });

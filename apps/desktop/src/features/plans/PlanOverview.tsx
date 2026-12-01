@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
 import { FileText, GitPullRequest, Pencil } from "lucide-react";
@@ -47,6 +48,8 @@ export function PlanOverview({
   paneRef,
   activityVisible,
   onActivitySeen,
+  header,
+  onScroll,
 }: {
   plan: Plan;
   plans: readonly Plan[];
@@ -58,6 +61,10 @@ export function PlanOverview({
   paneRef: RefObject<HTMLElement | null>;
   activityVisible: boolean;
   onActivitySeen: ReportPlanActivity;
+  /** The Plan's compact header, when a ticket is open beside this pane. */
+  header?: ReactNode;
+  /** How far the Overview is scrolled, as it changes. */
+  onScroll?: (top: number) => void;
 }) {
   const { view, loadError, reload } = state;
   const titleId = useId();
@@ -91,8 +98,13 @@ export function PlanOverview({
       onKeyDown={moveBetweenPlanOverviewRows}
       ref={paneRef}
     >
+      {header}
       <StatusLineRegion host={paneRef}>
-        <div className="plan-overview-scroll" ref={scrollRef}>
+        <div
+          className="plan-overview-scroll"
+          ref={scrollRef}
+          onScroll={(event) => onScroll?.(event.currentTarget.scrollTop)}
+        >
           <div className="plan-overview-column">
             <header className="plan-overview-head">
               <h1
