@@ -276,12 +276,21 @@ export function ChatsView({
   projects,
   plans = [],
   active = true,
+  beside: besideRecord,
+  onBeside,
 }: {
   projects?: readonly Project[];
   /** For the ticket open beside a Chat. */
   plans?: Plan[];
   /** This is the view on screen: a ticket beside a Chat is mounted only then. */
   active?: boolean;
+  /**
+   * The ticket open beside the Chat, when the window history owns it: Back and
+   * Forward open and close it. Without `onBeside` the view keeps it itself.
+   */
+  beside?: string | null;
+  /** A ticket opened beside the Chat ("open"), or the one beside it closed. */
+  onBeside?: (reference: string | null, how: "open" | "close") => void;
   /** Rises when New Chat is chosen elsewhere, such as the sidebar's compose menu. */
   newChatRequest?: number;
 }) {
@@ -293,7 +302,12 @@ export function ChatsView({
   // list's place until the ticket closes. The shell's own navigation is still
   // for the crumb back to a ticket and for Expand, which leave this view.
   const openInShell = useContext(TicketNavigation);
-  const [beside, setBeside] = useState<string | null>(null);
+  const [ownBeside, setOwnBeside] = useState<string | null>(null);
+  const beside = onBeside ? (besideRecord ?? null) : ownBeside;
+  const setBeside = (
+    reference: string | null,
+    how: "open" | "close" = "open",
+  ) => (onBeside ? onBeside(reference, how) : setOwnBeside(reference));
   const opener = useRef<HTMLElement | null>(null);
   const [seenRequest, setSeenRequest] = useState(0);
   /** Rises when New Chat is asked for: its message box takes focus. */
@@ -363,11 +377,12 @@ export function ChatsView({
   const current = SCOPES.find((item) => item.id === scope) ?? SCOPES[0];
   const openKey = open?.kind === "chat" ? open.id : open?.kind;
   // The ticket belongs to the Chat it was opened from.
-  const [besideFor, setBesideFor] = useState(openKey);
-  if (besideFor !== openKey) {
-    setBesideFor(openKey);
-    setBeside(null);
-  }
+  const besideFor = useRef(openKey);
+  useLayoutEffect(() => {
+    if (besideFor.current === openKey) return;
+    besideFor.current = openKey;
+    setBeside(null, "close");
+  });
   const stacked = useNarrowPane(workspaceRef, BESIDE_MIN_WIDTH);
   const openBeside = (reference: string) => {
     if (!beside && document.activeElement instanceof HTMLElement)
@@ -639,14 +654,14 @@ export function ChatsView({
                       reference={beside}
                       projects={projects ?? []}
                       plans={plans}
-                      onSelect={setBeside}
+                      onSelect={(reference) => setBeside(reference)}
                       onExpand={() => {
-                        setBeside(null);
+                        setBeside(null, "close");
                         openInShell?.(beside);
                       }}
                       onClose={() => {
                         closingBeside.current = true;
-                        setBeside(null);
+                        setBeside(null, "close");
                       }}
                     />
                   )}

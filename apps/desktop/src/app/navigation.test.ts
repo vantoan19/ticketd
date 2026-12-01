@@ -2,27 +2,36 @@
 import { act, renderHook } from "@testing-library/react";
 import { expect, test } from "vitest";
 import type { TicketsPlace } from "@/features/tickets/tickets-place";
+import { ALL_TICKETS } from "@/features/tickets/tickets-place";
 import { useNavigation, WORKSPACE_GRAPH } from "./navigation";
 
 const setup = () => renderHook(() => useNavigation());
 
 test("starts on All tickets with no graph and no way back", () => {
   const { result } = setup();
-  expect(result.current.place).toEqual({ view: "tickets", graphOrigin: null });
+  expect(result.current.place).toEqual({
+    view: "tickets",
+    graphOrigin: null,
+    key: ALL_TICKETS,
+    record: null,
+  });
   expect(result.current.wayBack).toBeNull();
 });
 
 test("going to a destination shows it and closes any open graph", () => {
   const { result } = setup();
   act(() => result.current.openGraph("T-KQ1"));
-  expect(result.current.place).toEqual({
+  expect(result.current.place).toMatchObject({
     view: "tickets",
     graphOrigin: "T-KQ1",
   });
   expect(result.current.graph.local).toBe("T-KQ1");
 
   act(() => result.current.goTo("chats"));
-  expect(result.current.place).toEqual({ view: "chats", graphOrigin: null });
+  expect(result.current.place).toMatchObject({
+    view: "chats",
+    graphOrigin: null,
+  });
   expect(result.current.graph).toMatchObject({
     local: null,
     workspaceOpen: false,
@@ -33,7 +42,7 @@ test("going to a destination can leave the graph state alone", () => {
   const { result } = setup();
   act(() => result.current.openGraph(WORKSPACE_GRAPH));
   act(() => result.current.goTo("chats", { graph: "leave" }));
-  expect(result.current.place).toEqual({
+  expect(result.current.place).toMatchObject({
     view: "chats",
     graphOrigin: WORKSPACE_GRAPH,
   });
@@ -114,8 +123,7 @@ test("a record opened from a view returns to it with the label it gave", () => {
   act(() => result.current.goTo("plans"));
   act(() =>
     result.current.openRecord("documents", {
-      label: "Back to Plan",
-      preferReturnCrumb: true,
+      origin: { label: "Back to Plan", preferReturnCrumb: true },
     }),
   );
   expect(result.current.place.view).toBe("documents");
@@ -137,8 +145,7 @@ test("opening a record from the destination it opens in adds no way back", () =>
   act(() => result.current.goTo("documents"));
   act(() =>
     result.current.openRecord("documents", {
-      label: null,
-      preferReturnCrumb: false,
+      origin: { label: null, preferReturnCrumb: false },
     }),
   );
   expect(result.current.wayBack).toBeNull();
@@ -156,22 +163,18 @@ test("following a link ends the return trip", () => {
   const { result } = setup();
   act(() =>
     result.current.openRecord("documents", {
-      label: null,
-      preferReturnCrumb: false,
+      origin: { label: null, preferReturnCrumb: false },
     }),
   );
   act(() => result.current.clearWayBack());
   expect(result.current.wayBack).toBeNull();
-  act(() => result.current.back());
-  expect(result.current.place.view).toBe("documents");
 });
 
 test("Settings and Documents each keep their own way back", () => {
   const { result } = setup();
   act(() =>
     result.current.openRecord("documents", {
-      label: null,
-      preferReturnCrumb: false,
+      origin: { label: null, preferReturnCrumb: false },
     }),
   );
   act(() => result.current.goTo("settings"));
@@ -180,12 +183,11 @@ test("Settings and Documents each keep their own way back", () => {
   expect(result.current.wayBack?.to).toBe("tickets");
 });
 
-test("Back and Forward do nothing without a place to return to", () => {
+test("Back and Forward do nothing without a step to move to", () => {
   const { result } = setup();
-  act(() => result.current.goTo("inbox"));
   act(() => result.current.back());
   act(() => result.current.forward());
-  expect(result.current.place.view).toBe("inbox");
+  expect(result.current.place.view).toBe("tickets");
 });
 
 const ticketsPlace = (selected: string | null): TicketsPlace => ({

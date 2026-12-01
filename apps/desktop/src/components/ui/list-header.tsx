@@ -234,7 +234,8 @@ export function PaneHeaderButton({
 /**
  * The way back to where the person came from, in a pane header's leading
  * slot: `← {Origin} /`, the origin truncated at 18ch. It replaces "Back to …"
- * strips. ⌘[ goes back; Escape does not.
+ * strips. Clicking it returns to that place. The keys that go back (Alt+←, ⌘[ on
+ * macOS) belong to the window's history, not to the crumb; Escape does not.
  */
 export function ReturnCrumb({
   origin,

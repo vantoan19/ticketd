@@ -1,0 +1,165 @@
+// @vitest-environment jsdom
+import { act, renderHook } from "@testing-library/react";
+import { expect, test } from "vitest";
+import { ALL_TICKETS } from "@/features/tickets/tickets-place";
+import { useBackLayer } from "@/lib/back-layers";
+import { useNavigation } from "./navigation";
+
+const setup = () => renderHook(() => useNavigation());
+type Hook = ReturnType<typeof setup>["result"];
+const view = (result: Hook) => result.current.place.view;
+
+const READY = "ready:all:";
+const TRASH = "trash:all:";
+
+test("a sidebar move adds a step that Back and Forward retrace", () => {
+  const { result } = setup();
+  act(() => result.current.goTo("chats"));
+  act(() => result.current.goTo("inbox"));
+  act(() => result.current.back());
+  expect(view(result)).toBe("chats");
+  act(() => result.current.back());
+  expect(view(result)).toBe("tickets");
+  act(() => result.current.forward());
+  act(() => result.current.forward());
+  expect(view(result)).toBe("inbox");
+});
+
+test("going to the destination already shown adds no step", () => {
+  const { result } = setup();
+  act(() => result.current.goTo("chats"));
+  act(() => result.current.goTo("chats"));
+  act(() => result.current.back());
+  expect(view(result)).toBe("tickets");
+});
+
+test("a scope of the same view is a step of its own, and Back names its key", () => {
+  const { result } = setup();
+  act(() => result.current.goTo("tickets", { key: READY }));
+  act(() => result.current.goTo("tickets", { key: TRASH }));
+  expect(result.current.place.key).toBe(TRASH);
+  act(() => result.current.back());
+  expect(result.current.place.key).toBe(READY);
+  act(() => result.current.back());
+  expect(result.current.place.key).toBe(ALL_TICKETS);
+});
+
+test("a move that names no key keeps the scope on screen", () => {
+  const { result } = setup();
+  act(() => result.current.goTo("tickets", { key: READY }));
+  act(() => result.current.goTo("tickets"));
+  expect(result.current.place.key).toBe(READY);
+  act(() => result.current.back());
+  expect(result.current.place.key).toBe(ALL_TICKETS);
+});
+
+test("opening a record from a link adds a step; walking a list replaces one", () => {
+  const { result } = setup();
+  act(() => result.current.walk("T-1"));
+  act(() => result.current.walk("T-2"));
+  act(() => result.current.openRecord("tickets", { record: "T-9" }));
+  expect(result.current.place.record).toBe("T-9");
+  act(() => result.current.back());
+  // Back never replays T-1: the walk left only the row it ended on.
+  expect(result.current.place.record).toBe("T-2");
+  act(() => result.current.back());
+  expect(result.current.place.record).toBe("T-2");
+});
+
+test("opening the record already open adds no step", () => {
+  const { result } = setup();
+  act(() => result.current.openRecord("tickets", { record: "T-1" }));
+  act(() => result.current.openRecord("tickets", { record: "T-1" }));
+  act(() => result.current.back());
+  expect(result.current.place.record).toBeNull();
+});
+
+test("a new step after Back drops Forward", () => {
+  const { result } = setup();
+  act(() => result.current.goTo("chats"));
+  act(() => result.current.goTo("inbox"));
+  act(() => result.current.back());
+  act(() => result.current.goTo("documents"));
+  act(() => result.current.forward());
+  expect(view(result)).toBe("documents");
+  act(() => result.current.back());
+  expect(view(result)).toBe("chats");
+});
+
+test("closing a record opened beside its origin leaves no empty step behind", () => {
+  const { result } = setup();
+  act(() => result.current.goTo("chats"));
+  act(() => result.current.openRecord("chats", { record: "T-1" }));
+  expect(result.current.place.record).toBe("T-1");
+  act(() => result.current.walk(null));
+  expect(result.current.place.record).toBeNull();
+  act(() => result.current.back());
+  expect(view(result)).toBe("tickets");
+});
+
+test("Back from a record beside its origin closes it first, and Forward reopens it", () => {
+  const { result } = setup();
+  act(() => result.current.goTo("chats"));
+  act(() => result.current.openRecord("chats", { record: "T-1" }));
+  act(() => result.current.back());
+  expect(view(result)).toBe("chats");
+  expect(result.current.place.record).toBeNull();
+  act(() => result.current.forward());
+  expect(result.current.place.record).toBe("T-1");
+});
+
+test("leaving a view and coming back resumes its open record", () => {
+  const { result } = setup();
+  act(() => result.current.goTo("chats"));
+  act(() => result.current.openRecord("chats", { record: "T-1" }));
+  act(() => result.current.goTo("inbox"));
+  act(() => result.current.goTo("chats"));
+  expect(result.current.place.record).toBe("T-1");
+});
+
+test("Back reports the step it arrived on so the views can restore it", () => {
+  const arrived: unknown[] = [];
+  const { result } = renderHook(() =>
+    useNavigation({ onArrive: (place) => arrived.push(place) }),
+  );
+  act(() => result.current.goTo("tickets", { key: READY }));
+  act(() => result.current.back());
+  act(() => result.current.forward());
+  expect(arrived).toMatchObject([
+    { view: "tickets", key: ALL_TICKETS },
+    { view: "tickets", key: READY },
+  ]);
+});
+
+test("Back restores a graph that was open, and Forward leaves it", () => {
+  const { result } = setup();
+  act(() => result.current.openGraph("T-KQ1"));
+  act(() => result.current.goTo("chats"));
+  expect(result.current.place.graphOrigin).toBeNull();
+  act(() => result.current.back());
+  expect(result.current.place.graphOrigin).toBe("T-KQ1");
+  expect(result.current.graph.local).toBe("T-KQ1");
+  act(() => result.current.forward());
+  expect(view(result)).toBe("chats");
+});
+
+test("Settings keeps its way back through Back and Forward", () => {
+  const { result } = setup();
+  act(() => result.current.goTo("attachments"));
+  act(() => result.current.goTo("settings"));
+  act(() => result.current.back());
+  act(() => result.current.forward());
+  expect(result.current.wayBack?.to).toBe("attachments");
+});
+
+test("Back closes an open layer before it leaves the place", () => {
+  let closed = 0;
+  const { result } = renderHook(() => {
+    useBackLayer(true, () => closed++);
+    return useNavigation();
+  });
+  act(() => result.current.goTo("chats"));
+  act(() => result.current.back());
+  expect(closed).toBe(1);
+  expect(view(result)).toBe("chats");
+});

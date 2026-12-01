@@ -21,3 +21,31 @@ export interface TicketsPlace {
   expanded: boolean;
   scroll: number;
 }
+
+export type TicketScope = {
+  kind: "all" | "ready" | "progress" | "trash";
+  project: string;
+  plan: string;
+};
+
+/** A scope's key in the ticket places: scopes differ by kind, Project and Plan. */
+export const ticketScopeKey = ({ kind, project, plan }: TicketScope) =>
+  `${kind}:${project}:${plan}`;
+
+/** All tickets, the scope the app starts in. */
+export const ALL_TICKETS = ticketScopeKey({
+  kind: "all",
+  project: "all",
+  plan: "",
+});
+
+/** The scope a key names, or null for a key that is not one. */
+export function ticketScopeOf(key: string): TicketScope | null {
+  const match = /^(all|ready|progress|trash):([^:]*):(.*)$/.exec(key);
+  if (!match) return null;
+  return {
+    kind: match[1] as TicketScope["kind"],
+    project: match[2] ?? "all",
+    plan: match[3] ?? "",
+  };
+}

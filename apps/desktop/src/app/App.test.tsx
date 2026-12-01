@@ -15999,3 +15999,199 @@ test("each Project keeps its own place, and a ticket trashed meanwhile drops out
     expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull(),
   );
 });
+
+const altBack = { key: "ArrowLeft", altKey: true };
+const altForward = { key: "ArrowRight", altKey: true };
+
+test("Alt+Left and Alt+Right retrace sidebar moves, and the mouse buttons do the same", async () => {
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(<App />);
+  const files = await screen.findByRole("button", { name: "Files" });
+  const chats = await screen.findByRole("button", { name: "Chats" });
+  fireEvent.click(files);
+  fireEvent.click(chats);
+  expect(chats.getAttribute("aria-current")).toBe("page");
+
+  fireEvent.keyDown(document.body, altBack);
+  expect(files.getAttribute("aria-current")).toBe("page");
+  expect(chats.getAttribute("aria-current")).toBeNull();
+  fireEvent.keyDown(document.body, altForward);
+  expect(chats.getAttribute("aria-current")).toBe("page");
+
+  // The mouse's Back and Forward buttons are 3 and 4.
+  fireEvent.mouseUp(document.body, { button: 3 });
+  expect(files.getAttribute("aria-current")).toBe("page");
+  fireEvent.mouseUp(document.body, { button: 4 });
+  expect(chats.getAttribute("aria-current")).toBe("page");
+
+  // A new step after Back drops Forward.
+  fireEvent.mouseUp(document.body, { button: 3 });
+  const inbox = await screen.findByRole("button", { name: /^Inbox/ });
+  fireEvent.click(inbox);
+  fireEvent.mouseUp(document.body, { button: 4 });
+  expect(inbox.getAttribute("aria-current")).toBe("page");
+});
+
+test("on macOS Cmd+[ and Cmd+] go back and forward, and Alt+Left does not", async () => {
+  const platform = vi.spyOn(window.navigator, "platform", "get");
+  platform.mockReturnValue("MacIntel");
+  try {
+    bridge.invoke.mockImplementation(bridgeDefault);
+    render(<App />);
+    const files = await screen.findByRole("button", { name: "Files" });
+    const chats = await screen.findByRole("button", { name: "Chats" });
+    fireEvent.click(files);
+    fireEvent.click(chats);
+    fireEvent.keyDown(document.body, altBack);
+    expect(chats.getAttribute("aria-current")).toBe("page");
+    fireEvent.keyDown(document.body, { key: "[", metaKey: true });
+    expect(files.getAttribute("aria-current")).toBe("page");
+    fireEvent.keyDown(document.body, { key: "]", metaKey: true });
+    expect(chats.getAttribute("aria-current")).toBe("page");
+  } finally {
+    platform.mockRestore();
+  }
+});
+
+test("Back and Forward keys stay with a text field", async () => {
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(<App />);
+  const files = await screen.findByRole("button", { name: "Files" });
+  const chats = await screen.findByRole("button", { name: "Chats" });
+  fireEvent.click(files);
+  fireEvent.click(chats);
+  const field = document.createElement("input");
+  document.body.append(field);
+  field.focus();
+  fireEvent.keyDown(field, altBack);
+  expect(chats.getAttribute("aria-current")).toBe("page");
+  field.remove();
+  fireEvent.keyDown(document.body, altBack);
+  expect(files.getAttribute("aria-current")).toBe("page");
+});
+
+test("Back restores the whole place: the Project filters and open ticket", async () => {
+  const user = userEvent.setup();
+  const projectA = { ...projectForRemote, id: "project-a", name: "Place A" };
+  const projectB = { ...projectForRemote, id: "project-b", name: "Place B" };
+  const tickets = [
+    bulkTicket(1, {
+      title: "Kept row",
+      tags: ["board"],
+      project_id: "project-a",
+    }),
+    bulkTicket(2, { title: "B row", project_id: "project-b" }),
+  ];
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "list_projects") return [projectA, projectB];
+    if (command === "search_tags") return ["board"];
+    if (command === "find_tickets") {
+      const { project, tags } = (
+        args as { filter: { project: string | null; tags: string[] } }
+      ).filter;
+      return tickets.filter(
+        (ticket) =>
+          ticket.project_id === project &&
+          (!tags.length || tags.every((tag) => ticket.tags.includes(tag))),
+      );
+    }
+    if (command === "show_ticket") {
+      const { reference } = args as { reference: string };
+      return tickets.find((item) => item.reference === reference);
+    }
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  const sidebar = within(
+    await screen.findByRole("navigation", { name: "Project scopes" }),
+  );
+  await user.click(await sidebar.findByRole("button", { name: "Place A" }));
+  await user.click(await screen.findByRole("button", { name: "Filters" }));
+  await user.click(await screen.findByRole("menuitem", { name: /^Tags/ }));
+  await user.click(
+    await screen.findByRole("menuitemcheckbox", { name: "board" }),
+  );
+  await user.keyboard("{Escape}");
+  await user.click(await screen.findByRole("button", { name: /Kept row/ }));
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  await user.click(sidebar.getByRole("button", { name: "Place B" }));
+  expect(await screen.findByRole("button", { name: /B row/ })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+
+  fireEvent.keyDown(document.body, altBack);
+  expect(await screen.findByLabelText("Active filters")).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  expect(
+    sidebar
+      .getByRole("button", { name: "Place A" })
+      .getAttribute("aria-current"),
+  ).toBe("page");
+
+  fireEvent.keyDown(document.body, altForward);
+  expect(await screen.findByRole("button", { name: /B row/ })).toBeTruthy();
+  expect(screen.queryByLabelText("Active filters")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+});
+
+test("Back first closes a ticket beside its Chat, then leaves the Chat", async () => {
+  await import("@/features/chats/ChatsView");
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const ticket = bulkTicket(1);
+  const link = {
+    kind: "ticket" as const,
+    id: ticket.id,
+    reference: ticket.reference,
+    title: "First",
+    status: "Todo",
+  };
+  const client = createMockChatClient({
+    records: [link],
+    chats: [
+      {
+        chat: chatState({
+          id: "beside-back",
+          title: "Discuss the first ticket",
+          links: [link],
+        }),
+      },
+    ],
+  });
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "find_tickets") return [ticket];
+    if (command === "show_ticket") return ticket;
+    return bridgeDefault(command, args);
+  });
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  const chats = await screen.findByRole("button", { name: "Chats" });
+  fireEvent.click(chats);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Discuss the first ticket/ }),
+  );
+  const chip = await screen.findByRole("button", { name: "Open T-KQ1 First" });
+  fireEvent.click(chip);
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  fireEvent.keyDown(document.body, altBack);
+  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+  expect(chats.getAttribute("aria-current")).toBe("page");
+  expect(chip.getAttribute("aria-current")).toBeNull();
+
+  // Forward opens it again; Back twice leaves Chats for where it began.
+  fireEvent.keyDown(document.body, altForward);
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  fireEvent.keyDown(document.body, altBack);
+  fireEvent.keyDown(document.body, altBack);
+  expect(chats.getAttribute("aria-current")).toBeNull();
+  expect(
+    screen
+      .getByRole("button", { name: /^All tickets/ })
+      .getAttribute("aria-current"),
+  ).toBe("page");
+});

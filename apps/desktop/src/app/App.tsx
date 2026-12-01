@@ -47,7 +47,9 @@ import {
   WorkspaceSidebar,
   type View,
 } from "@/components/layout/WorkspaceSidebar";
-import { useNavigation, WORKSPACE_GRAPH } from "./navigation";
+import { useNavigation, WORKSPACE_GRAPH, type Place } from "./navigation";
+import { useHistoryKeys } from "./use-history-keys";
+import { ticketScopeKey } from "@/features/tickets/tickets-place";
 import { useReminderNotifications } from "@/features/tickets/useReminderNotifications";
 import { setPreference, usePreferences, useThemeSync } from "@/lib/preferences";
 import { useInputModality } from "@/lib/input-modality";
@@ -265,7 +267,10 @@ function AppContent() {
       ? "The workspace is read-only"
       : editingBlockedReason(workspaceProblem);
   const recovery = useDraftRecovery();
-  const nav = useNavigation();
+  // Back and Forward arrive on a step; the ticket workspace shows its scope and
+  // open ticket as that step left them.
+  const arrive = useRef<(place: Place) => void>(undefined);
+  const nav = useNavigation({ onArrive: (place) => arrive.current?.(place) });
   const { view, graphOrigin } = nav.place;
   const {
     local: localGraphOrigin,
@@ -556,6 +561,10 @@ function AppContent() {
   const workspace = useTicketWorkspace(nav.goTo, setCreating, {
     places: nav.places,
     active: view === "tickets",
+    // Opening beside the Inbox keeps the Inbox as the place.
+    onOpen: (record, key) => {
+      if (view === "tickets") nav.openRecord("tickets", { key, record });
+    },
   });
   const {
     projects,
@@ -585,6 +594,20 @@ function AppContent() {
     scope,
     navigation,
   } = workspace;
+  const ticketsKey = ticketScopeKey(navigation);
+  useEffect(() => {
+    arrive.current = (place) => {
+      if (place.view === "tickets") workspace.restore(place.key, place.record);
+    };
+  });
+  // The ticket on screen belongs to the current step: walking a list replaces
+  // the step rather than adding one.
+  const { selected: openTicket } = workspace;
+  const { walk, back, forward } = nav;
+  useEffect(() => {
+    if (view === "tickets") walk(openTicket);
+  }, [view, openTicket, walk]);
+  useHistoryKeys(back, forward);
   // Workspace info excludes Trash. Join the existing Trash read before
   // treating an empty filtered list as a brand-new Workspace.
   const [workspaceInfo, setWorkspaceInfo] = useState<WorkspaceInfo | null>(
@@ -767,7 +790,10 @@ function AppContent() {
       nav.goTo("tickets");
     } else if (node.ticket_reference) {
       setSelected(node.ticket_reference);
-      nav.openRecord("tickets");
+      nav.openRecord("tickets", {
+        key: ticketsKey,
+        record: node.ticket_reference,
+      });
     }
   };
   // Writes made outside a ticket's page (the palette, bulk edits) report that
@@ -845,7 +871,7 @@ function AppContent() {
   const openNotifiedTicket = (reference: string) => {
     setInboxTarget(null);
     setSelected(reference);
-    nav.goTo("tickets");
+    nav.openRecord("tickets", { key: ticketsKey, record: reference });
   };
   useReminderNotifications(openNotifiedTicket);
   const isMobile = useIsMobile();
@@ -981,7 +1007,7 @@ function AppContent() {
             setSelected(reference);
             if (view === "chats")
               setFullWidthTicketRequest((count) => count + 1);
-            nav.openRecord("tickets");
+            nav.openRecord("tickets", { key: ticketsKey, record: reference });
           }}
         >
           <PlanNavigation.Provider
@@ -992,7 +1018,6 @@ function AppContent() {
           >
             <ProjectNavigation.Provider
               value={(id) => {
-                nav.goTo(view);
                 scope("all", id);
               }}
             >
@@ -1000,13 +1025,15 @@ function AppContent() {
                 value={(id, backLabel) => {
                   setDocumentTarget({ id, key: Date.now() });
                   nav.openRecord("documents", {
-                    label:
-                      backLabel ??
-                      (view === "tickets" && workspace.selected
-                        ? `Back to ${workspace.selected}`
-                        : null),
-                    // The Plan's links name their actual return destination.
-                    preferReturnCrumb: view === "tickets" && !!backLabel,
+                    origin: {
+                      label:
+                        backLabel ??
+                        (view === "tickets" && workspace.selected
+                          ? `Back to ${workspace.selected}`
+                          : null),
+                      // The Plan's links name their actual return destination.
+                      preferReturnCrumb: view === "tickets" && !!backLabel,
+                    },
                   });
                 }}
               >
@@ -1260,7 +1287,10 @@ function AppContent() {
                               }
                               ticket={(reference) => {
                                 setSelected(reference);
-                                nav.goTo("tickets");
+                                nav.openRecord("tickets", {
+                                  key: ticketsKey,
+                                  record: reference,
+                                });
                               }}
                             />
                           )}
@@ -1304,8 +1334,8 @@ function AppContent() {
                               projects={projects}
                               plans={plans}
                               scope={(...args) => {
-                                // A sidebar view always shows its list, not an open graph.
-                                nav.goTo(view);
+                                // A sidebar view always shows its list, not an open graph:
+                                // the move to it closes the graph.
                                 scope(...args);
                               }}
                               navigation={navigation}
@@ -1563,11 +1593,9 @@ function AppContent() {
                                           }
                                           onConnectSource={reviewProjectSource}
                                           onOpenTickets={(item) => {
-                                            nav.goTo(view);
                                             scope("all", item.id);
                                           }}
                                           onShowUnassigned={() => {
-                                            nav.goTo(view);
                                             scope("all", "unlinked");
                                           }}
                                         />
@@ -1633,10 +1661,15 @@ function AppContent() {
                                           onOpenTicket={(reference) => {
                                             nav.clearWayBack();
                                             setSelected(reference);
-                                            nav.openRecord("tickets");
+                                            nav.openRecord("tickets", {
+                                              key: ticketsKey,
+                                              record: reference,
+                                            });
                                           }}
                                           onDocumentClose={() => {
-                                            nav.back();
+                                            // Only a reader that was opened from
+                                            // somewhere names a place to return to.
+                                            if (nav.wayBack) nav.back();
                                           }}
                                           onCaptureClose={closeCapture}
                                         />
@@ -1699,7 +1732,10 @@ function AppContent() {
                                             nav.keepGraph(() => {
                                               nav.showGraph(null);
                                               setSelected(reference);
-                                              nav.openRecord("tickets");
+                                              nav.openRecord("tickets", {
+                                                key: ticketsKey,
+                                                record: reference,
+                                              });
                                             });
                                           }}
                                         />
@@ -1722,6 +1758,21 @@ function AppContent() {
                                             view === "chats" &&
                                             graphOrigin === null
                                           }
+                                          // A ticket beside a Chat is a step of
+                                          // the window history.
+                                          beside={
+                                            view === "chats"
+                                              ? nav.place.record
+                                              : null
+                                          }
+                                          onBeside={(reference, how) => {
+                                            if (view !== "chats") return;
+                                            if (reference && how === "open")
+                                              nav.openRecord("chats", {
+                                                record: reference,
+                                              });
+                                            else nav.walk(null);
+                                          }}
                                         />
                                       </div>
                                     )}
