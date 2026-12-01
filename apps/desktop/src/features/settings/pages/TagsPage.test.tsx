@@ -1063,3 +1063,111 @@ test("tag Appearance shows the saved icon while the vocabulary reload is pending
     });
   }
 });
+
+// A closing popover stays mounted for its exit animation (Radix Presence) and is
+// made inert; a browser then drops the focus inside it on the body at once.
+// Radix gives the Icon button focus only when the exit ends.
+test.each([
+  { when: "before", finishFirst: "save" },
+  { when: "after", finishFirst: "exit" },
+])(
+  "a pick returns focus to the Icon button when the save resolves $when the exit ends",
+  async ({ finishFirst }) => {
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    const actualStyle = window.getComputedStyle;
+    vi.spyOn(window, "getComputedStyle").mockImplementation(
+      (element, pseudo) => {
+        const native = actualStyle(element, pseudo);
+        if (!element.hasAttribute("data-slot")) return native;
+        return new Proxy(native, {
+          get(target, key) {
+            if (key === "animationName")
+              return element.getAttribute("data-state") === "closed"
+                ? "test-exit"
+                : "test-enter";
+            const value: unknown = Reflect.get(target, key, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      },
+    );
+    const dropFocusInInert = new MutationObserver((records) => {
+      for (const { target } of records)
+        if (target.contains(document.activeElement))
+          (document.activeElement as HTMLElement).blur();
+    });
+    dropFocusInInert.observe(document.body, {
+      attributes: true,
+      attributeFilter: ["inert"],
+      subtree: true,
+    });
+    const tag = { id: "tag-1", name: "bug", group_id: "group-1" };
+    const vocabulary = {
+      ...empty,
+      groups: [{ id: "group-1", name: "Type" }],
+      tags: [tag],
+    };
+    let saved = false;
+    let finishSave: (() => void) | undefined;
+    invoke.mockImplementation((command) => {
+      if (command === "ticket_tag_vocabulary")
+        return Promise.resolve(
+          saved
+            ? {
+                ...vocabulary,
+                tags: [{ ...tag, icon: { kind: "builtin", glyph: "bug" } }],
+              }
+            : vocabulary,
+        );
+      if (command === "update_ticket_tag_icon")
+        return new Promise<void>((resolve) => {
+          finishSave = () => {
+            saved = true;
+            resolve();
+          };
+        });
+      throw new Error(`Unexpected command ${command}`);
+    });
+    try {
+      render(
+        <TestReads>
+          <TagsPage />
+        </TestReads>,
+      );
+
+      fireEvent.click(await screen.findByRole("button", { name: "Edit bug" }));
+      const iconButton = screen.getByRole("button", { name: "Icon: No icon" });
+      iconButton.focus();
+      fireEvent.click(iconButton);
+      const search = await screen.findByLabelText("Search icons");
+      const picker = search.closest('[data-slot="popover-content"]')!;
+      fireEvent.change(search, { target: { value: "beetle" } });
+      fireEvent.keyDown(search, { key: "Enter" });
+      await vi.waitFor(() => expect(picker.hasAttribute("inert")).toBe(true));
+      await vi.waitFor(() => expect(finishSave).toBeTypeOf("function"));
+      const finishExit = () => {
+        const event = new Event("animationend", { bubbles: true });
+        Object.defineProperty(event, "animationName", { value: "test-exit" });
+        fireEvent(picker, event);
+      };
+      if (finishFirst === "save") {
+        finishSave?.();
+        await screen.findByRole("button", { name: "Icon: Beetle" });
+        finishExit();
+      } else {
+        finishExit();
+        await vi.waitFor(() => expect(picker.isConnected).toBe(false));
+        await vi.waitFor(() => expect(document.activeElement).toBe(iconButton));
+        finishSave?.();
+        await screen.findByRole("button", { name: "Icon: Beetle" });
+      }
+      await vi.waitFor(() => expect(picker.isConnected).toBe(false));
+      expect(iconButton.isConnected).toBe(true);
+      await vi.waitFor(() => expect(document.activeElement).toBe(iconButton));
+    } finally {
+      dropFocusInInert.disconnect();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  },
+);
