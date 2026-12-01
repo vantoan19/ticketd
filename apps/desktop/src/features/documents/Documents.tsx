@@ -231,6 +231,7 @@ export function Documents({
     if (place?.open !== open.id) {
       places?.remember("documents", DOCUMENTS_PLACE_KEY, {
         open: open.id,
+        title: open.title,
         scroll: 0,
       });
       return;
@@ -1444,6 +1445,7 @@ export function Documents({
         )
           places?.remember("documents", DOCUMENTS_PLACE_KEY, {
             open: selected.id,
+            title: selected.title,
             scroll: reader.scrollTop,
           });
       }}
