@@ -6862,9 +6862,10 @@ test("A Flow card opens beside the Flow, and the close button returns to the ful
   fireEvent.click(await screen.findByRole("button", { name: /^Beside flow/ }));
   fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
   const card = await screen.findByRole("button", { name: "T-KQ2 Second" });
-  fireEvent.click(card);
+  // Enter alone opens it, and the card shows which ticket is beside the Flow.
   fireEvent.keyDown(card, { key: "Enter" });
   expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+  expect(card.getAttribute("aria-pressed")).toBe("true");
   // No list to walk: the ticket shows no position or Previous and Next.
   expect(screen.queryByRole("button", { name: "Next ticket" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Close ticket details" }));

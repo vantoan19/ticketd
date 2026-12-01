@@ -303,6 +303,7 @@ export function PlanFlow({
                           openGraph(id, { workspacePlan: id });
                         } else if (matchesShortcut(event, "flow-open")) {
                           event.preventDefault();
+                          setSelected(ticket.reference);
                           onOpen(ticket.reference);
                         } else if (matchesShortcut(event, "flow-move")) {
                           event.preventDefault();
