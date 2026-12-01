@@ -24,7 +24,7 @@ use super::{
 use crate::{
     Error, SyncKind, SyncPart, SyncRecord, SyncValue, TicketTagColor, Workspace,
     sync_files::{
-        GUIDE_FIELD, GuideSelection, MAX_FILE_BYTES, find_record, from_newer_version,
+        GUIDE_FIELD, GuideSelection, MAX_FILE_BYTES, find_record, from_newer_version, is_guid,
         resolve_ticket_references, workflow_guide_trashed, write_source,
     },
 };
@@ -36,6 +36,7 @@ macro_rules! sql_now {
 }
 /// The header comment naming the desktop that wrote a file.
 const DEVICE_LINE: &str = "# synced from: ";
+const STATUS_ORIGIN_LINE: &str = "# status origin: ";
 const COMMAND_MODE: [&str; 3] = ["harness", "run_commands", "any_command"];
 const COMMAND_LIST: &str = "allowed_commands";
 const COMMAND_POLICY: &str = "command_policy";
@@ -282,6 +283,7 @@ fn remote_kind(kind: SyncKind) -> RemoteKind {
         SyncKind::TicketTagAppearance => RemoteKind::TicketTagAppearance,
         SyncKind::AutomationAgent => RemoteKind::AutomationAgent,
         SyncKind::Automation => RemoteKind::Automation,
+        SyncKind::RecordOrigin => RemoteKind::RecordOrigin,
     }
 }
 
@@ -297,6 +299,7 @@ pub(super) fn dirty_kind(kind: SyncKind) -> RecordKind {
         SyncKind::TicketTagAppearance => RecordKind::TicketTagAppearance,
         SyncKind::AutomationAgent => RecordKind::AutomationAgent,
         SyncKind::Automation => RecordKind::Automation,
+        SyncKind::RecordOrigin => RecordKind::RecordOrigin,
     }
 }
 
@@ -1315,24 +1318,34 @@ fn from_json(text: Option<String>) -> Result<Option<SyncValue>, Error> {
     }
 }
 
-/// The desktop a file says it was written by.
-fn device_of(file: &str) -> Option<String> {
+fn header_comment<'a>(file: &'a str, marker: &str) -> Option<&'a str> {
     file.lines()
         .skip(1)
         .take_while(|line| line.trim_end() != "---")
-        .find_map(|line| line.strip_prefix(DEVICE_LINE))
-        .map(|device| device.trim().to_owned())
-        .filter(|device| !device.is_empty())
+        .find_map(|line| line.strip_prefix(marker))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
 }
 
-fn with_device(file: &str, device: &str) -> String {
+/// The desktop a file says it was written by.
+fn device_of(file: &str) -> Option<String> {
+    header_comment(file, DEVICE_LINE).map(str::to_owned)
+}
+
+fn with_header_comments(file: &str, device: &str, status_origin: Option<&str>) -> String {
     let device: String = device.chars().filter(|c| !c.is_control()).collect();
-    match file.split_once('\n') {
-        Some((first, rest)) if !device.trim().is_empty() => {
-            format!("{first}\n{DEVICE_LINE}{}\n{rest}", device.trim())
-        }
-        _ => file.to_owned(),
+    let Some((first, rest)) = file.split_once('\n') else {
+        return file.to_owned();
+    };
+    let mut header = format!("{first}\n");
+    if !device.trim().is_empty() {
+        header.push_str(&format!("{DEVICE_LINE}{}\n", device.trim()));
     }
+    if let Some(id) = status_origin {
+        header.push_str(&format!("{STATUS_ORIGIN_LINE}{id}\n"));
+    }
+    header.push_str(rest);
+    header
 }
 
 /// A failure that condemns one file, not the run: the file is skipped with a notice.
@@ -1773,6 +1786,7 @@ impl Workspace {
         }
         remote.validate_agent_command_policy()?;
         let device = device_of(file);
+        let status_origin = header_comment(file, STATUS_ORIGIN_LINE).filter(|id| is_guid(id));
         self.applying_incoming(device.as_deref(), |workspace| {
             // A hand edit may name a ticket by its reference; records hold GUIDs.
             resolve_ticket_references(&workspace.connection, &mut remote)?;
@@ -1903,7 +1917,12 @@ impl Workspace {
                     demoted = Some(other);
                 }
             }
-            let missing = workspace.apply_sync_record(&merged)?;
+            let accepted_origin = status_origin.filter(|_| {
+                kind == SyncKind::Ticket
+                    && merged.fields.get("status") == remote.fields.get("status")
+            });
+            let missing =
+                workspace.apply_sync_record_with_status_origin(&merged, accepted_origin)?;
             if let Some(other) = demoted {
                 workspace.apply_sync_record(&other)?;
                 mark_dirty(&workspace.connection, RecordKind::Ticket, &other.id)?;
@@ -2300,7 +2319,7 @@ impl Workspace {
             };
             let mut statement = self.connection.prepare(&format!(
                 "SELECT id FROM {} WHERE id NOT IN (SELECT id FROM sync_files WHERE kind = ?1) AND id NOT IN (SELECT id FROM sync_dirty WHERE kind = ?1) {changed}",
-                kind.table()
+                kind.scan_table()
             ))?;
             let unsynced = statement
                 .query_map([name(kind)], |row| row.get::<_, String>(0))?
@@ -2437,7 +2456,17 @@ impl Workspace {
         if ticket_tags::has_ambiguous_choices(&self.connection, &local)? {
             return Ok(RecordUpload::Skipped);
         }
-        let text = with_device(&self.sync_file_text(&local)?, device);
+        let status_origin = match (kind, local.fields.get("status")) {
+            (SyncKind::Ticket, Some(SyncValue::Text(status))) => {
+                crate::history::current_status_origin(&self.connection, &local.id, status)?
+            }
+            _ => None,
+        };
+        let text = with_header_comments(
+            &self.sync_file_text(&local)?,
+            device,
+            status_origin.as_deref(),
+        );
         // A file the other desktops would skip is not written: the record
         // waits here, and the person is told, until it is short enough.
         if text.len() as u64 > MAX_FILE_BYTES {
@@ -2636,6 +2665,7 @@ impl Workspace {
             title: match kind {
                 SyncKind::TicketTagLayout => "Ticket tag groups".into(),
                 SyncKind::WorkspaceInstructions => "Workflow guide".into(),
+                SyncKind::RecordOrigin => "Record origin".into(),
                 SyncKind::AttachmentTags => self.connection.query_row(
                     "SELECT display_name FROM attachments WHERE id = ?1",
                     [id],

@@ -21,6 +21,16 @@ import {
 } from "lucide-react";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
+import {
+  liveTicketAgents,
+  requestLabel,
+  ticketAgentDetails,
+  ticketAgentRequests,
+  type TicketAgent,
+} from "@/features/chats/ticket-agents";
+import { useTicketAgentDigest } from "@/features/chats/use-ticket-agents";
+import { TicketAgentSignal } from "./TicketAgentSignal";
+import { linkedTicketSignal } from "./ticket-agent-state";
 import { useInboxAttention } from "./use-inbox-attention";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { Card } from "@/components/ui/card";
@@ -89,6 +99,7 @@ const BOARD_PAGE = 50;
 /** Terminal statuses fold to a 40px header until someone opens them. */
 const FOLDED_BY_DEFAULT = new Set(["Canceled", "Duplicate"]);
 const BoardTagDisplay = createContext(ticketTagDisplay());
+const NO_AGENTS: readonly TicketAgent[] = [];
 
 /**
  * The status board (DESIGN.md section 6, S5). Columns share the width
@@ -115,6 +126,9 @@ export function TicketBoard({
   onAdd?: ((status: string, trigger: HTMLButtonElement) => void) | undefined;
 }) {
   const { statusAction } = workspace;
+  const digest = useTicketAgentDigest();
+  const agentsFor = (ticket: Ticket) =>
+    digest ? (digest.get(ticket.id) ?? NO_AGENTS) : undefined;
   const boardTickets = useMemo(
     () => workspace.board.columns.flatMap((column) => column.tickets),
     [workspace.board.columns],
@@ -477,6 +491,7 @@ export function TicketBoard({
             <BoardCard
               key={`${ticket.id}:${entering.serials.get(ticket.reference) ?? 0}`}
               ticket={ticket}
+              agents={agentsFor(ticket)}
               place={`${status}:${index}`}
               fresh={
                 workspace.board.fresh.has(ticket.id) ||
@@ -655,6 +670,7 @@ export function TicketBoard({
             <BoardCard
               copy
               ticket={drag.ticket}
+              agents={agentsFor(drag.ticket)}
               {...scope}
               smooth={smooth}
               selected={false}
@@ -691,6 +707,7 @@ export function TicketBoard({
                 <BoardCard
                   copy
                   ticket={ticket}
+                  agents={agentsFor(ticket)}
                   {...scope}
                   smooth={smooth}
                   selected={false}
@@ -753,6 +770,7 @@ const previewActions: CardActions = {
 
 const BoardCard = memo(function BoardCard({
   ticket,
+  agents,
   showPlan,
   showProject,
   plans,
@@ -772,6 +790,7 @@ const BoardCard = memo(function BoardCard({
   arrival,
 }: Parameters<typeof rowContextItem>[1] & {
   ticket: Ticket;
+  agents: readonly TicketAgent[] | undefined;
   /** The smooth spring the board read for this render. */
   smooth: ReturnType<typeof spring>;
   selected: boolean;
@@ -803,22 +822,31 @@ const BoardCard = memo(function BoardCard({
   const now = useNow();
   const reminder = attention?.reminders.get(ticket.reference);
   const due = reminder && Date.parse(reminder) <= now;
-  const chats = attention?.chats.filter((chat) =>
-    chat.tickets.some((item) => item.reference === ticket.reference),
-  );
+  const chats =
+    agents === undefined
+      ? attention?.chats.filter((chat) =>
+          chat.tickets.some((item) => item.reference === ticket.reference),
+        )
+      : undefined;
+  const workers = liveTicketAgents(agents);
+  const requests = ticketAgentRequests(workers);
   const chat =
-    chats?.find((item) => item.status.rank === "approval") ??
-    chats?.find((item) => item.status.rank === "working");
+    chats?.find((item) => linkedTicketSignal(item) === "approval") ??
+    chats?.find((item) => linkedTicketSignal(item) === "question") ??
+    chats?.find((item) => linkedTicketSignal(item) === "working");
   const editingHarness = useEditingHarness();
   const harness =
     chat?.harness_id ?? editingHarness(ticket.progress_summary?.editing_agent);
+  const live = linkedTicketSignal(chat);
   const source = externalSource(ticket);
   const pullRequestFlag =
-    !needsReview && !source?.unavailable && !chat ? prAttention : undefined;
+    !needsReview && !source?.unavailable && !live && !workers.length
+      ? prAttention
+      : undefined;
   const agentState =
-    chat?.status.rank === "approval"
-      ? "Approval needed"
-      : chat?.status.rank === "working"
+    live === "approval" || live === "question"
+      ? requestLabel(live)
+      : live === "working" && chat
         ? `${chat.harness_name} is working`
         : !pullRequestFlag && readyForReview(ticket)
           ? "Ready for review"
@@ -869,121 +897,142 @@ const BoardCard = memo(function BoardCard({
         animate={entrance ? entrance.to : {}}
         onAnimationComplete={() => setEntered(true)}
       >
-        <Button
-          variant="card"
-          size="card"
-          data-board-reference={ticket.reference}
-          aria-pressed={selected}
-          aria-description={
-            [tagDescription, pullRequestFlag?.description]
-              .filter(Boolean)
-              .join(" ") || undefined
+        <Tooltip
+          content={
+            copy || !workers.length ? null : (
+              <span className="whitespace-pre-line">
+                {ticketAgentDetails(workers, requests)}
+              </span>
+            )
           }
-          onPointerDown={(event) => actions.pointerDown(event, ticket)}
-          onDragStart={(event) => event.preventDefault()}
-          aria-keyshortcuts={ariaKeyShortcuts("board-move")}
-          onClick={(event) => actions.click(event, ticket.reference)}
+          disabled={dragging}
         >
-          <Arrival {...arrivedAt(arrival, entrance && entered)} />
-          {failure && (
-            <span className="sr-only">
-              {ticket.status} {ticket.reference}
-            </span>
-          )}
-          <span
-            className="board-card-top"
-            data-tag-disclosure={!!describedPrimary || undefined}
+          <Button
+            variant="card"
+            size="card"
+            data-board-reference={ticket.reference}
+            aria-pressed={selected}
+            aria-description={
+              [tagDescription, pullRequestFlag?.description]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
+            onPointerDown={(event) => actions.pointerDown(event, ticket)}
+            onDragStart={(event) => event.preventDefault()}
+            aria-keyshortcuts={ariaKeyShortcuts("board-move")}
+            onClick={(event) => actions.click(event, ticket.reference)}
           >
-            <Reference>{ticket.reference}</Reference>{" "}
-            <span className="sr-only">{ticket.status}</span>{" "}
-            {primary?.icon || (!primary && primaryHasIcons) ? (
-              <span aria-hidden className="ticket-tag-icon-slot" />
-            ) : (
-              primary && (
-                <TicketTagPill
-                  tag={primary}
-                  disclosure={copy || describedPrimary ? "none" : "hover"}
-                />
-              )
-            )}
-            <SourcePill ticket={ticket} />
-            {saving}
-          </span>{" "}
-          <Tooltip content={ticket.title} overflowOnly>
-            <span className="board-card-title">{ticket.title}</span>
-          </Tooltip>{" "}
-          <span className="board-card-meta">
-            {agentState && (
-              <span className="board-card-state">
-                {harness && (
-                  <HarnessMark
-                    harness={harness}
-                    name={
-                      chat?.harness_name ??
-                      ticket.progress_summary?.editing_agent ??
-                      "Harness"
-                    }
-                  />
-                )}
-                {chat?.status.rank === "working" && (
-                  <Loader2 size={12} className="chat-spin" aria-hidden="true" />
-                )}
-                {agentState}
+            <Arrival {...arrivedAt(arrival, entrance && entered)} />
+            {failure && (
+              <span className="sr-only">
+                {ticket.status} {ticket.reference}
               </span>
             )}
-            {needsReview ? (
-              <span className="board-card-state">
-                <StatusDot tone="attention" size={10} />
-                Needs review
-              </span>
-            ) : source?.unavailable ? (
-              <span className="board-card-state">
-                <StatusDot tone="attention" size={10} />
-                Source unavailable
-              </span>
-            ) : pullRequestFlag ? (
-              <span className="board-card-state">
-                <PullRequestAttentionFlag
-                  attention={pullRequestFlag}
-                  labelClassName="truncate"
-                />
-              </span>
-            ) : (
-              // Ready is the column's norm; only Blocked is news (list R-10).
-              state.kind === "blocked" && (
-                <span className="board-card-state">
-                  <StatusDot tone="blocked" size={10} />
-                  {readinessLabel(state)}
-                </span>
-              )
-            )}
-            {due && !pullRequestFlag && (
-              <span className="board-card-state">
-                <AlarmClock size={12} aria-hidden="true" />
-                Reminder due
-              </span>
-            )}
-          </span>
-          {(hasContext || footerTags.length > 0) && (
             <span
-              className="board-card-footer"
-              data-tags={footerTags.length > 0 || undefined}
+              className="board-card-top"
+              data-tag-disclosure={!!describedPrimary || undefined}
             >
-              {context ? (
-                <span className="board-card-context" ref={footerContext}>
-                  <ContextIcon kind={context.kind} />
-                  <span>{context.label}</span>
-                </span>
+              <Reference>{ticket.reference}</Reference>{" "}
+              <span className="sr-only">{ticket.status}</span>{" "}
+              {primary?.icon || (!primary && primaryHasIcons) ? (
+                <span aria-hidden className="ticket-tag-icon-slot" />
               ) : (
-                !ticket.project_id && (
-                  <span className="board-card-context" ref={footerContext}>
-                    <Folder aria-hidden /> <span>No project</span>
+                primary && (
+                  <TicketTagPill
+                    tag={primary}
+                    disclosure={copy || describedPrimary ? "none" : "hover"}
+                  />
+                )
+              )}
+              <SourcePill ticket={ticket} />
+              {saving}
+            </span>{" "}
+            <Tooltip content={ticket.title} overflowOnly>
+              <span className="board-card-title">{ticket.title}</span>
+            </Tooltip>{" "}
+            <span className="board-card-meta">
+              {workers.length ? (
+                <TicketAgentSignal agents={workers} requests={requests} />
+              ) : (
+                agentState && (
+                  <span className="board-card-state">
+                    {harness && (
+                      <HarnessMark
+                        harness={harness}
+                        name={
+                          chat?.harness_name ??
+                          ticket.progress_summary?.editing_agent ??
+                          "Harness"
+                        }
+                      />
+                    )}
+                    {live === "working" ? (
+                      <Loader2
+                        size={12}
+                        className="chat-spin"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      live && <StatusDot tone="attention" size={6} />
+                    )}
+                    {agentState}
                   </span>
                 )
               )}
+              {needsReview ? (
+                <span className="board-card-state">
+                  <StatusDot tone="attention" size={10} />
+                  Needs review
+                </span>
+              ) : source?.unavailable ? (
+                <span className="board-card-state">
+                  <StatusDot tone="attention" size={10} />
+                  Source unavailable
+                </span>
+              ) : pullRequestFlag ? (
+                <span className="board-card-state">
+                  <PullRequestAttentionFlag
+                    attention={pullRequestFlag}
+                    labelClassName="truncate"
+                  />
+                </span>
+              ) : (
+                // Ready is the column's norm; only Blocked is news (list R-10).
+                state.kind === "blocked" && (
+                  <span className="board-card-state">
+                    <StatusDot tone="blocked" size={10} />
+                    {readinessLabel(state)}
+                  </span>
+                )
+              )}
+              {due && !pullRequestFlag && (
+                <span className="board-card-state">
+                  <AlarmClock size={12} aria-hidden="true" />
+                  Reminder due
+                </span>
+              )}
             </span>
-          )}
-        </Button>
+            {(hasContext || footerTags.length > 0) && (
+              <span
+                className="board-card-footer"
+                data-tags={footerTags.length > 0 || undefined}
+              >
+                {context ? (
+                  <span className="board-card-context" ref={footerContext}>
+                    <ContextIcon kind={context.kind} />
+                    <span>{context.label}</span>
+                  </span>
+                ) : (
+                  !ticket.project_id && (
+                    <span className="board-card-context" ref={footerContext}>
+                      <Folder aria-hidden /> <span>No project</span>
+                    </span>
+                  )
+                )}
+              </span>
+            )}
+          </Button>
+        </Tooltip>
         {describedPrimary && (
           <span className="board-card-top board-card-tag-disclosure">
             <Reference aria-hidden>{ticket.reference}</Reference>

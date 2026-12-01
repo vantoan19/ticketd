@@ -6,6 +6,10 @@
 .ticket-files-grid.file-grid {
   grid-template-columns: repeat(auto-fill, var(--ticket-file-width));
 }
+.ticket-files-grid > .file-card-item {
+  flex-direction: column;
+  width: var(--ticket-file-width);
+}
 .ticket-files-grid:not([data-show-all]) {
   /* WebKit can subtract the horizontal scrollbar from a grid's only row.
      A flex row sizes to its cards before allocating the scrollbar. */

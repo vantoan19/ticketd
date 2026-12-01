@@ -29,7 +29,7 @@ use crate::{
 
 /// The workspace format version this application reads and writes. The next
 /// format change bumps this and adds one step to [`LADDER`]; nothing else holds the number.
-pub const FORMAT_VERSION: i64 = 119;
+pub const FORMAT_VERSION: i64 = 122;
 
 /// One change to what a Workspace stores. The second argument is the format version
 /// the run started from, `0` for a new Workspace.
@@ -218,7 +218,10 @@ const LADDER: [(i64, Step); FORMAT_VERSION as usize] = [
         crate::ticket_tag_moves::migrate_scoped_undo_guards(tx)
     }),
     (118, |tx, _| sync::ticket_tags::migrate_scoped(tx)),
-    (119, |tx, _| crate::managed_worktrees::migrate(tx)),
+    (119, |tx, _| chats::ticket_work::migrate(tx)),
+    (120, |tx, _| crate::provenance::migrate(tx)),
+    (121, |tx, _| crate::provenance::migrate_sync(tx)),
+    (122, |tx, _| crate::managed_worktrees::migrate(tx)),
 ];
 
 /// Takes a Workspace at format version `from` to the current one, or creates it when
@@ -320,6 +323,7 @@ pub(crate) struct Objects {
     /// `table.column`
     pub(crate) columns: BTreeSet<String>,
     pub(crate) triggers: BTreeSet<String>,
+    pub(crate) views: BTreeSet<String>,
     /// Unique indexes made by `CREATE UNIQUE INDEX`; they enforce invariants such as
     /// one active Automation Run. The ones SQLite makes for `UNIQUE` and primary keys
     /// follow from the table itself.
@@ -357,6 +361,7 @@ impl Objects {
             tables,
             columns,
             triggers: names("SELECT name FROM sqlite_master WHERE type = 'trigger'")?,
+            views: names("SELECT name FROM sqlite_master WHERE type = 'view'")?,
             unique_indexes: names(
                 "SELECT i.name FROM sqlite_master m, pragma_index_list(m.name) i
                   WHERE m.type = 'table' AND i.\"unique\" = 1 AND i.origin = 'c'",
@@ -365,7 +370,7 @@ impl Objects {
     }
 
     /// What `self` has that `actual` lacks, named for a person to read: a table, a
-    /// `table.column` of a table that is present, a trigger or a unique index.
+    /// `table.column` of a table that is present, a trigger, a view or a unique index.
     pub(crate) fn missing_from(&self, actual: &Self) -> Vec<String> {
         let mut missing: Vec<String> = self.tables.difference(&actual.tables).cloned().collect();
         missing.extend(
@@ -379,6 +384,7 @@ impl Objects {
                 .cloned(),
         );
         missing.extend(self.triggers.difference(&actual.triggers).cloned());
+        missing.extend(self.views.difference(&actual.views).cloned());
         missing.extend(
             self.unique_indexes
                 .difference(&actual.unique_indexes)

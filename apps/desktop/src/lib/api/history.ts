@@ -1,3 +1,4 @@
+import { recordOriginSchema, type RecordOrigin } from "@/lib/api/provenance";
 import { invoke } from "@/lib/api/bridge-failure";
 import {
   creditedSubAgentSchema,
@@ -11,6 +12,7 @@ export type Entry = {
   editing_agent: string | null;
   /** The sub-agent that made this change, on this computer. */
   credited_to?: CreditedSubAgent | null | undefined;
+  origin?: RecordOrigin | null | undefined;
 };
 function parseEntries(value: unknown): Entry[] {
   if (!Array.isArray(value))
@@ -32,6 +34,7 @@ function parseEntries(value: unknown): Entry[] {
       .safeParse(entry.credited_to);
     return {
       ...(credited.success && credited.data && { credited_to: credited.data }),
+      origin: recordOriginSchema.nullish().parse(entry.origin),
       kind: entry.kind,
       from_value: entry.from_value,
       to_value: entry.to_value,

@@ -1,0 +1,11 @@
+{"note":"Synthetic Codex turn adapted from codex/sub_agent.jsonl for the bundled Chat guide's milestones and review example. The mark represents the sub-agent running the real CLI commands."}
+{"client":{"id":3,"method":"turn/start","params":{"threadId":"thr_1","clientUserMessageId":"sub-1","input":[{"type":"text","text":"Workflow guide for this Workspace: Milestones and review\n\nFollow this guide for ticketd work. The person's request comes first.\n\nTrack pickup and milestones, attach the tested revision and check results, and hand off for human review.\n\nEnd of workflow guide.\n\nDelegate verification of the sign-in fix on T-KQ1.","text_elements":[]}]}}}
+{"server":{"id":3,"result":{"turn":{"id":"turn_1","status":"inProgress","items":[],"error":null}}}}
+{"server":{"method":"item/started","params":{"threadId":"thr_1","turnId":"turn_1","item":{"type":"subAgentActivity","id":"spawn_1","kind":"started","agentThreadId":"child_1","agentPath":"/root/verify"}}}}
+{"server":{"method":"item/completed","params":{"threadId":"thr_1","turnId":"turn_1","item":{"type":"subAgentActivity","id":"spawn_1","kind":"started","agentThreadId":"child_1","agentPath":"/root/verify"}}}}
+{"server":{"method":"turn/started","params":{"threadId":"child_1","turn":{"id":"turn_2","rootTurnId":"turn_1","status":"inProgress","items":[],"error":null}}}}
+{"server":{"method":"item/started","params":{"threadId":"child_1","turnId":"turn_2","item":{"type":"commandExecution","id":"child_command","command":"ticketd work start T-KQ1","commandActions":[],"cwd":"/work/chat-1","status":"inProgress"}}}}
+{"mark":"the sub-agent runs its command"}
+{"server":{"method":"item/completed","params":{"threadId":"child_1","turnId":"turn_2","item":{"type":"commandExecution","id":"child_command","command":"ticketd work start T-KQ1","commandActions":[],"cwd":"/work/chat-1","status":"completed","exitCode":0}}}}
+{"server":{"method":"turn/completed","params":{"threadId":"child_1","turn":{"id":"turn_2","rootTurnId":"turn_1","status":"completed","items":[],"error":null}}}}
+{"server":{"method":"turn/completed","params":{"threadId":"thr_1","turn":{"id":"turn_1","status":"completed","items":[],"error":null}}}}

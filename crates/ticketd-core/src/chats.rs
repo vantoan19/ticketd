@@ -26,6 +26,27 @@ pub use credit::{
     ChatPlannedWrite, ChatPlannedWriteKind, ChatWriteCredit, TicketWriteCredits, TicketWritingAgent,
 };
 mod receipt;
+
+/// The harness and actual folder of the Chat writing through this connection.
+pub(crate) fn origin_chat(
+    connection: &Connection,
+) -> Result<Option<(String, String, bool)>, Error> {
+    let Some((chat_id, _)) = receipt::writer(connection)? else {
+        return Ok(None);
+    };
+    Ok(connection
+        .query_row(
+            "SELECT harness, execution_folder, folder_managed FROM chats WHERE id = ?1",
+            [chat_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?)
+}
+
+pub(crate) mod ticket_work;
+pub use ticket_work::{
+    TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker,
+};
 pub(crate) mod review_handoff;
 pub use review_handoff::{ReviewHandoff, ReviewHandoffUnavailable};
 pub(crate) mod sub_agents;
@@ -4114,7 +4135,7 @@ impl Workspace {
                       OR EXISTS (SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = chats.id AND state = 'running')))
                  SELECT DISTINCT t.id, t.reference FROM tickets t WHERE t.id IN (
                      SELECT a.ticket_id FROM activities a JOIN chat_record_writes w ON w.activity_id = a.id
-                     WHERE w.chat_id IN (SELECT id FROM running)
+                     WHERE w.chat_id IN (SELECT id FROM running) AND w.explicit_work = 0
                      UNION
                      SELECT h.ticket_id FROM ticket_history h JOIN chat_record_writes w ON w.history_number = h.number
                      WHERE h.kind = 'status' AND w.chat_id IN (SELECT id FROM running))

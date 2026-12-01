@@ -106,6 +106,29 @@
   min-width: 0;
 }
 
+/* Keep the note clear of a request button that extends below the title. */
+.plan-overview-ticket-row:has(> [data-overview-request])
+  .plan-overview-row-note {
+  grid-column-end: action;
+}
+
+.plan-overview-live-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.plan-overview-live-note .ticket-agent-signal {
+  flex: none;
+}
+
+.plan-overview-ticket-row > [data-overview-request] {
+  grid-column: action;
+  grid-row: 1;
+  margin-block: 4px;
+  margin-inline-start: 4px;
+}
+
 .plan-overview-ticket-row > :is([data-overview-action], [data-overview-files]) {
   grid-column: action;
   grid-row: 1;
@@ -141,6 +164,21 @@
   grid-column: title / -1;
   grid-row: 2;
   margin-inline-start: 0;
+}
+
+:where([data-width~="max-600"])
+  .plan-overview-ticket-row
+  > [data-overview-request] {
+  grid-column: title / -1;
+  grid-row: 2;
+  justify-self: start;
+  margin: 0 0 4px;
+}
+
+:where([data-width~="max-600"])
+  .plan-overview-ticket-row:has(> [data-overview-request])
+  .plan-overview-row-note {
+  grid-column-end: -1;
 }
 
 :where([data-width~="max-600"])

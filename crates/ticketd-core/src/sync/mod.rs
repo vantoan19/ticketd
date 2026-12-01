@@ -15,8 +15,8 @@ pub(crate) mod ticket_tags;
 pub use crate::sync_files::MAX_FILE_BYTES;
 pub use attachments::{AttachmentAvailability, AttachmentAvailabilityState, AttachmentDownloads};
 pub(crate) use capture::mark_dirty;
-pub(crate) use capture::migrate_source_observation_capture;
 pub use capture::{DirtyRecord, RecordKind};
+pub(crate) use capture::{migrate_record_origin_capture, migrate_source_observation_capture};
 pub use engine::{
     SyncChoice, SyncConflict, SyncConflictField, SyncNotice, SyncNoticeKind, SyncResolution,
     SyncUploadProgress,
@@ -28,7 +28,9 @@ pub use setup::{
     SyncItem, SyncProvider, SyncRecovery, SyncRecoveryAction, SyncSettings, SyncState, SyncStatus,
     s3_service_changed,
 };
-pub(crate) use setup::{google_sign_in_of, other_google_account, sync_folder_of};
+pub(crate) use setup::{
+    google_sign_in_of, known_desktop_name, other_google_account, sync_folder_of,
+};
 
 pub(crate) fn migrate(connection: &rusqlite::Connection) -> Result<(), crate::Error> {
     capture::migrate(connection)?;

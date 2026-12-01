@@ -1,0 +1,5 @@
+{"note":"Synthetic Codex turn for the bundled Chat guide's pickup and outcome example. Test commands run the real ticketd CLI while the turn is active."}
+{"client":{"id":3,"method":"turn/start","params":{"threadId":"thr_1","clientUserMessageId":"sub-1","input":[{"type":"text","text":"Workflow guide for this Workspace: Pickup and outcome\n\nFollow this guide for ticketd work. The person's request comes first.\n\nTrack pickup and outcome for ticket work.\n\nEnd of workflow guide.\n\nInvestigate the sign-in timeout on T-KQ1. Reproduce it and record the outcome.","text_elements":[]}]}}}
+{"server":{"id":3,"result":{"turn":{"id":"turn_1","status":"inProgress","items":[],"error":null}}}}
+{"mark":"the main turn is active"}
+{"server":{"method":"turn/completed","params":{"threadId":"thr_1","turn":{"id":"turn_1","status":"completed","items":[],"error":null}}}}

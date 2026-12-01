@@ -627,6 +627,9 @@ fn document_context_links(
                         source_trashed: false,
                         target_trashed: false,
                         explicit: !spec,
+                        origin: None,
+                        link_origin: None,
+                        target_created_at: None,
                     });
                 }
             }
@@ -1434,6 +1437,13 @@ fn delete_evidence(reference: String, id: String, request_id: String) -> Result<
 fn latest_update(reference: String) -> Result<Option<LatestUpdate>, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| workspace.latest_update(&reference))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn latest_review_report(reference: String) -> Result<Option<LatestUpdate>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.latest_review_report(&reference))
         .map_err(BridgeFailure::from)
 }
 
@@ -3448,6 +3458,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ticket_document_mentions,
             source_conversation,
             latest_update,
+            latest_review_report,
             activity_feed,
             activity_update_count,
             first_agent_update,
@@ -3510,6 +3521,7 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_export_attachment,
             chat_commands::chat_linked_to,
             chat_commands::chat_ticket_agents,
+            chat_commands::chat_dismiss_ticket_work,
             chat_commands::chat_files,
             chat_commands::chat_step_output,
             chat_commands::chat_remove_queued,

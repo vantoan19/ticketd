@@ -2584,7 +2584,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .detail-scroll {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+  /* WebKit ignores the stable gutter on short tickets with a styled scrollbar.
+     Keep its space reserved so the property rail follows the pane's width. */
+  overflow-y: scroll;
   scrollbar-gutter: stable both-edges;
 }
 .detail-header {

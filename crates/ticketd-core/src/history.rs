@@ -1,6 +1,6 @@
 use std::{fmt, str::FromStr};
 
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
@@ -114,6 +114,8 @@ impl FromStr for Status {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::RecordOrigin>,
     pub kind: String,
     pub from_value: String,
     pub to_value: String,
@@ -123,6 +125,35 @@ pub struct HistoryEntry {
 
 pub(crate) fn migrate(transaction: &Transaction<'_>) -> Result<(), Error> {
     transaction.execute_batch("CREATE TABLE ticket_history (number INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id TEXT NOT NULL REFERENCES tickets(id), kind TEXT NOT NULL, from_value TEXT NOT NULL, to_value TEXT NOT NULL, timestamp TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), editing_agent TEXT);")?;
+    Ok(())
+}
+
+pub(crate) fn migrate_synced_status_history(connection: &Connection) -> Result<(), Error> {
+    crate::format::add_column_if_missing(
+        connection,
+        "ticket_history",
+        "sync_snapshot",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
+    // A received status records history independently of whether its ticket is here
+    // yet. The snapshot row continues to anchor current status and review guards.
+    connection.execute_batch(
+        "CREATE INDEX record_status_origins ON record_origins(ticket_id)
+             WHERE kind = 'status';
+         CREATE INDEX history_by_origin ON ticket_history(origin_id) WHERE origin_id IS NOT NULL;
+         CREATE VIEW visible_ticket_history AS
+         SELECT h.number, h.ticket_id, h.kind, h.from_value, h.to_value, h.timestamp,
+                h.editing_agent, CASE WHEN h.sync_snapshot = 0 THEN h.origin_id END AS origin_id
+           FROM ticket_history h
+          WHERE h.sync_snapshot = 0 OR NOT EXISTS (
+                SELECT 1 FROM record_origins o WHERE o.id = h.origin_id AND o.kind = 'status'
+                 AND o.ticket_id = h.ticket_id AND o.to_status = h.to_value)
+         UNION ALL
+         SELECT -o.rowid, o.ticket_id, 'status', o.from_status, o.to_status, o.created_at,
+                NULL, o.id
+           FROM record_origins o WHERE o.kind = 'status'
+            AND NOT EXISTS (SELECT 1 FROM ticket_history h WHERE h.origin_id = o.id AND h.sync_snapshot = 0);",
+    )?;
     Ok(())
 }
 
@@ -142,11 +173,46 @@ pub(crate) fn record(
     agent: Option<&str>,
 ) -> Result<(), Error> {
     let agent = clean_agent(agent);
-    insert(transaction, ticket_id, kind, from, to, agent)?;
+    if kind == "status"
+        && !matches!(
+            crate::events::actor(transaction)?,
+            Some(crate::events::Acting::Sync | crate::events::Acting::Silent)
+        )
+    {
+        let time = crate::provenance::now(transaction)?;
+        let origin = crate::RecordOrigin::capture(transaction, time, agent, None)?;
+        transaction.execute(
+            "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![ticket_id, kind, from, to, origin.created_at, agent, origin.id],
+        )?;
+        crate::provenance::save(
+            transaction,
+            crate::provenance::Kind::Status,
+            &origin.id,
+            Some(ticket_id),
+            &origin,
+            Some((from, to)),
+        )?;
+    } else {
+        insert(transaction, ticket_id, kind, from, to, agent)?;
+    }
     if matches!(kind, "status" | "parent" | "dependency") || kind.starts_with("relationship:") {
         crate::inbox::record(transaction, ticket_id, kind, from, to, agent)?;
     }
     Ok(())
+}
+
+/// A source's own transition can be observed locally without being authored here.
+pub(crate) fn record_source_status(
+    connection: &Connection,
+    ticket_id: &str,
+    from: &str,
+    to: &str,
+    provider: &str,
+) -> Result<(), Error> {
+    insert(connection, ticket_id, "status", from, to, Some(provider))?;
+    crate::inbox::record(connection, ticket_id, "status", from, to, Some(provider))
 }
 
 /// Writes the history row. Use [`record`] when the change also reaches the Inbox.
@@ -162,8 +228,45 @@ pub(crate) fn insert(
     Ok(())
 }
 
+pub(crate) fn insert_sync_snapshot(
+    connection: &Connection,
+    ticket_id: &str,
+    from: &str,
+    to: &str,
+    origin_id: Option<&str>,
+) -> Result<(), Error> {
+    connection.execute(
+        "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, sync_snapshot, origin_id)
+         VALUES (?1, 'status', ?2, ?3, 1, ?4)",
+        params![ticket_id, from, to, origin_id],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn current_status_origin(
+    connection: &Connection,
+    ticket_id: &str,
+    status: &str,
+) -> Result<Option<String>, Error> {
+    Ok(connection.query_row(
+        "SELECT CASE WHEN h.to_value = ?2 AND NOT EXISTS (
+             SELECT 1 FROM record_origins o WHERE o.id = h.origin_id
+              AND (o.kind != 'status' OR o.ticket_id IS NOT h.ticket_id OR o.to_status IS NOT h.to_value)
+         ) THEN h.origin_id END
+         FROM ticket_history h WHERE h.ticket_id = ?1 AND h.kind = 'status'
+         ORDER BY h.number DESC LIMIT 1",
+        params![ticket_id, status],
+        |row| row.get(0),
+    ).optional()?.flatten())
+}
+
 pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<HistoryEntry>, Error> {
-    let mut statement = connection.prepare("SELECT kind, from_value, to_value, timestamp, editing_agent FROM ticket_history WHERE ticket_id = ?1 ORDER BY number")?;
+    let origin = crate::provenance::projection(
+        crate::provenance::Kind::Status,
+        "h.origin_id",
+        "h.ticket_id",
+    );
+    let mut statement = connection.prepare(&format!("SELECT kind, from_value, to_value, timestamp, editing_agent, {origin} FROM visible_ticket_history h WHERE ticket_id = ?1 ORDER BY timestamp, number"))?;
     let entries = statement
         .query_map([ticket_id], |row| {
             Ok(HistoryEntry {
@@ -172,6 +275,7 @@ pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<Histo
                 to_value: row.get(2)?,
                 timestamp: row.get(3)?,
                 editing_agent: row.get(4)?,
+                origin: crate::provenance::projected(row, 5)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -180,8 +284,9 @@ pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<Histo
 
 /// The ticket's history numbers, in the order [`read`] lists its entries.
 pub(crate) fn numbers(connection: &Connection, ticket_id: &str) -> Result<Vec<i64>, Error> {
-    let mut statement = connection
-        .prepare("SELECT number FROM ticket_history WHERE ticket_id = ?1 ORDER BY number")?;
+    let mut statement = connection.prepare(
+        "SELECT number FROM visible_ticket_history WHERE ticket_id = ?1 ORDER BY timestamp, number",
+    )?;
     let numbers = statement
         .query_map([ticket_id], |row| row.get(0))?
         .collect::<Result<Vec<_>, _>>()?;
