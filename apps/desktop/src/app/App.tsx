@@ -26,6 +26,7 @@ import {
   ProjectNavigation,
 } from "@/features/documents/navigation";
 import type { DocumentCommands } from "@/features/documents/Documents";
+import { DOCUMENTS_PLACE_KEY } from "@/features/documents/documents-place";
 import type { AttachmentCommands } from "@/features/attachments/AttachmentLibrary";
 import {
   initialSettingsPage,
@@ -608,7 +609,13 @@ function AppContent() {
     arrive.current = (place) => {
       if (place.view === "tickets") workspace.restore(place.key, place.record);
       // A Documents step names the Document it opened; the reader shows it again.
-      else if (place.view === "documents" && place.record)
+      else if (
+        place.view === "documents" &&
+        place.record &&
+        // A Document already open stays as it is, with its editor and scroll.
+        nav.places.recall("documents", DOCUMENTS_PLACE_KEY)?.open !==
+          place.record
+      )
         setDocumentTarget({ id: place.record, key: Date.now() });
     };
   });
@@ -1327,10 +1334,12 @@ function AppContent() {
                               selected={settingsSection}
                               onSelect={setSettingsSection}
                               {...(nav.wayBack && {
+                                // Tickets: the open ticket, else the scope's own name.
                                 origin:
-                                  (nav.wayBack.to === "tickets"
-                                    ? workspace.selected
-                                    : null) ?? nav.wayBack.name,
+                                  nav.wayBack.to === "tickets"
+                                    ? (workspace.selected ??
+                                      workspace.scopeName)
+                                    : nav.wayBack.name,
                               })}
                               onBack={() => {
                                 returnToSettingsEntry.current = true;
@@ -1672,6 +1681,11 @@ function AppContent() {
                                           active={view === "documents"}
                                           listRequest={documentListRequest}
                                           target={documentTarget}
+                                          // The step takes the Document opened
+                                          // from the list, as it takes a ticket.
+                                          onOpened={(id) => {
+                                            if (view === "documents") walk(id);
+                                          }}
                                           backLabel={
                                             nav.wayBack?.label ??
                                             "Back to Documents"
@@ -1699,12 +1713,14 @@ function AppContent() {
                                             nav.openRecord("tickets", {
                                               key: ticketsKey,
                                               record: reference,
+                                              from: placeName,
                                             });
                                           }}
                                           onDocumentClose={() => {
                                             // Only a reader that was opened from
                                             // somewhere names a place to return to.
                                             if (nav.wayBack) nav.back();
+                                            else walk(null);
                                           }}
                                           onCaptureClose={closeCapture}
                                         />

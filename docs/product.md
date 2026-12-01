@@ -243,6 +243,12 @@ opens the graph to understand dependency chains.
   returns to the previous place with its filters, open item and scroll as far as
   the place remembers them. The keys leave a text field or editor that has focus
   alone.
+- **Settings returns to where you were.** Opening Settings adds a step, and the way
+  back at the top left names the place you came from: the open ticket, file or
+  Document if one was open ("Back to T-KQ1", "Back to login-form.html"), otherwise
+  the sidebar name of the place ("Back to Trash", "Back to Ready", the Project's or
+  Plan's own name, or "Back to Files"). Clicking it does what Back does and brings
+  that place back as you left it.
 - **Palette jumps open a ticket where it lives.** Choosing a ticket in the
   command palette opens it in All tickets, on its row, selected and scrolled into
   view, or in Trash if the ticket is trashed, so the list beside it is truthful.

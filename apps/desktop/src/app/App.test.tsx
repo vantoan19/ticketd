@@ -1010,6 +1010,67 @@ test("Settings' way back names the open Document, or the sidebar name of where y
   expect(await screen.findByRole("heading", { name: doc.title })).toBeTruthy();
 });
 
+test("Settings' way back names the Project scope it was opened from", async () => {
+  const user = userEvent.setup();
+  const project = { ...projectForRemote, id: "project-a", name: "Place A" };
+  const tickets = [bulkTicket(1, { project_id: "project-a" })];
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "list_projects") return [project];
+    if (command === "find_tickets") return tickets;
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  const sidebar = within(
+    await screen.findByRole("navigation", { name: "Project scopes" }),
+  );
+  await user.click(await sidebar.findByRole("button", { name: "Place A" }));
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Back to Place A" }),
+  );
+  expect(
+    sidebar
+      .getByRole("button", { name: "Place A" })
+      .getAttribute("aria-current"),
+  ).toBe("page");
+});
+
+test("Back to a Documents step shows the Document opened there from the list", async () => {
+  const user = userEvent.setup();
+  const doc = {
+    id: "a",
+    title: "Document A",
+    body: "Body of a",
+    created_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+    trashed: false,
+  };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "recent_documents" || command === "search_documents")
+      return [{ id: doc.id, heading: doc.title }];
+    if (command === "open_document" || command === "show_document") return doc;
+    if (command === "document_tags") return [];
+    if (command === "document_version") return [doc.updated_at, false];
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: /^Inbox/ }));
+  await screen.findByRole("heading", { name: "Inbox" });
+  await user.click(screen.getByRole("button", { name: "Documents" }));
+  await user.click(await screen.findByRole("button", { name: doc.title }));
+  await screen.findByRole("heading", { name: doc.title });
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  await screen.findByRole("heading", { name: "Files" });
+  await user.click(screen.getByRole("button", { name: "Documents" }));
+  await user.click(screen.getByRole("button", { name: "Back to Documents" }));
+  await screen.findByRole("button", { name: "Search Documents" });
+
+  fireEvent.keyDown(document.body, altBack);
+  await screen.findByRole("heading", { name: "Files" });
+  fireEvent.keyDown(document.body, altBack);
+  expect(await screen.findByRole("heading", { name: doc.title })).toBeTruthy();
+});
+
 test("Settings' way back names the open ticket and reopens it", async () => {
   const user = userEvent.setup();
   const tickets = [bulkTicket(1, { title: "Kept row" })];
@@ -16782,6 +16843,40 @@ test("Alt+Left and Alt+Right retrace sidebar moves, and the mouse buttons do the
   expect(inbox.getAttribute("aria-current")).toBe("page");
 });
 
+test("Back onto a step with the Workspace graph open shows the graph and keeps Forward", async () => {
+  graphAvailability.workspaceGraphEnabled = true;
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "workspace_graph")
+      return {
+        node_tags: {},
+        total: 0,
+        nodes: [],
+        edges: [],
+        next_cursor: null,
+        omitted: false,
+        omitted_groups: [],
+      };
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Workspace graph" }),
+  );
+  expect(
+    await screen.findByRole("region", { name: "Workspace graph" }),
+  ).toBeTruthy();
+  const files = await screen.findByRole("button", { name: "Files" });
+  fireEvent.click(files);
+  expect(files.getAttribute("aria-current")).toBe("page");
+
+  fireEvent.keyDown(document.body, altBack);
+  expect(
+    await screen.findByRole("region", { name: "Workspace graph" }),
+  ).toBeTruthy();
+  fireEvent.keyDown(document.body, altForward);
+  expect(files.getAttribute("aria-current")).toBe("page");
+});
+
 test("on macOS Cmd+[ and Cmd+] go back and forward, and Alt+Left does not", async () => {
   const platform = vi.spyOn(window.navigator, "platform", "get");
   platform.mockReturnValue("MacIntel");
@@ -16992,6 +17087,94 @@ test("Back to a Documents step shows the Document that step opened", async () =>
     await screen.findByRole("heading", { name: "Document A" }),
   ).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "Document B" })).toBeNull();
+});
+
+test("Back to a Documents step whose Document is already open does not reload it", async () => {
+  const user = userEvent.setup();
+  const doc = {
+    id: "a",
+    title: "Document A",
+    body: "Body of a",
+    created_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+    trashed: false,
+  };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "recent_documents" || command === "search_documents")
+      return [{ id: doc.id, heading: doc.title }];
+    if (command === "open_document" || command === "show_document") return doc;
+    if (command === "document_tags") return [];
+    if (command === "document_version") return [doc.updated_at, false];
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await screen.findByRole("button", { name: "Files" });
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  fireEvent.change(
+    await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    }),
+    { target: { value: doc.title } },
+  );
+  await user.click(await screen.findByRole("option", { name: /Document A/ }));
+  await screen.findByRole("heading", { name: doc.title });
+  const opened = () =>
+    bridge.invoke.mock.calls.filter(([command]) => command === "open_document")
+      .length;
+  const before = opened();
+
+  await user.click(screen.getByRole("button", { name: /^Inbox/ }));
+  await screen.findByRole("heading", { name: "Inbox" });
+  fireEvent.keyDown(document.body, altBack);
+  await screen.findByRole("heading", { name: doc.title });
+  expect(opened()).toBe(before);
+});
+
+test("a ticket opened from the Documents reader leaves a way back to Documents", async () => {
+  const user = userEvent.setup();
+  const ticket = bulkTicket(1);
+  const doc = {
+    id: "linked-doc",
+    title: "Linked reader",
+    body: "Body",
+    created_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+    trashed: false,
+  };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "recent_documents")
+      return [{ id: doc.id, heading: doc.title }];
+    if (command === "open_document" || command === "show_document") return doc;
+    if (command === "document_tags") return [];
+    if (command === "document_version") return [doc.updated_at, false];
+    if (command === "document_row")
+      return {
+        id: doc.id,
+        heading: doc.title,
+        plans: [],
+        tickets: [
+          { reference: ticket.reference, title: "First", status: "Todo" },
+        ],
+        tags: [],
+      };
+    if (command === "show_ticket") return ticket;
+    if (command === "find_tickets") return [ticket];
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Documents" }));
+  await user.click(await screen.findByRole("button", { name: doc.title }));
+  await screen.findByRole("heading", { name: doc.title });
+  await user.click(await screen.findByRole("button", { name: /T-KQ1 First/ }));
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  const wayBack = await screen.findByRole("button", {
+    name: "Back to Documents",
+  });
+  await user.click(wayBack);
+  expect(
+    await screen.findByRole("heading", { name: "Documents" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
 });
 
 test("a palette jump from Trash opens the active ticket on its row in All tickets, and Back to Trash returns to Trash as left", async ({

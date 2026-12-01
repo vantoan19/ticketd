@@ -131,7 +131,10 @@ export function Documents({
   preferReturnCrumb = false,
   onCommandsChange,
   places,
+  onOpened,
 }: {
+  /** A Document is now open in the reader, however it was reached. */
+  onOpened?: (id: string) => void;
   /** Where the open Document and its scroll are kept while Documents is away. */
   places?: PlaceStore;
   onCommandsChange?: (commands: DocumentCommands | null) => void;
@@ -272,6 +275,10 @@ export function Documents({
     failure: FailureDescription | null;
   } | null>(null);
   const openGeneration = useRef(0);
+  const onOpenedNow = useRef(onOpened);
+  useEffect(() => {
+    onOpenedNow.current = onOpened;
+  });
   const loadReader = useCallback((id: string) => {
     const request = ++openGeneration.current;
     setOpening({ id, failure: null });
@@ -283,6 +290,7 @@ export function Documents({
         setSelected(doc);
         setOpening(null);
         setReaderError(null);
+        onOpenedNow.current?.(doc.id);
         return true;
       },
       (reason: unknown) => {
@@ -1443,6 +1451,7 @@ export function Documents({
       ref={page}
       onScrollCapture={(event) => {
         const reader = event.target;
+        const kept = places?.recall("documents", DOCUMENTS_PLACE_KEY);
         if (
           active &&
           selected &&
@@ -1451,7 +1460,8 @@ export function Documents({
         )
           places?.remember("documents", DOCUMENTS_PLACE_KEY, {
             open: selected.id,
-            title: selected.title,
+            // A rename saved in the reader is newer than `selected`.
+            title: kept?.open === selected.id ? kept.title : selected.title,
             scroll: reader.scrollTop,
           });
       }}
@@ -1844,6 +1854,15 @@ export function Documents({
             )
           }
           onOpenDocument={open}
+          onSaved={(doc) => {
+            // The place names the Document as saved, for Settings' way back.
+            const kept = places?.recall("documents", DOCUMENTS_PLACE_KEY);
+            if (kept?.open === doc.id)
+              places?.remember("documents", DOCUMENTS_PLACE_KEY, {
+                ...kept,
+                title: doc.title,
+              });
+          }}
           closeRequest={(listRequest ?? 0) + readerCloseRequest}
           backLabel={backLabel}
           preferReturnCrumb={preferReturnCrumb}

@@ -780,3 +780,52 @@ test("Files comes back with the sort it was left on", async () => {
     expect.objectContaining({ sort: "added" }),
   );
 });
+
+test("renaming the open file updates the name its place keeps for Settings' way back", async () => {
+  const stored = new Map<string, unknown>();
+  const places = {
+    recall: (destination: string, key: string) =>
+      stored.get(`${destination}/${key}`),
+    remember: (destination: string, key: string, place: unknown) =>
+      void stored.set(`${destination}/${key}`, place),
+    forget: (destination: string, key: string) =>
+      void stored.delete(`${destination}/${key}`),
+  } as NonNullable<Parameters<typeof AttachmentLibrary>[0]["places"]>;
+  const row = file("Old name.pdf", addedOn(0));
+  let current = row.attachment;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "browse_attachments") return [row];
+    if (command === "rename_attachment") {
+      current = { ...current, display_name: "New name.pdf" };
+      return current;
+    }
+    if (command === "attachment_preview")
+      return {
+        attachment: current,
+        status: "unsupported",
+        media_type: null,
+        message: null,
+        can_open: true,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    return bridgeDefault(command);
+  });
+  render(<AttachmentLibrary places={places} />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Old name.pdf" }));
+  fireEvent.pointerDown(
+    await screen.findByRole("button", { name: "More actions" }),
+    { button: 0, ctrlKey: false },
+  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
+  fireEvent.change(
+    await screen.findByRole("textbox", { name: "Display name" }),
+    { target: { value: "New name.pdf" } },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+  await waitFor(() =>
+    expect(stored.get("attachments/files")).toMatchObject({
+      open: { display_name: "New name.pdf" },
+    }),
+  );
+});

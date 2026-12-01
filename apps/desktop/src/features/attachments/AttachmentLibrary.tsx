@@ -1388,6 +1388,13 @@ function Library({
               }
               onClose={closePreview}
               onMissing={() => setSelection(null)}
+              onRenamed={(file) =>
+                setSelection((previous) =>
+                  previous?.kind === "file" && previous.file.id === file.id
+                    ? { ...previous, file }
+                    : previous,
+                )
+              }
               onCommandsChange={setPreviewCommands}
               onChanged={changed}
               menuItems={fileActions(selected, true)}

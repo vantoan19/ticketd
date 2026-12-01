@@ -941,7 +941,7 @@ export function useTicketWorkspace(
   function restore(key: string | null, record: string | null) {
     const target = key ? ticketScopeOf(key) : null;
     if (target && !(key === scopeKey && active))
-      scope(target.kind, target.project, target.plan);
+      showScope(target.kind, target.project, target.plan);
     setSelected(record);
     if (record)
       resolveSelected(record, (target?.kind ?? navigation.kind) === "trash");

@@ -1461,8 +1461,10 @@ export function ChatDetail({
     setSteps(path.slice(0, to));
   };
   const depth = path.length;
-  // The window's Back closes a sub-agent's view before it leaves the Chat.
-  useBackLayer(visible && depth > 0, () => back(depth - 1));
+  // The window's Back closes a sub-agent's view before it leaves the Chat, but not
+  // while a ticket is beside the Chat: that step closes first, and stacked, the
+  // Chat is not on screen.
+  useBackLayer(visible && !beside && depth > 0, () => back(depth - 1));
   useLayoutEffect(() => {
     const row = returning.current;
     returning.current = null;

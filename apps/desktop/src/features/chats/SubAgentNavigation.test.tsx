@@ -215,3 +215,36 @@ test("the window's Back closes a sub-agent's view only while the Chat is on scre
     await screen.findByRole("heading", { name: chat.chat.title }),
   ).toBeTruthy();
 });
+
+test("the window's Back leaves a sub-agent's view to the ticket beside its Chat", async () => {
+  const chat = subAgentFixtures().running;
+  const client = createMockChatClient({ chats: [chat] });
+  const tree = (beside: string | null) => (
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <Asker
+          request={{
+            kind: "open",
+            chatId: chat.chat.id,
+            retention: "active",
+            subAgent: "sa-tests",
+          }}
+        />
+        <TestReads>
+          <ChatsView beside={beside} onBeside={() => {}} />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>
+  );
+  const { rerender } = render(tree(null));
+  await ask(chat.chat.title);
+  await screen.findByRole("heading", { name: "Check limiter test coverage" });
+
+  // The ticket closes first, and that is the window's own step, so no layer
+  // shows under it: stacked, the Chat is not even on screen.
+  rerender(tree("T-KQ1"));
+  expect(closeBackLayer()).toBe(false);
+
+  rerender(tree(null));
+  act(() => void expect(closeBackLayer()).toBe(true));
+});

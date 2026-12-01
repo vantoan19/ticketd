@@ -602,3 +602,48 @@ it("an obsolete missing-Document check leaves the Document now open and its plac
     open: "b",
   });
 });
+
+it("renaming the open Document updates the name its place keeps for Settings' way back", async () => {
+  vi.mocked(documents.recent).mockResolvedValue([row("a")]);
+  vi.mocked(documents.save).mockResolvedValue({
+    ...read("a"),
+    title: "Renamed",
+    updated_at: "u2",
+  });
+  const stored = new Map<string, unknown>();
+  const places = {
+    recall: (destination: string, key: string) =>
+      stored.get(`${destination}/${key}`),
+    remember: (destination: string, key: string, place: unknown) =>
+      void stored.set(`${destination}/${key}`, place),
+    forget: (destination: string, key: string) =>
+      void stored.delete(`${destination}/${key}`),
+  } as NonNullable<ComponentProps<typeof Documents>["places"]>;
+  render(
+    <TickingChanges>
+      <Documents
+        active
+        capture={false}
+        onCaptureClose={vi.fn()}
+        currentTicket={null}
+        onOpenTicket={vi.fn()}
+        onOpenPlan={vi.fn()}
+        target={null}
+        places={places}
+      />
+    </TickingChanges>,
+  );
+  await openRow("Doc a");
+  fireEvent.click(screen.getByRole("button", { name: /^Edit/ }));
+  fireEvent.change(await screen.findByRole("textbox", { name: "Title" }), {
+    target: { value: "Renamed" },
+  });
+  await waitFor(
+    () =>
+      expect(stored.get(`documents/${DOCUMENTS_PLACE_KEY}`)).toMatchObject({
+        open: "a",
+        title: "Renamed",
+      }),
+    { timeout: 3000 },
+  );
+});
