@@ -192,14 +192,6 @@
   inset: 0;
   visibility: hidden;
 }
-.ticket-workspace[data-chat-beside]:not([data-pane-leaving="list"])
-  :is(#list, [data-view-id="list"]),
-.ticket-workspace[data-chat-beside] .split-handle {
-  display: none !important;
-}
-.ticket-workspace[data-chat-beside] :is(#detail, [data-view-id="detail"]) {
-  flex: 1 1 0 !important;
-}
 .ticket-detail[hidden] {
   display: none;
 }

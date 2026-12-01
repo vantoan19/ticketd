@@ -2719,12 +2719,15 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 }
 /* !important here and in the narrow block: the panel library sets flex and
    size inline on #list and #detail, so only !important wins. */
-.ticket-workspace.expanded:not([data-pane-leaving="list"])
+.ticket-workspace:is(.expanded, [data-chat-beside]):not(
+    [data-pane-leaving="list"]
+  )
   :is(#list, [data-view-id="list"]),
-.ticket-workspace.expanded .split-handle {
+.ticket-workspace:is(.expanded, [data-chat-beside]) .split-handle {
   display: none !important;
 }
-.ticket-workspace.expanded :is(#detail, [data-view-id="detail"]) {
+.ticket-workspace:is(.expanded, [data-chat-beside])
+  :is(#detail, [data-view-id="detail"]) {
   flex: 1 1 0 !important;
 }
 /* One content gutter for the management pages (Projects, Plans, Documents):

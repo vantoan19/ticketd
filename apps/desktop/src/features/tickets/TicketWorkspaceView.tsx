@@ -470,6 +470,40 @@ export function TicketWorkspaceView({
         </BesideTicket.Provider>
       </TicketNavigation.Provider>
     ) : null;
+  const detailPane = (
+    <TicketDetailPane
+      workspace={workspace}
+      hidden={chatOpen && !chatBeside}
+      beside={listless}
+      leaving={detailLeaving}
+      peek={peek}
+      {...(inboxMode && { context: "inbox" as const })}
+      {...(overviewPlan && {
+        overview: {
+          position: overviewPosition,
+          onAdjacent: openAdjacent,
+          loaded: overviewWork !== null,
+        },
+      })}
+      expanded={expanded}
+      inboxTarget={inboxTarget}
+      onExpand={() => {
+        setExpanded(true);
+        focusPane.current = "detail";
+      }}
+      onReturn={() => {
+        setExpanded(false);
+        setNarrowDetail(false);
+        focusPane.current = { reference: selected };
+      }}
+      onSelect={(value, mention) => {
+        if (value === null && chatBeside) return closeBeside();
+        if (value === null) focusPane.current = { reference: selected };
+        setSelected(value, mention);
+      }}
+    />
+  );
+
   return (
     <Visibility hidden={hidden}>
       <div
@@ -632,53 +666,27 @@ export function TicketWorkspaceView({
             // wheel scrolls nothing. Bound it here; `.detail-scroll` is the scroller.
             style={DETAIL_PANEL_STYLE}
           >
-            {/* The Chat stays in this one place whether or not a ticket is beside
-                it (the list steps aside), so its scroll, sub-agent views and
-                pending state never reset. */}
-            <div
-              className="inbox-detail"
-              data-beside={
-                chatBeside
-                  ? narrow || expanded
-                    ? "stacked"
-                    : "split"
-                  : undefined
-              }
-            >
-              {inboxChat}
-              <TicketDetailPane
-                workspace={workspace}
-                hidden={chatOpen && !chatBeside}
-                beside={listless}
-                leaving={detailLeaving}
-                peek={peek}
-                {...(inboxMode && { context: "inbox" as const })}
-                {...(overviewPlan && {
-                  overview: {
-                    position: overviewPosition,
-                    onAdjacent: openAdjacent,
-                    loaded: overviewWork !== null,
-                  },
-                })}
-                expanded={expanded}
-                inboxTarget={inboxTarget}
-                onExpand={() => {
-                  setExpanded(true);
-                  focusPane.current = "detail";
-                }}
-                onReturn={() => {
-                  setExpanded(false);
-                  setNarrowDetail(false);
-                  focusPane.current = { reference: selected };
-                }}
-                onSelect={(value, mention) => {
-                  if (value === null && chatBeside) return closeBeside();
-                  if (value === null)
-                    focusPane.current = { reference: selected };
-                  setSelected(value, mention);
-                }}
-              />
-            </div>
+            {/* In the Inbox the Chat stays in this one place whether or not a
+                ticket is beside it (the list steps aside), so its scroll,
+                sub-agent views and pending state never reset. Elsewhere the
+                ticket is the panel's only child, which bounds its scroller. */}
+            {inboxMode ? (
+              <div
+                className="inbox-detail"
+                data-beside={
+                  chatBeside
+                    ? narrow || expanded
+                      ? "stacked"
+                      : "split"
+                    : undefined
+                }
+              >
+                {inboxChat}
+                {detailPane}
+              </div>
+            ) : (
+              detailPane
+            )}
           </ResizablePanel>
         </ResizablePanelGroup>
       </div>
