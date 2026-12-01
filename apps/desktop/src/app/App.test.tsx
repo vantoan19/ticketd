@@ -16151,7 +16151,7 @@ test("each Project keeps its own place, and a ticket trashed meanwhile drops out
   );
 });
 
-test("a Plan keeps its Flow view across a visit to the Inbox", async () => {
+test("a Plan keeps its Flow view and the ticket open beside it across a visit to the Inbox", async () => {
   const user = userEvent.setup();
   const plan = { id: "P-place", name: "Place plan", archived: false };
   const ticket = bulkTicket(1, { title: "Kept card", plan_id: plan.id });
@@ -16175,13 +16175,17 @@ test("a Plan keeps its Flow view across a visit to the Inbox", async () => {
   render(<App />);
   await user.click(await screen.findByRole("button", { name: /^Place plan/ }));
   await user.click(screen.getByRole("radio", { name: "Flow" }));
-  expect(await screen.findByRole("region", { name: "Plan Flow" })).toBeTruthy();
+  const card = await screen.findByRole("button", { name: /T-KQ1 Kept card/ });
+  card.focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
 
   await user.click(screen.getByRole("button", { name: /^Inbox/ }));
   expect(await screen.findByRole("heading", { name: "Inbox" })).toBeTruthy();
   await user.click(screen.getByRole("button", { name: /^Place plan/ }));
 
   expect(await screen.findByRole("region", { name: "Plan Flow" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
 });
 
 test("a Plan keeps its open ticket across a visit to the Inbox", async () => {
