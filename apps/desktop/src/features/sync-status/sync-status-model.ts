@@ -22,6 +22,7 @@ export type SyncStatusCard = {
   children?: ReactNode;
   primary?: {
     label: string;
+    icon?: ReactNode;
     onClick: () => void;
     busy?: boolean;
     disabled?: boolean;

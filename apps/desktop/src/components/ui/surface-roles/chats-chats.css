@@ -354,6 +354,11 @@ button.chat-steps:hover .chat-step-command {
   line-height: var(--text-ui-line);
   white-space: pre;
 }
+.chat-approval-command > .chat-out {
+  box-shadow: var(--shadow-border-base);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 .chat-composer {
   border-radius: var(--radius-panel);
   background: var(--surface);

@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { Input } from "@/components/ui/input";
 import { TITLE_MAX_LENGTH } from "@/lib/limits";
-import { Folder, Layers, Tags, Maximize2, Minimize2 } from "lucide-react";
+import { Folder, Layers, Tags, Maximize2, Minimize2, Plus } from "lucide-react";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { DraftPropertyPicker, DraftBlockerPicker } from "./DraftPropertyPicker";
 import { TagChoiceIcon } from "./TagChoiceIcon";
@@ -407,6 +407,7 @@ function RecoveredCreateTicketDialog({
         void submit();
       }}
       primaryLabel={primaryLabel}
+      primaryIcon={primaryLabel === "Create ticket" ? <Plus /> : null}
       primaryHint={shortcutLabel("create-submit")}
       footerLeading={
         <label className="create-more">

@@ -144,7 +144,7 @@ function SnoozeButton({
       shortcut={shortcutLabel("inbox-remind")}
     >
       <Button
-        variant="ghost"
+        variant="outline"
         size="compact"
         aria-keyshortcuts={ariaKeyShortcuts("inbox-remind")}
         {...props}

@@ -482,7 +482,7 @@ export function InboxTriageCard() {
                 entry={{ reference: reference ?? "Chat" }}
                 openRequest={snoozeRequest}
                 snooze={remind}
-                label={isReminder ? "Snooze" : "Remind me"}
+                label={isReminder ? "Snooze" : "Remind"}
                 disabled={!!reminderReason || pending}
                 disabledReason={reminderReason}
               />

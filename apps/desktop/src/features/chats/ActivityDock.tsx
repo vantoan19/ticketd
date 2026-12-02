@@ -19,7 +19,6 @@ import {
   LoaderCircle,
   MessageCircleQuestion,
   Pencil,
-  ShieldQuestion,
   X,
 } from "lucide-react";
 import { Presence } from "@/components/ui/motion";
@@ -31,6 +30,7 @@ import { Time } from "@/components/ui/time";
 import { Disclosure } from "@/components/ui/disclosure";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
+import { StatusDot } from "@/components/ui/status-dot";
 import type {
   ChatState,
   RequestAnswer,
@@ -131,6 +131,8 @@ function Request({
 }) {
   const titleId = useId();
   const reasonId = useId();
+  const commandId = useId();
+  const subjectId = useId();
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (focusTitle) title.current?.focus();
@@ -141,9 +143,14 @@ function Request({
   const [showCommand, setShowCommand] = useState(false);
   const question = request.request === "question";
   const showAnswerField = question && request.free_text && !answerInComposer;
-  // What runs exactly, when the title says it as sentences or shortened.
-  const exact =
-    request.command ?? (request.ticketd?.length ? request.subject : undefined);
+  const structured = !!request.ticketd?.length;
+  const command =
+    !question && !structured ? request.command || request.subject : undefined;
+  const subject =
+    command && request.subject !== command ? request.subject : undefined;
+  const exact = command
+    ? undefined
+    : (request.command ?? (structured ? request.subject : undefined));
   const submit = (answer: RequestAnswer) => {
     if (!questionDrafts.begin(request.id, answer, answerInComposer)) return;
     const origin = document.activeElement;
@@ -195,7 +202,6 @@ function Request({
       </Disclosure>
     </div>
   ) : null;
-  const Icon = question ? MessageCircleQuestion : ShieldQuestion;
   const indexedOptions: IndexedOption[] = request.options.map(
     (option, index) => ({ option, index }),
   );
@@ -286,9 +292,19 @@ function Request({
   );
   const header = (
     <div className="chat-request-head">
-      <Icon size={16} aria-hidden />
+      {question ? (
+        <MessageCircleQuestion size={16} aria-hidden />
+      ) : (
+        <StatusDot tone="attention" className="mt-1.5" />
+      )}
       {/* Focusable so a notification can bring the person straight to it. */}
-      <h3 ref={title} id={titleId} className="chat-request-title" tabIndex={-1}>
+      <h3
+        ref={title}
+        id={titleId}
+        className="chat-request-title"
+        tabIndex={-1}
+        aria-describedby={command ? commandId : undefined}
+      >
         {question ? (
           requestLabel(request)
         ) : request.ticketd?.length ? (
@@ -310,13 +326,6 @@ function Request({
           <>
             <AskerName request={request} asker={asker} />
             {request.title}
-            {/* The host words the title so the subject follows inline. */}
-            {request.subject && (
-              <>
-                {" "}
-                <code className="chat-mono">{request.subject}</code>
-              </>
-            )}
           </>
         )}
       </h3>
@@ -336,7 +345,11 @@ function Request({
     <Rise
       role="group"
       data-request={request.request}
-      aria-labelledby={titleId}
+      aria-labelledby={
+        command && request.subject
+          ? `${titleId} ${subject ? subjectId : commandId}`
+          : titleId
+      }
       {...(request.reason &&
         (question || !error) && { "aria-describedby": reasonId })}
       onKeyDown={(event) => {
@@ -418,8 +431,10 @@ function Request({
           <div className="chat-approval-content">
             {header}
             <div className="chat-request-body">
-              {!request.ticketd?.length && request.command && (
-                <pre className="chat-out">{request.command}</pre>
+              {subject && (
+                <p id={subjectId} className="chat-request-reason">
+                  <CodeSpans text={subject} />
+                </p>
               )}
               <div className="chat-approval-feedback">
                 {request.reason && (
@@ -447,6 +462,22 @@ function Request({
                   />
                 </div>
               </div>
+              {command && (
+                <div className="chat-approval-command">
+                  <pre className="chat-out" id={commandId}>
+                    <code>{command}</code>
+                  </pre>
+                  {request.command && (
+                    <div className="chat-approval-copy">
+                      <CopyButton
+                        size="icon-compact"
+                        text={command}
+                        label="Copy command"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
               {commandDisclosure}
             </div>
           </div>

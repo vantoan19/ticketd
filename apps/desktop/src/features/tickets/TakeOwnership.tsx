@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { LaptopMinimal } from "lucide-react";
+import { LaptopMinimal, UserRoundCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -60,6 +60,7 @@ export function TakeOwnership({
           setOpen(true);
         }}
       >
+        <UserRoundCheck data-icon="inline-start" aria-hidden="true" />
         Take ownership…
       </Button>
       <DialogShell

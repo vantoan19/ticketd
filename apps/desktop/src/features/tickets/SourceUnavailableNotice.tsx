@@ -36,6 +36,7 @@ export function SourceUnavailableNotice({
   const name = source.provider_name;
   return (
     <Alert
+      presentation="card"
       tone="attention"
       role="region"
       aria-label={notice.title}

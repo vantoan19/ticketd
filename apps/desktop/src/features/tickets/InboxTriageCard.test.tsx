@@ -203,10 +203,10 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
       ),
     );
 
-    // Leading utility (Mark read) comes before trailing actions (Remind me, Reply, Move to Done),
+    // Leading utility (Mark read) comes before trailing actions (Remind, Reply, Move to Done),
     // and shortcut hints stay aria-hidden so button names stay clean.
     const markRead = within(region).getByRole("button", { name: "Mark read" });
-    const remind = within(region).getByRole("button", { name: "Remind me" });
+    const remind = within(region).getByRole("button", { name: "Remind" });
     const reply = within(region).getByRole("button", { name: "Reply" });
     const done = within(region).getByRole("button", { name: "Move to Done" });
 

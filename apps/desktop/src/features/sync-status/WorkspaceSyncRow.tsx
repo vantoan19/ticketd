@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Database } from "lucide-react";
+import { Database, RefreshCw, TriangleAlert } from "lucide-react";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { formatSize } from "@/features/attachments/format-size";
 import { storageName } from "@/features/sync/storage-name";
@@ -230,7 +230,12 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
                   ? `${changes(waiting)} waiting`
                   : (lastSynced ?? "Not synced yet");
   const primary: SyncStatusCard["primary"] = canReview
-    ? { label: "Review", onClick: openReview, closeOnSelect: true }
+    ? {
+        label: "Review",
+        icon: <TriangleAlert data-icon="inline-start" aria-hidden="true" />,
+        onClick: openReview,
+        closeOnSelect: true,
+      }
     : recovery && !selfMending
       ? openRecoverySettings
         ? {
@@ -255,7 +260,12 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
           }
       : recovery
         ? undefined
-        : { label: "Sync now", onClick: syncNow, busy: working };
+        : {
+            label: "Sync now",
+            icon: <RefreshCw data-icon="inline-start" aria-hidden="true" />,
+            onClick: syncNow,
+            busy: working,
+          };
   const links: SyncStatusLink[] = [];
   if (
     !activeUpload &&

@@ -93,6 +93,10 @@
 .inbox-triage-document {
   animation: inbox-detail-enter var(--dur-2) var(--ease-out);
 }
+.inbox-triage-document [data-slot="card-footer"] [data-slot="button"] {
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
 @keyframes inbox-detail-enter {
   from {
     opacity: 0;

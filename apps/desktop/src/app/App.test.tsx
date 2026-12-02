@@ -10263,7 +10263,7 @@ test("Inbox unlinked approvals keep Chat review available and mark all read send
   expect(
     (
       within(card).getByRole("button", {
-        name: /Remind me/,
+        name: "Remind",
       }) as HTMLButtonElement
     ).disabled,
   ).toBe(true);

@@ -1,12 +1,13 @@
 import { useId, type ReactNode } from "react";
-import { Layers } from "lucide-react";
-import { Item } from "@/components/ui/item";
+import { ChevronRight, Layers } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardFooter } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Time } from "@/components/ui/time";
 import { usePreferences } from "@/lib/preferences";
 import type { Plan } from "@/lib/api/plans";
-import { PlanRing } from "./PlanProgress";
+import { PlanSplitBar } from "./PlanProgress";
 import type { PlanIndexData } from "./plan-index-data";
 
 function planStateWords(archived: boolean, { counts, details }: PlanIndexData) {
@@ -70,66 +71,67 @@ export function PlanIndexRow({
     .filter(Boolean)
     .join(". ");
   return (
-    <Item asChild>
-      <div
-        className="plan-index-row"
-        data-archived={plan.archived || undefined}
-      >
-        <button
-          className="plan-index-open"
-          type="button"
-          aria-label={`Open Plan ${plan.name}`}
-          aria-describedby={descriptionId}
-          onClick={onOpen}
-        />
+    <Card variant="summary" data-archived={plan.archived || undefined}>
+      <div className="plan-index-body">
         <span hidden id={descriptionId}>
           {description}
         </span>
-        <span className="plan-index-ring">
-          {counts ? (
-            <PlanRing name={plan.name} counts={counts} size={20} decorative />
-          ) : (
-            <Layers size={20} aria-hidden />
-          )}
-        </span>
-        <span className="plan-index-name truncate">{plan.name}</span>
-        {count && (
-          <span className="plan-index-count tabular-nums">{count}</span>
-        )}
-        <span className="plan-index-state text-muted-foreground">
-          {needsAttention && <StatusDot tone="attention" size={6} />}
-          {unread && <StatusDot tone="unread" size={6} />}
+        <div className="plan-index-title">
+          {needsAttention && <StatusDot tone="attention" />}
+          {unread && <StatusDot tone="unread" />}
+          {!counts && <Layers size={14} aria-hidden />}
+          <span className="plan-index-name truncate">{plan.name}</span>
+        </div>
+        {counts && <PlanSplitBar name={plan.name} counts={counts} decorative />}
+        <div className="plan-index-summary text-muted-foreground">
           <span>{state}</span>
-        </span>
-        {details?.updated_at && (
-          <span className="plan-index-time text-muted-foreground">
-            <Time value={details.updated_at} />
-          </span>
-        )}
-        {children}
+          {count && <span className="whitespace-nowrap">{count}</span>}
+        </div>
       </div>
-    </Item>
+      <CardFooter
+        leading={
+          details?.updated_at && (
+            <span className="plan-index-time">
+              Updated <Time value={details.updated_at} />
+            </span>
+          )
+        }
+        trailing={
+          <>
+            {children}
+            <Button
+              data-plan-index-open
+              variant="ghost"
+              size="compact"
+              type="button"
+              aria-label={`Open Plan ${plan.name}`}
+              aria-describedby={descriptionId}
+              onClick={onOpen}
+            >
+              Open plan <ChevronRight data-icon="inline-end" aria-hidden />
+            </Button>
+          </>
+        }
+      />
+    </Card>
   );
 }
 
 export function PlanIndexRowSkeleton() {
   return (
-    <div className="plan-index-row">
-      <div className="plan-index-ring">
-        <Skeleton shape="circle" className="size-5" />
+    <Card variant="summary">
+      <div className="plan-index-body">
+        <Skeleton className="h-5 w-36 max-w-full" />
+        <Skeleton className="h-1.5 w-full" />
+        <div className="plan-index-summary">
+          <Skeleton className="h-4 w-36 max-w-full" />
+          <Skeleton className="h-4 w-14" />
+        </div>
       </div>
-      <div className="plan-index-name">
-        <Skeleton className="h-4 w-36 max-w-full" />
-      </div>
-      <div className="plan-index-state">
-        <Skeleton className="h-3 w-48 max-w-full" />
-      </div>
-      <div className="plan-index-count">
-        <Skeleton className="h-4 w-14" />
-      </div>
-      <div className="plan-index-time">
-        <Skeleton className="h-3 w-10" />
-      </div>
-    </div>
+      <CardFooter
+        leading={<Skeleton className="h-4 w-24" />}
+        trailing={<Skeleton className="h-7 w-24" />}
+      />
+    </Card>
   );
 }

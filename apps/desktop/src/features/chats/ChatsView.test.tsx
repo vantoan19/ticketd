@@ -1662,7 +1662,7 @@ test("an approval's reason sets its `code spans` in mono, without the backticks"
   );
 });
 
-test("a pending approval waits in the dock with its command inline, never in the transcript", async () => {
+test("a pending approval shows its command below the reason in the dock", async () => {
   await open(
     one({ id: "c1", title: "Limiter", activity: "waiting" }, [
       { ...approval, reason: "Allow installing the PagerDuty client?" },
@@ -1671,13 +1671,21 @@ test("a pending approval waits in the dock with its command inline, never in the
   const request = screen.getByRole("group", {
     name: "Codex wants to run npm install @pagerduty/pdjs",
   });
-  expect(within(request).getByText("npm install @pagerduty/pdjs").tagName).toBe(
-    "CODE",
-  );
-  expect(request.getAttribute("aria-describedby")).toBeTruthy();
+  const command = within(request).getByText("npm install @pagerduty/pdjs");
+  expect(command.closest("pre")).toBeTruthy();
   expect(
-    within(request).getByText("Allow installing the PagerDuty client?").tagName,
-  ).toBe("P");
+    within(request).getByRole("heading", {
+      name: "Codex wants to run",
+      description: "npm install @pagerduty/pdjs",
+    }),
+  ).toBeTruthy();
+  const reason = within(request).getByText(
+    "Allow installing the PagerDuty client?",
+  );
+  expect(request.getAttribute("aria-describedby")).toBe(reason.id);
+  expect(reason.compareDocumentPosition(command)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
   const conversation = document.querySelector(".chat-scroll");
   expect(conversation?.textContent).not.toContain("npm install");
   // Typed text never answers an approval: the button keeps the turn's word.

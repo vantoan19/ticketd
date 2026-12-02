@@ -1,7 +1,15 @@
 import { useReminderTime } from "./use-reminder-time";
 import "./properties.css";
 import { useRef, useState, type ReactNode } from "react";
-import { BellOff, CalendarClock, Clock, Folder, Layers, X } from "lucide-react";
+import {
+  Bell,
+  BellOff,
+  CalendarClock,
+  Clock,
+  Folder,
+  Layers,
+  X,
+} from "lucide-react";
 import { ChoiceList, type Choice } from "@/components/ui/choice-list";
 import { Button } from "@/components/ui/button";
 import {
@@ -186,7 +194,7 @@ export function TicketCommandPicker({
                   actions.due ? (
                     <Button
                       type="button"
-                      size="compact"
+                      size="compact-caption"
                       variant="ghost"
                       disabled={actions.pending || actions.blocked}
                       onClick={() => void actions.apply("dismiss")}
@@ -212,6 +220,7 @@ export function TicketCommandPicker({
                         void actions.apply("custom", false, selected);
                     }}
                   >
+                    <Bell data-icon="inline-start" aria-hidden="true" />
                     Set reminder
                   </Button>
                 }

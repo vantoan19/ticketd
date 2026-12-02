@@ -17,7 +17,14 @@ function Card({
   ...props
 }: Props & {
   variant?:
-    "default" | "well" | "slot" | "lift" | "board" | "triage" | "composer";
+    | "default"
+    | "well"
+    | "slot"
+    | "lift"
+    | "board"
+    | "triage"
+    | "composer"
+    | "summary";
 }) {
   const Comp = asChild ? Slot.Root : "div";
   return (

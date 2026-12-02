@@ -146,6 +146,12 @@
 .inbox-triage-card > p {
   max-width: 64ch;
 }
+.inbox-triage-document [data-slot="card-footer"] {
+  gap: 8px;
+}
+.inbox-triage-document [data-slot="card-footer"] [data-slot="button"] {
+  padding-inline: 9px;
+}
 .inbox-triage-context {
   display: flex;
   align-items: center;

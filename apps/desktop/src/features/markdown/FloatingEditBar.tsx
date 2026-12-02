@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Check } from "lucide-react";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 
 type EditBars = {
@@ -93,12 +94,12 @@ export function FloatingEditBar({
               {actions}
               {onDone && (
                 <Button
-                  variant="outline"
                   size="compact"
                   aria-label="Done editing"
                   aria-keyshortcuts="Escape"
                   onClick={onDone}
                 >
+                  <Check data-icon="inline-start" aria-hidden="true" />
                   Done
                   <ButtonKeyHint>Esc</ButtonKeyHint>
                 </Button>

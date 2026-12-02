@@ -1143,9 +1143,21 @@
 [data-request="approval"] .chat-request-body {
   padding-left: 0;
 }
-[data-request="approval"] .chat-request-body > .chat-out {
+.chat-approval-command {
+  position: relative;
   margin: 8px 0 0;
-  padding-block: 8px;
+}
+.chat-approval-command > .chat-out {
+  margin: 0;
+  padding: 9px 11px;
+}
+.chat-approval-command:has(.chat-approval-copy) > .chat-out {
+  padding-inline-end: 40px;
+}
+.chat-approval-copy {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
 }
 [data-request="approval"] .chat-request-reason {
   max-width: 64ch;

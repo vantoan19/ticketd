@@ -664,6 +664,7 @@ function CardActionFooter({
             primary.onClick();
           }}
         >
+          {primary.icon}
           {primary.label}
         </Button>
       }

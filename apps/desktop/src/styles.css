@@ -1376,6 +1376,10 @@ body:has([data-slot="dialog-overlay"])
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+.ui-notice-card {
+  background: var(--card);
+  box-shadow: var(--shadow-card);
+}
 .ui-notice-title {
   display: flex;
   align-items: center;
@@ -1691,6 +1695,11 @@ body:has([data-slot="dialog-overlay"])
   border-radius: var(--radius-panel);
   background: var(--surface);
   box-shadow: var(--shadow-border-base);
+}
+.ui-card-summary {
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow: var(--shadow-card);
 }
 .ui-card-composer {
   border-radius: var(--radius-card);
