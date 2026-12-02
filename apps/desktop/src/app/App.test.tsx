@@ -11716,6 +11716,8 @@ test("pointer Delete removes existing evidence directly and Undo restores its fi
     await screen.findByRole("menuitem", { name: "Delete" }, { timeout: 1500 }),
   );
   const undo = await screen.findByRole("button", { name: "Undo" });
+  // Pause the notification while the test checks the removed row and dialog.
+  act(() => undo.focus());
   expect(
     screen.queryByRole("button", { name: "Actions for Branch" }),
   ).toBeNull();
