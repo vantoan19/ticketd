@@ -8748,18 +8748,25 @@ test("Files folds search in its header and shares the Documents navigator keys a
   expect(screen.getByRole("option", { name: /Back to Files/ })).toBeTruthy();
   fireEvent.keyDown(palette, { key: "Escape" });
   await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(
+    within(reopened)
+      .getByRole("button", { name: "Rename…" })
+      .getAttribute("aria-keyshortcuts"),
+  ).toBe(".");
   fireEvent.keyDown(
     within(reopened).getByRole("heading", { name: "notes.txt" }),
     { key: "." },
   );
-  expect(await screen.findByRole("menuitem", { name: "Rename…" })).toBeTruthy();
-  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-  await vi.waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  const name = await within(reopened).findByRole("textbox", {
+    name: "Display name",
+  });
+  expect(document.activeElement).toBe(name);
+  fireEvent.keyDown(name, { key: "Escape" });
+  expect(within(reopened).queryByRole("textbox")).toBeNull();
   expect(screen.getByRole("region", { name: "notes.txt" })).toBe(reopened);
-  fireEvent.keyDown(
-    within(reopened).getByRole("heading", { name: "notes.txt" }),
-    { key: "Escape" },
-  );
+  const rename = within(reopened).getByRole("button", { name: "Rename…" });
+  expect(document.activeElement).toBe(rename);
+  fireEvent.keyDown(rename, { key: "Escape" });
   expect(document.activeElement).toBe(second);
   expect(
     screen.queryByText(/Drop files anywhere on a ticket or Document/),
