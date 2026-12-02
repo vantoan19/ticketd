@@ -2596,7 +2596,7 @@ test("narrow windows: a ticket opened from a list replaces it and its header nam
   ).toBeNull();
   const back = screen.getByRole("button", { name: "Back to All tickets" });
   expect(back.textContent).toBe("All tickets");
-  expect(back.closest('[data-slot="return-crumb"]')?.textContent).not.toContain(
+  expect(back.closest('[data-slot="return-crumb"]')?.textContent).toContain(
     "/",
   );
   fireEvent.click(back);
