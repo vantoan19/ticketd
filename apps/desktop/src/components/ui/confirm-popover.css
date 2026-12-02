@@ -1,9 +1,21 @@
 .ui-popover[data-variant="confirm"] {
+  display: flex;
+  flex-direction: column;
   width: 300px;
   max-width: min(
     calc(100vw - 32px),
     var(--radix-popover-content-available-width, 100vw)
   );
+  overflow: hidden;
+}
+
+.ui-popover[data-variant="confirm"] > [data-slot="popover-body"] {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.ui-popover[data-variant="confirm"] > [data-slot="popover-footer"] {
+  flex-shrink: 0;
 }
 
 .ui-confirm-popover-content {
@@ -58,4 +70,10 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   text-wrap: pretty;
+}
+
+.ui-confirm-popover-content
+  > [data-slot="failure-alert"]
+  > [data-slot="alert-description"] {
+  flex-basis: 100%;
 }
