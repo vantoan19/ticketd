@@ -16,6 +16,7 @@ mod session;
 mod steps;
 
 pub use steps::read_claude_steps;
+pub(crate) use steps::read_patches;
 #[cfg(test)]
 pub(crate) mod tests;
 

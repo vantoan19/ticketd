@@ -3717,11 +3717,18 @@ fn a_sub_agent_is_one_record_per_chat_and_native_id_with_its_parent_and_starting
 fn a_resumed_sub_agent_adds_a_run_and_a_late_frame_of_the_earlier_run_is_dropped() {
     let dir = tempfile::tempdir().unwrap();
     let (mut workspace, chat) = workspace_with_chat(&dir);
+    let first_run_usage = || ChatObservation::SubAgentUpdated {
+        native_id: "agent-1".to_owned(),
+        native_run_id: Some("run-a".to_owned()),
+        background: None,
+        payload: Some(r#"{"usage":{"total_tokens":250}}"#.to_owned()),
+    };
     workspace
         .record_chat_observations(
             &chat.id,
             vec![
                 start_sub_agent("agent-1", Some("run-a"), None),
+                first_run_usage(),
                 end_sub_agent("agent-1", Some("run-a"), ChatSubAgentState::Completed),
                 start_sub_agent("agent-1", Some("run-b"), None),
             ],
@@ -3743,11 +3750,10 @@ fn a_resumed_sub_agent_adds_a_run_and_a_late_frame_of_the_earlier_run_is_dropped
     workspace
         .record_chat_observations(
             &chat.id,
-            vec![end_sub_agent(
-                "agent-1",
-                Some("run-a"),
-                ChatSubAgentState::Failed,
-            )],
+            vec![
+                first_run_usage(),
+                end_sub_agent("agent-1", Some("run-a"), ChatSubAgentState::Failed),
+            ],
         )
         .unwrap();
     let record = &sub_agents(&workspace, &chat)[0];
@@ -3756,6 +3762,12 @@ fn a_resumed_sub_agent_adds_a_run_and_a_late_frame_of_the_earlier_run_is_dropped
         Some(ChatSubAgentState::Running)
     );
     assert_eq!(record.runs[0].state, ChatSubAgentState::Completed);
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&record.payload)
+            .unwrap()
+            .get("usage")
+            .is_none()
+    );
     assert_eq!(run_rows(&workspace, &chat).len(), 2);
 }
 

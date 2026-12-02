@@ -3490,9 +3490,20 @@ impl Chats {
         path: &str,
         tool_id: Option<&str>,
     ) -> Outcome<ticketd_core::ChatFileDiff> {
-        Ok(self
-            .workspace()?
-            .chat_file_diff(chat_id, Path::new(path), tool_id)?)
+        let workspace = self.workspace()?;
+        let patches = if let Some(tool_id) = tool_id {
+            let Some(ChatItem::Tool(tool)) = workspace.chat_history_item(chat_id, tool_id)? else {
+                return Err(ticketd_core::Error::Chat(
+                    "This step could not be found in the Chat.".into(),
+                )
+                .into());
+            };
+            let chat = workspace.chat(chat_id)?;
+            ticketd_chat_host::read_tool_patches(&chat.harness, &tool)
+        } else {
+            Vec::new()
+        };
+        Ok(workspace.chat_file_diff(chat_id, Path::new(path), &patches)?)
     }
 
     pub fn read_local_image(&self, chat_id: &str, path: &str) -> Outcome<String> {

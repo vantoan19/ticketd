@@ -1353,6 +1353,33 @@ async fn queued_input_is_shown_as_the_queue_and_can_be_withdrawn() {
     assert!(f.chats.remove_queued(&id, &queued.id).await.is_err());
 }
 
+#[tokio::test(start_paused = true)]
+async fn pinning_reaches_the_chat_list_and_reordering_controls_the_next_message() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.chats.set_pinned(&id, true).await.unwrap();
+    assert!(f.chats.list(ChatListFilter::Active).unwrap()[0].pinned);
+
+    for text in ["first in queue", "second in queue"] {
+        f.chats.send(&id, text, SendMode::Queue).await.unwrap();
+    }
+    let (opened, _) = f.open(&id).await;
+    let expected: Vec<_> = opened
+        .snapshot
+        .chat
+        .queue
+        .iter()
+        .map(|row| row.id.clone())
+        .collect();
+    let new_order = expected.iter().rev().cloned().collect();
+    f.chats
+        .reorder_queued(&id, expected, new_order)
+        .await
+        .unwrap();
+    f.end_turn().await;
+    assert_eq!(f.submitted(), ["first", "second in queue"]);
+}
+
 /// #363: Steer always says what it does, Stop reads as in progress until the harness
 /// confirms or the wait ends, and Send now takes one queued message out of the queue.
 #[tokio::test(start_paused = true)]
@@ -6202,6 +6229,123 @@ async fn a_chat_reads_structured_diffs_for_its_literal_worktree_paths() {
         std::os::unix::fs::symlink(outside.path(), root.join("escape.txt")).unwrap();
         assert!(f.chats.file_diff(&id, "escape.txt", None).is_err());
     }
+}
+
+#[tokio::test]
+async fn an_antigravity_step_without_a_saved_patch_uses_the_git_diff() {
+    let f = Fixture::new().await;
+    let root = f.dir.path();
+    let mut workspace = f.core();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "antigravity".to_owned(),
+                execution_folder: root.to_str().unwrap().to_owned(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    worktree_git::git(root, &["init", "--quiet"]);
+    std::fs::create_dir(root.join("old")).unwrap();
+    std::fs::write(root.join("old/deleted.txt"), "gone\n").unwrap();
+    std::fs::write(root.join("edit.txt"), "same").unwrap();
+    worktree_git::git(root, &["add", "--", "edit.txt", "old/deleted.txt"]);
+    worktree_git::git(
+        root,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--quiet",
+            "-m",
+            "Initial",
+        ],
+    );
+    std::fs::write(root.join("edit.txt"), "same\n").unwrap();
+    std::fs::write(root.join("created.txt"), "").unwrap();
+    std::fs::remove_dir_all(root.join("old")).unwrap();
+    for (id, path, old) in [
+        ("edit", "edit.txt", json!("")),
+        ("create", "created.txt", json!(null)),
+    ] {
+        workspace.record_chat_observations(&chat.id, vec![ticketd_core::ChatObservation::Tool {
+            tool_id: id.to_owned(),
+            turn_id: None,
+            owner: ChatOwner::Main,
+            name: "Edit".to_owned(),
+            input: json!({"kind": "edit", "content": [{"type": "diff", "path": path, "oldText": old, "newText": ""}]}).to_string(),
+            state: ticketd_core::ChatToolState::Completed,
+            output: None,
+        }]).unwrap();
+    }
+
+    let edited = f
+        .chats
+        .file_diff(&chat.id, "edit.txt", Some("edit"))
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(&edited.hunks[0].lines).unwrap(),
+        json!([
+            {"kind":"remove", "text":"same", "no_newline":true}, {"kind":"add", "text":"same"},
+        ])
+    );
+    let created = f
+        .chats
+        .file_diff(&chat.id, "created.txt", Some("create"))
+        .unwrap();
+    assert_eq!(created.change, Some(ticketd_core::ChatFileDiffKind::Added));
+    let deleted = f
+        .chats
+        .file_diff(&chat.id, "old/deleted.txt", None)
+        .unwrap();
+    assert_eq!(
+        deleted.change,
+        Some(ticketd_core::ChatFileDiffKind::Deleted)
+    );
+    assert_eq!(deleted.hunks[0].lines[0].text, "gone");
+}
+
+#[tokio::test]
+async fn an_edit_step_can_preview_its_recorded_diff_after_the_file_changes_again() {
+    let f = Fixture::new().await;
+    let chat = f.chat().await;
+    let other = f.chat().await;
+    std::fs::write(f.dir.path().join("file.txt"), "newer\n").unwrap();
+    f.core()
+        .record_chat_observations(
+            &chat,
+            vec![ticketd_core::ChatObservation::Tool {
+        tool_id: "edit".to_owned(),
+        turn_id: None,
+        owner: ChatOwner::Main,
+        name: "Edit".to_owned(),
+        input: json!({"type": "fileChange", "changes": [{
+            "path": "file.txt", "kind": {"type": "update"}, "diff": "@@ -3 +3 @@\n-old\n+new\n",
+        }]}).to_string(),
+        state: ticketd_core::ChatToolState::Completed,
+        output: None,
+    }],
+        )
+        .unwrap();
+
+    let diff = f.chats.file_diff(&chat, "file.txt", Some("edit")).unwrap();
+    let [hunk] = diff.hunks.as_slice() else {
+        panic!("expected the recorded hunk")
+    };
+    assert_eq!(hunk.old_start, 3);
+    assert_eq!(
+        hunk.lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>(),
+        ["old", "new"]
+    );
+    assert!(f.chats.file_diff(&other, "file.txt", Some("edit")).is_err());
 }
 
 #[tokio::test]

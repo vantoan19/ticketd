@@ -974,7 +974,13 @@ impl Tracker {
             if let Some(report) =
                 records::read::<FilesRecord>(&tool.name, records::FILES_RECORD_NAME, &tool.input)
             {
-                files.extend(report.files.iter().map(|file| normalized(&file.path)));
+                files.extend(
+                    report
+                        .files
+                        .iter()
+                        .filter(|file| file.confirmed)
+                        .map(|file| normalized(&file.path)),
+                );
                 continue;
             }
             if self.starts_sub_agent(tool, &chat.harness)
@@ -5511,6 +5517,7 @@ mod tests {
             ("Sub-agent", "Claude Code")
         );
         assert_eq!(view.kind, None);
+        assert!(serde_json::to_value(view).unwrap().get("usage").is_none());
     }
 
     fn said_by(native: &str, id: &str, position: i64, text: &str) -> ticketd_core::ChatMessage {
@@ -5561,8 +5568,19 @@ mod tests {
             state: ChatToolState::Running,
             ..report_by("a", "r1", 13, "Read", r#"{"file_path":"src/limit.rs"}"#)
         };
+        let pending_file = report_by(
+            "a",
+            "pending",
+            14,
+            ticketd_chat_host::records::FILES_RECORD_NAME,
+            r#"{"files":[{"path":"pending.txt","kind":"modified","confirmed":false}]}"#,
+        );
         let mut tracker = Tracker::from_snapshot(
-            &[ChatItem::Tool(second), ChatItem::Tool(current)],
+            &[
+                ChatItem::Tool(second),
+                ChatItem::Tool(current),
+                ChatItem::Tool(pending_file),
+            ],
             &[record],
         );
         tracker.older_sub_agent_tools = vec![first];

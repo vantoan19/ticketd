@@ -591,7 +591,7 @@ const ESCAPE_STRING_LIMIT: usize = 4096;
 /// a line break is near, at the start of the next line. `before` is the byte just before
 /// the window: a window that already starts a row (after LF, CR or CRLF) keeps it, and a
 /// row cut in the middle is skipped to its LF, CR or CRLF.
-pub(crate) fn window_skip(before: u8, bytes: &[u8]) -> usize {
+fn window_skip(before: u8, bytes: &[u8]) -> usize {
     let mut from = 0;
     while bytes.get(from).is_some_and(|b| b & 0xc0 == 0x80) {
         from += 1;

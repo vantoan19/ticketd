@@ -2,6 +2,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use ticketd_core::ChatFilePatch;
 use ticketd_core::harnesses::{ANTIGRAVITY, CLAUDE_CODE, CODEX, HarnessDescriptor};
 
 use crate::codex::steps::read_codex_steps;
@@ -16,6 +17,7 @@ pub struct Registration {
     pub descriptor: &'static HarnessDescriptor,
     pub make_adapter: fn(&HostResources) -> Result<Arc<dyn HarnessAdapter>, Problem>,
     pub read_steps: StepReader,
+    pub read_patches: Option<fn(&str) -> Vec<ChatFilePatch>>,
     /// The oldest version Chats can run on, when the program has one ticketd knows.
     pub minimum_version: Option<(u64, u64, u64)>,
 }
@@ -25,18 +27,22 @@ pub static REGISTRATIONS: &[Registration] = &[
         descriptor: &CLAUDE_CODE,
         make_adapter: crate::claude::make_adapter,
         read_steps: read_claude_steps,
+        read_patches: Some(crate::claude::read_patches),
         minimum_version: None,
     },
     Registration {
         descriptor: &CODEX,
         make_adapter: make_codex,
         read_steps: read_codex_steps,
+        read_patches: Some(crate::codex::steps::read_patches),
         minimum_version: Some(crate::codex::MINIMUM_VERSION),
     },
     Registration {
         descriptor: &ANTIGRAVITY,
         make_adapter: crate::antigravity::make_adapter,
         read_steps: crate::antigravity::read_steps,
+        // Antigravity stores the paths and counts, without the edit contents.
+        read_patches: None,
         minimum_version: Some(crate::antigravity::MINIMUM_VERSION),
     },
 ];

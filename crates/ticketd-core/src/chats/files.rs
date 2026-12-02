@@ -3,6 +3,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Output, Stdio};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 
@@ -31,20 +32,10 @@ impl ScopedPath {
         if !candidate.starts_with(folder) && !candidate.starts_with(&root) {
             return Err(outside());
         }
-        let resolved = match candidate.canonicalize() {
-            Ok(resolved) => resolved,
-            // A diff may describe a deleted file. The remaining parent must still
-            // resolve inside the Chat, and a dangling link is not a deletion.
-            Err(error) if allow_missing && error.kind() == io::ErrorKind::NotFound => {
-                let parent = candidate.parent().ok_or_else(outside)?;
-                let name = candidate.file_name().ok_or_else(outside)?;
-                match fs::symlink_metadata(&candidate) {
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    _ => return Err(outside()),
-                }
-                parent.canonicalize()?.join(name)
-            }
-            Err(error) => return Err(error.into()),
+        let resolved = if allow_missing {
+            canonical_path_for_diff(&candidate)?
+        } else {
+            candidate.canonicalize()?
         };
         let path = resolved.strip_prefix(&root).map_err(|_| outside())?;
         if path.as_os_str().is_empty() {
@@ -71,6 +62,33 @@ impl ScopedPath {
             return Err(invalid("This file is too large to preview."));
         }
         Ok(bytes)
+    }
+}
+
+/// A tracked file and its parent directories may already be deleted. Resolve the
+/// nearest existing ancestor, while treating a dangling link as an error.
+fn canonical_path_for_diff(candidate: &Path) -> Result<PathBuf, Error> {
+    let mut path = candidate;
+    let mut missing = Vec::new();
+    loop {
+        match path.canonicalize() {
+            Ok(mut resolved) => {
+                resolved.extend(missing.into_iter().rev());
+                return Ok(resolved);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                match fs::symlink_metadata(path) {
+                    Err(metadata) if metadata.kind() == io::ErrorKind::NotFound => {}
+                    _ => return Err(error.into()),
+                }
+                let Some((parent, name)) = path.parent().zip(path.file_name()) else {
+                    return Err(error.into());
+                };
+                missing.push(name);
+                path = parent;
+            }
+            Err(error) => return Err(error.into()),
+        }
     }
 }
 
@@ -159,11 +177,34 @@ impl Workspace {
 
 const DIFF_FILE_BYTES: u64 = 1024 * 1024;
 
+/// A Step's native evidence, projected by the harness adapter into a file patch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatFilePatch {
+    pub path: String,
+    pub change: ChatPatch,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatPatch {
+    Unified(String),
+    Added(String),
+    Deleted(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ChatFileDiff {
     pub path: String,
     pub binary: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<ChatFileDiffKind>,
     pub hunks: Vec<ChatDiffHunk>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatFileDiffKind {
+    Added,
+    Deleted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -179,6 +220,8 @@ pub struct ChatDiffHunk {
 pub struct ChatDiffLine {
     pub kind: ChatDiffLineKind,
     pub text: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_newline: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -190,13 +233,13 @@ pub enum ChatDiffLineKind {
 }
 
 impl Workspace {
-    /// A bounded unified diff for one file. An exact Codex or Antigravity Step patch
-    /// takes priority when one is recorded; otherwise compare the current file to HEAD.
+    /// A bounded unified diff for one file. A matching Step patch takes priority
+    /// when one is recorded; otherwise compare the current file to HEAD.
     pub fn chat_file_diff(
         &self,
         chat_id: &str,
         path: &Path,
-        tool_id: Option<&str>,
+        patches: &[ChatFilePatch],
     ) -> Result<ChatFileDiff, Error> {
         let chat = self.chat(chat_id)?;
         let folder = Path::new(&chat.execution_folder);
@@ -204,16 +247,28 @@ impl Workspace {
         let name = scoped
             .path
             .components()
-            .map(|part| part.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
+            .map(|part| part.as_os_str().to_str())
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| invalid("The file path is not valid Unicode."))?
             .join("/");
-        if let Some(tool_id) = tool_id {
-            let Some(super::ChatItem::Tool(tool)) = self.chat_history_item(chat_id, tool_id)?
-            else {
-                return Err(invalid("This step could not be found in the Chat."));
-            };
-            if let Some(diff) = recorded_diff(&chat.harness, folder, &scoped, &name, &tool)? {
-                return Ok(diff);
+        for patch in patches {
+            if ScopedPath::new(folder, Path::new(&patch.path), true)
+                .is_ok_and(|other| other.path == scoped.path)
+            {
+                match &patch.change {
+                    ChatPatch::Unified(patch) => {
+                        let diff = read_patch(&name, patch);
+                        if diff.binary || !diff.hunks.is_empty() {
+                            return Ok(diff);
+                        }
+                    }
+                    ChatPatch::Added(after) => {
+                        return diff_bytes(&name, None, Some(after.as_bytes()));
+                    }
+                    ChatPatch::Deleted(before) => {
+                        return diff_bytes(&name, Some(before.as_bytes()), None);
+                    }
+                }
             }
         }
         let current = match scoped.read(DIFF_FILE_BYTES) {
@@ -229,89 +284,28 @@ impl Workspace {
     }
 }
 
-fn recorded_diff(
-    harness: &str,
-    folder: &Path,
-    scoped: &ScopedPath,
-    name: &str,
-    tool: &super::ChatTool,
-) -> Result<Option<ChatFileDiff>, Error> {
-    if tool.state != super::ChatToolState::Completed {
-        return Ok(None);
+fn read_git(root: &Path) -> Command {
+    let mut git = crate::managed_worktrees::git_command(root);
+    git.env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("LC_ALL", "C");
+    git
+}
+
+fn git_failure(action: &str, output: &Output) -> Error {
+    let reason = String::from_utf8_lossy(&output.stderr);
+    let reason = reason.trim();
+    if reason.is_empty() {
+        invalid(format!("Git could not {action} ({}).", output.status))
+    } else {
+        invalid(format!("Git could not {action}: {reason}"))
     }
-    let Ok(input) = serde_json::from_str::<serde_json::Value>(&tool.input) else {
-        return Ok(None);
-    };
-    let matches_path = |path: Option<&str>| {
-        path.and_then(|path| ScopedPath::new(folder, Path::new(path), true).ok())
-            .is_some_and(|other| other.path == scoped.path)
-    };
-    match harness {
-        "claude-code"
-            if matches_path(
-                input
-                    .pointer("/ticketd_patch/path")
-                    .and_then(serde_json::Value::as_str),
-            ) =>
-        {
-            if let Some(patch) = input
-                .pointer("/ticketd_patch/diff")
-                .and_then(serde_json::Value::as_str)
-            {
-                let parsed = read_patch(name, patch);
-                if parsed.binary || !parsed.hunks.is_empty() {
-                    return Ok(Some(parsed));
-                }
-            }
-        }
-        "codex" if input["type"] == "fileChange" => {
-            for change in input["changes"].as_array().into_iter().flatten() {
-                if !matches_path(change["path"].as_str()) {
-                    continue;
-                }
-                if let Some(patch) = change["diff"].as_str() {
-                    let parsed = read_patch(name, patch);
-                    if parsed.binary || !parsed.hunks.is_empty() {
-                        return Ok(Some(parsed));
-                    }
-                    let kind = change["kind"]["type"].as_str().or(change["kind"].as_str());
-                    match kind {
-                        Some("add") => {
-                            return diff_bytes(name, None, Some(patch.as_bytes())).map(Some);
-                        }
-                        Some("delete") => {
-                            return diff_bytes(name, Some(patch.as_bytes()), None).map(Some);
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-        "antigravity" => {
-            for change in input["content"].as_array().into_iter().flatten() {
-                if change["type"] != "diff" || !matches_path(change["path"].as_str()) {
-                    continue;
-                }
-                let before = change["oldText"].as_str().map(str::as_bytes);
-                let after = change["newText"].as_str().map(str::as_bytes);
-                if before.is_some() || after.is_some() {
-                    return diff_bytes(name, before, after).map(Some);
-                }
-            }
-        }
-        _ => {}
-    }
-    Ok(None)
 }
 
 fn head_file(root: &Path, name: &str) -> Result<Option<Vec<u8>>, Error> {
-    use crate::managed_worktrees::git_command;
-
     // Read Git objects, never git-diff's working tree input. This keeps existing
     // checkout attributes, filters and custom diff commands out of the byte read.
-    let tree = git_command(root)
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
+    let tree = read_git(root)
         .args([
             "--literal-pathspecs",
             "ls-tree",
@@ -322,8 +316,23 @@ fn head_file(root: &Path, name: &str) -> Result<Option<Vec<u8>>, Error> {
             name,
         ])
         .output()?;
-    if !tree.status.success() || tree.stdout.is_empty() {
-        // A scratch folder, new repository, or untracked file has no HEAD version.
+    if !tree.status.success() {
+        let reason = String::from_utf8_lossy(&tree.stderr);
+        if reason.starts_with("fatal: not a git repository") {
+            return Ok(None);
+        }
+        if reason.starts_with("fatal: Not a valid object name HEAD") {
+            let head = read_git(root)
+                .args(["rev-parse", "--verify", "--quiet", "HEAD"])
+                .output()?;
+            if head.status.code() == Some(1) && head.stderr.is_empty() {
+                // A new Git repository can have an unborn HEAD.
+                return Ok(None);
+            }
+        }
+        return Err(git_failure("read the file's HEAD version", &tree));
+    }
+    if tree.stdout.is_empty() {
         return Ok(None);
     }
     let record = String::from_utf8_lossy(&tree.stdout);
@@ -331,25 +340,46 @@ fn head_file(root: &Path, name: &str) -> Result<Option<Vec<u8>>, Error> {
         return Err(invalid("Git did not return the file's HEAD version."));
     };
     let mut fields = header.split_whitespace();
-    match (fields.next(), fields.next(), fields.next(), fields.next()) {
-        (Some("100644" | "100755"), Some("blob"), Some(object), Some(size))
-            if size
-                .parse::<u64>()
-                .is_ok_and(|size| size <= DIFF_FILE_BYTES) =>
-        {
-            let bytes = git_command(root)
-                .args(["cat-file", "blob", object])
-                .output()?;
-            if !bytes.status.success() || bytes.stdout.len() as u64 > DIFF_FILE_BYTES {
-                return Err(invalid("Git could not read a bounded copy of the file."));
-            }
-            Ok(Some(bytes.stdout))
-        }
-        (Some("100644" | "100755"), Some("blob"), _, _) => {
-            Err(invalid("The original file is too large to diff."))
-        }
-        _ => Err(invalid("The original path is not an ordinary file.")),
+    let (Some("100644" | "100755"), Some("blob"), Some(object), Some(size)) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+    else {
+        return Err(invalid("The original path is not an ordinary file."));
+    };
+    let size = size
+        .parse::<u64>()
+        .map_err(|_| invalid("Git did not report the file's HEAD size."))?;
+    if size > DIFF_FILE_BYTES {
+        return Err(invalid("The original file is too large to diff."));
     }
+    let mut child = read_git(root)
+        .args(["cat-file", "blob", object])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut bytes = Vec::new();
+    let read = child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("Git output unavailable"))
+        .and_then(|stdout| stdout.take(size + 1).read_to_end(&mut bytes));
+    if read.is_err() || bytes.len() as u64 > size {
+        let _ = child.kill();
+    }
+    let output = child.wait_with_output()?;
+    if read? as u64 > size {
+        return Err(invalid(
+            "Git returned more than the file's reported HEAD size.",
+        ));
+    }
+    if !output.status.success() {
+        return Err(git_failure("read the original file", &output));
+    }
+    if bytes.len() as u64 != size {
+        return Err(invalid(
+            "Git returned an incomplete copy of the original file.",
+        ));
+    }
+    Ok(Some(bytes))
 }
 
 fn diff_bytes(
@@ -357,8 +387,6 @@ fn diff_bytes(
     before: Option<&[u8]>,
     after: Option<&[u8]>,
 ) -> Result<ChatFileDiff, Error> {
-    use crate::managed_worktrees::git_command;
-
     if before
         .into_iter()
         .chain(after)
@@ -385,7 +413,7 @@ fn diff_bytes(
     } else {
         null
     };
-    let output = git_command(copies.path())
+    let output = read_git(copies.path())
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_ATTR_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", null)
@@ -402,23 +430,36 @@ fn diff_bytes(
         ])
         .output()?;
     if !matches!(output.status.code(), Some(0 | 1)) {
-        return Err(invalid("Git could not compare this file."));
+        return Err(git_failure("compare this file", &output));
     }
-    Ok(read_patch(name, &String::from_utf8_lossy(&output.stdout)))
+    let mut diff = read_patch(name, &String::from_utf8_lossy(&output.stdout));
+    diff.change = match (before, after) {
+        (None, Some(_)) => Some(ChatFileDiffKind::Added),
+        (Some(_), None) => Some(ChatFileDiffKind::Deleted),
+        _ => None,
+    };
+    Ok(diff)
 }
 
 fn read_patch(name: &str, patch: &str) -> ChatFileDiff {
     let mut result = ChatFileDiff {
         path: name.to_owned(),
         binary: false,
+        change: None,
         hunks: Vec::new(),
     };
-    for line in patch.lines() {
+    for line in patch.split_terminator('\n') {
         if line.starts_with("Binary files ") || line == "GIT binary patch" {
             result.binary = true;
         } else if let Some(hunk) = hunk_header(line) {
             result.hunks.push(hunk);
         } else if let Some(hunk) = result.hunks.last_mut() {
+            if line == "\\ No newline at end of file" {
+                if let Some(previous) = hunk.lines.last_mut() {
+                    previous.no_newline = true;
+                }
+                continue;
+            }
             let (kind, text) = match line.as_bytes().first() {
                 Some(b' ') => (ChatDiffLineKind::Context, &line[1..]),
                 Some(b'+') => (ChatDiffLineKind::Add, &line[1..]),
@@ -428,6 +469,7 @@ fn read_patch(name: &str, patch: &str) -> ChatFileDiff {
             hunk.lines.push(ChatDiffLine {
                 kind,
                 text: text.to_owned(),
+                no_newline: false,
             });
         }
     }

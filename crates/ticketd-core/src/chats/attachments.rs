@@ -195,26 +195,14 @@ impl ChatAttachmentContent {
             .bytes
             .len()
             .min(attachment_previews::TEXT_EXCERPT_BYTES);
-        if attachment_previews::text_of(&self.bytes[..excerpt], excerpt < self.bytes.len())
-            .is_none()
+        if size > attachment_previews::TEXT_WHOLE_BYTES
+            || attachment_previews::text_of(&self.bytes[..excerpt], excerpt < self.bytes.len())
+                .is_none()
         {
             return Unsupported;
         }
-        let start = if size > attachment_previews::TEXT_WHOLE_BYTES {
-            self.bytes
-                .len()
-                .saturating_sub(attachment_previews::TEXT_TAIL_BYTES as usize)
-        } else {
-            0
-        };
-        let tail = &self.bytes[start.saturating_sub(1)..];
-        let from = if start > 0 {
-            1 + attachment_previews::window_skip(tail[0], &tail[1..])
-        } else {
-            0
-        };
         Text {
-            text: attachment_previews::display_text(&tail[from..]),
+            text: attachment_previews::display_text(&self.bytes),
         }
     }
 

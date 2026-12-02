@@ -27,7 +27,10 @@ pub use credit::{
 };
 mod files;
 mod receipt;
-pub use files::{ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff};
+pub use files::{
+    ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch,
+    ChatPatch,
+};
 
 /// The harness and actual folder of the Chat writing through this connection.
 pub(crate) fn origin_chat(
