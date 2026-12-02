@@ -787,6 +787,7 @@ fn trashing_a_workflow_guide_clears_workspace_and_projects_and_undo_restores_all
 }
 
 #[test]
+#[allow(clippy::panic)] // An unexpected write result fails the test.
 fn undo_workflow_guide_trash_preserves_a_newer_project_guide_choice() {
     use ticketd_core::ProjectWorkflowGuideChoice;
 
