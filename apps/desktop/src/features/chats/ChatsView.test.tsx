@@ -1848,16 +1848,15 @@ test("a Deny reply that arrives before the host update returns focus when the re
   const answer = vi.spyOn(client, "answer").mockResolvedValueOnce(undefined);
   const deny = button("Deny");
   deny.focus();
-  fireEvent.keyDown(deny, { key: "3" });
-  const box = await screen.findByLabelText("Tell Codex what to do instead");
+  await act(async () => fireEvent.keyDown(deny, { key: "3" }));
   expect(answer).toHaveBeenCalledWith("c1", "req-1", { option_id: "deny" });
-
   expect(document.activeElement).toBe(deny);
   fireEvent.keyDown(deny, { key: "1" });
   expect(answer).toHaveBeenCalledTimes(1);
 
   act(() => client.push("c1", { ...approval, state: "answered" }));
-  await waitFor(() => expect(document.activeElement).toBe(box));
+  const box = await screen.findByLabelText("Tell Codex what to do instead");
+  expect(document.activeElement).toBe(box);
 });
 
 test("multi-option Chat questions keep their vertical choice-row stack instead of an approval footer", async () => {
