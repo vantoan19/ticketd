@@ -7,7 +7,13 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { ArrowLeft, LoaderCircle, RefreshCw } from "lucide-react";
+import {
+  ArrowLeft,
+  ExternalLink,
+  LoaderCircle,
+  RefreshCw,
+  Settings,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import {
@@ -23,6 +29,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { SyncStatusIndicator } from "./SyncStatusParts";
 import type {
+  SyncStatusCard,
   SyncStatusGroup,
   SyncStatusLink,
   SyncStatusRow,
@@ -572,35 +579,95 @@ export function SyncStatusPopup({
                     ))}
                   </dl>
                 )}
-                {active.card.primary && (
-                  <Button
-                    size="compact-caption"
-                    className="w-full"
-                    busy={active.card.primary.busy ?? false}
-                    disabled={active.card.primary.disabled}
-                    data-sidebar-dismiss={
-                      active.card.primary.closeOnSelect || undefined
-                    }
-                    onClick={() => {
-                      const primary = active.card?.primary;
-                      if (primary?.closeOnSelect) toggle(false);
-                      primary?.onClick();
-                    }}
-                  >
-                    {active.card.primary.label}
-                  </Button>
-                )}
               </div>
-              <StatusLinks
-                variant="card"
-                links={active.card.links ?? []}
-                close={() => toggle(false)}
-              />
+              {active.card.primary ? (
+                <CardActionFooter
+                  primary={active.card.primary}
+                  links={active.card.links ?? []}
+                  close={() => toggle(false)}
+                />
+              ) : (
+                <StatusLinks
+                  variant="card"
+                  links={active.card.links ?? []}
+                  close={() => toggle(false)}
+                />
+              )}
             </div>
           </section>
         )}
       </PopoverContent>
     </Popover>
+  );
+}
+
+function CardActionFooter({
+  primary,
+  links,
+  close,
+}: {
+  primary: NonNullable<SyncStatusCard["primary"]>;
+  links: readonly SyncStatusLink[];
+  close: () => void;
+}) {
+  return (
+    <PopoverFooter
+      leading={
+        links.length > 0 &&
+        links.map((link) => {
+          const { label, onClick, closeOnSelect = true, disabled } = link;
+          const props = {
+            disabled,
+            "data-sidebar-dismiss": closeOnSelect || undefined,
+            onClick: () => {
+              if (closeOnSelect) close();
+              onClick();
+            },
+          };
+          if (links.length === 1) {
+            return (
+              <Button
+                key={label}
+                type="button"
+                variant="link"
+                size="inline"
+                {...props}
+              >
+                {label}
+              </Button>
+            );
+          }
+          const Icon = link.external ? ExternalLink : Settings;
+          return (
+            <IconButton
+              key={label}
+              type="button"
+              label={label}
+              size="icon-compact"
+              tooltipSide="top"
+              {...props}
+            >
+              <Icon aria-hidden="true" />
+            </IconButton>
+          );
+        })
+      }
+      trailing={
+        <Button
+          type="button"
+          size="compact"
+          busy={primary.busy ?? false}
+          disabled={primary.disabled}
+          data-sidebar-dismiss={primary.closeOnSelect || undefined}
+          onClick={() => {
+            if (primary.closeOnSelect) close();
+            primary.onClick();
+          }}
+        >
+          {primary.label}
+        </Button>
+      }
+    />
   );
 }
 

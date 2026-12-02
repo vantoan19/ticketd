@@ -1,12 +1,12 @@
 import { Card, CardHeader } from "@/components/ui/card";
 import { useState, type ReactNode } from "react";
 import { LockKeyhole } from "lucide-react";
-import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/status-dot";
 import { sourceState } from "./ticket-source";
 import {
   Popover,
+  PopoverBody,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
@@ -35,12 +35,7 @@ function Explanation({
       variant="form-footer"
       aria-label={`Read-only ${field}`}
     >
-      <div
-        className={cn(
-          "source-readonly-explanation px-4 pt-4",
-          !children && "pb-4",
-        )}
-      >
+      <PopoverBody className="source-readonly-explanation">
         <p>
           {source.provider_name} owns this {field}.
         </p>
@@ -51,7 +46,7 @@ function Explanation({
         {children == null && !edit && (
           <span>Edit on {source.provider_name}</span>
         )}
-      </div>
+      </PopoverBody>
       {children}
       {edit && (
         <PopoverFooter>

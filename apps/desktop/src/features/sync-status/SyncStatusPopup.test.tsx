@@ -293,3 +293,80 @@ it("routes arrows from a row action and leaves Enter to the action button", asyn
     screen.getByRole("button", { name: "Backups" }),
   );
 });
+
+it("places narrow 3-action status cards in an F2 PopoverFooter with compact utility icons left and primary right", async () => {
+  const user = userEvent.setup();
+  const onOpenDrive = vi.fn();
+  const onSettings = vi.fn();
+  const onReview = vi.fn();
+  render(
+    <SyncStatusPopup
+      groups={[
+        {
+          id: "workspace",
+          label: "Workspace",
+          rows: [
+            {
+              id: "drive",
+              name: "Google Drive",
+              icon: null,
+              urgency: "attention",
+              card: {
+                description: "1 record changed on two computers.",
+                primary: {
+                  label: "Review",
+                  onClick: onReview,
+                  closeOnSelect: true,
+                },
+                links: [
+                  {
+                    label: "Open in Google Drive",
+                    external: true,
+                    closeOnSelect: false,
+                    onClick: onOpenDrive,
+                  },
+                  {
+                    label: "Settings",
+                    onClick: onSettings,
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ]}
+      links={[]}
+    />,
+  );
+
+  await user.click(screen.getByRole("button", { name: /Sync status/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Google Drive" }), {
+    detail: 1,
+  });
+
+  const card = screen.getByRole("region", { name: "Google Drive details" });
+  const footer = card.querySelector('[data-slot="popover-footer"]');
+  expect(footer?.getAttribute("data-variant")).toBe("actions");
+
+  const leading = footer?.querySelector('[data-slot="popover-footer-leading"]');
+  const trailing = footer?.querySelector(
+    '[data-slot="popover-footer-trailing"]',
+  );
+  const openDrive = screen.getByRole("button", {
+    name: "Open in Google Drive",
+  });
+  const settings = screen.getByRole("button", { name: "Settings" });
+  const review = screen.getByRole("button", { name: "Review" });
+
+  expect(leading?.contains(openDrive)).toBe(true);
+  expect(leading?.contains(settings)).toBe(true);
+  expect(trailing?.contains(review)).toBe(true);
+  // Compact icon utilities on narrow 3-action popovers never render wide text labels.
+  expect(openDrive.textContent).toBe("");
+  expect(settings.textContent).toBe("");
+
+  await user.click(openDrive);
+  expect(onOpenDrive).toHaveBeenCalledTimes(1);
+  await user.click(review);
+  expect(onReview).toHaveBeenCalledTimes(1);
+});

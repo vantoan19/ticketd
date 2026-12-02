@@ -21,6 +21,7 @@ import {
 import {
   Popover,
   PopoverContent,
+  PopoverFooter,
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
@@ -244,7 +245,7 @@ export function LibraryTagFilterMenu({
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        variant="list"
+        variant="form-footer"
         aria-label="Filters"
         data-library-overlay
         onOpenAutoFocus={(event) => {
@@ -252,7 +253,7 @@ export function LibraryTagFilterMenu({
           root.current?.querySelector<HTMLElement>("[cmdk-root]")?.focus();
         }}
       >
-        <div ref={root}>
+        <div ref={root} className="p-1">
           {dimension ? (
             <Button
               variant="ghost"
@@ -303,25 +304,30 @@ export function LibraryTagFilterMenu({
             />
           )}
         </div>
-        <div className="flex items-center justify-between border-t p-1">
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={
-              !libraryTagFilterActive(filter) &&
-              (!fileTypes || fileTypes.selected === "all")
-            }
-            onClick={() => {
-              fileTypes?.onClear();
-              onChange(undefined);
-            }}
-          >
-            Clear all
-          </Button>
-          <Button size="sm" onClick={() => setOpen(false)}>
-            Done
-          </Button>
-        </div>
+        <PopoverFooter
+          leading={
+            <Button
+              type="button"
+              size="compact"
+              variant="ghost"
+              disabled={
+                !libraryTagFilterActive(filter) &&
+                (!fileTypes || fileTypes.selected === "all")
+              }
+              onClick={() => {
+                fileTypes?.onClear();
+                onChange(undefined);
+              }}
+            >
+              Clear all
+            </Button>
+          }
+          trailing={
+            <Button type="button" size="compact" onClick={() => setOpen(false)}>
+              Done
+            </Button>
+          }
+        />
       </PopoverContent>
     </Popover>
   );

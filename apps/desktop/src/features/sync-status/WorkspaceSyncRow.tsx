@@ -188,6 +188,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
     status.recovery === "service_changed" ||
     status.recovery === "cli_unavailable";
   const tryAgain = () => void run(syncApi.recover, "sync");
+  const syncNow = () => void run(syncApi.syncNow, "sync");
   const uploadingNow = first
     ? first.direction === "upload"
     : uploading && working;
@@ -252,7 +253,9 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
               ),
             busy: working,
           }
-      : undefined;
+      : recovery
+        ? undefined
+        : { label: "Sync now", onClick: syncNow, busy: working };
   const links: SyncStatusLink[] = [];
   if (
     !activeUpload &&
@@ -341,7 +344,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
           : recovery
             ? `Try ${name} again`
             : `Sync ${name} now`,
-      onClick: recovery ? tryAgain : () => void run(syncApi.syncNow, "sync"),
+      onClick: recovery ? tryAgain : syncNow,
       disabled: prerequisite,
     },
     card: {

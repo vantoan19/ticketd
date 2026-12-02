@@ -697,4 +697,38 @@ describe("Save cadence", () => {
         .textContent,
     ).toBe("Plain more");
   });
+
+  it("applies a typed address via Apply in the Link popover footer", async () => {
+    window.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+    Element.prototype.scrollIntoView ??= () => {};
+    const onChange = vi.fn();
+    render(
+      <MarkdownEditor value="Plain" onChange={onChange} chrome="session" />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Link" }));
+    const dialog = await screen.findByRole("dialog", { name: "Link" });
+    const footer = dialog.querySelector('[data-slot="popover-footer"]');
+    expect(footer?.getAttribute("data-variant")).toBe("actions");
+
+    const apply = within(dialog).getByRole("button", { name: "Apply" });
+    expect(
+      footer
+        ?.querySelector('[data-slot="popover-footer-trailing"]')
+        ?.contains(apply),
+    ).toBe(true);
+    expect(apply).toHaveProperty("disabled", true);
+
+    fireEvent.change(within(dialog).getByLabelText("Or link an address"), {
+      target: { value: "https://example.com" },
+    });
+    expect(apply).toHaveProperty("disabled", false);
+    fireEvent.click(apply);
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Link" })).toBeNull(),
+    );
+  });
 });

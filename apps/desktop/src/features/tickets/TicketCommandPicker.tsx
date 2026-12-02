@@ -6,7 +6,9 @@ import { Button } from "@/components/ui/button";
 import {
   Popover,
   PopoverAnchor,
+  PopoverBody,
   PopoverContent,
+  PopoverFooter,
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { useTicketCommands } from "@/app/use-ticket-commands";
@@ -97,6 +99,21 @@ export function TicketCommandPicker({
                 .filter((option) => option.selected)
                 .map((option) => option.value)
             : undefined;
+  const actionError = actions.error && (
+    <div className="ticket-command-custom">
+      <span role="alert">{actions.error}</span>
+      {actions.retry && (
+        <Button
+          variant="link"
+          size="xs"
+          disabled={actions.pending || actions.blocked}
+          onClick={actions.retry}
+        >
+          Retry
+        </Button>
+      )}
+    </div>
+  );
   return (
     <>
       <Popover open={open} onOpenChange={setOpen}>
@@ -115,7 +132,7 @@ export function TicketCommandPicker({
           )}
         </span>
         <PopoverContent
-          variant="constrained-list"
+          variant={custom ? "form-footer" : "constrained-list"}
           data-pin-search={scope === "Tags" || undefined}
           align="start"
           aria-label={`${scope} choices`}
@@ -137,43 +154,66 @@ export function TicketCommandPicker({
             {scope} of {ticket.reference}
           </span>
           {custom ? (
-            <div className="ticket-command-custom">
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => setCustom(false)}
-              >
-                Back to reminders
-              </Button>
-              <ReminderDateTime
-                reference={ticket.reference}
-                draft={draft}
-                occurrence={occurrence}
-                pending={actions.pending || actions.blocked}
-                past={time.past}
-                onDraft={(value) => {
-                  setDraft(value);
-                  setOccurrence("");
-                }}
-                onOccurrence={setOccurrence}
-              />
-              <Button
-                size="sm"
-                disabled={
-                  actions.pending ||
-                  actions.blocked ||
-                  time.past ||
-                  instants.length === 0 ||
-                  (instants.length > 1 && !occurrence)
+            <>
+              <PopoverBody className="grid gap-3">
+                <Button
+                  type="button"
+                  size="compact"
+                  variant="ghost"
+                  onClick={() => setCustom(false)}
+                >
+                  Back to reminders
+                </Button>
+                <ReminderDateTime
+                  reference={ticket.reference}
+                  draft={draft}
+                  occurrence={occurrence}
+                  pending={actions.pending || actions.blocked}
+                  past={time.past}
+                  onDraft={(value) => {
+                    setDraft(value);
+                    setOccurrence("");
+                  }}
+                  onOccurrence={setOccurrence}
+                />
+                {actionError}
+              </PopoverBody>
+              <PopoverFooter
+                leading={
+                  actions.due ? (
+                    <Button
+                      type="button"
+                      size="compact"
+                      variant="ghost"
+                      disabled={actions.pending || actions.blocked}
+                      onClick={() => void actions.apply("dismiss")}
+                    >
+                      Dismiss reminder
+                    </Button>
+                  ) : undefined
                 }
-                onClick={() => {
-                  const selected = time.selectForSubmit();
-                  if (selected) void actions.apply("custom", false, selected);
-                }}
-              >
-                Set reminder
-              </Button>
-            </div>
+                trailing={
+                  <Button
+                    type="button"
+                    size="compact"
+                    disabled={
+                      actions.pending ||
+                      actions.blocked ||
+                      time.past ||
+                      instants.length === 0 ||
+                      (instants.length > 1 && !occurrence)
+                    }
+                    onClick={() => {
+                      const selected = time.selectForSubmit();
+                      if (selected)
+                        void actions.apply("custom", false, selected);
+                    }}
+                  >
+                    Set reminder
+                  </Button>
+                }
+              />
+            </>
           ) : (
             <TicketPropertyChoices
               scope={scope}
@@ -211,21 +251,7 @@ export function TicketCommandPicker({
               })}
             />
           )}
-          {actions.error && (
-            <div className="ticket-command-custom">
-              <span role="alert">{actions.error}</span>
-              {actions.retry && (
-                <Button
-                  variant="link"
-                  size="xs"
-                  disabled={actions.pending || actions.blocked}
-                  onClick={actions.retry}
-                >
-                  Retry
-                </Button>
-              )}
-            </div>
-          )}
+          {!custom && actionError}
         </PopoverContent>
       </Popover>
       {actions.duplicate && (
