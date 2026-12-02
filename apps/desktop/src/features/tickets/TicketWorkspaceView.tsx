@@ -122,7 +122,12 @@ export function TicketWorkspaceView({
   const reportPlanActivity = usePlanLastLook(
     hidden || inboxMode ? "" : planScope,
   );
-  const { planView, setPlanView, scrollTop: rememberedScroll } = workspace;
+  const {
+    planView,
+    setPlanView,
+    scrollTop: rememberedScroll,
+    overviewScroll,
+  } = workspace;
   useEffect(() => {
     if (!workspace.navigation.plan) return;
     // A new Plan opens with its title in view, not where the last one scrolled.
@@ -138,10 +143,12 @@ export function TicketWorkspaceView({
       ".ticket-scroll, .plan-overview-scroll",
     );
     if (rows)
-      rows.scrollTop = rows.matches(".ticket-scroll") ? rememberedScroll() : 0;
-  }, [workspace.navigation, rememberedScroll]);
+      rows.scrollTop = rows.matches(".ticket-scroll")
+        ? rememberedScroll()
+        : overviewScroll();
+  }, [workspace.navigation, rememberedScroll, overviewScroll]);
   // A scope's list comes back to where it was left, once its rows are shown.
-  const { loading, settleScroll, boardScroll, overviewScroll } = workspace;
+  const { loading, settleScroll, boardScroll } = workspace;
   useLayoutEffect(() => {
     if (hidden) return;
     const top = settleScroll(loading);
@@ -493,7 +500,11 @@ export function TicketWorkspaceView({
               single={narrow || expanded}
               returnLabel="Inbox"
               onExpand={() => setExpanded(true)}
-              onReturn={() => triage.choose(null)}
+              onReturn={() => {
+                // Expanded returns beside the Inbox; a narrow window returns to the list.
+                if (expanded) setExpanded(false);
+                else triage.choose(null);
+              }}
               onClose={() => triage.choose(null)}
               // Read once, on mount: a Chat moved beside a ticket keeps focus on it.
               focusRequest={!chatBeside}

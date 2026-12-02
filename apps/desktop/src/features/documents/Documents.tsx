@@ -132,9 +132,12 @@ export function Documents({
   onCommandsChange,
   places,
   onOpened,
+  onDropped,
 }: {
   /** A Document is now open in the reader, however it was reached. */
   onOpened?: (id: string) => void;
+  /** The remembered Document no longer existed on return and was closed. */
+  onDropped?: () => void;
   /** Where the open Document and its scroll are kept while Documents is away. */
   places?: PlaceStore;
   onCommandsChange?: (commands: DocumentCommands | null) => void;
@@ -148,7 +151,7 @@ export function Documents({
   currentTicket: string | null;
   onOpenTicket: (reference: string) => void;
   onOpenPlan: (id: string) => void;
-  target: { id: string; key: number } | null;
+  target: { id: string | null; key: number } | null;
   onDocumentClose?: () => void;
   /** Changes when the sidebar asks for the list while a reader is open. */
   listRequest?: number;
@@ -245,6 +248,10 @@ export function Documents({
   // A Document that no longer exists when Documents is shown again closes
   // without a word.
   const activation = useRef(0);
+  const onDroppedNow = useRef(onDropped);
+  useEffect(() => {
+    onDroppedNow.current = onDropped;
+  });
   useEffect(() => {
     const open = openNow.current;
     const check = ++activation.current;
@@ -257,6 +264,7 @@ export function Documents({
         return;
       setSelected((now) => (now?.id === open.id ? null : now));
       places?.forget("documents", DOCUMENTS_PLACE_KEY);
+      onDroppedNow.current?.();
     });
   }, [active, places]);
   const readerRow = useRead(documentRowRead, selected?.id ?? skip, { active });
@@ -632,11 +640,19 @@ export function Documents({
   }, [listRequest]);
   useEffect(() => {
     const generation = openGeneration;
-    if (target) void loadReader(target.id);
+    if (!target) return;
+    if (target.id === null) {
+      generation.current++;
+      setOpening(null);
+      setSelected(null);
+      places?.forget("documents", DOCUMENTS_PLACE_KEY);
+      return;
+    }
+    void loadReader(target.id);
     return () => {
       generation.current++;
     };
-  }, [target, loadReader]);
+  }, [target, loadReader, places]);
   useEffect(() => {
     if (!active) return;
     refresh();
@@ -1869,10 +1885,12 @@ export function Documents({
           {...(openGraph ? { onOpenGraph: openGraph } : {})}
           onOpenPlan={(id) => {
             setSelected(null);
+            places?.forget("documents", DOCUMENTS_PLACE_KEY);
             onOpenPlan(id);
           }}
           onOpenTicket={(reference) => {
             setSelected(null);
+            places?.forget("documents", DOCUMENTS_PLACE_KEY);
             onOpenTicket(reference);
           }}
           onClose={() => {

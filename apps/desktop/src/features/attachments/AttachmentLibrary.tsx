@@ -328,6 +328,9 @@ function Library({
   // Files unmounts when you leave, so the place is written as the person works.
   const scrolled = useRef(start.scroll);
   const scrollRestored = useRef(false);
+  const restoringScroll = useRef(false);
+  const sawRestoreScroll = useRef(false);
+  const clampedRestore = useRef<number | null>(null);
   useEffect(() => {
     places?.remember("attachments", FILES_PLACE_KEY, {
       view,
@@ -1119,13 +1122,21 @@ function Library({
     const scroller = list.current;
     if (scrollRestored.current || !listShown || !scopeKnown || !scroller)
       return;
-    if (
-      moreRows &&
-      scroller.scrollHeight - scroller.clientHeight < scrolled.current
-    )
-      return;
+    const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if (moreRows && max < scrolled.current) return;
     scrollRestored.current = true;
-    scroller.scrollTop = scrolled.current;
+    const target = scrolled.current;
+    restoringScroll.current = true;
+    sawRestoreScroll.current = false;
+    scroller.scrollTop = target;
+    restoringScroll.current = false;
+    // In real browsers the programmatic scroll event fires asynchronously;
+    // if the browser clamped the offset, ignore that one event so the saved
+    // offset is not overwritten.
+    clampedRestore.current =
+      !sawRestoreScroll.current && scroller.scrollTop !== target
+        ? scroller.scrollTop
+        : null;
   });
   const resultCount =
     showCurrent && current.work
@@ -1310,9 +1321,19 @@ function Library({
           className="attachment-list-scroll"
           ref={list}
           onScroll={(event) => {
+            if (restoringScroll.current) {
+              sawRestoreScroll.current = true;
+              return;
+            }
+            const top = event.currentTarget.scrollTop;
+            if (clampedRestore.current !== null) {
+              const ignored = clampedRestore.current;
+              clampedRestore.current = null;
+              if (top === ignored) return;
+            }
             // Moving the list before the restore means the person took over.
             scrollRestored.current = true;
-            scrolled.current = event.currentTarget.scrollTop;
+            scrolled.current = top;
             const place = places?.recall("attachments", FILES_PLACE_KEY);
             if (place)
               places?.remember("attachments", FILES_PLACE_KEY, {

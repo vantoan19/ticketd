@@ -14,6 +14,7 @@ import type { PlaceStore } from "@/app/navigation";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { TicketWorkspaceView } from "./TicketWorkspaceView";
+import { applyBoardScroll } from "./ticket-board-scroll";
 import { useBulkEdit } from "./useBulkEdit";
 import { useTicketWorkspace } from "./useTicketWorkspace";
 
@@ -422,4 +423,167 @@ test("a jump to a ticket on a page not yet loaded loads pages until its row is l
   // A ticket no page lists ends the search and clears the request.
   act(() => void handle.workspace!.jump("T-KQ999", false));
   await waitFor(() => expect(handle.workspace!.reveal).toBeNull());
+});
+
+test("applyBoardScroll resets columns omitted from the saved snapshot to zero", () => {
+  const board = document.createElement("div");
+  board.innerHTML = `
+    <div data-board-status="Todo"><div class="board-column-body"></div></div>
+    <div data-board-status="In progress"><div class="board-column-body"></div></div>
+  `;
+  const todo = board.querySelector<HTMLElement>(
+    '[data-board-status="Todo"] .board-column-body',
+  )!;
+  const progress = board.querySelector<HTMLElement>(
+    '[data-board-status="In progress"] .board-column-body',
+  )!;
+  todo.scrollTop = 140;
+  progress.scrollTop = 80;
+
+  applyBoardScroll(board, { left: 20, columns: { Todo: 50 } });
+  expect(board.scrollLeft).toBe(20);
+  expect(todo.scrollTop).toBe(50);
+  expect(progress.scrollTop).toBe(0);
+});
+
+test("returning to a Plan Overview whose content is already loaded keeps its remembered scroll", async () => {
+  const places = store();
+  places.remember("tickets", "all:all:P-1", {
+    filters: {
+      query: "",
+      plan: plan.id,
+      status: "",
+      availability: "",
+      tags: "",
+      tagGroups: [],
+      family: "",
+      source: "all",
+    },
+    selected: null,
+    expanded: false,
+    scroll: 0,
+    planView: "overview",
+    overview: 260,
+  });
+  render(
+    <TestReads>
+      <Harness places={places} />
+    </TestReads>,
+  );
+  await waitFor(() => expect(handle.workspace?.plans).toHaveLength(1));
+  act(() => handle.workspace!.scope("all", "all", plan.id));
+  await waitFor(() =>
+    expect(document.querySelector(".plan-overview-scroll")).not.toBeNull(),
+  );
+  const overview = () =>
+    document.querySelector<HTMLElement>(".plan-overview-scroll")!;
+  await waitFor(() => expect(overview().scrollTop).toBe(260));
+
+  // Hide and show the workspace again while the Overview stays loaded.
+  act(() => handle.show!(false));
+  overview().scrollTop = 0;
+  act(() => {
+    handle.show!(true);
+    handle.workspace!.scope("all", "all", plan.id);
+  });
+  await waitFor(() => expect(overview().scrollTop).toBe(260));
+  expect(places.recall("tickets", "all:all:P-1")?.overview).toBe(260);
+});
+
+test("a ticket scope keeps its loaded page count when left and restored", async () => {
+  const many = Array.from({ length: 120 }, (_, index) => ({
+    ...ticket,
+    id: String(index + 1),
+    reference: `T-KQ${index + 1}`,
+    title: `Row ${index + 1}`,
+    plan_id: null,
+  }));
+  const base = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (command === "find_tickets_with_updates") {
+        const { filter } = args as {
+          filter: { offset: number; limit: number };
+        };
+        return many
+          .slice(filter.offset, filter.offset + filter.limit)
+          .map((item) => ({ ticket: item, latest_update: null }));
+      }
+      if (command === "count_tickets") return { ...counts, total: many.length };
+      return base(command, args);
+    },
+  );
+  const places = store();
+  render(
+    <TestReads>
+      <Harness places={places} />
+    </TestReads>,
+  );
+  await waitFor(() =>
+    expect(handle.workspace?.tickets.length).toBeGreaterThanOrEqual(50),
+  );
+  act(() => handle.workspace!.showMore());
+  await waitFor(() => expect(handle.workspace?.tickets.length).toBe(100));
+  expect(places.recall("tickets", "all:all:")?.pages).toBe(2);
+
+  // Switch to Trash, then come back to All tickets: both pages come back.
+  act(() => handle.workspace!.scope("trash"));
+  await waitFor(() => expect(handle.workspace?.trash).toBe(true));
+  act(() => handle.workspace!.scope("all"));
+  await waitFor(() => expect(handle.workspace?.tickets.length).toBe(100));
+});
+
+test("pending jump filter checks do not overwrite newer filter edits, another selection, or a later jump's reveal", async () => {
+  const tickets = [
+    { ...ticket, id: "1", reference: "T-KQ1", title: "First", plan_id: null },
+    { ...ticket, id: "2", reference: "T-KQ2", title: "Second", plan_id: null },
+  ];
+  const pendingMeta: Array<() => void> = [];
+  const base = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (command === "show_ticket") {
+        const ref = (args as { reference: string }).reference;
+        return tickets.find((item) => item.reference === ref) ?? ticket;
+      }
+      if (command === "find_tickets_with_updates") {
+        if (args?.projection === "metadata") {
+          await new Promise<void>((resolve) => pendingMeta.push(resolve));
+          return { items: [], omitted: false };
+        }
+        return tickets.map((item) => ({ ticket: item, latest_update: null }));
+      }
+      return base(command, args);
+    },
+  );
+  const places = store();
+  render(
+    <TestReads>
+      <Harness places={places} />
+    </TestReads>,
+  );
+  await waitFor(() => expect(handle.workspace?.tickets.length).toBe(2));
+  act(() => handle.workspace!.setStatus("Done"));
+  await waitFor(() => expect(handle.workspace?.status).toBe("Done"));
+
+  // Start a jump to T-KQ1, then change status to "In progress" while checks wait.
+  act(() => void handle.workspace!.jump("T-KQ1", false));
+  await waitFor(() => expect(pendingMeta.length).toBe(1));
+  act(() => handle.workspace!.setStatus("In progress"));
+  act(() => pendingMeta.shift()!());
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+  expect(handle.workspace?.status).toBe("In progress");
+
+  // Start a jump to T-KQ1, then select T-KQ2 while checks wait: filters stay untouched.
+  act(() => void handle.workspace!.jump("T-KQ1", false));
+  await waitFor(() => expect(pendingMeta.length).toBe(1));
+  act(() => handle.workspace!.setSelected("T-KQ2"));
+  act(() => pendingMeta.shift()!());
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+  expect(handle.workspace?.status).toBe("In progress");
+  expect(handle.workspace?.selected).toBe("T-KQ2");
 });

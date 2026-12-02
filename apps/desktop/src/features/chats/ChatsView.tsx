@@ -277,6 +277,7 @@ export function ChatsView({
   plans = [],
   active = true,
   beside: besideRecord,
+  besideChat,
   onBeside,
 }: {
   projects?: readonly Project[];
@@ -289,25 +290,39 @@ export function ChatsView({
    * Forward open and close it. Without `onBeside` the view keeps it itself.
    */
   beside?: string | null;
+  /** The Chat that `beside` was opened from; it never opens beside another Chat. */
+  besideChat?: string | null;
   /** A ticket opened beside the Chat ("open"), or the one beside it closed. */
-  onBeside?: (reference: string | null, how: "open" | "close") => void;
+  onBeside?: (
+    reference: string | null,
+    how: "open" | "close",
+    chatId?: string | null,
+  ) => void;
   /** Rises when New Chat is chosen elsewhere, such as the sidebar's compose menu. */
   newChatRequest?: number;
 }) {
   const [scope, setScope] = useState<Retention>("active");
   const [open, setOpen] = useState<Open>(null);
-  const takenOver = useTakenOverLine(open?.kind === "chat" ? open.id : null);
+  const openChatId = open?.kind === "chat" ? open.id : null;
+  const takenOver = useTakenOverLine(openChatId);
   const [expanded, setExpanded] = useState(false);
   // A ticket opened from a Chat's chip opens beside it; the Chat takes the
   // list's place until the ticket closes. The shell's own navigation is still
   // for the crumb back to a ticket and for Expand, which leave this view.
   const openInShell = useContext(TicketNavigation);
   const [ownBeside, setOwnBeside] = useState<string | null>(null);
-  const beside = onBeside ? (besideRecord ?? null) : ownBeside;
+  const beside = onBeside
+    ? besideRecord && (!besideChat || openChatId === besideChat)
+      ? besideRecord
+      : null
+    : ownBeside;
   const setBeside = (
     reference: string | null,
     how: "open" | "close" = "open",
-  ) => (onBeside ? onBeside(reference, how) : setOwnBeside(reference));
+  ) =>
+    onBeside
+      ? onBeside(reference, how, how === "open" ? openChatId : null)
+      : setOwnBeside(reference);
   const opener = useRef<HTMLElement | null>(null);
   const [seenRequest, setSeenRequest] = useState(0);
   /** Rises when New Chat is asked for: its message box takes focus. */
@@ -323,7 +338,7 @@ export function ChatsView({
     setScope(openRequest.request.retention);
     // The Chat may already be open with a ticket beside it, which would keep
     // the requested Chat hidden where the two do not fit.
-    setBeside(null);
+    if (!onBeside) setOwnBeside(null);
     setOpen({
       kind: "chat",
       id: openRequest.request.chat_id,
@@ -340,7 +355,7 @@ export function ChatsView({
     const request = chatRequest.request;
     if (request.kind === "open") {
       setScope(request.retention);
-      setBeside(null);
+      if (!onBeside) setOwnBeside(null);
       setOpen({
         kind: "chat",
         id: request.chatId,
@@ -386,10 +401,36 @@ export function ChatsView({
   const openKey = open?.kind === "chat" ? open.id : open?.kind;
   // The ticket belongs to the Chat it was opened from.
   const besideFor = useRef(openKey);
+  const clearedRequest = useRef({
+    open: seenOpen,
+    chat: chatRequest?.request.kind === "open" ? seenChat : 0,
+  });
   useLayoutEffect(() => {
-    if (besideFor.current === openKey) return;
-    besideFor.current = openKey;
-    setBeside(null, "close");
+    const nextChat = chatRequest?.request.kind === "open" ? seenChat : 0;
+    const requested =
+      clearedRequest.current.open !== seenOpen ||
+      clearedRequest.current.chat !== nextChat;
+    if (requested) {
+      clearedRequest.current = { open: seenOpen, chat: nextChat };
+      besideFor.current = openKey;
+      setBeside(null, "close");
+      return;
+    }
+    if (besideFor.current !== openKey) {
+      besideFor.current = openKey;
+      setBeside(null, "close");
+      return;
+    }
+    // Back can land on an earlier Chat's beside-ticket step after another Chat
+    // took the screen: drop that stale reference instead of showing it here.
+    if (
+      active &&
+      onBeside &&
+      besideRecord &&
+      besideChat &&
+      openChatId !== besideChat
+    )
+      onBeside(null, "close", null);
   });
   const stacked = useNarrowPane(workspaceRef, BESIDE_MIN_WIDTH);
   const openBeside = (reference: string) => {

@@ -280,8 +280,10 @@ function AppContent() {
   const { view, graphOrigin } = nav.place;
   const {
     local: localGraphOrigin,
+    localDependencies: graphDependencies,
     workspaceOpen: workspaceGraphOpen,
     workspaceMounted: workspaceGraphMounted,
+    workspacePlan: workspaceGraphPlan,
   } = nav.graph;
   useEffect(() => setReportedRoute(view), [view]);
   const chat = useChatFeature();
@@ -289,13 +291,13 @@ function AppContent() {
   const [seenChatOpen, setSeenChatOpen] = useState(0);
   if (chat.openRequest && chat.openRequest.n !== seenChatOpen) {
     setSeenChatOpen(chat.openRequest.n);
-    nav.goTo("chats", { graph: "leave" });
+    nav.goTo("chats");
   }
   // A Chat requested from another view brings the person to the Chats screen.
   const [seenChatRequest, setSeenChatRequest] = useState(0);
   if (chat.chatRequest && chat.chatRequest.n !== seenChatRequest) {
     setSeenChatRequest(chat.chatRequest.n);
-    nav.goTo("chats", { graph: "leave" });
+    nav.goTo("chats");
   }
   const [newChatRequest, setNewChatRequest] = useState(0);
   // Menus and popovers opened in the content panel stay inside it (P3).
@@ -482,11 +484,6 @@ function AppContent() {
       active = false;
     };
   }, []);
-  // A ticket's graph opened from its header or rail starts on its dependencies.
-  const [graphDependencies, setGraphDependencies] = useState(false);
-  const [workspaceGraphPlan, setWorkspaceGraphPlan] = useState<string | null>(
-    null,
-  );
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteReference, setPaletteReference] = useState<string | null>(null);
   const [paletteScope, setPaletteScope] = useState<TicketCommandScope | null>(
@@ -532,8 +529,9 @@ function AppContent() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+  const documentTargetKey = useRef(0);
   const [documentTarget, setDocumentTarget] = useState<{
-    id: string;
+    id: string | null;
     key: number;
   } | null>(null);
   const [creating, setCreating] = useState(false);
@@ -608,15 +606,20 @@ function AppContent() {
   useEffect(() => {
     arrive.current = (place) => {
       if (place.view === "tickets") workspace.restore(place.key, place.record);
-      // A Documents step names the Document it opened; the reader shows it again.
-      else if (
-        place.view === "documents" &&
-        place.record &&
-        // A Document already open stays as it is, with its editor and scroll.
-        nav.places.recall("documents", DOCUMENTS_PLACE_KEY)?.open !==
+      else if (place.view === "documents") {
+        // A Documents step with no record returns to the list; one with a
+        // record opens it unless the reader already shows it.
+        if (!place.record)
+          setDocumentTarget({ id: null, key: ++documentTargetKey.current });
+        else if (
+          nav.places.recall("documents", DOCUMENTS_PLACE_KEY)?.open !==
           place.record
-      )
-        setDocumentTarget({ id: place.record, key: Date.now() });
+        )
+          setDocumentTarget({
+            id: place.record,
+            key: ++documentTargetKey.current,
+          });
+      }
     };
   });
   // The ticket on screen belongs to the current step: walking a list replaces
@@ -802,7 +805,7 @@ function AppContent() {
   const openGraphTarget = (node: GraphData["nodes"][number]) => {
     nav.showGraph(null);
     if (node.kind === "document") {
-      setDocumentTarget({ id: node.id, key: Date.now() });
+      setDocumentTarget({ id: node.id, key: ++documentTargetKey.current });
       nav.openRecord("documents", { record: node.id });
     } else if (node.kind === "plan") {
       scope("all", "all", node.id);
@@ -1001,9 +1004,10 @@ function AppContent() {
           if (isWorkspaceGraph && !workspaceGraphEnabled) return;
           // A ticket's graph opened from its header or rail starts on its
           // dependencies; anything else shows all connections.
-          setGraphDependencies(options?.dependencies ?? false);
-          setWorkspaceGraphPlan(options?.workspacePlan ?? null);
-          nav.openGraph(isWorkspaceGraph ? WORKSPACE_GRAPH : id);
+          nav.openGraph(isWorkspaceGraph ? WORKSPACE_GRAPH : id, {
+            dependencies: options?.dependencies ?? false,
+            workspacePlan: options?.workspacePlan ?? null,
+          });
         }}
         settings={(page, target) => {
           const evidence =
@@ -1046,7 +1050,7 @@ function AppContent() {
             >
               <DocumentNavigation.Provider
                 value={(id, backLabel) => {
-                  setDocumentTarget({ id, key: Date.now() });
+                  setDocumentTarget({ id, key: ++documentTargetKey.current });
                   nav.openRecord("documents", {
                     record: id,
                     origin: {
@@ -1686,6 +1690,10 @@ function AppContent() {
                                           onOpened={(id) => {
                                             if (view === "documents") walk(id);
                                           }}
+                                          onDropped={() => {
+                                            if (view === "documents")
+                                              walk(null);
+                                          }}
                                           backLabel={
                                             nav.wayBack?.label ??
                                             "Back to Documents"
@@ -1743,8 +1751,9 @@ function AppContent() {
                                           }}
                                           onFocus={(id) => {
                                             // From the workspace: all connections.
-                                            setGraphDependencies(false);
-                                            nav.showGraph(id);
+                                            nav.showGraph(id, {
+                                              dependencies: false,
+                                            });
                                           }}
                                           onOpen={openGraphItem}
                                         />
@@ -1810,16 +1819,26 @@ function AppContent() {
                                             graphOrigin === null
                                           }
                                           // A ticket beside a Chat is a step of
-                                          // the window history.
+                                          // the window history, tied to that Chat.
                                           beside={
                                             view === "chats"
                                               ? nav.place.record
                                               : null
                                           }
-                                          onBeside={(reference, how) => {
+                                          besideChat={
+                                            view === "chats"
+                                              ? nav.place.key
+                                              : null
+                                          }
+                                          onBeside={(
+                                            reference,
+                                            how,
+                                            chatId,
+                                          ) => {
                                             if (view !== "chats") return;
                                             if (reference && how === "open")
                                               nav.openRecord("chats", {
+                                                ...(chatId && { key: chatId }),
                                                 record: reference,
                                               });
                                             else nav.walk(null);

@@ -127,19 +127,34 @@ export interface Place {
   record: string | null;
 }
 
+/** Options that travel with a graph on a history step. */
+export interface GraphOptions {
+  /** Local graph: show only dependencies rather than all connections. */
+  dependencies?: boolean;
+  /** Workspace graph: focus on one Plan, or null for the whole Workspace. */
+  workspacePlan?: string | null;
+}
+
 /** One step of the window's history. */
 interface Step extends Place {
   /** How a record in Documents was reached, for its way back. */
   origin?: Origin;
   /** The place a jump or link replaced, by name: "Trash". */
   from?: string;
+  /** Scope and mode of the graph shown on this step, when `graphOrigin` is set. */
+  graphOptions?: {
+    workspacePlan: string | null;
+    localDependencies: boolean;
+  };
 }
 
 /** Graphs stay mounted (hidden) once opened, so coming back restores them. */
 export interface GraphState {
   local: string | null;
+  localDependencies: boolean;
   workspaceOpen: boolean;
   workspaceMounted: boolean;
+  workspacePlan: string | null;
 }
 
 interface State {
@@ -173,8 +188,8 @@ type Action =
       record?: string;
       graph: GraphMode;
     }
-  | { type: "graph"; id: string }
-  | { type: "show"; id: string | null }
+  | { type: "graph"; id: string; options?: GraphOptions }
+  | { type: "show"; id: string | null; options?: GraphOptions }
   | { type: "close"; which: "workspace" | "local" }
   | { type: "clear" }
   | { type: "walk"; record: string | null }
@@ -188,7 +203,13 @@ const initial: State = {
   index: 0,
   used: { tickets: { key: ALL_TICKETS, record: null } },
   shown: null,
-  graph: { local: null, workspaceOpen: false, workspaceMounted: false },
+  graph: {
+    local: null,
+    localDependencies: false,
+    workspaceOpen: false,
+    workspaceMounted: false,
+    workspacePlan: null,
+  },
 };
 
 const replaceAt = (steps: Step[], at: number, step: Step) =>
@@ -215,12 +236,24 @@ const samePlace = (a: Place, b: Place) =>
   a.graphOrigin === b.graphOrigin;
 
 /** Show `id` over its view, opening the graph it names if it was not open. */
-function withGraph(graph: GraphState, id: string): GraphState {
+function withGraph(
+  graph: GraphState,
+  id: string,
+  options?: GraphOptions,
+): GraphState {
   const workspace = id === WORKSPACE_GRAPH;
   return {
     local: workspace ? graph.local : id,
+    localDependencies:
+      !workspace && options?.dependencies !== undefined
+        ? options.dependencies
+        : graph.localDependencies,
     workspaceOpen: workspace || graph.workspaceOpen,
     workspaceMounted: graph.workspaceMounted || workspace,
+    workspacePlan:
+      workspace && options?.workspacePlan !== undefined
+        ? options.workspacePlan
+        : graph.workspacePlan,
   };
 }
 
@@ -325,9 +358,18 @@ function moveTo(state: State, index: number): State {
   const step = state.steps[index];
   if (!step) return state;
   const graph = step.graphOrigin
-    ? { ...state.graph, ...withGraph(state.graph, step.graphOrigin) }
+    ? withGraph(
+        state.graph,
+        step.graphOrigin,
+        step.graphOptions && {
+          workspacePlan: step.graphOptions.workspacePlan,
+          dependencies: step.graphOptions.localDependencies,
+        },
+      )
     : state.graph;
-  return using({ ...state, index, shown: step.graphOrigin, graph });
+  // Back and Forward move the history cursor without overwriting what each
+  // destination was last used with.
+  return { ...state, index, shown: step.graphOrigin, graph };
 }
 
 function reduce(state: State, action: Action): State {
@@ -344,29 +386,53 @@ function reduce(state: State, action: Action): State {
         ...(action.from && { from: action.from }),
       });
     case "graph": {
-      const here = { ...currentOf(state), graphOrigin: action.id };
+      const graph = withGraph(state.graph, action.id, action.options);
+      const here: Step = {
+        ...currentOf(state),
+        graphOrigin: action.id,
+        graphOptions: {
+          workspacePlan: graph.workspacePlan,
+          localDependencies: graph.localDependencies,
+        },
+      };
       return {
         ...state,
         shown: action.id,
         steps: replaceAt(state.steps, state.index, here),
-        graph: withGraph(state.graph, action.id),
+        graph,
       };
     }
     case "show": {
       const local = action.id && action.id !== WORKSPACE_GRAPH;
+      const graph: GraphState = {
+        ...state.graph,
+        ...(local && { local: action.id }),
+        ...(local &&
+          action.options?.dependencies !== undefined && {
+            localDependencies: action.options.dependencies,
+          }),
+        ...(action.id === WORKSPACE_GRAPH &&
+          action.options?.workspacePlan !== undefined && {
+            workspacePlan: action.options.workspacePlan,
+          }),
+      };
       // Hiding the graph for a jump leaves the step that shows it as it was, so
       // Back returns to the graph.
       const steps = action.id
         ? replaceAt(state.steps, state.index, {
             ...currentOf(state),
             graphOrigin: action.id,
+            graphOptions: {
+              workspacePlan: graph.workspacePlan,
+              localDependencies: graph.localDependencies,
+            },
           })
         : state.steps;
       return {
         ...state,
         steps,
         shown: action.id,
-        graph: local ? { ...state.graph, local: action.id } : state.graph,
+        graph,
       };
     }
     case "close": {
@@ -467,9 +533,9 @@ export interface Navigation {
    */
   walk: (record: string | null) => void;
   /** Open a graph: a ticket's or the whole Workspace's. */
-  openGraph: (id: string) => void;
+  openGraph: (id: string, options?: GraphOptions) => void;
   /** Show a graph already open, or none. */
-  showGraph: (id: string | null) => void;
+  showGraph: (id: string | null, options?: GraphOptions) => void;
   closeGraph: (which: "workspace" | "local") => void;
   /** Run `change` so any moves it makes hide the graph rather than close it. */
   keepGraph: (change: () => void) => void;
@@ -518,8 +584,10 @@ export function useNavigation(options: NavigationOptions = {}): Navigation {
       openRecord: (view: View, options?: OpenRecordOptions) =>
         apply({ type: "open", view, graph: graphMode(), ...options }),
       walk: (record: string | null) => apply({ type: "walk", record }),
-      openGraph: (id: string) => apply({ type: "graph", id }),
-      showGraph: (id: string | null) => apply({ type: "show", id }),
+      openGraph: (id: string, options?: GraphOptions) =>
+        apply({ type: "graph", id, ...(options && { options }) }),
+      showGraph: (id: string | null, options?: GraphOptions) =>
+        apply({ type: "show", id, ...(options && { options }) }),
       closeGraph: (which: "workspace" | "local") =>
         apply({ type: "close", which }),
       keepGraph: (change: () => void) => {

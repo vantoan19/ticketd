@@ -18,11 +18,14 @@ export function readBoardScroll(board: HTMLElement): BoardScroll {
   return { left: board.scrollLeft, columns };
 }
 
-/** Scroll the Board back to where it was. */
+/** Scroll the Board back to where it was, resetting columns saved at zero. */
 export function applyBoardScroll(board: HTMLElement, scroll: BoardScroll) {
   board.scrollLeft = scroll.left;
-  for (const [status, top] of Object.entries(scroll.columns)) {
+  for (const column of board.querySelectorAll<HTMLElement>(
+    "[data-board-status]",
+  )) {
+    const status = column.dataset.boardStatus!;
     const body = bodyOf(board, status);
-    if (body) body.scrollTop = top;
+    if (body) body.scrollTop = scroll.columns[status] ?? 0;
   }
 }

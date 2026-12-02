@@ -412,3 +412,26 @@ test("a Files search that answers short waits for its rows before it scrolls bac
   await waitFor(() => expect(listScroll().scrollTop).toBe(6000));
   expect(stored.get("attachments/files")).toMatchObject({ scroll: 6000 });
 });
+
+test("a clamped Files scroll restore when no more rows exist does not overwrite the saved offset", async () => {
+  modelListLayout();
+  // Only 10 rows exist now (max scroll 700), while the saved offset is 6000.
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command !== "search_files") return bridgeDefault(command);
+    return {
+      names: Array.from({ length: 10 }, (_, index) =>
+        fileRow(`f${index}`, `trace-${index}.log`, null),
+      ),
+      homes: [],
+      names_count: 10,
+      work_count: 0,
+    };
+  });
+  const { stored, places } = memoryPlaces();
+  places.remember("attachments", "files", savedSearch);
+
+  render(<AttachmentLibrary places={places} />, { wrapper: TestReads });
+  await screen.findByRole("button", { name: "trace-0.log" });
+  expect(listScroll().scrollTop).toBe(700);
+  expect(stored.get("attachments/files")).toMatchObject({ scroll: 6000 });
+});

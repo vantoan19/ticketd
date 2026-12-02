@@ -3,7 +3,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { ALL_TICKETS } from "@/features/tickets/tickets-place";
 import { useBackLayer } from "@/lib/back-layers";
-import { useNavigation } from "./navigation";
+import { useNavigation, WORKSPACE_GRAPH } from "./navigation";
 
 // Without globals nothing unmounts by itself, and a Back layer left registered
 // would take the next test's Back.
@@ -178,4 +178,41 @@ test("Back and Forward keep the scope a destination was last used with", () => {
   expect(view(result)).toBe("inbox");
   act(() => result.current.goTo("tickets"));
   expect(result.current.place.key).toBe(READY);
+});
+
+test("Back onto an earlier ticket scope does not overwrite the last-used scope", () => {
+  const { result } = setup();
+  act(() => result.current.goTo("tickets", { key: READY }));
+  act(() => result.current.goTo("chats"));
+  act(() => result.current.back());
+  act(() => result.current.back());
+  expect(result.current.place.key).toBe(ALL_TICKETS);
+  act(() => result.current.goTo("tickets"));
+  expect(result.current.place.key).toBe(READY);
+});
+
+test("Back and Forward restore each graph step's plan scope and dependencies mode", () => {
+  const { result } = setup();
+  act(() =>
+    result.current.openGraph(WORKSPACE_GRAPH, { workspacePlan: "plan-a" }),
+  );
+  act(() => result.current.goTo("tickets", { key: READY }));
+  act(() =>
+    result.current.openGraph(WORKSPACE_GRAPH, { workspacePlan: "plan-b" }),
+  );
+  expect(result.current.graph.workspacePlan).toBe("plan-b");
+  act(() => result.current.back());
+  expect(result.current.place.graphOrigin).toBe(WORKSPACE_GRAPH);
+  expect(result.current.graph.workspacePlan).toBe("plan-a");
+  act(() => result.current.forward());
+  expect(result.current.graph.workspacePlan).toBe("plan-b");
+
+  act(() => result.current.goTo("chats"));
+  act(() => result.current.openGraph("T-1", { dependencies: true }));
+  act(() => result.current.goTo("inbox"));
+  act(() => result.current.openGraph("T-2", { dependencies: false }));
+  expect(result.current.graph.localDependencies).toBe(false);
+  act(() => result.current.back());
+  expect(result.current.place.graphOrigin).toBe("T-1");
+  expect(result.current.graph.localDependencies).toBe(true);
 });

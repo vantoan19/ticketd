@@ -318,8 +318,9 @@ export function useTicketWorkspace(
   // The same request, for the list read that decides whether to load more pages.
   const revealing = useRef<string | null>(null);
   // While a jump finds out which filters hide its ticket, no list read is final.
-  const checkingFilters = useRef(false);
+  const checkingFilters = useRef(0);
   const selectedNow = useRef<string | null>(null);
+  const filtersNow = useRef<Filters>(NO_FILTERS);
   // The filters a jump set aside for its visit: the place keeps `kept` while the
   // list shows `shown`, and `kept` returns when the ticket closes.
   const aside = useRef<{ kept: Filters; shown: Filters } | null>(null);
@@ -362,6 +363,17 @@ export function useTicketWorkspace(
   const settling = useRef(false);
   const loadStarted = useRef(false);
   const scopeKey = ticketScopeKey(navigation);
+  const shownFilters: Filters = {
+    query,
+    plan,
+    status,
+    availability,
+    tags,
+    tagGroups: groupChoices,
+    family,
+    source,
+  };
+  filtersNow.current = shownFilters;
   // The place is written as the person works, while the workspace is on screen.
   // Leaving to the Inbox clears the open ticket without touching the place.
   useEffect(() => {
@@ -387,6 +399,7 @@ export function useTicketWorkspace(
       selected,
       expanded,
       scroll: scrolled.current,
+      ...(pages > 1 && { pages }),
       planView,
       ...(planLayout && { layout: planLayout }),
       ...(parts.current.board && { board: parts.current.board }),
@@ -411,6 +424,7 @@ export function useTicketWorkspace(
     source,
     selected,
     expanded,
+    pages,
     planView,
     planLayout,
   ]);
@@ -468,6 +482,8 @@ export function useTicketWorkspace(
    */
   /** How far the scope on screen is scrolled, or was when it was left. */
   const scrollTop = useCallback(() => scrolled.current, []);
+  const boardScroll = useCallback(() => parts.current.board, []);
+  const overviewScroll = useCallback(() => parts.current.overview ?? 0, []);
   const settleScroll = useCallback((loadingNow: boolean) => {
     if (settling.current) {
       if (loadingNow) loadStarted.current = true;
@@ -504,7 +520,7 @@ export function useTicketWorkspace(
       owedReading.current = owedBy(place);
     }
   }
-  const showFilters = useCallback((filters: Filters) => {
+  const showFilters = useCallback((filters: Filters, nextPages = 1) => {
     setPlan(filters.plan);
     setStatus(filters.status);
     setAvailability(filters.availability);
@@ -513,7 +529,7 @@ export function useTicketWorkspace(
     setFamily(filters.family);
     setSourceFilter(filters.source);
     setQuery(filters.query);
-    setPages(1);
+    setPages(nextPages);
   }, []);
   // The visit ends with its ticket: the place's own filters come back.
   useEffect(() => {
@@ -647,7 +663,7 @@ export function useTicketWorkspace(
         // A jump's ticket is on a page not yet read: read on until its row is
         // listed (the list scrolls to it) or the result ends.
         const asked = revealing.current;
-        if (asked && !checkingFilters.current) {
+        if (asked && checkingFilters.current === 0) {
           const listed = result[0].some((item) => item.reference === asked);
           const more = !trash && result[0].length < (result[2]?.total ?? 0);
           if (layout === "board" || (!listed && !more)) {
@@ -1028,7 +1044,7 @@ export function useTicketWorkspace(
     setPlanLayout(place?.layout ?? null);
     setTrash(next === "trash");
     setFilter(project);
-    showFilters(filters);
+    showFilters(filters, place?.pages ?? 1);
     if (place) {
       setSelected(place.selected);
       setExpanded(place.expanded);
@@ -1107,7 +1123,7 @@ export function useTicketWorkspace(
         JSON.stringify(kept[name]) !== JSON.stringify(NO_FILTERS[name]),
     );
     if (!narrowed.length) return;
-    checkingFilters.current = true;
+    checkingFilters.current += 1;
     let hiding: (keyof Filters)[] = [];
     try {
       const { id } = await client.showTicket(reference);
@@ -1123,19 +1139,23 @@ export function useTicketWorkspace(
       hiding = found.filter((name) => name !== null);
     } catch {
       // A read that failed says nothing: the filters stay as they were.
+    } finally {
+      checkingFilters.current -= 1;
     }
-    checkingFilters.current = false;
     if (
       hiding.length > 0 &&
       visit === recall.current &&
-      selectedNow.current !== null
+      selectedNow.current === reference &&
+      JSON.stringify(filtersNow.current) === JSON.stringify(kept)
     ) {
       const shown = { ...kept };
       for (const name of hiding)
         (shown as Record<keyof Filters, unknown>)[name] = NO_FILTERS[name];
       aside.current = { kept, shown };
       showFilters(shown);
-    } else void currentRefresh.current();
+    } else if (visit === recall.current && selectedNow.current === reference) {
+      void currentRefresh.current();
+    }
   }
   /**
    * Show the place a history step names: its scope as it was left, and the
@@ -1227,8 +1247,8 @@ export function useTicketWorkspace(
     rememberBoard,
     rememberOverview,
     reading,
-    boardScroll: () => parts.current.board,
-    overviewScroll: () => parts.current.overview ?? 0,
+    boardScroll,
+    overviewScroll,
     settleScroll,
     scrollTop,
     mention,
