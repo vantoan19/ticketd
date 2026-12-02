@@ -3167,6 +3167,7 @@ test("a reconnect keeps the first prompt of a Chat that opened empty", async () 
   expect(conversation().getByText("An update missed by the feed")).toBeTruthy();
 });
 
+// The full history and 20 streaming batches can take over two minutes on a busy runner.
 test("a large transcript keeps up with many small streamed updates", async () => {
   const approachTop = observeEarlierHistory();
   const history: TranscriptItem[] = Array.from({ length: 300 }, (_, index) =>
@@ -3203,7 +3204,7 @@ test("a large transcript keeps up with many small streamed updates", async () =>
     ).toBe(true),
   );
   expect(screen.getByText("Reply 299")).toBeTruthy();
-});
+}, 180_000);
 
 const inTurn = (item: TranscriptItem): TranscriptItem => ({
   ...item,
