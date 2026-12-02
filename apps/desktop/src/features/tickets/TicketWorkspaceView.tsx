@@ -455,8 +455,11 @@ export function TicketWorkspaceView({
     setExpanded(true);
   }
   // With a ticket open beside the list, the Plan's header is that pane's first
-  // row, level with the ticket's header; otherwise it spans the whole panel.
+  // row, level with the ticket's header. In a narrow window a stacked ticket
+  // replaces the Plan and wears its own way back, so the Plan header steps
+  // aside instead of stacking above it.
   const besideList = mode === "split" && !narrow && !board;
+  const narrowTicket = Boolean(displayedSelection) && narrow && narrowDetail;
   const planHeaderState = usePlanHeaderState(scopedPlan?.id);
   const planHeader = scopedPlan && !inboxMode && (
     <PlanHeader
@@ -567,7 +570,7 @@ export function TicketWorkspaceView({
           hidden={hidden}
           data-plan={scopedPlan ? "" : undefined}
         >
-          {!besideList && planHeader}
+          {!besideList && !narrowTicket && planHeader}
           <ResizablePanelGroup
             orientation="horizontal"
             resizeTargetMinimumSize={{ fine: 8, coarse: 44 }}

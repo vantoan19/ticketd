@@ -227,9 +227,14 @@ test("a Plan header's unfinished rename survives the workspace folding to its na
       document.querySelector(".ticket-workspace")?.hasAttribute("data-narrow"),
     ).toBe(true),
   );
-  const kept = screen.getByRole("textbox", {
+  // In narrow mode the open ticket replaces the Plan, so the Plan header does
+  // not stack above it; returning to the Plan brings the header back with the
+  // unfinished rename intact.
+  expect(screen.queryByRole("textbox", { name: "Plan name" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Back to Launch" }));
+  const kept = (await screen.findByRole("textbox", {
     name: "Plan name",
-  }) as HTMLInputElement;
+  })) as HTMLInputElement;
   expect(document.querySelector(".ticket-list")?.contains(kept)).toBe(false);
   expect(kept.value).toBe("Launch, half typed");
 });

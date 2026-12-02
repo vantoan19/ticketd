@@ -692,6 +692,11 @@ async function openTicketFromList(page) {
 // Where the panes stack, the ticket replaced its origin: its header names it
 // ("← web-app"), and Back goes there. The crumb stays inside the window.
 async function stackedWayBack(page, origin) {
+  assert.equal(
+    await page.locator(".plan-header").count(),
+    0,
+    "No Plan header above a stacked ticket",
+  );
   const back = button(
     page.locator("#detail .detail-header"),
     "Back to " + origin,
