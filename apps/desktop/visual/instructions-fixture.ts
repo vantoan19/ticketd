@@ -356,7 +356,9 @@ mockIPC(
         const scoped =
           withProjects &&
           links.some(({ kind, id }) => kind === "project" && id === billing.id);
-        const choice = scoped ? projectChoice : { mode: "inherit" };
+        const choice: ProjectWorkflowGuideChoice = scoped
+          ? projectChoice
+          : { mode: "inherit" };
         const effective = guides.find(
           (guide) =>
             !guide.trashed &&
