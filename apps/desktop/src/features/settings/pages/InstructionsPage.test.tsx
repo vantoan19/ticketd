@@ -823,9 +823,7 @@ test("keeps a Workflow guide draft open if the Project is archived from another 
       name: "Open instructions for Billing",
     }),
   );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Open", exact: true }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Open$/ }));
   const editor = await screen.findByRole("textbox", { name: "Your thought" });
   fireEvent.change(editor, {
     target: { value: "Draft sent before archiving." },
