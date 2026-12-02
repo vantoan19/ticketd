@@ -1760,6 +1760,95 @@ test("Antigravity approval warnings stay with their choices when an answer needs
   ]);
 });
 
+test("an approval uses Quiet Footer Flow with Deny isolated bottom-left, Allow actions bottom-right, 1-3 shortcuts, safe ArrowUp focus, and spinner-in-key-slot retry", async () => {
+  const client = await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+      { ...approval, reason: "Allow installing the PagerDuty client?" },
+    ]),
+  );
+  const request = screen.getByRole("group", {
+    name: "Codex wants to run npm install @pagerduty/pdjs",
+  });
+  const footer = request.querySelector<HTMLElement>(
+    '[data-slot="approval-footer"]',
+  );
+  expect(footer).not.toBeNull();
+  const deny = within(footer!).getByRole("button", { name: "Deny" });
+  const session = within(footer!).getByRole("button", {
+    name: "Allow for this session",
+  });
+  const once = within(footer!).getByRole("button", { name: "Allow once" });
+
+  // Deny is isolated in the leading slot; [Allow for this session] [Allow once] sit trailing.
+  expect(within(footer!).getAllByRole("button")).toEqual([deny, session, once]);
+  expect(deny.getAttribute("data-variant")).toBe("ghost-destructive");
+  expect(session.getAttribute("data-variant")).toBe("outline");
+  expect(once.getAttribute("data-variant")).toBe("default");
+
+  // Shortcuts 1-3 stay bound to original option indices even though Deny renders first.
+  expect(once.getAttribute("aria-keyshortcuts")).toBe("1");
+  expect(session.getAttribute("aria-keyshortcuts")).toBe("2");
+  expect(deny.getAttribute("aria-keyshortcuts")).toBe("3");
+
+  // ArrowUp from an empty composer lands on the safe default (Allow once), never Deny,
+  // and ArrowDown steps through 1 -> 2 -> 3 -> composer.
+  const box = composer("Steer Codex");
+  box.focus();
+  fireEvent.keyDown(box, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(once);
+  fireEvent.keyDown(once, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(session);
+  fireEvent.keyDown(session, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(deny);
+  fireEvent.keyDown(deny, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(box);
+
+  // Pressing "2" sends Allow for this session, swaps the key slot to a spinner while pending,
+  // and keeps choices retryable on failure.
+  let rejectAnswer!: (error: Error) => void;
+  const answer = vi.spyOn(client, "answer").mockImplementationOnce(
+    () =>
+      new Promise<void>((_resolve, reject) => {
+        rejectAnswer = reject;
+      }),
+  );
+  once.focus();
+  fireEvent.keyDown(once, { key: "2" });
+  expect(answer).toHaveBeenCalledWith("c1", "req-1", { option_id: "session" });
+  const hint = session.querySelector('[data-slot="button-key-hint"]');
+  expect(hint).not.toBeNull();
+  expect(hint?.querySelector("svg")).not.toBeNull();
+
+  act(() => rejectAnswer(new Error("Disconnected")));
+  expect(await within(request).findByText("Pick again to retry.")).toBeTruthy();
+
+  // Pressing "3" denies and returns focus to the composer with post-Deny guidance.
+  fireEvent.keyDown(deny, { key: "3" });
+  expect(answer).toHaveBeenLastCalledWith("c1", "req-1", { option_id: "deny" });
+  const guidance = await screen.findByLabelText(
+    "Tell Codex what to do instead",
+  );
+  expect(document.activeElement).toBe(guidance);
+});
+
+test("multi-option Chat questions keep their vertical choice-row stack instead of an approval footer", async () => {
+  await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [question]),
+  );
+  const request = screen.getByRole("group", {
+    name: "What should the limiter do when Redis is unreachable?",
+  });
+  expect(request.querySelector('[data-slot="approval-footer"]')).toBeNull();
+  expect(
+    within(request)
+      .getAllByRole("button")
+      .map((btn) => btn.textContent),
+  ).toEqual([
+    "Fail openLet logins through and log a warning",
+    "Fail closed",
+  ]);
+});
+
 test("an expired request cannot be answered", async () => {
   await open(
     one({ id: "c1", title: "Limiter" }, [{ ...approval, state: "expired" }]),

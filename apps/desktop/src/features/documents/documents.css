@@ -357,7 +357,6 @@
   > .document-main
   > :not(
     .document-body,
-    .document-trash-notice,
     .floating-edit-position,
     .document-rail-track
   ) {
@@ -536,11 +535,7 @@
   min-width: 0;
 }
 .document-trash-notice {
-  position: absolute;
-  top: 4px;
-  right: 24px;
-  left: 24px;
-  min-height: 32px;
+  margin-bottom: 24px;
 }
 /* The end of a Document: what it belongs to, then the mentions behind one closed line. */
 .document-end {
@@ -1051,7 +1046,6 @@
   > .document-main[data-rail]
   > :not(
     .document-body,
-    .document-trash-notice,
     .floating-edit-position,
     .document-rail-track
   ) {

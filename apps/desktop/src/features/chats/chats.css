@@ -1108,6 +1108,12 @@
 .chat-picker-body > [data-slot="alert"] {
   padding-inline: 0;
 }
+.chat-picker-body
+  > [data-slot="alert"]
+  > [data-slot="alert-actions"][data-layout="footer"] {
+  margin-inline: 0;
+  padding-inline: 0;
+}
 .chat-activity:empty {
   display: none;
 }
@@ -1124,7 +1130,15 @@
   padding: 8px 12px;
 }
 .chat-activity > [data-request="approval"] {
-  padding-inline: 14px;
+  display: flex;
+  flex-direction: column;
+  max-height: 45vh;
+  padding: 0;
+}
+.chat-approval-content {
+  min-height: 0;
+  padding: 16px 20px;
+  overflow-y: auto;
 }
 [data-request="approval"] .chat-request-body {
   padding-left: 0;
@@ -1134,11 +1148,8 @@
   padding-block: 8px;
 }
 [data-request="approval"] .chat-request-reason {
+  max-width: 64ch;
   margin-top: 8px;
-}
-.chat-activity [data-request="approval"] .chat-request-buttons {
-  margin-block: 12px -12px;
-  padding-top: 0;
 }
 /* The reason and recovery share one slot, sized for either at each width. */
 .chat-approval-feedback {
@@ -1174,12 +1185,20 @@
 .chat-request-reason {
   margin-top: 4px;
 }
-.chat-request-buttons {
+/* Quiet Footer Flow for approval requests: full-bleed 1px hairline over a
+   transparent strip, isolating Deny bottom-left and Allow actions bottom-right. */
+.chat-request-footer {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: flex-start;
-  gap: 6px;
-  margin-top: 12px;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 11px 20px;
+}
+.chat-request-footer > .ui-footer-leading,
+.chat-request-footer > .ui-footer-trailing {
+  align-items: flex-start;
 }
 .chat-approval-choice {
   display: flex;
@@ -1189,16 +1208,9 @@
   min-width: 0;
 }
 .chat-approval-warning {
+  max-width: 28ch;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-}
-/* A request taller than the dock scrolls under its buttons, which stay in
-   view. The row keeps 4px of room for the buttons' focus ring (CH-27). */
-.chat-activity .chat-request-buttons {
-  position: sticky;
-  bottom: 0;
-  margin-block: 4px -12px;
-  padding-block: 8px 12px;
 }
 /* Question options: plain 40px rows with the accent hover and selected fill,
    no border and no number badge; 1–9 still pick (CH-23). */
@@ -1218,26 +1230,7 @@
   padding: 10px 12px;
 }
 .chat-request-command {
-  margin-top: 4px;
-}
-.chat-request-buttons > .chat-request-command,
-.chat-request-buttons > .chat-request-command > [data-slot="disclosure"] {
-  display: contents;
-}
-.chat-request-buttons
-  > .chat-request-command
-  > [data-slot="disclosure"]
-  > .ui-disclosure-trigger {
-  margin-left: auto;
-  min-height: 28px;
-  padding-inline: 6px;
-}
-.chat-request-buttons
-  > .chat-request-command
-  > [data-slot="disclosure"]
-  > .ui-disclosure-body {
-  flex-basis: 100%;
-  min-width: 0;
+  margin-top: 8px;
 }
 .chat-request-command-box {
   display: flex;

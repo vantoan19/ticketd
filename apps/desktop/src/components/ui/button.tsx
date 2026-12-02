@@ -15,6 +15,7 @@ const buttonVariants = cva(
         secondary: "ui-button-secondary",
         ghost: "ui-button-ghost",
         "ghost-foreground": "ui-button-ghost ui-button-ghost-foreground",
+        "ghost-destructive": "ui-button-ghost ui-button-ghost-destructive",
         attention: "ui-button-ghost ui-button-attention",
         link: "ui-button-link",
         card: "ui-button-card",

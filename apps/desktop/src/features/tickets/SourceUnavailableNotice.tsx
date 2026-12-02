@@ -1,3 +1,4 @@
+import { RefreshCw } from "lucide-react";
 import {
   Alert,
   AlertActions,
@@ -54,26 +55,38 @@ export function SourceUnavailableNotice({
           </span>
         ))}
       </AlertDescription>
-      <AlertActions>
-        {notice.canRetry !== false && (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={retrying}
-            onClick={() => void retry(true)}
-          >
-            Retry now
-          </Button>
-        )}
-        <TakeOwnership ticket={ticket} refresh={refresh} variant="outline" />
-        <SourceLink url={source.url}>Open on {name}</SourceLink>
-        {notice.canRetry !== false && retrying && (
-          <span role="status">Refreshing {name}…</span>
-        )}
-        {notice.canRetry !== false && failure && !retrying && (
-          <span role="alert">Still unavailable. {failure.sentence}</span>
-        )}
-      </AlertActions>
+      <AlertActions
+        leading={
+          <>
+            <SourceLink url={source.url}>Open on {name}</SourceLink>
+            {notice.canRetry !== false && retrying && (
+              <span role="status">Refreshing {name}…</span>
+            )}
+            {notice.canRetry !== false && failure && !retrying && (
+              <span role="alert">Still unavailable. {failure.sentence}</span>
+            )}
+          </>
+        }
+        trailing={
+          <>
+            <TakeOwnership
+              ticket={ticket}
+              refresh={refresh}
+              variant="outline"
+            />
+            {notice.canRetry !== false && (
+              <Button
+                size="sm"
+                disabled={retrying}
+                onClick={() => void retry(true)}
+              >
+                <RefreshCw aria-hidden="true" />
+                Retry now
+              </Button>
+            )}
+          </>
+        }
+      />
     </Alert>
   );
 }

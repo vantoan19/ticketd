@@ -790,6 +790,13 @@
 .ui-button-ghost-foreground {
   color: var(--foreground);
 }
+.ui-button-ghost-destructive {
+  color: var(--destructive);
+}
+.ui-button-ghost-destructive:hover {
+  color: var(--destructive);
+  background: var(--error-surface);
+}
 .ui-button-link {
   color: var(--link-foreground);
   background: transparent;
@@ -845,6 +852,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  min-width: 12px;
   border: 0;
   background: transparent;
   box-shadow: none;
@@ -860,7 +868,8 @@
   height: 12px;
 }
 .ui-button-primary .ui-button-key-hint,
-.ui-button-destructive .ui-button-key-hint {
+.ui-button-destructive .ui-button-key-hint,
+.ui-button-ghost-destructive .ui-button-key-hint {
   color: color-mix(in srgb, currentColor 75%, transparent);
 }
 .ui-button:is(:disabled, [aria-disabled="true"]) .ui-button-key-hint {
@@ -1317,6 +1326,57 @@ body:has([data-slot="dialog-overlay"])
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+/* Quiet Footer Flow (F2 Edge-to-Edge Hairline) for wide actionable notices. */
+.ui-notice:not(
+    .ui-notice-compact,
+    .ui-notice-flat,
+    .ui-notice-callout,
+    .ui-notice-floating,
+    .ui-notice-hint
+  ):has(> [data-slot="alert-actions"][data-layout="footer"]) {
+  overflow: hidden;
+  gap: 8px;
+  padding: 16px 20px 0;
+  border-radius: var(--radius-card);
+}
+.ui-notice:not(
+    .ui-notice-compact,
+    .ui-notice-flat,
+    .ui-notice-callout,
+    .ui-notice-floating,
+    .ui-notice-hint
+  ):has(> [data-slot="alert-actions"][data-layout="footer"])
+  > .ui-notice-description {
+  max-width: 64ch;
+}
+.ui-notice:not(
+    .ui-notice-compact,
+    .ui-notice-flat,
+    .ui-notice-callout,
+    .ui-notice-floating,
+    .ui-notice-hint
+  )
+  > [data-slot="alert-actions"][data-layout="footer"] {
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 8px;
+  margin-inline: -20px;
+  padding: 11px 20px;
+  background: transparent;
+  box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+.ui-notice-flat:has(> [data-slot="alert-actions"][data-layout="footer"]) {
+  padding-bottom: 0;
+}
+.ui-notice-flat > [data-slot="alert-actions"][data-layout="footer"] {
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 4px;
+  margin-inline: -16px;
+  padding: 10px 16px;
+  background: transparent;
+  box-shadow: inset 0 1px 0 var(--group-hairline);
 }
 .ui-notice-callout {
   border-radius: var(--radius-panel);
@@ -4416,10 +4476,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 .document-details dt {
   color: var(--muted-foreground);
 }
-.document-trash-notice > [data-slot="alert"] {
-  height: 32px;
-  padding: 0 8px;
-}
 
 .ui-input-title {
   padding: 0;
@@ -4616,9 +4672,9 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 }
 /* Triage shares the Card surface; its reading hierarchy sits above a Ticket. */
 .ui-card-triage {
-  background: var(--well);
+  background: var(--card);
   border-radius: var(--radius-card);
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
   font-size: var(--text-doc);
   line-height: var(--text-doc-line);
 }

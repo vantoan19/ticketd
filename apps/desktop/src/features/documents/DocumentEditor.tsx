@@ -26,6 +26,7 @@ import {
   MoreHorizontal,
   Network,
   Pin,
+  RotateCcw,
   SquarePen,
   Tag,
   Trash2,
@@ -1551,54 +1552,59 @@ function RecoveredDocumentEditor({
     <>
       {saveError}
       {external && (
-        <Alert ref={noticeRef} tabIndex={-1}>
+        <Alert ref={noticeRef} tabIndex={-1} tone="attention">
           <AlertDescription>
             Saved content changed while you were editing. Choose “Reload saved
             content” to discard your draft, or “Save my draft” to replace the
             saved content with it.
             {blockedLeaving && " Choose Reload or Save my draft first."}
           </AlertDescription>
-          <AlertActions>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                setDiscarded(draft.current);
-                saved.current = external;
-                revision.current = externalRevision.current;
-                draft.current = external;
-                pending.current = null;
-                externalRef.current = null;
-                setExternal(null);
-                setBlockedLeaving(false);
-                setTitle(external.title);
-                setSummary(external.summary);
-                setBody(external.body);
-                setSuggestion(null);
-                setFailed(false);
-                setStatus("Loaded saved content");
-                refocusEditor();
-              }}
-            >
-              Reload saved content
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                saved.current = external;
-                revision.current = externalRevision.current;
-                pending.current = null;
-                externalRef.current = null;
-                setExternal(null);
-                setBlockedLeaving(false);
-                void save();
-                refocusEditor();
-              }}
-            >
-              Save my draft
-            </Button>
-          </AlertActions>
+          <AlertActions
+            leading={
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setDiscarded(draft.current);
+                  saved.current = external;
+                  revision.current = externalRevision.current;
+                  draft.current = external;
+                  pending.current = null;
+                  externalRef.current = null;
+                  setExternal(null);
+                  setBlockedLeaving(false);
+                  setTitle(external.title);
+                  setSummary(external.summary);
+                  setBody(external.body);
+                  setSuggestion(null);
+                  setFailed(false);
+                  setStatus("Loaded saved content");
+                  refocusEditor();
+                }}
+              >
+                Reload saved content
+              </Button>
+            }
+            trailing={
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  saved.current = external;
+                  revision.current = externalRevision.current;
+                  pending.current = null;
+                  externalRef.current = null;
+                  setExternal(null);
+                  setBlockedLeaving(false);
+                  void save();
+                  refocusEditor();
+                }}
+              >
+                Save my draft
+              </Button>
+            }
+          />
         </Alert>
       )}
       {discarded && (
@@ -1995,17 +2001,21 @@ function RecoveredDocumentEditor({
         {reader && <NeedsReviewNotice kind="document" id={reader.id} />}
         {trashed && (
           <div className="document-trash-notice">
-            <Alert role="status" size="compact">
+            <Alert role="status">
               <AlertDescription>In Trash</AlertDescription>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={transitioning}
-                onClick={toggleTrash}
-              >
-                Restore
-              </Button>
+              <AlertActions
+                trailing={
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={transitioning}
+                    onClick={toggleTrash}
+                  >
+                    <RotateCcw aria-hidden="true" />
+                    Restore
+                  </Button>
+                }
+              />
             </Alert>
           </div>
         )}

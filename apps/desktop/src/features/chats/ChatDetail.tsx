@@ -224,6 +224,23 @@ export function ProblemNotice({
     harness,
   );
   const { copied, error, copy } = useCopy();
+  const leadingActions = notice.actions.filter(
+    (action): action is "help" | "copy-command" | "discard" =>
+      action === "copy-command" ||
+      action === "discard" ||
+      (action === "help" && Boolean(problem.help_url)),
+  );
+  const trailingActions = notice.actions.filter(
+    (
+      action,
+    ): action is Exclude<
+      (typeof notice.actions)[number],
+      "help" | "copy-command" | "discard"
+    > =>
+      action !== "help" && action !== "copy-command" && action !== "discard",
+  );
+  const hasFooter =
+    leadingActions.length > 0 || trailingActions.length > 0 || Boolean(error);
   return (
     <Alert tone={notice.tone} flat={flat}>
       <AlertTitle>{notice.title}</AlertTitle>
@@ -233,47 +250,75 @@ export function ProblemNotice({
           {...(problem.path && { path: problem.path })}
         />
       </AlertDescription>
-      <AlertActions>
-        {notice.actions.map((action) =>
-          action === "help" ? (
-            problem.help_url && (
-              <Button
-                key={action}
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  void workspaceClient
-                    .openLink(problem.help_url ?? "")
-                    .catch(() => {})
-                }
-              >
-                {notice.help} <ArrowUpRight aria-hidden />
-              </Button>
-            )
-          ) : action === "copy-command" ? (
-            <Button
-              key={action}
-              variant="outline"
-              size="sm"
-              onClick={() => void copy("Command", problem.command ?? "")}
-            >
-              {copied ? "Copied" : ACTION_LABEL[action]}
-            </Button>
-          ) : action === "pick-folder" ? (
-            <Fragment key={action}>{folderPicker}</Fragment>
-          ) : (
-            <Button
-              key={action}
-              variant="outline"
-              size="sm"
-              onClick={() => onAction(action)}
-            >
-              {ACTION_LABEL[action]}
-            </Button>
-          ),
-        )}
-        {error && <span className="chat-fine">{error}</span>}
-      </AlertActions>
+      {hasFooter && (
+        <AlertActions
+          leading={
+            leadingActions.length > 0 || error ? (
+              <>
+                {leadingActions.map((action) =>
+                  action === "help" ? (
+                    <Button
+                      key={action}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        void workspaceClient
+                          .openLink(problem.help_url ?? "")
+                          .catch(() => {})
+                      }
+                    >
+                      {notice.help} <ArrowUpRight aria-hidden />
+                    </Button>
+                  ) : action === "copy-command" ? (
+                    <Button
+                      key={action}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void copy("Command", problem.command ?? "")}
+                    >
+                      {copied ? "Copied" : ACTION_LABEL[action]}
+                    </Button>
+                  ) : (
+                    <Button
+                      key={action}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onAction(action)}
+                    >
+                      {ACTION_LABEL[action]}
+                    </Button>
+                  ),
+                )}
+                {error && <span className="chat-fine">{error}</span>}
+              </>
+            ) : undefined
+          }
+          trailing={
+            trailingActions.length > 0 ? (
+              <>
+                {trailingActions.map((action, index) =>
+                  action === "pick-folder" ? (
+                    <Fragment key={action}>{folderPicker}</Fragment>
+                  ) : (
+                    <Button
+                      key={action}
+                      variant={
+                        index === trailingActions.length - 1
+                          ? "default"
+                          : "outline"
+                      }
+                      size="sm"
+                      onClick={() => onAction(action)}
+                    >
+                      {ACTION_LABEL[action]}
+                    </Button>
+                  ),
+                )}
+              </>
+            ) : undefined
+          }
+        />
+      )}
     </Alert>
   );
 }

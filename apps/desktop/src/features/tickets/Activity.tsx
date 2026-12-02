@@ -898,34 +898,37 @@ function RecoveredActivity({
       onKeyDown={submitKey}
     >
       {savedBrief !== edit.original && (
-        <Alert tone="attention" size="compact" role="status">
+        <Alert tone="attention" role="status">
           <AlertDescription>
             The saved update changed while you were editing.
           </AlertDescription>
-          <AlertActions>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() =>
-                setEdit({
-                  ...edit,
-                  original: savedBrief,
-                  content: savedBrief,
-                })
-              }
-            >
-              Use saved version
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setEdit({ ...edit, original: savedBrief })}
-            >
-              Keep my draft
-            </Button>
-          </AlertActions>
+          <AlertActions
+            leading={
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  setEdit({
+                    ...edit,
+                    original: savedBrief,
+                    content: savedBrief,
+                  })
+                }
+              >
+                Use saved version
+              </Button>
+            }
+            trailing={
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setEdit({ ...edit, original: savedBrief })}
+              >
+                Keep my draft
+              </Button>
+            }
+          />
         </Alert>
       )}
       <LazyMarkdownEditor

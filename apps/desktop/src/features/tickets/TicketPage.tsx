@@ -1,3 +1,4 @@
+import { RotateCcw } from "lucide-react";
 import { Alert, AlertActions, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -349,20 +350,22 @@ export function TicketPage({
       <div className="detail-document" ref={readingColumn}>
         {/* One notice for the whole state; the header and rail keep their shape. */}
         {ticket.trashed && (
-          <Alert size="compact" role="status" className="mb-6">
+          <Alert role="status" className="mb-6">
             <AlertDescription>
               In Trash. Relationships are kept.
             </AlertDescription>
-            <AlertActions>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={trash.pending}
-                onClick={() => void trash.setTrashed(ticket.reference, false)}
-              >
-                Restore
-              </Button>
-            </AlertActions>
+            <AlertActions
+              trailing={
+                <Button
+                  size="sm"
+                  disabled={trash.pending}
+                  onClick={() => void trash.setTrashed(ticket.reference, false)}
+                >
+                  <RotateCcw aria-hidden="true" />
+                  Restore
+                </Button>
+              }
+            />
           </Alert>
         )}
         {active && (

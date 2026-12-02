@@ -15,9 +15,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Kbd } from "@/components/ui/kbd";
+import {
+  Check,
+  CheckCircle2,
+  Circle,
+  GitPullRequest,
+  MessageSquare,
+} from "lucide-react";
+import { Button, ButtonKeyHint } from "@/components/ui/button";
+import { Card, CardFooter } from "@/components/ui/card";
 import { Tooltip } from "@/components/ui/tooltip";
 import { client, type Evidence, type Ticket } from "@/lib/api/client";
 import { useTicket, useTicketChanged } from "./open-ticket";
@@ -333,6 +339,11 @@ export function InboxTriageCard() {
       : isReminder
         ? "Clear reminder"
         : "Mark read";
+  const hasEvidence =
+    evidenceState?.reference === reference &&
+    (evidenceState.error !== null || evidenceState.items.length > 0);
+  const primaryShortcut = chat ? "inbox-open" : "inbox-primary";
+  const PrimaryIcon = chat ? MessageSquare : Check;
   return (
     <div
       className="inbox-triage-document"
@@ -366,102 +377,79 @@ export function InboxTriageCard() {
           ) : (
             <Skeleton className="mt-2 h-12 w-full" />
           )}
-          <div className="inbox-triage-evidence" data-slot="triage-evidence">
-            {evidenceState?.reference === reference && evidenceState.error ? (
-              <>
-                <span>{evidenceState.error.title}</span>
-                <Button
-                  variant="link"
-                  size="inline"
-                  onClick={() => setEvidenceAttempt((n) => n + 1)}
-                >
-                  Retry
-                </Button>
-              </>
-            ) : (
-              evidenceState?.reference === reference &&
-              evidenceState.items.map((item) => (
-                <Tooltip key={item.id} content={`${item.name}: ${item.value}`}>
-                  <span>
-                    {item.kind === "pull_request" ? (
-                      <Button
-                        variant="link"
-                        size="inline"
-                        onClick={() =>
-                          void workspaceClient
-                            .openLink(item.value)
-                            .catch((reason: unknown) =>
-                              setEvidenceState({
-                                reference,
-                                items: evidenceState.items,
-                                error: describeFailure(
-                                  reason,
-                                  "open the evidence",
-                                ),
-                              }),
-                            )
-                        }
-                      >
-                        {item.name || item.value}
-                      </Button>
-                    ) : (
-                      `${item.name}: ${item.value}`
-                    )}
-                  </span>
-                </Tooltip>
-              ))
-            )}
-          </div>
+          {hasEvidence && (
+            <div className="inbox-triage-evidence" data-slot="triage-evidence">
+              {evidenceState.error ? (
+                <>
+                  <span>{evidenceState.error.title}</span>
+                  <Button
+                    variant="link"
+                    size="inline"
+                    onClick={() => setEvidenceAttempt((n) => n + 1)}
+                  >
+                    Retry
+                  </Button>
+                </>
+              ) : (
+                evidenceState.items.map((item) => (
+                  <Tooltip
+                    key={item.id}
+                    content={`${item.name}: ${item.value}`}
+                  >
+                    <span className="inbox-triage-evidence-item">
+                      {item.kind === "pull_request" ? (
+                        <>
+                          <GitPullRequest
+                            className="size-3.5 shrink-0 text-icon-positive"
+                            aria-hidden="true"
+                          />
+                          <Button
+                            variant="link"
+                            size="inline"
+                            onClick={() =>
+                              void workspaceClient
+                                .openLink(item.value)
+                                .catch((reason: unknown) =>
+                                  setEvidenceState({
+                                    reference: reference ?? "",
+                                    items: evidenceState.items,
+                                    error: describeFailure(
+                                      reason,
+                                      "open the evidence",
+                                    ),
+                                  }),
+                                )
+                            }
+                          >
+                            {item.name || item.value}
+                          </Button>
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle2
+                            className="size-3.5 shrink-0 text-icon-positive"
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">
+                            {`${item.name}: ${item.value}`}
+                          </span>
+                        </>
+                      )}
+                    </span>
+                  </Tooltip>
+                ))
+              )}
+            </div>
+          )}
           {ticketReason && (
             <p className="inbox-triage-reason" data-slot="triage-reason">
               {ticketReason}
             </p>
           )}
-          <div className="inbox-triage-actions">
-            <Tooltip
-              content={primaryReason ?? primaryLabel}
-              shortcut={shortcutLabel(chat ? "inbox-open" : "inbox-primary")}
-            >
-              <span>
-                <Button
-                  size="compact"
-                  aria-keyshortcuts={ariaKeyShortcuts(
-                    chat ? "inbox-open" : "inbox-primary",
-                  )}
-                  disabled={pending || !!primaryReason}
-                  onClick={primary}
-                >
-                  {pending ? "Saving…" : primaryLabel}
-                  <Kbd>
-                    {shortcutLabel(chat ? "inbox-open" : "inbox-primary")}
-                  </Kbd>
-                </Button>
-              </span>
-            </Tooltip>
-            <Tooltip
-              content={ticketReason ?? "Reply on this Ticket"}
-              shortcut={shortcutLabel("inbox-reply")}
-            >
-              <span>
-                <Button
-                  variant="outline"
-                  size="compact"
-                  disabled={!!ticketReason || pending}
-                  aria-keyshortcuts={ariaKeyShortcuts("inbox-reply")}
-                  onClick={reply}
-                >
-                  Reply<Kbd>{shortcutLabel("inbox-reply")}</Kbd>
-                </Button>
-              </span>
-            </Tooltip>
-            <Snooze
-              entry={{ reference: reference ?? "Chat" }}
-              openRequest={snoozeRequest}
-              snooze={remind}
-              label={isReminder ? "Snooze" : "Remind me"}
-              disabled={!!reminderReason || pending}
-            />
-            <span className="inbox-triage-spacer" />
+        </div>
+        <CardFooter
+          size="wide"
+          leading={
             <Tooltip
               content={blocked ?? (read ? "Mark unread" : "Mark read")}
               shortcut={shortcutLabel("inbox-read")}
@@ -474,13 +462,69 @@ export function InboxTriageCard() {
                   aria-keyshortcuts={ariaKeyShortcuts("inbox-read")}
                   onClick={() => mark(!read)}
                 >
+                  {read ? (
+                    <Circle aria-hidden="true" />
+                  ) : (
+                    <Check aria-hidden="true" />
+                  )}
                   {read ? "Mark unread" : "Mark read"}
-                  <Kbd>{shortcutLabel("inbox-read")}</Kbd>
+                  <ButtonKeyHint>{shortcutLabel("inbox-read")}</ButtonKeyHint>
                 </Button>
               </span>
             </Tooltip>
-          </div>
-        </div>
+          }
+          trailing={
+            <>
+              <Snooze
+                entry={{ reference: reference ?? "Chat" }}
+                openRequest={snoozeRequest}
+                snooze={remind}
+                label={isReminder ? "Snooze" : "Remind me"}
+                disabled={!!reminderReason || pending}
+                disabledReason={reminderReason}
+              />
+              <Tooltip
+                content={ticketReason ?? "Reply on this Ticket"}
+                shortcut={shortcutLabel("inbox-reply")}
+              >
+                <span>
+                  <Button
+                    variant="outline"
+                    size="compact"
+                    disabled={!!ticketReason || pending}
+                    aria-keyshortcuts={ariaKeyShortcuts("inbox-reply")}
+                    onClick={reply}
+                  >
+                    <MessageSquare aria-hidden="true" />
+                    Reply
+                    <ButtonKeyHint>
+                      {shortcutLabel("inbox-reply")}
+                    </ButtonKeyHint>
+                  </Button>
+                </span>
+              </Tooltip>
+              <Tooltip
+                content={primaryReason ?? primaryLabel}
+                shortcut={shortcutLabel(primaryShortcut)}
+              >
+                <span>
+                  <Button
+                    size="compact"
+                    aria-keyshortcuts={ariaKeyShortcuts(primaryShortcut)}
+                    disabled={pending || !!primaryReason}
+                    onClick={primary}
+                  >
+                    <PrimaryIcon aria-hidden="true" />
+                    {pending ? "Saving…" : primaryLabel}
+                    <ButtonKeyHint>
+                      {shortcutLabel(primaryShortcut)}
+                    </ButtonKeyHint>
+                  </Button>
+                </span>
+              </Tooltip>
+            </>
+          }
+        />
       </Card>
     </div>
   );
