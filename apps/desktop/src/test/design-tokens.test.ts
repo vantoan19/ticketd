@@ -270,3 +270,92 @@ it("reduced motion zeroes every duration token, including previews", () => {
   for (const token of durations) expect(reduced).toContain(`${token}: 0ms;`);
   expect(reduced).toContain("animation: none !important");
 });
+
+function parseTokenBlock(
+  css: string,
+  selectorMarker: string,
+): Map<string, string> {
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const start = stripped.indexOf(selectorMarker);
+  expect(start, `missing selector block ${selectorMarker}`).toBeGreaterThan(-1);
+  const open = stripped.indexOf("{", start);
+  const close = stripped.indexOf("}", open);
+  const body = stripped.slice(open + 1, close);
+  const tokens = new Map<string, string>();
+  for (const match of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
+    const [, name = "", value = ""] = match;
+    tokens.set(name.trim(), value.trim());
+  }
+  return tokens;
+}
+
+function resolveHex(
+  tokenName: string,
+  tokens: Map<string, string>,
+  fallback?: Map<string, string>,
+  seen = new Set<string>(),
+): string {
+  expect(seen.has(tokenName), `cycle resolving ${tokenName}`).toBe(false);
+  seen.add(tokenName);
+  const raw = tokens.get(tokenName) ?? fallback?.get(tokenName);
+  expect(raw, `missing token ${tokenName}`).toBeDefined();
+  const varMatch = /^var\(\s*(--[\w-]+)\s*\)$/.exec(raw ?? "");
+  if (varMatch?.[1]) return resolveHex(varMatch[1], tokens, fallback, seen);
+  const hex = (raw ?? "").trim().toLowerCase();
+  expect(hex, `${tokenName} must resolve to a 3- or 6-digit hex`).toMatch(
+    /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/,
+  );
+  if (hex.length === 4) {
+    const r = hex[1] ?? "0";
+    const g = hex[2] ?? "0";
+    const b = hex[3] ?? "0";
+    return `#${r}${r}${g}${g}${b}${b}`;
+  }
+  return hex;
+}
+
+function relativeLuminance(hex: string): number {
+  const channels = [1, 3, 5].map((offset) => {
+    const srgb = parseInt(hex.slice(offset, offset + 2), 16) / 255;
+    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  });
+  const [r = 0, g = 0, b = 0] = channels;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(foregroundHex: string, backgroundHex: string): number {
+  const l1 = relativeLuminance(foregroundHex);
+  const l2 = relativeLuminance(backgroundHex);
+  const [lighter, darker] = l1 >= l2 ? [l1, l2] : [l2, l1];
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+it("semantic icon ink tokens meet WCAG contrast across card, surface, popover, and recessed in both themes", () => {
+  const css = readFileSync(join(srcDir, "styles.css"), "utf8");
+  const light = parseTokenBlock(css, "[data-theme-preview] {");
+  const dark = parseTokenBlock(css, '[data-theme-preview="dark"] {');
+  const themeInline = parseTokenBlock(css, "@theme inline");
+
+  expect(themeInline.get("--color-icon-positive")).toBe("var(--icon-positive)");
+  expect(themeInline.get("--color-icon-caution")).toBe("var(--icon-caution)");
+
+  const surfaces = ["--card", "--surface", "--popover", "--recessed"] as const;
+  const icons = ["--icon-positive", "--icon-caution"] as const;
+
+  for (const icon of icons) {
+    const lightInk = resolveHex(icon, light);
+    const darkInk = resolveHex(icon, dark);
+    for (const surface of surfaces) {
+      const lightBg = resolveHex(surface, light);
+      const darkBg = resolveHex(surface, dark, light);
+      expect(
+        contrastRatio(lightInk, lightBg),
+        `light ${icon} (${lightInk}) on ${surface} (${lightBg})`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(darkInk, darkBg),
+        `dark ${icon} (${darkInk}) on ${surface} (${darkBg})`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+});

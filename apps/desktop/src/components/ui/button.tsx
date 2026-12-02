@@ -22,12 +22,14 @@ const buttonVariants = cva(
       size: {
         default: "h-10 px-4",
         xs: "h-8 px-2",
-        compact: "h-7 gap-1.5 px-2.5",
-        "compact-caption": "ui-button-compact-caption h-7 gap-1.5 px-2.5",
+        compact: "h-7 gap-1.5 px-2.5 [&_svg]:size-3.5",
+        "compact-caption":
+          "ui-button-compact-caption h-7 gap-1.5 px-2.5 [&_svg]:size-3.5",
         "compact-wrap":
-          "h-auto min-h-7 max-w-full gap-1.5 px-2.5 py-1 whitespace-normal wrap-anywhere text-start",
-        "compact-responsive": "ui-button-compact-responsive h-7 gap-1.5 px-2.5",
-        sm: "h-8 px-3",
+          "h-auto min-h-7 max-w-full gap-1.5 px-2.5 py-1 whitespace-normal wrap-anywhere text-start [&_svg]:size-3.5",
+        "compact-responsive":
+          "ui-button-compact-responsive h-7 gap-1.5 px-2.5 [&_svg]:size-3.5",
+        sm: "h-8 px-3 [&_svg]:size-3.5",
         lg: "h-12 px-6",
         icon: "size-10",
         "icon-xs": "size-8",
@@ -127,4 +129,26 @@ function Button({
   );
 }
 
-export { Button };
+/**
+ * Subtle inline monospace shortcut hint inside an action button (for example
+ * `E`, `R`, `H`, `1`, `2`, `3`, `⌘↵`), rendered without a keycap box.
+ * Defaults to `aria-hidden="true"` so it never pollutes the button's
+ * accessible name; pair with `aria-keyshortcuts` on the button when a live
+ * shortcut is bound.
+ */
+function ButtonKeyHint({
+  className,
+  "aria-hidden": ariaHidden = true,
+  ...props
+}: React.ComponentProps<"kbd">) {
+  return (
+    <kbd
+      data-slot="button-key-hint"
+      aria-hidden={ariaHidden}
+      className={cn("ui-button-key-hint", className)}
+      {...props}
+    />
+  );
+}
+
+export { Button, ButtonKeyHint };

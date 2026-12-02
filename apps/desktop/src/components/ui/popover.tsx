@@ -134,3 +134,7 @@ export {
   PopoverTitle,
   PopoverDescription,
 };
+export {
+  PopoverFooter,
+  PopoverFooterRow,
+} from "@/components/ui/popover-footer";

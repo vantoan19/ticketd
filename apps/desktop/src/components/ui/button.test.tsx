@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonKeyHint } from "@/components/ui/button";
 
 afterEach(cleanup);
 
@@ -66,4 +66,63 @@ test("a caller's ref cleanup runs on unmount, and a ref without one still gets n
   expect(object.current).not.toBeNull();
   third.unmount();
   expect(object.current).toBeNull();
+});
+
+test("ButtonKeyHint renders a subtle inline hint without polluting the button's accessible name", () => {
+  render(
+    <Button size="compact" aria-keyshortcuts="e">
+      Move to Done
+      <ButtonKeyHint>E</ButtonKeyHint>
+    </Button>,
+  );
+  const button = screen.getByRole("button", { name: "Move to Done" });
+  const hint = button.querySelector("kbd");
+  expect(hint).not.toBeNull();
+  expect(hint?.textContent).toBe("E");
+  expect(hint?.getAttribute("aria-hidden")).toBe("true");
+  expect(hint?.getAttribute("data-slot")).toBe("button-key-hint");
+});
+
+test("ButtonKeyHint allows overriding aria-hidden when explicitly requested", () => {
+  render(<ButtonKeyHint aria-hidden={false}>⌘↵</ButtonKeyHint>);
+  const hint = screen.getByText("⌘↵");
+  expect(hint.tagName).toBe("KBD");
+  expect(hint.getAttribute("aria-hidden")).toBe("false");
+});
+
+test("compact and sm buttons size icons to 14px while default and icon-only buttons keep 16px", () => {
+  const { rerender } = render(
+    <Button size="compact">
+      <svg aria-hidden="true" />
+      Save
+    </Button>,
+  );
+  for (const size of [
+    "compact",
+    "compact-caption",
+    "compact-wrap",
+    "compact-responsive",
+    "sm",
+  ] as const) {
+    rerender(
+      <Button size={size}>
+        <svg aria-hidden="true" />
+        Save
+      </Button>,
+    );
+    const button = screen.getByRole("button", { name: "Save" });
+    expect(button.className, size).toContain("[&_svg]:size-3.5");
+    expect(button.className, size).not.toContain("[&_svg]:size-4");
+  }
+
+  for (const size of ["default", "icon-compact", "icon-sm"] as const) {
+    rerender(
+      <Button size={size} aria-label="Action">
+        <svg aria-hidden="true" />
+      </Button>,
+    );
+    const button = screen.getByRole("button", { name: "Action" });
+    expect(button.className, size).toContain("[&_svg]:size-4");
+    expect(button.className, size).not.toContain("[&_svg]:size-3.5");
+  }
 });

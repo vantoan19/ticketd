@@ -58,24 +58,71 @@ function CardBody({ className, asChild = false, ...props }: Props) {
     />
   );
 }
-/** A recessed strip for the card's explanation or actions. */
+function hasSlotContent(node: React.ReactNode): boolean {
+  return node !== undefined && node !== null && node !== false;
+}
+
+/**
+ * Transparent Edge-to-Edge Hairline footer strip (`1px --group-hairline`).
+ * Pass `leading` (bottom-left) and/or `trailing` (bottom-right) for the shared
+ * F2 action layout, or plain `children` for simple metadata/summary text.
+ */
 function CardFooter({
   className,
   asChild = false,
   variant = "default",
+  size = "compact",
+  leading,
+  trailing,
+  children,
   ...props
-}: Props & { variant?: "default" | "summary" }) {
+}: Props & {
+  variant?: "default" | "summary";
+  /** `compact` (10px 16px) for compact/summary cards; `wide` (11px 20px) for wide actionable cards. */
+  size?: "compact" | "wide";
+  /** Optional bottom-left slot for quiet utilities, links, switches, or isolated destructive escapes. */
+  leading?: React.ReactNode;
+  /** Optional bottom-right slot for secondary and primary commit actions. */
+  trailing?: React.ReactNode;
+}) {
   const Comp = asChild ? Slot.Root : "div";
+  const hasSlotProp = leading !== undefined || trailing !== undefined;
+  const hasLeading = hasSlotContent(leading);
+  const trailingContent = trailing !== undefined ? trailing : children;
+  const hasTrailing = hasSlotContent(trailingContent);
+
   return (
     <Comp
       data-slot="card-footer"
+      data-variant={variant}
+      data-size={size}
       className={cn(
         "ui-card-footer",
         variant === "summary" && "ui-card-footer-summary",
         className,
       )}
       {...props}
-    />
+    >
+      {!asChild && hasSlotProp ? (
+        <>
+          {hasLeading && (
+            <div data-slot="card-footer-leading" className="ui-footer-leading">
+              {leading}
+            </div>
+          )}
+          {hasTrailing && (
+            <div
+              data-slot="card-footer-trailing"
+              className="ui-footer-trailing"
+            >
+              {trailingContent}
+            </div>
+          )}
+        </>
+      ) : (
+        children
+      )}
+    </Comp>
   );
 }
 

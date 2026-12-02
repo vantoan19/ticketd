@@ -227,6 +227,10 @@
   --status-blocked: #ff990a;
   --status-unread: #0062d1;
   --status-neutral: var(--disabled-foreground);
+  /* WCAG-safe semantic icon ink roles (Paper & Dot, DESIGN.md section 2).
+     Raw --status-blocked stays strictly for StatusDot fills. */
+  --icon-positive: #18794e;
+  --icon-caution: #a15200;
   /* Indicator colors beyond the status set: Taken over and If, Change ticket,
      Notify me (DESIGN.md section 2). */
   --violet: #7820bc;
@@ -550,6 +554,8 @@
   --status-blocked: #ff990a;
   --status-unread: #0062d1;
   --status-neutral: var(--disabled-foreground);
+  --icon-positive: #5cd675;
+  --icon-caution: #f5b14c;
   --violet: #bf89ec;
   --teal: #45dec5;
   --pink: #ea3e83;
@@ -587,6 +593,8 @@
   --color-status-blocked: var(--status-blocked);
   --color-status-unread: var(--status-unread);
   --color-status-neutral: var(--status-neutral);
+  --color-icon-positive: var(--icon-positive);
+  --color-icon-caution: var(--icon-caution);
   --color-violet: var(--violet);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
@@ -831,6 +839,32 @@
 .ui-button[data-readonly]:disabled,
 .ui-select[data-readonly]:disabled {
   opacity: 1;
+}
+/* Subtle inline monospace shortcut hint inside action buttons (DESIGN.md sections 3 & 11). */
+.ui-button-key-hint {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--disabled-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-weight: 400;
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+}
+.ui-button-key-hint svg {
+  width: 12px;
+  height: 12px;
+}
+.ui-button-primary .ui-button-key-hint,
+.ui-button-destructive .ui-button-key-hint {
+  color: color-mix(in srgb, currentColor 75%, transparent);
+}
+.ui-button:is(:disabled, [aria-disabled="true"]) .ui-button-key-hint {
+  color: inherit;
 }
 .ui-input,
 .ui-select {
@@ -1527,7 +1561,7 @@ body:has([data-slot="dialog-overlay"])
   line-height: var(--text-caption-line);
 }
 
-/* Card: surface, header band, body and recessed footer. */
+/* Card: surface, header band, body and transparent hairline footer. */
 .ui-card {
   overflow: hidden;
   border-radius: var(--radius-panel);
@@ -1578,12 +1612,37 @@ body:has([data-slot="dialog-overlay"])
   line-height: var(--text-ui-line);
 }
 .ui-card-footer {
-  padding: 12px 16px;
-  background: var(--recessed);
-  box-shadow: inset 0 1px 0 0 var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 16px;
+  background: transparent;
+  box-shadow: inset 0 1px 0 var(--group-hairline);
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
+}
+.ui-card-footer[data-size="wide"] {
+  padding: 11px 20px;
+}
+
+/* Shared F2 Edge-to-Edge Hairline footer slot layout for CardFooter and PopoverFooter. */
+.ui-footer-leading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ui-footer-trailing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-inline-start: auto;
 }
 
 /* Timeline: one 2px line behind the badges and cards of an activity list. */
@@ -4083,9 +4142,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 }
 
 .ui-card-footer-summary {
-  border-top: 1px solid var(--group-hairline);
-  background: transparent;
-  box-shadow: none;
   color: inherit;
   font-size: inherit;
   line-height: inherit;

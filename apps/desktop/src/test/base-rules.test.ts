@@ -94,3 +94,64 @@ it("the settings page keeps its scrollbar gutter, so a longer page does not shif
   // track keeps the column from moving 5px between a short and a long page.
   expect(page).toMatch(/overflow-y:\s*scroll/);
 });
+
+it("inline button key hints stay boxless, monospace, caption-sized, and tint on filled buttons", () => {
+  const hint = rules.find((rule) =>
+    rule.selectors.includes(".ui-button-key-hint"),
+  );
+  expect(hint?.body).toContain("font-family: var(--font-mono)");
+  expect(hint?.body).toContain("font-size: var(--text-caption)");
+  expect(hint?.body).toContain("background: transparent");
+  expect(hint?.body).toContain("box-shadow: none");
+
+  const filled = rules.find(
+    (rule) =>
+      rule.selectors.includes(".ui-button-primary .ui-button-key-hint") &&
+      rule.selectors.includes(".ui-button-destructive .ui-button-key-hint"),
+  );
+  expect(filled?.body).toContain("currentColor");
+});
+
+it("CardFooter uses the transparent F2 Edge-to-Edge Hairline footer contract", () => {
+  const footer = rules.find((rule) =>
+    rule.selectors.includes(".ui-card-footer"),
+  );
+  expect(footer?.body).toContain("background: transparent");
+  expect(footer?.body).toContain("inset 0 1px 0 var(--group-hairline)");
+  expect(footer?.body).toContain("padding: 10px 16px");
+
+  const wide = rules.find((rule) =>
+    rule.selectors.includes('.ui-card-footer[data-size="wide"]'),
+  );
+  expect(wide?.body).toContain("padding: 11px 20px");
+
+  const trailing = rules.find((rule) =>
+    rule.selectors.includes(".ui-footer-trailing"),
+  );
+  expect(trailing?.body).toContain("margin-inline-start: auto");
+});
+
+it("PopoverFooter uses the transparent F2 Edge-to-Edge Hairline contract for actions", () => {
+  const popoverCss = readFileSync(
+    join(__dirname, "..", "components", "ui", "popover-footer.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  const popoverRules = [...popoverCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
+    (match) => ({
+      selectors: selectorList(match[1] ?? ""),
+      body: match[2] ?? "",
+    }),
+  );
+
+  const base = popoverRules.find((rule) =>
+    rule.selectors.includes(".ui-popover-footer"),
+  );
+  expect(base?.body).toContain("background: transparent");
+  expect(base?.body).toContain("inset 0 1px 0 var(--group-hairline)");
+
+  const actions = popoverRules.find((rule) =>
+    rule.selectors.includes('.ui-popover-footer[data-variant="actions"]'),
+  );
+  expect(actions?.body).toContain("flex-direction: row");
+  expect(actions?.body).toContain("padding: 10px 16px");
+});
