@@ -1477,7 +1477,8 @@ fn effective_workflow_guide_and_topic_resolution_follow_the_precedence_matrix() 
 fn archived_projects_keep_instructions_read_only_until_reactivated() {
     use ticketd_core::{
         DocumentPatch, Error, InstructionMode, InstructionTarget, InstructionTopic,
-        ProjectWorkflowGuideChoice, RecordKind,
+        ProjectWorkflowGuideChoice, RecordKind, TagCollection, TicketTagMove,
+        TicketTagMoveDestination,
     };
 
     let dir = tempfile::tempdir().unwrap();
@@ -1533,6 +1534,28 @@ fn archived_projects_keep_instructions_read_only_until_reactivated() {
             topic: InstructionTopic::Tickets,
         })
         .unwrap()
+        .unwrap();
+    let group = workspace.create_ticket_tag_group("Area", &[]).unwrap();
+    let group_tag = workspace
+        .add_ticket_tag_to_group(&group.id, "operations")
+        .unwrap();
+    let change = TicketTagMove {
+        destination: TicketTagMoveDestination::Scope {
+            id: group.id.clone(),
+            scope: [TagCollection::Documents].into_iter().collect(),
+        },
+        tags: vec![],
+    };
+    let preview = workspace.preview_ticket_tag_move(&change).unwrap();
+    workspace
+        .write(
+            Some("scope-area-to-documents"),
+            WriteRequest::ApplyTicketTagMove {
+                change,
+                basis: preview.basis,
+                choices: vec![],
+            },
+        )
         .unwrap();
 
     workspace.set_project_archived(&project.id, true).unwrap();
@@ -1633,9 +1656,19 @@ fn archived_projects_keep_instructions_read_only_until_reactivated() {
         workspace.set_document_tag(&live_doc.id, "ops", true),
         Err(Error::ProjectArchived(_))
     ));
+    assert!(matches!(
+        workspace.set_document_tag_group_value(&live_doc.id, &group.id, None, Some(&group_tag.id)),
+        Err(Error::ProjectArchived(_))
+    ));
 
     // Reactivating restores full writability.
     workspace.set_project_archived(&project.id, false).unwrap();
+    assert_eq!(
+        workspace
+            .set_document_tag_group_value(&live_doc.id, &group.id, None, Some(&group_tag.id))
+            .unwrap(),
+        vec![group_tag.name]
+    );
     workspace
         .set_project_topic_mode(
             &project.id,

@@ -722,14 +722,17 @@ impl Workspace {
     }
 
     pub fn keep_document(&mut self, id: &str) -> Result<Document, Error> {
-        let doc = self.show_document(id)?;
-        ensure_document_project_active(&self.connection, &doc)?;
-        if doc.trashed {
-            return Err(Error::DocumentTrashed(id.to_owned()));
-        }
-        self.connection
-            .execute("UPDATE documents SET kept = 1 WHERE id = ?1", [id])?;
-        self.show_document(id)
+        self.in_write_scope(|workspace| {
+            let doc = workspace.show_document(id)?;
+            ensure_document_project_active(&workspace.connection, &doc)?;
+            if doc.trashed {
+                return Err(Error::DocumentTrashed(id.to_owned()));
+            }
+            workspace
+                .connection
+                .execute("UPDATE documents SET kept = 1 WHERE id = ?1", [id])?;
+            workspace.show_document(id)
+        })
     }
 
     pub fn set_document_pin(&mut self, id: &str, pinned: bool) -> Result<(), Error> {
@@ -870,7 +873,7 @@ impl Workspace {
     }
 }
 
-fn ensure_document_project_active(
+pub(crate) fn ensure_document_project_active(
     connection: &rusqlite::Connection,
     document: &Document,
 ) -> Result<(), Error> {
