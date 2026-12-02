@@ -643,7 +643,6 @@ function Conversation({
   const [answered, setAnswered] = useState<{
     id: string;
     origin: Element | null;
-    denied: boolean;
   } | null>(null);
   const handledAnswer = useRef<typeof answered>(null);
   useLayoutEffect(() => {
@@ -664,7 +663,7 @@ function Conversation({
       !request?.contains(active)
     )
       return;
-    if (answered.denied || !onRequestsAnswered) {
+    if (!onRequestsAnswered) {
       messageBox.current?.focus();
     } else if (pending.length) {
       dock.current?.querySelector<HTMLElement>(".chat-request-title")?.focus();
@@ -1207,12 +1206,8 @@ function Conversation({
                   composerQuestion={answering ? question?.id : undefined}
                   answerDraft={pending[0] && answerDrafts.get(pending[0].id)}
                   questionDrafts={questionDrafts}
-                  onAnswered={(requestId, response, origin) =>
-                    setAnswered({
-                      id: requestId,
-                      origin,
-                      denied: deniedChoice(requestId, response),
-                    })
+                  onAnswered={(requestId, origin) =>
+                    setAnswered({ id: requestId, origin })
                   }
                   onLeave={() => messageBox.current?.focus()}
                   onSendNow={(queuedId) =>

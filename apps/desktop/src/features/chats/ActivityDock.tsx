@@ -125,11 +125,7 @@ function Request({
   answerDraft?: AnswerDraft | undefined;
   questionDrafts: QuestionDrafts;
   /** Successful answers can return to the view that opened the Chat. */
-  onAnswered?: (
-    requestId: string,
-    answer: RequestAnswer,
-    origin: Element | null,
-  ) => void;
+  onAnswered?: (requestId: string, origin: Element | null) => void;
   /** ↓ from the last choice, Esc, or an answer: focus goes back to the message box. */
   onLeave: () => void;
 }) {
@@ -157,7 +153,7 @@ function Request({
         // The main Chat closes the draft once the host publishes the answer.
         // Keep the choices locked until then, including when the reply wins.
         if (onAnswered) {
-          onAnswered(request.id, answer, origin);
+          onAnswered(request.id, origin);
           return;
         }
         questionDrafts.settle(request.id, answer, true);
@@ -611,11 +607,7 @@ export function ActivityDock({
   answerDraft?: AnswerDraft | undefined;
   questionDrafts: QuestionDrafts;
   onLeave: () => void;
-  onAnswered?: (
-    requestId: string,
-    answer: RequestAnswer,
-    origin: Element | null,
-  ) => void;
+  onAnswered?: (requestId: string, origin: Element | null) => void;
   onSendNow: (queuedId: string) => Promise<void>;
   queueEdits: readonly string[];
   draftLocked: boolean;
