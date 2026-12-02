@@ -1,7 +1,8 @@
 use crate::{
     Activity, ActivityPatch, BatchOperation, Document, DocumentPatch, Error, Evidence,
-    EvidenceInput, InstructionTopic, Plan, PlanTicketMove, Project, RelationshipKind, Status,
-    Ticket, TicketChange, TicketPatch, Workspace,
+    EvidenceInput, InstructionMode, InstructionTopic, Plan, PlanTicketMove, Project,
+    ProjectWorkflowGuideChoice, RelationshipKind, Status, Ticket, TicketChange, TicketPatch,
+    Workspace,
 };
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -57,8 +58,25 @@ pub enum WriteRequest {
     CreateTopicInstructions {
         topic: InstructionTopic,
     },
+    CreateProjectTopicInstructions {
+        project_id: String,
+        topic: InstructionTopic,
+        #[serde(default)]
+        body: String,
+        #[serde(default)]
+        mode: InstructionMode,
+    },
+    SetProjectTopicMode {
+        project_id: String,
+        topic: InstructionTopic,
+        mode: InstructionMode,
+    },
     ChooseWorkflowGuide {
         id: Option<String>,
+    },
+    ChooseProjectWorkflowGuide {
+        project_id: String,
+        choice: ProjectWorkflowGuideChoice,
     },
     StopWorkflowGuide {
         id: String,
@@ -72,6 +90,8 @@ pub enum WriteRequest {
     UndoTrashWorkflowGuide {
         id: String,
         was_active: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        project_ids: Vec<String>,
     },
     ChangeDocument {
         id: String,
@@ -343,9 +363,12 @@ pub enum WriteResult {
     Attachment(crate::Attachment),
     Document(Document),
     WorkflowGuideChosen(Option<String>),
+    ProjectWorkflowGuideChosen(ProjectWorkflowGuideChoice),
     WorkflowGuideStopped,
     WorkflowGuideTrashed {
         was_active: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        project_ids: Vec<String>,
     },
     Ticket(Ticket),
     Tickets(Vec<Ticket>),
@@ -442,7 +465,10 @@ impl Workspace {
             request,
             WriteRequest::CreateWorkflowGuide
                 | WriteRequest::CreateTopicInstructions { .. }
+                | WriteRequest::CreateProjectTopicInstructions { .. }
+                | WriteRequest::SetProjectTopicMode { .. }
                 | WriteRequest::ChooseWorkflowGuide { .. }
+                | WriteRequest::ChooseProjectWorkflowGuide { .. }
                 | WriteRequest::StopWorkflowGuide { .. }
                 | WriteRequest::DuplicateWorkflowGuide { .. }
                 | WriteRequest::TrashWorkflowGuide { .. }
@@ -586,7 +612,10 @@ impl Workspace {
             | WriteRequest::CreateDocument { .. }
             | WriteRequest::CreateWorkflowGuide
             | WriteRequest::CreateTopicInstructions { .. }
+            | WriteRequest::CreateProjectTopicInstructions { .. }
+            | WriteRequest::SetProjectTopicMode { .. }
             | WriteRequest::ChooseWorkflowGuide { .. }
+            | WriteRequest::ChooseProjectWorkflowGuide { .. }
             | WriteRequest::StopWorkflowGuide { .. }
             | WriteRequest::DuplicateWorkflowGuide { .. }
             | WriteRequest::TrashWorkflowGuide { .. }
@@ -706,9 +735,29 @@ impl Workspace {
             WriteRequest::CreateTopicInstructions { topic } => {
                 WriteResult::Document(self.create_topic_instructions(topic)?)
             }
+            WriteRequest::CreateProjectTopicInstructions {
+                project_id,
+                topic,
+                body,
+                mode,
+            } => WriteResult::Document(self.create_project_topic_instructions(
+                &project_id,
+                topic,
+                &body,
+                mode,
+            )?),
+            WriteRequest::SetProjectTopicMode {
+                project_id,
+                topic,
+                mode,
+            } => WriteResult::Document(self.set_project_topic_mode(&project_id, topic, mode)?),
             WriteRequest::ChooseWorkflowGuide { id } => {
                 self.choose_workflow_guide(id.as_deref())?;
                 WriteResult::WorkflowGuideChosen(id)
+            }
+            WriteRequest::ChooseProjectWorkflowGuide { project_id, choice } => {
+                self.choose_project_workflow_guide(&project_id, &choice)?;
+                WriteResult::ProjectWorkflowGuideChosen(choice)
             }
             WriteRequest::StopWorkflowGuide { id } => {
                 self.stop_workflow_guide(&id)?;
@@ -717,12 +766,22 @@ impl Workspace {
             WriteRequest::DuplicateWorkflowGuide { id } => {
                 WriteResult::Document(self.duplicate_workflow_guide(&id)?)
             }
-            WriteRequest::TrashWorkflowGuide { id } => WriteResult::WorkflowGuideTrashed {
-                was_active: self.trash_workflow_guide(&id)?,
-            },
-            WriteRequest::UndoTrashWorkflowGuide { id, was_active } => {
-                WriteResult::Document(self.undo_trash_workflow_guide(&id, was_active)?)
+            WriteRequest::TrashWorkflowGuide { id } => {
+                let (was_active, project_ids) = self.trash_workflow_guide(&id)?;
+                WriteResult::WorkflowGuideTrashed {
+                    was_active,
+                    project_ids,
+                }
             }
+            WriteRequest::UndoTrashWorkflowGuide {
+                id,
+                was_active,
+                project_ids,
+            } => WriteResult::Document(self.undo_trash_workflow_guide(
+                &id,
+                was_active,
+                &project_ids,
+            )?),
             WriteRequest::ChangeDocument { id, patch } => {
                 WriteResult::Document(self.change_document(&id, patch)?)
             }

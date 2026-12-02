@@ -252,7 +252,7 @@ fn trash_workflow_guide(id: String, request_id: String) -> Result<bool, BridgeFa
     match open_workspace()
         .and_then(|mut w| w.write(Some(&request_id), WriteRequest::TrashWorkflowGuide { id }))?
     {
-        WriteResult::WorkflowGuideTrashed { was_active } => Ok(was_active),
+        WriteResult::WorkflowGuideTrashed { was_active, .. } => Ok(was_active),
         _ => Err("Unexpected workflow guide Trash result".into()),
     }
 }
@@ -267,7 +267,11 @@ fn undo_trash_workflow_guide(
         .and_then(|mut w| {
             w.write(
                 Some(&request_id),
-                WriteRequest::UndoTrashWorkflowGuide { id, was_active },
+                WriteRequest::UndoTrashWorkflowGuide {
+                    id,
+                    was_active,
+                    project_ids: Vec::new(),
+                },
             )
         })
         .map(|_| ())

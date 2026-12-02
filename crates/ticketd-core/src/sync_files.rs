@@ -2186,7 +2186,7 @@ impl Apply<'_> {
             (_, "trashed" | "kept" | "archived") => put(c, table, field, id, &flag)?,
             (SyncKind::Document, "role") => {
                 let role = value.and_then(DocumentRole::from_key);
-                if let Some(loser) = instructions::assign_document_role(c, id, role)? {
+                if let Some(loser) = instructions::assign_document_role(c, id, role, None, None)? {
                     // The losing file may be different from the one being applied, or
                     // may already hold no role. In either case publish the demotion.
                     mark_dirty(c, RecordKind::Document, &loser)?;

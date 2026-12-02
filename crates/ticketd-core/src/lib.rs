@@ -35,8 +35,8 @@ mod current_work;
 pub use current_work::{CurrentWork, CurrentWorkGroup, CurrentWorkPlan};
 mod documents;
 pub use documents::{
-    Document, DocumentPatch, DocumentPlanContext, DocumentSearchResult, DocumentSummary,
-    DocumentTicketContext,
+    Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
+    DocumentSummary, DocumentTicketContext,
 };
 mod duplicates;
 pub use duplicates::{
@@ -45,8 +45,10 @@ pub use duplicates::{
 };
 mod instructions;
 pub use instructions::{
-    DocumentRole, InstructionDocument, InstructionTarget, InstructionTopic, TopicInstructions,
-    WorkspaceInstructions,
+    DocumentRole, EffectiveGuideSource, EffectiveTopicEntry, EffectiveTopicInstructions,
+    EffectiveWorkflowGuide, InstructionDocument, InstructionMode, InstructionTarget,
+    InstructionTopic, ProjectInstructions, ProjectInstructionsSummary, ProjectTopicSlot,
+    ProjectWorkflowGuideChoice, ProjectWorkflowGuideMode, TopicInstructions, WorkspaceInstructions,
 };
 mod evidence;
 mod provenance;
@@ -307,6 +309,18 @@ pub enum Error {
         "unknown instructions topic '{0}'; use tickets, updates, documents, files, evidence or plans"
     )]
     UnknownInstructionTopic(String),
+    #[error("unknown instruction mode '{0}'; use append or replace")]
+    InvalidInstructionMode(String),
+    #[error(
+        "project already has instructions for {} (document '{id}'{})",
+        topic.as_str(),
+        if *trashed { ", in trash; restore it instead" } else { "" }
+    )]
+    TopicInstructionsAlreadyExist {
+        topic: InstructionTopic,
+        id: String,
+        trashed: bool,
+    },
     #[error("Chat '{0}' was not found")]
     ChatNotFound(String),
     #[error("Chat '{0}' is in trash; restore it before sending")]

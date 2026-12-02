@@ -1,4 +1,4 @@
-use crate::{DocumentRole, Error, LibraryTagFilter, TagCollection, Workspace};
+use crate::{DocumentRole, Error, InstructionMode, LibraryTagFilter, TagCollection, Workspace};
 use rusqlite::{OptionalExtension, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -25,6 +25,20 @@ pub struct Document {
     pub summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<DocumentRole>,
+    /// Present only on Project-scoped topic instruction Documents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    /// Present only on Project-scoped topic instruction Documents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction_mode: Option<InstructionMode>,
+}
+
+/// The Project a Project-scoped topic instruction Document belongs to, as a list row names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentInstructionProject {
+    pub id: String,
+    pub name: String,
+    pub archived: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +72,10 @@ pub struct DocumentSummary {
     pub role: Option<DocumentRole>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub active_workflow_guide: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction_project: Option<DocumentInstructionProject>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction_mode: Option<InstructionMode>,
 }
 
 /// A Plan a Document is attached to, as a list row names it.
@@ -106,6 +124,10 @@ pub struct DocumentSearchResult {
     pub role: Option<DocumentRole>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub active_workflow_guide: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction_project: Option<DocumentInstructionProject>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction_mode: Option<InstructionMode>,
 }
 
 impl From<DocumentSummary> for DocumentSearchResult {
@@ -124,6 +146,8 @@ impl From<DocumentSummary> for DocumentSearchResult {
             summary: summary.summary,
             role: summary.role,
             active_workflow_guide: summary.active_workflow_guide,
+            instruction_project: summary.instruction_project,
+            instruction_mode: summary.instruction_mode,
         }
     }
 }
@@ -206,7 +230,7 @@ pub(crate) const HEADING: &str = "coalesce(nullif(substr(trim(d.title), 1, 200),
 /// Columns read by every Document list query; see `summary_from_row`.
 pub(crate) fn summary_columns() -> String {
     format!(
-        "d.id, {HEADING}, (SELECT t.reference FROM activities a JOIN tickets t ON t.id=a.ticket_id WHERE a.id=d.originating_activity_id), d.body, d.updated_at, (SELECT group_concat(tag_name, char(31)) FROM (SELECT tag_name FROM document_tags WHERE document_id = d.id ORDER BY tag_name)), d.summary, {PLANS_JSON}, {tickets}, EXISTS (SELECT 1 FROM document_opens WHERE document_id = d.id), d.role, EXISTS (SELECT 1 FROM workspace_instructions WHERE active_guide_id = d.id), EXISTS (SELECT 1 FROM document_pins WHERE document_id = d.id)",
+        "d.id, {HEADING}, (SELECT t.reference FROM activities a JOIN tickets t ON t.id=a.ticket_id WHERE a.id=d.originating_activity_id), d.body, d.updated_at, (SELECT group_concat(tag_name, char(31)) FROM (SELECT tag_name FROM document_tags WHERE document_id = d.id ORDER BY tag_name)), d.summary, {PLANS_JSON}, {tickets}, EXISTS (SELECT 1 FROM document_opens WHERE document_id = d.id), d.role, EXISTS (SELECT 1 FROM workspace_instructions WHERE active_guide_id = d.id), EXISTS (SELECT 1 FROM document_pins WHERE document_id = d.id), d.project_id, (SELECT p.name FROM projects p WHERE p.id = d.project_id), (SELECT p.archived FROM projects p WHERE p.id = d.project_id), d.instruction_mode",
         tickets = tickets_json()
     )
 }
@@ -233,6 +257,15 @@ pub(crate) fn summary_from_row(
     let body: String = row.get(3)?;
     let heading: String = row.get(1)?;
     let tags: Option<String> = row.get(5)?;
+    let project_id: Option<String> = row.get(13)?;
+    let project_name: Option<String> = row.get(14)?;
+    let project_archived: Option<bool> = row.get(15)?;
+    let instruction_project = match (project_id, project_name, project_archived) {
+        (Some(id), Some(name), Some(archived)) => {
+            Some(DocumentInstructionProject { id, name, archived })
+        }
+        _ => None,
+    };
     Ok(DocumentSummary {
         id: row.get(0)?,
         heading: heading.clone(),
@@ -249,6 +282,8 @@ pub(crate) fn summary_from_row(
         role: row.get(10)?,
         active_workflow_guide: row.get(11)?,
         pinned: row.get(12)?,
+        instruction_project,
+        instruction_mode: row.get(16)?,
     })
 }
 
@@ -381,6 +416,18 @@ impl Workspace {
         body: &str,
         role: Option<DocumentRole>,
     ) -> Result<Document, Error> {
+        self.create_document_with_role_in_project(title, summary, body, role, None, None)
+    }
+
+    pub(crate) fn create_document_with_role_in_project(
+        &mut self,
+        title: Option<&str>,
+        summary: Option<&str>,
+        body: &str,
+        role: Option<DocumentRole>,
+        project_id: Option<&str>,
+        instruction_mode: Option<InstructionMode>,
+    ) -> Result<Document, Error> {
         let summary = summary.and_then(one_line_summary);
         let id = Uuid::new_v4().to_string();
         self.connection.execute_batch("SAVEPOINT create_document")?;
@@ -405,7 +452,13 @@ impl Workspace {
                 None,
             )?;
             if let Some(role) = role {
-                crate::instructions::assign_document_role(&self.connection, &id, Some(role))?;
+                crate::instructions::assign_document_role(
+                    &self.connection,
+                    &id,
+                    Some(role),
+                    project_id,
+                    instruction_mode,
+                )?;
             }
             crate::document_links::index_body(&self.connection, &id, body)?;
             self.open_document(&id)
@@ -427,7 +480,7 @@ impl Workspace {
     pub fn show_document(&self, id: &str) -> Result<Document, Error> {
         self.connection
             .query_row(
-                &format!("SELECT d.id, d.title, d.body, d.created_at, d.updated_at, d.trashed, (SELECT brief FROM activities WHERE id = d.originating_activity_id), d.kept, (SELECT t.reference FROM activities a JOIN tickets t ON t.id = a.ticket_id WHERE a.id = d.originating_activity_id), {HEADING}, d.summary, d.role FROM documents d WHERE d.id = ?1"),
+                &format!("SELECT d.id, d.title, d.body, d.created_at, d.updated_at, d.trashed, (SELECT brief FROM activities WHERE id = d.originating_activity_id), d.kept, (SELECT t.reference FROM activities a JOIN tickets t ON t.id = a.ticket_id WHERE a.id = d.originating_activity_id), {HEADING}, d.summary, d.role, d.project_id, d.instruction_mode FROM documents d WHERE d.id = ?1"),
                 [id],
                 |row| {
                     Ok(Document {
@@ -443,6 +496,8 @@ impl Workspace {
                         heading: row.get(9)?,
                         summary: row.get(10)?,
                         role: row.get(11)?,
+                        project_id: row.get(12)?,
+                        instruction_mode: row.get(13)?,
                     })
                 },
             )
@@ -668,6 +723,7 @@ impl Workspace {
 
     pub fn keep_document(&mut self, id: &str) -> Result<Document, Error> {
         let doc = self.show_document(id)?;
+        ensure_document_project_active(&self.connection, &doc)?;
         if doc.trashed {
             return Err(Error::DocumentTrashed(id.to_owned()));
         }
@@ -712,7 +768,8 @@ impl Workspace {
         ordinary_only: bool,
     ) -> Result<(), Error> {
         self.in_write_scope(|workspace| {
-            workspace.show_document(id)?;
+            let current = workspace.show_document(id)?;
+            ensure_document_project_active(&workspace.connection, &current)?;
             crate::scoped_tags::set_tag(
                 &workspace.connection,
                 crate::TagCollection::Documents,
@@ -734,6 +791,7 @@ impl Workspace {
     pub fn change_document(&mut self, id: &str, patch: DocumentPatch) -> Result<Document, Error> {
         self.in_write_scope(|workspace| {
             let current = workspace.show_document(id)?;
+            ensure_document_project_active(&workspace.connection, &current)?;
             if current.trashed {
                 return Err(Error::DocumentTrashed(id.to_owned()));
             }
@@ -801,6 +859,8 @@ impl Workspace {
 
     pub fn set_document_trashed(&mut self, id: &str, trashed: bool) -> Result<Document, Error> {
         self.in_write_scope(|workspace| {
+            let current = workspace.show_document(id)?;
+            ensure_document_project_active(&workspace.connection, &current)?;
             workspace.connection.execute(
                 "UPDATE documents SET trashed = ?2 WHERE id = ?1 AND trashed <> ?2",
                 params![id, trashed],
@@ -808,4 +868,14 @@ impl Workspace {
             workspace.show_document(id)
         })
     }
+}
+
+fn ensure_document_project_active(
+    connection: &rusqlite::Connection,
+    document: &Document,
+) -> Result<(), Error> {
+    if let Some(project_id) = &document.project_id {
+        crate::projects::ensure_active(connection, project_id)?;
+    }
+    Ok(())
 }

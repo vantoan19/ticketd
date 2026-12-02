@@ -1526,3 +1526,16 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + column managed_worktrees.project_id
 + column managed_worktrees.ready
 + column managed_worktrees.ticket_id
+
+## 123
++ column documents.instruction_mode
++ column documents.project_id
++ column projects.trashed_workflow_guide_id
++ column projects.workflow_guide_id
++ column projects.workflow_guide_mode
++ trigger documents_clear_unavailable_project_guide
++ trigger documents_project_instructions_valid_insert
++ trigger documents_project_instructions_valid_update
++ trigger projects_workflow_guide_valid_insert
++ trigger projects_workflow_guide_valid_update
++ unique index documents_one_per_project_topic

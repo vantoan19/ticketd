@@ -167,29 +167,36 @@ impl Workspace {
 
     pub fn resolve_project(&self, directory: &std::path::Path) -> Result<Option<Project>, Error> {
         let directory = std::fs::canonicalize(directory)?;
-        let mut matches = Vec::new();
-        for project in self
-            .list_projects()?
-            .into_iter()
-            .filter(|project| !project.archived)
-        {
-            if project.paths.iter().any(|path| {
-                std::fs::canonicalize(path).is_ok_and(|root| directory.starts_with(root))
-            }) {
-                matches.push(project);
+        self.read(|workspace| {
+            let worktree_projects = crate::managed_worktrees::ready_worktree_projects_for_folder(
+                &workspace.connection,
+                &directory,
+            )?;
+            let mut matches = Vec::new();
+            for project in list_projects_on(&workspace.connection)?
+                .into_iter()
+                .filter(|project| !project.archived)
+            {
+                let in_checkout = project.paths.iter().any(|path| {
+                    std::fs::canonicalize(path).is_ok_and(|root| directory.starts_with(root))
+                });
+                let in_worktree = worktree_projects.iter().any(|pid| pid == &project.id);
+                if in_checkout || in_worktree {
+                    matches.push(project);
+                }
             }
-        }
-        match matches.len() {
-            0 => Ok(None),
-            1 => Ok(matches.pop()),
-            _ => Err(Error::AmbiguousProject(
-                matches
-                    .iter()
-                    .map(|project| format!("{} ({})", project.name, project.id))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            )),
-        }
+            match matches.len() {
+                0 => Ok(None),
+                1 => Ok(matches.pop()),
+                _ => Err(Error::AmbiguousProject(
+                    matches
+                        .iter()
+                        .map(|project| format!("{} ({})", project.name, project.id))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                )),
+            }
+        })
     }
 
     pub fn create_project(&mut self, name: &str, path: &str) -> Result<Project, Error> {
@@ -310,28 +317,47 @@ impl Workspace {
         find(&self.connection, id)
     }
 
-    /// The Project one of whose checkouts holds `folder`. Checkout paths are stored
-    /// canonical, so the folder is resolved first when it exists.
+    /// The active Project whose ready managed worktree or registered checkout holds `folder`.
+    /// Checkout paths are stored canonical, so the folder is resolved first when it exists.
     pub fn project_for_folder(&self, folder: &std::path::Path) -> Result<Option<Project>, Error> {
-        Ok(Project::for_folder(&self.list_projects()?, folder).cloned())
+        self.read(|workspace| active_project_for_folder(&workspace.connection, folder))
     }
 
     pub fn list_projects(&self) -> Result<Vec<Project>, Error> {
-        self.read(|_| {
-            let mut statement = self.connection.prepare(
-                "SELECT id, name, path, remote, archived FROM projects ORDER BY name, id",
-            )?;
-            let rows = statement
-                .query_map([], row)?
-                .collect::<Result<Vec<_>, _>>()?;
-            rows.into_iter()
-                .map(|mut project| {
-                    project.paths = paths(&self.connection, &project.id)?;
-                    Ok(project)
-                })
-                .collect()
-        })
+        self.read(|_| list_projects_on(&self.connection))
     }
+}
+
+pub(crate) fn list_projects_on(connection: &Connection) -> Result<Vec<Project>, Error> {
+    let mut statement = connection
+        .prepare("SELECT id, name, path, remote, archived FROM projects ORDER BY name, id")?;
+    let rows = statement
+        .query_map([], row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    rows.into_iter()
+        .map(|mut project| {
+            project.paths = paths(connection, &project.id)?;
+            Ok(project)
+        })
+        .collect()
+}
+
+/// Active Project matching `folder` via a ready, non-removed managed worktree first,
+/// else via a registered Project checkout.
+pub(crate) fn active_project_for_folder(
+    connection: &Connection,
+    folder: &Path,
+) -> Result<Option<Project>, Error> {
+    let projects = list_projects_on(connection)?;
+    let worktree_projects =
+        crate::managed_worktrees::ready_worktree_projects_for_folder(connection, folder)?;
+    if let Some(project) = projects
+        .iter()
+        .find(|project| !project.archived && worktree_projects.iter().any(|pid| pid == &project.id))
+    {
+        return Ok(Some(project.clone()));
+    }
+    Ok(Project::for_folder(&projects, folder).cloned())
 }
 
 pub(crate) fn prepare_create(name: &str, path: &str) -> Result<Project, Error> {
