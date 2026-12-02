@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { FloatingEditBar } from "@/features/markdown/FloatingEditBar";
 
@@ -49,6 +55,8 @@ test("omits Done editing when onDone is absent and renders custom actions at the
   );
 
   const bar = screen.getByRole("group", { name: "Edit controls" });
-  expect(within(bar).queryByRole("button", { name: "Done editing" })).toBeNull();
+  expect(
+    within(bar).queryByRole("button", { name: "Done editing" }),
+  ).toBeNull();
   expect(within(bar).getByRole("button", { name: "Post" })).toBeTruthy();
 });

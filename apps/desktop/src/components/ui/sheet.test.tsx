@@ -39,9 +39,9 @@ test("renders F2 leading and trailing slots on SheetFooter", () => {
   const leading = footer?.querySelector('[data-slot="sheet-footer-leading"]');
   const trailing = footer?.querySelector('[data-slot="sheet-footer-trailing"]');
 
-  expect(leading?.contains(screen.getByRole("button", { name: "Delete" }))).toBe(
-    true,
-  );
+  expect(
+    leading?.contains(screen.getByRole("button", { name: "Delete" })),
+  ).toBe(true);
   expect(
     trailing?.contains(screen.getByRole("button", { name: "Cancel" })),
   ).toBe(true);
@@ -71,7 +71,9 @@ test("omits empty leading wrapper when leading is falsy while keeping trailing a
   );
 
   const footer = document.querySelector('[data-slot="sheet-footer"]');
-  expect(footer?.querySelector('[data-slot="sheet-footer-leading"]')).toBeNull();
+  expect(
+    footer?.querySelector('[data-slot="sheet-footer-leading"]'),
+  ).toBeNull();
   expect(
     footer
       ?.querySelector('[data-slot="sheet-footer-trailing"]')
