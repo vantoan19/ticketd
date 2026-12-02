@@ -87,8 +87,10 @@ export function FailureDetails({
         variant="form-footer"
         aria-label="Failure details"
       >
-        <PopoverBody id={id} className={cn("ui-failure-details", className)}>
-          <pre>{details}</pre>
+        <PopoverBody id={id}>
+          <div className={cn("ui-failure-details", className)}>
+            <pre>{details}</pre>
+          </div>
         </PopoverBody>
         <PopoverFooter
           leading={

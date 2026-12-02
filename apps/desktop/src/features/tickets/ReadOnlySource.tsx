@@ -35,17 +35,19 @@ function Explanation({
       variant="form-footer"
       aria-label={`Read-only ${field}`}
     >
-      <PopoverBody className="source-readonly-explanation">
-        <p>
-          {source.provider_name} owns this {field}.
-        </p>
-        <p className="source-caption">
-          Edit it on {source.provider_name}; the change arrives on the next
-          refresh.
-        </p>
-        {children == null && !edit && (
-          <span>Edit on {source.provider_name}</span>
-        )}
+      <PopoverBody>
+        <div className="source-readonly-explanation">
+          <p>
+            {source.provider_name} owns this {field}.
+          </p>
+          <p className="source-caption">
+            Edit it on {source.provider_name}; the change arrives on the next
+            refresh.
+          </p>
+          {children == null && !edit && (
+            <span>Edit on {source.provider_name}</span>
+          )}
+        </div>
       </PopoverBody>
       {children}
       {edit && (

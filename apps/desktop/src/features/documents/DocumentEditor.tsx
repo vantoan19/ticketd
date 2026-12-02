@@ -1532,22 +1532,24 @@ function RecoveredDocumentEditor({
               });
           }}
         >
-          <PopoverBody className="document-panel-form">
-            <Field>
-              <FieldLabel htmlFor="ticket-from-document">
-                New ticket title
-              </FieldLabel>
-              <Input
-                id="ticket-from-document"
-                ref={ticketTitleInput}
-                autoFocus
-                value={ticketTitle}
-                onChange={(event) => setTicketTitle(event.target.value)}
-              />
-            </Field>
-            {createError && (
-              <FailureAlert size="compact" failure={createError} />
-            )}
+          <PopoverBody>
+            <div className="document-panel-form">
+              <Field>
+                <FieldLabel htmlFor="ticket-from-document">
+                  New ticket title
+                </FieldLabel>
+                <Input
+                  id="ticket-from-document"
+                  ref={ticketTitleInput}
+                  autoFocus
+                  value={ticketTitle}
+                  onChange={(event) => setTicketTitle(event.target.value)}
+                />
+              </Field>
+              {createError && (
+                <FailureAlert size="compact" failure={createError} />
+              )}
+            </div>
           </PopoverBody>
           <PopoverFooter
             leading={

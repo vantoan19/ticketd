@@ -591,29 +591,31 @@ function LinkForm({ onDone }: { onDone: () => void }) {
         })();
       }}
     >
-      <PopoverBody className="editor-link-form">
-        <DocumentPicker
-          autoFocus
-          onPick={(picked) => {
-            const collapsed =
-              !linkEntry && (!editor.selection || editor.api.isCollapsed());
-            upsertLink(editor, {
-              url: `ticketd://document/${picked.id}`,
-              ...(collapsed ? { text: picked.heading } : {}),
-            });
-            onDone();
-            editor.tf.focus();
-          }}
-        />
-        <Field>
-          <FieldLabel htmlFor={urlId}>Or link an address</FieldLabel>
-          <Input
-            id={urlId}
-            placeholder="e.g. https://example.com"
-            value={url}
-            onChange={(event) => setUrl(event.target.value)}
+      <PopoverBody>
+        <div className="editor-link-form">
+          <DocumentPicker
+            autoFocus
+            onPick={(picked) => {
+              const collapsed =
+                !linkEntry && (!editor.selection || editor.api.isCollapsed());
+              upsertLink(editor, {
+                url: `ticketd://document/${picked.id}`,
+                ...(collapsed ? { text: picked.heading } : {}),
+              });
+              onDone();
+              editor.tf.focus();
+            }}
           />
-        </Field>
+          <Field>
+            <FieldLabel htmlFor={urlId}>Or link an address</FieldLabel>
+            <Input
+              id={urlId}
+              placeholder="e.g. https://example.com"
+              value={url}
+              onChange={(event) => setUrl(event.target.value)}
+            />
+          </Field>
+        </div>
       </PopoverBody>
       <PopoverFooter
         leading={

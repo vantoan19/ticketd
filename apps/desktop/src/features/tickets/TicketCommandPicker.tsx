@@ -155,28 +155,30 @@ export function TicketCommandPicker({
           </span>
           {custom ? (
             <>
-              <PopoverBody className="grid gap-3">
-                <Button
-                  type="button"
-                  size="compact"
-                  variant="ghost"
-                  onClick={() => setCustom(false)}
-                >
-                  Back to reminders
-                </Button>
-                <ReminderDateTime
-                  reference={ticket.reference}
-                  draft={draft}
-                  occurrence={occurrence}
-                  pending={actions.pending || actions.blocked}
-                  past={time.past}
-                  onDraft={(value) => {
-                    setDraft(value);
-                    setOccurrence("");
-                  }}
-                  onOccurrence={setOccurrence}
-                />
-                {actionError}
+              <PopoverBody>
+                <div className="grid gap-3">
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="ghost"
+                    onClick={() => setCustom(false)}
+                  >
+                    Back to reminders
+                  </Button>
+                  <ReminderDateTime
+                    reference={ticket.reference}
+                    draft={draft}
+                    occurrence={occurrence}
+                    pending={actions.pending || actions.blocked}
+                    past={time.past}
+                    onDraft={(value) => {
+                      setDraft(value);
+                      setOccurrence("");
+                    }}
+                    onOccurrence={setOccurrence}
+                  />
+                  {actionError}
+                </div>
               </PopoverBody>
               <PopoverFooter
                 leading={
