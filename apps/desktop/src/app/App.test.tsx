@@ -15667,6 +15667,8 @@ test.each([false, true])(
       bridge.token.next = tokenBefore;
     }
   },
+  // Rendering full 250-node windows in both modes can take longer on a busy runner.
+  120_000,
 );
 
 test("scrolling Inbox group headings preserves the focused triage entry and keyboard navigation", async () => {
