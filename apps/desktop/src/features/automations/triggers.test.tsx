@@ -374,3 +374,32 @@ test("a source condition names more than one source", async () => {
   );
   expect(saved?.conditions).toEqual([{ kind: "source", any_of: ["local"] }]);
 });
+
+test("trigger status and Add condition menus give every item a leading icon and put Any status last after a hairline", async () => {
+  const { panel } = await openPanel({
+    ...TAGGED,
+    trigger: { kind: "status_changed", to: "In review", from: null },
+  });
+
+  fireEvent.keyDown(
+    within(panel).getByRole("button", { name: "From: Any status" }),
+    { key: "Enter" },
+  );
+  const fromMenu = await screen.findByRole("menu", { name: /^From/ });
+  const fromItems = within(fromMenu).getAllByRole("menuitemradio");
+  expect(fromItems.at(-1)?.textContent).toBe("Any status");
+  expect(within(fromMenu).getAllByRole("separator")).toHaveLength(1);
+  for (const item of fromItems) {
+    expect(item.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+  }
+  fireEvent.keyDown(fromMenu, { key: "Escape" });
+
+  fireEvent.keyDown(
+    within(panel).getByRole("button", { name: "Add condition" }),
+    { key: "Enter" },
+  );
+  const condMenu = await screen.findByRole("menu", { name: "Add condition" });
+  for (const item of within(condMenu).getAllByRole("menuitem")) {
+    expect(item.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+  }
+});

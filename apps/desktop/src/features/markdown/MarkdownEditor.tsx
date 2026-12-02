@@ -118,8 +118,12 @@ import {
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { writeClipboard } from "@/lib/clipboard";
 import {
+  ArrowDown,
+  ArrowUp,
   Bold as BoldIcon,
   Code,
+  Copy,
+  Download,
   Italic as ItalicIcon,
   Link,
   List,
@@ -128,6 +132,7 @@ import {
   MoreHorizontal,
   FileCode2,
   Paperclip,
+  Plus,
   Eye,
   Heading1,
   Heading2,
@@ -137,6 +142,7 @@ import {
   SquareCode,
   Minus,
   Table,
+  Trash2,
   Workflow,
   Strikethrough,
 } from "lucide-react";
@@ -761,22 +767,25 @@ function SessionFormatting({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           {floating && (
-            <DropdownMenuGroup>
-              <DropdownMenuItem onSelect={() => insert(editor, "ul")}>
-                <List aria-hidden="true" />
-                Bullet list
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => insert(editor, "task")}>
-                <ListChecks aria-hidden="true" />
-                Checklist
-              </DropdownMenuItem>
-              {onAttach && (
-                <DropdownMenuItem onSelect={onAttach}>
-                  <Paperclip aria-hidden="true" />
-                  Insert attachment
+            <>
+              <DropdownMenuGroup>
+                <DropdownMenuItem onSelect={() => insert(editor, "ul")}>
+                  <List aria-hidden="true" />
+                  Bullet list
                 </DropdownMenuItem>
-              )}
-            </DropdownMenuGroup>
+                <DropdownMenuItem onSelect={() => insert(editor, "task")}>
+                  <ListChecks aria-hidden="true" />
+                  Checklist
+                </DropdownMenuItem>
+                {onAttach && (
+                  <DropdownMenuItem onSelect={onAttach}>
+                    <Paperclip aria-hidden="true" />
+                    Insert attachment
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+            </>
           )}
           <DropdownMenuGroup>
             <DropdownMenuItem onSelect={() => toggleHeading(editor)}>
@@ -792,11 +801,16 @@ function SessionFormatting({
               Strikethrough
               <DropdownMenuShortcut>⌘⇧X</DropdownMenuShortcut>
             </DropdownMenuItem>
+          </DropdownMenuGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
             <DropdownMenuItem onSelect={() => moveBlock(editor, -1)}>
+              <ArrowUp aria-hidden="true" />
               Move block up
               <DropdownMenuShortcut>⌥↑</DropdownMenuShortcut>
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => moveBlock(editor, 1)}>
+              <ArrowDown aria-hidden="true" />
               Move block down
               <DropdownMenuShortcut>⌥↓</DropdownMenuShortcut>
             </DropdownMenuItem>
@@ -806,15 +820,28 @@ function SessionFormatting({
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
                 <DropdownMenuItem onSelect={() => insertTableRow(editor)}>
+                  <Plus aria-hidden="true" />
                   Add row
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => insertTableColumn(editor)}>
+                  <Plus aria-hidden="true" />
                   Add column
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => deleteRow(editor)}>
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => deleteRow(editor)}
+                >
+                  <Trash2 aria-hidden="true" />
                   Delete row
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => deleteColumn(editor)}>
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => deleteColumn(editor)}
+                >
+                  <Trash2 aria-hidden="true" />
                   Delete column
                 </DropdownMenuItem>
               </DropdownMenuGroup>
@@ -1786,12 +1813,14 @@ export function MarkdownEditor({
           );
         }}
       >
+        <Copy aria-hidden="true" />
         Copy Markdown
       </DropdownMenuItem>
       <DropdownMenuItem
         disabled={markdownExport.busy}
         onSelect={() => void markdownExport.run()}
       >
+        <Download aria-hidden="true" />
         Export Markdown with files…
       </DropdownMenuItem>
     </DropdownMenuGroup>

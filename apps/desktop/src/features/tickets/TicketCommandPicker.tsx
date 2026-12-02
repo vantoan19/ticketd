@@ -1,6 +1,7 @@
 import { useReminderTime } from "./use-reminder-time";
 import "./properties.css";
 import { useRef, useState, type ReactNode } from "react";
+import { BellOff, CalendarClock, Clock, Folder, Layers, X } from "lucide-react";
 import { ChoiceList, type Choice } from "@/components/ui/choice-list";
 import { Button } from "@/components/ui/button";
 import {
@@ -226,6 +227,32 @@ export function TicketCommandPicker({
                 ...(scope === "Status" && {
                   icon: <StatusIcon status={option.value} decorative />,
                 }),
+                ...(scope === "Project" && {
+                  icon:
+                    option.value === "" ? (
+                      <X aria-hidden="true" />
+                    ) : (
+                      <Folder aria-hidden="true" />
+                    ),
+                }),
+                ...(scope === "Plan" && {
+                  icon:
+                    option.value === "" ? (
+                      <X aria-hidden="true" />
+                    ) : (
+                      <Layers aria-hidden="true" />
+                    ),
+                }),
+                ...(scope === "Reminder" && {
+                  icon:
+                    option.value === "custom" ? (
+                      <CalendarClock aria-hidden="true" />
+                    ) : option.value === "dismiss" ? (
+                      <BellOff aria-hidden="true" />
+                    ) : (
+                      <Clock aria-hidden="true" />
+                    ),
+                }),
                 ...(option.change && {
                   icon: (
                     <TagChoiceIcon
@@ -306,6 +333,12 @@ export function TicketPropertyChoices({
   onCreate?: (value: string) => void;
 }) {
   const clear = options.find((option) => option.value === "");
+  const fallbackIcon =
+    scope === "Project" ? (
+      <Folder aria-hidden="true" />
+    ) : scope === "Plan" ? (
+      <Layers aria-hidden="true" />
+    ) : undefined;
   return (
     <ChoiceList
       label={`${scope} choices`}
@@ -319,9 +352,16 @@ export function TicketPropertyChoices({
         .filter((option) => option.value !== "")
         .map((option) => ({
           ...option,
+          ...(!option.icon && fallbackIcon && { icon: fallbackIcon }),
           disabled: disabled || (option.disabled ?? false),
         }))}
-      {...(clear && { clear: { ...clear, disabled } })}
+      {...(clear && {
+        clear: {
+          ...clear,
+          ...(!clear.icon && { icon: <X aria-hidden="true" /> }),
+          disabled,
+        },
+      })}
       {...(onCreate && { create: onCreate })}
       onSelect={onSelect}
     />

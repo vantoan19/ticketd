@@ -120,7 +120,7 @@ export function RecordPicker<Record extends PickRecord>({
     groups.flatMap((group) => group.records).map((r) => [r.key, r]),
   );
   const shown: ChoiceGroup[] = groups.map((group) => ({
-    ...(group.heading && { heading: group.heading }),
+    ...(group.heading && { heading: group.heading, separator: true }),
     choices: group.records
       .filter((record) => !exclude.includes(record.key))
       .map((record) => ({

@@ -5,6 +5,7 @@ import { Fragment, useContext, useLayoutEffect, useRef, useState } from "react";
 import { m } from "motion/react";
 import { glide } from "@/components/ui/row-motion";
 import {
+  Archive,
   ArrowLeft,
   BellOff,
   ChevronDown,
@@ -399,11 +400,20 @@ export function ChatsView({
                   show(null);
                 }}
               >
-                {SCOPES.map((item) => (
-                  <DropdownMenuRadioItem key={item.id} value={item.id}>
-                    {item.title}
-                  </DropdownMenuRadioItem>
-                ))}
+                {SCOPES.map((item) => {
+                  const Icon =
+                    item.id === "archived"
+                      ? Archive
+                      : item.id === "trashed"
+                        ? Trash2
+                        : MessagesSquare;
+                  return (
+                    <DropdownMenuRadioItem key={item.id} value={item.id}>
+                      <Icon aria-hidden="true" />
+                      {item.title}
+                    </DropdownMenuRadioItem>
+                  );
+                })}
               </DropdownMenuRadioGroup>
             </DropdownMenuContent>
           </DropdownMenu>
