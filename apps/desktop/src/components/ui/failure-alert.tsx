@@ -17,7 +17,9 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   Popover,
+  PopoverBody,
   PopoverContent,
+  PopoverFooter,
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { StatusLabel } from "@/components/ui/status-label";
@@ -77,36 +79,67 @@ export function FailureDetails({
       Details
     </Button>
   );
-  const content = (
-    <div id={id} className={cn("ui-failure-details", className)}>
-      <pre>{details}</pre>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        onClick={() => void copy("Details", details)}
-      >
-        {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-        {copied ? "Copied" : "Copy details"}
-      </Button>
-      {error && (
-        <span role="status" className="ui-failure-details-note">
-          Copy unavailable. Select the text.
-        </span>
-      )}
-    </div>
-  );
   return variant === "popover" ? (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent align="end" aria-label="Failure details">
-        {content}
+      <PopoverContent
+        align="end"
+        variant="form-footer"
+        aria-label="Failure details"
+      >
+        <PopoverBody id={id}>
+          <div className={cn("ui-failure-details", className)}>
+            <pre>{details}</pre>
+          </div>
+        </PopoverBody>
+        <PopoverFooter
+          leading={
+            error && (
+              <span role="status" className="ui-failure-details-note">
+                Copy unavailable. Select the text.
+              </span>
+            )
+          }
+          trailing={
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              onClick={() => void copy("Details", details)}
+            >
+              {copied ? (
+                <Check aria-hidden="true" />
+              ) : (
+                <Copy aria-hidden="true" />
+              )}
+              {copied ? "Copied" : "Copy details"}
+            </Button>
+          }
+        />
       </PopoverContent>
     </Popover>
   ) : (
     <>
       {trigger}
-      {open && content}
+      {open && (
+        <div id={id} className={cn("ui-failure-details", className)}>
+          <pre>{details}</pre>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => void copy("Details", details)}
+          >
+            {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+            {copied ? "Copied" : "Copy details"}
+          </Button>
+          {error && (
+            <span role="status" className="ui-failure-details-note">
+              Copy unavailable. Select the text.
+            </span>
+          )}
+        </div>
+      )}
     </>
   );
 }

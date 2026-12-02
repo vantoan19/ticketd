@@ -150,6 +150,20 @@ test("shows Workspace facts, uploads from the row and opens the existing storage
   expect(api.syncNow).toHaveBeenCalledTimes(1);
 });
 
+test("runs a Workspace sync directly from its detail card", async () => {
+  const status = syncStatus();
+  api.syncNow.mockResolvedValue(status);
+  const card = await details(
+    await mount(status, "Everything is synced"),
+    "Google Drive",
+  );
+  await act(async () => {
+    fireEvent.click(card.getByRole("button", { name: "Sync now" }));
+  });
+  expect(api.syncNow).toHaveBeenCalledTimes(1);
+  expect(card.getByRole("button", { name: "Sync now" })).toBeTruthy();
+});
+
 test("only the latest folder-opening attempt can show its failure", async () => {
   const trigger = await mount(syncStatus(), "Everything is synced");
   const card = await details(trigger, "Google Drive");

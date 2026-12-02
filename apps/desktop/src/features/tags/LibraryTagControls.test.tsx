@@ -96,4 +96,18 @@ it("shows and removes a name-based row filter without clearing other choices", a
     tags: ["unresolved"],
     tag_ids: ["review-id"],
   });
+
+  const dialog = screen.getByRole("dialog", { name: "Filters" });
+  const footer = dialog.querySelector('[data-slot="popover-footer"]');
+  expect(footer?.getAttribute("data-variant")).toBe("actions");
+  expect(
+    footer
+      ?.querySelector('[data-slot="popover-footer-leading"]')
+      ?.contains(menu.getByRole("button", { name: "Clear all" })),
+  ).toBe(true);
+  expect(
+    footer
+      ?.querySelector('[data-slot="popover-footer-trailing"]')
+      ?.contains(menu.getByRole("button", { name: "Done" })),
+  ).toBe(true);
 });

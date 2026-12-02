@@ -2807,12 +2807,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   letter-spacing: var(--text-ticket-title-tracking);
   text-wrap: balance;
 }
-.reminder-popover {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  width: min(360px, calc(100vw - 32px));
-}
 .split-handle {
   cursor: col-resize;
 }
@@ -4922,7 +4916,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   height: 28px;
 }
 .ui-button-attention svg {
-  color: var(--status-blocked);
+  color: var(--icon-caution);
 }
 /* The slot opens by height (Expand). The 40px is held by a block inside the
    Expand body, not by the body's own min-height, which would start the track
@@ -4943,16 +4937,26 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
     filter: blur(var(--motion-blur-in));
   }
 }
+.ui-popover[data-variant="workspace"]:not(:has([data-slot="workspace-band"])) {
+  padding: 16px;
+}
 .ui-popover[data-variant="workspace"] .workspace-band {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
   height: auto;
-  flex-wrap: wrap;
   padding: 0;
   background: transparent;
   box-shadow: none;
 }
 .ui-popover[data-variant="workspace"] .workspace-band-message {
-  flex-basis: 100%;
   align-items: flex-start;
+}
+.ui-popover[data-variant="workspace"]
+  .workspace-band-message
+  > [data-slot="status-dot"] {
+  margin-top: 5px;
 }
 .ui-popover[data-variant="workspace"]
   .workspace-band-message

@@ -7,11 +7,13 @@ import { TicketCommandContext } from "@/lib/ticket-command-actions";
 import { localValue } from "./reminder-time";
 import { ReminderDateTime } from "./ReminderDateTime";
 import { shortcutLabel, ariaKeyShortcuts } from "@/lib/shortcuts";
-import { Bell, CalendarClock } from "lucide-react";
+import { Bell, BellOff, CalendarClock, Clock } from "lucide-react";
 import {
   Popover,
   PopoverTrigger,
   PopoverContent,
+  PopoverBody,
+  PopoverFooter,
   PopoverHeader,
   PopoverTitle,
   PopoverDescription,
@@ -188,112 +190,150 @@ export function Reminder({
           </Button>
         )}
       </PopoverTrigger>
-      <PopoverContent align="start" className="reminder-popover">
-        <PopoverHeader>
-          <PopoverTitle>Reminder</PopoverTitle>
-          <PopoverDescription>
-            {due
-              ? summary === "Reminder due"
-                ? `Due since ${formatDateTime(due)}.`
-                : `Scheduled for ${formatDateTime(due)}.`
-              : "Bring this ticket back to your Inbox."}
-          </PopoverDescription>
-        </PopoverHeader>
-        <ChoiceList
-          label="Remind me"
-          autoFocus={false}
-          groups={[
-            ...presets.map((preset) => ({
-              value: preset.key,
-              label: preset.label,
-              icon: preset.icon,
-              meta: preset.meta,
-              disabled: pending,
-            })),
-            {
-              value: "custom",
-              label: "Custom…",
-              icon: <CalendarClock aria-hidden="true" />,
-              disabled: pending,
-            },
-          ]}
-          onSelect={(key) => {
-            if (key === "custom") return openCustom();
-            const preset = presets.find((item) => item.key === key);
-            if (preset) {
-              const at = preset.at.toISOString();
-              void save(`preset:${at}`, () => at);
-            }
-          }}
-        />
-        {custom && (
-          <ReminderDateTime
-            reference={reference}
-            draft={draft}
-            occurrence={occurrence}
-            pending={pending}
-            past={time.past}
-            onDraft={(value) => {
-              setDraft(value);
-              setOccurrence("");
+      <PopoverContent align="start" variant="form-footer" className="w-80">
+        <PopoverBody className="reminder-body">
+          <PopoverHeader>
+            <PopoverTitle>Reminder</PopoverTitle>
+            <PopoverDescription>
+              {due
+                ? summary === "Reminder due"
+                  ? `Due since ${formatDateTime(due)}.`
+                  : `Scheduled for ${formatDateTime(due)}.`
+                : "Bring this ticket back to your Inbox."}
+            </PopoverDescription>
+          </PopoverHeader>
+          <ChoiceList
+            label="Remind me"
+            autoFocus={false}
+            groups={[
+              ...presets.map((preset) => ({
+                value: preset.key,
+                label: preset.label,
+                icon: preset.icon,
+                meta: preset.meta,
+                disabled: pending,
+              })),
+              {
+                value: "custom",
+                label: "Custom…",
+                icon: <CalendarClock aria-hidden="true" />,
+                disabled: pending,
+              },
+            ]}
+            onSelect={(key) => {
+              if (key === "custom") return openCustom();
+              const preset = presets.find((item) => item.key === key);
+              if (preset) {
+                const at = preset.at.toISOString();
+                void save(`preset:${at}`, () => at);
+              }
             }}
-            onOccurrence={setOccurrence}
           />
-        )}
+          {custom && (
+            <ReminderDateTime
+              reference={reference}
+              draft={draft}
+              occurrence={occurrence}
+              pending={pending}
+              past={time.past}
+              onDraft={(value) => {
+                setDraft(value);
+                setOccurrence("");
+              }}
+              onOccurrence={setOccurrence}
+            />
+          )}
+          {loadFailure && !due && (
+            <FailureAlert
+              size="compact"
+              failure={loadFailure}
+              onRetry={reminder.retry}
+            />
+          )}
+          {error && <FailureAlert size="compact" failure={error} />}
+        </PopoverBody>
         {(custom || due) && (
-          <div className="reminder-actions">
-            {due && (
-              <>
+          <PopoverFooter
+            leading={
+              due ? (
+                custom ? (
+                  <>
+                    <IconButton
+                      type="button"
+                      label="Dismiss reminder"
+                      size="icon-compact"
+                      disabled={pending}
+                      onClick={() => void save("dismiss", () => null, true)}
+                    >
+                      <BellOff aria-hidden="true" />
+                    </IconButton>
+                    <IconButton
+                      type="button"
+                      label="Snooze 1 hour"
+                      size="icon-compact"
+                      disabled={pending}
+                      onClick={() =>
+                        void save("snooze-hour", () =>
+                          new Date(Date.now() + 3600000).toISOString(),
+                        )
+                      }
+                    >
+                      <Clock aria-hidden="true" />
+                    </IconButton>
+                  </>
+                ) : (
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="ghost"
+                    disabled={pending}
+                    onClick={() => void save("dismiss", () => null, true)}
+                  >
+                    Dismiss reminder
+                  </Button>
+                )
+              ) : undefined
+            }
+            trailing={
+              custom ? (
                 <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={pending}
-                  onClick={() =>
-                    void save("snooze-hour", () =>
-                      new Date(Date.now() + 3600000).toISOString(),
-                    )
+                  type="button"
+                  size="compact"
+                  disabled={
+                    pending ||
+                    time.past ||
+                    options.length === 0 ||
+                    (options.length > 1 && !occurrence)
                   }
+                  onClick={() => {
+                    const selected = time.selectForSubmit();
+                    if (!selected) return;
+                    void save(`schedule:${selected}`, () => selected);
+                  }}
                 >
-                  Snooze 1 hour
+                  <Bell aria-hidden="true" />
+                  {due ? "Reschedule" : "Set reminder"}
                 </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={pending}
-                  onClick={() => void save("dismiss", () => null, true)}
-                >
-                  Dismiss reminder
-                </Button>
-              </>
-            )}
-            {custom && (
-              <Button
-                size="sm"
-                disabled={
-                  pending ||
-                  time.past ||
-                  options.length === 0 ||
-                  (options.length > 1 && !occurrence)
-                }
-                onClick={() => {
-                  const selected = time.selectForSubmit();
-                  if (!selected) return;
-                  void save(`schedule:${selected}`, () => selected);
-                }}
-              >
-                {due ? "Reschedule" : "Set reminder"}
-              </Button>
-            )}
-          </div>
-        )}
-        {loadFailure && !due && (
-          <FailureAlert
-            size="compact"
-            failure={loadFailure}
-            onRetry={reminder.retry}
+              ) : (
+                due && (
+                  <Button
+                    type="button"
+                    size="compact"
+                    disabled={pending}
+                    onClick={() =>
+                      void save("snooze-hour", () =>
+                        new Date(Date.now() + 3600000).toISOString(),
+                      )
+                    }
+                  >
+                    <Clock aria-hidden="true" />
+                    Snooze 1 hour
+                  </Button>
+                )
+              )
+            }
           />
         )}
-        {error && <FailureAlert size="compact" failure={error} />}
       </PopoverContent>
     </Popover>
   );
