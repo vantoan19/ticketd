@@ -12846,7 +12846,7 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
   });
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Files" }));
-  await user.click(screen.getByRole("radio", { name: "Recent" }));
+  await user.click(await screen.findByRole("radio", { name: "Recent" }));
   await user.click(
     await screen.findByRole("button", { name: file.display_name }),
   );
@@ -12910,7 +12910,9 @@ test("Ticket description and update draft share one visible floating bar and fol
     1,
   );
   fireEvent.click(screen.getByRole("button", { name: "Edit Markdown source" }));
-  const source = screen.getByRole("textbox", { name: "New update source" });
+  const source = await screen.findByRole("textbox", {
+    name: "New update source",
+  });
   fireEvent.change(source, {
     target: { value: "Retain this failed update draft" },
   });
