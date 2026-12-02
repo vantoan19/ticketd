@@ -75,6 +75,7 @@ export function DialogShell({
   primaryFirst = false,
   children,
   busy = false,
+  preventDismiss = false,
   tabs,
   bodyBoundary = "none",
   variant = "default",
@@ -140,8 +141,10 @@ export function DialogShell({
   /** Tab reaches the primary button before the dismissing one; both stay where they are drawn. */
   primaryFirst?: boolean;
   children?: ReactNode;
-  /** A submitted write is still in flight, so dismissing must wait for its result. */
+  /** A write is in flight. Submitting again and dismissing wait for its result. */
   busy?: boolean;
+  /** Keep the dialog open while the current primary action is still needed. */
+  preventDismiss?: boolean;
   /**
    * A view switch under the header (Upload, Existing files, Google Drive): a
    * SegmentedControl that stays put while the body below it changes.
@@ -163,6 +166,7 @@ export function DialogShell({
   const modal = variant !== "capture";
   const TitleIcon = titleIcon ?? (capture ? FilePlus2 : null);
   const canSubmit = !blocked && !busy;
+  const canDismiss = !busy && !preventDismiss;
   const submitHint = submitShortcut
     ? shortcutLabel("dialog-submit-form")
     : primaryHint;
@@ -194,7 +198,7 @@ export function DialogShell({
         variant="ghost"
         size="sm"
         onClick={onCancel}
-        disabled={busy}
+        disabled={!canDismiss}
       >
         {cancelLabel}
       </Button>
@@ -243,7 +247,7 @@ export function DialogShell({
       modal={modal}
       open={open}
       onOpenChange={(next) => {
-        if (!busy) onOpenChange(next);
+        if (canDismiss) onOpenChange(next);
       }}
     >
       <DialogContent
@@ -361,7 +365,7 @@ export function DialogShell({
                   size="icon-sm"
                   label="Close"
                   {...(onCancel && { onClick: onCancel })}
-                  disabled={busy}
+                  disabled={!canDismiss}
                 >
                   <XIcon />
                 </IconButton>

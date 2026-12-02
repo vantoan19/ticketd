@@ -447,7 +447,8 @@ function RecoveredCreateTicketDialog({
       }
       onSubmit={() => void submit()}
       returnFocus={triggerRef}
-      busy={pending || !!completedCreation}
+      busy={pending}
+      preventDismiss={!!completedCreation}
     >
       <div className="create-form flex flex-col gap-4">
         <fieldset disabled={fieldsLocked} className="contents">
