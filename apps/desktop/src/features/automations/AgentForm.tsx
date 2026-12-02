@@ -390,28 +390,31 @@ export function AgentForm({
             />
           )}
           {elsewhere && (
-            <Alert size="compact">
+            <Alert tone="attention">
               <AlertTitle>Changed somewhere else</AlertTitle>
               <AlertDescription>
                 Changed elsewhere while your change was not saved.
               </AlertDescription>
-              <AlertActions>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  // The agent as received now is what is stored.
-                  onClick={() => take(settingsOf(agent))}
-                >
-                  Use that version
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => save(draftRef.current, isSheet)}
-                >
-                  Keep mine
-                </Button>
-              </AlertActions>
+              <AlertActions
+                leading={
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    // The agent as received now is what is stored.
+                    onClick={() => take(settingsOf(agent))}
+                  >
+                    Use that version
+                  </Button>
+                }
+                trailing={
+                  <Button
+                    size="sm"
+                    onClick={() => save(draftRef.current, isSheet)}
+                  >
+                    Keep mine
+                  </Button>
+                }
+              />
             </Alert>
           )}
           <div className="agent-field">

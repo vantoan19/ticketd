@@ -712,87 +712,67 @@ export function AutomationEditor({
             onSetFailurePath={setFailurePath}
             notice={
               saveFailure !== null ? (
-                <Alert size="compact" tone="error">
+                <Alert tone="error">
                   <AlertTitle>Not saved</AlertTitle>
                   <AlertDescription>
                     Your last change is still here but was not saved.{" "}
                     {saveFailure}
                   </AlertDescription>
-                  <AlertActions>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => save(draft, false)}
-                    >
-                      Retry
-                    </Button>
-                  </AlertActions>
+                  <AlertActions
+                    trailing={
+                      <Button size="sm" onClick={() => save(draft, false)}>
+                        Retry
+                      </Button>
+                    }
+                  />
                 </Alert>
               ) : elsewhere ? (
-                <Alert size="compact">
+                <Alert tone="attention">
                   <AlertTitle>Changed somewhere else</AlertTitle>
                   <AlertDescription>
                     This Automation was changed elsewhere while you were editing
                     it.
                   </AlertDescription>
-                  <AlertActions>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setStored(JSON.stringify(elsewhere));
-                        setDraft(elsewhere);
-                        typedEdit.current = null;
-                        setTyped(false);
-                        setSaveFailure(null);
-                        setElsewhere(null);
-                      }}
-                    >
-                      Use that version
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setElsewhere(null);
-                        save(draft, false);
-                      }}
-                    >
-                      Keep mine
-                    </Button>
-                  </AlertActions>
+                  <AlertActions
+                    leading={
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setStored(JSON.stringify(elsewhere));
+                          setDraft(elsewhere);
+                          typedEdit.current = null;
+                          setTyped(false);
+                          setSaveFailure(null);
+                          setElsewhere(null);
+                        }}
+                      >
+                        Use that version
+                      </Button>
+                    }
+                    trailing={
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setElsewhere(null);
+                          save(draft, false);
+                        }}
+                      >
+                        Keep mine
+                      </Button>
+                    }
+                  />
                 </Alert>
               ) : switchedOff !== null && !automation.enabled ? (
-                <Alert size="compact" role="status">
+                <Alert role="status">
                   <AlertTitle>Switched off</AlertTitle>
                   {/* One short sentence: the canvas may be narrow beside the panel. */}
                   <AlertDescription>
                     {left > 0 ? `${switchedOff}.` : "It is finished now."}
                   </AlertDescription>
-                  <AlertActions>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={left > 0}
-                      {...(left > 0 && {
-                        "aria-describedby": `${headingId}-left`,
-                      })}
-                      onClick={() => onSetEnabled(true)}
-                    >
-                      Switch back on
-                    </Button>
-                  </AlertActions>
-                </Alert>
-              ) : (
-                automation.arrived_off && (
-                  <Alert size="compact" role="status">
-                    <AlertTitle>Off on this desktop</AlertTitle>
-                    <AlertDescription>
-                      Synced from your other desktop.
-                    </AlertDescription>
-                    <AlertActions>
+                  <AlertActions
+                    trailing={
                       <Button
-                        variant="outline"
                         size="sm"
                         disabled={left > 0}
                         {...(left > 0 && {
@@ -800,9 +780,32 @@ export function AutomationEditor({
                         })}
                         onClick={() => onSetEnabled(true)}
                       >
-                        Turn on here
+                        Switch back on
                       </Button>
-                    </AlertActions>
+                    }
+                  />
+                </Alert>
+              ) : (
+                automation.arrived_off && (
+                  <Alert role="status">
+                    <AlertTitle>Off on this desktop</AlertTitle>
+                    <AlertDescription>
+                      Synced from your other desktop.
+                    </AlertDescription>
+                    <AlertActions
+                      trailing={
+                        <Button
+                          size="sm"
+                          disabled={left > 0}
+                          {...(left > 0 && {
+                            "aria-describedby": `${headingId}-left`,
+                          })}
+                          onClick={() => onSetEnabled(true)}
+                        >
+                          Turn on here
+                        </Button>
+                      }
+                    />
                   </Alert>
                 )
               )

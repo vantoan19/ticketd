@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { GitCompare } from "lucide-react";
 import {
   Alert,
   AlertActions,
@@ -46,15 +47,14 @@ export function NeedsReviewNotice({
             {conflict.fields.length > 1 ? "were" : "was"} changed on two
             desktops. This desktop’s version is shown until you choose.
           </AlertDescription>
-          <AlertActions>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setReviewing(conflict)}
-            >
-              Review changes
-            </Button>
-          </AlertActions>
+          <AlertActions
+            trailing={
+              <Button size="sm" onClick={() => setReviewing(conflict)}>
+                <GitCompare aria-hidden="true" />
+                Review changes
+              </Button>
+            }
+          />
         </Alert>
       )}
       {reviewing && (

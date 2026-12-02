@@ -519,17 +519,24 @@ button.chat-steps:hover .chat-step-command {
 .chat-request-reason {
   color: var(--muted-foreground);
 }
-.chat-activity .chat-request-buttons {
-  background: var(--surface);
+.chat-request-footer {
+  background: transparent;
+  box-shadow: inset 0 1px 0 var(--group-hairline);
 }
 .chat-option {
   border-radius: var(--radius);
   color: var(--foreground);
   text-align: left;
 }
-.chat-option:hover:not(:disabled),
+.chat-option:hover:not([aria-disabled="true"]),
 .chat-option[data-selected] {
   background: var(--accent);
+}
+.chat-option[aria-disabled="true"]:not([data-selected]) {
+  color: var(--muted-foreground);
+}
+.chat-option-deny {
+  color: var(--destructive);
 }
 .chat-option:focus-visible {
   outline: 2px solid var(--ring);

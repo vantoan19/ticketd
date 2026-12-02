@@ -355,12 +355,7 @@
    16px in narrow panes, where the column is the pane). */
 .document-workspace
   > .document-main
-  > :not(
-    .document-body,
-    .document-trash-notice,
-    .floating-edit-position,
-    .document-rail-track
-  ) {
+  > :not(.document-body, .floating-edit-position, .document-rail-track) {
   width: 100%;
   max-width: var(--reading-column);
   margin-inline: auto;
@@ -536,11 +531,7 @@
   min-width: 0;
 }
 .document-trash-notice {
-  position: absolute;
-  top: 4px;
-  right: 24px;
-  left: 24px;
-  min-height: 32px;
+  margin-bottom: 24px;
 }
 /* The end of a Document: what it belongs to, then the mentions behind one closed line. */
 .document-end {
@@ -1049,12 +1040,7 @@
 .context-view-wrapper:not([data-width~="max-879"])
   .document-workspace
   > .document-main[data-rail]
-  > :not(
-    .document-body,
-    .document-trash-notice,
-    .floating-edit-position,
-    .document-rail-track
-  ) {
+  > :not(.document-body, .floating-edit-position, .document-rail-track) {
   max-width: var(--rail-column);
   margin-inline: var(--rail-offset) auto;
 }

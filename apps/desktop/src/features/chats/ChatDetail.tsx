@@ -115,6 +115,7 @@ import {
   unseenFrom,
   asStarting,
   askerOf,
+  isDenyOption,
   isLive,
   runningAgents,
   stopWords,
@@ -224,6 +225,22 @@ export function ProblemNotice({
     harness,
   );
   const { copied, error, copy } = useCopy();
+  const leadingActions = notice.actions.filter(
+    (action): action is "help" | "copy-command" | "discard" =>
+      action === "copy-command" ||
+      action === "discard" ||
+      (action === "help" && Boolean(problem.help_url)),
+  );
+  const trailingActions = notice.actions.filter(
+    (
+      action,
+    ): action is Exclude<
+      (typeof notice.actions)[number],
+      "help" | "copy-command" | "discard"
+    > => action !== "help" && action !== "copy-command" && action !== "discard",
+  );
+  const hasFooter =
+    leadingActions.length > 0 || trailingActions.length > 0 || Boolean(error);
   return (
     <Alert tone={notice.tone} flat={flat}>
       <AlertTitle>{notice.title}</AlertTitle>
@@ -233,47 +250,77 @@ export function ProblemNotice({
           {...(problem.path && { path: problem.path })}
         />
       </AlertDescription>
-      <AlertActions>
-        {notice.actions.map((action) =>
-          action === "help" ? (
-            problem.help_url && (
-              <Button
-                key={action}
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  void workspaceClient
-                    .openLink(problem.help_url ?? "")
-                    .catch(() => {})
-                }
-              >
-                {notice.help} <ArrowUpRight aria-hidden />
-              </Button>
-            )
-          ) : action === "copy-command" ? (
-            <Button
-              key={action}
-              variant="outline"
-              size="sm"
-              onClick={() => void copy("Command", problem.command ?? "")}
-            >
-              {copied ? "Copied" : ACTION_LABEL[action]}
-            </Button>
-          ) : action === "pick-folder" ? (
-            <Fragment key={action}>{folderPicker}</Fragment>
-          ) : (
-            <Button
-              key={action}
-              variant="outline"
-              size="sm"
-              onClick={() => onAction(action)}
-            >
-              {ACTION_LABEL[action]}
-            </Button>
-          ),
-        )}
-        {error && <span className="chat-fine">{error}</span>}
-      </AlertActions>
+      {hasFooter && (
+        <AlertActions
+          leading={
+            leadingActions.length > 0 || error ? (
+              <>
+                {leadingActions.map((action) =>
+                  action === "help" ? (
+                    <Button
+                      key={action}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        void workspaceClient
+                          .openLink(problem.help_url ?? "")
+                          .catch(() => {})
+                      }
+                    >
+                      {notice.help} <ArrowUpRight aria-hidden />
+                    </Button>
+                  ) : action === "copy-command" ? (
+                    <Button
+                      key={action}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        void copy("Command", problem.command ?? "")
+                      }
+                    >
+                      {copied ? "Copied" : ACTION_LABEL[action]}
+                    </Button>
+                  ) : (
+                    <Button
+                      key={action}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onAction(action)}
+                    >
+                      {ACTION_LABEL[action]}
+                    </Button>
+                  ),
+                )}
+                {error && <span className="chat-fine">{error}</span>}
+              </>
+            ) : undefined
+          }
+          trailing={
+            trailingActions.length > 0 ? (
+              <>
+                {trailingActions.map((action, index) =>
+                  action === "pick-folder" ? (
+                    <Fragment key={action}>{folderPicker}</Fragment>
+                  ) : (
+                    <Button
+                      key={action}
+                      variant={
+                        index === trailingActions.length - 1
+                          ? "default"
+                          : "outline"
+                      }
+                      size="sm"
+                      onClick={() => onAction(action)}
+                    >
+                      {ACTION_LABEL[action]}
+                    </Button>
+                  ),
+                )}
+              </>
+            ) : undefined
+          }
+        />
+      )}
     </Alert>
   );
 }
@@ -596,32 +643,33 @@ function Conversation({
   const [answered, setAnswered] = useState<{
     id: string;
     origin: Element | null;
+    denied: boolean;
   } | null>(null);
   const handledAnswer = useRef<typeof answered>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (
       !answered ||
       answered === handledAnswer.current ||
-      !all.some(
-        (item) =>
-          item.id === answered.id &&
-          item.kind === "request" &&
-          item.state === "answered",
-      )
+      pending.some((item) => item.id === answered.id)
     )
       return;
     handledAnswer.current = answered;
-    // Only an answer made here returns to triage. Host updates alone never
-    // take focus, and moving elsewhere while the answer is sent keeps it there.
+    // The reply and the transcript can arrive in either order. Move focus
+    // once the answered request leaves unless the person moved elsewhere.
+    const active = document.activeElement;
+    const request = answered.origin?.closest("[data-request]");
     if (
-      document.activeElement !== answered.origin &&
-      document.activeElement !== document.body
+      active !== answered.origin &&
+      active !== document.body &&
+      !request?.contains(active)
     )
       return;
-    if (pending.length) {
+    if (answered.denied || !onRequestsAnswered) {
+      messageBox.current?.focus();
+    } else if (pending.length) {
       dock.current?.querySelector<HTMLElement>(".chat-request-title")?.focus();
-    } else onRequestsAnswered?.();
-  }, [answered, all, pending.length, onRequestsAnswered]);
+    } else onRequestsAnswered();
+  }, [answered, pending, onRequestsAnswered]);
   // Opened from a notification: the request waiting then takes focus, once.
   const [notifiedRequest] = useState(() =>
     focusRequest ? pending[0]?.id : undefined,
@@ -709,12 +757,21 @@ function Conversation({
   const [denied, setDenied] = useState(false);
   // The turn the Deny was in has ended: the next one starts from a plain box.
   if (denied && !isLive(chat)) setDenied(false);
+  const deniedChoice = (requestId: string, response: RequestAnswer) => {
+    if (!("option_id" in response)) return false;
+    const request = pending.find((item) => item.id === requestId);
+    return (
+      request?.request === "approval" &&
+      request.options.some(
+        (option) => option.id === response.option_id && isDenyOption(option),
+      )
+    );
+  };
   const answer = (requestId: string, response: RequestAnswer) =>
     client.answer(id, requestId, response).then(
       () => {
         setFailure(null);
-        if ("option_id" in response && response.option_id === "deny")
-          setDenied(true);
+        if (deniedChoice(requestId, response)) setDenied(true);
       },
       (reason: unknown) => {
         // The request left the dock; say why the pick did nothing.
@@ -1150,10 +1207,13 @@ function Conversation({
                   composerQuestion={answering ? question?.id : undefined}
                   answerDraft={pending[0] && answerDrafts.get(pending[0].id)}
                   questionDrafts={questionDrafts}
-                  {...(onRequestsAnswered && {
-                    onAnswered: (requestId: string, origin: Element | null) =>
-                      setAnswered({ id: requestId, origin }),
-                  })}
+                  onAnswered={(requestId, response, origin) =>
+                    setAnswered({
+                      id: requestId,
+                      origin,
+                      denied: deniedChoice(requestId, response),
+                    })
+                  }
                   onLeave={() => messageBox.current?.focus()}
                   onSendNow={(queuedId) =>
                     run(
