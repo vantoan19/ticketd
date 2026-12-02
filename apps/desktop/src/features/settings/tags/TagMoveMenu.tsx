@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { Ellipsis } from "lucide-react";
+import { Ellipsis, Layers, Pencil, Tag } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -51,6 +51,7 @@ export function TagMoveMenu({
         onClick={(event) => event.stopPropagation()}
       >
         <DropdownMenuItem onSelect={() => onEdit(trigger.current)}>
+          <Pencil aria-hidden="true" />
           Edit…
         </DropdownMenuItem>
         <DropdownMenuSeparator />
@@ -74,10 +75,12 @@ export function TagMoveMenu({
               value={group.id}
               disabled={disabled}
             >
+              <Layers aria-hidden="true" />
               {group.name}
             </DropdownMenuRadioItem>
           ))}
           <DropdownMenuRadioItem value="" disabled={disabled}>
+            <Tag aria-hidden="true" />
             Other tags
           </DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>

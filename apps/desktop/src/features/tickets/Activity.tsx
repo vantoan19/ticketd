@@ -1,7 +1,7 @@
 import { RecordOriginLine } from "./RecordOriginLine";
 import { providerName } from "@/lib/api/sources";
 import { useSources } from "@/features/settings/sources/use-sources";
-import { preserveNewerFocus } from "@/components/ui/use-focus-return";
+import { ConfirmPopover } from "@/components/ui/confirm-popover";
 import { FloatingEditBar } from "@/features/markdown/FloatingEditBar";
 import { onTicketUpdate } from "./activity-composer-request";
 import { HarnessMark } from "@/features/chats/HarnessMark";
@@ -63,7 +63,10 @@ import {
   Link2,
   MessageSquare,
   MoreHorizontal,
+  Pencil,
   Plus,
+  Reply,
+  Trash2,
   X,
 } from "lucide-react";
 import { m } from "motion/react";
@@ -1583,16 +1586,17 @@ function UpdateActions({
   const remove = () => onDelete(note);
   const requested = useRef(false);
   const [retainingTrigger, setRetainingTrigger] = useState(false);
-  const cancel = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   return (
     <span
       className="activity-row-actions"
       data-retained={retainingTrigger || undefined}
     >
-      <Popover open={confirmingId === note.id} onOpenChange={confirm}>
-        <DropdownMenu>
-          <PopoverAnchor asChild>
+      <DropdownMenu>
+        <ConfirmPopover
+          open={confirmingId === note.id}
+          onOpenChange={confirm}
+          anchor={
             <DropdownMenuTrigger asChild>
               <IconButton
                 ref={trigger}
@@ -1604,91 +1608,64 @@ function UpdateActions({
                 <MoreHorizontal />
               </IconButton>
             </DropdownMenuTrigger>
-          </PopoverAnchor>
-          <DropdownMenuContent
-            align="end"
-            onCloseAutoFocus={(event) => {
-              if (requested.current) {
-                requested.current = false;
-                event.preventDefault();
-                confirm(true);
-                return;
-              }
-              // Focus goes to the composer, not back to the menu button.
-              if (focusReplied()) event.preventDefault();
-            }}
-          >
-            <DropdownMenuItem
-              disabled={editing}
-              onSelect={() => onReply(note.brief)}
-            >
-              Reply
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={editing} onSelect={() => onEdit(note)}>
-              Edit update
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              variant="destructive"
-              onSelect={() => {
-                requested.current = true;
-              }}
-            >
-              Delete update
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <PopoverContent
-          align="end"
-          role="alertdialog"
-          aria-label="Delete this update?"
-          onCloseAutoFocus={(event) => {
-            if (!preserveNewerFocus(event) && trigger.current?.isConnected) {
-              event.preventDefault();
-              trigger.current.focus({ preventScroll: true });
-            }
-            setRetainingTrigger(false);
-          }}
-          onOpenAutoFocus={(event) => {
+          }
+          returnFocus={trigger}
+          onOpenAutoFocus={() => {
             // Keep the return target exposed until the portalled exit finishes.
             setRetainingTrigger(true);
-            // Cancel takes focus: a destructive answer is never the default.
-            event.preventDefault();
-            cancel.current?.focus();
+          }}
+          onCloseAutoFocus={() => {
+            setRetainingTrigger(false);
+          }}
+          title="Delete this update?"
+          description={
+            note.supporting_document_id
+              ? "Its details stay in Documents."
+              : "This can't be undone."
+          }
+          icon={<Trash2 />}
+          confirmLabel="Delete update"
+          confirmVariant="destructive"
+          busy={disabled}
+          error={failure}
+          onConfirm={remove}
+        />
+        <DropdownMenuContent
+          align="end"
+          onCloseAutoFocus={(event) => {
+            if (requested.current) {
+              requested.current = false;
+              event.preventDefault();
+              confirm(true);
+              return;
+            }
+            // Focus goes to the composer, not back to the menu button.
+            if (focusReplied()) event.preventDefault();
           }}
         >
-          <p className="activity-confirm-title">Delete this update?</p>
-          <p className="activity-confirm-text">
-            {note.supporting_document_id
-              ? "Its details stay in Documents."
-              : "This can't be undone."}
-          </p>
-          {failure && (
-            <FailureAlert size="compact" failure={failure} onRetry={remove} />
-          )}
-          <div className="activity-confirm-actions">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              ref={cancel}
-              data-cancel
-              onClick={() => confirm(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              disabled={disabled}
-              onClick={remove}
-            >
-              Delete update
-            </Button>
-          </div>
-        </PopoverContent>
-      </Popover>
+          <DropdownMenuItem
+            disabled={editing}
+            onSelect={() => onReply(note.brief)}
+          >
+            <Reply aria-hidden="true" />
+            Reply
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={editing} onSelect={() => onEdit(note)}>
+            <Pencil aria-hidden="true" />
+            Edit update
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            variant="destructive"
+            onSelect={() => {
+              requested.current = true;
+            }}
+          >
+            <Trash2 aria-hidden="true" />
+            Delete update
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </span>
   );
 }

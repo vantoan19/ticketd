@@ -51,9 +51,13 @@ export function LibraryTagDisplayOptions({
         onValueChange={(value) => onChange(value === "tag")}
       >
         <DropdownMenuRadioItem value="default">
+          <Layers aria-hidden="true" />
           {defaultLabel}
         </DropdownMenuRadioItem>
-        <DropdownMenuRadioItem value="tag">Group by tag</DropdownMenuRadioItem>
+        <DropdownMenuRadioItem value="tag">
+          <Tags aria-hidden="true" />
+          Group by tag
+        </DropdownMenuRadioItem>
       </DropdownMenuRadioGroup>
     </>
   );

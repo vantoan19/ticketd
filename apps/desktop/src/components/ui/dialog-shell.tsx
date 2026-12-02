@@ -8,7 +8,7 @@ import {
 import { XIcon, FilePlus2, type LucideIcon } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { IconButton } from "@/components/ui/icon-button";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonKeyHint } from "@/components/ui/button";
 import {
   Dialog,
   DialogClose,
@@ -16,7 +16,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Kbd } from "@/components/ui/kbd";
+import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
 
 /**
  * The one dialog (DESIGN.md section 11, P5). Anchored at max(48px, 12vh) and
@@ -27,12 +27,13 @@ import { Kbd } from "@/components/ui/kbd";
  * - Body (`children`): 24px inset, scrolls inside; header and footer stay put.
  * - `error`: the failure. The dialog stays open and shows it as a compact
  *   error Alert above the footer; clear it when the person retries.
- * - Footer: a recessed band. `footerLeading` holds one persistent control at
- *   the left (Create more). At the right, the note slot (the blocked reason
- *   while `blockedReason` is set, otherwise `footerNote`: "Created T-FV16 ·
- *   Open", "Nothing changes until you apply."), a ghost Cancel and one 32px
- *   primary with its key hint. Never X plus a "Done": a dialog with nothing
- *   to confirm is the wrong surface.
+ * - Footer: a transparent Edge-to-Edge Hairline band (`--group-hairline`).
+ *   `footerLeading` holds one persistent control at the left (Create more).
+ *   At the right, the note slot (the blocked reason while `blockedReason` is
+ *   set, otherwise `footerNote`: "Created T-FV16 · Open", "Nothing changes
+ *   until you apply."), a text-only ghost Cancel and one 32px primary with
+ *   optional leading `primaryIcon` and key hint. Never X plus a "Done": a
+ *   dialog with nothing to confirm is the wrong surface.
  *
  * Sizes: `sm` 480 for confirms, `md` 640 for forms and pickers (default),
  * `lg` 920 for review and compare. A multi-step flow keeps one size.
@@ -46,9 +47,11 @@ export function DialogShell({
   onExitComplete,
   title,
   titleIcon,
+  titleDot,
   description,
   size = "md",
   primaryLabel,
+  primaryIcon,
   primaryVariant = "default",
   cancelLabel = "Cancel",
   blockedReason,
@@ -83,6 +86,7 @@ export function DialogShell({
   onExitComplete?: () => void;
   title: string;
   titleIcon?: LucideIcon;
+  titleDot?: StatusDotTone;
   description?: string;
   size?: "sm" | "md" | "lg";
   /**
@@ -90,6 +94,8 @@ export function DialogShell({
    * review), so the footer holds only the dismissing button.
    */
   primaryLabel: string | null;
+  /** Optional leading 14px icon for the primary commit button; Cancel stays text-only. */
+  primaryIcon?: ReactNode;
   /** `destructive` when confirming stops or removes something. */
   primaryVariant?: "default" | "destructive";
   /** The dismissing button, when Cancel would mislead: Later, Close. */
@@ -148,6 +154,7 @@ export function DialogShell({
   const capture = variant === "capture" || variant === "modal-capture";
   const modal = variant !== "capture";
   const TitleIcon = titleIcon ?? (capture ? FilePlus2 : null);
+  const canSubmit = !blocked && !busy;
   const header = (
     <div
       className={
@@ -156,8 +163,11 @@ export function DialogShell({
           : `flex flex-col gap-1 pt-6 pr-16 pl-6 ${children || tabs ? "" : "pb-5"}`
       }
     >
-      <DialogTitle>
-        {TitleIcon && <TitleIcon aria-hidden="true" />}
+      <DialogTitle data-has-lead={titleDot || TitleIcon ? "" : undefined}>
+        {titleDot && <StatusDot tone={titleDot} />}
+        {TitleIcon && (
+          <TitleIcon data-slot="dialog-title-icon" aria-hidden="true" />
+        )}
         {title}
       </DialogTitle>
       <DialogDescription className={description ? "" : "sr-only"}>
@@ -191,22 +201,27 @@ export function DialogShell({
       // A blocked primary during a write in flight (Replacing…) keeps its place,
       // its width and focus; it does not drop out of the tab order.
       disabled={blocked && !busy}
-      busy={blocked && busy}
+      busy={busy}
       {...(blocked && { "aria-describedby": reasonId })}
       // Submits here rather than through the form's default action, which an
       // ancestor in the React tree (a rich editor holding the opener) may
       // cancel. Enter in a field still clicks this button.
       onClick={(event) => {
         event.preventDefault();
-        if (!blocked) onSubmit();
+        if (canSubmit) onSubmit();
       }}
     >
-      {primaryLabel}
-      {primaryHint && (
-        <Kbd tone="inverted" aria-hidden="true">
-          {primaryHint}
-        </Kbd>
+      {primaryIcon && (
+        <span
+          data-slot="dialog-primary-icon"
+          aria-hidden="true"
+          className="inline-flex shrink-0 items-center"
+        >
+          {primaryIcon}
+        </span>
       )}
+      {primaryLabel}
+      {primaryHint && <ButtonKeyHint>{primaryHint}</ButtonKeyHint>}
     </Button>
   );
   return (
@@ -245,7 +260,7 @@ export function DialogShell({
                   : focus;
             if (target.current) {
               event.preventDefault();
-              target.current.focus();
+              target.current.focus({ preventScroll: true });
             }
           },
         })}
@@ -266,7 +281,7 @@ export function DialogShell({
             // A dialog opened from another dialog's form (Attach file inside New
             // ticket) is portalled, but React still bubbles its submit there.
             event.stopPropagation();
-            if (!blocked) onSubmit();
+            if (canSubmit) onSubmit();
           }}
         >
           {!tabs && header}
@@ -289,12 +304,16 @@ export function DialogShell({
               )}
             </div>
           )}
-          <div className="dialog-shell-footer flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-6 py-3">
+          <div className="dialog-shell-footer flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1">
             {footerLeading}
             <p id={reasonId} className="dialog-shell-note min-w-40 flex-1">
               {note}
             </p>
-            {!capture && (primaryFirst ? [submit, cancel] : [cancel, submit])}
+            {!capture && (
+              <div className="ml-auto flex flex-wrap justify-end gap-2">
+                {primaryFirst ? [submit, cancel] : [cancel, submit]}
+              </div>
+            )}
           </div>
           {/* Last in the tab order, drawn on the title line. */}
           {showClose && (

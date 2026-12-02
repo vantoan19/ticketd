@@ -1,5 +1,12 @@
 import { useId, useRef, useState, type ReactNode } from "react";
-import { Ellipsis } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Ellipsis,
+  Pencil,
+  SlidersHorizontal,
+  Trash2,
+} from "lucide-react";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import {
   DropdownMenu,
@@ -64,21 +71,28 @@ export function TagGroupActions({
               disabled={busy}
               onSelect={() => setRenaming(group)}
             >
+              <Pencil aria-hidden="true" />
               Rename…
             </DropdownMenuItem>
             <DropdownMenuItem
               disabled={busy}
               onSelect={() => onEditScope(trigger)}
             >
+              <SlidersHorizontal aria-hidden="true" />
               Edit scope…
             </DropdownMenuItem>
+          </DropdownMenuGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
             <DropdownMenuItem onSelect={onMoveUp} disabled={busy || !canMoveUp}>
+              <ArrowUp aria-hidden="true" />
               Move up
             </DropdownMenuItem>
             <DropdownMenuItem
               onSelect={onMoveDown}
               disabled={busy || !canMoveDown}
             >
+              <ArrowDown aria-hidden="true" />
               Move down
             </DropdownMenuItem>
           </DropdownMenuGroup>
@@ -89,6 +103,7 @@ export function TagGroupActions({
               disabled={busy}
               onSelect={onRemove}
             >
+              <Trash2 aria-hidden="true" />
               Remove group
             </DropdownMenuItem>
           </DropdownMenuGroup>

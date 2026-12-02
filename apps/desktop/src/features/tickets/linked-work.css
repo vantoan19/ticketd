@@ -104,17 +104,6 @@
   overflow-wrap: anywhere;
 }
 
-/* Remove duplicate link: a small confirm anchored to the row's ×. */
-.linked-work-confirm {
-  display: grid;
-  gap: 12px;
-}
-.linked-work-confirm-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
 /* Link a ticket: "T-FV1 [is related to ▾]" as one sentence. */
 .link-ticket-sentence {
   display: flex;
@@ -151,11 +140,6 @@
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.linked-work-confirm [data-slot="popover-header"],
-.linked-work-confirm [data-slot="popover-description"] {
-  width: 100%;
 }
 
 .linked-work-loading {

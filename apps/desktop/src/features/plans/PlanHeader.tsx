@@ -15,7 +15,9 @@ import {
   Network,
   Pencil,
   Plus,
+  SlidersHorizontal,
 } from "lucide-react";
+import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
@@ -311,13 +313,16 @@ export function PlanHeader({
                   >
                     <DropdownMenuItem
                       disabled={pending}
+                      aria-keyshortcuts={ariaKeyShortcuts("plan-rename")}
                       onSelect={() => {
                         afterMenu.current = "rename";
                         startRename();
                       }}
                     >
-                      <Pencil /> Rename
-                      <DropdownMenuShortcut>F2</DropdownMenuShortcut>
+                      <Pencil aria-hidden="true" /> Rename
+                      <DropdownMenuShortcut>
+                        {shortcutLabel("plan-rename")}
+                      </DropdownMenuShortcut>
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       disabled={pending || !view}
@@ -326,11 +331,12 @@ export function PlanHeader({
                         setLinking(true);
                       }}
                     >
-                      <FileText /> Link a Document…
+                      <FileText aria-hidden="true" /> Link a Document…
                     </DropdownMenuItem>
+                    {(openGraph || controls) && <DropdownMenuSeparator />}
                     {openGraph && (
                       <DropdownMenuItem onSelect={() => openGraph(plan.id)}>
-                        <Network /> Open graph
+                        <Network aria-hidden="true" /> Open graph
                       </DropdownMenuItem>
                     )}
                     {controls && (
@@ -341,12 +347,17 @@ export function PlanHeader({
                           setOptionsOpen(true);
                         }}
                       >
+                        <SlidersHorizontal aria-hidden="true" />
                         Filter and display…
                       </DropdownMenuItem>
                     )}
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem disabled={pending} onSelect={archive}>
-                      <Archive /> Archive Plan
+                    <DropdownMenuItem
+                      variant="destructive"
+                      disabled={pending}
+                      onSelect={archive}
+                    >
+                      <Archive aria-hidden="true" /> Archive Plan
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
