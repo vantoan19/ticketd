@@ -49,6 +49,9 @@
         "status": "running",
         "started_at": "2026-11-27T10:00:00.000Z",
         "runs": 1,
+        "current_step": "Running touch notes.txt",
+        "steps_count": 1,
+        "files_changed": 0,
         "brief": {
           "source": "main_agent"
         },
@@ -57,6 +60,7 @@
           "text": true,
           "reasoning": false,
           "model": true,
+          "usage": true,
           "end": true,
           "stop": true,
           "resume": false
