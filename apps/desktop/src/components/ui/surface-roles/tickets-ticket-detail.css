@@ -147,7 +147,6 @@
   outline-offset: 2px;
 }
 .source-readonly-explanation {
-  box-shadow: var(--shadow-tooltip);
   font-size: var(--text-ui);
   line-height: 20px;
 }

@@ -156,6 +156,26 @@ it("PopoverFooter uses the transparent F2 Edge-to-Edge Hairline contract for act
   expect(actions?.body).toContain("padding: 10px 16px");
 });
 
+it("FloatingPromptCard uses the elevated popover surface tokens", () => {
+  const promptCss = readFileSync(
+    join(__dirname, "..", "components", "ui", "floating-prompt-card.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  const promptRules = [...promptCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
+    (match) => ({
+      selectors: selectorList(match[1] ?? ""),
+      body: match[2] ?? "",
+    }),
+  );
+
+  const card = promptRules.find((rule) =>
+    rule.selectors.includes(".ui-floating-prompt-card"),
+  );
+  expect(card?.body).toContain("background: var(--popover)");
+  expect(card?.body).toContain("border-radius: var(--radius-panel)");
+  expect(card?.body).toContain("box-shadow: var(--shadow-modal)");
+});
+
 it("DialogShell uses the transparent F2 Edge-to-Edge Hairline footer and 1px compact header hairline", () => {
   const footer = rules.find((rule) =>
     rule.selectors.includes(".dialog-shell-footer"),
