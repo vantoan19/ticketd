@@ -406,12 +406,13 @@ export function InboxTriageCard() {
                           <Button
                             variant="link"
                             size="inline"
+                            className="min-w-0 shrink whitespace-normal wrap-anywhere"
                             onClick={() =>
                               void workspaceClient
                                 .openLink(item.value)
                                 .catch((reason: unknown) =>
                                   setEvidenceState({
-                                    reference: reference ?? "",
+                                    reference: evidenceState.reference,
                                     items: evidenceState.items,
                                     error: describeFailure(
                                       reason,
@@ -426,10 +427,12 @@ export function InboxTriageCard() {
                         </>
                       ) : (
                         <>
-                          <CheckCircle2
-                            className="size-3.5 shrink-0 text-icon-positive"
-                            aria-hidden="true"
-                          />
+                          {item.kind === "verification" && (
+                            <CheckCircle2
+                              className="size-3.5 shrink-0 text-icon-positive"
+                              aria-hidden="true"
+                            />
+                          )}
                           <span className="truncate">
                             {`${item.name}: ${item.value}`}
                           </span>

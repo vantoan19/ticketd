@@ -1336,6 +1336,21 @@ export function composerControls(
 /** A request item whose `state` is `pending`: it waits in the activity dock. */
 export type PendingRequest = Extract<TranscriptItem, { kind: "request" }>;
 
+/**
+ * Harnesses do not emit a semantic kind enum on request options (and providers
+ * like Antigravity use opaque IDs such as `provider-option-9` for "Deny always").
+ * Classify destructive/deny options by ID or label so they stay isolated on the
+ * bottom-left edge while original 1–9 keyboard indices stay untouched.
+ */
+export function isDenyOption(
+  option: PendingRequest["options"][number],
+): boolean {
+  return (
+    option.id === "deny" ||
+    /^(deny|reject|decline|cancel)\b/i.test(option.label.trim())
+  );
+}
+
 /** A named request takes the tray's first spot while it is still pending. */
 export function prioritizeRequest(requests: PendingRequest[], id?: string) {
   if (!id || requests[0]?.id === id) return requests;

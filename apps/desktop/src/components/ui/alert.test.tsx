@@ -64,7 +64,9 @@ test("AlertActions supports Quiet Footer Flow with leading auxiliary links and t
       <AlertTitle>Source unavailable</AlertTitle>
       <AlertDescription>Could not reach GitHub.</AlertDescription>
       <AlertActions
-        leading={<a href="https://github.com/acme/repo/issues/1">Open on GitHub</a>}
+        leading={
+          <a href="https://github.com/acme/repo/issues/1">Open on GitHub</a>
+        }
         trailing={
           <>
             <button type="button">Take ownership</button>
@@ -95,7 +97,9 @@ test("AlertActions omits the leading slot when only trailing actions are provide
   const notice = screen.getByRole("status");
   const actions = notice.querySelector('[data-slot="alert-actions"]');
   expect(actions?.getAttribute("data-layout")).toBe("footer");
-  expect(actions?.querySelector('[data-slot="alert-actions-leading"]')).toBeNull();
+  expect(
+    actions?.querySelector('[data-slot="alert-actions-leading"]'),
+  ).toBeNull();
   expect(
     actions?.querySelector('[data-slot="alert-actions-trailing"]')?.textContent,
   ).toBe("Restore");

@@ -1727,6 +1727,11 @@ test("Antigravity approval warnings stay with their choices when an answer needs
     .spyOn(client, "answer")
     .mockRejectedValueOnce(new Error("Disconnected"));
   const choices = within(request);
+  expect(
+    choices
+      .getAllByRole("button")
+      .map((choice) => choice.getAttribute("aria-keyshortcuts")),
+  ).toEqual(["1", "2", "3"]);
   const seeWarnings = () => {
     expect(choices.getByText(allowWarning)).toBeTruthy();
     expect(choices.getByText(denyWarning)).toBeTruthy();
@@ -1818,17 +1823,41 @@ test("an approval uses Quiet Footer Flow with Deny isolated bottom-left, Allow a
   const hint = session.querySelector('[data-slot="button-key-hint"]');
   expect(hint).not.toBeNull();
   expect(hint?.querySelector("svg")).not.toBeNull();
+  expect(once.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(once);
+  fireEvent.keyDown(once, { key: "1" });
+  expect(answer).toHaveBeenCalledTimes(1);
 
   act(() => rejectAnswer(new Error("Disconnected")));
   expect(await within(request).findByText("Pick again to retry.")).toBeTruthy();
 
   // Pressing "3" denies and returns focus to the composer with post-Deny guidance.
-  fireEvent.keyDown(deny, { key: "3" });
+  expect(document.activeElement).toBe(once);
+  fireEvent.keyDown(once, { key: "3" });
   expect(answer).toHaveBeenLastCalledWith("c1", "req-1", { option_id: "deny" });
   const guidance = await screen.findByLabelText(
     "Tell Codex what to do instead",
   );
   expect(document.activeElement).toBe(guidance);
+});
+
+test("a Deny reply that arrives before the host update returns focus when the request leaves", async () => {
+  const client = await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [approval]),
+  );
+  const answer = vi.spyOn(client, "answer").mockResolvedValueOnce(undefined);
+  const deny = button("Deny");
+  deny.focus();
+  fireEvent.keyDown(deny, { key: "3" });
+  const box = await screen.findByLabelText("Tell Codex what to do instead");
+  expect(answer).toHaveBeenCalledWith("c1", "req-1", { option_id: "deny" });
+
+  expect(document.activeElement).toBe(deny);
+  fireEvent.keyDown(deny, { key: "1" });
+  expect(answer).toHaveBeenCalledTimes(1);
+
+  act(() => client.push("c1", { ...approval, state: "answered" }));
+  await waitFor(() => expect(document.activeElement).toBe(box));
 });
 
 test("multi-option Chat questions keep their vertical choice-row stack instead of an approval footer", async () => {
@@ -1840,13 +1869,14 @@ test("multi-option Chat questions keep their vertical choice-row stack instead o
   });
   expect(request.querySelector('[data-slot="approval-footer"]')).toBeNull();
   expect(
-    within(request)
-      .getAllByRole("button")
-      .map((btn) => btn.textContent),
-  ).toEqual([
-    "Fail openLet logins through and log a warning",
-    "Fail closed",
-  ]);
+    within(request).getByRole("button", {
+      name: "Fail open",
+      description: "Let logins through and log a warning",
+    }),
+  ).toBeTruthy();
+  expect(
+    within(request).getByRole("button", { name: "Fail closed" }),
+  ).toBeTruthy();
 });
 
 test("an expired request cannot be answered", async () => {

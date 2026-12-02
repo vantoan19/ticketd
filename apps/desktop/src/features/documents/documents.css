@@ -355,11 +355,7 @@
    16px in narrow panes, where the column is the pane). */
 .document-workspace
   > .document-main
-  > :not(
-    .document-body,
-    .floating-edit-position,
-    .document-rail-track
-  ) {
+  > :not(.document-body, .floating-edit-position, .document-rail-track) {
   width: 100%;
   max-width: var(--reading-column);
   margin-inline: auto;
@@ -1044,11 +1040,7 @@
 .context-view-wrapper:not([data-width~="max-879"])
   .document-workspace
   > .document-main[data-rail]
-  > :not(
-    .document-body,
-    .floating-edit-position,
-    .document-rail-track
-  ) {
+  > :not(.document-body, .floating-edit-position, .document-rail-track) {
   max-width: var(--rail-column);
   margin-inline: var(--rail-offset) auto;
 }

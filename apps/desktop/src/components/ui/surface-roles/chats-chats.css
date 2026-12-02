@@ -528,9 +528,15 @@ button.chat-steps:hover .chat-step-command {
   color: var(--foreground);
   text-align: left;
 }
-.chat-option:hover:not(:disabled),
+.chat-option:hover:not([aria-disabled="true"]),
 .chat-option[data-selected] {
   background: var(--accent);
+}
+.chat-option[aria-disabled="true"]:not([data-selected]) {
+  color: var(--muted-foreground);
+}
+.chat-option-deny {
+  color: var(--destructive);
 }
 .chat-option:focus-visible {
   outline: 2px solid var(--ring);

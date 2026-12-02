@@ -33,10 +33,7 @@ window.ResizeObserver ??= class {
   disconnect() {}
 };
 
-const ticket = (
-  trashed: boolean,
-  overrides: Partial<Ticket> = {},
-): Ticket => ({
+const ticket = (trashed: boolean, overrides: Partial<Ticket> = {}): Ticket => ({
   id: "1",
   reference: "T-KQ1",
   title: "Protocol",
@@ -175,8 +172,7 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
         },
       ];
     if (command === "show_ticket") return reviewTicket;
-    if (command === "change_ticket")
-      return { ...reviewTicket, status: "Done" };
+    if (command === "change_ticket") return { ...reviewTicket, status: "Done" };
     return undefined;
   });
 

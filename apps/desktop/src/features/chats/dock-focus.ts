@@ -3,17 +3,9 @@
  * through even when visual layout isolates Deny on the leading edge.
  */
 export const requestChoices = (root: HTMLElement) =>
-  [...root.querySelectorAll<HTMLButtonElement>("[data-choice]")]
-    .map((button, domIndex) => {
-      const parsed = Number.parseInt(button.dataset.choice ?? "", 10);
-      return {
-        button,
-        order: Number.isNaN(parsed) ? domIndex : parsed,
-        domIndex,
-      };
-    })
-    .sort((a, b) => a.order - b.order || a.domIndex - b.domIndex)
-    .map(({ button }) => button);
+  [...root.querySelectorAll<HTMLButtonElement>("[data-choice]")].sort(
+    (a, b) => Number(a.dataset.choice) - Number(b.dataset.choice),
+  );
 
 /**
  * Focuses the first choice of the request in the dock, the safe default (Allow

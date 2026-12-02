@@ -46,6 +46,7 @@ import {
   askerOf,
   canSteer,
   cutTitle,
+  isDenyOption,
   recordNamer,
   requestLabel,
   ticketdParts,
@@ -59,19 +60,6 @@ type IndexedOption = {
   option: PendingRequest["options"][number];
   index: number;
 };
-
-/**
- * Harnesses do not emit a semantic kind enum on request options (and providers
- * like Antigravity use opaque IDs such as `provider-option-9` for "Deny always").
- * Classify destructive/deny options by ID or label so they stay isolated on the
- * bottom-left edge while original 1–9 keyboard indices stay untouched.
- */
-function isDenyOption(option: PendingRequest["options"][number]): boolean {
-  return (
-    option.id === "deny" ||
-    /^(deny|reject|decline|cancel)\b/i.test(option.label.trim())
-  );
-}
 
 /**
  * How a request names the sub-agent that asks. `open` makes the name a link to
@@ -137,7 +125,11 @@ function Request({
   answerDraft?: AnswerDraft | undefined;
   questionDrafts: QuestionDrafts;
   /** Successful answers can return to the view that opened the Chat. */
-  onAnswered?: (requestId: string, origin: Element | null) => void;
+  onAnswered?: (
+    requestId: string,
+    answer: RequestAnswer,
+    origin: Element | null,
+  ) => void;
   /** ↓ from the last choice, Esc, or an answer: focus goes back to the message box. */
   onLeave: () => void;
 }) {
@@ -162,9 +154,18 @@ function Request({
     setError(null);
     onAnswer(answer).then(
       () => {
+        // The main Chat closes the draft once the host publishes the answer.
+        // Keep the choices locked until then, including when the reply wins.
+        if (onAnswered) {
+          onAnswered(request.id, answer, origin);
+          return;
+        }
         questionDrafts.settle(request.id, answer, true);
-        if (onAnswered) onAnswered(request.id, origin);
-        else onLeave();
+        if (
+          document.activeElement === origin ||
+          document.activeElement === document.body
+        )
+          onLeave();
       },
       (reason: unknown) => {
         questionDrafts.settle(request.id, answer, false);
@@ -202,88 +203,96 @@ function Request({
   const indexedOptions: IndexedOption[] = request.options.map(
     (option, index) => ({ option, index }),
   );
+  const useChoiceRows =
+    question ||
+    indexedOptions.length > 3 ||
+    indexedOptions.some(({ option }) => option.warning || option.description);
   const denyChoices = indexedOptions.filter(({ option }) =>
     isDenyOption(option),
   );
-  const allowChoices = indexedOptions.filter(
+  const [primaryAllow, ...secondaryAllows] = indexedOptions.filter(
     ({ option }) => !isDenyOption(option),
   );
-  const [primaryAllow, ...secondaryAllows] = allowChoices;
-  // Trailing bottom-right places secondary allow options before the primary commit
-  // (`[Allow for session 2] [Allow once 1]`), matching Quiet Footer Flow.
-  const trailingChoices: Array<{
-    item: IndexedOption;
-    role: "primary" | "secondary";
-  }> = [
-    ...secondaryAllows.map((item) => ({ item, role: "secondary" as const })),
-    ...(primaryAllow
-      ? [{ item: primaryAllow, role: "primary" as const }]
-      : []),
-  ];
   const renderApprovalChoice = (
     { option, index }: IndexedOption,
     role: "deny" | "secondary" | "primary",
-  ) => {
-    const warningId = `${titleId}-warning-${index}`;
-    const variant =
-      role === "deny"
-        ? "ghost-destructive"
-        : role === "primary"
-          ? "default"
-          : "outline";
-    return (
-      <div key={option.id} className="chat-approval-choice">
-        <Button
-          type="button"
-          variant={variant}
-          size="compact"
-          data-choice={String(index)}
-          disabled={sending !== null}
-          aria-describedby={option.warning ? warningId : undefined}
-          aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
-          onClick={() => pick(option.id)}
-        >
-          {role === "deny" ? (
-            <X aria-hidden="true" />
-          ) : role === "secondary" ? (
-            <Check className="text-icon-positive" aria-hidden="true" />
-          ) : (
-            <Check aria-hidden="true" />
-          )}
-          {option.label}
-          {index < 3 ? (
-            <ButtonKeyHint>
-              {selected === option.id ? (
-                <LoaderCircle size={12} className="chat-spin" />
-              ) : (
-                index + 1
-              )}
-            </ButtonKeyHint>
-          ) : selected === option.id ? (
-            <LoaderCircle size={12} className="chat-spin" aria-hidden />
-          ) : null}
-        </Button>
-        {option.warning && (
-          <p
-            id={warningId}
-            className="chat-approval-warning text-xs text-muted-foreground"
-          >
-            {option.warning}
-          </p>
+  ) => (
+    <Button
+      key={option.id}
+      type="button"
+      variant={
+        role === "deny"
+          ? "ghost-destructive"
+          : role === "primary"
+            ? "default"
+            : "outline"
+      }
+      size="compact"
+      data-choice={index}
+      busy={sending !== null}
+      aria-keyshortcuts={String(index + 1)}
+      onClick={() => pick(option.id)}
+    >
+      {role === "deny" ? (
+        <X aria-hidden />
+      ) : (
+        <Check
+          className={cn(role === "secondary" && "text-icon-positive")}
+          aria-hidden
+        />
+      )}
+      {option.label}
+      <ButtonKeyHint>
+        {selected === option.id ? (
+          <LoaderCircle size={12} className="chat-spin" />
+        ) : (
+          index + 1
         )}
-      </div>
-    );
-  };
+      </ButtonKeyHint>
+    </Button>
+  );
+  const choiceRows = (
+    <div className="chat-request-options">
+      {indexedOptions.map(({ option, index }) => {
+        const descriptionId = `${titleId}-option-description-${index}`;
+        const described = option.description || option.warning;
+        return (
+          <button
+            key={option.id}
+            type="button"
+            data-choice={index}
+            className="chat-option"
+            aria-disabled={sending !== null || undefined}
+            data-selected={selected === option.id ? "" : undefined}
+            aria-pressed={question ? selected === option.id : undefined}
+            aria-describedby={described ? descriptionId : undefined}
+            aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
+            onClick={() => pick(option.id)}
+          >
+            {!question && isDenyOption(option) && (
+              <X className="chat-option-deny" aria-hidden />
+            )}
+            <span>{option.label}</span>
+            {selected === option.id && (
+              <LoaderCircle size={12} className="chat-spin" aria-hidden />
+            )}
+            {described && (
+              <small id={descriptionId} aria-hidden="true">
+                {option.description}
+                {option.description && option.warning && <br />}
+                {option.warning}
+              </small>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
   const header = (
     <div className="chat-request-head">
       <Icon size={16} aria-hidden />
       {/* Focusable so a notification can bring the person straight to it. */}
-      <h3
-        ref={title}
-        id={titleId}
-        className="chat-request-title"
-        tabIndex={-1}
-      >
+      <h3 ref={title} id={titleId} className="chat-request-title" tabIndex={-1}>
         {question ? (
           requestLabel(request)
         ) : request.ticketd?.length ? (
@@ -378,29 +387,7 @@ function Request({
               </p>
             )}
             {commandDisclosure}
-            <div className="chat-request-options">
-              {request.options.map((option, index) => (
-                // A plain 40px row: label, muted description, a spinner while
-                // sending. 1–9 still pick, with no key badge (CH-23).
-                <button
-                  key={option.id}
-                  type="button"
-                  data-choice={String(index)}
-                  className="chat-option"
-                  disabled={sending !== null}
-                  data-selected={selected === option.id ? "" : undefined}
-                  aria-pressed={selected === option.id}
-                  aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
-                  onClick={() => pick(option.id)}
-                >
-                  <span>{option.label}</span>
-                  {option.description && <small>{option.description}</small>}
-                  {selected === option.id && (
-                    <LoaderCircle size={12} className="chat-spin" aria-hidden />
-                  )}
-                </button>
-              ))}
-            </div>
+            {choiceRows}
             {showAnswerField && (
               <form
                 className="flex items-center gap-2"
@@ -467,21 +454,28 @@ function Request({
               {commandDisclosure}
             </div>
           </div>
-          {(denyChoices.length > 0 || trailingChoices.length > 0) && (
+          {indexedOptions.length > 0 && (
             <div className="chat-request-footer" data-slot="approval-footer">
-              {denyChoices.length > 0 && (
-                <div className="ui-footer-leading">
-                  {denyChoices.map((item) =>
-                    renderApprovalChoice(item, "deny"),
+              {useChoiceRows ? (
+                choiceRows
+              ) : (
+                <>
+                  {denyChoices.length > 0 && (
+                    <div className="ui-footer-leading">
+                      {denyChoices.map((item) =>
+                        renderApprovalChoice(item, "deny"),
+                      )}
+                    </div>
                   )}
-                </div>
-              )}
-              {trailingChoices.length > 0 && (
-                <div className="ui-footer-trailing">
-                  {trailingChoices.map(({ item, role }) =>
-                    renderApprovalChoice(item, role),
+                  {primaryAllow && (
+                    <div className="ui-footer-trailing">
+                      {secondaryAllows.map((item) =>
+                        renderApprovalChoice(item, "secondary"),
+                      )}
+                      {renderApprovalChoice(primaryAllow, "primary")}
+                    </div>
                   )}
-                </div>
+                </>
               )}
             </div>
           )}
@@ -617,7 +611,11 @@ export function ActivityDock({
   answerDraft?: AnswerDraft | undefined;
   questionDrafts: QuestionDrafts;
   onLeave: () => void;
-  onAnswered?: (requestId: string, origin: Element | null) => void;
+  onAnswered?: (
+    requestId: string,
+    answer: RequestAnswer,
+    origin: Element | null,
+  ) => void;
   onSendNow: (queuedId: string) => Promise<void>;
   queueEdits: readonly string[];
   draftLocked: boolean;
