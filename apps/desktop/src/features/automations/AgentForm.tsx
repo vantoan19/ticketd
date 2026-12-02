@@ -1,6 +1,13 @@
 import { useHarnessCatalogState } from "@/features/chats/harness-catalog";
 import { useId, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, Ellipsis, Maximize2, Minimize2, X } from "lucide-react";
+import {
+  ArrowLeft,
+  Ellipsis,
+  Maximize2,
+  Minimize2,
+  Trash2,
+  X,
+} from "lucide-react";
 import {
   Alert,
   AlertActions,
@@ -588,8 +595,10 @@ export function AgentForm({
       <DialogShell
         open={deleting}
         onOpenChange={setDeleting}
+        size="sm"
         title="Delete agent?"
         primaryLabel="Delete"
+        primaryIcon={<Trash2 />}
         primaryVariant="destructive"
         blockedReason={null}
         returnFocus={actions}

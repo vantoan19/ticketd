@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { RotateCw } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -85,6 +86,7 @@ export function RestartUpdateDialog({
       description="ticketd closes and opens again. Your workspace, drafts and settings stay as they are."
       size="sm"
       primaryLabel={installing ? "Installing…" : "Restart now"}
+      primaryIcon={<RotateCw />}
       cancelLabel="Not now"
       initialFocus="cancel"
       showClose={false}

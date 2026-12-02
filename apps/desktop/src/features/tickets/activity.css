@@ -172,15 +172,6 @@
     pointer-events: auto;
   }
 }
-.activity-confirm-text {
-  margin-top: 4px;
-}
-.activity-confirm-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 16px;
-}
 
 /* Editing controls float in the existing pane bar; focus never inserts a row. */
 .activity-composer {

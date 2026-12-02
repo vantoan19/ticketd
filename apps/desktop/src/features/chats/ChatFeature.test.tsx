@@ -103,6 +103,7 @@ test("Quit names the runs it would stop", async () => {
   settings(client);
   act(() => client.requestQuit());
   const dialog = await screen.findByRole("dialog", { name: "Quit ticketd?" });
+  expect(dialog.getAttribute("data-size")).toBe("sm");
   expect(dialog.textContent).toContain(
     "1 run is still working. Quitting stops it. Closing the window instead keeps it running.",
   );

@@ -42,6 +42,7 @@ function PopoverContent({
   variant?:
     | "form"
     | "form-footer"
+    | "confirm"
     | "compact-form"
     | "workspace"
     | "list"

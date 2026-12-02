@@ -265,6 +265,7 @@ test("removing a failure path that has steps asks first, and takes the steps and
   const dialog = await screen.findByRole("dialog", {
     name: "Remove failure path?",
   });
+  expect(dialog.getAttribute("data-size")).toBe("sm");
   // Nothing is removed until the person says so.
   expect(saved).toBeUndefined();
   // Every step that goes, the one on the agent's own failure path too.

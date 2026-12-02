@@ -679,6 +679,7 @@ test("Esc closes a step's panel and returns to the step, and Delete on the step 
 
   fireEvent.keyDown(card, { key: "Delete" });
   const dialog = await screen.findByRole("dialog", { name: "Delete step?" });
+  expect(dialog.getAttribute("data-size")).toBe("sm");
   // Nothing goes until the person says so.
   expect(automations[0]?.steps).toHaveLength(1);
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
@@ -698,6 +699,7 @@ test("deleting an Automation with a run in progress says the run is ended", asyn
   const dialog = await screen.findByRole("dialog", {
     name: "Delete Automation?",
   });
+  expect(dialog.getAttribute("data-size")).toBe("sm");
   expect(dialog.textContent).toContain("The run on T-ZB7 is ended now.");
 });
 
