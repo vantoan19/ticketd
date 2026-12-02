@@ -303,6 +303,22 @@ fn git_failure(action: &str, output: &Output) -> Error {
 }
 
 fn head_file(root: &Path, name: &str) -> Result<Option<Vec<u8>>, Error> {
+    // ls-tree can read a checkout's HEAD from inside its .git directory. Only a
+    // Chat folder inside an actual worktree has a baseline scoped to the folder.
+    let context = read_git(root)
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .output()?;
+    if !context.status.success() {
+        if context.stderr.starts_with(b"fatal: not a git repository") {
+            return Ok(None);
+        }
+        return Err(git_failure("identify the Chat's worktree", &context));
+    }
+    match String::from_utf8_lossy(&context.stdout).trim() {
+        "false" => return Ok(None),
+        "true" => {}
+        _ => return Err(invalid("Git did not identify the Chat's worktree.")),
+    }
     // Read Git objects, never git-diff's working tree input. This keeps existing
     // checkout attributes, filters and custom diff commands out of the byte read.
     let tree = read_git(root)
@@ -318,9 +334,6 @@ fn head_file(root: &Path, name: &str) -> Result<Option<Vec<u8>>, Error> {
         .output()?;
     if !tree.status.success() {
         let reason = String::from_utf8_lossy(&tree.stderr);
-        if reason.starts_with("fatal: not a git repository") {
-            return Ok(None);
-        }
         if reason.starts_with("fatal: Not a valid object name HEAD") {
             let head = read_git(root)
                 .args(["rev-parse", "--verify", "--quiet", "HEAD"])

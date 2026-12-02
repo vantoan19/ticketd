@@ -6232,6 +6232,53 @@ async fn a_chat_reads_structured_diffs_for_its_literal_worktree_paths() {
 }
 
 #[tokio::test]
+async fn a_chat_opened_in_git_metadata_cannot_read_the_checkouts_head() {
+    let f = Fixture::new().await;
+    let root = f.dir.path();
+    worktree_git::git(root, &["init", "--quiet"]);
+    std::fs::write(root.join("file.txt"), "outside the Chat\n").unwrap();
+    worktree_git::git(root, &["add", "--", "file.txt"]);
+    worktree_git::git(
+        root,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--quiet",
+            "-m",
+            "Initial",
+        ],
+    );
+    let metadata = root.join(".git");
+    let chat = f
+        .core()
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".to_owned(),
+                execution_folder: metadata.to_str().unwrap().to_owned(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+
+    assert!(f.chats.file_diff(&chat.id, "file.txt", None).is_err());
+    std::fs::write(metadata.join("file.txt"), "inside the Chat\n").unwrap();
+    let diff = f.chats.file_diff(&chat.id, "file.txt", None).unwrap();
+    assert_eq!(diff.change, Some(ticketd_core::ChatFileDiffKind::Added));
+    assert_eq!(
+        serde_json::to_value(&diff.hunks[0].lines).unwrap(),
+        json!([
+            {"kind":"add", "text":"inside the Chat"},
+        ])
+    );
+}
+
+#[tokio::test]
 async fn an_antigravity_step_without_a_saved_patch_uses_the_git_diff() {
     let f = Fixture::new().await;
     let root = f.dir.path();
