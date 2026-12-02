@@ -402,8 +402,8 @@ test("switching off mid-run asks, with turning off after the run finishes as the
   const menuItems = within(menu).getAllByRole("menuitem");
   expect(menuItems.map((item) => item.textContent)).toEqual([
     "Turn off after it finishesThe run on T-ZB7 completes; no new runs start",
-    "Stop it and turn offThe run ends now as Needs attention",
     "Keep it on",
+    "Stop it and turn offThe run ends now as Needs attention",
   ]);
   for (const item of menuItems) {
     expect(item.querySelector("svg[aria-hidden='true']")).not.toBeNull();
