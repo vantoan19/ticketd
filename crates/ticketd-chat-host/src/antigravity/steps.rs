@@ -49,6 +49,9 @@ pub(crate) fn read_steps(evidence: ToolEvidence<'_>) -> Vec<ToolStep> {
             .into(),
         ];
     };
+    if tool.name.as_deref() == Some(super::QUESTION_TOOL) {
+        return Vec::new();
+    }
     let input = tool.raw_input.as_ref().unwrap_or(&Value::Null);
     let text = |keys: &[&str]| input_text(input, keys);
     let locations = || {
