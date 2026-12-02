@@ -1,6 +1,15 @@
 import { useSources } from "@/features/settings/sources/use-sources";
 import { useId, type ReactNode } from "react";
-import { ChevronDown, X } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  Folder,
+  HardDrive,
+  Link2,
+  Tag,
+  X,
+} from "lucide-react";
+import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -278,6 +287,7 @@ export function TriggerFields({
               >
                 {ticketStatuses.map((status) => (
                   <DropdownMenuRadioItem key={status} value={status}>
+                    <StatusIcon status={status} decorative />
                     {status}
                   </DropdownMenuRadioItem>
                 ))}
@@ -298,15 +308,17 @@ export function TriggerFields({
                   onChange({ ...trigger, from: statusNamed(from) })
                 }
               >
-                <DropdownMenuRadioItem value="">
-                  Any status
-                </DropdownMenuRadioItem>
-                <DropdownMenuSeparator />
                 {ticketStatuses.map((status) => (
                   <DropdownMenuRadioItem key={status} value={status}>
+                    <StatusIcon status={status} decorative />
                     {status}
                   </DropdownMenuRadioItem>
                 ))}
+                <DropdownMenuSeparator />
+                <DropdownMenuRadioItem value="">
+                  <X aria-hidden="true" />
+                  Any status
+                </DropdownMenuRadioItem>
               </DropdownMenuRadioGroup>
             </Pick>
           </div>
@@ -437,6 +449,11 @@ export function ConditionRows({
                         key={String(has)}
                         onSelect={() => set(index, { ...condition, has })}
                       >
+                        {has ? (
+                          <Check aria-hidden="true" />
+                        ) : (
+                          <X aria-hidden="true" />
+                        )}
                         {has ? "has" : "does not have"}
                       </DropdownMenuItem>
                     ))}
@@ -491,6 +508,7 @@ export function ConditionRows({
                           })
                         }
                       >
+                        <Folder aria-hidden="true" />
                         {projectName(project.id, projects)}
                       </DropdownMenuCheckboxItem>
                     ))}
@@ -520,6 +538,11 @@ export function ConditionRows({
                         })
                       }
                     >
+                      {source === LOCAL_SOURCE ? (
+                        <HardDrive aria-hidden="true" />
+                      ) : (
+                        <Link2 aria-hidden="true" />
+                      )}
                       {sourceName(source, sources)}
                     </DropdownMenuCheckboxItem>
                   ))}
@@ -552,6 +575,12 @@ export function ConditionRows({
             const taken =
               blank.kind !== "tag" &&
               conditions.some((item) => item.kind === blank.kind);
+            const Icon =
+              blank.kind === "project"
+                ? Folder
+                : blank.kind === "source"
+                  ? Link2
+                  : Tag;
             return (
               <DropdownMenuItem
                 key={label}
@@ -567,6 +596,7 @@ export function ConditionRows({
                     }
                   : { onSelect: () => onChange([...conditions, blank]) })}
               >
+                <Icon aria-hidden="true" className="mt-0.5" />
                 <span className="flow-menu-item-text">
                   {label}
                   <small>
