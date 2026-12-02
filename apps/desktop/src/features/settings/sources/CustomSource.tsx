@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CircleDot } from "lucide-react";
+import { CircleDot, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -124,6 +124,7 @@ export function ProgramSection({
           title={`Remove ${name}?`}
           description="ticketd stops running it. Its connections stay saved and can’t sync until you add it again."
           primaryLabel={removed === "busy" ? "Removing…" : "Remove source"}
+          primaryIcon={<Trash2 />}
           primaryVariant="destructive"
           blockedReason={removed === "busy" ? "Removing…" : null}
           busy={removed === "busy"}

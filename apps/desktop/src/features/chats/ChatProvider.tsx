@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Power } from "lucide-react";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import {
   useChatClient,
@@ -128,8 +129,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         onOpenChange={(open) => {
           if (!open) answerQuit(false);
         }}
+        size="sm"
         title="Quit ticketd?"
         primaryLabel="Quit"
+        primaryIcon={<Power />}
         primaryVariant="destructive"
         blockedReason={null}
         onSubmit={() => answerQuit(true)}

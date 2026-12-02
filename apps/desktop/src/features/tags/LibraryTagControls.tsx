@@ -4,7 +4,6 @@ import {
   ChevronRight,
   File,
   Layers,
-  List,
   ListFilter,
   Tag,
   Tags,
@@ -23,7 +22,6 @@ import {
 import {
   Popover,
   PopoverContent,
-  PopoverFooter,
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
@@ -54,7 +52,7 @@ export function LibraryTagDisplayOptions({
         onValueChange={(value) => onChange(value === "tag")}
       >
         <DropdownMenuRadioItem value="default">
-          <List aria-hidden="true" />
+          <Layers aria-hidden="true" />
           {defaultLabel}
         </DropdownMenuRadioItem>
         <DropdownMenuRadioItem value="tag">
@@ -317,29 +315,25 @@ export function LibraryTagFilterMenu({
             />
           )}
         </div>
-        <PopoverFooter
-          leading={
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={
-                !libraryTagFilterActive(filter) &&
-                (!fileTypes || fileTypes.selected === "all")
-              }
-              onClick={() => {
-                fileTypes?.onClear();
-                onChange(undefined);
-              }}
-            >
-              Clear all
-            </Button>
-          }
-          trailing={
-            <Button size="sm" onClick={() => setOpen(false)}>
-              Done
-            </Button>
-          }
-        />
+        <div className="flex items-center justify-between border-t p-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={
+              !libraryTagFilterActive(filter) &&
+              (!fileTypes || fileTypes.selected === "all")
+            }
+            onClick={() => {
+              fileTypes?.onClear();
+              onChange(undefined);
+            }}
+          >
+            Clear all
+          </Button>
+          <Button size="sm" onClick={() => setOpen(false)}>
+            Done
+          </Button>
+        </div>
       </PopoverContent>
     </Popover>
   );

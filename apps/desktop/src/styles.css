@@ -1233,6 +1233,57 @@ body:has([data-slot="dialog-overlay"])
 :is(.ui-menu, .ui-popover, [data-slot="command-list"]) [data-slot="glide"] {
   background: var(--accent);
 }
+/* Paper & Dot menu container, full-bleed 1px hairlines, and destructive hover. */
+[data-slot="dropdown-menu-content"],
+[data-slot="dropdown-menu-sub-content"] {
+  --menu-inset: 5px;
+  padding: var(--menu-inset);
+}
+[data-slot="dropdown-menu-separator"] {
+  margin-inline: calc(-1 * var(--menu-inset));
+  background: var(--group-hairline);
+}
+.ui-menu
+  [data-slot="dropdown-menu-item"][data-variant="destructive"]
+  :is([data-slot="glide"], [data-slot="highlight"]) {
+  background: var(--error-surface);
+}
+[data-slot="dropdown-menu-item"][data-variant="destructive"]:not(
+    [data-disabled]
+  )
+  > svg {
+  color: var(--destructive);
+}
+[data-slot="dropdown-menu-item"][data-variant="destructive"]:not(
+    [data-disabled]
+  )
+  [data-slot="dropdown-menu-shortcut"] {
+  color: var(--destructive);
+}
+:is(
+  [data-slot="dropdown-menu-item"],
+  [data-slot="dropdown-menu-checkbox-item"],
+  [data-slot="dropdown-menu-radio-item"],
+  [data-slot="dropdown-menu-sub-trigger"]
+)[data-disabled],
+:is(
+    [data-slot="dropdown-menu-item"],
+    [data-slot="dropdown-menu-checkbox-item"],
+    [data-slot="dropdown-menu-radio-item"],
+    [data-slot="dropdown-menu-sub-trigger"]
+  )[data-disabled]
+  > svg {
+  color: var(--disabled-foreground);
+}
+:is(
+    [data-slot="dropdown-menu-item"],
+    [data-slot="dropdown-menu-checkbox-item"]
+  ).items-start
+  > svg:first-child,
+[data-slot="dropdown-menu-checkbox-item"].items-start
+  > [data-slot="dropdown-menu-check"] {
+  margin-top: 3px;
+}
 [data-slot="command-input-wrapper"] {
   height: 36px;
   padding-inline: 8px;
@@ -1248,7 +1299,7 @@ body:has([data-slot="dialog-overlay"])
   min-height: 36px;
 }
 /* A disabled menu row's reason: a readable line under the label, aligned
-   with the label when the row has an icon (P3). */
+   with the label when the row has an icon (14px icon + 8px gap = 22px). */
 [data-slot="dropdown-menu-item"][data-reason] {
   flex-wrap: wrap;
   row-gap: 0;
@@ -1261,7 +1312,7 @@ body:has([data-slot="dialog-overlay"])
 }
 [data-slot="dropdown-menu-item"]:has(> svg:first-child)
   > [data-slot="dropdown-menu-item-reason"] {
-  padding-left: 24px;
+  padding-left: 22px;
 }
 /* A popover holding a choice list or picker (P3). */
 .ui-popover[data-variant="list"],
@@ -3587,12 +3638,23 @@ html[data-input="pointer"] .sidebar-nav button:focus-visible {
   min-height: 0;
   overflow-y: auto;
 }
-/* The footer band: recessed under a hairline, one note slot beside Cancel
+/* Transparent F2 Edge-to-Edge Hairline footer: one note slot beside Cancel
    and the primary. */
 .dialog-shell-footer {
   min-height: 56px;
-  background: var(--footer-band);
+  padding: 11px 20px;
+  background: transparent;
   box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+.ui-dialog [data-slot="dialog-title"][data-has-lead] {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ui-dialog [data-slot="dialog-title-icon"] {
+  width: 14px;
+  height: 14px;
+  flex: none;
 }
 .dialog-shell-note {
   color: var(--muted-foreground);
@@ -4591,10 +4653,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 .linked-work-document .reference-row:hover {
   background: var(--hover);
 }
-.linked-work-confirm [data-slot="popover-description"] {
-  max-width: none;
-  text-wrap: wrap;
-}
 .ui-comment-row-meta time:focus-visible {
   outline-offset: -2px;
 }
@@ -4700,6 +4758,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   display: flex;
   align-items: center;
   padding: 0 96px 0 20px;
+  box-shadow: inset 0 -1px 0 var(--group-hairline);
 }
 .dialog-shell-compact-header [data-slot="dialog-title"] {
   font-size: var(--text-ui);
@@ -4716,12 +4775,8 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   gap: 4px;
 }
 .ui-dialog[data-surface="create"] .dialog-shell-body {
-  padding-top: 4px;
+  padding-top: 12px;
   padding-bottom: 16px;
-}
-.ui-dialog[data-surface="create"] .dialog-shell-footer {
-  min-height: 56px;
-  padding: 8px 12px 8px 20px;
 }
 .ui-dialog[data-surface="create"][data-expanded] .dialog-shell-body {
   flex: 1;
@@ -4777,12 +4832,12 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 }
 .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
   .dialog-shell-body {
-  padding: 2px 20px 18px;
+  padding: 12px 20px 18px;
 }
 .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
   .dialog-shell-footer {
   min-height: 48px;
-  padding: 8px 12px 8px 16px;
+  padding: 10px 16px;
 }
 .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
   .document-main {
@@ -4839,12 +4894,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   gap: 8px;
   color: var(--muted-foreground);
   font-size: var(--text-caption);
-}
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-  [data-slot="dialog-title"]
-  svg {
-  width: 14px;
-  height: 14px;
 }
 .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
   .dialog-shell-note {

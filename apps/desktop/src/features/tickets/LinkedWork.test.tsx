@@ -580,25 +580,40 @@ test("removing a duplicate link explains the result before anything changes", as
     duplicate_of: { reference: "T-KQ9", title: "Original", status: "Todo" },
   });
   renderSection({ ...base, duplicate_of: "T-KQ9" });
-  fireEvent.click(
-    await screen.findByRole("button", {
-      name: "Remove T-KQ9 from Duplicate of",
-    }),
-  );
-  const confirm = await screen.findByRole("dialog", {
-    name: "Remove duplicate link",
+  const trigger = await screen.findByRole("button", {
+    name: "Remove T-KQ9 from Duplicate of",
+  });
+  fireEvent.click(trigger);
+  const confirm = await screen.findByRole("alertdialog", {
+    name: "Remove the duplicate link?",
   });
   expect(confirm.textContent).toContain(
     "T-KQ1 returns to the status it had before",
   );
   expect(confirm.textContent).toContain("Dependencies moved to T-KQ9 stay");
+  expect(
+    confirm.querySelector('[data-slot="confirm-popover-icon"] svg'),
+  ).not.toBeNull();
+  const cancel = within(confirm).getByRole("button", { name: "Cancel" });
+  expect(cancel.querySelector("svg")).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(cancel));
   expect(invoke).not.toHaveBeenCalledWith(
     "remove_duplicate",
     expect.anything(),
   );
-  fireEvent.click(
-    within(confirm).getByRole("button", { name: "Remove duplicate link" }),
-  );
+  fireEvent.keyDown(cancel, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+
+  fireEvent.click(trigger);
+  const reopened = await screen.findByRole("alertdialog", {
+    name: "Remove the duplicate link?",
+  });
+  const confirmButton = within(reopened).getByRole("button", {
+    name: "Remove duplicate link",
+  });
+  expect(confirmButton.querySelector("svg")).not.toBeNull();
+  fireEvent.click(confirmButton);
   await waitFor(() =>
     expect(invoke).toHaveBeenCalledWith(
       "remove_duplicate",
@@ -616,27 +631,32 @@ test("a double-click removes one relationship, not the next row's too", async ()
     ],
   });
   renderSection(base);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Remove T-KQ4 from Related to" }),
-  );
-  // The row collapses at once, and the next row's × arrives under the pointer.
-  expect(screen.queryByText("First")).toBeNull();
-  // Once the first removal is done, its × is enabled again under the pointer.
-  const next = screen.getByRole("button", {
-    name: "Remove T-KQ5 from Related to",
+  const first = await screen.findByRole("button", {
+    name: "Remove T-KQ4 from Related to",
   });
-  await waitFor(() => expect(next).toHaveProperty("disabled", false));
-  fireEvent.click(next);
-  await waitFor(() =>
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => {
+      fireEvent.click(first);
+    });
+    // The next row moves under the pointer before a double-click can settle.
+    expect(screen.queryByText("First")).toBeNull();
+    const next = screen.getByRole("button", {
+      name: "Remove T-KQ5 from Related to",
+    });
+    expect(next).toHaveProperty("disabled", false);
+    fireEvent.click(next);
     expect(
       vi
         .mocked(invoke)
         .mock.calls.filter(
           ([command]) => command === "change_contextual_relationship",
         ),
-    ).toHaveLength(1),
-  );
-  expect(screen.getByText("Second")).toBeTruthy();
+    ).toHaveLength(1);
+    expect(screen.getByText("Second")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 async function chooseTarget() {

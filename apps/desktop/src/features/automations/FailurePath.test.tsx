@@ -89,6 +89,7 @@ const offered = async (opener: HTMLElement) => {
   const menu = await screen.findByRole("menu");
   const items = [...menu.querySelectorAll('[role^="menuitem"]')].map(
     (item) =>
+      item.getAttribute("aria-label") ??
       (item.querySelector("small")?.previousSibling ?? item).textContent,
   );
   fireEvent.keyDown(menu, { key: "Escape" });
@@ -156,7 +157,13 @@ test("Add failure path is in the menu of the steps that can fail and nowhere els
       "Add failure path",
       "Delete step…",
     ]);
-  expect(await offered(actions(steps, CHECK_CARD))).toEqual(["Delete step…"]);
+  const check = within(
+    button(steps, CHECK_CARD).closest<HTMLElement>(".flow-card")!,
+  );
+  expect(check.queryByRole("button", { name: /^Actions for / })).toBeNull();
+  fireEvent.click(check.getByRole("button", { name: "Delete step…" }));
+  const confirm = await screen.findByRole("dialog", { name: "Delete step?" });
+  fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
   expect(await offered(button(steps, "Change what starts it"))).not.toContain(
     "Add failure path",
   );
@@ -265,6 +272,7 @@ test("removing a failure path that has steps asks first, and takes the steps and
   const dialog = await screen.findByRole("dialog", {
     name: "Remove failure path?",
   });
+  expect(dialog.getAttribute("data-size")).toBe("sm");
   // Nothing is removed until the person says so.
   expect(saved).toBeUndefined();
   // Every step that goes, the one on the agent's own failure path too.

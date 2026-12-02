@@ -2776,9 +2776,18 @@ test("archive keeps the work running; trash stops it and restore re-runs nothing
   await screen.findByRole("button", { name: "Unarchive" });
 
   openMenu("Chat actions");
-  fireEvent.click(
-    await screen.findByRole("menuitem", { name: "Move to Trash" }),
-  );
+  const trashItem = await screen.findByRole("menuitem", {
+    name: "Move to Trash",
+  });
+  const menu = trashItem.closest('[role="menu"]') as HTMLElement;
+  for (const row of within(menu).getAllByRole("menuitem")) {
+    expect(row.firstElementChild?.tagName.toLowerCase(), row.textContent).toBe(
+      "svg",
+    );
+    expect(row.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
+  }
+  expect(trashItem.getAttribute("data-variant")).toBe("destructive");
+  fireEvent.click(trashItem);
   expect(await screen.findByText(/^In Trash\. It was stopped/)).toBeTruthy();
   expect(screen.queryByLabelText("Message Codex")).toBeNull();
   expect(screen.queryByRole("group", { name: "Linked records" })).toBeNull();

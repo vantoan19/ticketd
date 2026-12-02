@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import { Plus, RefreshCw } from "lucide-react";
+import { Plus, RefreshCw, Unlink } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -349,6 +349,7 @@ function RemoveRepository({
       }
       size="sm"
       primaryLabel={busy ? "Removing…" : "Remove"}
+      primaryIcon={<Unlink />}
       primaryVariant="destructive"
       blockedReason={busy ? "Removing this repository…" : null}
       onSubmit={() => void remove()}
