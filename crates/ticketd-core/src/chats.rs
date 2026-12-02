@@ -55,7 +55,10 @@ pub use sub_agents::{
     ChatSubAgent, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper, sub_agent_title,
 };
 pub(crate) mod workflow_guide;
-pub use workflow_guide::{ChatWorkflowGuide, ChatWorkflowGuideStatus, ChatWorkflowGuideView};
+pub use workflow_guide::{
+    ChatGuidePreview, ChatInstructionProject, ChatProjectMatch, ChatWorkflowGuide,
+    ChatWorkflowGuideStatus, ChatWorkflowGuideView,
+};
 #[cfg(test)]
 mod tests;
 

@@ -5,13 +5,19 @@ import type {
   DocumentSummary,
   InstructionTopic,
 } from "@/features/documents/api";
-import type { WorkspaceInstructions } from "@/features/instructions/api";
+import { instructionTopicSchema } from "@/features/documents/api";
+import type {
+  ChatWorkflowGuideScope,
+  ProjectInstructions,
+  ProjectWorkflowGuideChoice,
+  WorkspaceInstructions,
+} from "@/features/instructions/api";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 
 declare global {
   interface Window {
-    instructionsFixture: { empty: boolean };
+    instructionsFixture: { empty: boolean; projects: boolean };
     unknownCommands: string[];
   }
 }
@@ -120,9 +126,59 @@ const unlinked = document(
   yesterday,
 );
 
+const billing = {
+  id: "billing",
+  name: "Billing",
+  archived: false,
+  path: "/repos/billing",
+  paths: ["/repos/billing"],
+};
+const legacy = {
+  id: "legacy",
+  name: "Legacy API",
+  archived: true,
+  path: "/repos/legacy",
+  paths: ["/repos/legacy"],
+};
+const projectTopics: SeedDocument[] = [
+  {
+    ...topic("tickets", "Link the public issue URL before starting."),
+    id: "billing-tickets",
+    project_id: billing.id,
+    instruction_project: billing,
+    instruction_mode: "append",
+  },
+  {
+    ...topic("evidence", "Attach screenshots of both themes."),
+    id: "billing-evidence",
+    project_id: billing.id,
+    instruction_project: billing,
+    instruction_mode: "replace",
+  },
+  {
+    ...topic("tickets", "Reference the v1 deprecation checklist."),
+    id: "legacy-tickets",
+    project_id: legacy.id,
+    instruction_project: legacy,
+    instruction_mode: "replace",
+  },
+];
+const conflictSummary = {
+  kind: "document",
+  id: "billing-tickets",
+  reference: null,
+  title: "Instructions for tickets · Billing",
+  fields: ["instruction_mode", "body"],
+  detected_at: today,
+  read: false,
+};
+
 const chatTitle = "The session expires while I'm typing a long comment";
 export const chatClient = createMockChatClient({
   now: today,
+  records: window.instructionsFixture.projects
+    ? [{ kind: "project", id: billing.id, title: billing.name }]
+    : [],
   chats: [
     {
       chat: chatState({
@@ -157,12 +213,60 @@ export const chatClient = createMockChatClient({
   ],
 });
 
-const empty = window.instructionsFixture.empty;
+const { empty, projects: withProjects } = window.instructionsFixture;
 const guides = empty ? [] : [everyday, revised];
 const topics = empty ? [] : [tickets, updates];
 let activeGuide: string | null = empty ? null : everyday.id;
 let trashedGuide: SeedDocument | null = null;
 let revision = 0;
+let projectChoice: ProjectWorkflowGuideChoice = {
+  mode: "guide",
+  guide_id: revised.id,
+};
+function scopes(project: typeof billing): ProjectInstructions {
+  const choice = (
+    project.archived ? { mode: "guide", guide_id: revised.id } : projectChoice
+  ) as ProjectWorkflowGuideChoice;
+  const guideId = choice.mode === "guide" ? choice.guide_id : null;
+  const effective = choice.mode === "inherit" ? activeGuide : guideId;
+  return {
+    project_id: project.id,
+    project_name: project.name,
+    archived: project.archived,
+    guide_mode: choice.mode,
+    guide_id: guideId,
+    trashed_guide: null,
+    effective_guide:
+      guides.find((guide) => guide.id === effective && !guide.trashed) ?? null,
+    topics: instructionTopicSchema.options.map((key) => {
+      const workspace = topics.find(
+        (entry) =>
+          entry.role?.kind === "instructions" &&
+          entry.role.topic === key &&
+          !entry.trashed,
+      );
+      const entry = projectTopics.find(
+        (entry) =>
+          entry.project_id === project.id &&
+          entry.role?.kind === "instructions" &&
+          entry.role.topic === key,
+      );
+      return {
+        topic: key,
+        document: entry ?? null,
+        instruction_mode: entry?.instruction_mode ?? null,
+        trashed: entry?.trashed ?? false,
+        first_line: entry?.body ?? "",
+        workspace_has_instructions: !!workspace,
+        ...(workspace && {
+          workspace_first_line: workspace.body
+            .replace(/^- /, "")
+            .split("\n")[0],
+        }),
+      };
+    }),
+  };
+}
 
 function chooseGuide(id: string | null) {
   activeGuide = id;
@@ -170,9 +274,13 @@ function chooseGuide(id: string | null) {
 }
 
 function find(id: string | undefined) {
-  const found = [...guides, ...topics, openWork, unlinked].find(
-    (entry) => entry.id === id,
-  );
+  const found = [
+    ...guides,
+    ...topics,
+    ...projectTopics,
+    openWork,
+    unlinked,
+  ].find((entry) => entry.id === id);
   if (!found) throw Error("Unknown fixture Document " + id);
   return found;
 }
@@ -182,11 +290,133 @@ mockIPC(
   (command, payload) => {
     const args = (payload ?? {}) as {
       id?: string | null;
-      topic?: string;
+      projectId?: string;
+      includeArchived?: boolean;
+      choice?: ProjectWorkflowGuideChoice;
+      mode?: "append" | "replace";
+      topic?: InstructionTopic;
       projection?: string;
       trashed?: boolean;
     };
     switch (command) {
+      case "list_projects":
+        return withProjects ? [billing, legacy] : [];
+      case "project_instructions_summaries":
+        return (
+          withProjects
+            ? [billing, ...(args.includeArchived ? [legacy] : [])]
+            : []
+        ).map((project) => {
+          const scoped = scopes(project);
+          return {
+            project_id: project.id,
+            project_name: project.name,
+            archived: project.archived,
+            guide_mode: scoped.guide_mode,
+            guide_id: scoped.guide_id,
+            guide_title:
+              scoped.guide_mode === "guide"
+                ? (scoped.effective_guide?.heading ?? null)
+                : null,
+            has_trashed_guide: Boolean(scoped.trashed_guide),
+            topic_count: scoped.topics.filter(
+              ({ document, trashed }) => document && !trashed,
+            ).length,
+            trashed_topic_count: scoped.topics.filter(({ trashed }) => trashed)
+              .length,
+          };
+        });
+      case "project_instructions":
+        return scopes(args.projectId === legacy.id ? legacy : billing);
+      case "choose_project_workflow_guide":
+        if (args.choice) projectChoice = args.choice;
+        revision++;
+        return null;
+      case "create_project_topic_instructions": {
+        if (!args.topic) throw Error("Expected a Project topic");
+        const entry = {
+          ...topic(args.topic, ""),
+          id: `billing-${args.topic}`,
+          project_id: billing.id,
+          instruction_project: billing,
+          instruction_mode: "append" as const,
+        };
+        projectTopics.push(entry);
+        revision++;
+        return entry;
+      }
+      case "set_project_topic_mode": {
+        const entry = find(`billing-${args.topic}`);
+        entry.instruction_mode = args.mode ?? "append";
+        revision++;
+        return entry;
+      }
+      case "preview_chat_workflow_guide": {
+        const { links } = payload as ChatWorkflowGuideScope;
+        const scoped =
+          withProjects &&
+          links.some(({ kind, id }) => kind === "project" && id === billing.id);
+        const choice = scoped ? projectChoice : { mode: "inherit" };
+        const effective = guides.find(
+          (guide) =>
+            !guide.trashed &&
+            guide.id ===
+              (choice.mode === "guide"
+                ? choice.guide_id
+                : choice.mode === "none"
+                  ? null
+                  : activeGuide),
+        );
+        return {
+          guide: effective
+            ? { id: effective.id, title: effective.heading }
+            : null,
+          source:
+            choice.mode === "inherit"
+              ? { kind: "workspace" }
+              : {
+                  kind: choice.mode === "none" ? "project_none" : "project",
+                  project_id: billing.id,
+                  project_name: billing.name,
+                },
+          project: scoped
+            ? {
+                id: billing.id,
+                name: billing.name,
+                matched_by: "linked_project",
+              }
+            : null,
+          workspace_guide_title:
+            guides.find(({ id, trashed }) => id === activeGuide && !trashed)
+              ?.heading ?? null,
+        };
+      }
+      case "sync_conflicts":
+        return withProjects ? [conflictSummary] : [];
+      case "sync_conflict":
+        return {
+          ...conflictSummary,
+          local_device: "Laptop",
+          fields: [
+            {
+              field: "instruction_mode",
+              local: "Add to Workspace",
+              remote: "Replace Workspace",
+            },
+            {
+              field: "body",
+              local: "Link the public issue URL.",
+              remote: "Confirm the scope in the Plan.",
+            },
+          ].map((field) => ({
+            ...field,
+            section: null,
+            remote_device: "Studio",
+            detected_at: today,
+            local_changed_at: today,
+            remote_changed_at: yesterday,
+          })),
+        };
       case "workspace_instructions":
         return {
           active_guide_id: activeGuide,
@@ -220,17 +450,31 @@ mockIPC(
       case "current_work_documents":
         return {
           groups: [{ plan: null, documents: [openWork] }],
-          instructions: [...guides, ...topics]
+          instructions: [
+            ...guides,
+            ...topics,
+            ...(withProjects
+              ? projectTopics.filter(
+                  ({ instruction_project }) => !instruction_project?.archived,
+                )
+              : []),
+          ]
             .filter((entry) => !entry.trashed)
             .map((entry) => ({
               ...entry,
               active_workflow_guide: entry.id === activeGuide,
             })),
-          finished: 0,
+          finished: withProjects ? 1 : 0,
           unlinked: 1,
           trashed: [...guides, ...topics].filter((entry) => entry.trashed)
             .length,
         };
+      case "finished_documents":
+        return withProjects
+          ? projectTopics.filter(
+              ({ instruction_project }) => instruction_project?.archived,
+            )
+          : [];
       case "unlinked_documents":
         return [unlinked];
       case "stop_workflow_guide":

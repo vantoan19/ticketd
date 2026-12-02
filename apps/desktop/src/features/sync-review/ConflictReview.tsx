@@ -1,3 +1,4 @@
+import { instructionModes } from "@/features/instructions/mode-copy";
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -27,6 +28,23 @@ type Choice = Resolution["choice"];
 /** The latest known change time, or `otherwise` when none was recorded. */
 const latest = (times: (string | null)[], otherwise: string) =>
   times.reduce<string>((a, b) => (b && b > a ? b : a), "") || otherwise;
+
+function choiceDescription(
+  kind: ConflictSummary["kind"],
+  field: string,
+  value: string,
+) {
+  if (kind === "document" && field === "instruction_mode")
+    return instructionModes.find(({ label }) => label === value)?.description;
+  if (kind === "project" && field === "workflow_guide") {
+    if (value === "Use Workspace default")
+      return "Uses the Workspace’s active guide";
+    return value === "No guide" || value.startsWith("No guide (")
+      ? "Overrides Workspace default"
+      : "Saved workflow guide";
+  }
+  return undefined;
+}
 
 /**
  * The comparison of a record's conflicting fields: this desktop's value beside
@@ -223,6 +241,7 @@ export function ConflictReview({
                   >
                     <ChoiceTile
                       value="local"
+                      description={choiceDescription(kind, field, local)}
                       aria-label={`${label} from this desktop${body ? "" : `: ${local || "empty"}`}`}
                       title={
                         <FieldValue
@@ -235,6 +254,7 @@ export function ConflictReview({
                     />
                     <ChoiceTile
                       value="remote"
+                      description={choiceDescription(kind, field, remote)}
                       aria-label={`${label} from ${remote_device}${body ? "" : `: ${remote || "empty"}`}`}
                       title={
                         <FieldValue

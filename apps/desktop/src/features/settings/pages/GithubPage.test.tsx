@@ -63,7 +63,10 @@ function open(
       target: SourceControlTarget | undefined;
     }>();
     const navigate: NavigateSettings = (page, target) => {
-      setOpened({ page, target });
+      setOpened({
+        page,
+        target: target && "githubHost" in target ? target : undefined,
+      });
     };
     return (
       <SourceActivityContext

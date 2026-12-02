@@ -677,6 +677,93 @@ async function documentsAndChat(page, capture) {
   assert.equal(actions[folder + 1], "Open guide");
 }
 
+async function projectInstructions(page, capture) {
+  await openNavigation(page);
+  await page.getByRole("button", { name: /^Settings\b/ }).click();
+  await settings(page, "Instructions");
+  const byProject = named(page, "region", "By Project");
+  await text(byProject, "Billing").scrollIntoViewIfNeeded();
+  await capture("Project-Settings-list");
+  await button(byProject, "Open instructions for Billing").click();
+  await heading(page, "Billing").waitFor();
+  const guide = named(page, "region", "Workflow guide");
+  await text(guide, "Revised workflow").waitFor();
+  await capture("Project-Settings-editor");
+  await button(guide, "Change Workflow guide").click();
+  const menu = page.getByRole("menu");
+  await named(menu, "menuitemradio", "Revised workflow").waitFor();
+  await capture("Project-Guide-picker");
+  await menu.getByRole("menuitemradio", { name: /^No guide/ }).click();
+  await text(guide, "No guide").waitFor();
+
+  await button(page, "Add instructions for updates").click();
+  const topic = await editor(page, "Instructions");
+  await heading(topic, "Instructions for updates").waitFor();
+  await named(topic, "radio", "Add to Workspace").waitFor();
+  await topic
+    .locator('[aria-placeholder^="Add instructions for Billing."]')
+    .waitFor();
+  await capture("Project-Topic-editor");
+  await button(topic, "Close").click();
+  await topic.waitFor({ state: "hidden" });
+
+  if (width === 480)
+    await page.getByRole("button", { name: /, Settings sections/ }).click();
+  await button(page, "Back to tickets").click();
+  await openNavigation(page);
+  await button(page, "Projects").click();
+  await named(page, "list", "Projects")
+    .getByRole("button", { name: /^Billing/ })
+    .click();
+  const instructions = named(page, "region", "Instructions");
+  await text(
+    instructions,
+    "Link the public issue URL before starting.",
+  ).waitFor();
+  await capture("Project-Active");
+  await named(page, "radio", "Archived").click();
+  await named(page, "list", "Projects")
+    .getByRole("button", { name: /^Legacy API/ })
+    .click();
+  await text(instructions, "Reference the v1 deprecation checklist.").waitFor();
+  assert.equal(await button(instructions, "Change Workflow guide").count(), 0);
+  await capture("Project-Archived");
+
+  await openNavigation(page);
+  await button(page, "Documents").click();
+  const archived = page.getByRole("button", { name: /^Finished work\s*1$/ });
+  await archived.click();
+  await text(page, "Legacy API (archived) · Replaces Workspace").waitFor();
+  const billingTopic = page
+    .locator("li")
+    .filter({ has: text(page, "Billing · Adds to Workspace") })
+    .getByRole("button", { name: "Instructions for tickets", exact: true });
+  await billingTopic.click();
+  await page.getByRole("region", { name: "Needs review" }).waitFor();
+  await capture("Project-Documents");
+  await button(page, "Review changes").click();
+  const review = named(page, "dialog", "Review changes");
+  await named(review, "radiogroup", "How it applies").waitFor();
+  await text(review, "Instructions for tickets · Billing").waitFor();
+  await capture("Project-Conflict");
+  await button(review, "Later").click();
+  await review.waitFor({ state: "hidden" });
+
+  if (width === 480) await button(page, "Back to Documents").click();
+  await openNavigation(page);
+  await page
+    .getByRole("navigation", { name: "Workspace views" })
+    .getByRole("button", { name: /^Chats\b/ })
+    .click();
+  if (width === 480) await button(page, "New Chat").click();
+  await button(page, "Link a record").click();
+  await page.getByRole("option", { name: /Billing/ }).click();
+  await button(page, "Guide: None · Billing").click();
+  const popover = named(page, "dialog", "Workflow guide");
+  await text(popover, "Set for Billing (from linked Project)").waitFor();
+  await capture("Project-New-chat");
+}
+
 await mkdir(target, { recursive: true });
 const outputRoot = values.output ? path.resolve(values.output) : target;
 await mkdir(outputRoot, { recursive: true });
@@ -727,6 +814,7 @@ try {
       emptyInstructions,
       currentInstructions,
       documentsAndChat,
+      projectInstructions,
     ]) {
       const context = await browser.newContext({
         viewport: { width, height: 800 },
@@ -760,7 +848,7 @@ try {
           await page.clock.install({ time });
         else await page.clock.setFixedTime(time);
         await context.addInitScript(
-          ({ theme, empty }) => {
+          ({ theme, empty, projects }) => {
             localStorage.setItem(
               "ticketd.preferences",
               JSON.stringify({
@@ -769,9 +857,13 @@ try {
                 firstRunComplete: true,
               }),
             );
-            window.instructionsFixture = { empty };
+            window.instructionsFixture = { empty, projects };
           },
-          { theme, empty: scenario === emptyInstructions },
+          {
+            theme,
+            empty: scenario === emptyInstructions,
+            projects: scenario === projectInstructions,
+          },
         );
         await page.goto(origin, { waitUntil: "load" });
         await page.getByRole("main").waitFor();

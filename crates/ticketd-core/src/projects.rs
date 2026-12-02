@@ -342,12 +342,25 @@ pub(crate) fn list_projects_on(connection: &Connection) -> Result<Vec<Project>, 
         .collect()
 }
 
+/// How an execution folder identified an active Project.
+pub(crate) enum ProjectFolderMatch {
+    Worktree,
+    Checkout,
+}
+
 /// Active Project matching `folder` via a ready, non-removed managed worktree first,
 /// else via a registered Project checkout.
 pub(crate) fn active_project_for_folder(
     connection: &Connection,
     folder: &Path,
 ) -> Result<Option<Project>, Error> {
+    Ok(match_active_project_folder(connection, folder)?.map(|(project, _)| project))
+}
+
+pub(crate) fn match_active_project_folder(
+    connection: &Connection,
+    folder: &Path,
+) -> Result<Option<(Project, ProjectFolderMatch)>, Error> {
     let projects = list_projects_on(connection)?;
     let worktree_projects =
         crate::managed_worktrees::ready_worktree_projects_for_folder(connection, folder)?;
@@ -355,9 +368,11 @@ pub(crate) fn active_project_for_folder(
         .iter()
         .find(|project| !project.archived && worktree_projects.iter().any(|pid| pid == &project.id))
     {
-        return Ok(Some(project.clone()));
+        return Ok(Some((project.clone(), ProjectFolderMatch::Worktree)));
     }
-    Ok(Project::for_folder(&projects, folder).cloned())
+    Ok(Project::for_folder(&projects, folder)
+        .cloned()
+        .map(|project| (project, ProjectFolderMatch::Checkout)))
 }
 
 pub(crate) fn prepare_create(name: &str, path: &str) -> Result<Project, Error> {

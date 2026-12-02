@@ -72,6 +72,7 @@ export function SettingsView({
   onProjectLinked,
   syncSetupProvider,
   sourceControlTarget,
+  instructionProjectId,
   selected: chosenName = "appearance",
 }: {
   /** The open page, under its current or an old name (`resolveSettingsPage`). */
@@ -79,6 +80,7 @@ export function SettingsView({
   /** Preselects storage when Settings was opened from Workspace sync setup. */
   syncSetupProvider?: SyncProvider | undefined;
   sourceControlTarget?: SourceControlTarget | undefined;
+  instructionProjectId?: string | undefined;
   /** Opens another page, for links between pages and for ⌘F. */
   onSelect?: NavigateSettings;
   /** Leaves Settings for the Automations view. */
@@ -195,7 +197,10 @@ export function SettingsView({
         <AgentsPage onOpen={(id) => onSelect?.(agentPageId(id))} />
       )}
       {selected === "instructions" && (
-        <InstructionsPage key={recoveryGeneration} />
+        <InstructionsPage
+          key={`${recoveryGeneration}:${instructionProjectId ?? ""}`}
+          initialProjectId={instructionProjectId}
+        />
       )}
       {selected.startsWith("agent:") && (
         <AgentPage

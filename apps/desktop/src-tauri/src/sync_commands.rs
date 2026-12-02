@@ -378,6 +378,20 @@ fn tag_group_labels(
         .collect())
 }
 
+fn conflict_title(
+    workspace: &Workspace,
+    record: &SyncRecord,
+    title: String,
+) -> Result<String, Error> {
+    if record.kind == SyncKind::Document
+        && record.fields.contains_key("project")
+        && let Some(project) = workspace.document_row(&record.id)?.instruction_project
+    {
+        return Ok(format!("{title} · {}", project.name));
+    }
+    Ok(title)
+}
+
 fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
     workspace
         .sync_conflicts()?
@@ -401,7 +415,7 @@ fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
                 kind: conflict.kind,
                 id: conflict.id,
                 reference: conflict.reference,
-                title: conflict.title,
+                title: conflict_title(workspace, &record, conflict.title)?,
                 fields,
                 field_labels,
                 detected_at: conflict.detected_at,
@@ -432,7 +446,7 @@ fn conflict(
         kind,
         id,
         reference,
-        title,
+        title: conflict_title(workspace, &record, title)?,
         detected_at,
         read,
         local_device: bound.map_or_else(|| "This desktop".into(), |bound| bound.device.clone()),
@@ -455,7 +469,13 @@ fn conflict(
                                 display_guide(workspace, value, "No guide")
                             }
                             (SyncKind::Project, "workflow_guide", _) => {
-                                display_guide(workspace, value, "Use Workspace default")
+                                let guide = display_guide(workspace, value, "Use Workspace default");
+                                if matches!(value, Some(SyncValue::Text(raw)) if raw.starts_with("trashed ")) {
+                                    let title = guide.strip_suffix(" (in Trash)").unwrap_or(&guide);
+                                    format!("No guide ({title} in Trash)")
+                                } else {
+                                    guide
+                                }
                             }
                             (
                                 SyncKind::Document,
@@ -467,6 +487,7 @@ fn conflict(
                                 "instruction_mode",
                                 Some(SyncValue::Text(mode)),
                             ) if mode == "replace" => "Replace Workspace".into(),
+                            (SyncKind::Document, "instruction_mode", None) => "Add to Workspace".into(),
                             _ => display(workspace, value),
                         },
                     };

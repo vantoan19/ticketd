@@ -123,17 +123,40 @@ fn load_workspace_guide(connection: &Connection) -> Result<Option<ChatWorkflowGu
     }
 }
 
+/// Which input identified the active Project for the draft Chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatProjectMatch {
+    Worktree,
+    Folder,
+    LinkedProject,
+}
+
+/// An active Project identified for a draft Chat.
+#[derive(Debug, Serialize)]
+pub struct ChatInstructionProject {
+    pub id: String,
+    pub name: String,
+    pub matched_by: ChatProjectMatch,
+}
+
+/// The guide decision and where its draft Chat's Project came from.
+pub struct ChatGuidePreview {
+    pub effective: EffectiveWorkflowGuide,
+    pub project: Option<ChatInstructionProject>,
+}
+
 /// Resolve the active Project for a Chat or New Chat in strict priority order:
 /// 1. Execution folder: attached/containing ready non-removed managed worktree (if active),
 ///    else active Project registered checkout.
 /// 2. Single unambiguous active linked Project (direct Project links + non-trashed linked tickets).
 /// 3. Fallback to `None` (Workspace defaults).
-pub(crate) fn resolve_scope_project(
+fn resolve_scope_project(
     connection: &Connection,
     folder: Option<&Path>,
     worktree_id: Option<Uuid>,
     links: &[ChatLink],
-) -> Result<Option<Project>, Error> {
+) -> Result<Option<(Project, ChatProjectMatch)>, Error> {
     if let Some(worktree_id) = worktree_id
         && let Some(project_id) =
             crate::managed_worktrees::ready_worktree_project_if_folder_matches(
@@ -144,12 +167,17 @@ pub(crate) fn resolve_scope_project(
         && let Ok(project) = crate::projects::find(connection, &project_id)
         && !project.archived
     {
-        return Ok(Some(project));
+        return Ok(Some((project, ChatProjectMatch::Worktree)));
     }
     if let Some(folder) = folder
-        && let Some(project) = crate::projects::active_project_for_folder(connection, folder)?
+        && let Some((project, matched_by)) =
+            crate::projects::match_active_project_folder(connection, folder)?
     {
-        return Ok(Some(project));
+        let matched_by = match matched_by {
+            crate::projects::ProjectFolderMatch::Worktree => ChatProjectMatch::Worktree,
+            crate::projects::ProjectFolderMatch::Checkout => ChatProjectMatch::Folder,
+        };
+        return Ok(Some((project, matched_by)));
     }
     let mut linked_project_ids = BTreeSet::new();
     for link in links {
@@ -186,7 +214,10 @@ pub(crate) fn resolve_scope_project(
     if linked_project_ids.len() == 1
         && let Some(only_id) = linked_project_ids.into_iter().next()
     {
-        return Ok(Some(crate::projects::find(connection, &only_id)?));
+        return Ok(Some((
+            crate::projects::find(connection, &only_id)?,
+            ChatProjectMatch::LinkedProject,
+        )));
     }
     Ok(None)
 }
@@ -224,6 +255,7 @@ fn resolve_chat_project_on(
     drop(statement);
     let folder = (!execution_folder.is_empty()).then(|| Path::new(&execution_folder));
     resolve_scope_project(connection, folder, worktree_id, &links)
+        .map(|matched| matched.map(|(project, _)| project))
 }
 
 /// Call in the transaction recording the first possible submission. SQL NULL
@@ -288,6 +320,7 @@ impl Workspace {
     ) -> Result<Option<Project>, Error> {
         self.read(|workspace| {
             resolve_scope_project(&workspace.connection, folder, worktree_id, links)
+                .map(|matched| matched.map(|(project, _)| project))
         })
     }
 
@@ -297,10 +330,18 @@ impl Workspace {
         folder: Option<&Path>,
         worktree_id: Option<Uuid>,
         links: &[ChatLink],
-    ) -> Result<EffectiveWorkflowGuide, Error> {
+    ) -> Result<ChatGuidePreview, Error> {
         self.read(|workspace| {
             let project = resolve_scope_project(&workspace.connection, folder, worktree_id, links)?;
-            workspace.effective_workflow_guide(project.as_ref().map(|p| p.id.as_str()))
+            let effective = workspace.effective_workflow_guide(
+                project.as_ref().map(|(project, _)| project.id.as_str()),
+            )?;
+            let project = project.map(|(project, matched_by)| ChatInstructionProject {
+                id: project.id,
+                name: project.name,
+                matched_by,
+            });
+            Ok(ChatGuidePreview { effective, project })
         })
     }
 

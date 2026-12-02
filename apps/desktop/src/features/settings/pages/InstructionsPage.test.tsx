@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import {
   cleanup,
   fireEvent,
@@ -20,17 +20,26 @@ vi.mock("@/features/markdown/LazyMarkdownEditor", () => ({
   LazyMarkdownEditor: ({
     value,
     onChange,
+    placeholder,
   }: {
     value: string;
     onChange: (value: string) => void;
+    placeholder?: string;
   }) => (
     <textarea
       aria-label="Your thought"
+      placeholder={placeholder}
       value={value}
       onChange={(event) => onChange(event.target.value)}
     />
   ),
 }));
+
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 
 afterEach(() => {
   cleanup();
@@ -68,11 +77,14 @@ function renderInstructions(
   initialGuides: (typeof newGuide)[] = [],
   initialActiveId: string | null = null,
   openDocument = vi.fn(),
+  setupProject?: (command: string, args: InvokeArgs | undefined) => unknown,
 ) {
   const guides = [...initialGuides];
   let activeGuideId = initialActiveId;
   let trashedGuideId: string | null = null;
   vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const project = setupProject?.(command, args);
+    if (project !== undefined) return project;
     const id = args && "id" in args ? args.id : undefined;
     const guide = guides.find((item) => item.id === id);
     switch (command) {
@@ -459,4 +471,300 @@ test("undoes moving an unused guide to Trash and keeps the current choice", asyn
       checked: false,
     }),
   ).toBeTruthy();
+});
+
+test("Project instructions drill in from Settings and return to By Project", async () => {
+  renderInstructions([everydayGuide], everydayGuide.id, vi.fn(), (command) => {
+    if (command === "project_instructions_summaries")
+      return [
+        {
+          project_id: "billing",
+          project_name: "Billing",
+          archived: false,
+          guide_mode: "inherit",
+          guide_id: null,
+          guide_title: null,
+          has_trashed_guide: false,
+          topic_count: 0,
+          trashed_topic_count: 0,
+        },
+      ];
+    if (command === "project_instructions")
+      return {
+        project_id: "billing",
+        project_name: "Billing",
+        archived: false,
+        guide_mode: "inherit",
+        guide_id: null,
+        trashed_guide: null,
+        effective_guide: everydayGuide,
+        topics: [],
+      };
+    return undefined;
+  });
+
+  const open = await screen.findByRole("button", {
+    name: "Open instructions for Billing",
+  });
+  fireEvent.click(open);
+  await screen.findByRole("heading", { level: 1, name: "Billing" });
+  await screen.findByText("Using Workspace default", { exact: false });
+  fireEvent.click(screen.getByRole("button", { name: "Back to Instructions" }));
+  expect(
+    await screen.findByRole("heading", { name: "By Project" }),
+  ).toBeTruthy();
+});
+
+test("Project topic Capture starts empty and saves the selected mode for its Project", async () => {
+  const projectId = "billing";
+  const topic = "tickets";
+  const seed = {
+    ...newGuide,
+    id: "billing-tickets",
+    project_id: projectId,
+    title: "Instructions for tickets",
+    heading: "Instructions for tickets",
+    role: { kind: "instructions", topic },
+    body: "",
+    instruction_mode: "append",
+  };
+  let projectTopic: typeof seed | null = null;
+  renderInstructions(
+    [everydayGuide],
+    everydayGuide.id,
+    vi.fn(),
+    (command, args) => {
+      switch (command) {
+        case "project_instructions_summaries":
+          return [
+            {
+              project_id: projectId,
+              project_name: "Billing",
+              archived: false,
+              guide_mode: "inherit",
+              guide_id: null,
+              guide_title: null,
+              has_trashed_guide: false,
+              topic_count: Number(projectTopic !== null),
+              trashed_topic_count: 0,
+            },
+          ];
+        case "project_instructions":
+          return {
+            project_id: projectId,
+            project_name: "Billing",
+            archived: false,
+            guide_mode: "inherit",
+            guide_id: null,
+            trashed_guide: null,
+            effective_guide: everydayGuide,
+            topics: [
+              {
+                topic,
+                document: projectTopic,
+                instruction_mode: projectTopic?.instruction_mode ?? null,
+                trashed: projectTopic?.trashed ?? false,
+                first_line: projectTopic?.body ?? "",
+                workspace_has_instructions: true,
+                workspace_first_line: "Workspace starter goes here.",
+              },
+            ],
+          };
+        case "create_project_topic_instructions":
+          projectTopic = seed;
+          return projectTopic;
+        case "set_project_topic_mode":
+          if (args && "mode" in args) {
+            projectTopic = {
+              ...(projectTopic ?? seed),
+              instruction_mode: String(args.mode),
+            };
+            return projectTopic;
+          }
+          break;
+        case "document_version":
+          if (args && "id" in args && args.id === seed.id)
+            return [seed.updated_at, false];
+          break;
+        case "save_document":
+          if (args && "body" in args && "id" in args && args.id === seed.id) {
+            projectTopic = {
+              ...(projectTopic ?? seed),
+              body: String(args.body),
+              updated_at: updatedAt,
+            };
+            return projectTopic;
+          }
+          break;
+      }
+      return undefined;
+    },
+  );
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Open instructions for Billing",
+    }),
+  );
+  expect(await screen.findByText(/Workspace starter goes here/)).toBeTruthy();
+  await user.click(
+    screen.getByRole("button", { name: "Add instructions for tickets" }),
+  );
+
+  const dialog = await screen.findByRole("dialog", { name: "Instructions" });
+  const editor = within(dialog).getByRole("textbox", { name: "Your thought" });
+  expect(editor).toHaveProperty("value", "");
+  expect(editor.getAttribute("placeholder")).toMatch(
+    /Add instructions for Billing/,
+  );
+  expect(invoke).toHaveBeenCalledWith("create_project_topic_instructions", {
+    projectId,
+    topic,
+    requestId: expect.any(String),
+  });
+  fireEvent.change(editor, { target: { value: "Link the public issue." } });
+  await user.click(
+    within(dialog).getByRole("radio", { name: "Replace Workspace" }),
+  );
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("set_project_topic_mode", {
+      projectId,
+      topic,
+      mode: "replace",
+      requestId: expect.any(String),
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      within(dialog)
+        .getByRole("radio", { name: "Replace Workspace" })
+        .getAttribute("aria-checked"),
+    ).toBe("true"),
+  );
+  await user.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(await screen.findByText("Link the public issue.")).toBeTruthy();
+  await user.click(
+    await screen.findByRole("button", {
+      name: "How Tickets instructions apply: Replaces Workspace",
+    }),
+  );
+  await user.click(
+    await screen.findByRole("menuitemradio", { name: /^Add to Workspace/ }),
+  );
+  expect(
+    await screen.findByRole("button", {
+      name: "How Tickets instructions apply: Adds to Workspace",
+    }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("trashing a Project’s guide offers plain Restore and Undo of the selection", async () => {
+  let trashed = false;
+  let guideMode: "inherit" | "guide" | "none" = "inherit";
+  renderInstructions(
+    [everydayGuide, revisedGuide],
+    everydayGuide.id,
+    vi.fn(),
+    (command, args) => {
+      switch (command) {
+        case "project_instructions_summaries":
+          return [
+            {
+              project_id: "billing",
+              project_name: "Billing",
+              archived: false,
+              guide_mode: guideMode,
+              guide_id: guideMode === "guide" ? revisedGuide.id : null,
+              guide_title: guideMode === "guide" ? revisedGuide.heading : null,
+              has_trashed_guide: trashed,
+              topic_count: 0,
+              trashed_topic_count: 0,
+            },
+          ];
+        case "project_instructions":
+          return {
+            project_id: "billing",
+            project_name: "Billing",
+            archived: false,
+            guide_mode: guideMode,
+            guide_id: guideMode === "guide" ? revisedGuide.id : null,
+            trashed_guide: trashed ? revisedGuide : null,
+            effective_guide:
+              guideMode === "guide"
+                ? revisedGuide
+                : guideMode === "inherit"
+                  ? everydayGuide
+                  : null,
+            topics: [],
+          };
+        case "choose_project_workflow_guide":
+          guideMode = "guide";
+          return null;
+        case "trash_workflow_guide":
+          trashed = true;
+          guideMode = "none";
+          return { was_active: false, project_ids: ["billing"] };
+        case "undo_trash_workflow_guide":
+          trashed = false;
+          guideMode = "guide";
+          return null;
+        case "set_document_trashed":
+          if (args && "id" in args && args.id === revisedGuide.id) {
+            trashed = false;
+            return revisedGuide;
+          }
+          break;
+      }
+      return undefined;
+    },
+  );
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Open instructions for Billing",
+    }),
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Change Workflow guide" }),
+  );
+  await user.click(
+    await screen.findByRole("menuitemradio", { name: "Revised workflow" }),
+  );
+  expect(invoke).toHaveBeenCalledWith("choose_project_workflow_guide", {
+    projectId: "billing",
+    choice: { mode: "guide", guide_id: revisedGuide.id },
+    requestId: expect.any(String),
+  });
+  const region = within(screen.getByRole("region", { name: "Workflow guide" }));
+  await region.findByText("Revised workflow");
+  async function trashGuide() {
+    await user.click(region.getByRole("button", { name: "Open" }));
+    const guide = await screen.findByRole("dialog", { name: "Workflow guide" });
+    await user.click(
+      within(guide).getByRole("button", { name: "Workflow guide actions" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Move to Trash" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await region.findByText("No guide");
+    await region.findByText(/Revised workflow.*moved to Trash/);
+  }
+  await trashGuide();
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  expect(invoke).toHaveBeenCalledWith("undo_trash_workflow_guide", {
+    id: revisedGuide.id,
+    projectIds: ["billing"],
+    wasActive: false,
+    requestId: expect.any(String),
+  });
+  await region.findByText("Revised workflow");
+
+  await trashGuide();
+  await user.click(region.getByRole("button", { name: "Restore" }));
+  await waitFor(() =>
+    expect(region.queryByRole("button", { name: "Restore" })).toBeNull(),
+  );
+  expect(region.getByText("No guide")).toBeTruthy();
 });

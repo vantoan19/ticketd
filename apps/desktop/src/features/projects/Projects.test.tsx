@@ -3,13 +3,15 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
+  render as renderWithDom,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { DocumentNavigation } from "@/features/documents/navigation";
 import { invoke } from "@tauri-apps/api/core";
 import { client } from "@/lib/api/client";
 import { workspaceClient } from "@/lib/api/workspace";
@@ -24,6 +26,9 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.mocked(invoke).mockReset();
 });
+
+const render = (children: ReactNode) =>
+  renderWithDom(children, { wrapper: TestReads });
 
 const project = {
   id: "p1",
@@ -695,4 +700,56 @@ test("arranges its own entrance: the header, then each project, a stagger step a
     expect.stringContaining("Original"),
     expect.stringContaining("Second"),
   ]);
+});
+
+test("archived Project instructions remain inspectable in the expanded row", async () => {
+  const openDocument = vi.fn();
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "project_instructions")
+      return {
+        project_id: project.id,
+        project_name: project.name,
+        archived: true,
+        guide_mode: "none",
+        guide_id: null,
+        trashed_guide: null,
+        effective_guide: null,
+        topics: [
+          {
+            topic: "tickets",
+            document: {
+              id: "project-tickets",
+              heading: "Instructions for tickets",
+            },
+            instruction_mode: "replace",
+            trashed: false,
+            first_line: "Show the migration checklist",
+            workspace_has_instructions: true,
+          },
+        ],
+      };
+    return [];
+  });
+  render(
+    <DocumentNavigation value={openDocument}>
+      <Projects
+        {...props}
+        projects={[{ ...project, archived: true }]}
+        archived
+      />
+    </DocumentNavigation>,
+  );
+  expand();
+  await screen.findByText("Show the migration checklist");
+  expect(screen.getByText("Replaces Workspace")).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "Change Workflow guide" }),
+  ).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Reactivate Original" }),
+  ).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Open instructions for tickets" }),
+  );
+  expect(openDocument).toHaveBeenCalledWith("project-tickets");
 });

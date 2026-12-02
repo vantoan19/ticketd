@@ -86,6 +86,10 @@ export function useProjectInstructions(projectId: string) {
   return useRead(projectInstructionsRead, projectId);
 }
 
+export type ProjectInstructionsSummary = z.infer<
+  typeof projectInstructionsSummarySchema
+>;
+
 const projectInstructionsSummariesRead = read({
   key: "project-instructions-summaries",
   call: async (includeArchived: boolean) =>
@@ -105,9 +109,20 @@ const chatWorkflowGuidePreviewSchema = z.object({
   guide: z.object({ id: z.string(), title: z.string() }).nullable(),
   source: guideSourceSchema,
   workspace_guide_title: z.string().nullable(),
+  project: z
+    .object({
+      id: z.string(),
+      name: z.string(),
+      matched_by: z.enum(["worktree", "folder", "linked_project"]),
+    })
+    .nullable(),
 });
 
-type ChatWorkflowGuideScope = {
+export type ChatWorkflowGuidePreview = z.infer<
+  typeof chatWorkflowGuidePreviewSchema
+>;
+
+export type ChatWorkflowGuideScope = {
   folder: string | null;
   worktreeId: string | null;
   links: LinkRef[];

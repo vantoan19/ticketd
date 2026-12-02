@@ -9,27 +9,42 @@ import {
 import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import { ChatGuideEditor } from "@/features/chats/ChatGuideEditor";
 import { useOpenChatGuide } from "@/features/chats/use-open-chat-guide";
-import type { Document, DocumentSummary } from "@/features/documents/api";
-import { useWorkspaceInstructions } from "@/features/instructions/api";
+import type { Document } from "@/features/documents/api";
+import {
+  useChatWorkflowGuidePreview,
+  type ChatWorkflowGuidePreview,
+  type ChatWorkflowGuideScope,
+} from "@/features/instructions/api";
+import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 
-/** The guide the Workspace will send with a New Chat's first message. */
+/** The guide the draft Chat would send with its first message. */
 export function NewChatGuide({
   input,
+  scope,
 }: {
   input: RefObject<HTMLTextAreaElement | null>;
+  scope: ChatWorkflowGuideScope;
 }) {
-  const { value } = useWorkspaceInstructions();
-  const guide = value?.guides.find(({ id }) => id === value.active_guide_id);
+  const { value } = useChatWorkflowGuidePreview(scope);
+  const visible =
+    value &&
+    (value.guide ||
+      (value.source.kind === "project_none" && value.workspace_guide_title));
   const [editor, setEditor] = useState<Document | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
 
   return (
     <>
-      {guide && (
+      {visible && (
         <GuidePopover
-          key={guide.id}
-          guide={guide}
+          key={JSON.stringify([
+            value.guide?.id,
+            value.source.kind,
+            value.project?.id,
+            value.project?.matched_by,
+          ])}
+          preview={value}
           trigger={trigger}
           onEdit={setEditor}
           resolveReturnFocus={() => trigger.current ?? input.current}
@@ -47,16 +62,32 @@ export function NewChatGuide({
 }
 
 function GuidePopover({
-  guide,
+  preview,
   trigger,
   onEdit,
   resolveReturnFocus,
 }: {
-  guide: DocumentSummary;
+  preview: ChatWorkflowGuidePreview;
   trigger: RefObject<HTMLButtonElement | null>;
   onEdit: (document: Document) => void;
   resolveReturnFocus: () => HTMLElement | null;
 }) {
+  const {
+    guide,
+    source,
+    project,
+    workspace_guide_title: defaultTitle,
+  } = preview;
+  const override = source.kind !== "workspace";
+  const projectName = override ? source.project_name : undefined;
+  const projectId = override ? source.project_id : undefined;
+  const matchedBy =
+    project &&
+    {
+      worktree: "worktree",
+      folder: "folder",
+      linked_project: "linked Project",
+    }[project.matched_by];
   const openSettings = useContext(SettingsNavigation);
   const [open, setOpen] = useState(false);
   const leavingForEditor = useRef(false);
@@ -87,7 +118,10 @@ function GuidePopover({
           ref={trigger}
         >
           <BookOpenText data-icon="inline-start" aria-hidden />
-          <span className="truncate">Guide: {guide.heading}</span>
+          <span className="truncate">
+            Guide: {guide?.title ?? "None"}
+            {projectName && ` · ${projectName}`}
+          </span>
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -114,32 +148,61 @@ function GuidePopover({
         <div className="chat-pop">
           <section aria-label="Workflow guide">
             <div className="chat-pop-title">
-              <span className="wrap-anywhere">{guide.heading}</span>
+              <span className="wrap-anywhere">
+                {guide?.title ?? "No workflow guide"}
+              </span>
             </div>
+            <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+              {projectId && projectName && (
+                <ProjectIcon
+                  project={{ id: projectId, title: projectName }}
+                  size={16}
+                />
+              )}
+              <span className="wrap-anywhere">
+                {override
+                  ? `Set for ${projectName}${matchedBy ? ` (from ${matchedBy})` : ""}`
+                  : project
+                    ? `Workspace default · inherited by ${project.name}`
+                    : "Workspace default"}
+              </span>
+            </p>
             <small className="mt-1 block">
-              Workflow guide, sent with your first message. It isn't shown in
-              the Chat.
+              {override
+                ? [
+                    defaultTitle &&
+                      `Overrides Workspace default (“${defaultTitle}”).`,
+                    guide
+                      ? "Sent with your first message and stays fixed for this Chat."
+                      : "No workflow guide will be sent with your first message.",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")
+                : "Workflow guide, sent with your first message. It isn't shown in the Chat."}
             </small>
             <div className="mt-3 flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                busy={loading}
-                onClick={() => void openGuide(guide.id)}
-              >
-                Open guide
-              </Button>
+              {guide && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  busy={loading}
+                  onClick={() => void openGuide(guide.id)}
+                >
+                  Open guide
+                </Button>
+              )}
               {openSettings && (
                 <Button
-                  variant="ghost"
+                  variant={guide ? "ghost" : "outline"}
                   size="sm"
                   onClick={() => {
                     cancel();
                     setOpen(false);
-                    openSettings("instructions");
+                    if (projectId) openSettings("instructions", { projectId });
+                    else openSettings("instructions");
                   }}
                 >
-                  Open Instructions
+                  {projectId ? "Project instructions" : "Open Instructions"}
                 </Button>
               )}
             </div>

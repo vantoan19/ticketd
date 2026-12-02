@@ -1917,11 +1917,11 @@ fn chat_project_resolution_and_workflow_guide_freezing_follow_priority_order() {
         .preview_chat_workflow_guide(Some(&wt.path), Some(wt.id), &wt_links)
         .unwrap();
     assert_eq!(
-        wt_preview.guide.as_ref().map(|g| g.id.as_str()),
+        wt_preview.effective.guide.as_ref().map(|g| g.id.as_str()),
         Some(g_alpha.id.as_str())
     );
     assert_eq!(
-        wt_preview.source,
+        wt_preview.effective.source,
         EffectiveGuideSource::Project {
             project_id: alpha.id.clone(),
             project_name: "Alpha".into(),
@@ -1997,9 +1997,9 @@ fn chat_project_resolution_and_workflow_guide_freezing_follow_priority_order() {
     let beta_preview = workspace
         .preview_chat_workflow_guide(Some(&beta_repo), None, &[])
         .unwrap();
-    assert_eq!(beta_preview.guide, None);
+    assert_eq!(beta_preview.effective.guide, None);
     assert_eq!(
-        beta_preview.source,
+        beta_preview.effective.source,
         EffectiveGuideSource::ProjectNone {
             project_id: beta.id.clone(),
             project_name: "Beta".into(),
@@ -2139,10 +2139,17 @@ fn chat_project_resolution_and_workflow_guide_freezing_follow_priority_order() {
         .preview_chat_workflow_guide(Some(&scratch), None, &multi_links)
         .unwrap();
     assert_eq!(
-        multi_preview.guide.as_ref().map(|g| g.id.as_str()),
+        multi_preview
+            .effective
+            .guide
+            .as_ref()
+            .map(|g| g.id.as_str()),
         Some(g_ws.id.as_str())
     );
-    assert_eq!(multi_preview.source, EffectiveGuideSource::Workspace);
+    assert_eq!(
+        multi_preview.effective.source,
+        EffectiveGuideSource::Workspace
+    );
 
     // 5. Archived checkout or archived linked Project only -> Workspace fallback.
     assert_eq!(

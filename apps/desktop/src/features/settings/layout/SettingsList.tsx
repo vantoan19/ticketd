@@ -83,6 +83,7 @@ export function SettingsRow({
         onClick: (event: React.MouseEvent<HTMLElement>) => {
           const target = event.target as Element;
           if (
+            event.currentTarget.contains(target) &&
             !target.closest(
               "button, a, input, select, textarea, label, summary, [role='switch'], [contenteditable]",
             )

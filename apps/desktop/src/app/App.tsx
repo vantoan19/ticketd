@@ -89,6 +89,7 @@ import { TicketNavigation } from "@/features/tickets/navigation";
 import {
   SettingsNavigation,
   type NavigateSettings,
+  type SettingsTarget,
   type SourceControlTarget,
 } from "@/lib/settings-navigation";
 import type { SyncProvider } from "@/lib/sync-api";
@@ -302,17 +303,20 @@ function AppContent() {
   const [syncSetupProvider, setSyncSetupProvider] = useState<SyncProvider>();
   const [sourceControlTarget, setSourceControlTarget] =
     useState<SourceControlTarget>();
+  const [instructionProjectId, setInstructionProjectId] = useState<string>();
   // A page asked for by an old name opens the page that replaced it.
   const setSettingsSection = useCallback(
-    (
-      page: SettingsPageId | LegacySettingsPageId,
-      target?: SourceControlTarget,
-    ) => {
+    (page: SettingsPageId | LegacySettingsPageId, target?: SettingsTarget) => {
       const nextPage = resolveSettingsPage(page);
       setSettingsPage(nextPage);
       setSyncSetupProvider(undefined);
       setSourceControlTarget(
-        nextPage === "source-control" ? target : undefined,
+        nextPage === "source-control" && target && "githubHost" in target
+          ? target
+          : undefined,
+      );
+      setInstructionProjectId(
+        nextPage === "instructions" ? target?.projectId : undefined,
       );
     },
     [],
@@ -1548,6 +1552,9 @@ function AppContent() {
                                       graphOrigin === null && (
                                         <SettingsView
                                           selected={settingsSection}
+                                          instructionProjectId={
+                                            instructionProjectId
+                                          }
                                           syncSetupProvider={syncSetupProvider}
                                           sourceControlTarget={
                                             sourceControlTarget

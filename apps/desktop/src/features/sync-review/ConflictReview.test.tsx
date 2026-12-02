@@ -520,3 +520,49 @@ test("workflow guide review names both choices and saves the one chosen", async 
     expect.any(String),
   );
 });
+
+test.each([
+  {
+    kind: "project" as const,
+    title: "Billing",
+    field: "workflow_guide",
+    label: "Workflow guide",
+    local: "Release workflow",
+    remote: "No guide",
+    detail: "Overrides Workspace default",
+  },
+  {
+    kind: "document" as const,
+    title: "Instructions for tickets · Billing",
+    field: "instruction_mode",
+    label: "How it applies",
+    local: "Add to Workspace",
+    remote: "Replace Workspace",
+    detail: "Used instead of Workspace instructions",
+  },
+])(
+  "review offers readable choices for $field",
+  async ({ kind, title, field, label, local, remote, detail }) => {
+    const entry = { ...summary, kind, title, reference: null, fields: [field] };
+    vi.mocked(syncReview.conflict).mockResolvedValue({
+      ...entry,
+      local_device: conflict.local_device,
+      fields: [{ ...conflict.fields[0]!, field, local, remote }],
+    });
+    vi.mocked(syncReview.conflicts).mockResolvedValue([entry]);
+    open(entry);
+    await screen.findByRole("radiogroup", { name: label });
+    fireEvent.click(
+      screen.getByRole("radio", {
+        name: `${label} from Studio desktop: ${remote}`,
+      }),
+    );
+    expect(screen.getByText(detail)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(syncReview.resolve).toHaveBeenCalledWith(
+      { kind, id: conflict.id },
+      [{ field, choice: "remote", detected_at: shown }],
+      expect.any(String),
+    );
+  },
+);

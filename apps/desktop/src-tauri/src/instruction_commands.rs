@@ -2,9 +2,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use ticketd_core::{
-    ChatLink, Document, EffectiveGuideSource, EffectiveWorkflowGuide, InstructionMode,
-    InstructionTopic, ProjectInstructions, ProjectInstructionsSummary, ProjectWorkflowGuideChoice,
-    Workspace, WriteRequest, WriteResult,
+    ChatGuidePreview, ChatInstructionProject, ChatLink, Document, EffectiveGuideSource,
+    EffectiveWorkflowGuide, InstructionMode, InstructionTopic, ProjectInstructions,
+    ProjectInstructionsSummary, ProjectWorkflowGuideChoice, Workspace, WriteRequest, WriteResult,
 };
 use uuid::Uuid;
 
@@ -91,6 +91,7 @@ pub(crate) struct ChatWorkflowGuidePreview {
     guide: Option<GuideLabel>,
     source: EffectiveGuideSource,
     workspace_guide_title: Option<String>,
+    project: Option<ChatInstructionProject>,
 }
 
 #[tauri::command(async)]
@@ -115,10 +116,14 @@ fn preview(
         .then(|| crate::chats::managed_chat_folders(workspace))
         .transpose()?;
     let folder = folder.or(scratch.as_deref());
-    let EffectiveWorkflowGuide {
-        guide,
-        source,
-        workspace_guide_title,
+    let ChatGuidePreview {
+        effective:
+            EffectiveWorkflowGuide {
+                guide,
+                source,
+                workspace_guide_title,
+            },
+        project,
     } = workspace.preview_chat_workflow_guide(folder, worktree_id, links)?;
     Ok(ChatWorkflowGuidePreview {
         guide: guide.map(|document| GuideLabel {
@@ -133,6 +138,7 @@ fn preview(
         }),
         source,
         workspace_guide_title,
+        project,
     })
 }
 
@@ -216,7 +222,7 @@ mod tests {
             .unwrap();
         let links = [ChatLink {
             kind: ChatLinkKind::Project,
-            id: other.id,
+            id: other.id.clone(),
         }];
         let draft = |workspace: &Workspace| {
             to_value(preview(workspace, Some(&checkout.path), Some(checkout.id), &links).unwrap())
@@ -232,8 +238,11 @@ mod tests {
                     "project_name": "Billing",
                 },
                 "workspace_guide_title": "Workspace workflow",
+                "project": { "id": project.id, "name": "Billing", "matched_by": "worktree" },
             })
         );
+        let path_only = preview(&workspace, Some(&checkout.path), None, &links).unwrap();
+        assert_eq!(to_value(path_only).unwrap(), draft(&workspace));
         workspace
             .choose_project_workflow_guide(&project.id, &ProjectWorkflowGuideChoice::None)
             .unwrap();
@@ -247,6 +256,7 @@ mod tests {
                     "project_name": "Billing",
                 },
                 "workspace_guide_title": "Workspace workflow",
+                "project": { "id": project.id, "name": "Billing", "matched_by": "worktree" },
             })
         );
         workspace.set_project_archived(&project.id, true).unwrap();
@@ -256,6 +266,7 @@ mod tests {
                 "guide": { "id": default.id, "title": "Workspace workflow" },
                 "source": { "kind": "workspace" },
                 "workspace_guide_title": "Workspace workflow",
+                "project": { "id": other.id, "name": other.name, "matched_by": "linked_project" },
             })
         );
     }

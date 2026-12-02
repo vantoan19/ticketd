@@ -20,6 +20,7 @@ import {
   type FolderFile,
   type HarnessSetting,
   type LinkedRecord,
+  type LinkRef,
   type Step,
   type TranscriptItem,
   type WorktreeFolder,
@@ -5766,6 +5767,17 @@ function mockWorkflowGuide(
 ) {
   vi.mocked(invoke).mockImplementation(async (command) => {
     switch (command) {
+      case "preview_chat_workflow_guide": {
+        const guide = [workflowGuide, anotherWorkflowGuide].find(
+          ({ id }) => id === active(),
+        );
+        return {
+          guide: guide ? { id: guide.id, title: guide.title } : null,
+          source: { kind: "workspace" },
+          project: null,
+          workspace_guide_title: guide?.title ?? null,
+        };
+      }
       case "workspace_instructions":
         return {
           active_guide_id: active(),
@@ -6246,4 +6258,64 @@ test("between steps, while words stream, the one live line says Writing", async 
   // Its clock counts from when it appeared, not from the turn's start.
   expect(working()).not.toMatch(/for/);
   expect(document.querySelectorAll(".chat-scroll .chat-spin")).toHaveLength(1);
+});
+
+test("New Chat resolves the first-message guide again as Project links change", async () => {
+  const openSettings = vi.fn();
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "preview_chat_workflow_guide") {
+      const linked =
+        args &&
+        "links" in args &&
+        Array.isArray(args.links) &&
+        args.links.some(
+          (link: LinkRef) => link.kind === "project" && link.id === "p1",
+        );
+      return linked
+        ? {
+            guide: null,
+            source: {
+              kind: "project_none",
+              project_id: "p1",
+              project_name: "Storefront",
+            },
+            project: {
+              id: "p1",
+              name: "Storefront",
+              matched_by: "linked_project",
+            },
+            workspace_guide_title: workflowGuide.title,
+          }
+        : {
+            guide: { id: workflowGuide.id, title: workflowGuide.title },
+            source: { kind: "workspace" },
+            project: null,
+            workspace_guide_title: workflowGuide.title,
+          };
+    }
+    return [];
+  });
+  await open([], undefined, { openSettings });
+  const user = userEvent.setup();
+  await screen.findByRole("button", { name: "Guide: Everyday workflow" });
+  await user.click(screen.getByRole("button", { name: "Link a record" }));
+  await user.click(await screen.findByRole("option", { name: /Storefront/ }));
+  await user.click(
+    await screen.findByRole("button", { name: "Guide: None · Storefront" }),
+  );
+  const popover = await screen.findByRole("dialog", { name: "Workflow guide" });
+  expect(
+    within(popover).getByText("Set for Storefront (from linked Project)"),
+  ).toBeTruthy();
+  expect(
+    within(popover).queryByRole("button", { name: "Open guide" }),
+  ).toBeNull();
+  await user.click(
+    within(popover).getByRole("button", { name: "Project instructions" }),
+  );
+  expect(openSettings).toHaveBeenCalledWith("instructions", {
+    projectId: "p1",
+  });
+  await user.click(screen.getByRole("button", { name: /Remove.*Storefront/ }));
+  await screen.findByRole("button", { name: "Guide: Everyday workflow" });
 });
