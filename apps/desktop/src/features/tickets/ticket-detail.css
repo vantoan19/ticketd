@@ -314,13 +314,6 @@
 .rail-source > .ui-button {
   margin-left: -12px;
 }
-.take-ownership-popover {
-  width: 400px;
-  max-width: calc(100vw - 32px);
-  padding: 20px;
-  display: grid;
-  gap: 12px;
-}
 
 /* A trashed ticket with no description says so, muted, at the text edge. */
 

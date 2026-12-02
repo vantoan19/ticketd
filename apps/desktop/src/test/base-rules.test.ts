@@ -175,3 +175,17 @@ it("FloatingPromptCard uses the elevated popover surface tokens", () => {
   expect(card?.body).toContain("border-radius: var(--radius-panel)");
   expect(card?.body).toContain("box-shadow: var(--shadow-modal)");
 });
+
+it("DialogShell uses the transparent F2 Edge-to-Edge Hairline footer and 1px compact header hairline", () => {
+  const footer = rules.find((rule) =>
+    rule.selectors.includes(".dialog-shell-footer"),
+  );
+  expect(footer?.body).toContain("background: transparent");
+  expect(footer?.body).toContain("inset 0 1px 0 var(--group-hairline)");
+  expect(footer?.body).toContain("padding: 11px 20px");
+
+  const compactHeader = rules.find((rule) =>
+    rule.selectors.includes(".dialog-shell-compact-header"),
+  );
+  expect(compactHeader?.body).toContain("inset 0 -1px 0 var(--group-hairline)");
+});

@@ -588,6 +588,7 @@ export function Choose({
           title="Use another bucket?"
           description="ticketd disconnects from this bucket so you can choose another bucket or profile. Nothing in the bucket or on this computer is deleted."
           primaryLabel="Use another bucket"
+          primaryIcon={<Cloud />}
           blockedReason={null}
           size="sm"
           onSubmit={() => {
@@ -625,10 +626,11 @@ export function Choose({
           title="Replace this Workspace?"
           description={`Downloads “${download.folder_name}” from ${place}.`}
           primaryLabel="Replace Workspace"
+          primaryIcon={<Download />}
           primaryVariant="destructive"
           footerNote="A safety backup is saved first."
           blockedReason={null}
-          size="md"
+          size="sm"
           onSubmit={() => {
             setConfirming(false);
             void run(async () => {

@@ -15,8 +15,9 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  Clock,
+  Download,
   FileText,
+  History,
   Info,
   Layers,
   Maximize2,
@@ -1872,9 +1873,12 @@ function RecoveredDocumentEditor({
                       {!locked &&
                         role?.kind === "workflow_guide" &&
                         workflowGuide && (
-                          <DropdownMenuGroup>
-                            {workflowGuide.menuItem}
-                          </DropdownMenuGroup>
+                          <>
+                            <DropdownMenuGroup>
+                              {workflowGuide.menuItem}
+                            </DropdownMenuGroup>
+                            <DropdownMenuSeparator />
+                          </>
                         )}
                       <DropdownMenuItem onSelect={() => setPanel("details")}>
                         <Info aria-hidden="true" />
@@ -1917,14 +1921,14 @@ function RecoveredDocumentEditor({
                       )}
                       <DropdownMenuSeparator />
                       <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
-                        <Clock aria-hidden="true" />
+                        <History aria-hidden="true" />
                         History…
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         disabled={markdownExport.busy}
                         onSelect={() => void markdownExport.run()}
                       >
-                        <FileText aria-hidden="true" />
+                        <Download aria-hidden="true" />
                         Export Markdown with files…
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
