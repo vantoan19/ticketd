@@ -23,7 +23,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ChoiceTile, ChoiceTiles } from "@/components/ui/choice-tiles";
 import { DialogShell } from "@/components/ui/dialog-shell";
-import { FailureState } from "@/components/ui/failure-alert";
+import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { SheetFooter } from "@/components/ui/sheet";
@@ -46,7 +46,10 @@ import {
   SettingsList,
   SettingsListFooter,
 } from "@/features/settings/layout/SettingsList";
-import { describeFailure } from "@/lib/api/describe-failure";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 import "@/features/settings/layout/settings-layout.css";
 
 type Tools = AutomationAgentSettings["tools"];
@@ -160,7 +163,7 @@ const settingsOf = (agent: AutomationAgent): AutomationAgentSettings =>
   automationAgentSettingsSchema.parse(agent);
 
 /**
- * One Automation agent, edited in place: every change is saved as it is made.
+ * One Automation agent, saved as it is edited in a pane or on Save in a sheet.
  * Mount it with the agent's id as `key`. It keeps the settings being edited and
  * takes an agent changed elsewhere (Workspace sync, another window) unless that
  * would lose a change of its own that was not saved; then it asks.
@@ -222,18 +225,22 @@ export function AgentForm({
   const sends = useRef(0);
   /** The last save failed: the draft holds a change that is not stored. */
   const [unsaved, setUnsaved] = useState(false);
+  const [saveFailure, setSaveFailure] = useState<FailureDescription | null>(
+    null,
+  );
+  const dirty = isSheet && JSON.stringify(draft) !== stored;
   const take = (settings: AutomationAgentSettings) => {
     setStored(JSON.stringify(settings));
     setOwn([JSON.stringify(settings)]);
     setDraft(settings);
     setCommands(settings.tools.allowed_commands.join("\n"));
     setUnsaved(false);
+    setSaveFailure(null);
   };
   if (arrived !== seen) {
     setSeen(arrived);
     // With nothing of its own unsaved, the form takes it silently. While a
     // save is on its way, its answer says what is stored.
-    const dirty = isSheet && JSON.stringify(draft) !== stored;
     if (saving === 0 && !unsaved && !dirty && arrived !== stored)
       take(settingsOf(agent));
   }
@@ -243,7 +250,8 @@ export function AgentForm({
    * received, so a change that came during a save that then failed is asked
    * about too, and a save that works ends it.
    */
-  const elsewhere = unsaved && saving === 0 && !own.includes(arrived);
+  const elsewhere =
+    (unsaved || dirty) && saving === 0 && !own.includes(arrived);
   const statusOf = useHarnessStatus();
   const catalogState = useHarnessCatalogState();
   const catalog = catalogState.entries;
@@ -254,6 +262,7 @@ export function AgentForm({
   const save = (next: AutomationAgentSettings, closeAfter = false) => {
     const sent = ++sends.current;
     setSaving((count) => count + 1);
+    setSaveFailure(null);
     onSave(next).then(
       (saved) => {
         setSaving((count) => count - 1);
@@ -264,12 +273,14 @@ export function AgentForm({
         // Only the latest save says whether the draft is stored.
         if (sent === sends.current) {
           setUnsaved(false);
-          if (closeAfter) onClose();
+          if (closeAfter && next === draftRef.current) onClose();
         }
       },
-      () => {
+      (error: unknown) => {
         setSaving((count) => count - 1);
-        if (sent === sends.current) setUnsaved(true);
+        if (sent !== sends.current) return;
+        setUnsaved(true);
+        if (isSheet) setSaveFailure(describeFailure(error, "save the agent"));
       },
     );
   };
@@ -302,6 +313,25 @@ export function AgentForm({
     usedBy !== undefined
       ? `Used by ${usedBy.trim() || "New Automation"}. Change that step first.`
       : undefined;
+  const deletionBlocked = !!deleteReason || (isSheet && saving > 0);
+  const deleteAction = (
+    <Tooltip content={deleteReason} fallbackSide={isSheet ? "top" : "bottom"}>
+      <Button
+        ref={actions}
+        type="button"
+        variant={isSheet ? "ghost-destructive" : "destructive"}
+        size={isSheet ? "sm" : "compact"}
+        aria-disabled={deletionBlocked || undefined}
+        {...(deleteReason && { "aria-description": deleteReason })}
+        onClick={() => {
+          if (!deletionBlocked) setDeleting(true);
+        }}
+      >
+        <Trash2 data-icon="inline-start" aria-hidden="true" />
+        {isSheet ? "Delete" : "Delete…"}
+      </Button>
+    </Tooltip>
+  );
   const harnessName = harness?.name ?? draft.harness;
   const standings = catalog
     .filter((item) => item.unattended !== null)
@@ -332,24 +362,7 @@ export function AgentForm({
           </h2>
         </div>
         <div className="detail-actions">
-          {!isSheet && (
-            <Tooltip content={deleteReason} fallbackSide="bottom">
-              <Button
-                ref={actions}
-                type="button"
-                variant="destructive"
-                size="compact"
-                aria-disabled={deleteReason !== undefined || undefined}
-                {...(deleteReason && { "aria-description": deleteReason })}
-                onClick={() => {
-                  if (!deleteReason) setDeleting(true);
-                }}
-              >
-                <Trash2 data-icon="inline-start" aria-hidden="true" />
-                Delete…
-              </Button>
-            </Tooltip>
-          )}
+          {!isSheet && deleteAction}
           {expanded ? (
             <IconButton label="Show beside the list" onClick={onReturn}>
               <Minimize2 aria-hidden />
@@ -369,6 +382,13 @@ export function AgentForm({
       </div>
       <div className="agent-form">
         <div className="agent-column">
+          {saveFailure && !elsewhere && (
+            <FailureAlert
+              size="compact"
+              failure={saveFailure}
+              onRetry={() => save(draftRef.current, true)}
+            />
+          )}
           {elsewhere && (
             <Alert size="compact">
               <AlertTitle>Changed somewhere else</AlertTitle>
@@ -384,7 +404,11 @@ export function AgentForm({
                 >
                   Use that version
                 </Button>
-                <Button variant="outline" size="sm" onClick={() => save(draft)}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => save(draftRef.current, isSheet)}
+                >
                   Keep mine
                 </Button>
               </AlertActions>
@@ -610,40 +634,10 @@ export function AgentForm({
       </div>
       {isSheet && (
         <SheetFooter
-          leading={
-            canDelete && (
-              <Tooltip
-                content={
-                  usedBy !== undefined
-                    ? `Used by ${usedBy.trim() || "New Automation"}. Change that step first.`
-                    : null
-                }
-              >
-                <span>
-                  <Button
-                    ref={actions}
-                    type="button"
-                    variant="ghost-destructive"
-                    size="sm"
-                    disabled={usedBy !== undefined || saving > 0}
-                    onClick={() => setDeleting(true)}
-                  >
-                    <Trash2 aria-hidden="true" />
-                    Delete
-                  </Button>
-                </span>
-              </Tooltip>
-            )
-          }
+          leading={canDelete && deleteAction}
           trailing={
             <>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={saving > 0}
-                onClick={onClose}
-              >
+              <Button type="button" variant="ghost" size="sm" onClick={onClose}>
                 Cancel
               </Button>
               <Button
@@ -651,9 +645,10 @@ export function AgentForm({
                 variant="default"
                 size="sm"
                 busy={saving > 0}
+                disabled={elsewhere}
                 onClick={() => save(draftRef.current, true)}
               >
-                <Check aria-hidden="true" />
+                <Check data-icon="inline-start" aria-hidden="true" />
                 Save
               </Button>
             </>
@@ -668,7 +663,7 @@ export function AgentForm({
         primaryLabel="Delete"
         primaryIcon={<Trash2 />}
         primaryVariant="destructive"
-        blockedReason={null}
+        blockedReason={deleteReason ?? null}
         returnFocus={actions}
         onSubmit={() => {
           setDeleting(false);
