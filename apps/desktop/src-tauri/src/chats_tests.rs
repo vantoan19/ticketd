@@ -289,6 +289,147 @@ async fn options_are_asked_once_per_version_and_say_why_when_there_are_none() {
     assert_eq!(f.fake.options_asked(), 2);
 }
 
+#[tokio::test(start_paused = true)]
+async fn options_refresh_after_ttl_or_when_harness_becomes_unusable() {
+    let f = Fixture::new().await;
+    let installed = |login| Inspection::Installed {
+        executable: PathBuf::from("harness"),
+        version: Some("1.5.20".to_owned()),
+        login,
+        capabilities: ticketd_chat_host::Capabilities {
+            steering: ticketd_chat_host::Capability::Unknown {
+                reason: String::new(),
+            },
+        },
+    };
+    f.fake.set_inspection(installed(LoginState::SignedIn));
+    f.chats.harnesses().await.unwrap();
+
+    f.fake.set_options(codex_options());
+    let initial = f.chats.options("codex").await.unwrap();
+    assert_eq!(initial.models.len(), 2);
+    assert_eq!(f.fake.options_asked(), 1);
+
+    // Server-side catalog updates while the CLI version stays unchanged.
+    let mut updated = codex_options();
+    updated.models.push(ticketd_chat_host::ModelChoice {
+        model: offered("gpt-c", false),
+        efforts: Vec::new(),
+        runs_as: None,
+    });
+    f.fake.set_options(updated);
+
+    // Within OPTIONS_TTL, the cached list is reused.
+    tokio::time::advance(OPTIONS_TTL - Duration::from_secs(1)).await;
+    assert_eq!(f.chats.options("codex").await.unwrap().models.len(), 2);
+    assert_eq!(f.fake.options_asked(), 1);
+
+    // Once OPTIONS_TTL elapses, options are probed again even at the same version.
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let refreshed = f.chats.options("codex").await.unwrap();
+    let models: Vec<_> = refreshed
+        .models
+        .iter()
+        .map(|m| m.model.id.as_str())
+        .collect();
+    assert_eq!(models, ["gpt-a", "gpt-b", "gpt-c"]);
+    assert_eq!(f.fake.options_asked(), 2);
+
+    // Becoming unusable clears the cache so returning to usable re-asks immediately.
+    f.fake.set_inspection(installed(LoginState::SignedOut));
+    f.chats.harnesses().await.unwrap();
+    f.fake.set_inspection(installed(LoginState::SignedIn));
+    f.chats.harnesses().await.unwrap();
+    f.chats.options("codex").await.unwrap();
+    assert_eq!(f.fake.options_asked(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn stale_in_flight_options_probe_cannot_restore_invalidated_or_overwrite_newer_cache() {
+    let f = Fixture::new().await;
+    let installed = |login| Inspection::Installed {
+        executable: PathBuf::from("harness"),
+        version: Some("1.5.20".to_owned()),
+        login,
+        capabilities: ticketd_chat_host::Capabilities {
+            steering: ticketd_chat_host::Capability::Unknown {
+                reason: String::new(),
+            },
+        },
+    };
+    f.fake.set_inspection(installed(LoginState::SignedIn));
+    f.chats.harnesses().await.unwrap();
+
+    // Start a probe before sign-out and hold it open across invalidation.
+    f.fake.set_options(codex_options());
+    let (probing_stale, finish_stale) = f.fake.hold_next_options();
+    let stale_task = {
+        let chats = Arc::clone(&f.chats);
+        tokio::spawn(async move { chats.options("codex").await.unwrap() })
+    };
+    probing_stale.await.unwrap();
+
+    // Sign out and sign back in at the same CLI version, with updated models.
+    f.fake.set_inspection(installed(LoginState::SignedOut));
+    f.chats.harnesses().await.unwrap();
+    f.fake.set_inspection(installed(LoginState::SignedIn));
+    f.chats.harnesses().await.unwrap();
+
+    let mut refreshed_options = codex_options();
+    refreshed_options
+        .models
+        .push(ticketd_chat_host::ModelChoice {
+            model: offered("gpt-c", false),
+            efforts: Vec::new(),
+            runs_as: None,
+        });
+    f.fake.set_options(refreshed_options);
+
+    // Let the pre-invalidation probe finish; it must not repopulate the cache.
+    finish_stale.send(()).unwrap();
+    let stale_view = stale_task.await.unwrap();
+    assert_eq!(stale_view.models.len(), 2);
+
+    // Next call probes fresh instead of serving the pre-invalidation snapshot.
+    let fresh = f.chats.options("codex").await.unwrap();
+    let models: Vec<_> = fresh.models.iter().map(|m| m.model.id.as_str()).collect();
+    assert_eq!(models, ["gpt-a", "gpt-b", "gpt-c"]);
+    assert_eq!(f.fake.options_asked(), 2);
+
+    // Now test overlapping refreshes: an older probe finishing after a newer one
+    // cannot overwrite or evict the newer cached result.
+    tokio::time::advance(OPTIONS_TTL).await;
+    f.fake.set_options(codex_options());
+    let (probing_older, finish_older) = f.fake.hold_next_options();
+    let older_task = {
+        let chats = Arc::clone(&f.chats);
+        tokio::spawn(async move { chats.options("codex").await.unwrap() })
+    };
+    probing_older.await.unwrap();
+
+    let mut newest_options = codex_options();
+    newest_options.models.push(ticketd_chat_host::ModelChoice {
+        model: offered("gpt-d", false),
+        efforts: Vec::new(),
+        runs_as: None,
+    });
+    f.fake.set_options(newest_options);
+    let newest = f.chats.options("codex").await.unwrap();
+    let models: Vec<_> = newest.models.iter().map(|m| m.model.id.as_str()).collect();
+    assert_eq!(models, ["gpt-a", "gpt-b", "gpt-d"]);
+    assert_eq!(f.fake.options_asked(), 4);
+
+    finish_older.send(()).unwrap();
+    let older = older_task.await.unwrap();
+    assert_eq!(older.models.len(), 2);
+
+    // The newer cached result remains in place without another probe.
+    let cached = f.chats.options("codex").await.unwrap();
+    let models: Vec<_> = cached.models.iter().map(|m| m.model.id.as_str()).collect();
+    assert_eq!(models, ["gpt-a", "gpt-b", "gpt-d"]);
+    assert_eq!(f.fake.options_asked(), 4);
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn new_chat_retries_failed_antigravity_model_discovery_and_remembers_the_models() {
