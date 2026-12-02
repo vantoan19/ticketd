@@ -907,16 +907,24 @@ test("Files restores Previous and Next preview navigation for a file opened from
   const pdfs = [1, 2, 3, 4].map((index) =>
     file(`Shot ${index}.pdf`, addedOn(0), true),
   );
-  const archive = {
+  const archive: AttachmentBrowseRow = {
     ...file("Extra.zip", addedOn(0), true),
-    family: "other" as const,
+    family: "archive",
   };
   vi.mocked(invoke).mockImplementation(async (command, args) => {
-    if (command === "attachment_browse_counts") return browseCounts(4);
+    if (command === "attachment_browse_counts")
+      return { ...browseCounts(4), all: 5, archives: 1 };
     if (command === "browse_attachments") {
       return (args as { fileType?: string } | undefined)?.fileType === "pdfs"
         ? pdfs
         : [...pdfs, archive];
+    }
+    if (command === "attachment_stack_page") {
+      const rows =
+        (args as { fileType?: string } | undefined)?.fileType === "pdfs"
+          ? pdfs
+          : [...pdfs, archive];
+      return { rows, next_offset: null };
     }
     if (command === "attachment_contact_sheet") {
       const ids = (args as { ids?: string[] } | undefined)?.ids;
@@ -997,6 +1005,60 @@ test("Files reloads remembered Recent browse pages on a fresh cache before apply
 
   render(<AttachmentLibrary places={places} />, { wrapper: TestReads });
   await screen.findByRole("button", { name: "File-51.pdf" });
+  await waitFor(() =>
+    expect(document.querySelector(".attachment-list-scroll")!.scrollTop).toBe(
+      340,
+    ),
+  );
+});
+
+test("leaving Files while a remembered Recent browse page is still loading keeps browsePages for the next return", async () => {
+  const { stored, places } = memoryPlaces();
+  const page1 = Array.from({ length: 50 }, (_, index) =>
+    file(`Delayed-${index + 1}.pdf`, addedOn(0)),
+  );
+  const page2 = Array.from({ length: 10 }, (_, index) =>
+    file(`Delayed-${index + 51}.pdf`, addedOn(2)),
+  );
+  places.remember("attachments", "files", {
+    ...freshFilesPlace,
+    view: "recent",
+    scroll: 340,
+    browsePages: 2,
+  });
+  let delayPage2 = true;
+  let page2Started = false;
+  const pendingPage2: Array<() => void> = [];
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_browse_counts")
+      return browseCounts(page1.length + page2.length);
+    if (command === "browse_attachments") {
+      const { offset = 0 } = (args as { offset?: number } | undefined) ?? {};
+      if (offset === 0) return page1;
+      page2Started = true;
+      if (delayPage2) {
+        await new Promise<void>((resolve) => {
+          pendingPage2.push(resolve);
+        });
+      }
+      return page2;
+    }
+    return bridgeDefault(command);
+  });
+
+  const first = render(<AttachmentLibrary places={places} />, {
+    wrapper: TestReads,
+  });
+  await waitFor(() => expect(page2Started).toBe(true));
+  // Leaving while page 2 is still in flight must NOT drop browsePages from the place.
+  expect(stored.get("attachments/files")).toMatchObject({ browsePages: 2 });
+  first.unmount();
+  pendingPage2.forEach((resolve) => resolve());
+
+  // Returning on a fresh cache still reloads page 2 and restores the scroll offset.
+  delayPage2 = false;
+  render(<AttachmentLibrary places={places} />, { wrapper: TestReads });
+  await screen.findByRole("button", { name: "Delayed-51.pdf" });
   await waitFor(() =>
     expect(document.querySelector(".attachment-list-scroll")!.scrollTop).toBe(
       340,

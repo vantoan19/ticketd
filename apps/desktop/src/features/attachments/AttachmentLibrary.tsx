@@ -452,12 +452,8 @@ function Library({
       1,
       Math.ceil(browse.rows.length / ATTACHMENT_PAGE),
     );
-    if (
-      loadedPages < wantedBrowsePages.current &&
-      browse.more > 0 &&
-      !browse.loadingMore
-    ) {
-      browse.showMore();
+    if (loadedPages < wantedBrowsePages.current && browse.more > 0) {
+      if (!browse.loadingMore && !browse.failure) browse.showMore();
       return;
     }
     if (loadedPages >= wantedBrowsePages.current || browse.more === 0)
