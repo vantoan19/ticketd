@@ -449,14 +449,53 @@ rules. Agent attribution never substitutes for Chat identity or permission.
 `ticketd-chat-host` builds that context as text from the Chat's current links
 (`context`) and finds the CLI the same way Settings does (`cli`). The text names
 each linked record, the command that returns it, the bundled `chat` guide, and
-the topics with instructions and their CLI commands. The first recorded
-submission freezes the active workflow guide, or its absence, for that Chat.
-The host carries the Markdown as ordinary message context, with the guide's title
-in the context Step and only the person's input in the transcript. When links
-change, the next new turn of a live session carries the context again, using the
-same guide. A resumed native session gets the context when it differs from what
-it was last given. Automation agent Chats take the same path. See
-[ADR 0032](adr/0032-chats-keep-their-first-workflow-guide.md).
+the topics with instructions and their CLI commands.
+
+The core resolves a Chat's instructions scope, including a New Chat preview, in
+this order:
+
+1. An active Project of a ready managed worktree that matches the execution
+   folder. A matching attached worktree is checked first, then worktrees
+   containing the folder.
+2. An active Project with a registered checkout containing that folder.
+3. Exactly one distinct active Project among direct Project links and the
+   Projects of linked tickets outside Trash. Document and Plan links do not
+   contribute a Project.
+4. Workspace scope if there is no folder match and the links identify zero
+   or multiple active Projects.
+
+If multiple Projects match the folder at the same priority, the Chat uses the
+first in Project list order.
+
+Automation agent steps create Chats with the step's execution folder and a
+link to the run's ticket when it has one. Their guides and topics use the same
+resolver. The Automation agent's own step instructions remain part of its
+prompt.
+
+The first recorded submission resolves the Project in the same transaction that
+freezes the effective Workflow guide or its absence. A frozen Project guide or
+Project **No guide** retains its source Project identity for display. The host
+carries the Markdown as ordinary message context, with the guide's title in the
+context Step and only the person's input in the transcript. When the host
+rebuilds context, it re-resolves the Project for topics and lists the effective
+topics available at that point. The commands pin the scope with
+`ticketd instructions <topic> --project PROJECT_ID` or
+`ticketd instructions <topic> --workspace`, so they still read the intended
+scope if the harness changes directories. Later context sends keep the frozen
+guide. A resumed native session gets the context when it differs from what it
+was last given. See [ADR 0032](adr/0032-chats-keep-their-first-workflow-guide.md)
+and [ADR 0039](adr/0039-scope-instructions-to-projects.md).
+
+The CLI's plain-text instruction reads infer scope from active Projects whose
+ready managed worktrees or registered checkouts contain the current directory.
+A match to more than one distinct Project is an error. An explicit
+`--project` can read an archived Project and `--workspace` pins Workspace
+scope. JSON reads and guarded edits default to Workspace scope unless given a
+Project ID. Creating a Project topic, changing its mode, and choosing a Project
+guide all require a Project ID. The core enforces archived Project write
+restrictions and verifies the Document identity and revision together on
+guarded edits.
+
 Agents change records only by running the CLI. At the end of a Turn, the core keeps
 the status moves and Activities attributed to it with the transcript. The host
 starts each harness process with the Chat's ID in `TICKETD_CHAT_ID` (only the ID);
@@ -1202,6 +1241,14 @@ Plan wrap-up moves require the expected Plan assignment, which can be no Plan. T
 One default workspace lives in the operating system's application-data directory, outside project checkouts. The database holds tickets, project registrations, Plans, Activities, tags, relationships, ticket history, and successful request outcomes. Project checkout paths locate repositories; they do not select a different database. Multiple selectable workspaces are outside the MVP.
 
 The core owns migrations, export, backup/restore, and data access. Domain validation and persistence must remain atomic across processes, including cycle checks and hierarchy rules. Validate lock handling, concurrent writes, migration coordination, and active-database backup behavior before finalizing the process model.
+
+Workspace format 123 adds a guide choice to each Project and optional Project
+scope and mode to topic Documents. Existing Projects inherit the default and
+existing topic Documents stay Workspace-scoped. A topic's role and scope
+identify its single Document even in Trash. Backups retain these fields and
+local Chat guide snapshots. The [sync file format](sync-file-format.md) carries
+the shared choices and Documents. [Workspace JSON and portable instructions
+exports](export.md) also include local Chat guide snapshots.
 
 The desktop, with the Chat host and Automation runner inside it, keeps the Workspace open through the core's one `WorkspaceSession` per file and process, instead of opening it per command; the CLI opens it once per invocation. Inside the session the file is in WAL mode with every commit synced, so readers and writers do not wait for each other. A restore or migration in another process asks warm sessions to let go through a release marker beside the Workspace, and a file swap first checkpoints the file back to a single file and removes any leftover WAL. Backups are always single files. See [one warm Workspace session per process](adr/0016-one-warm-workspace-session-per-process-wal-inside-it.md).
 

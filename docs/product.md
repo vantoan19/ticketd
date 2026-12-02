@@ -278,7 +278,9 @@ prints the guide that matches the executable.
 - `ticketd instructions` and `ticketd instructions <topic>` print plain text,
   like `ticketd skills get` and `ticketd document link`. Agents working in their
   own terminal read the workflow guide before starting and read topic
-  instructions before that kind of work.
+  instructions before that kind of work. Plain-text reads can infer the Project
+  from the current directory. [CLI instruction workflows](cli.md#read-instructions)
+  covers explicit scope and guarded edits.
 - Agent mode never prompts. Multiline content comes from `--file`, `--body-file`,
   `--details-file`, or standard input (`-`) so it avoids shell quoting.
 - Agents use the CLI and core. They do not write SQL or treat Markdown exports as the
@@ -373,30 +375,42 @@ change`; an empty value clears it) or by a person in the reader's Edit mode. The
   `search`, `pin`, `tag`, `trash`, `restore`, `link-ticket`, `create-ticket`, and
   reference queries).
 
-### Workspace instructions
+### Workspace and Project instructions
 
-- Settings › AI › Instructions has an autosaving editor for workflow guides and
-  topic instructions. Both are Markdown Documents in the Instructions group in
-  Documents. The CLI reads the exact Markdown and its revision with
-  `ticketd instructions --json` and edits saved Markdown with
-  `ticketd instructions edit`. Edits require the Document ID and saved revision.
-- A Workspace can keep several workflow guides, choose one for new Chats and
-  Automation runs, or choose No guide. The first guide is chosen when it is
-  created. New guides start with an editable outline for ticket types, the
-  Workspace's tags, workflows by type, and reporting to ticketd. Duplicating a
-  guide keeps its text in a new Document and leaves the choice as it was.
-- Trashing the chosen guide clears the choice and offers a Restore action.
-  Restoring brings the guide back for a person to choose. Undo immediately after
-  moving the chosen guide to Trash restores it and chooses it again.
-- Tickets, Updates, Documents, Files, Evidence and Plans each have space for one
-  set of instructions with three starter lines. Switching guides leaves topic
-  instructions in place. Agents read the latest instructions before work on
-  that topic. A topic's instructions take precedence over the guide for that
-  work, and the person's task takes precedence over both.
-- Document roles and the Workspace's guide choice sync through Google Drive and
-  S3. Concurrent guide choices appear in Needs review. If two desktops write
-  instructions for the same topic, one Document keeps the role and both keep
-  their content.
+- Settings › AI › Instructions has an autosaving Markdown editor for the
+  Workspace's Workflow guides and topic instructions. Open **By Project** there
+  or **Instructions** on a Project row to view and edit that Project's choices.
+- The Workspace keeps a shared library of Workflow guides and chooses a default.
+  The first guide is chosen when created. New guides start with an outline for
+  ticket types, tags, workflows and reporting. Duplicating a guide keeps its text
+  in a new Document and leaves the current choice in place. Each Project can
+  choose **Use Workspace default**, any live guide in the library, or **No guide**.
+  A Project using the default follows changes to the Workspace choice.
+- Workspace and Project topic instructions each cover Tickets, Updates, Documents,
+  Files, Evidence and Plans. Each scope can have one Document per topic,
+  including while it is in Trash. Workspace topics have starter lines and
+  Project topics start empty. **Add to Workspace** (the default) puts the Project
+  text after any live Workspace text. **Replace Workspace** uses the Project
+  text alone. If a Project topic is absent or in Trash, the live Workspace topic
+  applies. The person's request takes precedence, followed by the Project
+  topic, the Workspace topic when included, and the effective Workflow guide.
+  Agents read the current topic before doing that work.
+- Trashing an explicitly selected guide clears the Workspace's choice if it
+  was selected there and puts every Project that chose it on **No guide**.
+  Restore makes the guide available to choose again. Undo immediately after
+  Trash can restore and reselect it for the Workspace and affected Projects.
+  Restoring a Project topic makes its saved mode and text effective again.
+- In **Documents › Current work › Instructions**, Workspace guides and topics
+  appear first, followed by active Project topics labeled with their Project
+  and how they apply. Archiving a Project preserves its choices and topic
+  Documents, moves its live topics to **Finished work**, and makes Project
+  instructions read-only until reactivation. Archived Projects are excluded
+  from automatic instruction scope and can still be read explicitly.
+- Guide choices and topic Documents sync through Google Drive and S3.
+  Concurrent changes to a guide choice or topic mode can appear in **Needs
+  review**. If two desktops create instructions for the same topic in the same
+  scope, one Document keeps the role and both keep their content. Backups and
+  [exports](export.md) preserve the saved guidance.
 
 ### Activities and activity details
 
@@ -991,9 +1005,18 @@ shows its setup and skill status with usage marked “Not reported.”
   changes. Removing the checkout retains the branch, ticket, and Chat history.
 - **Workflow guide.** The guide in use goes with the first message of a new Chat,
   including a Chat with no linked records or a Chat started by an Automation.
-  The Chat keeps that copy for later context sends. The context Step names the
-  guide and the transcript shows the person's own words. Chat context shows
-  whether the same Document's Markdown has changed since.
+  New Chat previews the effective guide and shows whether it comes from the
+  Workspace default or a Project override. It also shows **No guide** when
+  a Project suppresses an active Workspace guide. The popover for a Project
+  override names whether it came from a worktree, folder, or linked Project.
+  The execution folder takes precedence. When it has no active Project, a
+  single active Project from the Chat's Project links or linked tickets outside
+  Trash supplies the choice.
+  With no single match, the Workspace default applies. The Chat keeps that copy
+  or absence for later context sends. The context Step names the guide and the
+  transcript shows the person's own words. Chat context shows whether the same
+  Document's Markdown has changed since. When ticketd rebuilds Chat context,
+  the topic read commands use the currently resolved scope.
 - **Codex composer.** Type `$` to find enabled skills for the Chat's folder.
   Choosing a skill inserts its mention into the draft. At the start of a draft,
   `/` offers the model picker and, when available, the permissions picker.

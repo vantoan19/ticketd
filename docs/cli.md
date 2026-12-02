@@ -4,7 +4,7 @@ For every command and option, use `ticketd --help` and command-specific `--help`
 The bundled `ticketd skills get` guide matches your executable version.
 See [installation](install.md) and [development setup](development.md) to get started.
 
-## Read Workspace instructions
+## Read instructions
 
 Before working in ticketd from your own terminal, run `ticketd instructions`.
 It prints the workflow guide in use as Markdown and lists the topics with
@@ -17,16 +17,37 @@ ticketd instructions updates
 ```
 
 The topics are `tickets`, `updates`, `documents`, `files`, `evidence`, and
-`plans`. Both commands print plain text. Topic instructions take precedence
-over the workflow guide for that work. A direct request in the task takes
-precedence over both.
+`plans`. Plain-text reads infer the Project from the current directory, including
+subfolders of registered checkouts and ready managed worktrees. If several
+active Projects match, the command asks you to choose a scope. With no match,
+it reads Workspace instructions. In a Chat, use the scope flag supplied in its
+context, since a linked Project can apply even from a scratch folder.
+
+```sh
+ticketd project list --all
+ticketd instructions --project "$project_id"
+ticketd instructions tickets --project "$project_id"
+ticketd instructions tickets --workspace
+```
+
+Use the Project's `id` from `ticketd project list --all`. Explicit Project
+reads include archived Projects and mark them read-only in plain text.
+`--workspace` always reads the Workspace scope. The Project overview shows the
+guide choice and the effective topics, labeling Project topics with `[append]`
+or `[replace]`. An append read shows the live Workspace text first and Project
+text second. A replace read shows the Project text. The person's direct
+request comes first, followed by the Project topic, the Workspace topic when
+included, and the Workflow guide.
 
 ## Edit saved Workspace instructions
 
-With `--json`, the instructions command returns a Document with its exact
-Markdown in `body`, its `id`, and an opaque `revision` for a guarded edit. It
-returns `null` when there is no guide in use or the requested topic has no
-instructions. Use `jq -j` to save the body without adding a newline.
+JSON reads and writes use explicit scope. JSON reads and guarded edits without
+`--project` target Workspace instructions regardless of the current directory.
+`ticketd instructions --json` returns the Workspace's chosen guide with its
+exact Markdown in `body`, its `id`, and an opaque `revision` for a guarded
+edit. It returns `null` when there is no chosen guide. A Workspace topic read
+with `--json` returns `null` if the topic has no live Document. Use `jq -j`
+to save the body without adding a newline.
 
 Each export creates a fresh directory for its saved revision and Markdown draft.
 
@@ -59,7 +80,57 @@ directory. Reconcile your draft with the new `guide.md`, then use the new
 guide by ID to continue editing it.
 
 A Chat that already submitted its first message keeps its original guide.
-The next topic read sees the latest saved Markdown.
+Each topic read sees the latest saved Markdown for the requested scope.
+
+## Edit saved Project instructions
+
+Project writes require `--project` with the Project ID. Reactivate an archived
+Project before editing its instructions. Add a topic from a Markdown file, then
+choose how that topic applies and which Workflow guide to send.
+
+```sh
+ticketd instructions create --topic tickets --project "$project_id" \
+  --body-file project-tickets.md --mode append
+ticketd instructions mode --topic tickets --project "$project_id" --mode replace
+ticketd instructions set-guide --project "$project_id" --guide "$guide_id"
+```
+
+Topic creation defaults to `append`. If the topic already has a Document,
+including one in Trash, creation reports its ID. Restore a trashed topic with
+`ticketd document restore DOCUMENT_ID`. For the guide choice, use
+`--guide DOCUMENT_ID` with a live Workflow guide from the Workspace's library,
+`--inherit` to follow the Workspace default, or `--no-guide` to send no guide.
+Find the guide's ID with `ticketd document search` or read the Workspace's
+current guide with `ticketd instructions --json`.
+
+`ticketd instructions --project "$project_id" --json` returns the Project's
+guide `mode` (`inherit`, `guide`, or `none`), `guide_id`, `effective_guide`,
+`trashed_guide`, and topic summaries with each saved `instruction_mode`.
+`ticketd instructions tickets --project "$project_id" --json` returns only the
+Project's saved topic Document with top-level `id`, `body`, `instruction_mode`
+and `revision`, or `null` when the slot is empty. An existing trashed Document
+has `trashed: true` in this response. Restore it and read its new revision
+before editing.
+
+```sh
+topic_dir=$(mktemp -d ./ticketd-topic.XXXXXX) &&
+  ticketd instructions tickets --project "$project_id" --json > "$topic_dir/topic.json" &&
+  jq -e '.id and .revision and (.trashed | not)' "$topic_dir/topic.json" >/dev/null &&
+  jq -j '.body' "$topic_dir/topic.json" > "$topic_dir/topic.md"
+```
+
+After the read succeeds, edit `$topic_dir/topic.md` and save it.
+
+```sh
+ticketd instructions edit "$(jq -r '.id' "$topic_dir/topic.json")" \
+  --topic tickets --project "$project_id" \
+  --expected-revision "$(jq -r '.revision' "$topic_dir/topic.json")" \
+  --body-file "$topic_dir/topic.md"
+```
+
+Add `--mode append` or `--mode replace` to update the mode in the same guarded
+edit. If the revision changed, keep your draft, run the read again in a fresh
+directory, and reconcile it with the newly saved body before retrying.
 
 ## Create a ticket and verify an update
 

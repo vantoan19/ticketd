@@ -58,7 +58,7 @@ Reproduced with an expired session cookie.
 
 The same record always produces the same bytes, so a file changes only when its record does.
 
-- `kind` comes first, then `format`, then `id`. A Project uses format 4. A ticket with an external source uses format 3. A Document with only a summary uses format 5. A Document with a role and the workflow guide choice use format 6. Grouped Ticket selections use format 7. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A ticketd that does not know the format leaves the file alone. Other records use format 1.
+- `kind` comes first, then `format`, then `id`. A ticket with an external source uses format 3. A Project that follows the Workspace default uses format 4. A Document with only a summary uses format 5. A Document with a role and the Workspace Workflow guide choice use format 6. Grouped Ticket selections use format 7. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. The latest format is 9. A Project topic Document uses format 9 whenever it carries `project`, and a Project uses format 9 whenever it carries `workflow_guide`. Other records use their earlier encoding or format 1. A ticketd that does not know the format leaves the file alone.
 - Fields appear in the order of the tables below. A field with no value is left out, except that a true-or-false field is always written and a file that carries grouped tags writes `group_values: []` when none are assigned.
 - Every text value is a double-quoted YAML string on one line. A whole number is written bare. Lists are written one item per line, sorted.
 - Times are RFC 3339 instants.
@@ -112,6 +112,8 @@ Every relationship is written in exactly one file, as the GUID of the other reco
 | Supporting Document               | The Activity: `document`                           |
 | Originating Activity              | The Document: `origin_activity`                    |
 | Workflow guide in use             | The Workspace instructions file: `guide`           |
+| Project's Workflow guide choice   | The Project: `workflow_guide`                      |
+| Project topic scope               | The Document: `project`                            |
 
 A file may arrive before a record it names. The relationship is then left out and reported; applying the same file again after the other record arrives completes it. Mentions and links inside Markdown text resolve once their target is present.
 `blocked_since` orders dependencies the same way on every device. When changes from different devices together make a dependency loop, every device removes the dependency in the loop that began last; equal times fall back to the GUIDs. A dependency added by hand without a time counts as the earliest. A loop of parents is broken the same way, by the GUIDs alone.
@@ -244,20 +246,30 @@ An older writer's status changes have no origin comment and remain visible.
 
 ### Document
 
-| Field             | Value                                                                                                                                    |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `title`           | The explicit title, when the Document has one.                                                                                           |
-| `summary`         | The author's one-line summary (format 5); left out when none.                                                                            |
-| `created_at`      | Required.                                                                                                                                |
-| `group_values`    | One `<group GUID> <stored tag name>` item per selected applicable group (format 8).                                                      |
-| `tags`            | Lowercase tag names. Ordinary tags only in format 8.                                                                                     |
-| `origin_activity` | GUID of the Activity whose details created the Document.                                                                                 |
-| `trashed`         | Whether the Document is in Trash.                                                                                                        |
-| `kept`            | Whether Activity details were kept as a standalone Document.                                                                             |
-| `pinned`          | Whether the Document is pinned.                                                                                                          |
-| `role`            | One of `workflow_guide`, `tickets`, `updates`, `documents`, `files`, `evidence` or `plans` (format 6). Omitted for an ordinary Document. |
+| Field              | Value                                                                                                                                    |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `title`            | The explicit title, when the Document has one.                                                                                           |
+| `summary`          | The author's one-line summary (format 5); left out when none.                                                                            |
+| `created_at`       | Required.                                                                                                                                |
+| `group_values`     | One `<group GUID> <stored tag name>` item per selected applicable group (format 8 or 9). Optional in format 9.                           |
+| `tags`             | Lowercase tag names. Holds ordinary tags when grouped selections are encoded separately.                                                 |
+| `origin_activity`  | GUID of the Activity whose details created the Document.                                                                                 |
+| `trashed`          | Whether the Document is in Trash.                                                                                                        |
+| `kept`             | Whether Activity details were kept as a standalone Document.                                                                             |
+| `pinned`           | Whether the Document is pinned.                                                                                                          |
+| `role`             | One of `workflow_guide`, `tickets`, `updates`, `documents`, `files`, `evidence` or `plans` (format 6). Omitted for an ordinary Document. |
+| `project`          | Project GUID (format 9). Allowed on Documents with a topic instructions role.                                                            |
+| `instruction_mode` | `append` or `replace` (format 9). Requires `project`. Omission on a Project topic reads as `append`.                                     |
 
-The text after the header is the Document body. If two Documents claim the same topic, the lower GUID keeps it, including in Trash. The other becomes an ordinary Document and keeps its GUID and content.
+The text after the header is the Document body. A topic Document with no
+`project` belongs to the Workspace. A Project topic waits for its Project to
+arrive before taking its scoped role. Concurrent changes to `instruction_mode`
+merge as one field and go to Needs review when the choices differ.
+
+If two Documents claim the same topic within the same Workspace or Project
+scope, the lower Document GUID keeps the slot, including in Trash. The other
+becomes an ordinary Document, with `role`, `project`, and `instruction_mode`
+cleared and its GUID and Markdown preserved.
 
 ### Workspace instructions
 
@@ -282,15 +294,24 @@ The text after the header is the Plan's purpose.
 
 ### Project
 
-| Field      | Value                            |
-| ---------- | -------------------------------- |
-| `name`     | Required, not blank.             |
-| `archived` | Whether the Project is archived. |
+| Field            | Value                                                                                                                                                                                                                                          |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`           | Required, not blank.                                                                                                                                                                                                                           |
+| `archived`       | Whether the Project is archived.                                                                                                                                                                                                               |
+| `workflow_guide` | The Project's choice (format 9). Omitted for **Use Workspace default**. A Workflow guide Document GUID selects that guide. `"none"` means **No guide**. `"trashed <GUID>"` means **No guide** with a previously chosen guide awaiting Restore. |
 
 A Project file has no text after its header. Files in formats 1 through 3 omit
 `archived` and are read as Active. Archive and reactivation merge as changes to
 the `archived` field. Existing ticket links keep the Project GUID and resolve
 once both records arrive.
+
+`workflow_guide` merges as one field. Different concurrent choices go to Needs
+review. A choice by GUID waits for its live Workflow guide Document. Trashing
+the selected guide sets the Project to **No guide** with its former guide ID
+recorded. This also converges if the `"trashed <GUID>"` choice arrives before
+the Document's Trash. The choice suppresses the guide immediately and enables
+Restore when the matching trashed Document arrives. A plain Restore makes the
+guide available to choose again.
 
 ### Automation agent
 

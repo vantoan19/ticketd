@@ -4,8 +4,9 @@
 
 `ticketd export-markdown --ticket T-KQ1 --output FOLDER` exports a ticket's title,
 description and direct attachments. Use `--document ID` for a saved Document, or
-`--markdown-file PATH` for selected/current Markdown (`-` reads stdin). Exactly
-one source is required. The standalone CLI needs no desktop process.
+`--markdown-file PATH` for selected/current Markdown (`-` reads stdin). Use
+`--instructions` for [saved instructions and frozen Chat guides](#portable-instructions).
+Exactly one source is required. The standalone CLI needs no desktop process.
 
 `FOLDER` must already exist. Each invocation creates a fresh `ticketd-export-*`
 subfolder containing `content.md`, `files/` and `manifest.json`; it never
@@ -16,8 +17,10 @@ The JSON result and manifest have `format_version: 1`, `status` (`complete` or
 `partial`), `directory`, `markdown_path`, `manifest_path`, and `attachments`.
 The CLI result gives the created directory; the portable manifest uses `.` so
 its paths continue to resolve after the bundle moves. A saved Document includes
-its assigned tag names in `document_tags`. Raw Markdown, selections and tickets
-omit that field.
+its assigned tag names in `document_tags`. A Project topic exported as a single
+Document also includes `project_id`, `instruction_topic` and `instruction_mode`
+in both the result and the manifest. Raw Markdown, selections and tickets omit
+these Document fields.
 Each attachment entry records its `uri`, nullable `attachment_id`, `display_name`,
 nullable `kind` (`local_snapshot`, `external_reference`, or `uploaded_copy`), nullable
 `original_filename`, assigned `tags` when known and nonempty, and exactly one result: relative `path`,
@@ -70,6 +73,27 @@ manifest** in the system file manager.
 Drive attachment previews offer **Export link**, using this same workflow for a
 named provider link without a download or native-file conversion.
 
+### Portable instructions
+
+`ticketd export-markdown --instructions --output FOLDER` writes the saved
+Workspace and Project guidance to `content.md`. It includes the Workspace's
+guide choice, every Project's choice including archived Projects, all Workflow
+guide and topic Documents including those in Trash, and frozen Chat guide
+snapshots including decisions to send no guide. Chat entries contain the Chat
+ID and its frozen choice. Chats awaiting their first submission are omitted
+along with transcripts and ordinary Documents.
+
+The structured records are in the manifest's `instructions` object.
+
+| Field       | Contents                                                                                                                                                                         |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workspace` | `active_guide_id` and `trashed_guide_id`.                                                                                                                                        |
+| `projects`  | Each Project's `id`, `name`, `archived`, `workflow_guide_mode`, `workflow_guide_id` and `trashed_workflow_guide_id`.                                                             |
+| `documents` | Each instruction Document's `id`, `title`, `summary`, `body`, `role`, `project_id`, `instruction_mode` and `trashed`. The manifest preserves the exact saved Markdown in `body`. |
+| `chats`     | Each submitted Chat's `id` and decoded `workflow_guide` value, with the [snapshot shapes below](#workspace-json-snapshot).                                                       |
+
+The command's JSON result gives the bundle directory and export status.
+
 ## Workspace JSON snapshot
 
 `ticketd export` writes a UTF-8 JSON document to stdout. `ticketd export --file PATH`
@@ -107,6 +131,12 @@ values are recorded strings, with their meaning determined by `kind`. Each
 Project's `archived` value records whether it is archived. Its nullable `remote`
 contains its Project remote as `host/owner/name`.
 Checkout paths describe the source machine and may need adjustment on another machine.
+Each Project also has `workflow_guide_mode` (`inherit`, `guide` or `none`),
+`workflow_guide_id` for a selected guide, and `trashed_workflow_guide_id` for a
+previous choice awaiting Restore. The IDs refer to `documents.id`. Project
+topic Documents carry `project_id` and `instruction_mode` (`append` or
+`replace`). Both fields are null on other Documents. Complete Workspace
+backups also preserve these choices, Documents and Chat guide snapshots.
 Evidence preserves full values and optional editing-agent attribution. Follows and inbox entries use the stable `local-person` preference scope, which is not an account or editing-agent identity.
 `duplicate_tickets` records `source_id`, `canonical_id`, and nullable `restore_status`; the first two refer to ticket IDs. `dependencies` pairs `blocker_id` with `dependent_id` and records when the dependency was added in `created_at`. `documents` holds each Document's `id`, `title`, `body`, `created_at`, `updated_at`, `trashed`, `originating_activity_id` (the Activity it was created from, or null) and `kept` (0 or 1; 1 keeps an Activity-originated Document visible in lists), `summary` (the optional one-line summary written by its author) and `role` (null for an ordinary Document, `workflow_guide` for a guide, or one of `tickets`, `updates`, `documents`, `files`, `evidence`, `plans` for topic instructions). Source connection settings, credential references, local discovery affinity and connection schedules are excluded. `external_identities` is provenance: the `provider`, stable `external_id`, `locator`, `display`, `url`, discovery `partition` (nullable for older observations), hosted `repository` (when known), cached `provider_name` and `provider_icon_svg` (when available), `origin` (`imported` or `published`) and `linked_at` of the external issue a ticket is or was. `external_ownership` holds, per `ticket_id`, the current `authority` (`external` or `local`) of those tickets and when it last changed (`changed_at`). `source_sync` holds, per `ticket_id`, the last observed external state (`state_category`, `state_name`), the source's own `external_updated_at` of that observation and `conversation_updated_at` (the issue update time its comments were last read at), `last_refreshed_at`, the last attempt (`last_attempt_at`) with its `last_error_code` and `last_error_message` when it failed, `failing_since` (when the current streak of failed attempts began), and who opened the issue at the source and when (`external_author`, `external_created_at`; null until a refresh has read them). The latest failed read of an issue's comments is tracked apart from these but is not part of the export. `source_conversation` holds the retrieved comments and timeline events of an issue, one row per entry: `ticket_id`, `kind` (`comment` or `event`), the source's stable `entry_id`, `position` (chronological order), `actor`, `event`, `state_category` for lifecycle events, and `subject`, `body`, `url`, and the source's `created_at` and `edited_at` (null when never edited). Authors are the source's identities, never editing agents. `external_duplicate_targets` records the canonical issue of an externally closed duplicate: `ticket_id`, then `provider`, `external_id`, `locator` and `display` (all four are null for an unknown target). The target's viewer URL and its last-known flag are not exported. `source_status` preserves historical provider-level runs recorded before source connections: `last_attempt_at`, `last_refreshed_at`, the current `error_code` and `error_message`, `failing_since`, `retry_after` (when a rate-limited source asked to be contacted again), and `last_checked_tickets` (how many tickets the last run checked, or null). The last run's partial-read message is not exported. `publication_attempts` records every try at publishing a local ticket: the exact `title`, `body` and `destination` sent, the known GitHub site in `destination_host` (including any confirmed nondefault port), `destination_site_unconfirmed` (1 when the hostname is only a hint for legacy recovery, or 0 otherwise), a `status` (`in_flight`, `unresolved`, `failed`, or `succeeded`), `started_at`, `lease_expires_at`, `updated_at`, `failure_code` and `failure_message`, and the created issue's `external_id`, `locator`, `display`, `url` and discovery `partition` when known. Each attempt also has its `id`, `ticket_id` and `provider`. `in_flight` and `unresolved` attempts block creating another issue for the ticket. All arrays represent the same SQLite read snapshot, including trash.
 
@@ -141,8 +171,11 @@ worktree records and their Chat attribution.
 
 Each Chat's `workflow_guide` is a JSON string holding its first submission's
 guide snapshot (`document_id`, `title`, `markdown` and `markdown_hash`, a SHA-256
-hex digest). The JSON string `"null"` represents a Chat that started without a
-guide. A database null represents a Chat awaiting its first submission.
+hex digest). A Project override adds `project_id` and `project_name`. A Project's
+explicit **No guide** is an object with `kind: "project_none"`, `project_id` and
+`project_name`. The JSON string `"null"` represents a frozen Workspace choice of
+no guide, including when inherited. An actual null represents a Chat awaiting
+its first submission.
 
 Automation arrays hold what Workspace sync also carries, plus the runs. `automations` holds each Automation's `id`, `name`, `definition` (a JSON string: trigger, conditions and steps), `trashed` (0 or 1; trashing is how an Automation is deleted) and `created_at`. `automation_agents` holds each agent's `id`, `name`, `harness`, `model`, `instructions`, the tool settings `read_files`, `edit_files`, `run_commands`, `allowed_commands` (a JSON string), `use_web` and `any_command`, `turn_limit`, `time_limit_minutes`, `trashed` and `created_at`. `automation_runs` holds each run: `id`, `automation_id`, the triggering `event_id` and `event` (a JSON string, `null` for a run a schedule or Run now started), `ticket_id`, the `definition` the run executes (a JSON string, as it was when the run started), `status`, `reason`, `attention_cleared`, `created_at`, `started_at` and `ended_at`. `automation_run_steps` records the steps a run reached, keyed by `run_id` and `position`: `step_id`, `status`, `reason`, the `chat_id` of an agent step and `started_at` and `ended_at`. Whether an Automation is on, its place in the event log and the number of runs that execute at once belong to the device and are not exported, and neither is the Workspace event log itself.
 
