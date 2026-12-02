@@ -13108,7 +13108,7 @@ test("workspace failure defers the band while editing, recovers through its head
   await vi.waitFor(() => expect(slot.textContent).toBe(""));
   expect(document.querySelector(".workspace-band-slot")).toBe(slot);
   fireEvent.click(screen.getByRole("button", { name: /^All tickets/ }));
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(document.querySelector(".workspace-band-slot")).toBeNull(),
   );
 });
@@ -15234,7 +15234,7 @@ test("Run again remains blocked through pending and failed authoritative reads a
       throw new Error("RAW-LOST-RUN-REPLY");
     },
   });
-  fireEvent.click(screen.getByRole("button", { name: /T-KQ1.*First/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /T-KQ1.*First/ }));
   const again = await screen.findByRole("button", { name: "Run again" });
   fireEvent.click(again);
   await waitFor(() => expect(rejectRead).toBeTypeOf("function"));
