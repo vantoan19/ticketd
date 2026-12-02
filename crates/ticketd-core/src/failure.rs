@@ -198,6 +198,7 @@ impl Error {
             | Self::InvalidTag { .. }
             | Self::InvalidTicketTagGroupName { .. }
             | Self::InvalidTicketTagDescription { .. }
+            | Self::InvalidTicketTagGlyph
             | Self::InvalidTicketTagImage
             | Self::TicketTagGroupNameTaken(_)
             | Self::TicketTagNameTaken(_)
