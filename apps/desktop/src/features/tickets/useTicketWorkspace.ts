@@ -1153,7 +1153,10 @@ export function useTicketWorkspace(
         (shown as Record<keyof Filters, unknown>)[name] = NO_FILTERS[name];
       aside.current = { kept, shown };
       showFilters(shown);
-    } else if (visit === recall.current && selectedNow.current === reference) {
+    } else if (
+      (visit === recall.current && selectedNow.current === reference) ||
+      (checkingFilters.current === 0 && revealing.current !== null)
+    ) {
       void currentRefresh.current();
     }
   }

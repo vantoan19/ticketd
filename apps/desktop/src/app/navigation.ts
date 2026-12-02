@@ -296,7 +296,18 @@ function arrive(
         ? last.record
         : null;
   const graphOrigin = mode === "leave" ? state.shown : null;
-  const step: Step = { view, graphOrigin, key, record };
+  const step: Step = {
+    view,
+    graphOrigin,
+    key,
+    record,
+    ...(graphOrigin && {
+      graphOptions: {
+        workspacePlan: state.graph.workspacePlan,
+        localDependencies: state.graph.localDependencies,
+      },
+    }),
+  };
   // Documents is the one destination that remembers where a record came from.
   if (view === "documents" && options.origin && here.view !== "documents")
     step.origin = options.origin;

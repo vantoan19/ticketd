@@ -592,3 +592,71 @@ test("pending jump filter checks do not overwrite newer filter edits, another se
   expect(handle.workspace?.status).toBe("In progress");
   expect(handle.workspace?.selected).toBe("T-KQ2");
 });
+
+test("when a later jump's filter check finishes before an earlier one, the earlier check finishing resumes paging to reveal the later ticket", async () => {
+  const many = Array.from({ length: 120 }, (_, index) => ({
+    ...ticket,
+    id: String(index + 1),
+    reference: `T-KQ${index + 1}`,
+    title: `Row ${index + 1}`,
+    plan_id: null,
+  }));
+  const pending = new Map<string, () => void>();
+  const base = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (command === "show_ticket") {
+        const ref = (args as { reference: string }).reference;
+        return many.find((item) => item.reference === ref) ?? ticket;
+      }
+      if (command === "find_tickets_with_updates") {
+        if (args?.projection === "metadata") {
+          const ids = args.ids as string[];
+          await new Promise<void>((resolve) => pending.set(ids[0]!, resolve));
+          // Neither jump's ticket is hidden by the status filter.
+          const found = many.find((item) => item.id === ids[0]);
+          return { items: found ? [found] : [], omitted: false };
+        }
+        const { filter } = args as {
+          filter: { offset: number; limit: number };
+        };
+        return many
+          .slice(filter.offset, filter.offset + filter.limit)
+          .map((item) => ({ ticket: item, latest_update: null }));
+      }
+      if (command === "count_tickets") return { ...counts, total: many.length };
+      return base(command, args);
+    },
+  );
+  render(
+    <TestReads>
+      <Harness places={store()} />
+    </TestReads>,
+  );
+  await waitFor(() =>
+    expect(handle.workspace?.tickets.length).toBeGreaterThanOrEqual(50),
+  );
+  act(() => handle.workspace!.setStatus("Todo"));
+  await waitFor(() => expect(handle.workspace?.status).toBe("Todo"));
+
+  // Jump 1 (id "10") starts, then Jump 2 (id "120", on page 3) starts.
+  act(() => void handle.workspace!.jump("T-KQ10", false));
+  await waitFor(() => expect(pending.has("10")).toBe(true));
+  act(() => void handle.workspace!.jump("T-KQ120", false));
+  await waitFor(() => expect(pending.has("120")).toBe(true));
+
+  // Jump 2's check finishes FIRST while Jump 1's check is still pending.
+  act(() => pending.get("120")!());
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  });
+
+  // Jump 1's stale check finishes LAST: paging must resume to reveal T-KQ120.
+  act(() => pending.get("10")!());
+  await waitFor(() =>
+    expect(
+      document.querySelector('[data-ticket-reference="T-KQ120"]'),
+    ).not.toBeNull(),
+  );
+  await waitFor(() => expect(handle.workspace!.reveal).toBeNull());
+});

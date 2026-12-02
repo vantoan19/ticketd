@@ -215,4 +215,18 @@ test("Back and Forward restore each graph step's plan scope and dependencies mod
   act(() => result.current.back());
   expect(result.current.place.graphOrigin).toBe("T-1");
   expect(result.current.graph.localDependencies).toBe(true);
+
+  // `graph: "leave"` preserves the graph options on the new step too.
+  act(() =>
+    result.current.openGraph(WORKSPACE_GRAPH, { workspacePlan: "plan-a" }),
+  );
+  act(() => result.current.goTo("documents", { graph: "leave" }));
+  act(() => result.current.goTo("attachments"));
+  act(() =>
+    result.current.openGraph(WORKSPACE_GRAPH, { workspacePlan: "plan-b" }),
+  );
+  act(() => result.current.back());
+  expect(view(result)).toBe("documents");
+  expect(result.current.place.graphOrigin).toBe(WORKSPACE_GRAPH);
+  expect(result.current.graph.workspacePlan).toBe("plan-a");
 });
