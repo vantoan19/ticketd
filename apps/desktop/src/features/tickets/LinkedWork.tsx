@@ -116,13 +116,20 @@ function BlockingSubticketActions({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuGroup>
-          <DropdownMenuItem disabled={disabled} onSelect={() => onRemove(row)}>
+          <DropdownMenuItem
+            variant="destructive"
+            disabled={disabled}
+            onSelect={() => onRemove(row)}
+          >
+            <Unlink aria-hidden="true" />
             Remove subticket
           </DropdownMenuItem>
           <DropdownMenuItem
+            variant="destructive"
             disabled={disabled}
             onSelect={() => onRemove(blocker)}
           >
+            <Unlink aria-hidden="true" />
             Remove blocker
           </DropdownMenuItem>
         </DropdownMenuGroup>

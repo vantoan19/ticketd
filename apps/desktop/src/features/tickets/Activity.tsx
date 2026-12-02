@@ -63,7 +63,9 @@ import {
   Link2,
   MessageSquare,
   MoreHorizontal,
+  Pencil,
   Plus,
+  Reply,
   Trash2,
   X,
 } from "lucide-react";
@@ -1642,9 +1644,11 @@ function UpdateActions({
             disabled={editing}
             onSelect={() => onReply(note.brief)}
           >
+            <Reply aria-hidden="true" />
             Reply
           </DropdownMenuItem>
           <DropdownMenuItem disabled={editing} onSelect={() => onEdit(note)}>
+            <Pencil aria-hidden="true" />
             Edit update
           </DropdownMenuItem>
           <DropdownMenuSeparator />
@@ -1654,6 +1658,7 @@ function UpdateActions({
               requested.current = true;
             }}
           >
+            <Trash2 aria-hidden="true" />
             Delete update
           </DropdownMenuItem>
         </DropdownMenuContent>

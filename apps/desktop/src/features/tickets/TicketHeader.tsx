@@ -6,13 +6,27 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   ArrowLeft,
+  Bell,
   ChevronDown,
   ChevronUp,
+  Copy,
+  Download,
+  Eye,
+  FileText,
+  History,
+  Link2,
   Maximize2,
+  MessageSquare,
   Minimize2,
   MoreHorizontal,
+  Network,
+  Terminal,
+  Trash2,
+  Undo2,
+  Upload,
   X,
 } from "lucide-react";
+import { StatusIcon } from "./StatusIcon";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   PaneHeader,
@@ -410,16 +424,25 @@ export function TicketHeader({
                     )}
                     <DropdownMenuGroup>
                       <DropdownMenuItem
+                        aria-label="Copy reference"
+                        aria-keyshortcuts={ariaKeyShortcuts(
+                          "ticket-copy-reference",
+                        )}
                         onSelect={() =>
                           void copyFromMenu("Reference", ticket.reference)
                         }
                       >
+                        <Copy aria-hidden="true" />
                         Copy reference
+                        <DropdownMenuShortcut>
+                          {shortcutLabel("ticket-copy-reference")}
+                        </DropdownMenuShortcut>
                       </DropdownMenuItem>
                       {sourceURL && (
                         <DropdownMenuItem
                           onSelect={() => void copyFromMenu("Link", sourceURL)}
                         >
+                          <Link2 aria-hidden="true" />
                           Copy link
                         </DropdownMenuItem>
                       )}
@@ -431,15 +454,18 @@ export function TicketHeader({
                           )
                         }
                       >
+                        <FileText aria-hidden="true" />
                         Copy as Markdown
                       </DropdownMenuItem>
                       <DropdownMenuItem
+                        className="items-start"
                         aria-label="Copy for an agent"
                         aria-description={agentCommand}
                         onSelect={() =>
                           void copyFromMenu("Context command", agentCommand)
                         }
                       >
+                        <Terminal aria-hidden="true" />
                         <span className="flex min-w-0 flex-col">
                           Copy for an agent
                           <span className="wrap-anywhere font-mono text-xs/4 text-muted-foreground">
@@ -449,61 +475,78 @@ export function TicketHeader({
                       </DropdownMenuItem>
                     </DropdownMenuGroup>
                     <DropdownMenuSeparator />
+                    {(!ticket.trashed || Boolean(chatAbout)) && (
+                      <>
+                        <DropdownMenuGroup>
+                          {!ticket.trashed && (
+                            <>
+                              <DropdownMenuCheckboxItem
+                                className="items-start"
+                                aria-label="Follow"
+                                aria-keyshortcuts={ariaKeyShortcuts(
+                                  "ticket-follow",
+                                )}
+                                aria-description="Updates and approvals reach your Inbox"
+                                checked={follow.following}
+                                disabled={follow.blocked}
+                                keepOpen={false}
+                                onCheckedChange={() => void follow.toggle()}
+                              >
+                                <Eye aria-hidden="true" />
+                                <span className="flex min-w-0 flex-col">
+                                  Follow
+                                  <span className="text-xs/4 text-muted-foreground">
+                                    Updates and approvals reach your Inbox
+                                  </span>
+                                </span>
+                                <DropdownMenuShortcut>
+                                  {shortcutLabel("ticket-follow")}
+                                </DropdownMenuShortcut>
+                              </DropdownMenuCheckboxItem>
+                              <DropdownMenuItem
+                                aria-label="Remind me…"
+                                aria-keyshortcuts={ariaKeyShortcuts(
+                                  "ticket-reminder",
+                                )}
+                                onSelect={openReminder}
+                              >
+                                <Bell
+                                  aria-hidden="true"
+                                  className="text-icon-caution"
+                                />
+                                Remind me…
+                                <DropdownMenuShortcut>
+                                  {shortcutLabel("ticket-reminder")}
+                                </DropdownMenuShortcut>
+                              </DropdownMenuItem>
+                            </>
+                          )}
+                          {chatAbout && (
+                            <DropdownMenuItem onSelect={chatAbout}>
+                              <MessageSquare aria-hidden="true" />
+                              Chat about this ticket
+                            </DropdownMenuItem>
+                          )}
+                        </DropdownMenuGroup>
+                        <DropdownMenuSeparator />
+                      </>
+                    )}
                     <DropdownMenuGroup>
-                      {!ticket.trashed && (
-                        <>
-                          <DropdownMenuCheckboxItem
-                            aria-label="Follow"
-                            aria-keyshortcuts={ariaKeyShortcuts(
-                              "ticket-follow",
-                            )}
-                            aria-description="Updates and approvals reach your Inbox"
-                            checked={follow.following}
-                            disabled={follow.blocked}
-                            keepOpen={false}
-                            onCheckedChange={() => void follow.toggle()}
-                          >
-                            <span className="flex min-w-0 flex-col">
-                              Follow
-                              <span className="text-xs/4 text-muted-foreground">
-                                Updates and approvals reach your Inbox
-                              </span>
-                            </span>
-                            <DropdownMenuShortcut aria-hidden="true">
-                              {shortcutLabel("ticket-follow")}
-                            </DropdownMenuShortcut>
-                          </DropdownMenuCheckboxItem>
-                          <DropdownMenuItem
-                            aria-label="Remind me…"
-                            aria-keyshortcuts={ariaKeyShortcuts(
-                              "ticket-reminder",
-                            )}
-                            onSelect={openReminder}
-                          >
-                            Remind me…
-                            <DropdownMenuShortcut aria-hidden="true">
-                              {shortcutLabel("ticket-reminder")}
-                            </DropdownMenuShortcut>
-                          </DropdownMenuItem>
-                        </>
-                      )}
-                      {chatAbout && (
-                        <DropdownMenuItem onSelect={chatAbout}>
-                          Chat about this ticket
-                        </DropdownMenuItem>
-                      )}
                       {!ticket.trashed && onOpenGraph && (
                         <DropdownMenuItem onSelect={onOpenGraph}>
+                          <Network aria-hidden="true" />
                           Open in graph
                         </DropdownMenuItem>
                       )}
                       <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
+                        <History aria-hidden="true" />
                         History…
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         disabled={exporter.busy}
                         onSelect={() => void exporter.run()}
                       >
+                        <Download aria-hidden="true" />
                         Export Markdown with files…
                       </DropdownMenuItem>
                       {/* Only once a source that publishes is set up: without one
@@ -524,6 +567,7 @@ export function TicketHeader({
                               reason: publicationReason(preview),
                             })}
                         >
+                          <Upload aria-hidden="true" />
                           Publish to {preview?.provider_name ?? target?.name}…
                         </DropdownMenuItem>
                       )}
@@ -531,6 +575,7 @@ export function TicketHeader({
                         <DropdownMenuItem
                           onSelect={() => setDuplicateOpen(true)}
                         >
+                          <StatusIcon status="Duplicate" decorative size={14} />
                           Mark as duplicate…
                         </DropdownMenuItem>
                       )}
@@ -543,6 +588,7 @@ export function TicketHeader({
                             void trash.setTrashed(ticket.reference, false)
                           }
                         >
+                          <Undo2 aria-hidden="true" />
                           Restore
                         </DropdownMenuItem>
                       ) : (
@@ -552,6 +598,7 @@ export function TicketHeader({
                             void trash.setTrashed(ticket.reference, true)
                           }
                         >
+                          <Trash2 aria-hidden="true" />
                           Move to Trash
                         </DropdownMenuItem>
                       )}

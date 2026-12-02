@@ -1233,6 +1233,57 @@ body:has([data-slot="dialog-overlay"])
 :is(.ui-menu, .ui-popover, [data-slot="command-list"]) [data-slot="glide"] {
   background: var(--accent);
 }
+/* Paper & Dot menu container, full-bleed 1px hairlines, and destructive hover. */
+[data-slot="dropdown-menu-content"],
+[data-slot="dropdown-menu-sub-content"] {
+  --menu-inset: 5px;
+  padding: var(--menu-inset);
+}
+[data-slot="dropdown-menu-separator"] {
+  margin-inline: calc(-1 * var(--menu-inset));
+  background: var(--group-hairline);
+}
+.ui-menu
+  [data-slot="dropdown-menu-item"][data-variant="destructive"]
+  :is([data-slot="glide"], [data-slot="highlight"]) {
+  background: var(--error-surface);
+}
+[data-slot="dropdown-menu-item"][data-variant="destructive"]:not(
+    [data-disabled]
+  )
+  > svg {
+  color: var(--destructive);
+}
+[data-slot="dropdown-menu-item"][data-variant="destructive"]:not(
+    [data-disabled]
+  )
+  [data-slot="dropdown-menu-shortcut"] {
+  color: var(--destructive);
+}
+:is(
+  [data-slot="dropdown-menu-item"],
+  [data-slot="dropdown-menu-checkbox-item"],
+  [data-slot="dropdown-menu-radio-item"],
+  [data-slot="dropdown-menu-sub-trigger"]
+)[data-disabled],
+:is(
+    [data-slot="dropdown-menu-item"],
+    [data-slot="dropdown-menu-checkbox-item"],
+    [data-slot="dropdown-menu-radio-item"],
+    [data-slot="dropdown-menu-sub-trigger"]
+  )[data-disabled]
+  > svg {
+  color: var(--disabled-foreground);
+}
+:is(
+    [data-slot="dropdown-menu-item"],
+    [data-slot="dropdown-menu-checkbox-item"]
+  ).items-start
+  > svg:first-child,
+[data-slot="dropdown-menu-checkbox-item"].items-start
+  > [data-slot="dropdown-menu-check"] {
+  margin-top: 3px;
+}
 [data-slot="command-input-wrapper"] {
   height: 32px;
   padding-inline: 8px;
@@ -1248,7 +1299,7 @@ body:has([data-slot="dialog-overlay"])
   min-height: 36px;
 }
 /* A disabled menu row's reason: a readable line under the label, aligned
-   with the label when the row has an icon (P3). */
+   with the label when the row has an icon (14px icon + 8px gap = 22px). */
 [data-slot="dropdown-menu-item"][data-reason] {
   flex-wrap: wrap;
   row-gap: 0;
@@ -1261,7 +1312,7 @@ body:has([data-slot="dialog-overlay"])
 }
 [data-slot="dropdown-menu-item"]:has(> svg:first-child)
   > [data-slot="dropdown-menu-item-reason"] {
-  padding-left: 24px;
+  padding-left: 22px;
 }
 /* A popover holding a choice list or picker (P3). */
 .ui-popover[data-variant="list"],

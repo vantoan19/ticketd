@@ -41,10 +41,12 @@ function DropdownMenuTrigger({
 }
 
 /**
- * A menu (P3): actions or choices, below the trigger, inside the nearest
- * OverlayBoundary with 16px clearance, 220–280px wide by content. Rows are
- * 32px; give every row an icon or none. Destructive rows go last after a
- * separator. Never a one-item menu: make that one action a direct button.
+ * A menu (Paper & Dot, P3): actions or choices, below the trigger, inside the
+ * nearest OverlayBoundary with 16px clearance, 220–280px wide by content, 5px
+ * container padding. Rows are 32px with a 14px leading icon column, full-bleed
+ * 1px `--group-hairline` dividers, and quiet right-aligned monospace shortcuts.
+ * Destructive rows go last after a divider with `--error-surface` hover. Never
+ * a one-item menu: make that one action a direct button.
  */
 function DropdownMenuContent({
   className,
@@ -69,7 +71,7 @@ function DropdownMenuContent({
         collisionPadding={collisionPadding}
         collisionBoundary={collisionBoundary ?? boundary}
         className={cn(
-          "ui-menu z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-32 origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto p-1",
+          "ui-menu z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-32 origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto",
           className,
         )}
         {...props}
@@ -93,7 +95,7 @@ function DropdownMenuGroup({
 }
 
 /**
- * One action row: [16px icon] label · meta (DropdownMenuShortcut or Kbd).
+ * One action row: [14px icon] label · meta (DropdownMenuShortcut).
  * `reason` says why a disabled row is unavailable, on a 12/16 line under the
  * label that stays readable (no opacity); it also describes the row.
  */
@@ -118,18 +120,22 @@ function DropdownMenuItem({
       data-reason={reason ? "" : undefined}
       {...(reason && { "aria-describedby": reasonId })}
       className={cn(
-        "relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:text-(--disabled-foreground) data-[inset]:pl-8 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:text-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground data-[variant=destructive]:*:[svg]:text-destructive!",
+        "relative flex min-h-8 cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:text-(--disabled-foreground) data-[inset]:pl-8 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:text-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 [&_svg:not([class*='text-'])]:text-muted-foreground",
         className,
       )}
       {...props}
     >
       {children}
       {reason && (
-        <span id={reasonId} data-slot="dropdown-menu-item-reason">
+        <span
+          id={reasonId}
+          data-slot="dropdown-menu-item-reason"
+          aria-hidden="true"
+        >
           {reason}
         </span>
       )}
-      {/* After the children: styles.css reads `> svg:first-child` for the reason's indent. */}
+      {/* After the children: styles.css reads `> svg:first-child` for icon alignment. */}
       <RowHighlight />
     </DropdownMenuPrimitive.Item>
   );
@@ -150,7 +156,7 @@ function DropdownMenuCheckboxItem({
     <DropdownMenuPrimitive.CheckboxItem
       data-slot="dropdown-menu-checkbox-item"
       className={cn(
-        "relative flex cursor-default items-center gap-2 rounded-sm py-1.5 pr-8 pl-2 text-sm outline-hidden select-none focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:text-(--disabled-foreground) [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative flex min-h-8 cursor-default items-center gap-2 rounded-sm py-1.5 pr-8 pl-2 text-sm outline-hidden select-none focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:text-(--disabled-foreground) [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 [&_svg:not([class*='text-'])]:text-muted-foreground",
         className,
       )}
       checked={checked}
@@ -161,14 +167,17 @@ function DropdownMenuCheckboxItem({
       }}
       {...props}
     >
-      <RowHighlight />
       {children}
       {/* One selection mark across the app: a trailing check (P3). */}
-      <span className="pointer-events-none absolute right-2 flex size-4 items-center justify-center">
+      <span
+        data-slot="dropdown-menu-check"
+        className="pointer-events-none absolute right-2 flex size-3.5 items-center justify-center"
+      >
         <DropdownMenuPrimitive.ItemIndicator>
-          <CheckIcon className="size-4 text-foreground" />
+          <CheckIcon className="size-3.5 text-foreground" />
         </DropdownMenuPrimitive.ItemIndicator>
       </span>
+      <RowHighlight />
     </DropdownMenuPrimitive.CheckboxItem>
   );
 }
@@ -199,14 +208,13 @@ function DropdownMenuRadioItem({
     <DropdownMenuPrimitive.RadioItem
       data-slot="dropdown-menu-radio-item"
       className={cn(
-        "relative flex cursor-default items-center gap-2 rounded-sm py-1.5 pr-8 pl-2 text-sm outline-hidden select-none focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:text-(--disabled-foreground) [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative flex min-h-8 cursor-default items-center gap-2 rounded-sm py-1.5 pr-8 pl-2 text-sm outline-hidden select-none focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:text-(--disabled-foreground) [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 [&_svg:not([class*='text-'])]:text-muted-foreground",
         count !== undefined && "group/menu-radio data-[state=unchecked]:pr-2",
         fillSelected && "data-[state=checked]:bg-accent",
         className,
       )}
       {...props}
     >
-      <RowHighlight />
       {children}
       {count !== undefined && (
         <Count className="ml-auto group-data-[state=checked]/menu-radio:sr-only">
@@ -214,11 +222,12 @@ function DropdownMenuRadioItem({
         </Count>
       )}
       {/* The current value wears a trailing check, as in every choice list (P3). */}
-      <span className="pointer-events-none absolute right-2 flex size-4 items-center justify-center">
+      <span className="pointer-events-none absolute right-2 flex size-3.5 items-center justify-center">
         <DropdownMenuPrimitive.ItemIndicator>
-          <CheckIcon className="size-4 text-foreground" />
+          <CheckIcon className="size-3.5 text-foreground" />
         </DropdownMenuPrimitive.ItemIndicator>
       </span>
+      <RowHighlight />
     </DropdownMenuPrimitive.RadioItem>
   );
 }
@@ -257,11 +266,8 @@ function DropdownMenuSeparator({
   return (
     <DropdownMenuPrimitive.Separator
       data-slot="dropdown-menu-separator"
-      className={cn(
-        "my-1 h-px",
-        variant === "group" ? "bg-(--group-hairline)" : "-mx-1 bg-border",
-        className,
-      )}
+      data-variant={variant}
+      className={cn("my-1 h-px", className)}
       {...props}
     />
   );
@@ -269,13 +275,15 @@ function DropdownMenuSeparator({
 
 function DropdownMenuShortcut({
   className,
+  "aria-hidden": ariaHidden = true,
   ...props
 }: React.ComponentProps<"span">) {
   return (
     <span
       data-slot="dropdown-menu-shortcut"
+      aria-hidden={ariaHidden}
       className={cn(
-        "ml-auto text-xs tracking-widest text-muted-foreground",
+        "ml-auto shrink-0 pl-3 font-mono text-xs tracking-normal tabular-nums text-(--disabled-foreground)",
         className,
       )}
       {...props}
@@ -302,14 +310,14 @@ function DropdownMenuSubTrigger({
       data-slot="dropdown-menu-sub-trigger"
       data-inset={inset}
       className={cn(
-        "relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none focus:text-accent-foreground data-[inset]:pl-8 data-[state=open]:bg-accent data-[state=open]:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground",
+        "relative flex min-h-8 cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none focus:text-accent-foreground data-[inset]:pl-8 data-[state=open]:bg-accent data-[state=open]:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 [&_svg:not([class*='text-'])]:text-muted-foreground",
         className,
       )}
       {...props}
     >
-      <RowHighlight />
       {children}
-      <ChevronRightIcon className="ml-auto size-4" />
+      <ChevronRightIcon className="ml-auto size-3.5" />
+      <RowHighlight />
     </DropdownMenuPrimitive.SubTrigger>
   );
 }
@@ -335,7 +343,7 @@ function DropdownMenuSubContent({
         collisionPadding={collisionPadding}
         collisionBoundary={collisionBoundary ?? boundary}
         className={cn(
-          "ui-menu z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-32 max-w-(--radix-dropdown-menu-content-available-width) origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto p-1",
+          "ui-menu z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-32 max-w-(--radix-dropdown-menu-content-available-width) origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto",
           className,
         )}
         {...props}

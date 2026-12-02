@@ -31,7 +31,10 @@ import {
   GitBranch,
   GitCommitHorizontal,
   GitPullRequest,
+  Link2,
   MoreHorizontal,
+  Pencil,
+  Trash2,
 } from "lucide-react";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import {
@@ -354,6 +357,7 @@ export function Evidence({
     return (
       <>
         <DropdownMenuItem onSelect={() => startEditing(item, trigger)}>
+          <Pencil aria-hidden="true" />
           Edit
         </DropdownMenuItem>
         <DropdownMenuSeparator />
@@ -361,6 +365,7 @@ export function Evidence({
           variant="destructive"
           onSelect={() => void remove(item.id)}
         >
+          <Trash2 aria-hidden="true" />
           Delete
         </DropdownMenuItem>
       </>
@@ -371,23 +376,39 @@ export function Evidence({
     setError(plainFailure("Couldn't open the link", "Copy it instead."));
   }
   function pullRequestActions(link: LinkedPullRequest, identity: string) {
+    function copyLink(value: string) {
+      void writeClipboard(value).then((failure) =>
+        statusLine.show({
+          message: failure
+            ? `Couldn't copy the link: ${failure}.`
+            : "Copied link",
+        }),
+      );
+    }
+    const [first] = link.evidence;
+    const multiple = link.evidence.length > 1;
+    if (!first) return null;
+    if (trashed && !multiple) {
+      return (
+        <IconButton
+          label={`Copy link for ${identity}`}
+          disabled={pending}
+          tooltipSide="top"
+          onClick={() => copyLink(first.value)}
+        >
+          <Link2 aria-hidden="true" />
+        </IconButton>
+      );
+    }
     function itemActions(item: EvidenceRecord) {
       return (
         <>
-          <DropdownMenuItem
-            onSelect={() =>
-              void writeClipboard(item.value).then((failure) =>
-                statusLine.show({
-                  message: failure
-                    ? `Couldn't copy the link: ${failure}.`
-                    : "Copied link",
-                }),
-              )
-            }
-          >
+          <DropdownMenuItem onSelect={() => copyLink(item.value)}>
+            <Link2 aria-hidden="true" />
             Copy link
           </DropdownMenuItem>
-          {!trashed && evidenceMenuItems(item, identity)}
+          <DropdownMenuSeparator />
+          {evidenceMenuItems(item, identity)}
         </>
       );
     }
@@ -408,23 +429,47 @@ export function Evidence({
           </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          {link.evidence.map((item) => {
-            if (link.evidence.length === 1) return itemActions(item);
-            const origin = evidenceOriginParts(item);
-            return (
-              <DropdownMenuSub key={item.id}>
-                <DropdownMenuSubTrigger>{item.name}</DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>
-                  {origin.some(Boolean) && (
-                    <DropdownMenuLabel>
+          {!multiple && itemActions(first)}
+          {multiple &&
+            link.evidence.map((item) => {
+              const origin = evidenceOriginParts(item);
+              if (trashed) {
+                return (
+                  <DropdownMenuItem
+                    key={item.id}
+                    className="items-start"
+                    aria-label={`Copy link for ${item.name}`}
+                    aria-description={
+                      origin.filter(Boolean).join(" · ") || undefined
+                    }
+                    onSelect={() => copyLink(item.value)}
+                  >
+                    <Link2 aria-hidden="true" />
+                    <div>
+                      Copy link for {item.name}
                       <RecordOriginLine parts={origin} />
-                    </DropdownMenuLabel>
-                  )}
-                  {itemActions(item)}
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-            );
-          })}
+                    </div>
+                  </DropdownMenuItem>
+                );
+              }
+              const ItemIcon = evidenceIcons[item.kind];
+              return (
+                <DropdownMenuSub key={item.id}>
+                  <DropdownMenuSubTrigger>
+                    <ItemIcon aria-hidden="true" />
+                    {item.name}
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    {origin.some(Boolean) && (
+                      <DropdownMenuLabel>
+                        <RecordOriginLine parts={origin} />
+                      </DropdownMenuLabel>
+                    )}
+                    {itemActions(item)}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              );
+            })}
         </DropdownMenuContent>
       </DropdownMenu>
     );

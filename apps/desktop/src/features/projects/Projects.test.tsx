@@ -47,7 +47,19 @@ async function chooseAction(item: string, name = "Original") {
     screen.getByRole("button", { name: `Actions for ${name}` }),
     { button: 0, ctrlKey: false },
   );
-  fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+  const row = await screen.findByRole("menuitem", { name: item });
+  const menu = row.closest('[role="menu"]') as HTMLElement;
+  for (const entry of within(menu).getAllByRole("menuitem")) {
+    expect(
+      entry.firstElementChild?.tagName.toLowerCase(),
+      entry.textContent,
+    ).toBe("svg");
+    expect(entry.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
+  }
+  if (item === "Archive project") {
+    expect(row.getAttribute("data-variant")).toBe("destructive");
+  }
+  fireEvent.click(row);
 }
 
 /** Hovers an element and returns the text of the tooltip it opens. */
