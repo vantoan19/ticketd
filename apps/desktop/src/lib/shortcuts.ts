@@ -476,6 +476,13 @@ export const SHORTCUTS = [
     note: "Inside a property drill-in.",
   },
   {
+    id: "dialog-submit-form",
+    keys: [["Mod", "Enter"]],
+    scope: "Dialogs and menus",
+    label: "Submit the form",
+    note: "In Plan, Project and evidence forms.",
+  },
+  {
     id: "close",
     keys: [["Esc"]],
     scope: "Dialogs and menus",
@@ -535,7 +542,7 @@ export function shortcutLabel(id: ShortcutId, mac = isMacPlatform()): string {
   const sequence = entry.sequences?.[0];
   if (sequence)
     return sequence.map((chord) => chordLabel(chord, mac)).join(" then ");
-  const [first = []] = entry.keys;
+  const [first = []] = entry.shown ?? entry.keys;
   return chordLabel(first, mac);
 }
 

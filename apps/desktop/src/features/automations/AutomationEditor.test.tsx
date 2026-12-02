@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -78,6 +79,8 @@ let runs: AutomationRun[] = [];
 let allRuns: (AutomationRun & { automation_name: string })[] = [];
 let projects: Project[] = [];
 let agentSaveFails = false;
+let assignmentFails = false;
+let agentSaveWait: Promise<void> | undefined;
 beforeEach(() => {
   automations = [];
   agents = [TRIAGE];
@@ -85,6 +88,8 @@ beforeEach(() => {
   allRuns = [];
   projects = [];
   agentSaveFails = false;
+  assignmentFails = false;
+  agentSaveWait = undefined;
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     const { id, definition, enabled, settings } = (args ?? {}) as {
       id?: string;
@@ -115,6 +120,7 @@ beforeEach(() => {
         return created;
       }
       case "automation_update":
+        if (assignmentFails) throw new Error("assignment failed");
         return change(definition ?? {});
       case "automation_set_enabled":
         return change({ enabled: enabled ?? false, arrived_off: false });
@@ -124,12 +130,15 @@ beforeEach(() => {
       case "automation_delete":
         automations = automations.filter((item) => item.id !== id);
         return null;
+      case "automation_agent_defaults":
+        return { ...TRIAGE, name: "" };
       case "automation_agent_create": {
-        const agent = { ...TRIAGE, id: "agent-new", name: "" };
+        const agent = { ...TRIAGE, name: "", ...settings, id: "agent-new" };
         agents = [agent, ...agents];
         return agent;
       }
       case "automation_agent_update": {
+        await agentSaveWait;
         if (agentSaveFails) throw new Error("write failed");
         agents = agents.map((item) =>
           item.id === id ? { ...item, ...settings } : item,
@@ -246,7 +255,7 @@ test("a simple Automation is built from a trigger card and one +, each set up in
   );
 });
 
-test("a Run agent step can make a new agent without leaving the editor", async () => {
+test("Cancel closes the new agent sheet without creating or assigning an agent", async () => {
   const steps = await openFirst([
     automation({ steps: [runAgent("s1", null, null)] }),
   ]);
@@ -257,17 +266,58 @@ test("a Run agent step can make a new agent without leaving the editor", async (
   );
   const panel = await screen.findByRole("complementary", { name: "Run agent" });
 
+  const picker = within(panel).getByRole("button", { name: "Agent" });
+  picker.focus();
+  await choose(picker, /New agent/);
+
+  const form = await screen.findByRole("region", { name: "New agent" });
+  const name = within(form).getByRole("textbox", { name: "Name" });
+  expect(document.activeElement).toBe(name);
+  fireEvent.change(name, {
+    target: { value: "Discard this draft" },
+  });
+  fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Agent" })).toBeNull(),
+  );
+  await waitFor(() => expect(document.activeElement).toBe(picker));
+  expect(sent("automation_agent_create")).toHaveLength(0);
+  expect(sent("automation_update")).toHaveLength(0);
+  expect(automations[0]?.steps[0]).toMatchObject({ agent_id: null });
+});
+
+test("Save creates the drafted agent once and assignment Retry uses that agent", async () => {
+  const steps = await openFirst([
+    automation({ steps: [runAgent("s1", null, null)] }),
+  ]);
+  fireEvent.click(
+    within(steps).getByRole("button", {
+      name: /^Run agent: Choose an agent, /,
+    }),
+  );
+  const panel = await screen.findByRole("complementary", { name: "Run agent" });
   await choose(
     within(panel).getByRole("button", { name: "Agent" }),
     /New agent/,
   );
-
-  // The agent's form opens over the editor, and the step already runs it.
   const form = await screen.findByRole("region", { name: "New agent" });
-  expect(within(form).getByRole("textbox", { name: "Name" })).toBeTruthy();
+  fireEvent.change(within(form).getByRole("textbox", { name: "Name" }), {
+    target: { value: "Filed as Triage" },
+  });
+  assignmentFails = true;
+  fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(automations[0]?.steps[0]).toMatchObject({ agent_id: null });
+  expect(agents.find((agent) => agent.id === "agent-new")?.name).toBe(
+    "Filed as Triage",
+  );
+  assignmentFails = false;
+  fireEvent.click(retry);
   await waitFor(() =>
     expect(automations[0]?.steps[0]).toMatchObject({ agent_id: "agent-new" }),
   );
+  expect(sent("automation_agent_create")).toHaveLength(1);
 });
 
 test("a Run agent step says when its agent's harness cannot run on this computer, and can still be switched on", async () => {
@@ -929,6 +979,39 @@ test("a failed agent sheet save keeps the draft and offers retry within the shee
   expect(agents[0]?.name).toBe("Renamed draft");
 });
 
+test("finishing an earlier save keeps a reopened agent sheet and its new draft", async () => {
+  const steps = await openFirst([
+    automation({ steps: [runAgent("s1", "agent-1", null)] }),
+  ]);
+  fireEvent.click(
+    within(steps).getByRole("button", { name: /^Run agent: Triage, / }),
+  );
+  const panel = await screen.findByRole("complementary", { name: "Run agent" });
+  const edit = within(panel).getByRole("button", { name: "Edit agent" });
+  fireEvent.click(edit);
+  const first = await screen.findByRole("dialog", { name: "Agent" });
+  fireEvent.change(within(first).getByRole("textbox", { name: "Name" }), {
+    target: { value: "First saved name" },
+  });
+  let finishSave: () => void = () => {};
+  agentSaveWait = new Promise<void>((resolve) => {
+    finishSave = resolve;
+  });
+  fireEvent.click(within(first).getByRole("button", { name: "Save" }));
+  fireEvent.click(within(first).getByRole("button", { name: "Close agent" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Agent" })).toBeNull(),
+  );
+
+  fireEvent.click(edit);
+  const second = await screen.findByRole("dialog", { name: "Agent" });
+  const draft = within(second).getByRole("textbox", { name: "Name" });
+  fireEvent.change(draft, { target: { value: "New unsaved draft" } });
+  await act(async () => finishSave());
+  expect(screen.getByRole("dialog", { name: "Agent" })).toBe(second);
+  expect(draft).toHaveProperty("value", "New unsaved draft");
+});
+
 test("Escape closes the agent deletion confirmation before the sheet and restores each opener’s focus", async () => {
   const steps = await openFirst([
     automation({ steps: [runAgent("s1", "agent-1", null)] }),
@@ -980,5 +1063,8 @@ test("a new agent opened in the right-edge Sheet omits Delete and shows Cancel a
   const dialog = await screen.findByRole("dialog", { name: "Agent" });
   expect(within(dialog).queryByRole("button", { name: "Delete" })).toBeNull();
   expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeTruthy();
-  expect(within(dialog).getByRole("button", { name: "Save" })).toBeTruthy();
+  expect(within(dialog).getByRole("button", { name: "Save" })).toHaveProperty(
+    "disabled",
+    true,
+  );
 });

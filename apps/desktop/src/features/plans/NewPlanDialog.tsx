@@ -56,6 +56,7 @@ export function NewPlanDialog({
       title="New Plan"
       description="A Plan groups the tickets that ship together."
       primaryLabel="Create Plan"
+      submitShortcut
       blockedReason={
         pending
           ? "Creating…"

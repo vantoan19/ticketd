@@ -352,11 +352,11 @@ function FloatingLine({
         }
       }}
     >
-      {(shown.icon || error) && (
-        <span aria-hidden="true" className="ui-status-line-icon">
-          {shown.icon ?? <StatusDot tone="attention" size={10} />}
-        </span>
-      )}
+      <span aria-hidden="true" className="ui-status-line-icon">
+        {shown.icon ?? (
+          <StatusDot tone={error ? "attention" : "neutral"} size={10} />
+        )}
+      </span>
       <span className="ui-status-line-message">{shown.message}</span>
       {shown.details && (
         <FailureDetails details={shown.details} variant="popover" />

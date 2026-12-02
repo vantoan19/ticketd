@@ -870,6 +870,62 @@ it("shows readable linked context and opens a Document referenced in its passage
   expect(document.activeElement).toBe(titleInput);
 });
 
+it("keeps a ticket draft in place while creation is pending and retries the same request", async () => {
+  const initial = {
+    id: "d1",
+    title: "Report",
+    body: "Body",
+    created_at: "now",
+    updated_at: "now",
+    trashed: false,
+  };
+  let rejectCreation: (reason: Error) => void = () => {};
+  const first = new Promise<never>((_, reject) => {
+    rejectCreation = reject;
+  });
+  vi.mocked(documents.createTicket)
+    .mockReturnValueOnce(first)
+    .mockResolvedValueOnce({ reference: "T-KQ1" });
+  const openTicket = vi.fn();
+  renderEditor(
+    <DocumentEditor
+      initial={initial}
+      onClose={vi.fn()}
+      onOpenTicket={openTicket}
+    />,
+  );
+  await choose("Create ticket from this");
+  const popover = screen.getByRole("dialog", {
+    name: "Create ticket from this",
+  });
+  const title = within(popover).getByRole("textbox", {
+    name: "New ticket title",
+  });
+  const clear = within(popover).getByRole("button", { name: "Clear" });
+  const submit = within(popover).getByRole("button", { name: "Create ticket" });
+  fireEvent.change(title, { target: { value: "Follow up" } });
+  fireEvent.click(submit);
+  expect(clear).toHaveProperty("disabled", true);
+  expect(title).toHaveProperty("disabled", true);
+  expect(submit.getAttribute("aria-busy")).toBe("true");
+  fireEvent.click(clear);
+  fireEvent.keyDown(submit, { key: "Escape" });
+  expect(screen.getByRole("dialog", { name: "Create ticket from this" })).toBe(
+    popover,
+  );
+  expect(title).toHaveProperty("value", "Follow up");
+  expect(openTicket).not.toHaveBeenCalled();
+
+  await act(async () => rejectCreation(new Error("bridge disconnected")));
+  expect(within(popover).getByRole("alert")).toBeTruthy();
+  expect(clear).toHaveProperty("disabled", false);
+  fireEvent.click(submit);
+  await waitFor(() => expect(openTicket).toHaveBeenCalledWith("T-KQ1"));
+  const calls = vi.mocked(documents.createTicket).mock.calls;
+  expect(calls).toHaveLength(2);
+  expect(calls[0]).toEqual(calls[1]);
+});
+
 it("lists each connected item once, and keeps a Plan with no passage out of the mentions", async () => {
   const document = {
     id: "d1",

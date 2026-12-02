@@ -159,7 +159,7 @@ function LimitRow({
 }
 
 /** What is edited and sent back on a save: the agent without its id. */
-const settingsOf = (agent: AutomationAgent): AutomationAgentSettings =>
+const settingsOf = (agent: AutomationAgentSettings): AutomationAgentSettings =>
   automationAgentSettingsSchema.parse(agent);
 
 /**
@@ -173,20 +173,20 @@ export function AgentForm({
   expanded,
   single,
   presentation = "pane",
-  canDelete = true,
+  isNew = false,
   onExpand,
   onReturn,
   onClose,
   onSave,
   onDelete,
 }: {
-  agent: AutomationAgent;
+  agent: AutomationAgentSettings & { used_by?: readonly string[] };
   expanded: boolean;
   single: boolean;
   /** `sheet` buffers edits behind an explicit F2 hairline footer (`[Cancel] [Save]`). */
   presentation?: "pane" | "sheet";
-  /** Whether the bottom-left destructive `Delete` action appears in `sheet` presentation. */
-  canDelete?: boolean;
+  /** A sheet for a new agent has no Delete action and keeps its draft fixed during creation. */
+  isNew?: boolean;
   /** Omitted where the form has no list to expand from. */
   onExpand?: () => void;
   onReturn: () => void;
@@ -222,6 +222,7 @@ export function AgentForm({
   const [seen, setSeen] = useState(arrived);
   /** Saves sent and not yet answered. */
   const [saving, setSaving] = useState(0);
+  const creating = isNew && saving > 0;
   const sends = useRef(0);
   /** The last save failed: the draft holds a change that is not stored. */
   const [unsaved, setUnsaved] = useState(false);
@@ -260,6 +261,7 @@ export function AgentForm({
   const actions = useRef<HTMLButtonElement>(null);
 
   const save = (next: AutomationAgentSettings, closeAfter = false) => {
+    if (isNew && !next.name.trim()) return;
     const sent = ++sends.current;
     setSaving((count) => count + 1);
     setSaveFailure(null);
@@ -308,7 +310,7 @@ export function AgentForm({
   };
   const title = draft.name.trim() || "New agent";
   /** An Automation with a step that runs this agent: it cannot be deleted. */
-  const usedBy = agent.used_by[0];
+  const usedBy = agent.used_by?.[0];
   const deleteReason =
     usedBy !== undefined
       ? `Used by ${usedBy.trim() || "New Automation"}. Change that step first.`
@@ -375,12 +377,12 @@ export function AgentForm({
               </IconButton>
             )
           )}
-          <IconButton label="Close agent" onClick={onClose}>
+          <IconButton label="Close agent" disabled={creating} onClick={onClose}>
             <X aria-hidden />
           </IconButton>
         </div>
       </div>
-      <div className="agent-form">
+      <div className="agent-form" inert={creating || undefined}>
         <div className="agent-column">
           {saveFailure && !elsewhere && (
             <FailureAlert
@@ -424,6 +426,8 @@ export function AgentForm({
             <Input
               id={`${fieldId}-name`}
               placeholder="e.g. Triage"
+              autoFocus={isNew}
+              required={isNew}
               // The core's AUTOMATION_NAME_LIMIT, as for an Automation's name.
               maxLength={120}
               value={draft.name}
@@ -637,10 +641,16 @@ export function AgentForm({
       </div>
       {isSheet && (
         <SheetFooter
-          leading={canDelete && deleteAction}
+          leading={!isNew && deleteAction}
           trailing={
             <>
-              <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={creating}
+                onClick={onClose}
+              >
                 Cancel
               </Button>
               <Button
@@ -648,7 +658,7 @@ export function AgentForm({
                 variant="default"
                 size="sm"
                 busy={saving > 0}
-                disabled={elsewhere}
+                disabled={elsewhere || (isNew && !draft.name.trim())}
                 onClick={() => save(draftRef.current, true)}
               >
                 <Check data-icon="inline-start" aria-hidden="true" />

@@ -44,7 +44,13 @@ const line = () => document.querySelector('[data-slot="status-line"]');
 test("a plain outcome stays 4s, one with Undo 10s, and hovering pauses the clock", () => {
   region();
   act(() => post({ message: "Copied reference" }));
-  expect(screen.getByRole("status").textContent).toContain("Copied reference");
+  const outcome = screen.getByRole("status");
+  expect(outcome.textContent).toContain("Copied reference");
+  expect(
+    outcome
+      .querySelector('[data-slot="status-dot"]')
+      ?.getAttribute("data-tone"),
+  ).toBe("neutral");
   act(() => vi.advanceTimersByTime(3_900));
   expect(line()).not.toBeNull();
   act(() => vi.advanceTimersByTime(200));

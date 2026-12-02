@@ -2374,6 +2374,17 @@ test("the narrow navigation trigger sits in the view's header and gets focus bac
   });
   expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
   expect(document.activeElement).toBe(trigger);
+
+  fireEvent.click(trigger);
+  const sheet = screen.getByRole("dialog", { name: "Navigation" });
+  fireEvent.click(
+    within(sheet).getByRole("button", { name: "Close navigation" }),
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+  expect(document.activeElement).toBe(trigger);
 });
 
 test("narrow navigation keeps Sync status open for a backup and closes overlays in order", async () => {
@@ -13270,6 +13281,14 @@ test("page zoom palette actions share keyboard operations, current values and re
       expect(option.textContent).toContain(
         label === "Zoom in" ? "100%" : "110%",
       );
+      expect(option.textContent).toContain(
+        label === "Zoom in"
+          ? "Ctrl++"
+          : label === "Zoom out"
+            ? "Ctrl+-"
+            : "Ctrl+0",
+      );
+      expect(option.querySelector("kbd")).toBeNull();
       expect(option.getAttribute("aria-keyshortcuts")).toContain("Control+");
       fireEvent.click(option);
       expect(await screen.findByText(`Zoom ${percent}%`)).toBeTruthy();
@@ -13880,12 +13899,22 @@ test("Settings navigation keeps visible focus through narrow and wide replacemen
   fireEvent.click(
     within(nav).getByRole("button", { name: "Backups & export" }),
   );
+  await screen.findByRole("heading", { name: "Backups & export" });
   within(nav).getByRole("button", { name: "Appearance" }).focus();
   act(() => resizeViewport(true));
   const trigger = screen.getByRole("button", {
     name: /^Backups & export, Settings sections/,
   });
   expect(document.activeElement).toBe(trigger);
+  fireEvent.click(trigger);
+  const firstSheet = await screen.findByRole("dialog", { name: "Settings" });
+  fireEvent.click(
+    within(firstSheet).getByRole("button", {
+      name: "Close settings navigation",
+    }),
+  );
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
   fireEvent.click(trigger);
   const sheet = await screen.findByRole("dialog", { name: "Settings" });
   within(sheet).getByRole("button", { name: "Appearance" }).focus();

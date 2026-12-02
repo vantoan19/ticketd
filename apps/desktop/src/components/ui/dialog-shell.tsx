@@ -17,6 +17,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
+import {
+  ariaKeyShortcuts,
+  matchesShortcut,
+  shortcutLabel,
+} from "@/lib/shortcuts";
 
 /**
  * The one dialog (DESIGN.md section 11, P5). Anchored at max(48px, 12vh) and
@@ -64,6 +69,7 @@ export function DialogShell({
   footerNote,
   error,
   primaryHint,
+  submitShortcut = false,
   showClose = true,
   initialFocus,
   primaryFirst = false,
@@ -122,6 +128,8 @@ export function DialogShell({
   error?: ReactNode;
   /** The primary's shortcut, shown as a key inside it ("⌘↵"). */
   primaryHint?: string;
+  /** Enables the shared form submit shortcut and its primary button hint. */
+  submitShortcut?: boolean;
   /** The corner Close button; off where the footer holds the only two ways out. */
   showClose?: boolean;
   /**
@@ -155,6 +163,9 @@ export function DialogShell({
   const modal = variant !== "capture";
   const TitleIcon = titleIcon ?? (capture ? FilePlus2 : null);
   const canSubmit = !blocked && !busy;
+  const submitHint = submitShortcut
+    ? shortcutLabel("dialog-submit-form")
+    : primaryHint;
   const header = (
     <div
       className={
@@ -202,6 +213,9 @@ export function DialogShell({
       // its width and focus; it does not drop out of the tab order.
       disabled={blocked && !busy}
       busy={busy}
+      aria-keyshortcuts={
+        submitShortcut ? ariaKeyShortcuts("dialog-submit-form") : undefined
+      }
       {...(blocked && { "aria-describedby": reasonId })}
       // Submits here rather than through the form's default action, which an
       // ancestor in the React tree (a rich editor holding the opener) may
@@ -221,7 +235,7 @@ export function DialogShell({
         </span>
       )}
       {primaryLabel}
-      {primaryHint && <ButtonKeyHint>{primaryHint}</ButtonKeyHint>}
+      {submitHint && <ButtonKeyHint>{submitHint}</ButtonKeyHint>}
     </Button>
   );
   return (
@@ -275,6 +289,21 @@ export function DialogShell({
         )}
         <form
           onKeyDownCapture={onKeyDownCapture}
+          onKeyDown={(event) => {
+            if (
+              !submitShortcut ||
+              event.defaultPrevented ||
+              event.nativeEvent.isComposing ||
+              event.keyCode === 229 ||
+              !(event.target instanceof Element) ||
+              event.target.closest("form") !== event.currentTarget ||
+              !matchesShortcut(event.nativeEvent, "dialog-submit-form")
+            )
+              return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (canSubmit && !event.repeat) onSubmit();
+          }}
           className={`dialog-shell-form min-w-0 ${tabs ? "" : "relative"}`}
           onSubmit={(event) => {
             event.preventDefault();

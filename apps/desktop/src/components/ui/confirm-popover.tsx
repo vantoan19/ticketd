@@ -93,6 +93,9 @@ export function ConfirmPopover({
       )}
       <PopoverContent
         variant="confirm"
+        // The compact first view can fit below the anchor before a failure has
+        // enough room there. Radix can still flip the expanded view when needed.
+        side={error ? "top" : "bottom"}
         align="end"
         role="alertdialog"
         aria-labelledby={titleId}
@@ -151,7 +154,14 @@ export function ConfirmPopover({
               <FailureAlert
                 size="compact"
                 failure={error}
-                {...(!busy && { onRetry: onConfirm })}
+                {...(!busy && {
+                  onRetry: () => {
+                    // Retry is hidden while busy. Keep focus on the confirm
+                    // action that stays in the popover through the write.
+                    confirmRef.current?.focus({ preventScroll: true });
+                    onConfirm();
+                  },
+                })}
               />
             )}
           </div>

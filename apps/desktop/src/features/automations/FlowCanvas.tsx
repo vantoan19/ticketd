@@ -46,7 +46,6 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
@@ -367,8 +366,6 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
             <span className="flow-card-menu nodrag nopan">
               <IconButton
                 label="Delete step…"
-                shortcut="Delete"
-                aria-keyshortcuts="Delete"
                 variant="destructive"
                 onClick={() => onDeleteStep(card.id)}
               >
@@ -413,12 +410,10 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
                   <DropdownMenuItem
                     variant="destructive"
                     aria-label="Delete step…"
-                    aria-keyshortcuts="Delete"
                     onSelect={() => onDeleteStep(card.id)}
                   >
                     <Trash2 aria-hidden="true" />
                     Delete step…
-                    <DropdownMenuShortcut>Delete</DropdownMenuShortcut>
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>

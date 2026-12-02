@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -655,6 +656,18 @@ function RecoveredDocumentEditor({
   );
   const ticketRequest = useRef<{ title: string; id: string } | null>(null);
   const creatingTicket = useRef(false);
+  const [ticketCreationPending, setTicketCreationPending] = useState(false);
+  const ticketSource = useMemo(
+    () => ({ id: initial?.id, active }),
+    [initial?.id, active],
+  );
+  const activeTicketSource = useRef<typeof ticketSource | null>(null);
+  useLayoutEffect(() => {
+    activeTicketSource.current = ticketSource.active ? ticketSource : null;
+    return () => {
+      activeTicketSource.current = null;
+    };
+  }, [ticketSource]);
   const deferredAction = useRef<{
     run: () => void;
     keepDraftOnFailure: boolean;
@@ -1520,17 +1533,25 @@ function RecoveredDocumentEditor({
                 id: crypto.randomUUID(),
               };
             creatingTicket.current = true;
+            setTicketCreationPending(true);
             setCreateError(null);
             void documents
               .createTicket(initial.id, ticketTitle, ticketRequest.current.id)
-              .then((ticket) =>
-                navigate(() => onOpenTicket?.(ticket.reference)),
-              )
-              .catch((error: unknown) =>
-                setCreateError(describeFailure(error, "create the ticket")),
-              )
+              .then((ticket) => {
+                if (activeTicketSource.current !== ticketSource) return;
+                setPanel(null);
+                navigate(() => {
+                  if (activeTicketSource.current === ticketSource)
+                    onOpenTicket?.(ticket.reference);
+                });
+              })
+              .catch((error: unknown) => {
+                if (activeTicketSource.current === ticketSource)
+                  setCreateError(describeFailure(error, "create the ticket"));
+              })
               .finally(() => {
                 creatingTicket.current = false;
+                setTicketCreationPending(false);
               });
           }}
         >
@@ -1544,6 +1565,7 @@ function RecoveredDocumentEditor({
                   id="ticket-from-document"
                   ref={ticketTitleInput}
                   autoFocus
+                  disabled={locked || ticketCreationPending}
                   value={ticketTitle}
                   onChange={(event) => setTicketTitle(event.target.value)}
                 />
@@ -1560,7 +1582,7 @@ function RecoveredDocumentEditor({
                   type="button"
                   variant="ghost"
                   size="compact"
-                  disabled={locked}
+                  disabled={locked || ticketCreationPending}
                   onClick={() => {
                     setTicketTitle("");
                     setCreateError(null);
@@ -1576,6 +1598,7 @@ function RecoveredDocumentEditor({
                 type="submit"
                 size="compact"
                 disabled={locked || !ticketTitle.trim()}
+                busy={ticketCreationPending}
               >
                 Create ticket
               </Button>
@@ -1852,7 +1875,7 @@ function RecoveredDocumentEditor({
             <Popover
               open={panel !== null}
               onOpenChange={(open) => {
-                if (!open) setPanel(null);
+                if (!open && !creatingTicket.current) setPanel(null);
               }}
             >
               <PopoverAnchor asChild>
@@ -1863,7 +1886,7 @@ function RecoveredDocumentEditor({
                       <IconButton
                         ref={actionsTrigger}
                         label="Document actions"
-                        disabled={transitioning}
+                        disabled={transitioning || ticketCreationPending}
                       >
                         <MoreHorizontal />
                       </IconButton>
@@ -1963,6 +1986,12 @@ function RecoveredDocumentEditor({
                       : "form"
                 }
                 aria-label={panelLabel}
+                onEscapeKeyDown={(event) => {
+                  if (creatingTicket.current) event.preventDefault();
+                }}
+                onInteractOutside={(event) => {
+                  if (creatingTicket.current) event.preventDefault();
+                }}
                 onCloseAutoFocus={(event) => {
                   event.preventDefault();
                   actionsTrigger.current?.focus();
