@@ -2006,7 +2006,7 @@ fn chat_project_resolution_and_workflow_guide_freezing_follow_priority_order() {
         }
     );
     assert_eq!(
-        beta_preview.workspace_guide_title.as_deref(),
+        beta_preview.effective.workspace_guide_title.as_deref(),
         Some("Workspace guide")
     );
     let beta_chat = workspace
