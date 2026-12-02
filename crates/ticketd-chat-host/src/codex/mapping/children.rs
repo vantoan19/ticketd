@@ -182,16 +182,45 @@ impl Session {
             "item/started" => self.child_item(thread, params, false),
             "item/completed" => self.child_item(thread, params, true),
             "item/commandExecution/outputDelta" => self.child_tool_output(thread, params),
+            "thread/tokenUsage/updated" => self.child_token_usage(thread, params),
             // What a child asked was answered, or taken back by Codex.
             "serverRequest/resolved" => params
                 .get("requestId")
                 .and_then(|id| self.runtime.resolve_request(&super::request_key(id)))
                 .into_iter()
                 .collect(),
-            // Everything else a child says (its plan, diff, tokens, errors, requests'
-            // resolutions, status) is not shown, and is never the Chat's.
+            // A child's other reports are never the Chat's.
             _ => Vec::new(),
         }
+    }
+
+    fn child_token_usage(&mut self, thread: &str, params: &Value) -> Vec<EventKind> {
+        let (Some(turn), Some(total)) = (
+            text(params, &["turnId"]),
+            params
+                .pointer("/tokenUsage/total/totalTokens")
+                .and_then(Value::as_u64),
+        ) else {
+            return Vec::new();
+        };
+        let mut events = if self
+            .child(thread)
+            .and_then(|child| child.run.as_ref())
+            .is_none()
+        {
+            self.child_turn_started(thread, turn, None)
+        } else {
+            Vec::new()
+        };
+        if self.child(thread).and_then(|child| child.run.as_deref()) == Some(turn) {
+            events.push(EventKind::SubAgentUpdated {
+                sub_agent: NativeSubAgentId::new(thread),
+                run: Some(turn.to_owned()),
+                background: None,
+                native: Some(json!({"usage": {"total_tokens": total}})),
+            });
+        }
+        events
     }
 
     fn child_turn_started(

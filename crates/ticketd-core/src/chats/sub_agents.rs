@@ -87,7 +87,7 @@ pub struct ChatSubAgent {
     /// It runs in the background: its work can outlast the turn it started in.
     pub background: bool,
     /// What the harness said about it, as one JSON object: `description`,
-    /// `subagent_type`, `prompt`, `model`. Merged over as more is reported.
+    /// `subagent_type`, `prompt`, `model` and reported `usage`. Merged as more is reported.
     pub payload: String,
     pub created_at: String,
     /// Every run, oldest first.
@@ -290,8 +290,11 @@ pub(super) fn read_all(connection: &Connection, chat_id: &str) -> Result<Vec<Cha
         .collect()
 }
 
-fn merged(kept: &str, incoming: &str) -> Result<String, Error> {
+fn merged(kept: &str, incoming: &str, new_run: bool) -> Result<String, Error> {
     let mut payload: Map<String, Value> = serde_json::from_str(kept).unwrap_or_default();
+    if new_run {
+        payload.remove("usage");
+    }
     let Value::Object(incoming) = serde_json::from_str(incoming)? else {
         return Err(invalid("a sub-agent's payload must be a JSON object"));
     };
@@ -388,8 +391,14 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
             // What it was asked is what it was asked first: a resume says what to do next,
             // which the main agent's own Step shows.
             let payload = match &stored {
-                Some(kept) => merged(kept, &without_prompt(&payload)?)?,
-                None => merged("{}", &payload)?,
+                Some(kept) => merged(
+                    kept,
+                    &without_prompt(&payload)?,
+                    latest
+                        .as_ref()
+                        .is_none_or(|run| !same_run(run, &native_run_id)),
+                )?,
+                None => merged("{}", &payload, true)?,
             };
             if stored.is_none() {
                 connection.execute(
@@ -464,7 +473,7 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
                 return Ok(());
             }
             let payload = match payload {
-                Some(payload) => merged(&stored, &payload)?,
+                Some(payload) => merged(&stored, &payload, false)?,
                 None => stored.clone(),
             };
             if payload == stored && background.is_none() {

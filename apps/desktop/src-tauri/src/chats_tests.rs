@@ -6112,3 +6112,123 @@ async fn reuse_keeps_the_worktree_and_chat_history_through_folder_recovery() {
     assert_eq!(opened_folder(), source.canonicalize().unwrap());
     assert_eq!(workspace.chat_worktree_id(id).unwrap(), Some(worktree.id));
 }
+
+#[tokio::test]
+async fn a_chat_reads_only_bounded_passive_images_inside_its_folder() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let root = f.dir.path();
+    let outside = tempfile::tempdir().unwrap();
+    let gif = b"GIF89a\x01\x00\x01\x00\x00\x00\x00\x3b";
+    let inside = root.join("image.gif");
+    std::fs::write(&inside, gif).unwrap();
+    std::fs::write(outside.path().join("image.gif"), gif).unwrap();
+    std::fs::write(root.join("pretend.png"), b"<html>not an image</html>").unwrap();
+    let large = root.join("large.gif");
+    std::fs::write(&large, gif).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&large)
+        .unwrap()
+        .set_len(17 * 1024 * 1024)
+        .unwrap();
+
+    let relative = f.chats.read_local_image(&id, "image.gif").unwrap();
+    assert_eq!(relative, "data:image/gif;base64,R0lGODlhAQABAAAAADs=");
+    assert_eq!(
+        f.chats
+            .read_local_image(&id, inside.to_str().unwrap())
+            .unwrap(),
+        relative
+    );
+    for path in [
+        "../outside.gif",
+        "sub/../image.gif",
+        "pretend.png",
+        "large.gif",
+        outside.path().join("image.gif").to_str().unwrap(),
+    ] {
+        assert!(f.chats.read_local_image(&id, path).is_err(), "{path}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(outside.path().join("image.gif"), root.join("escape.gif"))
+            .unwrap();
+        assert!(f.chats.read_local_image(&id, "escape.gif").is_err());
+    }
+}
+
+#[tokio::test]
+async fn a_chat_reads_structured_diffs_for_its_literal_worktree_paths() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let root = f.dir.path();
+    let path = root.join("file.txt");
+    worktree_git::git(root, &["init", "--quiet"]);
+    std::fs::write(&path, "same\nold\n").unwrap();
+    worktree_git::git(root, &["add", "--", "file.txt"]);
+    worktree_git::git(
+        root,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--quiet",
+            "-m",
+            "Initial",
+        ],
+    );
+    std::fs::write(&path, "same\nnew\n").unwrap();
+    let relative = f.chats.file_diff(&id, "file.txt", None).unwrap();
+    let absolute = f
+        .chats
+        .file_diff(&id, path.to_str().unwrap(), None)
+        .unwrap();
+    assert_eq!(relative, absolute);
+    assert_eq!(
+        serde_json::to_value(relative).unwrap(),
+        json!({
+            "path": "file.txt", "binary": false,
+            "hunks": [{"old_start": 1, "old_count": 2, "new_start": 1, "new_count": 2,
+                "lines": [{"kind": "context", "text": "same"}, {"kind": "remove", "text": "old"}, {"kind": "add", "text": "new"}]}]
+        })
+    );
+    assert!(f.chats.file_diff(&id, "nested/../file.txt", None).is_err());
+    #[cfg(unix)]
+    {
+        let outside = tempfile::NamedTempFile::new().unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.join("escape.txt")).unwrap();
+        assert!(f.chats.file_diff(&id, "escape.txt", None).is_err());
+    }
+}
+
+#[tokio::test]
+async fn a_chat_previews_its_saved_html_and_text_snapshots_in_memory() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let other = f.chat().await;
+    let mut core = f.core();
+    let files = [
+        ChatAttachmentContent::from_data_url(
+            "report.html",
+            "data:text/html;base64,PGgxPlJlcG9ydDwvaDE+",
+            1024,
+        )
+        .unwrap(),
+        ChatAttachmentContent::from_data_url("notes.txt", "data:text/plain;base64,SGVsbG8K", 1024)
+            .unwrap(),
+    ];
+    let saved = core
+        .save_chat_input_with_attachments(None, &id, "My files", &files)
+        .unwrap();
+    for (file, expected) in saved.attachments.iter().zip([
+        json!({"kind":"html", "text":"<h1>Report</h1>"}),
+        json!({"kind":"text", "text":"Hello\n"}),
+    ]) {
+        let preview = f.chats.attachment_preview(&id, &file.id).unwrap();
+        assert_eq!(serde_json::to_value(preview).unwrap(), expected);
+        assert!(f.chats.attachment_preview(&other, &file.id).is_err());
+    }
+}

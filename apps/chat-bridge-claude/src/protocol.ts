@@ -208,6 +208,8 @@ export type ToolOutcome =
       /** Counted from the patch Claude Code reported, or a new file's content. */
       added_lines: number | null;
       removed_lines: number | null;
+      /** A complete unified patch when it fits the Step's storage budget. */
+      patch?: string;
     }
   | { kind: "task_created"; task_id: string; subject: string }
   | { kind: "task_updated"; task_id: string; success: boolean }
@@ -471,6 +473,7 @@ type EventBody =
       /** Set when the task moved to (or out of) the background. */
       background: boolean | null;
       error: string | null;
+      usage: { total_tokens: number } | null;
     }
   | {
       /** A sub-agent run ended, as the SDK's task notification says. */
@@ -483,6 +486,7 @@ type EventBody =
       /** Set when it did not end in an ordinary way: `worker_restart`. */
       reason: string | null;
       summary: string;
+      usage: { total_tokens: number } | null;
     }
   | {
       event: "sdk_message_unmapped";

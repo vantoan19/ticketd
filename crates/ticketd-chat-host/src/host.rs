@@ -1190,6 +1190,21 @@ impl ChatHost {
         .await
     }
 
+    /// Reorders the person's visible queue on the same supervisor that dispatches it.
+    pub async fn reorder_queued(
+        &self,
+        chat_id: &str,
+        expected_order: Vec<String>,
+        order: Vec<String>,
+    ) -> Result<(), HostError> {
+        self.ask(chat_id, |reply| Command::ReorderQueued {
+            expected_order,
+            order,
+            reply,
+        })
+        .await
+    }
+
     /// Reads a queued message and its snapshots, holding it from automatic dispatch.
     /// A delivered preparation is released by confirmation, Resume, Send now, or removal.
     pub async fn prepare_queue_edit(

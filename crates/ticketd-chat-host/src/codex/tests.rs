@@ -1620,6 +1620,40 @@ fn a_command_that_failed_after_a_stop_is_reported_as_such() {
     );
 }
 
+#[test]
+fn a_child_token_report_updates_its_own_sub_agent_after_the_turn_ends() {
+    let mut session = Session::default();
+    open_thread(&mut session);
+    let start = |turn: &str| json!({"threadId": "thr_child", "turn": {"id": turn}});
+    let usage = |turn: &str| {
+        json!({
+            "threadId": "thr_child", "turnId": turn,
+            "tokenUsage": {"total": {"totalTokens": 731}, "last": {"totalTokens": 18}},
+        })
+    };
+    session.notification("turn/started", &start("first"));
+    session.notification(
+        "turn/completed",
+        &json!({
+            "threadId": "thr_child", "turn": {"id": "first", "status": "completed"},
+        }),
+    );
+    let events = session.notification("thread/tokenUsage/updated", &usage("first"));
+    assert!(
+        matches!(&events[..], [EventKind::SubAgentUpdated {
+        sub_agent, run: Some(run), native: Some(native), ..
+    }] if sub_agent.0 == "thr_child" && run == "first"
+        && native["usage"] == json!({"total_tokens": 731})),
+        "{events:?}"
+    );
+    session.notification("turn/started", &start("second"));
+    assert!(
+        session
+            .notification("thread/tokenUsage/updated", &usage("first"))
+            .is_empty()
+    );
+}
+
 /// F-X5 (live Codex run): Stop on a sub-agent cuts its command off, and Codex reports the
 /// command failed (exit code -1). That is the Stop, not a failure, whichever frame comes
 /// first: the command's completion or its turn's end as interrupted.

@@ -2235,6 +2235,57 @@ fn withdrawing_held_input_requests_a_fresh_snapshot() {
 }
 
 #[test]
+fn a_queue_reorder_survives_reopening_and_rejects_concurrent_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    let first = workspace.save_chat_input(None, &chat.id, "First").unwrap();
+    let second = workspace.save_chat_input(None, &chat.id, "Second").unwrap();
+    let old_order = [first.id.clone(), second.id.clone()];
+    let new_order = [second.id.clone(), first.id.clone()];
+    let mut another = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    assert!(
+        workspace
+            .reorder_queued_message(&chat.id, &old_order, &[first.id.clone()], &[])
+            .is_err()
+    );
+    workspace
+        .reorder_queued_message(&chat.id, &old_order, &new_order, &[])
+        .unwrap();
+    assert_eq!(
+        another
+            .chat_queue(&chat.id)
+            .unwrap()
+            .into_iter()
+            .map(|input| input.id)
+            .collect::<Vec<_>>(),
+        new_order
+    );
+
+    let third = another.save_chat_input(None, &chat.id, "Third").unwrap();
+    assert!(
+        workspace
+            .reorder_queued_message(&chat.id, &new_order, &old_order, &[])
+            .is_err()
+    );
+    assert_eq!(
+        workspace
+            .chat_queue(&chat.id)
+            .unwrap()
+            .into_iter()
+            .map(|input| input.id)
+            .collect::<Vec<_>>(),
+        [second.id, first.id, third.id]
+    );
+    assert_eq!(
+        workspace
+            .chat_first_input_text(&chat.id)
+            .unwrap()
+            .as_deref(),
+        Some("First")
+    );
+}
+
+#[test]
 fn queued_input_can_be_withdrawn_until_a_submission_may_have_reached_the_harness() {
     let dir = tempfile::tempdir().unwrap();
     let (mut workspace, chat) = workspace_with_chat(&dir);
@@ -3035,6 +3086,33 @@ fn a_turn_that_ends_after_the_chat_was_seen_is_unseen_until_seen_again() {
     assert!(reopened.chat(&chat.id).unwrap().marked_unread);
     // Seeing it clears the mark.
     assert!(!reopened.mark_chat_seen(&chat.id).unwrap().marked_unread);
+}
+
+#[test]
+fn a_pin_survives_reopening_and_keeps_a_chat_first_in_active_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, older) = workspace_with_chat(&dir);
+    let newer = workspace.create_chat(None, new_chat()).unwrap();
+    assert!(!older.pinned);
+    workspace.set_chat_pinned(&older.id, true).unwrap();
+    workspace
+        .save_chat_input(None, &newer.id, "New activity")
+        .unwrap();
+    drop(workspace);
+
+    let mut reopened = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let list = reopened.chat_summaries(ChatListFilter::Active).unwrap();
+    assert_eq!(list[0].chat.id, older.id);
+    assert!(list[0].chat.pinned);
+    assert!(!list[1].chat.pinned);
+    reopened.set_chat_pinned(&older.id, false).unwrap();
+    reopened
+        .save_chat_input(None, &newer.id, "More activity")
+        .unwrap();
+    assert_eq!(
+        reopened.list_chats(ChatListFilter::Active).unwrap()[0].id,
+        newer.id
+    );
 }
 
 #[test]

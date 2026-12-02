@@ -119,6 +119,11 @@ pub(crate) enum Command {
         message_id: String,
         reply: Reply<()>,
     },
+    ReorderQueued {
+        expected_order: Vec<String>,
+        order: Vec<String>,
+        reply: Reply<()>,
+    },
     PrepareQueueEdit {
         message_id: String,
         reply: Reply<(String, Vec<ChatAttachmentContent>)>,
@@ -1058,6 +1063,22 @@ impl Supervisor {
             }
             Command::SendQueuedNow { message_id, reply } => {
                 let _ = reply.send(self.send_queued_now(message_id).await);
+            }
+            Command::ReorderQueued {
+                expected_order,
+                order,
+                reply,
+            } => {
+                let chat_id = self.chat_id.clone();
+                let sending: Vec<_> = self
+                    .direct
+                    .iter()
+                    .map(|(input, _)| input.id.clone())
+                    .collect();
+                let result = self.write(|core| {
+                    core.reorder_queued_message(&chat_id, &expected_order, &order, &sending)
+                });
+                let _ = reply.send(result.map_err(Into::into));
             }
             Command::PrepareQueueEdit { message_id, reply } => {
                 let draft = self.prepare_queue_edit(&message_id);

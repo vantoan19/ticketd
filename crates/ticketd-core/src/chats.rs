@@ -19,13 +19,15 @@ use uuid::Uuid;
 use crate::{Error, FailureKind, Workspace};
 
 pub(crate) mod attachments;
-pub use attachments::{ChatAttachment, ChatAttachmentContent};
+pub use attachments::{ChatAttachment, ChatAttachmentContent, ChatAttachmentPreview};
 pub(crate) use credit::migrate as migrate_credit;
 mod credit;
 pub use credit::{
     ChatPlannedWrite, ChatPlannedWriteKind, ChatWriteCredit, TicketWriteCredits, TicketWritingAgent,
 };
+mod files;
 mod receipt;
+pub use files::{ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff};
 
 /// The harness and actual folder of the Chat writing through this connection.
 pub(crate) fn origin_chat(
@@ -362,6 +364,9 @@ pub struct Chat {
     pub marked_unread: bool,
     /// The person turned this Chat's notifications off.
     pub muted: bool,
+    /// Kept at the top of the active Chats list on this device.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
     /// The native IDs of the sub-agents that lost contact and that the next message has not
     /// told the harness about yet: ticketd holds a note for it. Empty when there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1194,7 +1199,7 @@ const TURN: &str = "SELECT id, position, native_turn_id, state, detail, started_
 /// A Chat's own columns, for `FROM chats`, in the order [`chat_from_row`] reads them.
 const CHAT_COLUMNS: &str = "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, created_at, effective_settings,
     (SELECT native_session_id FROM chat_sessions WHERE chat_id = chats.id ORDER BY position DESC LIMIT 1),
-    seen_through, muted, read_through, marked_unread, restart_notice, title_is_custom";
+    seen_through, muted, read_through, marked_unread, restart_notice, title_is_custom, pinned";
 
 /// A Chat from [`CHAT_COLUMNS`], without its links and active turn.
 fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
@@ -1219,6 +1224,7 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default(),
         title_is_custom: row.get(16)?,
+        pinned: row.get(17)?,
         links: Vec::new(),
         active_turn: None,
     })
@@ -1238,6 +1244,13 @@ fn list_scope(filter: ChatListFilter) -> &'static str {
 const LIST_ORDER: &str =
     "(SELECT MAX(sequence) FROM chat_changes WHERE chat_id = chats.id) DESC, id";
 
+fn chat_list_order(filter: ChatListFilter) -> String {
+    match filter {
+        ChatListFilter::Active => format!("pinned DESC, {LIST_ORDER}"),
+        ChatListFilter::Archived | ChatListFilter::Trashed => LIST_ORDER.to_owned(),
+    }
+}
+
 /// Saved input that can be queued, including an original held for editing.
 pub(crate) const QUEUED_CHAT_INPUT: &str = "m.role = 'user'
     AND NOT EXISTS (
@@ -1245,6 +1258,16 @@ pub(crate) const QUEUED_CHAT_INPUT: &str = "m.role = 'user'
         AND (a.delivery IN ('possible', 'acknowledged', 'uncertain')
              OR a.turn_id IS NOT NULL OR a.decision = 'discarded')
     )";
+
+fn queue_positions(connection: &Connection, chat_id: &str) -> Result<Vec<(String, i64)>, Error> {
+    let mut statement = connection.prepare(&format!(
+        "SELECT id, COALESCE(queue_position, position) AS queue_order
+         FROM chat_messages m WHERE chat_id = ?1 AND {QUEUED_CHAT_INPUT}
+         ORDER BY queue_order, position"
+    ))?;
+    let rows = statement.query_map([chat_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
 
 fn read_chat(connection: &Connection, id: &str) -> Result<Chat, Error> {
     let mut chat = connection
@@ -1329,6 +1352,21 @@ fn read_message(connection: &Connection, id: &str) -> Result<Option<ChatMessage>
     Ok(Some(message))
 }
 
+fn tool_from_row(row: &Row<'_>) -> rusqlite::Result<ChatTool> {
+    Ok(ChatTool {
+        id: row.get(0)?,
+        position: row.get(1)?,
+        turn_id: row.get(2)?,
+        name: row.get(3)?,
+        input: row.get(4)?,
+        state: named(row, 5)?,
+        output: row.get(6)?,
+        output_truncated: row.get(7)?,
+        started_at: row.get(8)?,
+        owner: ChatOwner::from_column(row.get(9)?),
+    })
+}
+
 fn read_item(connection: &Connection, kind: &str, id: &str) -> Result<Option<ChatItem>, Error> {
     Ok(match kind {
         "message" => read_message(connection, id)?.map(ChatItem::Message),
@@ -1356,20 +1394,7 @@ fn read_item(connection: &Connection, kind: &str, id: &str) -> Result<Option<Cha
             .query_row(
                 "SELECT id, position, turn_id, name, input, state, output, output_truncated, started_at, sub_agent_id FROM chat_tools WHERE id = ?1",
                 [id],
-                |row| {
-                    Ok(ChatTool {
-                        id: row.get(0)?,
-                        position: row.get(1)?,
-                        turn_id: row.get(2)?,
-                        name: row.get(3)?,
-                        input: row.get(4)?,
-                        state: named(row, 5)?,
-                        output: row.get(6)?,
-                        output_truncated: row.get(7)?,
-                        started_at: row.get(8)?,
-                        owner: ChatOwner::from_column(row.get(9)?),
-                    })
-                },
+                tool_from_row,
             )
             .optional()?
             .map(ChatItem::Tool),
@@ -2854,8 +2879,9 @@ impl Workspace {
     // ponytail: unpaged; add a limit when workspaces hold thousands of Chats.
     pub fn list_chats(&self, filter: ChatListFilter) -> Result<Vec<Chat>, Error> {
         let mut statement = self.connection.prepare(&format!(
-            "SELECT id FROM chats WHERE {} ORDER BY {LIST_ORDER}",
-            list_scope(filter)
+            "SELECT id FROM chats WHERE {} ORDER BY {}",
+            list_scope(filter),
+            chat_list_order(filter)
         ))?;
         let ids = statement
             .query_map([], |row| row.get::<_, String>(0))?
@@ -2871,8 +2897,9 @@ impl Workspace {
     pub fn chat_summaries(&self, filter: ChatListFilter) -> Result<Vec<ChatSummary>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
             let mut statement = connection.prepare_cached(&format!(
-                "SELECT {CHAT_COLUMNS} FROM chats WHERE {} ORDER BY {LIST_ORDER}",
-                list_scope(filter)
+                "SELECT {CHAT_COLUMNS} FROM chats WHERE {} ORDER BY {}",
+                list_scope(filter),
+                chat_list_order(filter)
             ))?;
             let mut chats = statement
                 .query_map([], chat_from_row)?
@@ -3157,6 +3184,23 @@ impl Workspace {
                 params![id, muted],
             )?;
             Ok(())
+        })
+    }
+
+    /// Keeps a Chat at the top of the active list on this device.
+    pub fn set_chat_pinned(&mut self, id: &str, pinned: bool) -> Result<Chat, Error> {
+        self.chat_write(|connection| {
+            let mut chat = read_chat(connection, id)?;
+            if chat.pinned != pinned {
+                connection.execute(
+                    "UPDATE chats SET pinned = ?2 WHERE id = ?1",
+                    params![id, pinned],
+                )?;
+                chat.pinned = pinned;
+                log(connection, id, "chat", id)?;
+                trim(connection, id)?;
+            }
+            Ok(chat)
         })
     }
 
@@ -3690,19 +3734,60 @@ impl Workspace {
             .optional()?)
     }
 
-    /// Queued input in the order it was saved, including originals held for editing.
+    /// Changes the order of visible queued input without moving transcript items.
+    /// `sending` is what the Chat host is already holding for dispatch.
+    pub fn reorder_queued_message(
+        &mut self,
+        chat_id: &str,
+        expected_order: &[String],
+        order: &[String],
+        sending: &[String],
+    ) -> Result<(), Error> {
+        self.chat_write(|connection| {
+            if read_chat(connection, chat_id)?.trashed {
+                return Err(Error::ChatTrashed(chat_id.to_owned()));
+            }
+            let positions = queue_positions(connection, chat_id)?;
+            let visible: Vec<_> = positions
+                .iter()
+                .filter(|(id, _)| !sending.contains(id))
+                .collect();
+            let current: Vec<_> = visible.iter().map(|(id, _)| id.as_str()).collect();
+            if current == order {
+                return Ok(());
+            }
+            if current != expected_order {
+                return Err(invalid(
+                    "the Chat queue changed; refresh it before reordering",
+                ));
+            }
+            if order.len() != current.len()
+                || order.iter().collect::<HashSet<_>>() != expected_order.iter().collect()
+            {
+                return Err(invalid(
+                    "the new order must include each queued message once",
+                ));
+            }
+            let mut update = connection
+                .prepare_cached("UPDATE chat_messages SET queue_position = ?2 WHERE id = ?1")?;
+            for (id, (previous, position)) in order.iter().zip(visible) {
+                if id != previous {
+                    update.execute(params![id, position])?;
+                }
+            }
+            log(connection, chat_id, "chat", chat_id)?;
+            trim(connection, chat_id)?;
+            Ok(())
+        })
+    }
+
+    /// Queued input in dispatch order, including originals held for editing.
     pub fn chat_queue(&self, chat_id: &str) -> Result<Vec<ChatMessage>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
             read_chat(connection, chat_id)?;
-            let mut statement = connection.prepare(&format!(
-                "SELECT id FROM chat_messages m WHERE chat_id = ?1 AND {QUEUED_CHAT_INPUT}
-                 ORDER BY position"
-            ))?;
-            let ids = statement
-                .query_map([chat_id], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut queue = Vec::with_capacity(ids.len());
-            for id in ids {
+            let positions = queue_positions(connection, chat_id)?;
+            let mut queue = Vec::with_capacity(positions.len());
+            for (id, _) in positions {
                 queue.extend(read_message(connection, &id)?.filter(|message| message.queued));
             }
             Ok(queue)
@@ -4323,6 +4408,21 @@ impl Workspace {
             .query_map([after], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<_, _>>()?;
         Ok(changed)
+    }
+
+    /// Sub-agent Step evidence before a visible history window, without command output.
+    pub fn chat_sub_agent_tools_before(
+        &self,
+        chat_id: &str,
+        before: i64,
+    ) -> Result<Vec<ChatTool>, Error> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT id, position, turn_id, name, input, state, NULL, 0, started_at, sub_agent_id
+             FROM chat_tools WHERE chat_id = ?1 AND position < ?2 AND sub_agent_id IS NOT NULL",
+        )?;
+        Ok(statement
+            .query_map(params![chat_id, before], tool_from_row)?
+            .collect::<Result<_, _>>()?)
     }
 
     /// The whole stored output of one of the Chat's tool calls; `None` when it has none

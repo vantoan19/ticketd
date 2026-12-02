@@ -36,6 +36,18 @@ pub struct ChatAttachment {
     pub media_type: String,
 }
 
+/// In-memory input to the shared attachment preview stages.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ChatAttachmentPreview {
+    Image { src: String },
+    Pdf { bytes: Vec<u8> },
+    Html { text: String },
+    Svg { text: String },
+    Text { text: String },
+    Unsupported,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct ChatAttachmentContent {
     name: String,
@@ -94,7 +106,10 @@ impl ChatAttachmentContent {
     ) -> Result<Self, Error> {
         let image_type = attachment_previews::classify(&bytes[..bytes.len().min(16)])
             .filter(|media_type| supported_image(media_type));
-        if claimed_type.starts_with("image/") && image_type != Some(claimed_type) {
+        let svg = claimed_type == "image/svg+xml"
+            && svg_name(name)
+            && std::str::from_utf8(&bytes).is_ok();
+        if claimed_type.starts_with("image/") && image_type != Some(claimed_type) && !svg {
             return Err(invalid(
                 "The file bytes do not match a supported PNG, JPEG, WebP, or GIF image.",
             ));
@@ -142,6 +157,67 @@ impl ChatAttachmentContent {
         )
     }
 
+    fn preview(self) -> ChatAttachmentPreview {
+        use ChatAttachmentPreview::{Html, Image, Pdf, Svg, Text, Unsupported};
+
+        let size = self.bytes.len() as u64;
+        if self.is_image() && size <= super::files::LOCAL_IMAGE_BYTES {
+            return Image {
+                src: self.data_url(),
+            };
+        }
+        if attachment_previews::has_pdf_marker(&self.bytes) {
+            return if size <= attachment_previews::PDF_PREVIEW_BYTES {
+                Pdf { bytes: self.bytes }
+            } else {
+                Unsupported
+            };
+        }
+        if attachment_previews::is_html_name(&self.name) {
+            if size > attachment_previews::HTML_PREVIEW_BYTES {
+                return Unsupported;
+            }
+            if let Ok(text) = std::str::from_utf8(&self.bytes) {
+                return Html {
+                    text: text.to_owned(),
+                };
+            }
+        }
+        if svg_name(&self.name)
+            && size <= 5 * 1024 * 1024
+            && let Ok(text) = std::str::from_utf8(&self.bytes)
+        {
+            return Svg {
+                text: text.to_owned(),
+            };
+        }
+        let excerpt = self
+            .bytes
+            .len()
+            .min(attachment_previews::TEXT_EXCERPT_BYTES);
+        if attachment_previews::text_of(&self.bytes[..excerpt], excerpt < self.bytes.len())
+            .is_none()
+        {
+            return Unsupported;
+        }
+        let start = if size > attachment_previews::TEXT_WHOLE_BYTES {
+            self.bytes
+                .len()
+                .saturating_sub(attachment_previews::TEXT_TAIL_BYTES as usize)
+        } else {
+            0
+        };
+        let tail = &self.bytes[start.saturating_sub(1)..];
+        let from = if start > 0 {
+            1 + attachment_previews::window_skip(tail[0], &tail[1..])
+        } else {
+            0
+        };
+        Text {
+            text: attachment_previews::display_text(&tail[from..]),
+        }
+    }
+
     pub(super) fn ensure_fits(&self, limit: u64) -> Result<(), Error> {
         if self.bytes.len() as u64 > limit {
             return Err(Error::UploadLimit { limit });
@@ -156,6 +232,11 @@ impl ChatAttachmentContent {
             "sha256": format!("{:x}", Sha256::digest(&self.bytes)),
         })
     }
+}
+
+fn svg_name(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("svg"))
 }
 
 fn supported_image(media_type: &str) -> bool {
@@ -236,6 +317,14 @@ impl Workspace {
             )
             .optional()?
             .ok_or_else(|| invalid("This attachment could not be found in the Chat."))
+    }
+
+    pub fn chat_attachment_preview(
+        &self,
+        chat_id: &str,
+        id: &str,
+    ) -> Result<ChatAttachmentPreview, Error> {
+        Ok(self.chat_attachment_content(chat_id, id)?.preview())
     }
 
     pub fn export_chat_attachment(

@@ -1498,6 +1498,12 @@ impl Chats {
         Ok(host.notify_changed(chat_id).await?)
     }
 
+    pub async fn set_pinned(&self, chat_id: &str, pinned: bool) -> Outcome<()> {
+        let host = self.host()?;
+        self.workspace()?.set_chat_pinned(chat_id, pinned)?;
+        Ok(host.notify_changed(chat_id).await?)
+    }
+
     fn summaries(&self, filter: ChatListFilter) -> Outcome<Vec<Summary>> {
         let workspace = self.workspace()?;
         let live = self.started_host().map(|host| host.live());
@@ -2292,8 +2298,12 @@ impl Chats {
             .await?;
         let history_start = attached.snapshot.items.first().map(ChatItem::position);
         let workspace = self.workspace()?;
-        let tracker =
+        let mut tracker =
             Tracker::from_snapshot(&attached.snapshot.items, &attached.snapshot.sub_agents);
+        if let Some(before) = history_start.filter(|_| !attached.snapshot.sub_agents.is_empty()) {
+            tracker.older_sub_agent_tools =
+                workspace.chat_sub_agent_tools_before(chat_id, before)?;
+        }
         let chat = attached.snapshot.chat;
         let mut around = surroundings(
             &workspace,
@@ -2808,6 +2818,14 @@ impl Chats {
         Ok(())
     }
 
+    pub fn attachment_preview(
+        &self,
+        chat_id: &str,
+        id: &str,
+    ) -> Outcome<ticketd_core::ChatAttachmentPreview> {
+        Ok(self.workspace()?.chat_attachment_preview(chat_id, id)?)
+    }
+
     pub fn export_attachment(&self, chat_id: &str, id: &str, destination: &Path) -> Outcome<()> {
         self.host()?;
         self.workspace()?
@@ -2863,6 +2881,18 @@ impl Chats {
         // A withdrawn message that was tried before has a transcript row to remove.
         self.resync(chat_id);
         Ok(())
+    }
+
+    pub async fn reorder_queued(
+        &self,
+        chat_id: &str,
+        expected_order: Vec<String>,
+        order: Vec<String>,
+    ) -> Outcome<()> {
+        Ok(self
+            .host()?
+            .reorder_queued(chat_id, expected_order, order)
+            .await?)
     }
 
     pub async fn edit_queued(&self, chat_id: &str, message_id: &str) -> Outcome<QueuedDraft> {
@@ -3452,6 +3482,23 @@ impl Chats {
     /// The whole output of one of the Chat's steps; views carry only its last lines.
     pub fn step_output(&self, chat_id: &str, tool_id: &str) -> Outcome<Option<String>> {
         Ok(self.workspace()?.chat_tool_output(chat_id, tool_id)?)
+    }
+
+    pub fn file_diff(
+        &self,
+        chat_id: &str,
+        path: &str,
+        tool_id: Option<&str>,
+    ) -> Outcome<ticketd_core::ChatFileDiff> {
+        Ok(self
+            .workspace()?
+            .chat_file_diff(chat_id, Path::new(path), tool_id)?)
+    }
+
+    pub fn read_local_image(&self, chat_id: &str, path: &str) -> Outcome<String> {
+        Ok(self
+            .workspace()?
+            .chat_read_local_image(chat_id, Path::new(path))?)
     }
 
     /// A file in the Chat's folder, for the system to open: one a step named

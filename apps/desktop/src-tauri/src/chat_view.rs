@@ -572,6 +572,8 @@ pub struct ChatState {
     /// The last turn ended after the person last saw the Chat, or they marked it unread.
     pub unseen: bool,
     pub muted: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
     /// There is something to type into: the Chat is not in trash, and neither its
     /// folder nor its session is gone.
     pub has_composer: bool,
@@ -619,8 +621,19 @@ pub struct SubAgentView {
     pub ended_at: Option<String>,
     pub runs: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_step: Option<String>,
+    pub steps_count: usize,
+    pub files_changed: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<SubAgentUsage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub brief: Option<BriefView>,
     pub capabilities: SubAgentCapabilities,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, Serialize)]
+pub struct SubAgentUsage {
+    pub total_tokens: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -639,6 +652,7 @@ pub struct SubAgentCapabilities {
     pub text: bool,
     pub reasoning: bool,
     pub model: bool,
+    pub usage: bool,
     pub end: bool,
     pub stop: bool,
     pub resume: bool,
@@ -683,6 +697,8 @@ pub struct Summary {
     /// The ranked status every Chat surface shows (spec 21.3).
     pub status: Status,
     pub muted: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
 }
 
 /// The history a fresh session was started with. It is known only for the run of
@@ -763,6 +779,8 @@ pub struct Tracker {
     /// The Steps sub-agents ran, by tool id: they are kept apart from the main agent's
     /// turn, and read again when their run ends.
     sub_agent_tools: HashMap<String, ChatTool>,
+    /// Earlier Step evidence contributes to counts without reopening transcript rows.
+    pub(crate) older_sub_agent_tools: Vec<ChatTool>,
 }
 
 /// What one ticketd call changed, and the segment of its turn it ran in.
@@ -910,10 +928,98 @@ impl Tracker {
 
     /// The Chat's sub-agents as the screens read them.
     pub fn sub_agent_views(&self, chat: &Chat, live: &ChatLive) -> Vec<SubAgentView> {
+        let mut tools_by_owner: HashMap<&str, Vec<&ChatTool>> = HashMap::new();
+        for tool in self.sub_agent_tools.values().chain(
+            self.older_sub_agent_tools
+                .iter()
+                .filter(|tool| !self.sub_agent_tools.contains_key(&tool.id)),
+        ) {
+            if let ChatOwner::SubAgent { native_id } = &tool.owner {
+                tools_by_owner.entry(native_id).or_default().push(tool);
+            }
+        }
         self.sub_agents
             .iter()
-            .filter_map(|record| sub_agent_view(record, chat, live))
+            .filter_map(|record| {
+                let mut view = sub_agent_view(record, chat, live)?;
+                if let Some(tools) = tools_by_owner.get(record.native_id.as_str()) {
+                    self.note_sub_agent_telemetry(chat, record, tools, &mut view);
+                }
+                Some(view)
+            })
             .collect()
+    }
+
+    fn note_sub_agent_telemetry(
+        &self,
+        chat: &Chat,
+        record: &ChatSubAgent,
+        tools: &[&ChatTool],
+        view: &mut SubAgentView,
+    ) {
+        use ticketd_chat_host::records::{self, FilesRecord};
+
+        let folder = &chat.execution_folder;
+        let normalized = |file: &str| {
+            std::path::Path::new(&shown_path(file, folder, None))
+                .components()
+                .collect::<std::path::PathBuf>()
+        };
+        let mut files = HashSet::new();
+        let mut current: Option<&ChatTool> = None;
+        let active = record
+            .latest()
+            .filter(|run| run.state == ChatSubAgentState::Running);
+        for &tool in tools {
+            if let Some(report) =
+                records::read::<FilesRecord>(&tool.name, records::FILES_RECORD_NAME, &tool.input)
+            {
+                files.extend(report.files.iter().map(|file| normalized(&file.path)));
+                continue;
+            }
+            if self.starts_sub_agent(tool, &chat.harness)
+                || tool.name == records::REASONING_RECORD_NAME
+                || tool.name == AGENT_CHANGES_RECORD_NAME
+            {
+                continue;
+            }
+            let actions = read_tool_steps(
+                &chat.harness,
+                ToolEvidence {
+                    name: &tool.name,
+                    input: &tool.input,
+                    output: None,
+                    state: tool.state,
+                    working_directory: folder,
+                },
+            );
+            view.steps_count += actions.len();
+            if tool.state == ChatToolState::Completed {
+                for action in actions {
+                    match action.action {
+                        StepAction::Edit {
+                            targets: FileTargets::Paths(paths),
+                            ..
+                        }
+                        | StepAction::Create {
+                            targets: FileTargets::Paths(paths),
+                            ..
+                        }
+                        | StepAction::Delete { paths, .. } => {
+                            files.extend(paths.iter().map(|path| normalized(path)));
+                        }
+                        _ => {}
+                    }
+                }
+            } else if tool.state == ChatToolState::Running
+                && active.is_some_and(|run| tool.position >= run.position)
+                && current.is_none_or(|last| last.position < tool.position)
+            {
+                current = Some(tool);
+            }
+        }
+        view.current_step = current.and_then(|tool| running_words(tool, chat));
+        view.files_changed = files.len();
     }
 
     pub fn note(&mut self, item: &ChatItem) {
@@ -2320,6 +2426,7 @@ fn sub_agent_view(record: &ChatSubAgent, chat: &Chat, live: &ChatLive) -> Option
             text: true,
             reasoning: true,
             model: true,
+            usage: false,
             end: true,
             stop: false,
             resume: false,
@@ -2329,6 +2436,7 @@ fn sub_agent_view(record: &ChatSubAgent, chat: &Chat, live: &ChatLive) -> Option
             text: support.supported && support.text,
             reasoning: support.supported && support.reasoning,
             model: support.supported && support.model,
+            usage: support.supported && support.usage,
             end: support.supported && support.end,
             // Only while it runs: in the background, in a session that is live.
             stop: support.supported
@@ -2360,6 +2468,14 @@ fn sub_agent_view(record: &ChatSubAgent, chat: &Chat, live: &ChatLive) -> Option
         started_at: latest.started_at.clone(),
         ended_at: latest.ended_at.clone(),
         runs: record.runs.len(),
+        current_step: None,
+        steps_count: 0,
+        files_changed: 0,
+        usage: capabilities
+            .usage
+            .then(|| serde_json::from_str::<serde_json::Value>(&record.payload).ok())
+            .flatten()
+            .and_then(|payload| serde_json::from_value(payload.get("usage")?.clone()).ok()),
         brief: Some(BriefView {
             text: prompt.filter(|_| capabilities.brief),
             source: if record.parent.is_some() {
@@ -2820,6 +2936,7 @@ pub fn chat_state(
                 .as_ref()
                 .is_some_and(|turn| chat.unseen(turn)),
         muted: chat.muted,
+        pinned: chat.pinned,
         has_composer,
         read_through: chat.read_through.clone(),
         trashed_links: around.trashed_links.clone(),
@@ -2980,6 +3097,7 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
             .unwrap_or(chat.created_at.clone()),
         status,
         muted: chat.muted,
+        pinned: chat.pinned,
     }
 }
 
@@ -3044,6 +3162,7 @@ mod tests {
             read_through: None,
             marked_unread: false,
             muted: false,
+            pinned: false,
             restart_notice: Vec::new(),
             created_at: String::new(),
         }
@@ -5419,6 +5538,46 @@ mod tests {
             input: input.to_owned(),
             ..owned_by(native, id, position, ChatToolState::Completed)
         }
+    }
+
+    #[test]
+    fn a_sub_agents_telemetry_counts_its_steps_and_distinct_files_and_uses_reported_tokens() {
+        let chat = claude_chat(None);
+        let record = sub_agent_record(
+            "a",
+            None,
+            json!({"usage": {"total_tokens": 731}}),
+            vec![sub_agent_run("a", 1, 10, ChatSubAgentState::Running)],
+        );
+        let first = report_by(
+            "a",
+            "e1",
+            11,
+            "Edit",
+            r#"{"file_path":"/work/limiter/note.txt"}"#,
+        );
+        let second = report_by("a", "e2", 12, "Edit", r#"{"file_path":"note.txt"}"#);
+        let current = ChatTool {
+            state: ChatToolState::Running,
+            ..report_by("a", "r1", 13, "Read", r#"{"file_path":"src/limit.rs"}"#)
+        };
+        let mut tracker = Tracker::from_snapshot(
+            &[ChatItem::Tool(second), ChatItem::Tool(current)],
+            &[record],
+        );
+        tracker.older_sub_agent_tools = vec![first];
+        let live = ChatLive {
+            sub_agents: 1,
+            ..ChatLive::idle()
+        };
+        let agent = &tracker.sub_agent_views(&chat, &live)[0];
+        assert_eq!(agent.current_step.as_deref(), Some("Reading src/limit.rs"));
+        assert_eq!(agent.steps_count, 3);
+        assert_eq!(agent.files_changed, 1);
+        assert_eq!(
+            serde_json::to_value(agent.usage.as_ref()).unwrap(),
+            json!({"total_tokens": 731})
+        );
     }
 
     #[test]

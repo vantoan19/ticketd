@@ -183,6 +183,8 @@ pub struct SubAgentSupport {
     pub reasoning: bool,
     /// It reports the model a sub-agent runs on; when false the view names the harness.
     pub model: bool,
+    /// It can report a sub-agent's token usage.
+    pub usage: bool,
     /// It reports when a sub-agent finishes.
     pub end: bool,
     /// One sub-agent can be stopped without the others, while it runs in the background
@@ -269,6 +271,7 @@ pub static CLAUDE_CODE: HarnessDescriptor = HarnessDescriptor {
         text: true,
         reasoning: true,
         model: true,
+        usage: true,
         end: true,
         stop: true,
         resume: true,
@@ -335,6 +338,7 @@ pub static CODEX: HarnessDescriptor = HarnessDescriptor {
         // A child's reasoning items are not mapped; only its messages are.
         reasoning: false,
         model: true,
+        usage: true,
         end: true,
         stop: true,
         resume: false,
@@ -415,6 +419,7 @@ pub static ANTIGRAVITY: HarnessDescriptor = HarnessDescriptor {
         text: false,
         reasoning: false,
         model: true,
+        usage: false,
         end: false,
         // `session/cancel` ends everything; there is no stop for one child.
         stop: false,
@@ -539,6 +544,7 @@ mod tests {
         // resumes the main agent by itself, so ticketd never wakes it; its commands carry
         // no per-call key.
         let claude = declared("claude-code");
+        assert!(claude.usage);
         assert_eq!(
             flags(claude),
             (true, true, true, true, true, true, true, true, false)
@@ -551,6 +557,7 @@ mod tests {
         // Codex does not say what a child was asked or its reasoning, cannot resume a lost
         // one, never resumes an idle main agent (ticketd wakes it), and names the command.
         let codex = declared("codex");
+        assert!(codex.usage);
         assert_eq!(
             flags(codex),
             (true, false, true, false, true, true, true, false, true)
@@ -564,6 +571,7 @@ mod tests {
         // nothing of its words, reasoning or end; it cannot stop one alone; the key of a
         // command is inside a JSON value.
         let antigravity = declared("antigravity");
+        assert!(!antigravity.usage);
         assert_eq!(
             flags(antigravity),
             (true, true, false, false, true, false, false, false, false)

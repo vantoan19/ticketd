@@ -207,6 +207,11 @@ pub(super) fn tool_output(text: &str, truncated: bool) -> String {
     }
 }
 
+fn sub_agent_usage(event: &Value) -> Option<Value> {
+    let total = event.pointer("/usage/total_tokens")?.as_u64()?;
+    Some(json!({"total_tokens": total}))
+}
+
 impl Session {
     pub fn active_turn(&self) -> Option<&NativeTurnId> {
         self.runtime.active_turn_id()
@@ -790,6 +795,7 @@ impl Session {
         }
         let background = event["background"].as_bool();
         let described = text(event, "description");
+        let usage = sub_agent_usage(event);
         let outcome = match text(event, "status") {
             Some("completed") => Some(SubAgentOutcome::Completed),
             Some("failed") => Some(SubAgentOutcome::Failed),
@@ -803,12 +809,13 @@ impl Session {
         if let Some(background) = background {
             agent.background = background;
         }
-        if background.is_some() || described.is_some() {
+        if background.is_some() || described.is_some() || usage.is_some() {
             events.push(EventKind::SubAgentUpdated {
                 sub_agent: NativeSubAgentId::new(task),
                 run: text(event, "run_id").map(str::to_owned),
                 background,
-                native: described.map(|description| json!({ "description": description })),
+                native: (described.is_some() || usage.is_some())
+                    .then(|| json!({"description": described, "usage": usage})),
             });
         }
         if let Some(outcome) = outcome
@@ -849,6 +856,14 @@ impl Session {
         };
         let current = run.is_none() || agent.run.is_none() || agent.run == run;
         if current {
+            if let Some(usage) = sub_agent_usage(event) {
+                events.push(EventKind::SubAgentUpdated {
+                    sub_agent: NativeSubAgentId::new(task),
+                    run: run.clone(),
+                    background: None,
+                    native: Some(json!({"usage": usage})),
+                });
+            }
             // The last to finish while no turn runs is the one the turn Claude Code starts
             // by itself follows.
             let finished_at_rest = agent.running
@@ -1403,8 +1418,8 @@ pub(super) fn denials(event: &Value) -> Vec<String> {
     said
 }
 
-/// The tool's input with the lines its result said it added and removed, kept as
-/// `ticketd_lines` so the step row can show them; unchanged when it said none.
+/// The tool's input with the lines its result said it added and removed, and the
+/// complete patch when small enough to retain.
 fn with_line_counts(title: &str, detail: &ProviderDetail, outcome: &Value) -> ProviderDetail {
     let count = |key: &str| outcome[key].as_u64();
     let (Some("file"), Some(added), Some(removed)) = (
@@ -1421,6 +1436,12 @@ fn with_line_counts(title: &str, detail: &ProviderDetail, outcome: &Value) -> Pr
         "ticketd_lines".to_owned(),
         json!({ "added": added, "removed": removed }),
     );
+    if let (Some(path), Some(patch)) = (text(outcome, "path"), text(outcome, "patch")) {
+        input.insert(
+            "ticketd_patch".to_owned(),
+            json!({"path": path, "diff": patch}),
+        );
+    }
     tool_detail(title, detail.kind(), &Value::Object(input))
 }
 
@@ -1441,9 +1462,12 @@ fn tool_detail(title: &str, kind: &str, input: &Value) -> ProviderDetail {
         "Read" => &["file_path", "offset", "limit"],
         "LS" => &["path"],
         "Grep" | "Glob" => &["pattern", "path", "glob"],
-        "Edit" | "MultiEdit" | "NotebookEdit" | "Write" => {
-            &["ticketd_lines", "file_path", "notebook_path"]
-        }
+        "Edit" | "MultiEdit" | "NotebookEdit" | "Write" => &[
+            "ticketd_lines",
+            "file_path",
+            "notebook_path",
+            "ticketd_patch",
+        ],
         "WebSearch" => &["query"],
         "WebFetch" => &["url"],
         _ => &[],

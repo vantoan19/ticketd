@@ -510,6 +510,15 @@ pub async fn chat_set_muted(
 }
 
 #[tauri::command]
+pub async fn chat_set_pinned(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    pinned: bool,
+) -> Outcome<()> {
+    bridge.chats.set_pinned(&chat_id, pinned).await
+}
+
+#[tauri::command]
 pub async fn chat_overview(bridge: State<'_, ChatBridge>) -> Outcome<ChatOverview<LabelDigest>> {
     overview_for_window(&bridge.chats)
 }
@@ -673,6 +682,15 @@ pub fn chat_capture_attachment(
 }
 
 #[tauri::command(async)]
+pub fn chat_attachment_preview(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    attachment_id: String,
+) -> Outcome<ticketd_core::ChatAttachmentPreview> {
+    bridge.chats.attachment_preview(&chat_id, &attachment_id)
+}
+
+#[tauri::command(async)]
 pub fn chat_export_attachment(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -742,6 +760,19 @@ pub async fn chat_remove_queued(
     }
 }
 
+#[tauri::command]
+pub async fn chat_reorder_queued(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    expected_order: Vec<String>,
+    order: Vec<String>,
+) -> Outcome<()> {
+    bridge
+        .chats
+        .reorder_queued(&chat_id, expected_order, order)
+        .await
+}
+
 #[tauri::command(async)]
 pub fn chat_check_queue_edits(
     bridge: State<'_, ChatBridge>,
@@ -788,6 +819,25 @@ pub async fn chat_change_setting(
     value: String,
 ) -> Outcome<SettingChangeView> {
     bridge.chats.change_setting(&chat_id, setting, &value).await
+}
+
+#[tauri::command(async)]
+pub fn chat_file_diff(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    path: String,
+    tool_id: Option<String>,
+) -> Outcome<ticketd_core::ChatFileDiff> {
+    bridge.chats.file_diff(&chat_id, &path, tool_id.as_deref())
+}
+
+#[tauri::command(async)]
+pub fn chat_read_local_image(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    path: String,
+) -> Outcome<String> {
+    bridge.chats.read_local_image(&chat_id, &path)
 }
 
 /// Opens a file in the Chat's folder (a step's file, or one a turn changed) in the
