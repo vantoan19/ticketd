@@ -240,16 +240,9 @@ test("a step on a path is set up and deleted where it is, and deleting an If tak
       no: [{ id: "tell", kind: "notify", text: "Failed", opens: "ticket" }],
     },
   ]);
-  const remove = async (card: string) => {
-    const actions = within(
-      button(steps, card).closest<HTMLElement>(".flow-card")!,
-    ).getByRole("button", { name: /^Actions for / });
-    await choose(actions, "Delete step");
-    fireEvent.click(
-      within(await screen.findByRole("dialog")).getByRole("button", {
-        name: "Delete",
-      }),
-    );
+  const confirmDelete = async () => {
+    const dialog = await screen.findByRole("dialog", { name: "Delete step?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
   };
 
   fireEvent.click(button(steps, "Change ticket: Add a tag"));
@@ -267,11 +260,16 @@ test("a step on a path is set up and deleted where it is, and deleting an If tak
     },
   ]);
 
-  await remove("Notify me: Failed");
+  await choose(button(steps, "Actions for Notify me: Failed"), "Delete step");
+  await confirmDelete();
   expect(saved?.steps).toMatchObject([
     { id: "passed", yes: [{ id: "send-back" }], no: [] },
   ]);
 
-  await remove(PASSED);
+  const ifCard = within(
+    button(steps, PASSED).closest<HTMLElement>(".flow-card")!,
+  );
+  fireEvent.click(ifCard.getByRole("button", { name: "Delete step…" }));
+  await confirmDelete();
   expect(saved?.steps).toEqual([]);
 });
