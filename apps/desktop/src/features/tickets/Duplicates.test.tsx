@@ -269,8 +269,7 @@ test("a ticket with no dependencies can be marked directly", async () => {
     target: { value: "T-KQ2" },
   });
   submitReview();
-  const apply = await screen.findByRole("button", { name: "Mark duplicate" });
-  expect((apply as HTMLButtonElement).disabled).toBe(false);
+  await enabled("Mark duplicate");
 });
 
 test("reviews separate dependency changes for an existing endpoint", async () => {
