@@ -17,9 +17,13 @@ const { values } = parseArgs({
   },
 });
 const width = Number(values.width);
+const narrow = width <= 480;
 const browserType = { chromium, webkit }[values.browser];
 assert(browserType, "Choose chromium or webkit");
-assert([1280, 480].includes(width), "Choose a 1280px or 480px viewport");
+assert(
+  [1280, 480, 390].includes(width),
+  "Choose a 1280px, 480px or 390px viewport",
+);
 
 const named = (scope, role, name) =>
   scope.getByRole(role, { name, exact: true });
@@ -247,7 +251,7 @@ async function fontSmoothing(locator) {
 }
 
 async function settings(page, section) {
-  if (width === 480) {
+  if (narrow) {
     await page.getByRole("button", { name: /, Settings sections/ }).click();
   }
   const nav = named(page, "navigation", "Settings sections");
@@ -311,7 +315,7 @@ async function instructionsLayout(page, guideRowHeight) {
 }
 
 async function openNavigation(page) {
-  if (width === 480)
+  if (narrow)
     await page.getByRole("button", { name: /^Open navigation/ }).click();
 }
 
@@ -577,6 +581,7 @@ async function currentInstructions(page, capture, release) {
     topic,
     "Attach before and after screenshots for UI changes.",
   ).waitFor();
+  await assertCaptureGuidance(topic);
   await capture("I-Topic-new");
   await editor(page, "Instructions");
   await text(
@@ -622,13 +627,13 @@ async function documentsAndChat(page, capture) {
   await capture("I-Documents");
   await dot(meta);
 
-  if (width === 480) await button(page, "Back to Documents").click();
+  if (narrow) await button(page, "Back to Documents").click();
   await openNavigation(page);
   await page
     .getByRole("navigation", { name: "Workspace views" })
     .getByRole("button", { name: /^Chats\b/ })
     .click();
-  if (width === 480) await button(page, "New Chat").click();
+  if (narrow) await button(page, "New Chat").click();
   const guideChip = button(page, "Guide: Everyday workflow");
   await guideChip.click();
   const popup = named(page, "dialog", "Workflow guide");
@@ -658,7 +663,7 @@ async function documentsAndChat(page, capture) {
   await button(popup, "Close").click();
   await popup.waitFor({ state: "hidden" });
 
-  if (width === 480) await button(page, "Back to Chats").click();
+  if (narrow) await button(page, "Back to Chats").click();
   await page
     .getByRole("button", { name: /^The session expires while/ })
     .click();
@@ -675,6 +680,36 @@ async function documentsAndChat(page, capture) {
   const folder = actions.findIndex((label) => label.startsWith("Open in "));
   assert(folder >= 0);
   assert.equal(actions[folder + 1], "Open guide");
+}
+
+async function assertCaptureGuidance(topic) {
+  const sourceControl = button(topic, "Edit Markdown source");
+  await sourceControl.waitFor();
+  await topic.page().evaluate(() => document.fonts.ready);
+  const title = await box(heading(topic, "Instructions"));
+  const guidance = text(topic, "Start writing. We’ll save as you go.");
+  const bounds = await box(guidance);
+  assert(
+    title.x + title.width <= bounds.x || title.y + title.height <= bounds.y,
+    "The Instructions heading and save guidance do not overlap",
+  );
+  const source = await box(sourceControl);
+  assert(
+    bounds.x + bounds.width <= source.x,
+    "The guidance fits before the editor controls",
+  );
+  assert(
+    await guidance.evaluate((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const text = range.getBoundingClientRect();
+      const bounds = node.getBoundingClientRect();
+      return (
+        text.width > 0 && text.left >= bounds.left && text.right <= bounds.right
+      );
+    }),
+    "The complete save guidance fits inside its visible bounds",
+  );
 }
 
 async function projectInstructions(page, capture) {
@@ -698,6 +733,7 @@ async function projectInstructions(page, capture) {
 
   await button(page, "Add instructions for updates").click();
   const topic = await editor(page, "Instructions");
+  await assertCaptureGuidance(topic);
   await heading(topic, "Instructions for updates").waitFor();
   await named(topic, "radio", "Add to Workspace").waitFor();
   const placeholder = topic.locator(
@@ -717,7 +753,7 @@ async function projectInstructions(page, capture) {
   await button(topic, "Close").click();
   await topic.waitFor({ state: "hidden" });
 
-  if (width === 480)
+  if (narrow)
     await page.getByRole("button", { name: /, Settings sections/ }).click();
   await button(page, "Back to tickets").click();
   await openNavigation(page);
@@ -731,6 +767,14 @@ async function projectInstructions(page, capture) {
     "Link the public issue URL before starting.",
   ).waitFor();
   await capture("Project-Active");
+  await button(instructions, "Add instructions for plans").click();
+  const projectTopic = await editor(page, "Instructions");
+  await heading(projectTopic, "Instructions for plans").waitFor();
+  await assertCaptureGuidance(projectTopic);
+  await capture("Project-Topic-editor-from-Projects");
+  await button(projectTopic, "Close").click();
+  await projectTopic.waitFor({ state: "hidden" });
+
   await named(page, "radio", "Archived").click();
   await named(page, "list", "Projects")
     .getByRole("button", { name: /^Legacy API/ })
@@ -759,13 +803,13 @@ async function projectInstructions(page, capture) {
   await button(review, "Later").click();
   await review.waitFor({ state: "hidden" });
 
-  if (width === 480) await button(page, "Back to Documents").click();
+  if (narrow) await button(page, "Back to Documents").click();
   await openNavigation(page);
   await page
     .getByRole("navigation", { name: "Workspace views" })
     .getByRole("button", { name: /^Chats\b/ })
     .click();
-  if (width === 480) await button(page, "New Chat").click();
+  if (narrow) await button(page, "New Chat").click();
   await button(page, "Link a record").click();
   await page.getByRole("option", { name: /Billing/ }).click();
   await button(page, "Guide: None · Billing").click();

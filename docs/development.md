@@ -134,6 +134,7 @@ cover the commands and agent context shown in the explanatory design boards.
 npm exec -- playwright install chromium
 npm run test:visual
 npm run test:visual -- --width 480
+npm run test:visual -- --width 390
 ```
 
 Use `npm exec -- playwright install webkit` and

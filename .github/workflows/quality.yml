@@ -254,6 +254,8 @@ jobs:
           chromium: true
       - name: Check Instructions layout in light and dark
         run: npm run test:visual -- --output target/instructions-visual
+      - name: Check Instructions layout at 390px
+        run: npm run test:visual -- --width 390 --output target/instructions-visual
       - name: Keep the browser captures
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
