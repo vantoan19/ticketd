@@ -14,6 +14,17 @@
   padding: 10px 16px;
 }
 
+.ui-popover-footer[data-variant="actions"] [data-size="icon-compact"] svg {
+  width: 14px;
+  height: 14px;
+}
+
+[data-slot="popover-content"]
+  > [data-slot="popover-body"]
+  + [data-slot="popover-body"] {
+  box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+
 .ui-button.ui-button-popover-row {
   width: 100%;
   min-height: 36px;

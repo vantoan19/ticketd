@@ -1,12 +1,15 @@
 import { useReminderTime } from "./use-reminder-time";
 import "./properties.css";
 import { useRef, useState, type ReactNode } from "react";
+import { BellOff, CalendarClock, Clock, Folder, Layers, X } from "lucide-react";
 import { ChoiceList, type Choice } from "@/components/ui/choice-list";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
   PopoverAnchor,
+  PopoverBody,
   PopoverContent,
+  PopoverFooter,
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { useTicketCommands } from "@/app/use-ticket-commands";
@@ -97,6 +100,21 @@ export function TicketCommandPicker({
                 .filter((option) => option.selected)
                 .map((option) => option.value)
             : undefined;
+  const actionError = actions.error && (
+    <div className="ticket-command-custom">
+      <span role="alert">{actions.error}</span>
+      {actions.retry && (
+        <Button
+          variant="link"
+          size="xs"
+          disabled={actions.pending || actions.blocked}
+          onClick={actions.retry}
+        >
+          Retry
+        </Button>
+      )}
+    </div>
+  );
   return (
     <>
       <Popover open={open} onOpenChange={setOpen}>
@@ -115,7 +133,7 @@ export function TicketCommandPicker({
           )}
         </span>
         <PopoverContent
-          variant="constrained-list"
+          variant={custom ? "form-footer" : "constrained-list"}
           data-pin-search={scope === "Tags" || undefined}
           align="start"
           aria-label={`${scope} choices`}
@@ -137,43 +155,68 @@ export function TicketCommandPicker({
             {scope} of {ticket.reference}
           </span>
           {custom ? (
-            <div className="ticket-command-custom">
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => setCustom(false)}
-              >
-                Back to reminders
-              </Button>
-              <ReminderDateTime
-                reference={ticket.reference}
-                draft={draft}
-                occurrence={occurrence}
-                pending={actions.pending || actions.blocked}
-                past={time.past}
-                onDraft={(value) => {
-                  setDraft(value);
-                  setOccurrence("");
-                }}
-                onOccurrence={setOccurrence}
-              />
-              <Button
-                size="sm"
-                disabled={
-                  actions.pending ||
-                  actions.blocked ||
-                  time.past ||
-                  instants.length === 0 ||
-                  (instants.length > 1 && !occurrence)
+            <>
+              <PopoverBody>
+                <div className="grid gap-3">
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="ghost"
+                    onClick={() => setCustom(false)}
+                  >
+                    Back to reminders
+                  </Button>
+                  <ReminderDateTime
+                    reference={ticket.reference}
+                    draft={draft}
+                    occurrence={occurrence}
+                    pending={actions.pending || actions.blocked}
+                    past={time.past}
+                    onDraft={(value) => {
+                      setDraft(value);
+                      setOccurrence("");
+                    }}
+                    onOccurrence={setOccurrence}
+                  />
+                  {actionError}
+                </div>
+              </PopoverBody>
+              <PopoverFooter
+                leading={
+                  actions.due ? (
+                    <Button
+                      type="button"
+                      size="compact"
+                      variant="ghost"
+                      disabled={actions.pending || actions.blocked}
+                      onClick={() => void actions.apply("dismiss")}
+                    >
+                      Dismiss reminder
+                    </Button>
+                  ) : undefined
                 }
-                onClick={() => {
-                  const selected = time.selectForSubmit();
-                  if (selected) void actions.apply("custom", false, selected);
-                }}
-              >
-                Set reminder
-              </Button>
-            </div>
+                trailing={
+                  <Button
+                    type="button"
+                    size="compact"
+                    disabled={
+                      actions.pending ||
+                      actions.blocked ||
+                      time.past ||
+                      instants.length === 0 ||
+                      (instants.length > 1 && !occurrence)
+                    }
+                    onClick={() => {
+                      const selected = time.selectForSubmit();
+                      if (selected)
+                        void actions.apply("custom", false, selected);
+                    }}
+                  >
+                    Set reminder
+                  </Button>
+                }
+              />
+            </>
           ) : (
             <TicketPropertyChoices
               scope={scope}
@@ -183,6 +226,32 @@ export function TicketCommandPicker({
                 ...option,
                 ...(scope === "Status" && {
                   icon: <StatusIcon status={option.value} decorative />,
+                }),
+                ...(scope === "Project" && {
+                  icon:
+                    option.value === "" ? (
+                      <X aria-hidden="true" />
+                    ) : (
+                      <Folder aria-hidden="true" />
+                    ),
+                }),
+                ...(scope === "Plan" && {
+                  icon:
+                    option.value === "" ? (
+                      <X aria-hidden="true" />
+                    ) : (
+                      <Layers aria-hidden="true" />
+                    ),
+                }),
+                ...(scope === "Reminder" && {
+                  icon:
+                    option.value === "custom" ? (
+                      <CalendarClock aria-hidden="true" />
+                    ) : option.value === "dismiss" ? (
+                      <BellOff aria-hidden="true" />
+                    ) : (
+                      <Clock aria-hidden="true" />
+                    ),
                 }),
                 ...(option.change && {
                   icon: (
@@ -211,21 +280,7 @@ export function TicketCommandPicker({
               })}
             />
           )}
-          {actions.error && (
-            <div className="ticket-command-custom">
-              <span role="alert">{actions.error}</span>
-              {actions.retry && (
-                <Button
-                  variant="link"
-                  size="xs"
-                  disabled={actions.pending || actions.blocked}
-                  onClick={actions.retry}
-                >
-                  Retry
-                </Button>
-              )}
-            </div>
-          )}
+          {!custom && actionError}
         </PopoverContent>
       </Popover>
       {actions.duplicate && (
@@ -278,6 +333,12 @@ export function TicketPropertyChoices({
   onCreate?: (value: string) => void;
 }) {
   const clear = options.find((option) => option.value === "");
+  const fallbackIcon =
+    scope === "Project" ? (
+      <Folder aria-hidden="true" />
+    ) : scope === "Plan" ? (
+      <Layers aria-hidden="true" />
+    ) : undefined;
   return (
     <ChoiceList
       label={`${scope} choices`}
@@ -291,9 +352,16 @@ export function TicketPropertyChoices({
         .filter((option) => option.value !== "")
         .map((option) => ({
           ...option,
+          ...(!option.icon && fallbackIcon && { icon: fallbackIcon }),
           disabled: disabled || (option.disabled ?? false),
         }))}
-      {...(clear && { clear: { ...clear, disabled } })}
+      {...(clear && {
+        clear: {
+          ...clear,
+          ...(!clear.icon && { icon: <X aria-hidden="true" /> }),
+          disabled,
+        },
+      })}
       {...(onCreate && { create: onCreate })}
       onSelect={onSelect}
     />

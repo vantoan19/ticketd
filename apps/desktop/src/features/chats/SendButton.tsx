@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
-import { shortcutLabel } from "@/lib/shortcuts";
+import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import type { ComposerControls } from "@/features/chats/model";
 
 const WORD = { send: "Send", steer: "Steer", queue: "Queue" } as const;
@@ -74,7 +74,11 @@ export function SendButton({
             </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem disabled={busy || !enabled} onSelect={onSteer}>
+            <DropdownMenuItem
+              disabled={busy || !enabled}
+              onSelect={onSteer}
+              aria-keyshortcuts={ariaKeyShortcuts("chat-send")}
+            >
               <CornerUpRight aria-hidden />
               <span className="chat-send-item">
                 Steer now
@@ -84,7 +88,11 @@ export function SendButton({
                 {shortcutLabel("chat-send")}
               </DropdownMenuShortcut>
             </DropdownMenuItem>
-            <DropdownMenuItem disabled={busy || !queues} onSelect={onQueue}>
+            <DropdownMenuItem
+              disabled={busy || !queues}
+              onSelect={onQueue}
+              aria-keyshortcuts={ariaKeyShortcuts("chat-queue")}
+            >
               <ListPlus aria-hidden />
               <span className="chat-send-item">Queue</span>
               <DropdownMenuShortcut>{chord}</DropdownMenuShortcut>

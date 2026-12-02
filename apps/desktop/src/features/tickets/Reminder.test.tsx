@@ -265,3 +265,55 @@ test("legacy custom reminder refuses a past time and rechecks expiry before savi
     view.unmount();
   }
 });
+
+test("places reminder actions in an F2 PopoverFooter with dismiss left and primary right", async () => {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const bridge = vi.mocked(invoke);
+  bridge.mockReset();
+  bridge.mockImplementation(async (command) => {
+    if (command === "reminder") return "2030-01-01T00:00:00Z";
+  });
+  const view = render(reminderOf("T-KQ8"));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Manage reminder, scheduled/ }),
+  );
+  await screen.findByText(/Scheduled for/);
+
+  const footer = document.querySelector('[data-slot="popover-footer"]');
+  expect(footer?.getAttribute("data-variant")).toBe("actions");
+  const leading = footer?.querySelector('[data-slot="popover-footer-leading"]');
+  const trailing = footer?.querySelector(
+    '[data-slot="popover-footer-trailing"]',
+  );
+  expect(
+    leading?.contains(screen.getByRole("button", { name: "Dismiss reminder" })),
+  ).toBe(true);
+  expect(
+    trailing?.contains(screen.getByRole("button", { name: "Snooze 1 hour" })),
+  ).toBe(true);
+
+  // Opening Custom on an already-scheduled reminder splits 2 utilities left + 1 primary right.
+  fireEvent.click(await screen.findByRole("option", { name: "Custom…" }));
+  const leadingCustom = footer?.querySelector(
+    '[data-slot="popover-footer-leading"]',
+  );
+  const trailingCustom = footer?.querySelector(
+    '[data-slot="popover-footer-trailing"]',
+  );
+  expect(
+    leadingCustom?.contains(
+      screen.getByRole("button", { name: "Dismiss reminder" }),
+    ),
+  ).toBe(true);
+  expect(
+    leadingCustom?.contains(
+      screen.getByRole("button", { name: "Snooze 1 hour" }),
+    ),
+  ).toBe(true);
+  expect(
+    trailingCustom?.contains(
+      screen.getByRole("button", { name: "Reschedule" }),
+    ),
+  ).toBe(true);
+  view.unmount();
+});

@@ -47,6 +47,12 @@ export const StatusLineContext = createContext<StatusLineRegionValue | null>(
   null,
 );
 
+/** The window-wide prompt that pane outcomes may have to clear. */
+export const StatusLineClearanceContext = createContext<{
+  prompt: HTMLElement | null;
+  setPrompt: (element: HTMLElement | null) => void;
+} | null>(null);
+
 const ignore: StatusLine = { show: () => undefined, dismiss: () => undefined };
 
 /**

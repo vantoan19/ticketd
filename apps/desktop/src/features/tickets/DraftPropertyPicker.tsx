@@ -9,8 +9,9 @@ import {
 import type { Choice } from "@/components/ui/choice-list";
 import { TicketPropertyChoices } from "./TicketCommandPicker";
 import { client } from "@/lib/api/client";
-import { Ban } from "lucide-react";
+import { Ban, Circle } from "lucide-react";
 import { FailureState } from "@/components/ui/failure-alert";
+import { StatusIcon } from "./StatusIcon";
 import {
   describeFailure,
   type FailureDescription,
@@ -196,6 +197,7 @@ export function DraftBlockerPicker({
             value: ticket.reference,
             reference: ticket.reference,
             label: ticket.title,
+            icon: <StatusIcon status={ticket.status} decorative />,
           })),
         ...values
           .filter(
@@ -208,6 +210,7 @@ export function DraftBlockerPicker({
             value,
             reference: value,
             label: "Selected blocker",
+            icon: <Circle aria-hidden="true" />,
           })),
       ]}
       onSelect={(value) =>

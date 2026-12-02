@@ -1233,7 +1233,7 @@ body:has([data-slot="dialog-overlay"])
   letter-spacing: var(--text-doc-title-tracking);
   text-wrap: balance;
 }
-/* A choice list's search row (P3): 32px, a hairline under it. */
+/* A choice list's search row (P3): 36px, a hairline under it. */
 /* The row highlight's Glide sits under the rows, inside the list, and fills
    with the highlight colour (row-highlight.tsx). */
 [data-slot="command-list"] {
@@ -1294,13 +1294,14 @@ body:has([data-slot="dialog-overlay"])
   margin-top: 3px;
 }
 [data-slot="command-input-wrapper"] {
-  height: 32px;
+  flex-shrink: 0;
+  height: 36px;
   padding-inline: 8px;
   border: 0;
   box-shadow: 0 1px var(--group-hairline);
 }
 [data-slot="command-input"] {
-  height: 32px;
+  height: 36px;
   background: transparent;
   box-shadow: none;
 }
@@ -2865,12 +2866,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   line-height: var(--text-ticket-title-line);
   letter-spacing: var(--text-ticket-title-tracking);
   text-wrap: balance;
-}
-.reminder-popover {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  width: min(360px, calc(100vw - 32px));
 }
 .split-handle {
   cursor: col-resize;
@@ -4977,7 +4972,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   height: 28px;
 }
 .ui-button-attention svg {
-  color: var(--status-blocked);
+  color: var(--icon-caution);
 }
 /* The slot opens by height (Expand). The 40px is held by a block inside the
    Expand body, not by the body's own min-height, which would start the track
@@ -4998,16 +4993,26 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
     filter: blur(var(--motion-blur-in));
   }
 }
+.ui-popover[data-variant="workspace"]:not(:has([data-slot="workspace-band"])) {
+  padding: 16px;
+}
 .ui-popover[data-variant="workspace"] .workspace-band {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
   height: auto;
-  flex-wrap: wrap;
   padding: 0;
   background: transparent;
   box-shadow: none;
 }
 .ui-popover[data-variant="workspace"] .workspace-band-message {
-  flex-basis: 100%;
   align-items: flex-start;
+}
+.ui-popover[data-variant="workspace"]
+  .workspace-band-message
+  > [data-slot="status-dot"] {
+  margin-top: 5px;
 }
 .ui-popover[data-variant="workspace"]
   .workspace-band-message

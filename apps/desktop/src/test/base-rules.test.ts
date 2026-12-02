@@ -156,6 +156,46 @@ it("PopoverFooter uses the transparent F2 Edge-to-Edge Hairline contract for act
   expect(actions?.body).toContain("padding: 10px 16px");
 });
 
+it("searchable picker inputs use a 36px hairline-separated search row while the palette stays 56px", () => {
+  const wrapper = rules.find((rule) =>
+    rule.selectors.includes('[data-slot="command-input-wrapper"]'),
+  );
+  expect(wrapper?.body).toContain("height: 36px");
+  expect(wrapper?.body).toContain("box-shadow: 0 1px var(--group-hairline)");
+
+  const input = rules.find((rule) =>
+    rule.selectors.includes('[data-slot="command-input"]'),
+  );
+  expect(input?.body).toContain("height: 36px");
+
+  const paletteWrapper = rules.find((rule) =>
+    rule.selectors.includes(
+      '[data-variant="palette"] [data-slot="command-input-wrapper"]',
+    ),
+  );
+  expect(paletteWrapper?.body).toContain("height: 56px");
+});
+
+it("FloatingPromptCard uses the elevated popover surface tokens", () => {
+  const promptCss = readFileSync(
+    join(__dirname, "..", "components", "ui", "floating-prompt-card.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  const promptRules = [...promptCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
+    (match) => ({
+      selectors: selectorList(match[1] ?? ""),
+      body: match[2] ?? "",
+    }),
+  );
+
+  const card = promptRules.find((rule) =>
+    rule.selectors.includes(".ui-floating-prompt-card"),
+  );
+  expect(card?.body).toContain("background: var(--popover)");
+  expect(card?.body).toContain("border-radius: var(--radius-panel)");
+  expect(card?.body).toContain("box-shadow: var(--shadow-modal)");
+});
+
 it("DialogShell uses the transparent F2 Edge-to-Edge Hairline footer and 1px compact header hairline", () => {
   const footer = rules.find((rule) =>
     rule.selectors.includes(".dialog-shell-footer"),

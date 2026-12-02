@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
@@ -842,7 +843,31 @@ it("shows readable linked context and opens a Document referenced in its passage
     screen.queryByRole("textbox", { name: "New ticket title" }),
   ).toBeNull();
   await choose("Create ticket from this");
-  expect(await screen.findByLabelText("New ticket title")).toBeTruthy();
+  const titleInput = await screen.findByLabelText("New ticket title");
+  expect(titleInput).toBeTruthy();
+  const popover = screen.getByRole("dialog", {
+    name: "Create ticket from this",
+  });
+  const footer = popover.querySelector('[data-slot="popover-footer"]');
+  expect(footer?.getAttribute("data-variant")).toBe("actions");
+  expect(
+    footer
+      ?.querySelector('[data-slot="popover-footer-trailing"]')
+      ?.contains(
+        within(popover).getByRole("button", { name: "Create ticket" }),
+      ),
+  ).toBe(true);
+  fireEvent.change(titleInput, { target: { value: "Follow up" } });
+  const clear = within(popover).getByRole("button", { name: "Clear" });
+  expect(
+    footer
+      ?.querySelector('[data-slot="popover-footer-leading"]')
+      ?.contains(clear),
+  ).toBe(true);
+  clear.focus();
+  fireEvent.click(clear);
+  expect((titleInput as HTMLInputElement).value).toBe("");
+  expect(document.activeElement).toBe(titleInput);
 });
 
 it("lists each connected item once, and keeps a Plan with no passage out of the mentions", async () => {
