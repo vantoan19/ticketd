@@ -549,22 +549,23 @@ test("an Automation synced from another desktop is off here until it is turned o
   ).toBe("true");
 });
 
-test("an agent used by a step cannot be deleted, and its menu names the Automation", async () => {
+test("an agent used by a step cannot be deleted, and its Delete button names the Automation", async () => {
   agents = [{ ...TRIAGE, used_by: ["Triage new tickets"] }];
   await open();
   await selectAutomationView("Agents");
   fireEvent.click(await screen.findByRole("button", { name: /Triage/ }));
-  await screen.findByRole("region", { name: "Triage" });
+  const form = await screen.findByRole("region", { name: "Triage" });
 
-  fireEvent.keyDown(screen.getByRole("button", { name: "Agent actions" }), {
-    key: "Enter",
-  });
-
-  const item = await screen.findByRole("menuitem", { name: /Delete/ });
-  expect(item.getAttribute("aria-disabled")).toBe("true");
-  expect(item.textContent).toContain(
+  expect(
+    within(form).queryByRole("button", { name: "Agent actions" }),
+  ).toBeNull();
+  const button = within(form).getByRole("button", { name: "Delete…" });
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(button.getAttribute("aria-description")).toBe(
     "Used by Triage new tickets. Change that step first.",
   );
+  fireEvent.click(button);
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 const TRIAGE_TAGGED = automation({

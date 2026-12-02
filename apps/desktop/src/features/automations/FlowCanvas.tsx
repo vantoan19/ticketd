@@ -26,8 +26,10 @@ import {
   Bot,
   CalendarClock,
   CircleDot,
+  CircleMinus,
   CirclePlus,
   Ellipsis,
+  GitBranchPlus,
   MessageSquare,
   Pencil,
   Play,
@@ -35,6 +37,7 @@ import {
   Split,
   SquarePen,
   Tag,
+  Trash2,
 } from "lucide-react";
 import "@xyflow/react/dist/style.css";
 import {
@@ -43,6 +46,7 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
@@ -359,7 +363,20 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
               </TriggerMenu>
             </span>
           )}
-          {card.menu === "step" && (
+          {card.menu === "step" && failureSteps === undefined && (
+            <span className="flow-card-menu nodrag nopan">
+              <IconButton
+                label="Delete step…"
+                shortcut="Delete"
+                aria-keyshortcuts="Delete"
+                variant="destructive"
+                onClick={() => onDeleteStep(card.id)}
+              >
+                <Trash2 aria-hidden="true" />
+              </IconButton>
+            </span>
+          )}
+          {card.menu === "step" && failureSteps !== undefined && (
             <span className="flow-card-menu nodrag nopan">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -373,6 +390,7 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
                       className="items-start whitespace-normal"
                       onSelect={() => onSetFailurePath(card.id, true)}
                     >
+                      <GitBranchPlus aria-hidden="true" />
                       <span className="flow-menu-item-text">
                         Add failure path
                         <small>Steps that run only if this step fails</small>
@@ -381,20 +399,26 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
                   )}
                   {typeof failureSteps === "number" && (
                     <DropdownMenuItem
+                      variant={failureSteps > 0 ? "destructive" : "default"}
                       onSelect={() => onSetFailurePath(card.id, false)}
                     >
+                      <CircleMinus aria-hidden="true" />
                       {/* It asks first when steps would go with the path. */}
                       {failureSteps > 0
                         ? "Remove failure path…"
                         : "Remove failure path"}
                     </DropdownMenuItem>
                   )}
-                  {failureSteps !== undefined && <DropdownMenuSeparator />}
+                  {!failureSteps && <DropdownMenuSeparator />}
                   <DropdownMenuItem
                     variant="destructive"
+                    aria-label="Delete step…"
+                    aria-keyshortcuts="Delete"
                     onSelect={() => onDeleteStep(card.id)}
                   >
+                    <Trash2 aria-hidden="true" />
                     Delete step…
+                    <DropdownMenuShortcut>Delete</DropdownMenuShortcut>
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>

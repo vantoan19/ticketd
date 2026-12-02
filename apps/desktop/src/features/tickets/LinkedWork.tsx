@@ -9,7 +9,7 @@ import {
   type Ref,
 } from "react";
 import { Progress } from "@/components/ui/progress";
-import { MoreHorizontal, X } from "lucide-react";
+import { MoreHorizontal, Unlink, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import {
@@ -123,13 +123,20 @@ function BlockingSubticketActions({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuGroup>
-          <DropdownMenuItem disabled={disabled} onSelect={() => onRemove(row)}>
+          <DropdownMenuItem
+            variant="destructive"
+            disabled={disabled}
+            onSelect={() => onRemove(row)}
+          >
+            <Unlink aria-hidden="true" />
             Remove subticket
           </DropdownMenuItem>
           <DropdownMenuItem
+            variant="destructive"
             disabled={disabled}
             onSelect={() => onRemove(blocker)}
           >
+            <Unlink aria-hidden="true" />
             Remove blocker
           </DropdownMenuItem>
         </DropdownMenuGroup>

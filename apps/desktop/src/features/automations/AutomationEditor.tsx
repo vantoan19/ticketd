@@ -5,11 +5,14 @@ import {
   ArrowLeft,
   Bell,
   Bot,
+  Copy,
   Ellipsis,
   Maximize2,
   Minimize2,
+  Pencil,
   Split,
   SquarePen,
+  Trash2,
   X,
 } from "lucide-react";
 import {
@@ -644,9 +647,11 @@ export function AutomationEditor({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" aria-label="Automation actions">
               <DropdownMenuItem onSelect={() => setRenaming(draft.name)}>
+                <Pencil aria-hidden="true" />
                 Rename…
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={onDuplicate}>
+                <Copy aria-hidden="true" />
                 Duplicate
               </DropdownMenuItem>
               <DropdownMenuSeparator />
@@ -655,6 +660,7 @@ export function AutomationEditor({
                 // Deleting ends its runs in progress, so the dialog says so.
                 onSelect={() => void activeRuns().then(setDeleting, onFail)}
               >
+                <Trash2 aria-hidden="true" />
                 Delete…
               </DropdownMenuItem>
             </DropdownMenuContent>
