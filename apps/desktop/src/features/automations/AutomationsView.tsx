@@ -515,17 +515,26 @@ export function AutomationsView({
                     setExpanded(false);
                   }}
                 >
-                  {Object.entries(TAB_NAMES).map(([value, { title }]) => (
-                    <DropdownMenuRadioItem key={value} value={value}>
-                      {title}
-                      {value === "runs" && needsYou && (
-                        <>
-                          <StatusDot tone="attention" size={6} />
-                          <span className="sr-only">, a run needs you</span>
-                        </>
-                      )}
-                    </DropdownMenuRadioItem>
-                  ))}
+                  {Object.entries(TAB_NAMES).map(([value, { title }]) => {
+                    const Icon =
+                      value === "agents"
+                        ? Bot
+                        : value === "runs"
+                          ? History
+                          : Workflow;
+                    return (
+                      <DropdownMenuRadioItem key={value} value={value}>
+                        <Icon aria-hidden="true" />
+                        {title}
+                        {value === "runs" && needsYou && (
+                          <>
+                            <StatusDot tone="attention" size={6} />
+                            <span className="sr-only">, a run needs you</span>
+                          </>
+                        )}
+                      </DropdownMenuRadioItem>
+                    );
+                  })}
                 </DropdownMenuRadioGroup>
               </DropdownMenuContent>
             </DropdownMenu>

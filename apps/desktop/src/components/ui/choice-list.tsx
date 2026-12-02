@@ -16,7 +16,7 @@ export type Choice = {
   value: string;
   /** The words; also what the search matches. */
   label: string;
-  /** A 16px icon. Give every row of a list one, or none. */
+  /** A 14px icon. Give every row of a list one, or none. */
   icon?: ReactNode;
   /** A mono reference before the label (T-FV10). */
   reference?: string;
@@ -63,9 +63,9 @@ function groupChoices(choices: Choice[]): ChoiceGroup[] {
 
 /**
  * The one choice-list anatomy (DESIGN.md section 11, P3) for every searchable
- * list in a popover or a dialog: an optional 32px search row, 32px rows (36px
+ * list in a popover or a dialog: an optional 36px search row, 32px rows (36px
  * with `size="tall"` for ticket and record pickers) of [icon] [reference]
- * label · meta · trailing check, a quiet "No matches" row, and an optional
+ * label · meta · trailing 14px check, a quiet "No matches" row, and an optional
  * "Create “x”" last row.
  *
  * - `selected`: the current value (single choice) or values (multi, such as
@@ -167,11 +167,16 @@ export function ChoiceList({
       {marks && (
         <CheckIcon
           aria-hidden="true"
-          className={chosen(choice.value) ? "text-foreground" : "invisible"}
+          className={
+            chosen(choice.value)
+              ? "size-3.5 text-foreground"
+              : "invisible size-3.5"
+          }
         />
       )}
     </CommandItem>
   );
+  const visibleSets = sets.filter((set) => set.choices.length > 0);
   const current = typeof selected === "string" ? selected : undefined;
   return (
     <Command
@@ -218,19 +223,19 @@ export function ChoiceList({
             {typeof empty === "function" ? empty(typed) : empty}
           </CommandEmpty>
         )}
-        {sets.map((set, index) =>
-          set.choices.length === 0 ? null : (
-            <Fragment key={set.id ?? set.heading ?? index}>
-              {set.separator && index > 0 && <CommandSeparator />}
-              <CommandGroup
-                {...(set.heading && { heading: set.heading })}
-                {...(set.id && { value: set.id })}
-              >
-                {set.choices.map(row)}
-              </CommandGroup>
-            </Fragment>
-          ),
-        )}
+        {visibleSets.map((set, index) => (
+          <Fragment key={set.id ?? set.heading ?? index}>
+            {(set.separator ?? Boolean(set.heading)) && index > 0 && (
+              <CommandSeparator />
+            )}
+            <CommandGroup
+              {...(set.heading && { heading: set.heading })}
+              {...(set.id && { value: set.id })}
+            >
+              {set.choices.map(row)}
+            </CommandGroup>
+          </Fragment>
+        ))}
         {create && typed && !exists && (canCreate?.(typed) ?? true) && (
           <CommandGroup forceMount>
             <CommandItem
@@ -246,7 +251,7 @@ export function ChoiceList({
         )}
         {clear && (
           <>
-            <CommandSeparator />
+            {visibleSets.length > 0 && <CommandSeparator />}
             <CommandGroup>{row(clear)}</CommandGroup>
           </>
         )}

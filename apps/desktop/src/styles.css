@@ -1224,7 +1224,7 @@ body:has([data-slot="dialog-overlay"])
   letter-spacing: var(--text-doc-title-tracking);
   text-wrap: balance;
 }
-/* A choice list's search row (P3): 32px, a hairline under it. */
+/* A choice list's search row (P3): 36px, a hairline under it. */
 /* The row highlight's Glide sits under the rows, inside the list, and fills
    with the highlight colour (row-highlight.tsx). */
 [data-slot="command-list"] {
@@ -1234,13 +1234,13 @@ body:has([data-slot="dialog-overlay"])
   background: var(--accent);
 }
 [data-slot="command-input-wrapper"] {
-  height: 32px;
+  height: 36px;
   padding-inline: 8px;
   border: 0;
   box-shadow: 0 1px var(--group-hairline);
 }
 [data-slot="command-input"] {
-  height: 32px;
+  height: 36px;
   background: transparent;
   box-shadow: none;
 }

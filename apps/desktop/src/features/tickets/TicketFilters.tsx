@@ -543,6 +543,7 @@ function FiltersMenu(
                     checked={selected?.tag_ids.includes(tag.id) ?? false}
                     onCheckedChange={(checked) => check(tag.id, checked)}
                   >
+                    <Tag aria-hidden="true" />
                     <span className="truncate">{tag.name}</span>
                   </DropdownMenuCheckboxItem>
                 ))}
@@ -551,6 +552,7 @@ function FiltersMenu(
                   checked={selected?.include_empty ?? false}
                   onCheckedChange={(checked) => check(null, checked)}
                 >
+                  <X aria-hidden="true" />
                   <span className="truncate">
                     No {group.name.toLowerCase()}
                   </span>

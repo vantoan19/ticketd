@@ -542,7 +542,7 @@ function RecoveredCreateTicketDialog({
                   .map((project) => ({
                     value: project.id,
                     label: project.name,
-                    icon: <Folder />,
+                    icon: <Folder aria-hidden="true" />,
                   })),
                 { value: "", label: "No project" },
               ]}
@@ -563,7 +563,7 @@ function RecoveredCreateTicketDialog({
                   .map((plan) => ({
                     value: plan.id,
                     label: plan.name,
-                    icon: <Layers />,
+                    icon: <Layers aria-hidden="true" />,
                   })),
                 { value: "", label: "No Plan" },
               ]}

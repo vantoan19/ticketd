@@ -5,9 +5,12 @@ import {
   ArrowLeft,
   Bell,
   Bot,
+  CircleStop,
+  Clock,
   Ellipsis,
   Maximize2,
   Minimize2,
+  Play,
   Split,
   SquarePen,
   X,
@@ -970,7 +973,11 @@ function TurnOffMenu({
             ? "A run is in progress"
             : `${runs?.length ?? 0} runs are in progress`}
         </DropdownMenuLabel>
-        <DropdownMenuItem onSelect={onTurnOff}>
+        <DropdownMenuItem
+          className="items-start whitespace-normal"
+          onSelect={onTurnOff}
+        >
+          <Clock aria-hidden="true" className="mt-0.5" />
           <span className="flow-menu-item-text">
             <span>
               {one
@@ -984,7 +991,11 @@ function TurnOffMenu({
             </small>
           </span>
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onStopAndTurnOff}>
+        <DropdownMenuItem
+          className="items-start whitespace-normal"
+          onSelect={onStopAndTurnOff}
+        >
+          <CircleStop aria-hidden="true" className="mt-0.5 text-destructive" />
           <span className="flow-menu-item-text">
             <span>
               {one ? "Stop it and turn off" : "Stop them and turn off"}
@@ -997,7 +1008,10 @@ function TurnOffMenu({
           </span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem>Keep it on</DropdownMenuItem>
+        <DropdownMenuItem>
+          <Play aria-hidden="true" />
+          Keep it on
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

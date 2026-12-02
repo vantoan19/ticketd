@@ -329,6 +329,7 @@ export function BulkControls({
                           )
                         }
                       >
+                        <Folder aria-hidden="true" />
                         {project.name}
                       </DropdownMenuItem>
                     ))}
@@ -343,6 +344,7 @@ export function BulkControls({
                       )
                     }
                   >
+                    <X aria-hidden="true" />
                     No project
                   </DropdownMenuItem>
                 </DropdownMenuContent>
@@ -372,6 +374,7 @@ export function BulkControls({
                         )
                       }
                     >
+                      <Layers aria-hidden="true" />
                       {item.name}{" "}
                       <span className="bulk-menu-count">
                         {inPlan(item.id)} of {count}
@@ -387,6 +390,7 @@ export function BulkControls({
                       )
                     }
                   >
+                    <X aria-hidden="true" />
                     Remove from Plan
                   </DropdownMenuItem>
                 </DropdownMenuContent>
@@ -417,16 +421,18 @@ export function BulkControls({
                   {vocabulary && vocabulary.groups.length > 0 && (
                     <DropdownMenuSeparator />
                   )}
-                  {vocabulary?.groups.map((group) => (
-                    <DropdownMenuSub key={group.id}>
-                      <DropdownMenuSubTrigger>
-                        <Shapes aria-hidden="true" />
-                        {group.name}
-                      </DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent>
-                        {vocabulary.tags
-                          .filter((tag) => tag.group_id === group.id)
-                          .map((tag) => (
+                  {vocabulary?.groups.map((group) => {
+                    const groupTags = vocabulary.tags.filter(
+                      (tag) => tag.group_id === group.id,
+                    );
+                    return (
+                      <DropdownMenuSub key={group.id}>
+                        <DropdownMenuSubTrigger>
+                          <Shapes aria-hidden="true" />
+                          {group.name}
+                        </DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent>
+                          {groupTags.map((tag) => (
                             <DropdownMenuItem
                               key={tag.id}
                               onSelect={() =>
@@ -441,28 +447,31 @@ export function BulkControls({
                                 )
                               }
                             >
+                              <Tag aria-hidden="true" />
                               {tag.name}
                             </DropdownMenuItem>
                           ))}
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          onSelect={() =>
-                            organize(
-                              {
-                                set_tag_group: {
-                                  group_id: group.id,
-                                  tag_id: null,
+                          {groupTags.length > 0 && <DropdownMenuSeparator />}
+                          <DropdownMenuItem
+                            onSelect={() =>
+                              organize(
+                                {
+                                  set_tag_group: {
+                                    group_id: group.id,
+                                    tag_id: null,
+                                  },
                                 },
-                              },
-                              `Cleared ${group.name} on ${tickets(count)}`,
-                            )
-                          }
-                        >
-                          No {group.name.toLowerCase()}
-                        </DropdownMenuItem>
-                      </DropdownMenuSubContent>
-                    </DropdownMenuSub>
-                  ))}
+                                `Cleared ${group.name} on ${tickets(count)}`,
+                              )
+                            }
+                          >
+                            <X aria-hidden="true" />
+                            No {group.name.toLowerCase()}
+                          </DropdownMenuItem>
+                        </DropdownMenuSubContent>
+                      </DropdownMenuSub>
+                    );
+                  })}
                 </DropdownMenuContent>
               </DropdownMenu>
               <DropdownMenu>

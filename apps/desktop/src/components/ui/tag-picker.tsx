@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Tag } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ChoiceList } from "@/components/ui/choice-list";
@@ -36,6 +36,7 @@ export function TagPicker({
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const has = (tag: string) =>
     values.some((value) => value.toLowerCase() === tag.toLowerCase());
   const toggle = (tag: string) =>
@@ -48,8 +49,18 @@ export function TagPicker({
     ...values,
     ...suggestions.filter((tag) => !values.includes(tag) && !has(tag)),
   ];
+  const needle = query.trim().toLowerCase();
+  const visible = needle
+    ? offered.filter((tag) => tag.toLowerCase().includes(needle))
+    : offered;
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setQuery("");
+      }}
+    >
       <PopoverTrigger asChild>
         <Button
           type="button"
@@ -80,11 +91,18 @@ export function TagPicker({
         <ChoiceList
           label={`${label} choices`}
           searchPlaceholder="Search tags"
-          groups={offered.map((tag) => ({ value: tag, label: tag }))}
+          query={query}
+          onQueryChange={setQuery}
+          groups={visible.map((tag) => ({
+            value: tag,
+            label: tag,
+            icon: <Tag aria-hidden="true" />,
+          }))}
           selected={values}
           onSelect={toggle}
           create={(tag) => {
             if (!has(tag)) onChange([...values, tag]);
+            setQuery("");
           }}
           empty="No tags yet"
         />

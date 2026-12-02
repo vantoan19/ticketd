@@ -14,7 +14,7 @@ import {
 export type PickerOption<T extends string> = {
   value: T;
   label: string;
-  /** A 16px icon, as the trigger shows it (StatusIcon, Folder, Layers). */
+  /** A 14px icon, as the trigger shows it (StatusIcon, Folder, Layers). */
   icon?: ReactNode;
   /** The clearing choice ("No project"): drawn last, after a separator. */
   clear?: boolean;
@@ -91,14 +91,16 @@ export function Picker<T extends string>({
       </SelectTrigger>
       <SelectContent>
         {choices.map(item)}
-        {groups.map((group) => (
+        {groups.map((group, groupIndex) => (
           <SelectGroup key={group}>
-            <SelectSeparator />
+            {(choices.length > 0 || groupIndex > 0) && <SelectSeparator />}
             <SelectLabel>{group}</SelectLabel>
             {options.filter((o) => o.group === group && !o.clear).map(item)}
           </SelectGroup>
         ))}
-        {clearing.length > 0 && <SelectSeparator />}
+        {(choices.length > 0 || groups.length > 0) && clearing.length > 0 && (
+          <SelectSeparator />
+        )}
         {clearing.map(item)}
       </SelectContent>
     </Select>

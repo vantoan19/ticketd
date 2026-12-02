@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { CheckCheck, FileText, Paperclip } from "lucide-react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Evidence } from "@/features/tickets/Evidence";
 import type { MentionTarget } from "@/features/tickets/Backlinks";
@@ -217,6 +218,7 @@ export function TicketPage({
           <DropdownMenuItem
             onSelect={() => setEvidenceRequest((count) => count + 1)}
           >
+            <CheckCheck aria-hidden="true" />
             Evidence…
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -224,6 +226,7 @@ export function TicketPage({
               setFileAddRequest({ kind: "file", key: Date.now() })
             }
           >
+            <Paperclip aria-hidden="true" />
             File…
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -231,6 +234,7 @@ export function TicketPage({
               setFileAddRequest({ kind: "document", key: Date.now() })
             }
           >
+            <FileText aria-hidden="true" />
             Document…
           </DropdownMenuItem>
         </>
