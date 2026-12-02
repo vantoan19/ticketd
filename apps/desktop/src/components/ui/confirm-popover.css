@@ -1,0 +1,61 @@
+.ui-popover[data-variant="confirm"] {
+  width: 300px;
+  max-width: min(
+    calc(100vw - 32px),
+    var(--radix-popover-content-available-width, 100vw)
+  );
+}
+
+.ui-confirm-popover-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ui-confirm-popover-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.ui-confirm-popover-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: var(--text-ui-line);
+  color: var(--muted-foreground);
+}
+
+.ui-popover[data-confirm-variant="destructive"] .ui-confirm-popover-icon {
+  color: var(--destructive);
+}
+
+.ui-confirm-popover-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.ui-confirm-popover-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ui-confirm-popover-title {
+  margin: 0;
+  color: var(--popover-foreground);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+
+.ui-confirm-popover-description {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-wrap: pretty;
+}

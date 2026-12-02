@@ -10,6 +10,8 @@ import {
   Minimize2,
   Split,
   SquarePen,
+  Trash2,
+  Unlink,
   X,
 } from "lucide-react";
 import {
@@ -822,8 +824,10 @@ export function AutomationEditor({
       <DialogShell
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
+        size="sm"
         title="Delete Automation?"
         primaryLabel="Delete"
+        primaryIcon={<Trash2 />}
         primaryVariant="destructive"
         blockedReason={null}
         onSubmit={() => {
@@ -848,8 +852,10 @@ export function AutomationEditor({
           returnToCard(deletingStep);
           setDeletingStep(null);
         }}
+        size="sm"
         title="Delete step?"
         primaryLabel="Delete"
+        primaryIcon={<Trash2 />}
         primaryVariant="destructive"
         blockedReason={null}
         returnFocus={returnTo}
@@ -874,8 +880,10 @@ export function AutomationEditor({
           returnToCard(removingPath);
           setRemovingPath(null);
         }}
+        size="sm"
         title="Remove failure path?"
         primaryLabel="Remove"
+        primaryIcon={<Unlink />}
         primaryVariant="destructive"
         blockedReason={null}
         returnFocus={returnTo}

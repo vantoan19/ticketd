@@ -9,7 +9,7 @@ import {
   type Ref,
 } from "react";
 import { Progress } from "@/components/ui/progress";
-import { MoreHorizontal, X } from "lucide-react";
+import { MoreHorizontal, Unlink, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import {
@@ -26,14 +26,7 @@ import { Reference } from "@/components/ui/reference";
 import { SectionHeader } from "@/components/ui/section-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SourceLink } from "@/features/tickets/SourceLink";
-import {
-  Popover,
-  PopoverContent,
-  PopoverDescription,
-  PopoverHeader,
-  PopoverTitle,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { ConfirmPopover } from "@/components/ui/confirm-popover";
 import { Duplicates } from "@/features/tickets/Duplicates";
 import { LinkTicketDialog } from "@/features/tickets/LinkTicketDialog";
 import type { DuplicateTarget } from "@/lib/api/client";
@@ -752,8 +745,10 @@ function RemoveDuplicate({
   const duplicate = row.kind === "duplicate_of" ? ticket : row.reference;
   const canonical = row.kind === "duplicate_of" ? row.reference : ticket;
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
+    <ConfirmPopover
+      open={open}
+      onOpenChange={setOpen}
+      trigger={
         <IconButton
           label={`Remove ${row.reference} from ${linkLabel(row.kind)}`}
           size="icon-xs"
@@ -762,39 +757,17 @@ function RemoveDuplicate({
         >
           <X aria-hidden="true" />
         </IconButton>
-      </PopoverTrigger>
-      <PopoverContent align="end" aria-label="Remove duplicate link">
-        <div className="linked-work-confirm">
-          <PopoverHeader>
-            <PopoverTitle>Remove the duplicate link?</PopoverTitle>
-            <PopoverDescription>
-              {duplicate} returns to the status it had before. Dependencies
-              moved to {canonical} stay there.
-            </PopoverDescription>
-          </PopoverHeader>
-          <div className="linked-work-confirm-actions">
-            <Button
-              variant="ghost"
-              size="sm"
-              autoFocus
-              onClick={() => setOpen(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              size="sm"
-              onClick={() => {
-                setOpen(false);
-                onRemove();
-              }}
-            >
-              Remove duplicate link
-            </Button>
-          </div>
-        </div>
-      </PopoverContent>
-    </Popover>
+      }
+      title="Remove the duplicate link?"
+      description={`${duplicate} returns to the status it had before. Dependencies moved to ${canonical} stay there.`}
+      icon={<Unlink />}
+      confirmLabel="Remove duplicate link"
+      confirmVariant="destructive"
+      onConfirm={() => {
+        setOpen(false);
+        onRemove();
+      }}
+    />
   );
 }
 

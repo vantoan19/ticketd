@@ -1,4 +1,5 @@
 import type { RefObject } from "react";
+import { Unlink } from "lucide-react";
 import { DialogShell } from "@/components/ui/dialog-shell";
 
 /** Leaving Duplicate removes its canonical relationship in the same core write. */
@@ -25,6 +26,7 @@ export function ConfirmLeaveDuplicate({
       title={`Change the status to ${status ?? ""}?`}
       description={`This removes the duplicate link to ${canonical}.`}
       primaryLabel="Change status"
+      primaryIcon={<Unlink />}
       // Removing the link is destructive: focus starts on Keep duplicate.
       primaryVariant="destructive"
       cancelLabel="Keep duplicate"

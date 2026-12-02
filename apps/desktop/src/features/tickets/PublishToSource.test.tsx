@@ -853,6 +853,8 @@ test("an unresolved attempt shows the warning and no way to publish blindly", as
   expect(screen.queryByRole("button", { name: /Publish to/ })).toBeNull();
 
   const dialog = await openReview();
+  expect(dialog.getAttribute("data-size")).toBe("md");
+  expect(dialog.querySelectorAll("form")).toHaveLength(1);
   await within(dialog).findByText("What is known");
   expect(within(dialog).getByText("What is not known")).toBeTruthy();
   expect(
@@ -864,19 +866,20 @@ test("an unresolved attempt shows the warning and no way to publish blindly", as
   expect(
     within(dialog).queryByRole("button", { name: /Publish to|Retry/ }),
   ).toBeNull();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
 test("naming the created issue attaches it and refreshes the ticket", async () => {
   reviewAnswers(review());
   const refresh = rail(ticket({ publication: attempt() }));
   const dialog = await openReview();
-  fireEvent.change(
-    await within(dialog).findByLabelText("Issue number or link"),
-    {
-      target: { value: "12" },
-    },
-  );
-  fireEvent.click(within(dialog).getByRole("button", { name: "Attach issue" }));
+  expect(dialog.querySelectorAll("form")).toHaveLength(1);
+  const input = await within(dialog).findByLabelText("Issue number or link");
+  fireEvent.change(input, {
+    target: { value: "12" },
+  });
+  fireEvent.keyDown(input, { key: "Enter" });
 
   await waitFor(() =>
     expect(bridge.invoke).toHaveBeenCalledWith("resolve_publication", {
