@@ -2245,7 +2245,7 @@ fn a_queue_reorder_survives_reopening_and_rejects_concurrent_changes() {
     let mut another = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     assert!(
         workspace
-            .reorder_queued_message(&chat.id, &old_order, &[first.id.clone()], &[])
+            .reorder_queued_message(&chat.id, &old_order, std::slice::from_ref(&first.id), &[])
             .is_err()
     );
     workspace
