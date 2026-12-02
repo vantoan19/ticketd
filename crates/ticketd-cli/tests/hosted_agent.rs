@@ -259,10 +259,7 @@ fn an_unlinked_chat_names_commands_for_the_latest_topic_instructions() {
         .unwrap();
     let block = context::for_chat(&workspace, &chat.id, &cli()).unwrap();
     let commands = offered_commands(&block);
-    assert_eq!(
-        commands,
-        [vec!["instructions".to_owned(), "updates".to_owned()]]
-    );
+    assert_eq!(commands, [vec!["instructions", "updates", "--workspace"]]);
     assert!(!block.contains("Two sentences:"));
 
     workspace
