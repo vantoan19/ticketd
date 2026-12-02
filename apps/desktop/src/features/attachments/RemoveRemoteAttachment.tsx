@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Trash2 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -103,6 +104,8 @@ export function RemoveRemoteAttachment({
       title={`Remove ${file.display_name} from ticketd?`}
       description="The file stays in Google Drive, with its sharing unchanged. Only ticketd's record of it goes, including for copies ticketd uploaded."
       primaryLabel="Remove from ticketd"
+      primaryIcon={<Trash2 />}
+      primaryVariant="destructive"
       initialFocus="cancel"
       blockedReason={
         busy

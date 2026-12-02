@@ -9,7 +9,6 @@ import {
 import {
   ArrowLeft,
   Check,
-  Ellipsis,
   Maximize2,
   Minimize2,
   Trash2,
@@ -24,12 +23,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { ChoiceTile, ChoiceTiles } from "@/components/ui/choice-tiles";
 import { DialogShell } from "@/components/ui/dialog-shell";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
@@ -255,7 +248,7 @@ export function AgentForm({
   const catalogState = useHarnessCatalogState();
   const catalog = catalogState.entries;
   const [deleting, setDeleting] = useState(false);
-  /** Where the delete dialog returns focus: the menu item that opened it is gone. */
+  /** Returns focus to Delete when the confirmation closes. */
   const actions = useRef<HTMLButtonElement>(null);
 
   const save = (next: AutomationAgentSettings, closeAfter = false) => {
@@ -305,6 +298,10 @@ export function AgentForm({
   const title = draft.name.trim() || "New agent";
   /** An Automation with a step that runs this agent: it cannot be deleted. */
   const usedBy = agent.used_by[0];
+  const deleteReason =
+    usedBy !== undefined
+      ? `Used by ${usedBy.trim() || "New Automation"}. Change that step first.`
+      : undefined;
   const harnessName = harness?.name ?? draft.harness;
   const standings = catalog
     .filter((item) => item.unattended !== null)
@@ -336,31 +333,22 @@ export function AgentForm({
         </div>
         <div className="detail-actions">
           {!isSheet && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <IconButton ref={actions} label="Agent actions">
-                  <Ellipsis aria-hidden />
-                </IconButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" aria-label="Agent actions">
-                <DropdownMenuItem
-                  variant="destructive"
-                  className="items-start whitespace-normal"
-                  disabled={usedBy !== undefined}
-                  onSelect={() => setDeleting(true)}
-                >
-                  <span className="flow-menu-item-text">
-                    Delete…
-                    {usedBy !== undefined && (
-                      <small>
-                        Used by {usedBy.trim() || "New Automation"}. Change that
-                        step first.
-                      </small>
-                    )}
-                  </span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <Tooltip content={deleteReason} fallbackSide="bottom">
+              <Button
+                ref={actions}
+                type="button"
+                variant="destructive"
+                size="compact"
+                aria-disabled={deleteReason !== undefined || undefined}
+                {...(deleteReason && { "aria-description": deleteReason })}
+                onClick={() => {
+                  if (!deleteReason) setDeleting(true);
+                }}
+              >
+                <Trash2 data-icon="inline-start" aria-hidden="true" />
+                Delete…
+              </Button>
+            </Tooltip>
           )}
           {expanded ? (
             <IconButton label="Show beside the list" onClick={onReturn}>
@@ -675,8 +663,10 @@ export function AgentForm({
       <DialogShell
         open={deleting}
         onOpenChange={setDeleting}
+        size="sm"
         title="Delete agent?"
         primaryLabel="Delete"
+        primaryIcon={<Trash2 />}
         primaryVariant="destructive"
         blockedReason={null}
         returnFocus={actions}

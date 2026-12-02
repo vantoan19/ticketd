@@ -147,22 +147,12 @@
   outline-offset: 2px;
 }
 .source-readonly-explanation {
-  box-shadow: var(--shadow-tooltip);
   font-size: var(--text-ui);
   line-height: 20px;
 }
 .take-ownership-effects {
   list-style: disc;
   color: var(--secondary-foreground);
-}
-.take-ownership-popover {
-  box-shadow: var(--shadow-large);
-}
-.take-ownership-title {
-  font-size: var(--text-ui);
-  font-weight: 500;
-  line-height: 20px;
-  letter-spacing: -0.28px;
 }
 .ticket-no-description {
   color: var(--muted-foreground);

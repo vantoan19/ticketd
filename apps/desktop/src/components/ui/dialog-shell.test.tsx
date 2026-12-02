@@ -6,6 +6,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import { Trash2, AlertTriangle } from "lucide-react";
 import { afterEach, expect, test, vi } from "vitest";
 import { DialogShell } from "@/components/ui/dialog-shell";
 
@@ -80,6 +81,109 @@ test("a failed submit keeps the dialog open with the error above the footer", ()
   expect(within(dialog).getByRole("alert").textContent).toContain("read-only");
   expect(within(dialog).getByText("Adds to 3 tickets.")).toBeTruthy();
   // The key hint is drawn inside the primary but is not part of its name.
-  expect(within(dialog).getByRole("button", { name: "Add tag" })).toBeTruthy();
+  const primary = within(dialog).getByRole("button", { name: "Add tag" });
+  expect(primary).toBeTruthy();
+  const hint = primary.querySelector('[data-slot="button-key-hint"]');
+  expect(hint?.textContent).toBe("⌘↵");
+  expect(hint?.getAttribute("aria-hidden")).toBe("true");
   expect(document.activeElement).toBe(screen.getByRole("textbox"));
+});
+
+test("supports primaryIcon, titleIcon, and titleDot without changing accessible names", () => {
+  const { rerender } = render(
+    <DialogShell
+      open
+      onOpenChange={vi.fn()}
+      title="Delete agent?"
+      titleDot="attention"
+      size="sm"
+      primaryLabel="Delete"
+      primaryIcon={<Trash2 />}
+      primaryVariant="destructive"
+      blockedReason={null}
+      onSubmit={vi.fn()}
+    />,
+  );
+  const dialog = screen.getByRole("dialog", { name: "Delete agent?" });
+  const heading = within(dialog).getByRole("heading", {
+    name: "Delete agent?",
+  });
+  const dot = heading.querySelector('[data-slot="status-dot"]');
+  expect(dot?.getAttribute("data-tone")).toBe("attention");
+  expect(dot?.getAttribute("aria-hidden")).toBe("true");
+
+  const primary = within(dialog).getByRole("button", { name: "Delete" });
+  const iconWrap = primary.querySelector('[data-slot="dialog-primary-icon"]');
+  expect(iconWrap?.getAttribute("aria-hidden")).toBe("true");
+  expect(iconWrap?.querySelector("svg")).not.toBeNull();
+
+  const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+  expect(cancel.querySelector("svg")).toBeNull();
+
+  rerender(
+    <DialogShell
+      open
+      onOpenChange={vi.fn()}
+      title="Review warning"
+      titleIcon={AlertTriangle}
+      size="sm"
+      primaryLabel="Continue"
+      blockedReason={null}
+      onSubmit={vi.fn()}
+    />,
+  );
+  const headingWithIcon = screen.getByRole("heading", {
+    name: "Review warning",
+  });
+  expect(
+    headingWithIcon
+      .querySelector('[data-slot="dialog-title-icon"]')
+      ?.getAttribute("aria-hidden"),
+  ).toBe("true");
+});
+
+test("explicit initialFocus focuses Cancel without scrolling past the heading", () => {
+  const focus = vi.spyOn(HTMLElement.prototype, "focus");
+  render(
+    <DialogShell
+      open
+      onOpenChange={vi.fn()}
+      title="Take ownership?"
+      size="sm"
+      primaryLabel="Take ownership"
+      initialFocus="cancel"
+      blockedReason={null}
+      onSubmit={vi.fn()}
+    />,
+  );
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  expect(document.activeElement).toBe(cancel);
+  expect(
+    focus.mock.calls.some(
+      ([options], index) =>
+        focus.mock.contexts[index] === cancel &&
+        options?.preventScroll === true,
+    ),
+  ).toBe(true);
+  vi.restoreAllMocks();
+});
+
+test("a pending confirmation blocks repeated submits without needing a blocked reason", () => {
+  const onSubmit = vi.fn();
+  render(
+    <DialogShell
+      open
+      onOpenChange={vi.fn()}
+      title="Remove source?"
+      size="sm"
+      primaryLabel="Remove"
+      primaryVariant="destructive"
+      blockedReason={null}
+      busy
+      onSubmit={onSubmit}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(onSubmit).not.toHaveBeenCalled();
 });

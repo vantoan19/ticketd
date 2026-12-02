@@ -2504,7 +2504,7 @@ test("Settings reads fresh data on every visit, checks the CLI at startup and ag
   ).toContain("7 tickets");
 });
 
-test("the update notice stays hidden while About shows the update itself", async () => {
+test("the update prompt card stays hidden while About shows the update itself, and coexists with transient StatusLine toasts", async () => {
   bridge.invoke.mockImplementation(
     async (command: string, args?: { id?: string }) => {
       if (command === "list_projects" || command === "list_plans") return [];
@@ -2519,6 +2519,9 @@ test("the update notice stays hidden while About shows the update itself", async
     },
   );
   // The updater only exists in the packaged app; this is a fake one.
+  const platformStub = vi
+    .spyOn(navigator, "platform", "get")
+    .mockReturnValue("Win32");
   const uninstall = installNativeZoomBridge();
   const listen = vi.spyOn(updateClient, "listen").mockResolvedValue(() => {});
   const state = vi.spyOn(updateClient, "state").mockResolvedValue({
@@ -2533,20 +2536,38 @@ test("the update notice stays hidden while About shows the update itself", async
       upgrades_workspace: true,
     },
   });
-  render(<App />);
-  const notice = () => screen.queryByRole("button", { name: "Dismiss" });
-  await screen.findAllByText("ticketd 0.3.0 is ready");
-  expect(notice()).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-  fireEvent.click(await screen.findByRole("button", { name: "About" }));
-  await screen.findByRole("heading", { level: 1, name: "ticketd" });
-  expect(screen.getAllByText("ticketd 0.3.0 is ready")).toHaveLength(1);
-  expect(notice()).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
-  await waitFor(() => expect(notice()).toBeTruthy());
-  listen.mockRestore();
-  state.mockRestore();
-  uninstall();
+  try {
+    render(<App />);
+    const prompt = () => screen.queryByRole("region", { name: "Update ready" });
+    const card = await screen.findByRole("region", { name: "Update ready" });
+    expect(within(card).getByText("v0.3.0")).toBeTruthy();
+    expect(
+      within(card).getByRole("button", { name: "What’s new" }),
+    ).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Restart" })).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Dismiss" })).toBeTruthy();
+
+    // Trigger a transient StatusLine while the FloatingPromptCard is open: both stay visible.
+    fireEvent.keyDown(document.body, { key: "=", ctrlKey: true });
+    const zoomText = await screen.findByText("Zoom 110%");
+    const statusLine = zoomText.closest('[role="status"]');
+    expect(statusLine).toBeTruthy();
+    expect(prompt()).toBeTruthy();
+    expect(statusLine?.contains(prompt())).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "About" }));
+    await screen.findByRole("heading", { level: 1, name: "ticketd" });
+    expect(screen.getAllByText("ticketd 0.3.0 is ready")).toHaveLength(1);
+    expect(prompt()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+    await waitFor(() => expect(prompt()).toBeTruthy());
+  } finally {
+    listen.mockRestore();
+    state.mockRestore();
+    uninstall();
+    platformStub.mockRestore();
+  }
 });
 
 test("a selection ends when the filters change, and the bar can be skipped to", async () => {
@@ -4666,6 +4687,16 @@ test.each(["palette", "chip"])(
       ).toHaveProperty("disabled", true);
       fireEvent.change(field, { target: { value: "2030-01-01T11:00" } });
       const submit = screen.getByRole("button", { name: "Set reminder" });
+      if (route === "chip") {
+        const reminder = screen.getByRole("dialog", {
+          name: "Reminder choices",
+        });
+        expect(
+          reminder
+            .querySelector('[data-slot="popover-footer-trailing"]')
+            ?.contains(submit),
+        ).toBe(true);
+      }
       expect(submit).toHaveProperty("disabled", false);
       now.mockReturnValue(new Date(2030, 0, 1, 12).getTime());
       fireEvent.click(submit);

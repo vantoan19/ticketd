@@ -2,13 +2,16 @@ import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
 import { useEffect, useRef, useState } from "react";
 import {
   Check,
+  CheckSquare,
   ChevronDown,
   Circle,
   Folder,
   Layers,
+  ListChecks,
   MoreHorizontal,
   Shapes,
   Tag,
+  Unlink,
   X,
 } from "lucide-react";
 import { m } from "motion/react";
@@ -30,11 +33,13 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { BulkTagDialog } from "@/features/tickets/BulkTagDialog";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { directStatuses } from "@/lib/statuses";
@@ -487,6 +492,7 @@ export function BulkControls({
                 <DropdownMenuContent align="end" side="top">
                   {canSelectMore && (
                     <DropdownMenuItem
+                      aria-keyshortcuts={ariaKeyShortcuts("list-select-all")}
                       disabled={pending}
                       onSelect={() =>
                         bulk.selectAll(
@@ -494,7 +500,11 @@ export function BulkControls({
                         )
                       }
                     >
+                      <CheckSquare aria-hidden="true" />
                       Select all {visible.length}
+                      <DropdownMenuShortcut>
+                        {shortcutLabel("list-select-all")}
+                      </DropdownMenuShortcut>
                     </DropdownMenuItem>
                   )}
                   {canSelectMatching && (
@@ -502,10 +512,13 @@ export function BulkControls({
                       disabled={pending || selecting}
                       onSelect={() => void selectMatching()}
                     >
+                      <ListChecks aria-hidden="true" />
                       Select all {total} matching
                     </DropdownMenuItem>
                   )}
-                  <DropdownMenuSeparator />
+                  {(canSelectMore || canSelectMatching) && (
+                    <DropdownMenuSeparator />
+                  )}
                   <DropdownMenuItem
                     onSelect={() =>
                       organize(
@@ -518,6 +531,19 @@ export function BulkControls({
                     No project
                   </DropdownMenuItem>
                   <DropdownMenuItem
+                    aria-label="Clear selection"
+                    aria-keyshortcuts={ariaKeyShortcuts("list-clear-selection")}
+                    onSelect={bulk.clearSelection}
+                  >
+                    <X aria-hidden="true" />
+                    Clear selection
+                    <DropdownMenuShortcut>
+                      {shortcutLabel("list-clear-selection")}
+                    </DropdownMenuShortcut>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
                     onSelect={() =>
                       organize(
                         { plan_id: null },
@@ -525,12 +551,8 @@ export function BulkControls({
                       )
                     }
                   >
-                    <Layers aria-hidden="true" />
+                    <Unlink aria-hidden="true" />
                     Remove from Plan
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={bulk.clearSelection}>
-                    Clear selection
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>

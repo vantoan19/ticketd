@@ -156,6 +156,40 @@ it("PopoverFooter uses the transparent F2 Edge-to-Edge Hairline contract for act
   expect(actions?.body).toContain("padding: 10px 16px");
 });
 
+it("FloatingPromptCard uses the elevated popover surface tokens", () => {
+  const promptCss = readFileSync(
+    join(__dirname, "..", "components", "ui", "floating-prompt-card.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  const promptRules = [...promptCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
+    (match) => ({
+      selectors: selectorList(match[1] ?? ""),
+      body: match[2] ?? "",
+    }),
+  );
+
+  const card = promptRules.find((rule) =>
+    rule.selectors.includes(".ui-floating-prompt-card"),
+  );
+  expect(card?.body).toContain("background: var(--popover)");
+  expect(card?.body).toContain("border-radius: var(--radius-panel)");
+  expect(card?.body).toContain("box-shadow: var(--shadow-modal)");
+});
+
+it("DialogShell uses the transparent F2 Edge-to-Edge Hairline footer and 1px compact header hairline", () => {
+  const footer = rules.find((rule) =>
+    rule.selectors.includes(".dialog-shell-footer"),
+  );
+  expect(footer?.body).toContain("background: transparent");
+  expect(footer?.body).toContain("inset 0 1px 0 var(--group-hairline)");
+  expect(footer?.body).toContain("padding: 11px 20px");
+
+  const compactHeader = rules.find((rule) =>
+    rule.selectors.includes(".dialog-shell-compact-header"),
+  );
+  expect(compactHeader?.body).toContain("inset 0 -1px 0 var(--group-hairline)");
+});
+
 it("floating bars share --popover, 12px panel corners, 1px --group-hairline vertical dividers, and 14px icons", () => {
   const editTools = rules.find((rule) =>
     rule.selectors.includes(".floating-edit-tools"),
@@ -221,12 +255,12 @@ it("SettingsListFooter, SupportCards, and Card retire gray footer bands, raw sta
     ),
     "utf8",
   ).replace(/\/\*[\s\S]*?\*\//g, "");
-  const settingsRules = [...settingsRoles.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
-    (match) => ({
-      selectors: selectorList(match[1] ?? ""),
-      body: match[2] ?? "",
-    }),
-  );
+  const settingsRules = [
+    ...settingsRoles.matchAll(/([^{}]+)\{([^{}]*)\}/g),
+  ].map((match) => ({
+    selectors: selectorList(match[1] ?? ""),
+    body: match[2] ?? "",
+  }));
   const footer = settingsRules.find((rule) =>
     rule.selectors.includes(".settings-list-footer"),
   );
@@ -258,7 +292,9 @@ it("CommandPalette uses a transparent F2 hairline footer and mono shortcuts, and
   expect(paletteFooter?.body).not.toContain("--footer-band");
 
   const paletteShortcut = rules.find((rule) =>
-    rule.selectors.includes('[data-variant="palette"] [data-slot="command-shortcut"]'),
+    rule.selectors.includes(
+      '[data-variant="palette"] [data-slot="command-shortcut"]',
+    ),
   );
   expect(paletteShortcut?.body).toContain("font-family: var(--font-mono)");
 

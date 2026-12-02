@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Cloud, Cylinder, ExternalLink, RefreshCw } from "lucide-react";
+import { Cloud, Cylinder, ExternalLink, RefreshCw, Unlink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChoiceTile, ChoiceTiles } from "@/components/ui/choice-tiles";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -701,6 +701,7 @@ function DisconnectDialog({
       title="Disconnect this computer?"
       description="Sync stops on this computer. Nothing is deleted."
       primaryLabel="Disconnect"
+      primaryIcon={<Unlink />}
       blockedReason={null}
       size="sm"
       onSubmit={onConfirm}
