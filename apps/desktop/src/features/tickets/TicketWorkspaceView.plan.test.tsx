@@ -934,3 +934,100 @@ test("Board scope restores its loaded column extent before applying saved scroll
     setPreference("ticketLayout", "list");
   }
 });
+
+test("switching to Plan Flow highlights the open ticket and Escape closes it from the Flow pane unless hidden", async () => {
+  const base = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (command === "plan_flow")
+        return {
+          omitted: false,
+          members: [ticket],
+          work: {
+            lanes: [["T-KQ1"], [], []],
+            edges: [],
+            undrawn: 0,
+            tickets: { "T-KQ1": { waits_on: [], blocks: [], cycle: false } },
+          },
+        };
+      return base(command, args);
+    },
+  );
+  const places = store();
+  render(
+    <TestReads>
+      <Harness places={places} />
+    </TestReads>,
+  );
+  await waitFor(() => expect(handle.workspace?.plans).toHaveLength(1));
+  act(() => {
+    handle.workspace!.scope("all", "all", plan.id);
+    handle.workspace!.setSelected("T-KQ1");
+    handle.workspace!.setPlanView("dependencies");
+  });
+  const card = await screen.findByRole("button", { name: /First/ });
+  expect(card.getAttribute("aria-pressed")).toBe("true");
+  expect(handle.workspace?.selected).toBe("T-KQ1");
+
+  // While the workspace is hidden, Escape does not close the ticket behind it.
+  act(() => handle.show!(false));
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(handle.workspace?.selected).toBe("T-KQ1");
+
+  // Visible again: Escape from the Flow pane (outside #detail) closes the ticket.
+  act(() => handle.show!(true));
+  card.focus();
+  fireEvent.keyDown(card, { key: "Escape" });
+  await waitFor(() => expect(handle.workspace?.selected).toBeNull());
+  expect(card.getAttribute("aria-pressed")).toBe("true");
+});
+
+test("narrow Plan view switch after returning from a ticket stays on the chosen view instead of reopening the ticket", async () => {
+  paneWidth = 480;
+  const base = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (command === "plan_flow")
+        return {
+          omitted: false,
+          members: [ticket],
+          work: {
+            lanes: [["T-KQ1"], [], []],
+            edges: [],
+            undrawn: 0,
+            tickets: { "T-KQ1": { waits_on: [], blocks: [], cycle: false } },
+          },
+        };
+      return base(command, args);
+    },
+  );
+  const places = store();
+  render(
+    <TestReads>
+      <Harness places={places} />
+    </TestReads>,
+  );
+  await waitFor(() => expect(handle.workspace?.plans).toHaveLength(1));
+  act(() => {
+    resize(480);
+    handle.workspace!.scope("all", "all", plan.id);
+    handle.workspace!.setSelected("T-KQ1");
+  });
+  const workspace = () =>
+    document.querySelector<HTMLElement>(".ticket-workspace")!;
+  await waitFor(() => {
+    expect(workspace().hasAttribute("data-narrow")).toBe(true);
+    expect(workspace().classList.contains("narrow-detail")).toBe(true);
+  });
+
+  // Return to Plan Overview: the ticket stays remembered but no longer covers the Plan.
+  fireEvent.click(screen.getByRole("button", { name: "Back to Launch" }));
+  await waitFor(() =>
+    expect(workspace().classList.contains("narrow-detail")).toBe(false),
+  );
+
+  // Switching to Flow in narrow mode must show Flow, not jump back to the old ticket.
+  fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
+  await screen.findByRole("region", { name: "Plan Flow" });
+  expect(workspace().classList.contains("narrow-detail")).toBe(false);
+});

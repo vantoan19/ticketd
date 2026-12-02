@@ -2019,3 +2019,6 @@
 .chat-beside[data-beside="stacked"] .return-to-list {
   display: inline-flex;
 }
+.chat-beside[data-beside="stacked"] .expand-ticket {
+  display: none;
+}

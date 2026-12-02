@@ -121,6 +121,7 @@ export function TicketDetails({
     setBoundary(node);
   }, []);
   const narrowHeader = useNarrowPane(pane, 560);
+  const compactCopy = useNarrowPane(pane, 480);
   const scroller = useRef<HTMLDivElement>(null);
   const place = useContext(ReadingPlaceContext);
   const narrow = useNarrowPane(scroller, TICKET_RAIL_MIN_WIDTH, true);
@@ -192,6 +193,7 @@ export function TicketDetails({
                 ticket={ticket}
                 scrolled={selected !== null && scrolledReference === selected}
                 narrow={narrowHeader}
+                compactCopy={compactCopy}
                 expanded={expanded}
                 onExpand={onExpand}
                 onReturn={onReturn}

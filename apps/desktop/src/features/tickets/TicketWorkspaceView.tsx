@@ -218,13 +218,13 @@ export function TicketWorkspaceView({
   const setPlanMode = (mode: PlanMode) => {
     if (mode === "overview" || mode === "dependencies") {
       setPlanView(mode);
-      setNarrowDetail(selected !== null);
+      setNarrowDetail(!narrow && selected !== null);
     } else {
       // The Plan keeps its own choice; the preference is the default for Plans
       // not yet chosen for, and survives a restart.
       workspace.setPlanLayout(mode);
       setPlanView("tickets");
-      setNarrowDetail(selected !== null);
+      setNarrowDetail(!narrow && selected !== null);
       if (!setPreference("ticketLayout", mode))
         workspace.setError(
           "Could not remember ticket layout. Check local storage and try again.",
@@ -239,33 +239,31 @@ export function TicketWorkspaceView({
   const boardSplit = useDefaultLayout({ id: "ticketd.workspace.board.v1" });
   const inboxSplit = useDefaultLayout({ id: "ticketd.workspace.inbox.v1" });
   const planSplit = useDefaultLayout({ id: "ticketd.workspace.plan.v1" });
+  const flowSplit = useDefaultLayout({ id: "ticketd.workspace.flow.v1" });
   const splitMode = inboxMode
     ? "inbox"
-    : scopedPlan && ticketLayout === "list"
-      ? "plan"
-      : ticketLayout;
+    : dependenciesOpen
+      ? "flow"
+      : scopedPlan && ticketLayout === "list"
+        ? "plan"
+        : ticketLayout;
   const groupRef = useGroupRef();
   const listPanelRef = usePanelRef();
-  const activeSplit = useRef<keyof typeof LIST_WIDTH>(splitMode);
+  const detailPanelRef = usePanelRef();
+  const activeSplit = useRef<keyof typeof LIST_WIDTH | "flow">(splitMode);
   const splitLayouts = useRef<{
     list: Layout | undefined;
     plan: Layout | undefined;
+    flow: Layout | undefined;
     inbox: Layout | undefined;
     board: Layout;
   }>({
     list: listSplit.defaultLayout,
     plan: planSplit.defaultLayout,
+    flow: flowSplit.defaultLayout,
     inbox: inboxSplit.defaultLayout,
     board: boardSplit.defaultLayout ?? BOARD_SPLIT,
   });
-  useLayoutEffect(() => {
-    if (activeSplit.current === splitMode) return;
-    activeSplit.current = splitMode;
-    const layout = splitLayouts.current[splitMode];
-    // Change the library's layout without remounting the detail editor or board scrollers.
-    if (layout) groupRef.current?.setLayout(layout);
-    else listPanelRef.current?.resize(LIST_WIDTH[splitMode]);
-  }, [splitMode, groupRef, listPanelRef]);
   const focusPane = useRef<
     "detail" | "chat" | { reference: string | null } | null
   >(null);
@@ -373,6 +371,42 @@ export function TicketWorkspaceView({
     : expanded
       ? "expanded"
       : "split";
+  // Apply each split mode's width when entering split mode or changing modes
+  // while split. Use useEffect so panel constraints (e.g. removing list's
+  // 480px cap for Flow) are already registered with the panel group.
+  const wasSplit = useRef(false);
+  useEffect(() => {
+    const active = mode === "split" && !narrow && !board && !chatBeside;
+    if (!active) {
+      activeSplit.current = splitMode;
+      wasSplit.current = false;
+      return;
+    }
+    if (wasSplit.current && activeSplit.current === splitMode) return;
+    activeSplit.current = splitMode;
+    wasSplit.current = true;
+    const layout = splitLayouts.current[splitMode];
+    const apply = () => {
+      if (layout) groupRef.current?.setLayout(layout);
+      else if (splitMode === "flow") detailPanelRef.current?.resize(520);
+      else listPanelRef.current?.resize(LIST_WIDTH[splitMode]);
+    };
+    apply();
+    if (splitMode !== "flow") return;
+    // Removing #list's 480px maxSize re-registers the panel in Group on the
+    // following render; re-apply once that commit has updated constraints.
+    const frame = window.requestAnimationFrame(apply);
+    return () => window.cancelAnimationFrame(frame);
+  }, [
+    mode,
+    narrow,
+    board,
+    chatBeside,
+    splitMode,
+    groupRef,
+    listPanelRef,
+    detailPanelRef,
+  ]);
   const { arrival, leaving } = usePaneMotion(mode);
   const detailLeaving = leaving?.pane === "detail";
   const peek =
@@ -395,9 +429,17 @@ export function TicketWorkspaceView({
   }, [leaving, narrow, board, paneWidths]);
   // The document owns J/K and Escape unless editing or an overlay owns them.
   useEffect(() => {
-    if (!selected) return;
+    if (!selected || hidden) return;
     const onKey = (event: KeyboardEvent) => {
       const target = event.target;
+      const inDetail =
+        target instanceof HTMLElement && Boolean(target.closest("#detail"));
+      const escapeAnywhere =
+        event.key === "Escape" &&
+        (listless || expanded || peek) &&
+        target instanceof HTMLElement &&
+        (target === document.body ||
+          Boolean(workspaceRef.current?.contains(target)));
       if (
         !["Escape", "j", "k"].includes(event.key) ||
         // A ticket beside a Chat or the Flow has no list to walk.
@@ -411,10 +453,10 @@ export function TicketWorkspaceView({
         // input guard makes each one instant). A held Escape closes once.
         (event.repeat && event.key === "Escape") ||
         !(target instanceof HTMLElement) ||
-        !target.closest("#detail") ||
+        (!inDetail && !escapeAnywhere) ||
         target.isContentEditable ||
         target.closest(
-          "input, textarea, select, [role=combobox], [role=menu], [role=dialog]",
+          "input, textarea, select, [role=combobox], [role=menu], [role=dialog], [role=alertdialog], [data-slot=popover-content]",
         )
       )
         return;
@@ -485,6 +527,7 @@ export function TicketWorkspaceView({
       onModeChange={setPlanMode}
       onShowTicketView={() => setPlanView("tickets")}
       compact={besideList}
+      narrow={narrow}
       controls={
         <PlanListControls workspace={workspace} filtersMenu={filtersMenu} />
       }
@@ -604,24 +647,29 @@ export function TicketWorkspaceView({
                 ? inboxSplit.defaultLayout
                 : splitMode === "board"
                   ? (boardSplit.defaultLayout ?? BOARD_SPLIT)
-                  : splitMode === "plan"
-                    ? planSplit.defaultLayout
-                    : listSplit.defaultLayout
+                  : splitMode === "flow"
+                    ? flowSplit.defaultLayout
+                    : splitMode === "plan"
+                      ? planSplit.defaultLayout
+                      : listSplit.defaultLayout
             }
             onLayoutChanged={(layout, meta) => {
-              const mode = activeSplit.current;
-              if (meta.isUserInteraction || !splitLayouts.current[mode])
-                splitLayouts.current[mode] = meta.requestedLayout ?? layout;
-              // Full-width modes and window constraints must not overwrite the preferred split.
-              if (meta.isUserInteraction)
-                (mode === "inbox"
+              const current = activeSplit.current;
+              // Only real drag resizes persist a split width; full-width modes
+              // and mode transitions must not overwrite another mode's default.
+              if (meta.isUserInteraction) {
+                splitLayouts.current[current] = meta.requestedLayout ?? layout;
+                (current === "inbox"
                   ? inboxSplit
-                  : mode === "board"
+                  : current === "board"
                     ? boardSplit
-                    : mode === "plan"
-                      ? planSplit
-                      : listSplit
+                    : current === "flow"
+                      ? flowSplit
+                      : current === "plan"
+                        ? planSplit
+                        : listSplit
                 ).onLayoutChanged(layout, meta);
+              }
             }}
             hidden={hidden}
           >
@@ -630,11 +678,18 @@ export function TicketWorkspaceView({
               panelRef={listPanelRef}
               minSize={inboxMode ? 360 : 300}
               maxSize={
-                !inboxMode && !board && selected && !narrow && !expanded
+                !inboxMode &&
+                !board &&
+                !dependenciesOpen &&
+                selected &&
+                !narrow &&
+                !expanded
                   ? 480
                   : undefined
               }
-              defaultSize={LIST_WIDTH[splitMode]}
+              defaultSize={
+                splitMode === "flow" ? undefined : LIST_WIDTH[splitMode]
+              }
             >
               {inbox ??
                 (overviewPlan ? (
@@ -673,6 +728,7 @@ export function TicketWorkspaceView({
                           id={scopedPlan.id}
                           revision={workspace.revision}
                           active={!hidden}
+                          openTicket={selected}
                           readPlace={workspace.flowPlace}
                           onPlaceChange={workspace.rememberFlow}
                           emptyPlan={
@@ -730,6 +786,7 @@ export function TicketWorkspaceView({
             />
             <ResizablePanel
               id="detail"
+              panelRef={detailPanelRef}
               minSize={520}
               // The panel library makes its content box `overflow: auto` with an
               // auto height, so a percentage-height child never gets a bound and the

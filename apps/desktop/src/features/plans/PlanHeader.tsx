@@ -76,6 +76,7 @@ export function PlanHeader({
   onShowTicketView,
   controls,
   compact = false,
+  narrow = false,
   edit,
 }: {
   plan: Plan;
@@ -93,6 +94,8 @@ export function PlanHeader({
    * the header spans the whole panel (DESIGN.md section 10).
    */
   compact?: boolean;
+  /** Narrow stacked layout: collapse labelled secondary buttons so the view switcher fits without truncating. */
+  narrow?: boolean;
   /** The header's transient state, held by the workspace so it outlives a move. */
   edit: PlanHeaderState;
 }) {
@@ -320,19 +323,19 @@ export function PlanHeader({
             {!compact && viewSwitch}
             {current.archived ? (
               <PaneHeaderButton
-                variant="outline"
+                variant={compact ? "ghost" : "outline"}
                 icon={<ArchiveRestore />}
                 label="Reactivate"
-                iconOnly={compact}
+                iconOnly={compact || narrow}
                 disabled={pending}
                 onClick={reactivate}
               />
             ) : (
               <PaneHeaderButton
-                variant="outline"
+                variant={compact ? "ghost" : "outline"}
                 icon={<Plus />}
                 label="Add tickets"
-                iconOnly={compact}
+                iconOnly={compact || narrow}
                 disabled={pending}
                 onClick={() => setAdding(true)}
               />

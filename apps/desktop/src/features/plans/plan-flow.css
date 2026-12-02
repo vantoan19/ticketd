@@ -117,6 +117,11 @@
 .plan-flow-pane[data-beside] .plan-flow-lanes[data-has-later] {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+.plan-flow-pane[data-beside]
+  .plan-flow-lanes[data-has-later]
+  > .ui-graph-flow-lane {
+  padding: 10px;
+}
 .plan-flow-pane[data-beside] .plan-flow-footer {
   padding-inline: 12px;
 }

@@ -88,6 +88,7 @@ export function TicketHeader({
   backTo = returnLabel,
   scrolled = false,
   narrow = false,
+  compactCopy = narrow,
 }: {
   /** The name of the list the ticket was opened from, for the return crumb. */
   returnLabel?: string;
@@ -98,6 +99,8 @@ export function TicketHeader({
   backTo?: string;
   scrolled?: boolean;
   narrow?: boolean;
+  /** Hides the header Copy button below 480px even when no list position is shown. */
+  compactCopy?: boolean;
   /** For the Project folder a Chat about the ticket is offered. */
   projects?: Project[];
   /** The selected ticket's place in the visible list, across pages. */
@@ -270,14 +273,10 @@ export function TicketHeader({
               <ReturnCrumb origin={backTo} onReturn={onReturn} />
             )}
             {selected && !expanded && (
-              // Shown only where the ticket replaced a pane (styles.css): a place,
-              // not a path, so no slash after it.
+              // Shown only where the ticket replaced a pane (styles.css): names
+              // the list or origin the ticket belongs to ("← web-app / T-BI1").
               <span className="return-to-list">
-                <ReturnCrumb
-                  origin={backTo}
-                  separator={false}
-                  onReturn={onReturn}
-                />
+                <ReturnCrumb origin={backTo} onReturn={onReturn} />
               </span>
             )}
             <h2
@@ -287,7 +286,7 @@ export function TicketHeader({
             >
               {selected ?? "Ticket details"}
             </h2>
-            {selected && !narrow && (
+            {selected && (!narrow || (!onAdjacent && !compactCopy)) && (
               <CopyButton
                 label="Copy reference"
                 text={selected}

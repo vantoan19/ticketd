@@ -384,9 +384,13 @@
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
   color: var(--muted-foreground);
+}
+/* Give back the button's trailing inset before "/" so the slash sits symmetrically between origin and title. */
+.ui-return-crumb > .ui-button:not(:last-child) {
+  padding-inline-end: 6px;
 }
 .ui-return-crumb-origin {
   max-width: 18ch;

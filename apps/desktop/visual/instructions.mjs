@@ -805,6 +805,16 @@ async function flowWithTicket(page, capture) {
     (await box(detail)).width >= 520 - 1,
     "Ticket keeps its minimum width",
   );
+  assert(
+    (await box(list)).width >= 520 - 1,
+    "Flow pane keeps its share beside a ticket",
+  );
+  assert.equal(
+    await button(header, "Add tickets").getAttribute("data-variant"),
+    "ghost",
+    "Compact Plan Add tickets uses ghost variant",
+  );
+  await button(detail, "Copy reference").waitFor();
   // The lanes share the narrower pane instead of scrolling sideways.
   const scroll = page.locator(".plan-flow-scroll");
   assert(
@@ -834,7 +844,13 @@ async function planOverviewTicket(page, capture) {
   const detail = page.locator("#detail");
   assert.equal(await named(page, "radiogroup", "Plan view").count(), 0);
   await button(header, "Overview").waitFor();
-  await button(header, "Add tickets").waitFor();
+  const addTickets = button(header, "Add tickets");
+  await addTickets.waitFor();
+  assert.equal(
+    await addTickets.getAttribute("data-variant"),
+    "ghost",
+    "Compact Plan Add tickets uses ghost variant",
+  );
   pixels((await box(header)).height, 48, "Plan header height");
   await sameLine(
     header,
@@ -859,9 +875,19 @@ async function chatWithTicket(page, capture) {
   await button(page, "Open T-HL1 First").click();
   await heading(page, "T-HL1").waitFor();
   await capture("H-Chat-ticket");
-  if (width === 480) return;
+  if (width === 480) {
+    assert.equal(
+      await button(page, "Expand ticket")
+        .isVisible()
+        .catch(() => false),
+      false,
+      "Stacked ticket beside Chat hides Expand button",
+    );
+    return;
+  }
   const chat = page.locator(".chat-beside-chat");
   const ticket = page.locator(".chat-beside-ticket");
+  await button(ticket, "Copy reference").waitFor();
   await sameLine(
     chat.locator(".detail-header"),
     ticket.locator(".detail-header"),

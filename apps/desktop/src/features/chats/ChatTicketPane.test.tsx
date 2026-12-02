@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { MentionTarget } from "@/features/tickets/Backlinks";
 import type { FollowedMention } from "@/features/tickets/useTicketWorkspace";
@@ -77,4 +77,52 @@ test("a followed mention stays on its ticket until it is ready, then ends or is 
   show("T-KQ4");
   show("T-KQ3");
   expect(details.mention).toBeNull();
+});
+
+test("Escape closes the ticket even when focus is in the Chat pane, unless hidden or in an input", () => {
+  const onClose = vi.fn();
+  const view = render(
+    <div>
+      <button type="button">Chat chip</button>
+      <input aria-label="Chat composer" />
+      <ChatTicketPane
+        reference="T-KQ1"
+        chatTitle="Discuss the ticket"
+        projects={[]}
+        plans={[]}
+        onSelect={vi.fn()}
+        onExpand={vi.fn()}
+        onClose={onClose}
+      />
+    </div>,
+  );
+  // Typing in an input or composer does not close the ticket.
+  const input = view.getByLabelText("Chat composer");
+  input.focus();
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(onClose).not.toHaveBeenCalled();
+
+  // Focus on a Chat control outside .chat-beside-ticket closes the ticket.
+  const chip = view.getByRole("button", { name: "Chat chip" });
+  chip.focus();
+  fireEvent.keyDown(chip, { key: "Escape" });
+  expect(onClose).toHaveBeenCalledTimes(1);
+
+  // When ChatsView is hidden behind another view, Escape does nothing.
+  view.rerender(
+    <div hidden>
+      <button type="button">Chat chip</button>
+      <ChatTicketPane
+        reference="T-KQ1"
+        chatTitle="Discuss the ticket"
+        projects={[]}
+        plans={[]}
+        onSelect={vi.fn()}
+        onExpand={vi.fn()}
+        onClose={onClose}
+      />
+    </div>,
+  );
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(onClose).toHaveBeenCalledTimes(1);
 });

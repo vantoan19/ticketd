@@ -73,6 +73,7 @@ export function PlanFlow({
   id,
   revision,
   active = true,
+  openTicket = null,
   readPlace,
   onPlaceChange,
   emptyPlan,
@@ -81,6 +82,8 @@ export function PlanFlow({
   id: string;
   revision: number;
   active?: boolean;
+  /** The ticket currently open beside Flow, if any; keeps its card highlighted. */
+  openTicket?: string | null;
   readPlace?: () => FlowPlace | undefined;
   onPlaceChange?: (place: FlowPlace) => void;
   emptyPlan?: ReactNode;
@@ -90,8 +93,15 @@ export function PlanFlow({
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState<string | null>(
-    () => readPlace?.()?.selected ?? null,
+    () => openTicket ?? readPlace?.()?.selected ?? null,
   );
+  const [seenOpenTicket, setSeenOpenTicket] = useState<string | null>(
+    openTicket,
+  );
+  if (seenOpenTicket !== openTicket) {
+    setSeenOpenTicket(openTicket);
+    if (openTicket) setSelected(openTicket);
+  }
   const version = useWorkspaceChange();
   const graphNavigation = useContext(ContextGraphNavigation);
   const openGraph = workspaceGraphEnabled ? graphNavigation : null;

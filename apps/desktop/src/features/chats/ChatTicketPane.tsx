@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { TicketDetails } from "@/features/tickets/TicketDetails";
 import {
@@ -44,26 +44,37 @@ export function ChatTicketPane({
     if (mention && mention.reference !== reference) setMention(null);
   }
   // The same guards as the ticket workspace's Escape: not while typing, and
-  // not for a menu or dialog, which close themselves first.
-  const closeOnEscape = (event: KeyboardEvent<HTMLElement>) => {
-    const target = event.target;
-    if (
-      event.key !== "Escape" ||
-      event.defaultPrevented ||
-      event.nativeEvent.isComposing ||
-      event.repeat ||
-      !(target instanceof HTMLElement) ||
-      target.isContentEditable ||
-      target.closest(
-        "input, textarea, select, [role=combobox], [role=menu], [role=dialog]",
+  // not for a menu or dialog, which close themselves first. Attached on window
+  // so Escape closes the ticket even when focus moved to the Chat pane or chip.
+  const paneRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  useLayoutEffect(() => {
+    closeRef.current = onClose;
+  });
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!paneRef.current || paneRef.current.closest("[hidden]")) return;
+      const target = event.target;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        !(target instanceof HTMLElement) ||
+        target.isContentEditable ||
+        target.closest(
+          "input, textarea, select, [role=combobox], [role=menu], [role=dialog], [role=alertdialog], [data-slot=popover-content]",
+        )
       )
-    )
-      return;
-    event.preventDefault();
-    onClose();
-  };
+        return;
+      event.preventDefault();
+      closeRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   return (
-    <div className="chat-beside-ticket" onKeyDown={closeOnEscape}>
+    <div className="chat-beside-ticket" ref={paneRef}>
       <StatusLineRegion>
         <TicketDetails
           selected={reference}
