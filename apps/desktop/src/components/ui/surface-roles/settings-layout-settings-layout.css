@@ -75,7 +75,7 @@
   color: var(--muted-foreground);
 }
 .settings-list-footer {
-  background: var(--recessed);
+  background: transparent;
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   color: var(--muted-foreground);

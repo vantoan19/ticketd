@@ -71,3 +71,14 @@ test("Search shows the whole card, not just its button", () => {
     findSetting(container, "Buy me a coffee")?.getAttribute("data-kind"),
   ).toBe("coffee");
 });
+
+test("places each support action in a compact F2 CardFooter trailing slot", () => {
+  render(<SupportCards coffeeUrl={COFFEE} />);
+  const starButton = screen.getByRole("button", { name: "Star on GitHub" });
+  const coffeeButton = screen.getByRole("button", { name: "Buy me a coffee" });
+
+  for (const button of [starButton, coffeeButton]) {
+    expect(button.getAttribute("data-size")).toBe("compact");
+    expect(button.closest('[data-slot="card-footer-trailing"]')).not.toBeNull();
+  }
+});

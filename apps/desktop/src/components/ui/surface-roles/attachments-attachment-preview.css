@@ -11,7 +11,7 @@
   color: var(--disabled-foreground);
 }
 .attachment-preview-browse::after {
-  background: var(--border);
+  background: var(--group-hairline);
 }
 .attachment-preview-actions .ui-button-outline {
   box-shadow: var(--shadow-border-base);

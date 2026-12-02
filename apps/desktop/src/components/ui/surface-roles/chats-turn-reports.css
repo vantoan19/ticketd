@@ -13,19 +13,9 @@
 .chat-plan {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
-  border-radius: var(--radius-panel);
-  background: var(--surface);
-  box-shadow: var(--shadow-border-base);
 }
 .chat-plan-title {
   font-weight: 500;
-}
-.chat-plan-save {
-  opacity: 0;
-}
-.chat-plan:hover .chat-plan-save,
-.chat-plan:focus-within .chat-plan-save {
-  opacity: 1;
 }
 .chat-plan-note {
   color: var(--muted-foreground);
@@ -36,6 +26,9 @@
 }
 .chat-plan-steps li > svg {
   color: var(--muted-foreground);
+}
+.chat-plan-steps li[data-done] > svg {
+  color: var(--icon-positive);
 }
 .chat-plan-steps li[data-now] {
   font-weight: 500;

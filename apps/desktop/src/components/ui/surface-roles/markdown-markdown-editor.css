@@ -92,6 +92,9 @@
 .editor-rule {
   box-shadow: 0 1px var(--border);
 }
+.editor-bubble-divider {
+  background: var(--group-hairline);
+}
 .markdown-editor .cm-editor {
   background: var(--surface);
   color: var(--foreground);

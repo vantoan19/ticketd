@@ -1,6 +1,20 @@
 import { useHarnessCatalogState } from "@/features/chats/harness-catalog";
-import { useId, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, Ellipsis, Maximize2, Minimize2, X } from "lucide-react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  ArrowLeft,
+  Check,
+  Ellipsis,
+  Maximize2,
+  Minimize2,
+  Trash2,
+  X,
+} from "lucide-react";
 import {
   Alert,
   AlertActions,
@@ -19,10 +33,12 @@ import {
 import { FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
+import { SheetFooter } from "@/components/ui/sheet";
 import { StatusDot } from "@/components/ui/status-dot";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip } from "@/components/ui/tooltip";
 import {
   automationAgentSettingsSchema,
   type AutomationAgent,
@@ -160,6 +176,8 @@ export function AgentForm({
   agent,
   expanded,
   single,
+  presentation = "pane",
+  canDelete = true,
   onExpand,
   onReturn,
   onClose,
@@ -169,6 +187,10 @@ export function AgentForm({
   agent: AutomationAgent;
   expanded: boolean;
   single: boolean;
+  /** `sheet` buffers edits behind an explicit F2 hairline footer (`[Cancel] [Save]`). */
+  presentation?: "pane" | "sheet";
+  /** Whether the bottom-left destructive `Delete` action appears in `sheet` presentation. */
+  canDelete?: boolean;
   /** Omitted where the form has no list to expand from. */
   onExpand?: () => void;
   onReturn: () => void;
@@ -177,8 +199,13 @@ export function AgentForm({
   onSave: (settings: AutomationAgentSettings) => Promise<AutomationAgent>;
   onDelete: () => void;
 }) {
+  const isSheet = presentation === "sheet";
   const fieldId = useId();
   const [draft, setDraft] = useState(() => settingsOf(agent));
+  const draftRef = useRef(draft);
+  useLayoutEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
   /** The command list as typed: one per line, blank lines and all. */
   const [commands, setCommands] = useState(
     agent.tools.allowed_commands.join("\n"),
@@ -213,7 +240,9 @@ export function AgentForm({
     setSeen(arrived);
     // With nothing of its own unsaved, the form takes it silently. While a
     // save is on its way, its answer says what is stored.
-    if (saving === 0 && !unsaved && arrived !== stored) take(settingsOf(agent));
+    const dirty = isSheet && JSON.stringify(draft) !== stored;
+    if (saving === 0 && !unsaved && !dirty && arrived !== stored)
+      take(settingsOf(agent));
   }
   /**
    * Changed elsewhere while a change here is not stored: asked about until the
@@ -229,7 +258,7 @@ export function AgentForm({
   /** Where the delete dialog returns focus: the menu item that opened it is gone. */
   const actions = useRef<HTMLButtonElement>(null);
 
-  const save = (next: AutomationAgentSettings) => {
+  const save = (next: AutomationAgentSettings, closeAfter = false) => {
     const sent = ++sends.current;
     setSaving((count) => count + 1);
     onSave(next).then(
@@ -240,7 +269,10 @@ export function AgentForm({
         // ponytail: kept only as far back as an answer can lag; drop the cap if a slower path appears.
         setOwn((current) => [...current.slice(-49), json]);
         // Only the latest save says whether the draft is stored.
-        if (sent === sends.current) setUnsaved(false);
+        if (sent === sends.current) {
+          setUnsaved(false);
+          if (closeAfter) onClose();
+        }
       },
       () => {
         setSaving((count) => count - 1);
@@ -249,9 +281,10 @@ export function AgentForm({
     );
   };
   const change = (patch: Partial<AutomationAgentSettings>) => {
-    const next = { ...draft, ...patch };
+    const next = { ...draftRef.current, ...patch };
+    draftRef.current = next;
     setDraft(next);
-    save(next);
+    if (!isSheet) save(next);
   };
   const changeTools = (patch: Partial<Tools>) =>
     change({ tools: { ...draft.tools, ...patch } });
@@ -302,31 +335,33 @@ export function AgentForm({
           </h2>
         </div>
         <div className="detail-actions">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <IconButton ref={actions} label="Agent actions">
-                <Ellipsis aria-hidden />
-              </IconButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" aria-label="Agent actions">
-              <DropdownMenuItem
-                variant="destructive"
-                className="items-start whitespace-normal"
-                disabled={usedBy !== undefined}
-                onSelect={() => setDeleting(true)}
-              >
-                <span className="flow-menu-item-text">
-                  Delete…
-                  {usedBy !== undefined && (
-                    <small>
-                      Used by {usedBy.trim() || "New Automation"}. Change that
-                      step first.
-                    </small>
-                  )}
-                </span>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          {!isSheet && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <IconButton ref={actions} label="Agent actions">
+                  <Ellipsis aria-hidden />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" aria-label="Agent actions">
+                <DropdownMenuItem
+                  variant="destructive"
+                  className="items-start whitespace-normal"
+                  disabled={usedBy !== undefined}
+                  onSelect={() => setDeleting(true)}
+                >
+                  <span className="flow-menu-item-text">
+                    Delete…
+                    {usedBy !== undefined && (
+                      <small>
+                        Used by {usedBy.trim() || "New Automation"}. Change that
+                        step first.
+                      </small>
+                    )}
+                  </span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {expanded ? (
             <IconButton label="Show beside the list" onClick={onReturn}>
               <Minimize2 aria-hidden />
@@ -585,6 +620,58 @@ export function AgentForm({
           </div>
         </div>
       </div>
+      {isSheet && (
+        <SheetFooter
+          leading={
+            canDelete && (
+              <Tooltip
+                content={
+                  usedBy !== undefined
+                    ? `Used by ${usedBy.trim() || "New Automation"}. Change that step first.`
+                    : null
+                }
+              >
+                <span>
+                  <Button
+                    ref={actions}
+                    type="button"
+                    variant="ghost-destructive"
+                    size="sm"
+                    disabled={usedBy !== undefined || saving > 0}
+                    onClick={() => setDeleting(true)}
+                  >
+                    <Trash2 aria-hidden="true" />
+                    Delete
+                  </Button>
+                </span>
+              </Tooltip>
+            )
+          }
+          trailing={
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={saving > 0}
+                onClick={onClose}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                busy={saving > 0}
+                onClick={() => save(draftRef.current, true)}
+              >
+                <Check aria-hidden="true" />
+                Save
+              </Button>
+            </>
+          }
+        />
+      )}
       <DialogShell
         open={deleting}
         onOpenChange={setDeleting}

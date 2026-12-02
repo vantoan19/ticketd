@@ -23,8 +23,6 @@ function Card({
     | "lift"
     | "board"
     | "triage"
-    | "summary"
-    | "file"
     | "composer";
 }) {
   const Comp = asChild ? Slot.Root : "div";
@@ -70,14 +68,12 @@ function hasSlotContent(node: React.ReactNode): boolean {
 function CardFooter({
   className,
   asChild = false,
-  variant = "default",
   size = "compact",
   leading,
   trailing,
   children,
   ...props
 }: Props & {
-  variant?: "default" | "summary";
   /** `compact` (10px 16px) for compact/summary cards; `wide` (11px 20px) for wide actionable cards. */
   size?: "compact" | "wide";
   /** Optional bottom-left slot for quiet utilities, links, switches, or isolated destructive escapes. */
@@ -94,13 +90,8 @@ function CardFooter({
   return (
     <Comp
       data-slot="card-footer"
-      data-variant={variant}
       data-size={size}
-      className={cn(
-        "ui-card-footer",
-        variant === "summary" && "ui-card-footer-summary",
-        className,
-      )}
+      className={cn("ui-card-footer", className)}
       {...props}
     >
       {!asChild && hasSlotProp ? (
@@ -126,54 +117,4 @@ function CardFooter({
   );
 }
 
-/** Shared content roles for summaries of records, independent of their feature. */
-function CardTitle({ className, asChild = false, ...props }: Props) {
-  const Comp = asChild ? Slot.Root : "div";
-  return (
-    <Comp
-      data-slot="card-title"
-      className={cn("ui-card-title", className)}
-      {...props}
-    />
-  );
-}
-function CardValue({ className, asChild = false, ...props }: Props) {
-  const Comp = asChild ? Slot.Root : "div";
-  return (
-    <Comp
-      data-slot="card-value"
-      className={cn("ui-card-value", className)}
-      {...props}
-    />
-  );
-}
-function CardCaption({ className, asChild = false, ...props }: Props) {
-  const Comp = asChild ? Slot.Root : "div";
-  return (
-    <Comp
-      data-slot="card-caption"
-      className={cn("ui-card-caption", className)}
-      {...props}
-    />
-  );
-}
-function CardDescription({ className, asChild = false, ...props }: Props) {
-  const Comp = asChild ? Slot.Root : "div";
-  return (
-    <Comp
-      data-slot="card-description"
-      className={cn("ui-card-description", className)}
-      {...props}
-    />
-  );
-}
-export {
-  Card,
-  CardHeader,
-  CardBody,
-  CardFooter,
-  CardTitle,
-  CardValue,
-  CardCaption,
-  CardDescription,
-};
+export { Card, CardHeader, CardBody, CardFooter };

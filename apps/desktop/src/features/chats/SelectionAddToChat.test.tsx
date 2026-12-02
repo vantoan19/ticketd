@@ -203,3 +203,32 @@ test("REG-01: a working Chat's menu row keeps its spinner", async () => {
   );
   expect(row(/^Quiet/).querySelector(".chat-spin")).toBeNull();
 });
+
+test("the floating selection bar renders a compact button with a subtle mono shortcut hint", async () => {
+  vi.useFakeTimers();
+  try {
+    const client = createMockChatClient({ chats: [] });
+    render(
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <div {...chatSource("Notes", { kind: "ticket", id: "t1" })}>
+            <p>Lock the account after five tries.</p>
+          </div>
+        </ChatProvider>
+      </ChatClientContext>,
+    );
+    act(() => {
+      selectText(screen.getByText("Lock the account after five tries."));
+      document.dispatchEvent(new Event("selectionchange"));
+      vi.advanceTimersByTime(300);
+    });
+    const button = screen.getByRole("button", { name: "Add to chat" });
+    expect(button.getAttribute("data-size")).toBe("compact");
+    const hint = button.querySelector('[data-slot="button-key-hint"]');
+    expect(hint).not.toBeNull();
+    expect(hint?.getAttribute("aria-hidden")).toBe("true");
+    expect(hint?.textContent).toMatch(/⌘L|Ctrl\+L/);
+  } finally {
+    vi.useRealTimers();
+  }
+});

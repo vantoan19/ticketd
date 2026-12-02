@@ -126,3 +126,15 @@ test("compact and sm buttons size icons to 14px while default and icon-only butt
     expect(button.className, size).not.toContain("[&_svg]:size-3.5");
   }
 });
+
+test("ghost-destructive exposes its variant and keeps 14px icons at compact and sm sizes", () => {
+  render(
+    <Button variant="ghost-destructive" size="sm">
+      <svg aria-hidden="true" />
+      Delete
+    </Button>,
+  );
+  const button = screen.getByRole("button", { name: "Delete" });
+  expect(button.getAttribute("data-variant")).toBe("ghost-destructive");
+  expect(button.className).toContain("[&_svg]:size-3.5");
+});

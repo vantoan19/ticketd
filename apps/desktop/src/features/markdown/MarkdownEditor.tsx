@@ -842,42 +842,51 @@ function SelectionBubble({ focused }: { focused: boolean }) {
         >
           <IconButton
             type="button"
+            size="icon-compact"
             label="Bold"
             shortcut="⌘B"
             tooltipSide="top"
             onMouseDown={keepFocus}
             onClick={mark("bold")}
           >
-            <BoldIcon />
+            <BoldIcon aria-hidden="true" />
           </IconButton>
           <IconButton
             type="button"
+            size="icon-compact"
             label="Italic"
             shortcut="⌘I"
             tooltipSide="top"
             onMouseDown={keepFocus}
             onClick={mark("italic")}
           >
-            <ItalicIcon />
+            <ItalicIcon aria-hidden="true" />
           </IconButton>
           <IconButton
             type="button"
+            size="icon-compact"
             label="Strikethrough"
             tooltipSide="top"
             onMouseDown={keepFocus}
             onClick={mark("strikethrough")}
           >
-            <Strikethrough />
+            <Strikethrough aria-hidden="true" />
           </IconButton>
           <IconButton
             type="button"
+            size="icon-compact"
             label="Inline code"
             tooltipSide="top"
             onMouseDown={keepFocus}
             onClick={mark("code")}
           >
-            <Code />
+            <Code aria-hidden="true" />
           </IconButton>
+          <span
+            data-slot="bar-divider"
+            className="editor-bubble-divider"
+            aria-hidden="true"
+          />
           <LinkButton open={linkOpen} onOpenChange={setLinkOpen} />
         </span>
       </PopoverContent>
