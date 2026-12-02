@@ -575,6 +575,7 @@ function AppContent() {
     projects,
     plans,
     setSelected,
+    openExternal,
     clearOpened,
     patchTicket,
     error,
@@ -629,7 +630,10 @@ function AppContent() {
   useEffect(() => {
     if (view === "tickets") walk(openTicket);
   }, [view, openTicket, walk]);
-  useHistoryKeys(back, forward);
+  useHistoryKeys(() => {
+    if (view === "settings") returnToSettingsEntry.current = true;
+    back();
+  }, forward);
   // Workspace info excludes Trash. Join the existing Trash read before
   // treating an empty filtered list as a brand-new Workspace.
   const [workspaceInfo, setWorkspaceInfo] = useState<WorkspaceInfo | null>(
@@ -811,7 +815,7 @@ function AppContent() {
       scope("all", "all", node.id);
       nav.goTo("tickets");
     } else if (node.ticket_reference) {
-      setSelected(node.ticket_reference);
+      openExternal(node.ticket_reference);
       nav.openRecord("tickets", {
         key: ticketsKey,
         record: node.ticket_reference,
@@ -892,7 +896,7 @@ function AppContent() {
   };
   const openNotifiedTicket = (reference: string) => {
     setInboxTarget(null);
-    setSelected(reference);
+    openExternal(reference);
     nav.openRecord("tickets", { key: ticketsKey, record: reference });
   };
   useReminderNotifications(openNotifiedTicket);
@@ -1027,7 +1031,7 @@ function AppContent() {
       >
         <TicketNavigation.Provider
           value={(reference) => {
-            setSelected(reference);
+            openExternal(reference);
             if (view === "chats")
               setFullWidthTicketRequest((count) => count + 1);
             nav.openRecord("tickets", {
@@ -1682,7 +1686,10 @@ function AppContent() {
                                           places={nav.places}
                                           onCommandsChange={setDocumentCommands}
                                           key={`documents:${recoveryGeneration}`}
-                                          active={view === "documents"}
+                                          active={
+                                            view === "documents" &&
+                                            graphOrigin === null
+                                          }
                                           listRequest={documentListRequest}
                                           target={documentTarget}
                                           // The step takes the Document opened
@@ -1717,7 +1724,7 @@ function AppContent() {
                                           }}
                                           onOpenTicket={(reference) => {
                                             nav.clearWayBack();
-                                            setSelected(reference);
+                                            openExternal(reference);
                                             nav.openRecord("tickets", {
                                               key: ticketsKey,
                                               record: reference,
@@ -1791,7 +1798,7 @@ function AppContent() {
                                           onOpenTicket={(reference) => {
                                             nav.keepGraph(() => {
                                               nav.showGraph(null);
-                                              setSelected(reference);
+                                              openExternal(reference);
                                               nav.openRecord("tickets", {
                                                 key: ticketsKey,
                                                 record: reference,

@@ -61,7 +61,11 @@ import {
   isLibraryRowTagEscape,
   useLibraryTagDisplay,
 } from "@/features/tags/library-tags";
-import { FILES_PLACE_KEY, freshFilesPlace } from "./files-place";
+import {
+  FILES_PLACE_KEY,
+  freshFilesPlace,
+  type FilesPlace,
+} from "./files-place";
 import { AttachmentCleanup } from "./AttachmentCleanup";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentPicker } from "./AttachmentPicker";
@@ -178,6 +182,8 @@ function Library({
           kind: "file",
           file: start.open,
           anchor: start.open.id,
+          ...(start.openStackId && { stackId: start.openStackId }),
+          ...(start.openContactSet && { contactSet: start.openContactSet }),
           renameRequest: 0,
         }
       : null,
@@ -331,18 +337,34 @@ function Library({
   const restoringScroll = useRef(false);
   const sawRestoreScroll = useRef(false);
   const clampedRestore = useRef<number | null>(null);
+  const browseQueryKey = JSON.stringify([
+    fileType,
+    sort,
+    quarantined,
+    tagFilter ?? null,
+  ]);
+  const restoredBrowseKey = useRef(browseQueryKey);
+  const wantedBrowsePages = useRef(start.browsePages ?? 1);
+  const browsePagesNow = useRef(start.browsePages ?? 1);
+  const openStackId = chosenFile?.stackId;
+  const openContactSet = chosenFile?.contactSet;
   useEffect(() => {
     places?.remember("attachments", FILES_PLACE_KEY, {
       view,
       searching,
       search,
       open: selected,
+      ...(openStackId && { openStackId }),
+      ...(openContactSet && { openContactSet }),
       sort,
       fileType,
       ...(tagFilter && { tagFilter }),
       groupedByTag,
       quarantined,
       limit,
+      ...(browsePagesNow.current > 1 && {
+        browsePages: browsePagesNow.current,
+      }),
       scroll: scrolled.current,
     });
   }, [
@@ -351,6 +373,8 @@ function Library({
     searching,
     search,
     selected,
+    openStackId,
+    openContactSet,
     sort,
     fileType,
     tagFilter,
@@ -416,6 +440,37 @@ function Library({
     holdLiveChanges,
     countRead.current ? counts?.[fileType] : undefined,
   );
+  // Remember how many browse pages are loaded, and reload them on return if
+  // the shared read cache evicted earlier pages before scroll restores.
+  useEffect(() => {
+    if (!showBrowse || !browse.loaded) return;
+    if (browseQueryKey !== restoredBrowseKey.current) {
+      wantedBrowsePages.current = 1;
+      restoredBrowseKey.current = browseQueryKey;
+    }
+    const loadedPages = Math.max(
+      1,
+      Math.ceil(browse.rows.length / ATTACHMENT_PAGE),
+    );
+    if (
+      loadedPages < wantedBrowsePages.current &&
+      browse.more > 0 &&
+      !browse.loadingMore
+    ) {
+      browse.showMore();
+      return;
+    }
+    if (loadedPages >= wantedBrowsePages.current || browse.more === 0)
+      wantedBrowsePages.current = 1;
+    browsePagesNow.current = loadedPages;
+    const place = places?.recall("attachments", FILES_PLACE_KEY);
+    if (place && (place.browsePages ?? 1) !== loadedPages) {
+      const rest: FilesPlace = { ...place };
+      if (loadedPages > 1) rest.browsePages = loadedPages;
+      else delete rest.browsePages;
+      places?.remember("attachments", FILES_PLACE_KEY, rest);
+    }
+  }, [showBrowse, browse, browseQueryKey, places]);
   // Visits are device-local. Refresh only the active sort that uses them,
   // after the user leaves the list so an open file cannot jump under the pointer.
   const openOrder = useRef(new Map<string, ReadonlyMap<string, string>>());

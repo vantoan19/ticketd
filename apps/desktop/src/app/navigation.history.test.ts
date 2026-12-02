@@ -93,7 +93,9 @@ test("a new step after Back drops Forward", () => {
 test("closing a record opened beside its origin leaves no empty step behind", () => {
   const { result } = setup();
   act(() => result.current.goTo("chats"));
-  act(() => result.current.openRecord("chats", { record: "T-1" }));
+  act(() =>
+    result.current.openRecord("chats", { key: "chat-1", record: "T-1" }),
+  );
   expect(result.current.place.record).toBe("T-1");
   act(() => result.current.walk(null));
   expect(result.current.place.record).toBeNull();
@@ -229,4 +231,34 @@ test("Back and Forward restore each graph step's plan scope and dependencies mod
   expect(view(result)).toBe("documents");
   expect(result.current.place.graphOrigin).toBe(WORKSPACE_GRAPH);
   expect(result.current.graph.workspacePlan).toBe("plan-a");
+});
+
+test("Settings return label falls back to Documents when the Documents Place holds a different record", () => {
+  const { result } = setup();
+  act(() => {
+    result.current.places.remember("documents", "documents", {
+      open: "doc-a",
+      title: "Doc A",
+      scroll: 0,
+    });
+    result.current.goTo("documents");
+    result.current.walk("doc-a");
+    result.current.goTo("settings");
+  });
+  expect(result.current.wayBack?.name).toBe("Doc A");
+
+  act(() => {
+    result.current.goTo("automations");
+    result.current.places.remember("documents", "documents", {
+      open: "doc-b",
+      title: "Doc B",
+      scroll: 0,
+    });
+    result.current.openRecord("documents", { record: "doc-b" });
+  });
+  act(() => result.current.back());
+  act(() => result.current.back());
+  expect(view(result)).toBe("settings");
+  expect(result.current.wayBack?.to).toBe("documents");
+  expect(result.current.wayBack?.name).toBe("Documents");
 });

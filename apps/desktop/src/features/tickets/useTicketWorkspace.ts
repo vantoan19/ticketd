@@ -51,11 +51,26 @@ import {
   ticketScopeKey,
   ticketScopeOf,
   type BoardScroll,
+  type FlowPlace,
   type PlanViewMode,
   type TicketLayout,
   type TicketsPlace,
 } from "./tickets-place";
 export const PAGE_SIZE = 50;
+
+function boardLimitsOf(
+  columns: readonly { status: string; tickets: readonly unknown[] }[],
+): Record<string, number> | undefined {
+  const limits: Record<string, number> = {};
+  let any = false;
+  for (const column of columns) {
+    if (column.tickets.length > PAGE_SIZE) {
+      limits[column.status] = column.tickets.length;
+      any = true;
+    }
+  }
+  return any ? limits : undefined;
+}
 
 /**
  * Reads the first `pages` pages of a result, PAGE_SIZE at a time (the core
@@ -310,15 +325,23 @@ export function useTicketWorkspace(
   const parts = useRef<{
     board?: BoardScroll;
     overview?: number;
+    flow?: FlowPlace;
     reading?: { reference: string; top: number };
   }>({});
   const owedReading = useRef<{ reference: string; top: number } | null>(null);
+  // Set when leaving Inbox for an explicit ticket (a jump, link or history step)
+  // so the Inbox-exit recall does not overwrite that target.
+  const skipInboxRecall = useRef(false);
   // The ticket a jump asked the list to scroll to, until its row is in view.
   const [reveal, setReveal] = useState<string | null>(null);
   // The same request, for the list read that decides whether to load more pages.
   const revealing = useRef<string | null>(null);
+  const revealStatus = useRef<{ reference: string; status: string } | null>(
+    null,
+  );
   // While a jump finds out which filters hide its ticket, no list read is final.
   const checkingFilters = useRef(0);
+  const [filterCheckDone, setFilterCheckDone] = useState(0);
   const selectedNow = useRef<string | null>(null);
   const filtersNow = useRef<Filters>(NO_FILTERS);
   // The filters a jump set aside for its visit: the place keeps `kept` while the
@@ -406,6 +429,7 @@ export function useTicketWorkspace(
       ...(parts.current.overview !== undefined && {
         overview: parts.current.overview,
       }),
+      ...(parts.current.flow && { flow: parts.current.flow }),
       ...(parts.current.reading?.reference === selected && {
         reading: parts.current.reading.top,
       }),
@@ -439,8 +463,10 @@ export function useTicketWorkspace(
     patchPlace({ scroll: top });
   }
   /** Remember where the Board is scrolled, across and in each column. */
-  function rememberBoard(board: BoardScroll) {
+  function rememberBoard(next: BoardScroll) {
     if (settling.current) return;
+    const limits = parts.current.board?.limits;
+    const board: BoardScroll = limits ? { ...next, limits } : next;
     parts.current.board = board;
     patchPlace({ board });
   }
@@ -453,6 +479,23 @@ export function useTicketWorkspace(
   useLayoutEffect(() => {
     latest.current = { places, scopeKey };
   });
+  const flowPlace = useCallback(() => parts.current.flow, []);
+  const rememberFlow = useCallback((flow: FlowPlace) => {
+    parts.current.flow = flow;
+    const { places, scopeKey } = latest.current;
+    const place = places?.recall("tickets", scopeKey);
+    if (place) places?.remember("tickets", scopeKey, { ...place, flow });
+  }, []);
+  const enterInbox = useCallback(() => {
+    skipInboxRecall.current = false;
+  }, []);
+  const openExternal = useCallback(
+    (reference: string, target?: MentionTarget) => {
+      skipInboxRecall.current = true;
+      setSelected(reference, target);
+    },
+    [setSelected],
+  );
   const reading = useMemo<ReadingPlace>(
     () => ({
       /** Remember how far the open ticket is read down. */
@@ -512,6 +555,10 @@ export function useTicketWorkspace(
   }
   /** Reopen the ticket this scope had open, as the Inbox gave up its own. */
   function recallOpenTicket() {
+    if (skipInboxRecall.current) {
+      skipInboxRecall.current = false;
+      return;
+    }
     const place = places?.recall("tickets", scopeKey);
     setSelected(place?.selected ?? null);
     setExpanded(place?.expanded ?? false);
@@ -599,8 +646,79 @@ export function useTicketWorkspace(
     }),
     [query, filter, plan, status, tagFilters, availability, family, source],
   );
-  const board = useTicketBoard(filterArgs, layout === "board", workspaceChange);
+  const boardLimits = useCallback(() => parts.current.board?.limits, []);
+  const board = useTicketBoard(
+    filterArgs,
+    layout === "board",
+    workspaceChange,
+    boardLimits,
+  );
   const refreshBoard = board.refresh;
+  const loadMoreBoard = useRef(board.loadMore);
+  useLayoutEffect(() => {
+    loadMoreBoard.current = board.loadMore;
+  });
+  const boardSettled =
+    layout === "board" && !board.columns.some((column) => column.loading);
+  useEffect(() => {
+    if (!active || !boardSettled || settling.current) return;
+    const limits = boardLimitsOf(board.columns);
+    const current = parts.current.board;
+    if (JSON.stringify(current?.limits) === JSON.stringify(limits)) return;
+    const next: BoardScroll = {
+      left: current?.left ?? 0,
+      columns: current?.columns ?? {},
+      ...(limits && { limits }),
+    };
+    parts.current.board = next;
+    const { places, scopeKey } = latest.current;
+    const place = places?.recall("tickets", scopeKey);
+    if (place) places?.remember("tickets", scopeKey, { ...place, board: next });
+  }, [active, boardSettled, board.columns]);
+  // A jump while All tickets uses Board pages the target's column until its
+  // card is loaded so TicketBoard can unfold (if folded) and scroll to it.
+  useEffect(() => {
+    if (!reveal || layout !== "board" || trash || checkingFilters.current > 0)
+      return;
+    if (
+      board.columns.some((column) =>
+        column.tickets.some((item) => item.reference === reveal),
+      )
+    )
+      return;
+    let current = true;
+    const step = (targetStatus: string) => {
+      if (!current || revealing.current !== reveal) return;
+      const column = board.columns.find((item) => item.status === targetStatus);
+      if (!column || column.loading) return;
+      if (
+        column.error ||
+        column.total === null ||
+        column.tickets.length >= column.total
+      ) {
+        clearReveal();
+        return;
+      }
+      void loadMoreBoard.current(column.status);
+    };
+    if (revealStatus.current?.reference === reveal) {
+      step(revealStatus.current.status);
+    } else {
+      void client.showTicket(reveal).then(
+        (ticket) => {
+          if (!current || revealing.current !== reveal) return;
+          revealStatus.current = { reference: reveal, status: ticket.status };
+          step(ticket.status);
+        },
+        () => {
+          if (current && revealing.current === reveal) clearReveal();
+        },
+      );
+    }
+    return () => {
+      current = false;
+    };
+  }, [reveal, layout, trash, board.columns, filterCheckDone, clearReveal]);
   const takeExplanation = useCallback((request: number) => {
     const explain =
       explainAfter.current !== null && request > explainAfter.current;
@@ -663,10 +781,10 @@ export function useTicketWorkspace(
         // A jump's ticket is on a page not yet read: read on until its row is
         // listed (the list scrolls to it) or the result ends.
         const asked = revealing.current;
-        if (asked && checkingFilters.current === 0) {
+        if (asked && layout !== "board" && checkingFilters.current === 0) {
           const listed = result[0].some((item) => item.reference === asked);
           const more = !trash && result[0].length < (result[2]?.total ?? 0);
-          if (layout === "board" || (!listed && !more)) {
+          if (!listed && !more) {
             revealing.current = null;
             setReveal(null);
           } else if (!listed) setPages((value) => Math.max(value, pages + 1));
@@ -1015,6 +1133,7 @@ export function useTicketWorkspace(
     // Choosing the scope already on screen starts it afresh; coming back to a
     // scope shows it as it was left. Checks of earlier recalls no longer apply.
     recall.current++;
+    skipInboxRecall.current = true;
     const key = ticketScopeKey({ kind: next, project, plan: planId });
     const place =
       key === scopeKey && active && afresh
@@ -1049,6 +1168,9 @@ export function useTicketWorkspace(
       setSelected(place.selected);
       setExpanded(place.expanded);
       if (place.selected) resolveSelected(place.selected, next === "trash");
+    } else if (!active) {
+      setSelected(null);
+      setExpanded(false);
     }
     owedReading.current = owedBy(place);
     if (key !== scopeKey || !active) {
@@ -1056,6 +1178,7 @@ export function useTicketWorkspace(
       parts.current = {
         ...(place?.board && { board: place.board }),
         ...(place?.overview !== undefined && { overview: place.overview }),
+        ...(place?.flow && { flow: place.flow }),
         ...(place?.selected &&
           place.reading !== undefined && {
             reading: { reference: place.selected, top: place.reading },
@@ -1077,8 +1200,11 @@ export function useTicketWorkspace(
    */
   function jump(reference: string, trashed: boolean): string {
     const key = showScope(trashed ? "trash" : "all", "all", "", false);
+    skipInboxRecall.current = true;
     setSelected(reference);
     setExpanded(false);
+    if (revealStatus.current?.reference !== reference)
+      revealStatus.current = null;
     revealing.current = reference;
     setReveal(reference);
     const kept = places?.recall("tickets", key)?.filters;
@@ -1141,6 +1267,8 @@ export function useTicketWorkspace(
       // A read that failed says nothing: the filters stay as they were.
     } finally {
       checkingFilters.current -= 1;
+      if (checkingFilters.current === 0)
+        setFilterCheckDone((count) => count + 1);
     }
     if (
       hiding.length > 0 &&
@@ -1165,6 +1293,7 @@ export function useTicketWorkspace(
    * ticket that step had open. A ticket that is gone drops out quietly.
    */
   function restore(key: string | null, record: string | null) {
+    skipInboxRecall.current = true;
     const target = key ? ticketScopeOf(key) : null;
     if (target && !(key === scopeKey && active))
       showScope(target.kind, target.project, target.plan);
@@ -1241,6 +1370,8 @@ export function useTicketWorkspace(
     selected,
     expanded,
     setExpanded,
+    enterInbox,
+    openExternal,
     recallOpenTicket,
     planView,
     setPlanView,
@@ -1249,6 +1380,8 @@ export function useTicketWorkspace(
     rememberScroll,
     rememberBoard,
     rememberOverview,
+    flowPlace,
+    rememberFlow,
     reading,
     boardScroll,
     overviewScroll,

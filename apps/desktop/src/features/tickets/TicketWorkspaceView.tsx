@@ -98,13 +98,16 @@ export function TicketWorkspaceView({
   // The detail beside the Inbox belongs to the Inbox's list. Entering it starts
   // without an open ticket; leaving it brings back the ticket the scope had open.
   const wasInbox = useRef(inboxMode);
-  const { recallOpenTicket } = workspace;
+  const { enterInbox, recallOpenTicket } = workspace;
   useLayoutEffect(() => {
     if (wasInbox.current === inboxMode) return;
     wasInbox.current = inboxMode;
     if (!inboxMode) recallOpenTicket();
-    else if (selected) setSelected(null);
-  }, [inboxMode, selected, setSelected, recallOpenTicket]);
+    else {
+      enterInbox();
+      if (selected) setSelected(null);
+    }
+  }, [inboxMode, selected, setSelected, enterInbox, recallOpenTicket]);
   // This view is hidden, not unmounted, when another view opens. Leaving counts as
   // navigating, so a followed mention is not still highlighted on return.
   useEffect(() => {
@@ -149,15 +152,19 @@ export function TicketWorkspaceView({
   }, [workspace.navigation, rememberedScroll, overviewScroll]);
   // A scope's list comes back to where it was left, once its rows are shown.
   const { loading, settleScroll, boardScroll } = workspace;
+  const boardLoading =
+    workspace.layout === "board" &&
+    !inboxMode &&
+    workspace.board.columns.some((column) => column.loading);
   useLayoutEffect(() => {
     if (hidden) return;
-    const top = settleScroll(loading);
+    const top = settleScroll(loading || boardLoading);
     const rows = listRef.current?.querySelector(".ticket-scroll");
     if (rows && top !== null) rows.scrollTop = top;
     const board = listRef.current?.querySelector<HTMLElement>(".ticket-board");
     const across = boardScroll();
     if (board && across && top !== null) applyBoardScroll(board, across);
-  }, [hidden, loading, settleScroll, boardScroll]);
+  }, [hidden, loading, boardLoading, settleScroll, boardScroll]);
   const planState = usePlanView(planScope);
   const scopedPlan = workspace.plans.find((item) => item.id === planScope);
   const filtersMenu = useFiltersMenu();
@@ -665,6 +672,9 @@ export function TicketWorkspaceView({
                           key={`flow:${scopedPlan.id}`}
                           id={scopedPlan.id}
                           revision={workspace.revision}
+                          active={!hidden}
+                          readPlace={workspace.flowPlace}
+                          onPlaceChange={workspace.rememberFlow}
                           emptyPlan={
                             planState.view && (
                               <PlanEmptyState

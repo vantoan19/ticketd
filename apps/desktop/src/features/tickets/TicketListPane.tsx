@@ -552,6 +552,8 @@ function TicketListBody({
               <TicketBoard
                 key="board"
                 workspace={workspace}
+                reveal={workspace.reveal}
+                onRevealed={workspace.clearReveal}
                 empty={
                   !boardEmpty ? null : planState.view?.members.length === 0 ? (
                     <PlanEmptyState

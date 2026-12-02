@@ -17852,3 +17852,153 @@ test("minimizing an expanded Inbox Chat returns it beside the Inbox instead of c
   ).toBe(false);
   expect(screen.getByRole("heading", { name: "Needs approval" })).toBeTruthy();
 });
+
+test("Back shortcut from Settings returns focus to the sidebar Settings button", async () => {
+  const user = userEvent.setup();
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(<App />);
+  const settingsBtn = await screen.findByRole("button", { name: "Settings" });
+  await user.click(settingsBtn);
+  const appearance = await screen.findByRole("button", { name: "Appearance" });
+  appearance.focus();
+  expect(document.activeElement).toBe(appearance);
+
+  fireEvent.keyDown(appearance, altBack);
+  await vi.waitFor(() =>
+    expect(document.activeElement).toBe(
+      document.getElementById("sidebar-settings"),
+    ),
+  );
+});
+
+test("deleting a Document while its graph covers the reader closes it quietly when the graph closes", async () => {
+  const user = userEvent.setup();
+  let gone = false;
+  const doc = {
+    id: "graph-covered-doc",
+    title: "Covered note",
+    body: "Body",
+    created_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+    trashed: false,
+  };
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "recent_documents")
+      return gone ? [] : [{ id: doc.id, heading: doc.title }];
+    if (command === "open_document" || command === "show_document") {
+      if (gone) throw { code: "not_found", message: "Document not found" };
+      return doc;
+    }
+    if (command === "document_version") {
+      if (gone) throw { code: "not_found", message: "Document not found" };
+      return [doc.updated_at, false];
+    }
+    if (command === "document_tags") return [];
+    if (command === "context_graph" || command === "context_graph_expanded")
+      return {
+        nodes: [
+          {
+            id: doc.id,
+            kind: "document",
+            title: doc.title,
+            ticket_reference: null,
+            status: null,
+            project_id: null,
+            plan_id: null,
+          },
+        ],
+        edges: [],
+      };
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Documents" }));
+  await user.click(await screen.findByRole("button", { name: doc.title }));
+  await screen.findByRole("heading", { name: doc.title });
+
+  await user.click(screen.getByRole("button", { name: "Document actions" }));
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Open in graph" }),
+  );
+  const backFromGraph = await screen.findByRole("button", {
+    name: /Back to /,
+  });
+  gone = true;
+  await user.click(backFromGraph);
+
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("heading", { name: doc.title })).toBeNull(),
+  );
+  expect(screen.getByRole("heading", { name: "Documents" })).toBeTruthy();
+});
+
+test("palette jump and Back from Inbox open the target ticket instead of the remembered scope ticket", async () => {
+  const user = userEvent.setup();
+  const tickets = [
+    bulkTicket(1, { reference: "T-KQ1", title: "Remembered ticket" }),
+    bulkTicket(2, { reference: "T-KQ2", title: "Jumped ticket" }),
+  ];
+  bridge.invoke.mockImplementation(
+    (command: string, args?: { reference?: string }) => {
+      if (command === "find_tickets") return tickets;
+      if (command === "show_ticket")
+        return (
+          tickets.find((item) => item.reference === args?.reference) ??
+          tickets[0]!
+        );
+      if (command === "search_workspace")
+        return {
+          documents: [],
+          projects: [],
+          plans: [],
+          tickets: tickets.map((item) => ({
+            reference: item.reference,
+            title: item.title,
+            status: item.status,
+          })),
+          tags: [],
+        };
+      return bridgeDefault(command, args);
+    },
+  );
+  render(<App />);
+  // Open T-KQ1 in All tickets so All tickets remembers it.
+  await user.click(
+    await screen.findByRole("button", { name: /Remembered ticket/ }),
+  );
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+
+  // Visit Inbox, then palette-jump to T-KQ2: T-KQ2 must stay open (not T-KQ1).
+  await user.click(screen.getByRole("button", { name: /^Inbox/ }));
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  fireEvent.change(
+    await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    }),
+    { target: { value: "Jumped" } },
+  );
+  await user.click(
+    await screen.findByRole("option", { name: /Jumped ticket/ }),
+  );
+  expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+
+  // Back lands on Inbox, then Back again lands on the earlier T-KQ1 step while
+  // All tickets now remembers T-KQ2: T-KQ1 must stay open, not T-KQ2.
+  fireEvent.keyDown(document.body, altBack);
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "T-KQ2" })).toBeNull(),
+  );
+  fireEvent.keyDown(document.body, altBack);
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "T-KQ2" })).toBeNull();
+
+  // Forward back through Inbox to T-KQ2's step restores T-KQ2 (not T-KQ1).
+  fireEvent.keyDown(document.body, { key: "ArrowRight", altKey: true });
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull(),
+  );
+  fireEvent.keyDown(document.body, { key: "ArrowRight", altKey: true });
+  expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+});

@@ -324,11 +324,19 @@ function arrive(
  * The record a destination has open, by name, for Settings' way back. Tickets
  * are named by the shell, which knows the scope that holds the open ticket.
  */
-function openRecordName(to: View, places?: PlaceStore): string | undefined {
+function openRecordName(
+  to: View,
+  record: string | null,
+  places?: PlaceStore,
+): string | undefined {
   if (to === "attachments")
     return places?.recall("attachments", FILES_PLACE_KEY)?.open?.display_name;
-  if (to === "documents")
-    return places?.recall("documents", DOCUMENTS_PLACE_KEY)?.title || undefined;
+  if (to === "documents") {
+    const place = places?.recall("documents", DOCUMENTS_PLACE_KEY);
+    return record && place?.open === record
+      ? place.title || undefined
+      : undefined;
+  }
   return undefined;
 }
 
@@ -342,7 +350,9 @@ function wayBackOf(state: State, places?: PlaceStore): WayBack | null {
     const to = before?.view ?? "tickets";
     return {
       to,
-      name: openRecordName(to, places) ?? DESTINATION_NAMES[to],
+      name:
+        openRecordName(to, before?.record ?? null, places) ??
+        DESTINATION_NAMES[to],
       label: null,
       preferReturnCrumb: false,
     };
@@ -477,7 +487,13 @@ function reduce(state: State, action: Action): State {
     case "walk": {
       const here = currentOf(state);
       if (here.record === action.record) return state;
-      const walked = { ...here, record: action.record };
+      const walked: Step = {
+        ...here,
+        record: action.record,
+        // Closing a ticket beside a Chat returns to an ordinary Chats step
+        // (no Chat key) so it collapses onto the Chats step before it.
+        ...(here.view === "chats" && action.record === null && { key: null }),
+      };
       const previous = state.steps[state.index - 1];
       // Closing what a step opened leaves the step before it, not a twin of it.
       if (previous && samePlace(previous, walked))
