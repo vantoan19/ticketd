@@ -700,9 +700,19 @@ async function projectInstructions(page, capture) {
   const topic = await editor(page, "Instructions");
   await heading(topic, "Instructions for updates").waitFor();
   await named(topic, "radio", "Add to Workspace").waitFor();
-  await topic
-    .locator('[aria-placeholder^="Add instructions for Billing."]')
-    .waitFor();
+  const placeholder = topic.locator(
+    '[aria-placeholder^="Add instructions for Billing."]',
+  );
+  await placeholder.waitFor();
+  assert(
+    await placeholder.evaluate((node) => {
+      const height = parseFloat(
+        getComputedStyle(node.firstElementChild, "::before").height,
+      );
+      return height > 0 && height <= node.clientHeight;
+    }),
+    "Project topic placeholder fits inside the empty editor",
+  );
   await capture("Project-Topic-editor");
   await button(topic, "Close").click();
   await topic.waitFor({ state: "hidden" });

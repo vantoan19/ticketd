@@ -2211,6 +2211,7 @@ function RecoveredDocumentEditor({
         )}
         <div
           className="document-body"
+          data-wrap-placeholder={modalCapture?.placeholder ? "" : undefined}
           {...(modalCapture && { ref: initialEditorFocus, tabIndex: -1 })}
           {...(reader &&
             !writing &&

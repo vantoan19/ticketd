@@ -415,6 +415,26 @@
   min-width: 0;
 }
 /* Meta line to body without a summary: 28px, as with one the summary's own margin makes 32. */
+/* Keep the empty paragraph and its guidance in the same cell so long Project
+   names and mode descriptions can wrap without clipping or moving the caret. */
+.document-body[data-wrap-placeholder]
+  .rich-document[data-empty]
+  > :first-child {
+  display: grid;
+}
+.document-body[data-wrap-placeholder]
+  .rich-document[data-empty]
+  > :first-child::before {
+  position: static;
+  grid-area: 1 / 1;
+}
+.document-body[data-wrap-placeholder]
+  .rich-document[data-empty]
+  > :first-child
+  > [data-slate-node="text"] {
+  grid-area: 1 / 1;
+}
+
 .document-meta + .document-body {
   margin-top: 8px;
 }
