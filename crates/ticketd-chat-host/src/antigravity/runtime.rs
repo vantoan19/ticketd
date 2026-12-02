@@ -51,7 +51,7 @@ const LAUNCH_TOOL: &str = "invoke_subagent";
 
 /// The child conversation a tool call belongs to: its ID is `<childId>:<call id>` when a
 /// sub-agent made the call, and a bare call ID when the main agent did.
-fn child_of(tool: &acp::ToolCallId) -> Option<&str> {
+pub(super) fn child_of(tool: &acp::ToolCallId) -> Option<&str> {
     tool.0
         .split_once(':')
         .filter(|(child, call)| !child.is_empty() && !call.is_empty())
@@ -583,6 +583,7 @@ impl Session {
             }
             acp::SessionUpdate::ToolCallUpdate(update) => {
                 let is_question = child_of(&update.tool_call_id).is_none()
+                    && !prompt.tools.contains_key(&update.tool_call_id)
                     && (update.fields.name.as_deref() == Some(QUESTION_TOOL)
                         || (update.fields.name.is_none()
                             && self.question_tools.contains(&update.tool_call_id)));
@@ -719,6 +720,7 @@ impl Session {
             .into_iter()
             .collect();
         if child_of(&tool).is_none() {
+            self.question_tools.remove(&tool);
             prompt.flush_message(&mut events);
             prompt.flush_thought(&mut events);
         }
