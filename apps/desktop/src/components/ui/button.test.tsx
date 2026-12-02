@@ -126,3 +126,15 @@ test("compact and sm buttons size icons to 14px while default and icon-only butt
     expect(button.className, size).not.toContain("[&_svg]:size-3.5");
   }
 });
+
+test("ghost-destructive exposes its variant role and keeps ButtonKeyHint hidden from the accessible name", () => {
+  render(
+    <Button variant="ghost-destructive" size="compact" aria-keyshortcuts="3">
+      Deny
+      <ButtonKeyHint>3</ButtonKeyHint>
+    </Button>,
+  );
+  const button = screen.getByRole("button", { name: "Deny" });
+  expect(button.getAttribute("data-variant")).toBe("ghost-destructive");
+  expect(button.getAttribute("aria-keyshortcuts")).toBe("3");
+});

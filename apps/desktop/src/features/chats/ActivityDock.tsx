@@ -14,6 +14,7 @@ import {
   type Ref,
 } from "react";
 import {
+  Check,
   CornerUpRight,
   LoaderCircle,
   MessageCircleQuestion,
@@ -23,10 +24,9 @@ import {
 } from "lucide-react";
 import { Presence } from "@/components/ui/motion";
 import { Rise, Space } from "@/features/chats/arrivals";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
 import { CopyButton } from "@/components/ui/copy-button";
-import { Kbd } from "@/components/ui/kbd";
 import { Time } from "@/components/ui/time";
 import { Disclosure } from "@/components/ui/disclosure";
 import { IconButton } from "@/components/ui/icon-button";
@@ -46,6 +46,7 @@ import {
   askerOf,
   canSteer,
   cutTitle,
+  isDenyOption,
   recordNamer,
   requestLabel,
   ticketdParts,
@@ -54,6 +55,11 @@ import {
 } from "@/features/chats/model";
 
 type Queued = ChatState["queue"][number];
+
+type IndexedOption = {
+  option: PendingRequest["options"][number];
+  index: number;
+};
 
 /**
  * How a request names the sub-agent that asks. `open` makes the name a link to
@@ -119,7 +125,11 @@ function Request({
   answerDraft?: AnswerDraft | undefined;
   questionDrafts: QuestionDrafts;
   /** Successful answers can return to the view that opened the Chat. */
-  onAnswered?: (requestId: string, origin: Element | null) => void;
+  onAnswered?: (
+    requestId: string,
+    answer: RequestAnswer,
+    origin: Element | null,
+  ) => void;
   /** ↓ from the last choice, Esc, or an answer: focus goes back to the message box. */
   onLeave: () => void;
 }) {
@@ -144,9 +154,18 @@ function Request({
     setError(null);
     onAnswer(answer).then(
       () => {
+        // The main Chat closes the draft once the host publishes the answer.
+        // Keep the choices locked until then, including when the reply wins.
+        if (onAnswered) {
+          onAnswered(request.id, answer, origin);
+          return;
+        }
         questionDrafts.settle(request.id, answer, true);
-        if (onAnswered) onAnswered(request.id, origin);
-        else onLeave();
+        if (
+          document.activeElement === origin ||
+          document.activeElement === document.body
+        )
+          onLeave();
       },
       (reason: unknown) => {
         questionDrafts.settle(request.id, answer, false);
@@ -181,6 +200,142 @@ function Request({
     </div>
   ) : null;
   const Icon = question ? MessageCircleQuestion : ShieldQuestion;
+  const indexedOptions: IndexedOption[] = request.options.map(
+    (option, index) => ({ option, index }),
+  );
+  const useChoiceRows =
+    question ||
+    indexedOptions.length > 3 ||
+    indexedOptions.some(({ option }) => option.warning || option.description);
+  const denyChoices = indexedOptions.filter(({ option }) =>
+    isDenyOption(option),
+  );
+  const [primaryAllow, ...secondaryAllows] = indexedOptions.filter(
+    ({ option }) => !isDenyOption(option),
+  );
+  const renderApprovalChoice = (
+    { option, index }: IndexedOption,
+    role: "deny" | "secondary" | "primary",
+  ) => (
+    <Button
+      key={option.id}
+      type="button"
+      variant={
+        role === "deny"
+          ? "ghost-destructive"
+          : role === "primary"
+            ? "default"
+            : "outline"
+      }
+      size="compact"
+      data-choice={index}
+      busy={sending !== null}
+      aria-keyshortcuts={String(index + 1)}
+      onClick={() => pick(option.id)}
+    >
+      {role === "deny" ? (
+        <X aria-hidden />
+      ) : (
+        <Check
+          className={cn(role === "secondary" && "text-icon-positive")}
+          aria-hidden
+        />
+      )}
+      {option.label}
+      <ButtonKeyHint>
+        {selected === option.id ? (
+          <LoaderCircle size={12} className="chat-spin" />
+        ) : (
+          index + 1
+        )}
+      </ButtonKeyHint>
+    </Button>
+  );
+  const choiceRows = (
+    <div className="chat-request-options">
+      {indexedOptions.map(({ option, index }) => {
+        const descriptionId = `${titleId}-option-description-${index}`;
+        const described = option.description || option.warning;
+        return (
+          <button
+            key={option.id}
+            type="button"
+            data-choice={index}
+            className="chat-option"
+            aria-disabled={sending !== null || undefined}
+            data-selected={selected === option.id ? "" : undefined}
+            aria-pressed={question ? selected === option.id : undefined}
+            aria-describedby={described ? descriptionId : undefined}
+            aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
+            onClick={() => pick(option.id)}
+          >
+            {!question && isDenyOption(option) && (
+              <X className="chat-option-deny" aria-hidden />
+            )}
+            <span>{option.label}</span>
+            {selected === option.id && (
+              <LoaderCircle size={12} className="chat-spin" aria-hidden />
+            )}
+            {described && (
+              <small id={descriptionId} aria-hidden="true">
+                {option.description}
+                {option.description && option.warning && <br />}
+                {option.warning}
+              </small>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+  const header = (
+    <div className="chat-request-head">
+      <Icon size={16} aria-hidden />
+      {/* Focusable so a notification can bring the person straight to it. */}
+      <h3 ref={title} id={titleId} className="chat-request-title" tabIndex={-1}>
+        {question ? (
+          requestLabel(request)
+        ) : request.ticketd?.length ? (
+          <>
+            <AskerName request={request} asker={asker} />
+            {request.title}{" "}
+            {ticketdParts(request.ticketd, 2, name, true).map((part, index) => (
+              <Fragment key={index}>
+                {index > 0 && part.text !== "," && " "}
+                {part.code ? (
+                  <code className="chat-mono">{part.text}</code>
+                ) : (
+                  part.text
+                )}
+              </Fragment>
+            ))}
+          </>
+        ) : (
+          <>
+            <AskerName request={request} asker={asker} />
+            {request.title}
+            {/* The host words the title so the subject follows inline. */}
+            {request.subject && (
+              <>
+                {" "}
+                <code className="chat-mono">{request.subject}</code>
+              </>
+            )}
+          </>
+        )}
+      </h3>
+      {!question && (
+        <span className="shrink-0 text-xs text-muted-foreground">
+          Asked <Time value={request.at} />
+        </span>
+      )}
+      {count > 1 && (
+        <span className="chat-request-count">
+          {position} of {count}
+        </span>
+      )}
+    </div>
+  );
   return (
     <Rise
       role="group"
@@ -222,199 +377,110 @@ function Request({
         }
       }}
     >
-      <div className="chat-request-head">
-        <Icon size={16} aria-hidden />
-        {/* Focusable so a notification can bring the person straight to it. */}
-        <h3
-          ref={title}
-          id={titleId}
-          className="chat-request-title"
-          tabIndex={-1}
-        >
-          {question ? (
-            requestLabel(request)
-          ) : request.ticketd?.length ? (
-            <>
-              <AskerName request={request} asker={asker} />
-              {request.title}{" "}
-              {ticketdParts(request.ticketd, 2, name, true).map(
-                (part, index) => (
-                  <Fragment key={index}>
-                    {index > 0 && part.text !== "," && " "}
-                    {part.code ? (
-                      <code className="chat-mono">{part.text}</code>
-                    ) : (
-                      part.text
-                    )}
-                  </Fragment>
-                ),
-              )}
-            </>
-          ) : (
-            <>
-              <AskerName request={request} asker={asker} />
-              {request.title}
-              {/* The host words the title so the subject follows inline. */}
-              {request.subject && (
-                <>
-                  {" "}
-                  <code className="chat-mono">{request.subject}</code>
-                </>
-              )}
-            </>
-          )}
-        </h3>
-        {!question && (
-          <span className="shrink-0 text-xs text-muted-foreground">
-            Asked <Time value={request.at} />
-          </span>
-        )}
-        {count > 1 && (
-          <span className="chat-request-count">
-            {position} of {count}
-          </span>
-        )}
-      </div>
-      <div className="chat-request-body">
-        {!question && !request.ticketd?.length && request.command && (
-          <pre className="chat-out">{request.command}</pre>
-        )}
-        {question ? (
-          request.reason && (
-            <p id={reasonId} className="chat-request-reason">
-              <CodeSpans text={request.reason} />
-            </p>
-          )
-        ) : (
-          <div className="chat-approval-feedback">
+      {question ? (
+        <>
+          {header}
+          <div className="chat-request-body">
             {request.reason && (
-              <p
-                id={reasonId}
-                className={cn(
-                  "chat-request-reason text-xs",
-                  error && "invisible",
-                )}
-                aria-hidden={error ? true : undefined}
-              >
+              <p id={reasonId} className="chat-request-reason">
                 <CodeSpans text={request.reason} />
               </p>
             )}
-            <div
-              className={cn(!error && "invisible")}
-              aria-hidden={!error ? true : undefined}
-            >
-              <FailureState
-                size="inline"
-                label="Answer not sent"
-                detailsVariant="popover"
-                failure={error ?? describeFailure("", "send your answer")}
-                actions={<span>Pick again to retry.</span>}
-              />
+            {commandDisclosure}
+            {choiceRows}
+            {showAnswerField && (
+              <form
+                className="flex items-center gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (text.trim()) submit({ text: text.trim() });
+                }}
+              >
+                <Input
+                  aria-label="Answer"
+                  placeholder="Type your answer"
+                  value={text}
+                  readOnly={sending !== null}
+                  onChange={(event) =>
+                    questionDrafts.setText(request.id, event.target.value)
+                  }
+                />
+                <Button
+                  type="submit"
+                  size="compact"
+                  disabled={!text.trim() || sending !== null}
+                >
+                  Send answer
+                </Button>
+              </form>
+            )}
+            {error && <FailureAlert size="compact" failure={error} />}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="chat-approval-content">
+            {header}
+            <div className="chat-request-body">
+              {!request.ticketd?.length && request.command && (
+                <pre className="chat-out">{request.command}</pre>
+              )}
+              <div className="chat-approval-feedback">
+                {request.reason && (
+                  <p
+                    id={reasonId}
+                    className={cn(
+                      "chat-request-reason text-xs",
+                      error && "invisible",
+                    )}
+                    aria-hidden={error ? true : undefined}
+                  >
+                    <CodeSpans text={request.reason} />
+                  </p>
+                )}
+                <div
+                  className={cn(!error && "invisible")}
+                  aria-hidden={!error ? true : undefined}
+                >
+                  <FailureState
+                    size="inline"
+                    label="Answer not sent"
+                    detailsVariant="popover"
+                    failure={error ?? describeFailure("", "send your answer")}
+                    actions={<span>Pick again to retry.</span>}
+                  />
+                </div>
+              </div>
+              {commandDisclosure}
             </div>
           </div>
-        )}
-        {question && commandDisclosure}
-        {question ? (
-          <div className="chat-request-options">
-            {request.options.map((option, index) => (
-              // A plain 40px row: label, muted description, a spinner while
-              // sending. 1–9 still pick, with no key badge (CH-23).
-              <button
-                key={option.id}
-                type="button"
-                data-choice=""
-                className="chat-option"
-                disabled={sending !== null}
-                data-selected={selected === option.id ? "" : undefined}
-                aria-pressed={selected === option.id}
-                aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
-                onClick={() => pick(option.id)}
-              >
-                <span>{option.label}</span>
-                {option.description && <small>{option.description}</small>}
-                {selected === option.id && (
-                  <LoaderCircle size={12} className="chat-spin" aria-hidden />
-                )}
-              </button>
-            ))}
-          </div>
-        ) : (
-          <div className="chat-request-buttons">
-            {request.options.map((option, index) => {
-              const warningId = `${titleId}-warning-${index}`;
-              return (
-                <div key={option.id} className="chat-approval-choice">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="compact"
-                    data-choice=""
-                    disabled={sending !== null}
-                    aria-describedby={option.warning ? warningId : undefined}
-                    aria-keyshortcuts={
-                      index < 9 ? String(index + 1) : undefined
-                    }
-                    onClick={() => pick(option.id)}
-                  >
-                    {option.label}
-                    {index < 3 ? (
-                      <Kbd aria-hidden="true" className="w-5">
-                        {selected === option.id ? (
-                          <LoaderCircle size={12} className="chat-spin" />
-                        ) : (
-                          index + 1
-                        )}
-                      </Kbd>
-                    ) : selected === option.id ? (
-                      <LoaderCircle
-                        size={12}
-                        className="chat-spin"
-                        aria-hidden
-                      />
-                    ) : null}
-                  </Button>
-                  {option.warning && (
-                    <p
-                      id={warningId}
-                      className="chat-approval-warning text-xs text-muted-foreground"
-                    >
-                      {option.warning}
-                    </p>
+          {indexedOptions.length > 0 && (
+            <div className="chat-request-footer" data-slot="approval-footer">
+              {useChoiceRows ? (
+                choiceRows
+              ) : (
+                <>
+                  {denyChoices.length > 0 && (
+                    <div className="ui-footer-leading">
+                      {denyChoices.map((item) =>
+                        renderApprovalChoice(item, "deny"),
+                      )}
+                    </div>
                   )}
-                </div>
-              );
-            })}
-            {commandDisclosure}
-          </div>
-        )}
-        {showAnswerField && (
-          <form
-            className="flex items-center gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (text.trim()) submit({ text: text.trim() });
-            }}
-          >
-            <Input
-              aria-label="Answer"
-              placeholder="Type your answer"
-              value={text}
-              readOnly={sending !== null}
-              onChange={(event) =>
-                questionDrafts.setText(request.id, event.target.value)
-              }
-            />
-            <Button
-              type="submit"
-              size="compact"
-              disabled={!text.trim() || sending !== null}
-            >
-              Send answer
-            </Button>
-          </form>
-        )}
-        {question && error && <FailureAlert size="compact" failure={error} />}
-      </div>
+                  {primaryAllow && (
+                    <div className="ui-footer-trailing">
+                      {secondaryAllows.map((item) =>
+                        renderApprovalChoice(item, "secondary"),
+                      )}
+                      {renderApprovalChoice(primaryAllow, "primary")}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </>
+      )}
     </Rise>
   );
 }
@@ -545,7 +611,11 @@ export function ActivityDock({
   answerDraft?: AnswerDraft | undefined;
   questionDrafts: QuestionDrafts;
   onLeave: () => void;
-  onAnswered?: (requestId: string, origin: Element | null) => void;
+  onAnswered?: (
+    requestId: string,
+    answer: RequestAnswer,
+    origin: Element | null,
+  ) => void;
   onSendNow: (queuedId: string) => Promise<void>;
   queueEdits: readonly string[];
   draftLocked: boolean;
