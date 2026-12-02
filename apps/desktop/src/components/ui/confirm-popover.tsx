@@ -138,18 +138,13 @@ export function ConfirmPopover({
                   {icon}
                 </span>
               )}
-              <div className="ui-confirm-popover-copy">
-                <h2 id={titleId} className="ui-confirm-popover-title">
-                  {title}
-                </h2>
-                <p
-                  id={descriptionId}
-                  className="ui-confirm-popover-description"
-                >
-                  {description}
-                </p>
-              </div>
+              <h2 id={titleId} className="ui-confirm-popover-title">
+                {title}
+              </h2>
             </div>
+            <p id={descriptionId} className="ui-confirm-popover-description">
+              {description}
+            </p>
             {error && (
               <FailureAlert
                 size="compact"
@@ -172,7 +167,7 @@ export function ConfirmPopover({
               <Button
                 ref={cancelRef}
                 type="button"
-                variant="ghost"
+                variant="outline"
                 size="compact"
                 disabled={busy}
                 onClick={() => onOpenChange(false)}

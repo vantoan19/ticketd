@@ -122,8 +122,13 @@
   outline-offset: 2px;
 }
 .take-ownership-effects {
-  font-size: var(--text-ui);
-  line-height: 20px;
+  color: var(--secondary-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+.take-ownership-effects dt {
+  color: var(--foreground);
+  font-weight: 500;
 }
 .source-caption {
   color: var(--muted-foreground);
@@ -149,10 +154,6 @@
 .source-readonly-explanation {
   font-size: var(--text-ui);
   line-height: 20px;
-}
-.take-ownership-effects {
-  list-style: disc;
-  color: var(--secondary-foreground);
 }
 .ticket-no-description {
   color: var(--muted-foreground);

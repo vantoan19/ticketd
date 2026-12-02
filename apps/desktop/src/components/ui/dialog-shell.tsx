@@ -172,6 +172,7 @@ export function DialogShell({
     : primaryHint;
   const header = (
     <div
+      data-slot="dialog-shell-header"
       className={
         compact
           ? "dialog-shell-compact-header"
@@ -195,7 +196,7 @@ export function DialogShell({
       <Button
         ref={dismiss}
         type="button"
-        variant="ghost"
+        variant={variant === "create" ? "outline" : "ghost"}
         size="sm"
         onClick={onCancel}
         disabled={!canDismiss}

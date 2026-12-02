@@ -156,7 +156,7 @@ it("PopoverFooter uses the transparent F2 Edge-to-Edge Hairline contract for act
   expect(actions?.body).toContain("padding: 10px 16px");
 });
 
-it("searchable picker inputs use a 36px hairline-separated search row while the palette stays 56px", () => {
+it("searchable picker inputs use a 36px hairline-separated search row and the palette uses 44px", () => {
   const wrapper = rules.find((rule) =>
     rule.selectors.includes('[data-slot="command-input-wrapper"]'),
   );
@@ -173,7 +173,7 @@ it("searchable picker inputs use a 36px hairline-separated search row while the 
       '[data-variant="palette"] [data-slot="command-input-wrapper"]',
     ),
   );
-  expect(paletteWrapper?.body).toContain("height: 56px");
+  expect(paletteWrapper?.body).toContain("height: 44px");
 });
 
 it("FloatingPromptCard uses the elevated popover surface tokens", () => {
@@ -310,6 +310,7 @@ it("CommandPalette uses a transparent F2 hairline footer and mono shortcuts, and
   const paletteFooter = rules.find((rule) =>
     rule.selectors.includes(".ui-palette-footer"),
   );
+  expect(paletteFooter?.body).toContain("min-height: 36px");
   expect(paletteFooter?.body).toContain("background: transparent");
   expect(paletteFooter?.body).toContain("inset 0 1px 0 var(--group-hairline)");
   expect(paletteFooter?.body).not.toContain("--footer-band");

@@ -82,20 +82,23 @@ export function TakeOwnership({
         })}
         onSubmit={() => void confirm()}
       >
-        <ul className="take-ownership-effects">
-          <li>
-            Kept: the last synced title, description and status; subtickets,
+        <dl className="take-ownership-effects">
+          <dt>Kept</dt>
+          <dd>
+            The last synced title, description and status; subtickets,
             dependencies, relationships and activities.
-          </li>
-          <li>
-            Changes: the owner becomes Local. You can edit the title,
-            description and status here.
-          </li>
-          <li>
-            Stops: {name} changes no longer reach this ticket. It never
-            reconnects by itself.
-          </li>
-        </ul>
+          </dd>
+          <dt>Changes</dt>
+          <dd>
+            The owner becomes Local. You can edit the title, description and
+            status here.
+          </dd>
+          <dt>Stops</dt>
+          <dd>
+            {name} changes no longer reach this ticket. It never reconnects by
+            itself.
+          </dd>
+        </dl>
         <p className="source-caption">
           <span className="source-number">{source.display}</span> stays as
           provenance. {source.provider_name} comments stay as a read-only

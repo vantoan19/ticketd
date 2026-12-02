@@ -3733,6 +3733,24 @@ html[data-input="pointer"] .sidebar-nav button:focus-visible {
   min-height: 0;
   overflow-y: auto;
 }
+.ui-dialog[data-size="sm"] {
+  & [data-slot="dialog-shell-header"] {
+    padding-block-start: 16px;
+    padding-inline-start: 20px;
+  }
+  & [data-slot="dialog-title"] {
+    font-size: var(--text-reading);
+    line-height: var(--text-doc-line);
+    letter-spacing: normal;
+  }
+  & [data-slot="dialog-description"] {
+    font-size: var(--text-meta);
+    line-height: var(--text-meta-line);
+  }
+  & .dialog-shell-body {
+    padding: 12px 20px 16px;
+  }
+}
 /* Transparent F2 Edge-to-Edge Hairline footer: one note slot beside Cancel
    and the primary. */
 .dialog-shell-footer {
@@ -3939,15 +3957,16 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   height: auto;
 }
 [data-variant="palette"] [data-slot="command-input-wrapper"] {
-  height: 56px;
-  padding: 0 16px;
-  gap: 10px;
+  height: 44px;
+  padding: 0 14px;
+  gap: 8px;
   flex-shrink: 0;
 }
 [data-variant="palette"] [data-slot="command-input"] {
-  height: 56px;
-  font-size: var(--text-reading);
-  line-height: 24px;
+  height: 44px;
+  padding-block: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 [data-variant="palette"] [data-slot="command-list"] {
   flex: 1 1 auto;
@@ -3963,10 +3982,12 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   padding: 6px 10px;
 }
 [data-variant="palette"] [data-slot="command-item"] {
-  min-height: 38px;
+  min-height: 36px;
   padding: 0 10px;
-  gap: 12px;
-  border-radius: var(--radius-card);
+  gap: 10px;
+  border-radius: var(--radius);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
 }
 .ui-command-match {
   color: inherit;
@@ -3980,9 +4001,9 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   flex: none;
   display: flex;
   align-items: center;
-  gap: 16px;
-  min-height: 40px;
-  padding: 0 16px;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 14px;
   background: transparent;
   box-shadow: inset 0 1px 0 var(--group-hairline);
   color: var(--muted-foreground);
@@ -4793,6 +4814,9 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   /* Excluding size properties cancels the glide; theme colors still win. */
   transition-property: none;
 }
+.ui-dialog[data-surface="create"] {
+  width: min(560px, calc(100vw - 32px));
+}
 .ui-dialog[data-surface="create"][data-resizing] {
   /* Expand and collapse glide, and only then: a window resize must not (the
      dialog sets data-resizing for the length of the spring). The top anchor
@@ -4831,11 +4855,13 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   gap: 4px;
 }
 .ui-dialog[data-surface="create"] .dialog-shell-body {
-  padding-top: 12px;
-  padding-bottom: 16px;
+  padding: 16px 20px;
 }
 .ui-dialog[data-surface="create"][data-expanded] .dialog-shell-body {
   flex: 1;
+}
+.ui-dialog[data-surface="create"] .dialog-shell-note {
+  min-width: 0;
 }
 /* The focus ring is the field's outline: it takes 8px of inset on each side,
    cancelled by a negative margin, so the text stays on the dialog's edge and
@@ -4863,7 +4889,30 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 .ui-input[data-variant="capture-title"] {
   height: 26px;
 }
-.create-description .markdown-editor,
+.create-form [data-slot="field-label"] {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+.create-description {
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: inset var(--shadow-border-base);
+}
+.create-description:focus-within {
+  outline: 1px solid var(--input-focus);
+}
+.create-description .markdown-editor {
+  --text-editor: var(--text-meta);
+  --text-editor-line: var(--text-meta-line);
+  background: transparent;
+  box-shadow: none;
+}
+.create-description .rich-document {
+  min-height: 32px;
+  padding: 8px 10px 0;
+}
 .ui-dialog[data-surface="capture"] .markdown-editor,
 .ui-dialog[data-surface="modal-capture"] .markdown-editor {
   --text-editor: var(--text-doc);
@@ -4871,7 +4920,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   box-shadow: none;
   background: transparent;
 }
-.create-description .rich-document,
 .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
   .rich-document {
   padding: 0;

@@ -5,7 +5,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
-import { Field } from "@/components/ui/field";
+import { Field, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { LazyMarkdownEditor } from "@/features/markdown/LazyMarkdownEditor";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -454,10 +454,10 @@ function RecoveredCreateTicketDialog({
       <div className="create-form flex flex-col gap-4">
         <fieldset disabled={fieldsLocked} className="contents">
           <Field data-disabled={fieldsLocked}>
+            <FieldLabel htmlFor="create-title">Title</FieldLabel>
             <Input
               id="create-title"
-              aria-label="Title"
-              variant="document-title"
+              className="h-9"
               ref={titleRef}
               autoFocus
               placeholder="Ticket title"
@@ -468,6 +468,7 @@ function RecoveredCreateTicketDialog({
             />
           </Field>
           <Field data-disabled={fieldsLocked}>
+            <FieldTitle>Description</FieldTitle>
             <div
               // The editor owns its keys (Enter, slash menu, IME, Escape,
               // CodeMirror bindings), so they stop here. The one exception is
@@ -475,8 +476,6 @@ function RecoveredCreateTicketDialog({
               // creates the ticket. Nested UI (slash menu, link field, source
               // editors) handles or ignores it first, so it never reaches here
               // as an unhandled rich-editor event.
-              // The box keeps its 112px height while the editor loads, and the
-              // hint sits inside it at the bottom.
               className="create-description"
               onKeyDown={(event) => {
                 if (
