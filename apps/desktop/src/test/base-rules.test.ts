@@ -263,7 +263,7 @@ it("SheetFooter uses the transparent F2 Edge-to-Edge Hairline contract and nav s
   expect(navSheet?.body).toContain("width: min(280px, calc(100vw - 32px))");
 });
 
-it("SettingsListFooter, SupportCards, and Card retire gray footer bands, raw status-blocked icon ink, and unused summary card rules", () => {
+it("Settings and summary cards use paper surfaces, transparent footers, and accessible support icons", () => {
   const settingsRoles = readFileSync(
     join(
       __dirname,
@@ -295,9 +295,12 @@ it("SettingsListFooter, SupportCards, and Card retire gray footer bands, raw sta
   expect(supportCss).toContain("var(--icon-caution)");
   expect(supportCss).not.toContain("--status-blocked");
 
-  expect(
-    rules.find((rule) => rule.selectors.includes(".ui-card-summary")),
-  ).toBeUndefined();
+  const summary = rules.find((rule) =>
+    rule.selectors.includes(".ui-card-summary"),
+  );
+  expect(summary?.body).toContain("background: var(--card)");
+  expect(summary?.body).toContain("border-radius: var(--radius-card)");
+  expect(summary?.body).toContain("box-shadow: var(--shadow-card)");
   expect(
     rules.find((rule) => rule.selectors.includes(".ui-card-footer-summary")),
   ).toBeUndefined();
