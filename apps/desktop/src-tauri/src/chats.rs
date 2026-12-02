@@ -512,7 +512,7 @@ fn folder_argument(path: &str) -> Outcome<String> {
     Ok(path.to_owned())
 }
 
-fn managed_chat_folders(workspace: &Workspace) -> Outcome<PathBuf> {
+pub(crate) fn managed_chat_folders(workspace: &Workspace) -> Result<PathBuf, ticketd_core::Error> {
     Ok(PathBuf::from(format!(
         "{}.chats",
         workspace.workspace_info()?.path
@@ -853,7 +853,7 @@ fn surroundings(
         .collect();
     Ok(Surroundings {
         trashed_links,
-        workflow_guide: workspace.chat_workflow_guide_status(&chat.id)?,
+        frozen_workflow_guide: workspace.chat_workflow_guide_view(&chat.id)?,
         checked_turn,
         folder_missing,
         shared_with,
@@ -2418,12 +2418,12 @@ impl Chats {
                 }
                 Update::Workspace => {
                     if let Some(around) = &mut view.around
-                        && around.workflow_guide.is_some()
+                        && around.frozen_workflow_guide.guide.is_some()
                         && let Ok(guide) = self.workspace().and_then(|workspace| {
-                            Ok(workspace.chat_workflow_guide_status(&view.chat.id)?)
+                            Ok(workspace.chat_workflow_guide_view(&view.chat.id)?)
                         })
                     {
-                        around.workflow_guide = guide;
+                        around.frozen_workflow_guide = guide;
                     }
                     Vec::new()
                 }

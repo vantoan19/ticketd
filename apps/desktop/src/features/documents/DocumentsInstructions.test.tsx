@@ -89,7 +89,7 @@ function renderDocuments() {
         const wasActive = activeGuideId === item.id;
         if (wasActive) activeGuideId = null;
         trashed.add(item.id);
-        return wasActive;
+        return { was_active: wasActive, project_ids: [] };
       }
       case "undo_trash_workflow_guide":
         if (!item) throw new Error("Expected a guide to restore");
@@ -246,6 +246,7 @@ it("undoes guide Trash from the reader and restores the guide in use", async () 
   expect(invoke).toHaveBeenCalledWith("undo_trash_workflow_guide", {
     id: everyday.id,
     wasActive: true,
+    projectIds: [],
     requestId: expect.any(String),
   });
   await waitFor(() =>

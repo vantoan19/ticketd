@@ -15,15 +15,17 @@ pub fn for_chat(workspace: &Workspace, chat_id: &str, cli: &CliStatus) -> Result
     workspace.read(|workspace| {
         let chat = workspace.chat(chat_id)?;
         let records = workspace.chat_linked_records(chat_id)?;
-        let topics = workspace.instruction_topics()?;
-        Ok(context(cli, &chat.harness, &records, &topics))
+        let project = workspace.resolve_chat_project(chat_id)?;
+        let project_id = project.as_ref().map(|project| project.id.as_str());
+        let topics = workspace.effective_instruction_topics(project_id)?;
+        Ok(context(cli, &chat.harness, &records, &topics, project_id))
     })
 }
 
 /// `harness` is offered as the agent's `--agent` name. That name describes who wrote a
 /// change; it is not the Chat's identity and grants nothing.
 pub fn agent_context(cli: &CliStatus, harness: &str, records: &[ChatLinkedRecord]) -> String {
-    context(cli, harness, records, &[])
+    context(cli, harness, records, &[], None)
 }
 
 fn context(
@@ -31,6 +33,7 @@ fn context(
     harness: &str,
     records: &[ChatLinkedRecord],
     topics: &[InstructionTopic],
+    project_id: Option<&str>,
 ) -> String {
     let (Some(_), Some(version), None) = (&cli.path, &cli.version, cli.problem()) else {
         let problem = cli
@@ -58,16 +61,23 @@ fn context(
     } else {
         append_linked_records(&mut text, records);
     }
-    text.push_str(
-        "\nBefore working on tickets, updates, Documents, files, evidence or Plans, run `ticketd instructions <topic>`. \
+    // Pin the scope even for Workspace instructions. The harness can change
+    // folders while working, and the CLI otherwise infers a Project from cwd.
+    let scope = match project_id {
+        Some(project_id) => format!("--project {project_id}"),
+        None => "--workspace".to_owned(),
+    };
+    let _ = writeln!(
+        text,
+        "\nBefore working on tickets, updates, Documents, files, evidence or Plans, run `ticketd instructions <topic> {scope}`. \
          Read the topic even if it had no instructions when the Chat began. \
-         Topic instructions take precedence over the workflow guide for that work. The person's request comes first.\n",
+         Topic instructions take precedence over the workflow guide for that work. The person's request comes first.",
     );
     if !topics.is_empty() {
         text.push_str("Topics with instructions when this context was sent:\n");
         for topic in topics {
             let name = topic.as_str();
-            let _ = writeln!(text, "- {name}: `ticketd instructions {name}`");
+            let _ = writeln!(text, "- {name}: `ticketd instructions {name} {scope}`");
         }
     }
     text

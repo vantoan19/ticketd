@@ -11,8 +11,8 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    ChatLink, ChatLinkKind, DocumentRole, EffectiveWorkflowGuide, Error, Project,
-    ProjectWorkflowGuideMode, Workspace, instructions::SETTINGS_ID,
+    ChatLink, ChatLinkKind, DocumentRole, EffectiveGuideSource, EffectiveWorkflowGuide, Error,
+    Project, ProjectWorkflowGuideMode, Workspace, instructions::SETTINGS_ID,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +40,22 @@ pub struct ChatWorkflowGuideStatus {
     pub project_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_name: Option<String>,
+}
+
+/// The frozen guide and its source, including a Project's explicit No guide.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChatWorkflowGuideView {
+    pub guide: Option<ChatWorkflowGuideStatus>,
+    pub source: Option<EffectiveGuideSource>,
+}
+
+// Keep reading pre-Project guide objects and JSON nulls. Only explicit Project
+// absence needs a new stored shape.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum FrozenWorkflowGuide {
+    Guide(ChatWorkflowGuide),
+    NoGuide(EffectiveGuideSource),
 }
 
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
@@ -211,7 +227,7 @@ fn resolve_chat_project_on(
 }
 
 /// Call in the transaction recording the first possible submission. SQL NULL
-/// is a Chat still waiting for its first submission; JSON null is frozen absence.
+/// is a Chat still waiting for its first submission; JSON null is frozen Workspace absence.
 pub(super) fn freeze(connection: &Connection, chat_id: &str) -> Result<(), Error> {
     let pending: bool = connection.query_row(
         "SELECT workflow_guide IS NULL FROM chats WHERE id = ?1",
@@ -230,15 +246,23 @@ pub(super) fn freeze(connection: &Connection, chat_id: &str) -> Result<(), Error
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )?;
             match mode {
-                ProjectWorkflowGuideMode::Inherit => load_workspace_guide(connection)?,
-                ProjectWorkflowGuideMode::None => None,
+                ProjectWorkflowGuideMode::Inherit => {
+                    load_workspace_guide(connection)?.map(FrozenWorkflowGuide::Guide)
+                }
+                ProjectWorkflowGuideMode::None => Some(FrozenWorkflowGuide::NoGuide(
+                    EffectiveGuideSource::ProjectNone {
+                        project_id: project.id,
+                        project_name: project.name,
+                    },
+                )),
                 ProjectWorkflowGuideMode::Guide => match guide_id {
-                    Some(id) => load_live_guide(connection, &id, Some((project.id, project.name)))?,
+                    Some(id) => load_live_guide(connection, &id, Some((project.id, project.name)))?
+                        .map(FrozenWorkflowGuide::Guide),
                     None => None,
                 },
             }
         }
-        None => load_workspace_guide(connection)?,
+        None => load_workspace_guide(connection)?.map(FrozenWorkflowGuide::Guide),
     };
     connection.execute(
         "UPDATE chats SET workflow_guide = ?2 WHERE id = ?1",
@@ -280,11 +304,18 @@ impl Workspace {
         })
     }
 
-    /// The guide Markdown for the harness, if this Chat has a frozen copy.
-    pub fn chat_workflow_guide(&self, chat_id: &str) -> Result<Option<ChatWorkflowGuide>, Error> {
+    fn frozen_workflow_guide(&self, chat_id: &str) -> Result<Option<FrozenWorkflowGuide>, Error> {
         match stored(&self.connection, chat_id)? {
             Some(text) => Ok(serde_json::from_str(&text)?),
             None => Ok(None),
+        }
+    }
+
+    /// The guide Markdown for the harness, if this Chat has a frozen copy.
+    pub fn chat_workflow_guide(&self, chat_id: &str) -> Result<Option<ChatWorkflowGuide>, Error> {
+        match self.frozen_workflow_guide(chat_id)? {
+            Some(FrozenWorkflowGuide::Guide(guide)) => Ok(Some(guide)),
+            Some(FrozenWorkflowGuide::NoGuide(_)) | None => Ok(None),
         }
     }
 
@@ -292,9 +323,27 @@ impl Workspace {
         &self,
         chat_id: &str,
     ) -> Result<Option<ChatWorkflowGuideStatus>, Error> {
+        Ok(self.chat_workflow_guide_view(chat_id)?.guide)
+    }
+
+    pub fn chat_workflow_guide_view(&self, chat_id: &str) -> Result<ChatWorkflowGuideView, Error> {
         self.read(|workspace| {
-            let Some(guide) = workspace.chat_workflow_guide(chat_id)? else {
-                return Ok(None);
+            let guide = match workspace.frozen_workflow_guide(chat_id)? {
+                Some(FrozenWorkflowGuide::Guide(guide)) => guide,
+                Some(FrozenWorkflowGuide::NoGuide(source)) => {
+                    return Ok(ChatWorkflowGuideView {
+                        guide: None,
+                        source: Some(source),
+                    });
+                }
+                None => return Ok(ChatWorkflowGuideView::default()),
+            };
+            let source = match (&guide.project_id, &guide.project_name) {
+                (Some(project_id), Some(project_name)) => EffectiveGuideSource::Project {
+                    project_id: project_id.clone(),
+                    project_name: project_name.clone(),
+                },
+                _ => EffectiveGuideSource::Workspace,
             };
             let current = workspace
                 .connection
@@ -310,18 +359,21 @@ impl Workspace {
                     },
                 )
                 .optional()?;
-            Ok(Some(ChatWorkflowGuideStatus {
-                document_id: guide.document_id,
-                title: guide.title,
-                changed: current
-                    .as_ref()
-                    .is_some_and(|(body, _, _)| hash(body) != guide.markdown_hash),
-                available: current.is_some_and(|(_, role, trashed)| {
-                    role == Some(DocumentRole::WorkflowGuide) && !trashed
+            Ok(ChatWorkflowGuideView {
+                guide: Some(ChatWorkflowGuideStatus {
+                    document_id: guide.document_id,
+                    title: guide.title,
+                    changed: current
+                        .as_ref()
+                        .is_some_and(|(body, _, _)| hash(body) != guide.markdown_hash),
+                    available: current.is_some_and(|(_, role, trashed)| {
+                        role == Some(DocumentRole::WorkflowGuide) && !trashed
+                    }),
+                    project_id: guide.project_id,
+                    project_name: guide.project_name,
                 }),
-                project_id: guide.project_id,
-                project_name: guide.project_name,
-            }))
+                source: Some(source),
+            })
         })
     }
 }

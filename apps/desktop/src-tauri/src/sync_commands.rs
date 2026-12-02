@@ -256,10 +256,13 @@ fn tag_icon_display(value: &SyncValue) -> (String, Option<String>) {
     ("Icon".into(), None)
 }
 
-fn display_guide(workspace: &Workspace, value: Option<&SyncValue>) -> String {
+fn display_guide(workspace: &Workspace, value: Option<&SyncValue>, absent: &str) -> String {
     let Some(SyncValue::Text(value)) = value else {
-        return "No guide".into();
+        return absent.into();
     };
+    if value == "none" {
+        return "No guide".into();
+    }
     let (id, trashed) = value
         .strip_prefix("trashed ")
         .map_or((value.as_str(), false), |id| (id, true));
@@ -447,10 +450,25 @@ fn conflict(
                     let text = match (label, value) {
                         (Some(group), None) => format!("No {}", group.to_lowercase()),
                         (Some(_), Some(SyncValue::Text(tag))) => tag.clone(),
-                        _ if kind == SyncKind::WorkspaceInstructions => {
-                            display_guide(workspace, value)
-                        }
-                        _ => display(workspace, value),
+                        _ => match (kind, field.field.as_str(), value) {
+                            (SyncKind::WorkspaceInstructions, _, _) => {
+                                display_guide(workspace, value, "No guide")
+                            }
+                            (SyncKind::Project, "workflow_guide", _) => {
+                                display_guide(workspace, value, "Use Workspace default")
+                            }
+                            (
+                                SyncKind::Document,
+                                "instruction_mode",
+                                Some(SyncValue::Text(mode)),
+                            ) if mode == "append" => "Add to Workspace".into(),
+                            (
+                                SyncKind::Document,
+                                "instruction_mode",
+                                Some(SyncValue::Text(mode)),
+                            ) if mode == "replace" => "Replace Workspace".into(),
+                            _ => display(workspace, value),
+                        },
                     };
                     (text, None)
                 };

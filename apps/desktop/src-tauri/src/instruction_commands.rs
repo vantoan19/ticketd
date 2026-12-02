@@ -1,0 +1,302 @@
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use ticketd_core::{
+    ChatLink, Document, EffectiveGuideSource, EffectiveWorkflowGuide, InstructionMode,
+    InstructionTopic, ProjectInstructions, ProjectInstructionsSummary, ProjectWorkflowGuideChoice,
+    Workspace, WriteRequest, WriteResult,
+};
+use uuid::Uuid;
+
+use crate::{BridgeFailure, open_workspace};
+
+#[tauri::command(async)]
+pub(crate) fn project_instructions(
+    project_id: String,
+) -> Result<ProjectInstructions, BridgeFailure> {
+    Ok(open_workspace()?.project_instructions(&project_id)?)
+}
+
+#[tauri::command(async)]
+pub(crate) fn project_instructions_summaries(
+    include_archived: bool,
+) -> Result<Vec<ProjectInstructionsSummary>, BridgeFailure> {
+    Ok(open_workspace()?.project_instructions_summaries(include_archived)?)
+}
+
+#[tauri::command(async)]
+pub(crate) fn create_project_topic_instructions(
+    project_id: String,
+    topic: InstructionTopic,
+    body: Option<String>,
+    mode: Option<InstructionMode>,
+    request_id: String,
+) -> Result<Document, BridgeFailure> {
+    write_topic(
+        &request_id,
+        WriteRequest::CreateProjectTopicInstructions {
+            project_id,
+            topic,
+            body: body.unwrap_or_default(),
+            mode: mode.unwrap_or_default(),
+        },
+    )
+}
+
+#[tauri::command(async)]
+pub(crate) fn set_project_topic_mode(
+    project_id: String,
+    topic: InstructionTopic,
+    mode: InstructionMode,
+    request_id: String,
+) -> Result<Document, BridgeFailure> {
+    write_topic(
+        &request_id,
+        WriteRequest::SetProjectTopicMode {
+            project_id,
+            topic,
+            mode,
+        },
+    )
+}
+
+fn write_topic(request_id: &str, request: WriteRequest) -> Result<Document, BridgeFailure> {
+    match open_workspace()?.write(Some(request_id), request)? {
+        WriteResult::Document(document) => Ok(document),
+        _ => Err("Unexpected Project topic instructions result".into()),
+    }
+}
+
+#[tauri::command(async)]
+pub(crate) fn choose_project_workflow_guide(
+    project_id: String,
+    choice: ProjectWorkflowGuideChoice,
+    request_id: String,
+) -> Result<(), BridgeFailure> {
+    open_workspace()?.write(
+        Some(&request_id),
+        WriteRequest::ChooseProjectWorkflowGuide { project_id, choice },
+    )?;
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct GuideLabel {
+    id: String,
+    title: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct ChatWorkflowGuidePreview {
+    guide: Option<GuideLabel>,
+    source: EffectiveGuideSource,
+    workspace_guide_title: Option<String>,
+}
+
+#[tauri::command(async)]
+pub(crate) fn preview_chat_workflow_guide(
+    folder: Option<PathBuf>,
+    worktree_id: Option<Uuid>,
+    links: Vec<ChatLink>,
+) -> Result<ChatWorkflowGuidePreview, BridgeFailure> {
+    let workspace = open_workspace()?;
+    preview(&workspace, folder.as_deref(), worktree_id, &links)
+}
+
+fn preview(
+    workspace: &Workspace,
+    folder: Option<&Path>,
+    worktree_id: Option<Uuid>,
+    links: &[ChatLink],
+) -> Result<ChatWorkflowGuidePreview, BridgeFailure> {
+    // A Scratch Chat runs beside the Workspace file. Its location can itself
+    // be inside a registered checkout.
+    let scratch = (folder.is_none() && worktree_id.is_none())
+        .then(|| crate::chats::managed_chat_folders(workspace))
+        .transpose()?;
+    let folder = folder.or(scratch.as_deref());
+    let EffectiveWorkflowGuide {
+        guide,
+        source,
+        workspace_guide_title,
+    } = workspace.preview_chat_workflow_guide(folder, worktree_id, links)?;
+    Ok(ChatWorkflowGuidePreview {
+        guide: guide.map(|document| GuideLabel {
+            id: document.id,
+            title: document
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|title| !title.is_empty())
+                .unwrap_or("Untitled guide")
+                .to_owned(),
+        }),
+        source,
+        workspace_guide_title,
+    })
+}
+
+#[cfg(test)]
+#[path = "../../../../crates/ticketd-core/tests/support/worktree_git.rs"]
+mod worktree_git;
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{json, to_value};
+    use ticketd_core::{ChatLinkKind, DocumentPatch, NewManagedWorktree};
+
+    use super::*;
+
+    #[test]
+    fn the_draft_preview_sends_a_worktrees_guide_source_and_keeps_markdown_in_core() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let repository = dir.path().join("billing");
+        std::fs::create_dir(&repository).unwrap();
+        worktree_git::git(&repository, &["init", "-b", "main"]);
+        worktree_git::git(
+            &repository,
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.test",
+                "commit",
+                "--allow-empty",
+                "--no-gpg-sign",
+                "-m",
+                "first",
+            ],
+        );
+        let project = workspace
+            .create_project("Billing", repository.to_str().unwrap())
+            .unwrap();
+        let checkout = workspace
+            .create_managed_worktree(
+                Uuid::new_v4(),
+                &repository,
+                None,
+                &NewManagedWorktree {
+                    base_ref: "refs/heads/main".into(),
+                    branch: "ticketd/billing".into(),
+                },
+            )
+            .unwrap();
+        let other_folder = dir.path().join("support");
+        std::fs::create_dir(&other_folder).unwrap();
+        let other = workspace
+            .create_project("Support", other_folder.to_str().unwrap())
+            .unwrap();
+
+        let make_guide = |workspace: &mut Workspace, title: &str| {
+            let WriteResult::Document(document) = workspace
+                .write(None, WriteRequest::CreateWorkflowGuide)
+                .unwrap()
+            else {
+                unreachable!("creating a guide returns its Document");
+            };
+            workspace
+                .change_document(
+                    &document.id,
+                    DocumentPatch {
+                        title: Some(Some(title.into())),
+                        body: Some("Saved guidance".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+        };
+        let default = make_guide(&mut workspace, "Workspace workflow");
+        let guide = make_guide(&mut workspace, "Billing workflow");
+        workspace
+            .choose_project_workflow_guide(
+                &project.id,
+                &ProjectWorkflowGuideChoice::Guide(guide.id.clone()),
+            )
+            .unwrap();
+        let links = [ChatLink {
+            kind: ChatLinkKind::Project,
+            id: other.id,
+        }];
+        let draft = |workspace: &Workspace| {
+            to_value(preview(workspace, Some(&checkout.path), Some(checkout.id), &links).unwrap())
+                .unwrap()
+        };
+        assert_eq!(
+            draft(&workspace),
+            json!({
+                "guide": { "id": guide.id, "title": "Billing workflow" },
+                "source": {
+                    "kind": "project",
+                    "project_id": project.id,
+                    "project_name": "Billing",
+                },
+                "workspace_guide_title": "Workspace workflow",
+            })
+        );
+        workspace
+            .choose_project_workflow_guide(&project.id, &ProjectWorkflowGuideChoice::None)
+            .unwrap();
+        assert_eq!(
+            draft(&workspace),
+            json!({
+                "guide": null,
+                "source": {
+                    "kind": "project_none",
+                    "project_id": project.id,
+                    "project_name": "Billing",
+                },
+                "workspace_guide_title": "Workspace workflow",
+            })
+        );
+        workspace.set_project_archived(&project.id, true).unwrap();
+        assert_eq!(
+            draft(&workspace),
+            json!({
+                "guide": { "id": default.id, "title": "Workspace workflow" },
+                "source": { "kind": "workspace" },
+                "workspace_guide_title": "Workspace workflow",
+            })
+        );
+    }
+
+    #[test]
+    fn the_draft_and_saved_scratch_folder_have_the_same_project_scope() {
+        use ticketd_core::NewChat;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let checkout = workspace
+            .create_project("Local project", dir.path().to_str().unwrap())
+            .unwrap();
+        workspace
+            .choose_project_workflow_guide(&checkout.id, &ProjectWorkflowGuideChoice::None)
+            .unwrap();
+        let draft = preview(&workspace, None, None, &[]).unwrap();
+        let scratch = crate::chats::managed_chat_folders(&workspace)
+            .unwrap()
+            .join(Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&scratch).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: scratch.to_str().unwrap().into(),
+                    folder_managed: true,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+
+        let on_disk = workspace.resolve_chat_project(&chat.id).unwrap().unwrap();
+        assert_eq!(
+            draft.source,
+            EffectiveGuideSource::ProjectNone {
+                project_id: on_disk.id,
+                project_name: "Local project".into(),
+            }
+        );
+    }
+}

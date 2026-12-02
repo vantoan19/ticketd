@@ -51,10 +51,10 @@ export function useInstructionTrash() {
     requestId: string,
   ) {
     if (!trashed) return restore(target, requestId);
-    const wasActive = await instructions.trashGuide(target.id, requestId);
+    const trash = await instructions.trashGuide(target.id, requestId);
     await wrote();
     showUndo(target, (undoId) =>
-      instructions.undoTrashGuide(target.id, wasActive, undoId),
+      instructions.undoTrashGuide(target.id, trash, undoId),
     );
   }
 
