@@ -2012,6 +2012,7 @@ test.each(["composer", "dock"])(
     const client = await open(
       one({ id: "c1", title: "Limiter", activity: "waiting" }, [question]),
     );
+    const user = userEvent.setup();
     const answer = client.answer;
     const send = vi.spyOn(client, "send");
     let finish!: () => void;
@@ -2026,14 +2027,21 @@ test.each(["composer", "dock"])(
       });
     type("Fail open for five minutes", "Answer, or pick above");
     const choice = button("Fail closed");
-    fireEvent.click(from === "dock" ? choice : button("Send"));
+    if (from === "dock") {
+      choice.focus();
+      await user.keyboard("{Enter}");
+      expect(document.activeElement).toBe(choice);
+    } else {
+      fireEvent.click(button("Send"));
+    }
     const box = composer("Answer, or pick above");
     expect(box).toHaveProperty("value", "Fail open for five minutes");
     expect(button("Send")).toHaveProperty("disabled", true);
-    expect(choice).toHaveProperty("disabled", true);
+    expect(choice.getAttribute("aria-disabled")).toBe("true");
     fireEvent.keyDown(box, { key: "Enter" });
     fireEvent.click(choice);
-    fireEvent.keyDown(choice, { key: "2" });
+    choice.focus();
+    await user.keyboard("{Enter} 2");
     expect(submit).toHaveBeenCalledTimes(1);
     expect(send).not.toHaveBeenCalled();
     await act(async () => finish());
@@ -5981,10 +5989,12 @@ test("New Chat opens the active guide over the draft and restores focus when it 
       "Workflow guide, sent with your first message. It isn't shown in the Chat.",
     ),
   ).toBeTruthy();
-  expect(
-    within(popover).getByRole("button", { name: "Open Instructions" }),
-  ).toBeTruthy();
+  const instructions = within(popover).getByRole("button", {
+    name: "Open Instructions",
+  });
   const edit = within(popover).getByRole("button", { name: "Open guide" });
+  await user.tab();
+  expect(document.activeElement).toBe(instructions);
   await user.tab();
   expect(document.activeElement).toBe(edit);
   await user.keyboard("{Enter}");
