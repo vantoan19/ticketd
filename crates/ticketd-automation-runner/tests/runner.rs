@@ -17,13 +17,18 @@ use ticketd_chat_host::{
 use ticketd_core::{
     AgentHarness, Automation, AutomationAgentSettings, AutomationAgentTools, AutomationDefinition,
     AutomationRun, AutomationRunStatus, AutomationStepStatus, ChatAttachmentContent, ChatDelivery,
-    ChatInputStanding, ChatItem, ChatLink, ChatLinkKind, ChatListFilter, ChatQueueEdit, Error,
-    NotifyTarget, Schedule, Step, StepAction, Ticket, Trigger, Workspace, WorkspaceSession,
+    ChatInputStanding, ChatItem, ChatLink, ChatLinkKind, ChatListFilter, ChatQueueEdit,
+    DocumentPatch, Error, InstructionMode, InstructionTopic, NotifyTarget,
+    ProjectWorkflowGuideChoice, Schedule, Step, StepAction, Ticket, Trigger, Workspace,
+    WorkspaceSession, WriteRequest, WriteResult,
     sync::{
         AttachmentDownload,
         remote::{FakeRemote, RemoteStorage},
     },
 };
+
+#[path = "../../ticketd-chat-host/tests/support/mod.rs"]
+mod support;
 
 const TAG: &str = "ready-for-triage";
 const INSTRUCTIONS: &str = "Triage this ticket and tag it.";
@@ -68,8 +73,12 @@ impl Fixture {
     }
 
     /// The same, with the agent on `harness`.
-    #[allow(clippy::unwrap_used)] // Setup that fails fails the test.
     fn on(harness: AgentHarness) -> Self {
+        Self::start(harness, false)
+    }
+
+    #[allow(clippy::unwrap_used)] // Setup that fails fails the test.
+    fn start(harness: AgentHarness, with_context: bool) -> Self {
         let fake = if harness == AgentHarness::Codex {
             FakeAdapter::codex()
         } else {
@@ -131,9 +140,20 @@ impl Fixture {
                 Ok(workspace)
             })
         };
-        let host = ChatHost::new(
+        let context = with_context.then(|| {
+            let workspace = opener(&path);
+            let source: ticketd_chat_host::ContextSource = Arc::new(move |chat_id| {
+                let workspace = workspace().map_err(|error| error.to_string())?;
+                ticketd_chat_host::context::for_chat(&workspace, chat_id, &support::ready_cli())
+                    .map(Some)
+                    .map_err(|error| error.to_string())
+            });
+            source
+        });
+        let host = ChatHost::with_context(
             host_opener,
             vec![Arc::new(fake.clone()) as Arc<dyn HarnessAdapter>],
+            context,
         )
         .unwrap();
         let serving = host.clone();
@@ -334,6 +354,70 @@ async fn tagging_a_ticket_runs_the_agent_as_a_chat_owned_by_the_run() {
         [(ChatLinkKind::Ticket, ticket.id.as_str())]
     );
     assert_eq!(core.list_chats(ChatListFilter::Active).unwrap(), []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_automation_agent_uses_its_checkout_instructions_before_the_linked_ticket_project() {
+    let f = Fixture::start(AgentHarness::Codex, true);
+    let mut core = f.core();
+    let project = core
+        .create_project("Billing", f.folder.to_str().unwrap())
+        .unwrap();
+    let support_folder = f._dir.path().join("support");
+    std::fs::create_dir(&support_folder).unwrap();
+    let support = core
+        .create_project("Support", support_folder.to_str().unwrap())
+        .unwrap();
+    // An existing Workspace default makes the Project's selection an actual override.
+    core.write(None, WriteRequest::CreateWorkflowGuide).unwrap();
+    let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
+    else {
+        panic!("expected a workflow guide");
+    };
+    core.change_document(
+        &guide.id,
+        DocumentPatch {
+            title: Some(Some("Billing workflow".into())),
+            body: Some("Follow the Billing escalation rotation.".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    core.choose_project_workflow_guide(&project.id, &ProjectWorkflowGuideChoice::Guide(guide.id))
+        .unwrap();
+    core.create_project_topic_instructions(
+        &project.id,
+        InstructionTopic::Files,
+        "Start with the billing checkout.",
+        InstructionMode::Replace,
+    )
+    .unwrap();
+    let ticket = core
+        .create_ticket_in_project("Fix invoice", Some(&support.id))
+        .unwrap();
+    core.add_tag(&ticket.reference, TAG).unwrap();
+
+    f.tick().await;
+    tokio::time::timeout(Duration::from_secs(10), f.fake.wait_for_submissions(1))
+        .await
+        .unwrap();
+    let submitted = f.fake.written();
+    let [Written::Submit(submission)] = submitted.as_slice() else {
+        panic!("one submission, got {submitted:?}");
+    };
+    assert!(
+        submission
+            .text
+            .contains("Follow the Billing escalation rotation.")
+    );
+    assert!(submission.text.contains(&format!(
+        "`ticketd instructions files --project {}`",
+        project.id
+    )));
+    assert!(submission.text.contains(INSTRUCTIONS));
+    let frozen = core.chat_workflow_guide_status(&f.chat()).unwrap().unwrap();
+    assert_eq!(frozen.title, "Billing workflow");
+    assert_eq!(frozen.project_id.as_deref(), Some(project.id.as_str()));
 }
 
 /// What each harness's adapter is handed for an agent with "Edit files" off. The

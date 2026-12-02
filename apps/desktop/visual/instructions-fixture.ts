@@ -262,10 +262,12 @@ mockIPC(
         const guide = find(args.id ?? undefined);
         guide.trashed = true;
         revision++;
-        if (activeGuide !== guide.id) return false;
-        activeGuide = null;
-        trashedGuide = guide;
-        return true;
+        const wasActive = activeGuide === guide.id;
+        if (wasActive) {
+          activeGuide = null;
+          trashedGuide = guide;
+        }
+        return { was_active: wasActive, project_ids: [] };
       }
       case "set_document_trashed": {
         const entry = find(args.id ?? undefined);

@@ -16,6 +16,7 @@ mod diagnostics_commands;
 mod drive_commands;
 mod folder_probe;
 mod github_commands;
+mod instruction_commands;
 mod notification_permission;
 mod pull_request_refresh;
 mod restore_points;
@@ -247,12 +248,27 @@ fn duplicate_workflow_guide(id: String, request_id: String) -> Result<Document, 
     }
 }
 
+#[derive(serde::Serialize)]
+struct TrashedWorkflowGuide {
+    was_active: bool,
+    project_ids: Vec<String>,
+}
+
 #[tauri::command(async)]
-fn trash_workflow_guide(id: String, request_id: String) -> Result<bool, BridgeFailure> {
+fn trash_workflow_guide(
+    id: String,
+    request_id: String,
+) -> Result<TrashedWorkflowGuide, BridgeFailure> {
     match open_workspace()
         .and_then(|mut w| w.write(Some(&request_id), WriteRequest::TrashWorkflowGuide { id }))?
     {
-        WriteResult::WorkflowGuideTrashed { was_active, .. } => Ok(was_active),
+        WriteResult::WorkflowGuideTrashed {
+            was_active,
+            project_ids,
+        } => Ok(TrashedWorkflowGuide {
+            was_active,
+            project_ids,
+        }),
         _ => Err("Unexpected workflow guide Trash result".into()),
     }
 }
@@ -261,6 +277,7 @@ fn trash_workflow_guide(id: String, request_id: String) -> Result<bool, BridgeFa
 fn undo_trash_workflow_guide(
     id: String,
     was_active: bool,
+    project_ids: Vec<String>,
     request_id: String,
 ) -> Result<(), BridgeFailure> {
     open_workspace()
@@ -270,7 +287,7 @@ fn undo_trash_workflow_guide(
                 WriteRequest::UndoTrashWorkflowGuide {
                     id,
                     was_active,
-                    project_ids: Vec::new(),
+                    project_ids,
                 },
             )
         })
@@ -3315,6 +3332,12 @@ pub fn run() -> Result<(), tauri::Error> {
             ticket_from_document,
             create_topic_instructions,
             workspace_instructions,
+            instruction_commands::project_instructions,
+            instruction_commands::project_instructions_summaries,
+            instruction_commands::create_project_topic_instructions,
+            instruction_commands::set_project_topic_mode,
+            instruction_commands::choose_project_workflow_guide,
+            instruction_commands::preview_chat_workflow_guide,
             create_workflow_guide,
             choose_workflow_guide,
             stop_workflow_guide,

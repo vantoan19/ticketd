@@ -103,7 +103,10 @@ function renderInstructions(
           trashedGuideId = guide.id;
         }
         guides[guides.indexOf(guide)] = { ...guide, trashed: true };
-        return wasActive;
+        return {
+          was_active: wasActive,
+          project_ids: wasActive ? ["project-a", "project-b"] : [],
+        };
       }
       case "undo_trash_workflow_guide":
       case "set_document_trashed": {
@@ -382,6 +385,7 @@ test("undoes moving the chosen guide to Trash and puts it back in use", async ()
   expect(invoke).toHaveBeenCalledWith("undo_trash_workflow_guide", {
     id: everydayGuide.id,
     wasActive: true,
+    projectIds: ["project-a", "project-b"],
     requestId: expect.any(String),
   });
 });
@@ -442,6 +446,7 @@ test("undoes moving an unused guide to Trash and keeps the current choice", asyn
   expect(invoke).toHaveBeenCalledWith("undo_trash_workflow_guide", {
     id: "copy-id",
     wasActive: false,
+    projectIds: [],
     requestId: expect.any(String),
   });
   await user.click(await screen.findByRole("button", { name: "Change" }));
