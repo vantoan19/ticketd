@@ -15342,7 +15342,14 @@ test.each(["old first", "new first", "new focus"])(
   },
 );
 
-test("many Plan filter windows retain bounded reads, full counts and identical Graph and List identities", async () => {
+test("many Plan filter windows retain bounded reads, full counts and identical Graph and List identities", async ({
+  onTestFinished,
+}) => {
+  const previousToken = bridge.token.next;
+  bridge.token.next = () => 0;
+  onTestFinished(() => {
+    bridge.token.next = previousToken;
+  });
   graphAvailability.workspaceGraphEnabled = true;
   const plans = Array.from({ length: 12 }, (_, index) => ({
     id: `late-plan-${index}`,
@@ -15606,13 +15613,16 @@ test.each([false, true])(
         ];
         expect(rows).toHaveLength(drawn.length);
         drawn.forEach((id) => allReached.add(id));
-        for (const node of outside) {
-          const present = within(graph).queryByRole("button", {
-            name: node.label,
-          });
-          expect(!!present).toBe(drawn.includes(node.id));
-          if (present) reached.add(node.id);
-        }
+        const visibleCandidates = outside.filter(({ id }) =>
+          drawn.includes(id),
+        );
+        const candidateRows = within(graph).queryAllByRole("button", {
+          name: /^Outside Document /,
+        });
+        expect(
+          candidateRows.map((row) => row.getAttribute("aria-label")).sort(),
+        ).toEqual(visibleCandidates.map(({ label }) => label).sort());
+        visibleCandidates.forEach(({ id }) => reached.add(id));
         if (page === 1) {
           const row = within(graph).getByRole("button", {
             name: "Outside Document 11",
