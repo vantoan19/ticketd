@@ -81,7 +81,7 @@ test("single-choice ChoiceList marks the current value, places clear last after 
   expect(onSelect).toHaveBeenCalledWith("p2");
 });
 
-test("ChoiceList omits an orphan top separator when groups are empty or the first group has no choices", () => {
+test("ChoiceList keeps hairlines between visible groups while filtering", () => {
   const { rerender } = render(
     <ChoiceList
       label="Project choices"
@@ -111,20 +111,30 @@ test("ChoiceList omits an orphan top separator when groups are empty or the firs
   rerender(
     <ChoiceList
       label="Records"
+      searchPlaceholder="Search records"
       onSelect={vi.fn()}
       groups={[
         {
           heading: "Linked to this ticket",
-          choices: [{ value: "t1", reference: "T-AB1", label: "Fix bug" }],
+          choices: [{ value: "t1", reference: "T-AB1", label: "Review bug" }],
         },
         {
           heading: "Recent",
-          choices: [{ value: "d1", label: "Architecture spec" }],
+          choices: [{ value: "d1", label: "Architecture review" }],
         },
       ]}
     />,
   );
   expect(screen.getAllByRole("separator")).toHaveLength(1);
+  const search = screen.getByRole("combobox", { name: "Records" });
+  fireEvent.change(search, { target: { value: "review" } });
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+  expect(screen.getAllByRole("separator")).toHaveLength(1);
+
+  fireEvent.change(search, { target: { value: "t-ab1" } });
+  expect(screen.getByRole("option", { name: /Review bug/ })).toBeTruthy();
+  expect(screen.queryByText("Recent")).toBeNull();
+  expect(screen.queryAllByRole("separator")).toHaveLength(0);
 });
 
 test("TagPicker stays open while toggling checks, offers Create for unmatched queries, and clears the search after creating", () => {
@@ -144,6 +154,9 @@ test("TagPicker stays open while toggling checks, offers Create for unmatched qu
   fireEvent.click(screen.getByRole("button", { name: "Tags: ui" }));
   const dialog = screen.getByRole("dialog", { name: "Tags choices" });
   expect(within(dialog).queryAllByRole("button")).toHaveLength(0);
+  expect(
+    within(dialog).getByRole("listbox").getAttribute("aria-multiselectable"),
+  ).toBe("true");
 
   const uiOption = within(dialog).getByRole("option", { name: "ui" });
   const backendOption = within(dialog).getByRole("option", { name: "backend" });

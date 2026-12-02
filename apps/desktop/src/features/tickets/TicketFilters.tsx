@@ -473,7 +473,7 @@ function FiltersMenu(
                 {/* Archived Plans come last under their own label (list F-06). */}
                 {archivedPlans.length > 0 && (
                   <>
-                    <DropdownMenuSeparator />
+                    {activePlans.length > 0 && <DropdownMenuSeparator />}
                     <DropdownMenuLabel>Archived</DropdownMenuLabel>
                     {archivedPlans.map((item) => (
                       <DropdownMenuRadioItem key={item.id} value={item.id}>

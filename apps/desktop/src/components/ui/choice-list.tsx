@@ -132,18 +132,19 @@ export function ChoiceList({
       ? selected === value
       : (selected?.includes(value) ?? false);
   const marks = selected !== undefined;
+  const multi = selected !== undefined && typeof selected !== "string";
   const typed = query.trim();
+  const needle = typed.toLowerCase();
+  const localQuery = onQueryChange ? "" : needle;
   const exists = sets.some((set) =>
     set.choices.some(
-      (choice) =>
-        !choice.synthetic && choice.label.toLowerCase() === typed.toLowerCase(),
+      (choice) => !choice.synthetic && choice.label.toLowerCase() === needle,
     ),
   );
   const row = (choice: Choice) => (
     <CommandItem
       key={choice.value}
       value={choice.value || choice.label}
-      keywords={[choice.label, choice.reference ?? ""]}
       size={size}
       disabled={choice.disabled ?? false}
       onSelect={() => onSelect(choice.value)}
@@ -176,20 +177,19 @@ export function ChoiceList({
       )}
     </CommandItem>
   );
-  const visibleSets = sets.filter((set) => set.choices.length > 0);
+  // Filter before drawing dividers so they follow the visible groups.
+  const matches = (choice: Choice) =>
+    !localQuery ||
+    choice.label.toLowerCase().includes(localQuery) ||
+    choice.reference?.toLowerCase().includes(localQuery);
+  const visibleSets = sets
+    .map((set) => ({ ...set, choices: set.choices.filter(matches) }))
+    .filter((set) => set.choices.length > 0);
   const current = typeof selected === "string" ? selected : undefined;
   return (
     <Command
       label={label}
-      // Search matches the words and the reference, never an internal ID.
-      filter={(_value, search, keywords) =>
-        (keywords ?? []).some((word) =>
-          word.toLowerCase().includes(search.trim().toLowerCase()),
-        )
-          ? 1
-          : 0
-      }
-      shouldFilter={!onQueryChange}
+      shouldFilter={false}
       {...(current !== undefined && {
         defaultValue: current || clear?.label || "",
       })}
@@ -207,6 +207,7 @@ export function ChoiceList({
         />
       )}
       <CommandList
+        aria-multiselectable={multi || undefined}
         {...(rows && {
           style: {
             height: `calc(${rows} * var(--choice-row-height, ${size === "tall" ? 36 : 32}px) + 8px)`,
@@ -226,7 +227,7 @@ export function ChoiceList({
         {visibleSets.map((set, index) => (
           <Fragment key={set.id ?? set.heading ?? index}>
             {(set.separator ?? Boolean(set.heading)) && index > 0 && (
-              <CommandSeparator />
+              <CommandSeparator alwaysRender />
             )}
             <CommandGroup
               {...(set.heading && { heading: set.heading })}
@@ -249,9 +250,9 @@ export function ChoiceList({
             </CommandItem>
           </CommandGroup>
         )}
-        {clear && (
+        {clear && matches(clear) && (
           <>
-            {visibleSets.length > 0 && <CommandSeparator />}
+            {visibleSets.length > 0 && <CommandSeparator alwaysRender />}
             <CommandGroup>{row(clear)}</CommandGroup>
           </>
         )}

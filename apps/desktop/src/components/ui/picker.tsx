@@ -14,7 +14,7 @@ import {
 export type PickerOption<T extends string> = {
   value: T;
   label: string;
-  /** A 14px icon, as the trigger shows it (StatusIcon, Folder, Layers). */
+  /** A 14px leading icon for the option row. */
   icon?: ReactNode;
   /** The clearing choice ("No project"): drawn last, after a separator. */
   clear?: boolean;

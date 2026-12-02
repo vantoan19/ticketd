@@ -1285,6 +1285,7 @@ body:has([data-slot="dialog-overlay"])
   margin-top: 3px;
 }
 [data-slot="command-input-wrapper"] {
+  flex-shrink: 0;
   height: 36px;
   padding-inline: 8px;
   border: 0;

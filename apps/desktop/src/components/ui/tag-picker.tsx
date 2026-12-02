@@ -104,7 +104,7 @@ export function TagPicker({
             if (!has(tag)) onChange([...values, tag]);
             setQuery("");
           }}
-          empty="No tags yet"
+          empty={(typed) => (typed ? "No matching tags" : "No tags yet")}
         />
       </PopoverContent>
     </Popover>
