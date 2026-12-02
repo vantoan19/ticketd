@@ -482,7 +482,7 @@ fn a_malformed_file_is_rejected_with_the_reason_and_changes_nothing() {
             good.replace("trashed: false", "parent: \"T-KQ1\""),
             "'parent'",
         ),
-        (good.replace("format: 1", "format: 9"), "newer ticketd"),
+        (good.replace("format: 1", "format: 10"), "newer ticketd"),
         (good.replace("format: 1", "format: one"), "'format'"),
         (
             good.replace("trashed: false", "source_provider: \"github\""),
@@ -934,6 +934,77 @@ fn a_document_role_round_trips_in_format_six_alongside_its_summary() {
         target.show_document(&document.id).unwrap().body,
         document.body
     );
+}
+
+#[test]
+fn project_topic_scope_and_mode_round_trip_without_claiming_the_workspace_slot() {
+    use ticketd_core::{InstructionMode, InstructionTopic};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut source = workspace(&directory, "source.sqlite3");
+    let topic = InstructionTopic::Files;
+    let checkout = directory.path().join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    let project = source
+        .create_project("Website", checkout.to_str().unwrap())
+        .unwrap();
+    let document = source
+        .create_project_topic_instructions(
+            &project.id,
+            topic,
+            "Verify captures.",
+            InstructionMode::Replace,
+        )
+        .unwrap();
+    let exported = source
+        .export_sync_record(SyncKind::Document, &document.id)
+        .unwrap();
+    let file = exported.to_markdown();
+    assert!(file.contains("format: 9\n"), "{file}");
+    assert!(
+        file.contains(&format!("project: \"{}\"\n", project.id)),
+        "{file}"
+    );
+    assert!(file.contains("instruction_mode: \"replace\"\n"), "{file}");
+    assert!(SyncRecord::parse(&file.replace("format: 9", "format: 8")).is_err());
+    assert!(SyncRecord::parse(&file.replace("role: \"files\"\n", "")).is_err());
+    assert!(
+        SyncRecord::parse(&file.replace(&format!("project: \"{}\"\n", project.id), "")).is_err()
+    );
+    assert_eq!(SyncRecord::parse(&file).unwrap(), exported);
+
+    let mut target = workspace(&directory, "target.sqlite3");
+    let waiting = target.apply_sync_record(&exported).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].field, "project");
+    assert_eq!(waiting[0].id, project.id);
+    assert!(target.topic_instructions(topic).unwrap().is_none());
+    let project_record = source
+        .export_sync_record(SyncKind::Project, &project.id)
+        .unwrap();
+    assert!(
+        target
+            .apply_sync_record(&project_record)
+            .unwrap()
+            .is_empty()
+    );
+
+    let default_mode =
+        SyncRecord::parse(&file.replace("instruction_mode: \"replace\"\n", "")).unwrap();
+    assert!(target.apply_sync_record(&default_mode).unwrap().is_empty());
+    let received = target
+        .project_topic_instructions(&project.id, topic)
+        .unwrap()
+        .unwrap();
+    assert_eq!(received.instruction_mode, Some(InstructionMode::Append));
+    assert!(target.apply_sync_record(&exported).unwrap().is_empty());
+    let received = target
+        .project_topic_instructions(&project.id, topic)
+        .unwrap()
+        .unwrap();
+    assert_eq!(received.id, document.id);
+    assert_eq!(received.instruction_mode, Some(InstructionMode::Replace));
+    assert_eq!(received.body, "Verify captures.");
 }
 
 #[test]

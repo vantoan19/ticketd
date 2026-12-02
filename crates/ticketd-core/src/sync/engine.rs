@@ -22,10 +22,12 @@ use super::{
     ticket_tags::{self, LayoutStatus},
 };
 use crate::{
-    Error, SyncKind, SyncPart, SyncRecord, SyncValue, TicketTagColor, Workspace,
+    DocumentRole, Error, InstructionMode, SyncKind, SyncPart, SyncRecord, SyncValue,
+    TicketTagColor, Workspace,
     sync_files::{
-        GUIDE_FIELD, GuideSelection, MAX_FILE_BYTES, find_record, from_newer_version, is_guid,
-        resolve_ticket_references, workflow_guide_trashed, write_source,
+        GUIDE_FIELD, GuideSelection, MAX_FILE_BYTES, PROJECT_GUIDE_FIELD, find_record,
+        from_newer_version, is_guid, resolve_ticket_references, workflow_guide_trashed,
+        write_source,
     },
 };
 
@@ -1103,6 +1105,29 @@ fn command_policy_field(field: &str) -> bool {
     COMMAND_MODE.contains(&field) || field == COMMAND_LIST
 }
 
+fn topic_role(fields: &Fields) -> bool {
+    matches!(
+        fields.get("role"),
+        Some(SyncValue::Text(role))
+            if matches!(DocumentRole::from_key(role), Some(DocumentRole::Instructions(_)))
+    )
+}
+
+/// A mode belongs to a Project topic slot. For example, a demotion for a
+/// duplicate slot can arrive while another device is changing its mode.
+fn reconcile_document_scope(fields: &mut Fields) {
+    if !topic_role(fields) {
+        fields.remove("project");
+    }
+    if fields.contains_key("project") {
+        fields
+            .entry("instruction_mode".into())
+            .or_insert_with(|| SyncValue::Text(InstructionMode::default().as_str().to_owned()));
+    } else {
+        fields.remove("instruction_mode");
+    }
+}
+
 /// Merge two versions of a record against their last-synced copy. Sections are
 /// matched by GUID; one removed on a side that the other side changed is kept.
 /// Conflicts keep the local value and name sections as `<GUID>:<field>`.
@@ -1136,6 +1161,15 @@ fn merge_records(
     }
     if local.kind == SyncKind::AutomationAgent {
         merge_agent_command_policy(base_fields, &local.fields, &remote.fields, &mut top);
+    }
+    if local.kind == SyncKind::Document {
+        reconcile_document_scope(&mut top.fields);
+        top.conflicts
+            .retain(|conflict| match conflict.field.as_str() {
+                "instruction_mode" => top.fields.contains_key("project"),
+                "project" => topic_role(&top.fields),
+                _ => true,
+            });
     }
     settle_source(base, local, remote, &mut top);
     // The status a Duplicate returns to is bookkeeping, not a decision. Two
@@ -1221,6 +1255,26 @@ fn projected_copy(connection: &Connection, record: &SyncRecord) -> Result<SyncRe
     let mut projected = record.clone();
     ticket_tags::project(connection, &mut projected)?;
     Ok(projected)
+}
+
+/// A first sighting of a guide in Trash can overtake its old selection. An
+/// explicit re-selection of a guide already known to be trashed waits for Undo.
+fn clear_stale_guide_choice(
+    connection: &Connection,
+    record: &mut SyncRecord,
+    field: &str,
+    first_sighting: impl FnOnce(&str) -> bool,
+) -> Result<bool, Error> {
+    if let Some(SyncValue::Text(value)) = record.fields.get(field)
+        && let Some(GuideSelection::Active(guide)) = GuideSelection::parse(value)
+        && first_sighting(guide)
+        && workflow_guide_trashed(connection, guide)? == Some(true)
+    {
+        let trashed = SyncValue::Text(format!("trashed {guide}"));
+        record.fields.insert(field.to_owned(), trashed);
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 fn unapplied_record(
@@ -1876,18 +1930,16 @@ impl Workspace {
                     (incoming.clone(), Vec::new())
                 }
             };
-            if kind == SyncKind::WorkspaceInstructions
-                && stored.base.is_none()
-                && merged.fields.get(GUIDE_FIELD) == remote.fields.get(GUIDE_FIELD)
-                && let Some(SyncValue::Text(value)) = merged.fields.get(GUIDE_FIELD)
-                && let Some(GuideSelection::Active(guide)) = GuideSelection::parse(value)
-                && workflow_guide_trashed(&workspace.connection, guide)? == Some(true)
+            let guide_field = match kind {
+                SyncKind::WorkspaceInstructions => Some(GUIDE_FIELD),
+                SyncKind::Project => Some(PROJECT_GUIDE_FIELD),
+                _ => None,
+            };
+            if stored.base.is_none()
+                && let Some(field) = guide_field
+                && merged.fields.get(field) == remote.fields.get(field)
             {
-                // A new desktop can find the Trash before the setting that
-                // clears its old selection. There is no earlier choice here
-                // to establish this as an intentional re-selection.
-                let trashed = SyncValue::Text(format!("trashed {guide}"));
-                merged.fields.insert(GUIDE_FIELD.to_owned(), trashed);
+                clear_stale_guide_choice(&workspace.connection, &mut merged, field, |_| true)?;
             }
             // Two desktops can each import the same external issue before they
             // sync, as two tickets. Only one ticket may hold a source identity:
@@ -2061,6 +2113,16 @@ impl Workspace {
                         merge_records(Some(&ticket_tags::empty_attachment(&id)), &wanted, &waiting);
                     record_conflicts(connection, kind, &id, None, &conflicts)?;
                     wanted = merged;
+                }
+                if kind == SyncKind::Project
+                    && clear_stale_guide_choice(
+                        connection,
+                        &mut wanted,
+                        PROJECT_GUIDE_FIELD,
+                        |guide| arrived.contains(guide),
+                    )?
+                {
+                    mark_dirty(connection, RecordKind::Project, &id)?;
                 }
                 let missing = workspace.apply_sync_record(&wanted)?;
                 for target in &missing {
@@ -2734,7 +2796,12 @@ impl Workspace {
                 SyncChoice::Edited(_)
                     if (kind == SyncKind::AutomationAgent && field.field == COMMAND_POLICY)
                         || field.ticket_tag_group_id().is_some()
-                        || ticket_tags::is_vocabulary(kind) =>
+                        || ticket_tags::is_vocabulary(kind)
+                        || matches!(
+                            (kind, field.field.as_str()),
+                            (SyncKind::Document, "project" | "instruction_mode")
+                                | (SyncKind::Project, PROJECT_GUIDE_FIELD)
+                        ) =>
                 {
                     return Err(Error::SyncReviewChanged);
                 }
@@ -2746,6 +2813,9 @@ impl Workspace {
                     );
                 }
             }
+        }
+        if kind == SyncKind::Document {
+            reconcile_document_scope(&mut record.fields);
         }
         // Per-field conflicts left by an older reader can combine permission
         // flags from different desktops. An unrestricted grant needs one owner.

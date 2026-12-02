@@ -9,7 +9,8 @@ use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Attachment, AttachmentKind, Error, TagCollection, Workspace, attachments, scoped_tags,
+    Attachment, AttachmentKind, DocumentRole, Error, InstructionMode, InstructionTopic,
+    TagCollection, Workspace, attachments, scoped_tags,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,6 +81,12 @@ pub struct MarkdownExport {
     pub attachments: Vec<ExportAttachment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub document_tags: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction_topic: Option<InstructionTopic>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction_mode: Option<InstructionMode>,
 }
 
 /// A Document's summary as the first paragraph of its export, after a leading `# ` heading.
@@ -134,7 +141,7 @@ impl Workspace {
         // Use the same file-lock-before-SQLite order as backup and upload recovery.
         let _files = self.attachment_backup_lock()?;
         let tx = self.connection.unchecked_transaction()?;
-        let (mut body, direct, document_tags) = match source {
+        let (mut body, direct, document) = match source {
             MarkdownExportSource::Markdown { body } => (body, Vec::new(), None),
             MarkdownExportSource::Selection { body, context } => (
                 selection_with_definitions(&body, &context),
@@ -148,15 +155,7 @@ impl Workspace {
                     MarkdownExportSource::DocumentContent { body, .. } => body,
                     _ => with_summary(&document.body, document.summary.as_deref()),
                 };
-                (
-                    body,
-                    Vec::new(),
-                    Some(scoped_tags::assigned_tags(
-                        &tx,
-                        TagCollection::Documents,
-                        &document.id,
-                    )?),
-                )
+                (body, Vec::new(), Some(document))
             }
             MarkdownExportSource::Ticket { reference } => {
                 let ticket = self.show_ticket(&reference)?;
@@ -166,6 +165,20 @@ impl Workspace {
                     .collect::<Result<Vec<_>, _>>()?;
                 (ticket_markdown(&ticket), ids, None)
             }
+        };
+        let document_tags = document
+            .as_ref()
+            .map(|document| scoped_tags::assigned_tags(&tx, TagCollection::Documents, &document.id))
+            .transpose()?;
+        let (project_id, instruction_topic, instruction_mode) = match document {
+            Some(document) if document.project_id.is_some() => {
+                let topic = match document.role {
+                    Some(DocumentRole::Instructions(topic)) => Some(topic),
+                    _ => None,
+                };
+                (document.project_id, topic, document.instruction_mode)
+            }
+            _ => (None, None, None),
         };
         let stage = tempfile::Builder::new()
             .prefix("ticketd-export-")
@@ -322,6 +335,9 @@ impl Workspace {
             manifest_path: "manifest.json".into(),
             attachments: entries,
             document_tags,
+            project_id,
+            instruction_topic,
+            instruction_mode,
         };
         write_synced(&stage.path().join("content.md"), body.as_bytes())?;
         let manifest = MarkdownExport {

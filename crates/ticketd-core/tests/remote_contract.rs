@@ -618,6 +618,126 @@ fn recorded_work_reaches_an_independent_workspace(
 }
 
 #[test]
+fn project_instructions_sync_through_google_drive() {
+    let sim = DriveSim::default();
+    let connection = uuid::Uuid::new_v4().to_string();
+    let a = DriveRemote::new(&connection, &Vault, &sim);
+    let b = DriveRemote::new(&connection, &Vault, &sim);
+    project_instructions_round_trip(&a, &b, |workspace| {
+        workspace
+            .sync_connect(&connection, "test@example.com")
+            .unwrap();
+    });
+}
+
+#[test]
+fn project_instructions_sync_through_s3() {
+    let sim = S3Sim::default();
+    let credentials = FakeCredentials::default();
+    let a = S3Remote::new(s3_sim::target(), "ticketd/", &credentials, &sim).unwrap();
+    let b = S3Remote::new(s3_sim::target(), "ticketd/", &credentials, &sim).unwrap();
+    project_instructions_round_trip(&a, &b, s3_connection(s3_sim::target(), "ticketd/"));
+}
+
+#[test]
+fn live_project_instructions_sync_through_s3() {
+    let _exclusive = LIVE_S3
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(live) = s3_live::live() else { return };
+    let (a, b) = (live.remote(), live.remote());
+    project_instructions_round_trip(&a, &b, s3_connection(live.target(), &live.prefix));
+}
+
+fn project_instructions_round_trip(
+    a: &dyn RemoteStorage,
+    b: &dyn RemoteStorage,
+    connect: impl Fn(&mut Workspace),
+) {
+    use ticketd_core::{
+        InstructionMode, InstructionTopic, ProjectWorkflowGuideChoice, ProjectWorkflowGuideMode,
+        WriteRequest, WriteResult,
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let desk = |name: &str| {
+        let mut workspace = Workspace::open(directory.path().join(name)).unwrap();
+        workspace
+            .set_sync_settings(name, 60, AttachmentDownload::Automatic)
+            .unwrap();
+        connect(&mut workspace);
+        workspace
+    };
+    let sync = |workspace: &mut Workspace, remote: &dyn RemoteStorage| {
+        let status = workspace.sync_now(remote).unwrap();
+        assert_eq!(status.recovery, None, "{:?}", status.recovery_message);
+    };
+    let mut source = desk("First desktop");
+    let project = source
+        .create_project("Website", directory.path().to_str().unwrap())
+        .unwrap();
+    let WriteResult::Document(guide) = source
+        .write(None, WriteRequest::CreateWorkflowGuide)
+        .unwrap()
+    else {
+        unreachable!("creating a guide returns a Document")
+    };
+    source
+        .choose_project_workflow_guide(
+            &project.id,
+            &ProjectWorkflowGuideChoice::Guide(guide.id.clone()),
+        )
+        .unwrap();
+    let topic = InstructionTopic::Files;
+    let document = source
+        .create_project_topic_instructions(
+            &project.id,
+            topic,
+            "Save screenshots.",
+            InstructionMode::Replace,
+        )
+        .unwrap();
+    source
+        .sync_upload_workspace(a, "Shared instructions")
+        .unwrap();
+    sync(&mut source, a);
+    let folder = b.folders().unwrap().remove(0).id;
+    let (mut peer, _) = desk("Second desktop")
+        .sync_download_workspace(b, &folder)
+        .unwrap();
+    sync(&mut peer, b);
+
+    let choice = peer.project_instructions(&project.id).unwrap();
+    assert_eq!(choice.guide_mode, ProjectWorkflowGuideMode::Guide);
+    assert_eq!(choice.guide_id, Some(guide.id));
+    let received = peer
+        .project_topic_instructions(&project.id, topic)
+        .unwrap()
+        .unwrap();
+    assert_eq!(received.id, document.id);
+    assert_eq!(received.body, "Save screenshots.");
+    assert_eq!(received.instruction_mode, Some(InstructionMode::Replace));
+    assert!(peer.topic_instructions(topic).unwrap().is_none());
+
+    peer.choose_project_workflow_guide(&project.id, &ProjectWorkflowGuideChoice::None)
+        .unwrap();
+    peer.set_project_topic_mode(&project.id, topic, InstructionMode::Append)
+        .unwrap();
+    sync(&mut peer, b);
+    sync(&mut source, a);
+    let choice = source.project_instructions(&project.id).unwrap();
+    assert_eq!(choice.guide_mode, ProjectWorkflowGuideMode::None);
+    assert!(choice.effective_guide.is_none());
+    let received = source
+        .project_topic_instructions(&project.id, topic)
+        .unwrap()
+        .unwrap();
+    assert_eq!(received.id, document.id);
+    assert_eq!(received.instruction_mode, Some(InstructionMode::Append));
+    assert!(source.sync_conflicts().unwrap().is_empty());
+}
+
+#[test]
 fn recorded_work_syncs_between_two_workspaces_through_drive() {
     let sim = DriveSim::default();
     let connection = uuid::Uuid::new_v4().to_string();
