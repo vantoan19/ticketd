@@ -12848,10 +12848,9 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
   await user.click(
     await screen.findByRole("button", { name: file.display_name }),
   );
-  let more = await screen.findByRole("button", { name: "More actions" });
-  more.focus();
+  let rename = await screen.findByRole("button", { name: "Rename…" });
+  rename.focus();
   await user.keyboard("{Enter}");
-  await user.click(await screen.findByRole("menuitem", { name: "Rename…" }));
   const input = await screen.findByRole("textbox", { name: "Display name" });
   await user.clear(input);
   await user.type(input, "retained.txt{Enter}");
@@ -12867,11 +12866,9 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
   );
   expect(writes).toHaveLength(2);
   expect(writes[0]?.[1]).toEqual(writes[1]?.[1]);
-  more = screen.getByRole("button", { name: "More actions" });
-  await vi.waitFor(() => expect(document.activeElement).toBe(more));
-  more.focus();
+  rename = screen.getByRole("button", { name: "Rename…" });
+  await vi.waitFor(() => expect(document.activeElement).toBe(rename));
   await user.keyboard("{Enter}");
-  await user.click(await screen.findByRole("menuitem", { name: "Rename…" }));
   await user.type(
     await screen.findByRole("textbox", { name: "Display name" }),
     " abandoned",
@@ -12882,7 +12879,7 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
   expect(screen.getByRole("heading", { name: "retained.txt" })).toBeTruthy();
   await vi.waitFor(() =>
     expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "More actions" }),
+      screen.getByRole("button", { name: "Rename…" }),
     ),
   );
 });
