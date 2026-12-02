@@ -44,11 +44,22 @@ pub fn automation_agent_list() -> Result<Vec<ListedAgent>, String> {
         .map_err(|error| error.to_string())
 }
 
-/// A new agent starts from the core's defaults and is edited in place.
+/// Read the draft defaults without creating an agent.
+#[tauri::command]
+pub fn automation_agent_defaults() -> AutomationAgentSettings {
+    AutomationAgentSettings::default()
+}
+
+/// The Agents pane creates with defaults; the sheet submits its completed draft.
 #[tauri::command(async)]
-pub fn automation_agent_create() -> Result<AutomationAgent, String> {
+pub fn automation_agent_create(
+    settings: Option<AutomationAgentSettings>,
+) -> Result<AutomationAgent, String> {
     open_workspace()
-        .and_then(|mut workspace| workspace.create_new_automation_agent())
+        .and_then(|mut workspace| match settings {
+            Some(settings) => workspace.create_automation_agent(settings),
+            None => workspace.create_new_automation_agent(),
+        })
         .map_err(|error| error.to_string())
 }
 

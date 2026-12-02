@@ -72,7 +72,7 @@ const open = async (patch: Partial<Automation> = {}) => {
       onStopAndTurnOff={nothing}
       onDelete={nothing}
       onDuplicate={nothing}
-      onCreateAgent={async () => undefined}
+      onCreateAgent={vi.fn()}
       onSaveAgent={() => new Promise(() => {})}
       onDeleteAgent={nothing}
       onFail={nothing}

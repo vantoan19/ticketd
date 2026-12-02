@@ -322,8 +322,8 @@ export function AutomationsView({
     onClose: close,
   };
 
-  const addAgent = () =>
-    automationsClient.createAgent().then((agent) => {
+  const addAgent = (settings?: AutomationAgentSettings) =>
+    automationsClient.createAgent(settings).then((agent) => {
       setAgents((current) => [agent, ...(current ?? [])]);
       return agent;
     });
@@ -720,12 +720,7 @@ export function AutomationsView({
         void added(automationsClient.duplicateAutomation(openAutomation.id))
       }
       onDelete={() => void deleteAutomation(openAutomation.id)}
-      onCreateAgent={() =>
-        addAgent().catch((reason: unknown) => {
-          failed("new-agent", "The agent could not be made.")(reason);
-          return undefined;
-        })
-      }
+      onCreateAgent={addAgent}
       onSaveAgent={saveAgent}
       onDeleteAgent={(id) => void deleteAgent(id)}
       onFail={fail}

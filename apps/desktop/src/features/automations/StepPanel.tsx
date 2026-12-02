@@ -92,11 +92,12 @@ export function RunAgentFields({
   /** Their folders are offered as the step's folder. */
   projects: Project[];
   onChange: (patch: { agent_id?: string; execution_folder?: string }) => void;
-  onNewAgent: () => void;
+  onNewAgent: (opener: HTMLButtonElement | null) => void;
   onEditAgent: (id: string) => void;
   onFail: (reason: unknown) => void;
 }) {
   const chat = useChatClient();
+  const agentPicker = useRef<HTMLButtonElement>(null);
   const agent = agents.find((item) => item.id === agentId);
   const agentName = agent ? agent.name.trim() || "New agent" : null;
   const statusOf = useHarnessStatus();
@@ -120,6 +121,7 @@ export function RunAgentFields({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
+              ref={agentPicker}
               variant="outline"
               className="w-full justify-start"
               aria-label={agentName ? `Agent: ${agentName}` : "Agent"}
@@ -150,7 +152,7 @@ export function RunAgentFields({
               </DropdownMenuItem>
             ))}
             {agents.length > 0 && <DropdownMenuSeparator />}
-            <DropdownMenuItem onSelect={onNewAgent}>
+            <DropdownMenuItem onSelect={() => onNewAgent(agentPicker.current)}>
               <Plus aria-hidden="true" />
               New agent…
             </DropdownMenuItem>

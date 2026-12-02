@@ -624,6 +624,7 @@ export function Evidence({
             : "Record a pull request, commit, branch, worktree, or verification for this ticket."
         }
         primaryLabel={editing ? "Save evidence" : "Add evidence"}
+        submitShortcut
         blockedReason={
           !draft.name.trim()
             ? "Add a name to continue."

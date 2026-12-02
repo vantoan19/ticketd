@@ -1,6 +1,13 @@
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useSources } from "@/features/settings/sources/use-sources";
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   ArrowLeft,
   Bell,
@@ -27,6 +34,7 @@ import {
 } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
+import { FailureState } from "@/components/ui/failure-alert";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -37,6 +45,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
@@ -141,6 +153,16 @@ function cardBefore(steps: AutomationStep[], id: string): string {
   return before;
 }
 
+type NewAgentOpening = {
+  kind: "new";
+  stepId: string;
+  previousAgentId: string | null;
+  settings?: AutomationAgentSettings;
+  failure?: FailureDescription;
+};
+
+type AgentOpening = NewAgentOpening | { kind: "existing"; id: string };
+
 /**
  * One Automation, edited in place. A choice (a menu, a switch, a step added or
  * removed) is saved as it is made. Text is saved as it is typed too, but as an
@@ -198,8 +220,10 @@ export function AutomationEditor({
   /** Makes a copy, off, and opens it. */
   onDuplicate: () => void;
   onDelete: () => void;
-  /** Makes a new agent; resolves to nothing when that failed. */
-  onCreateAgent: () => Promise<AutomationAgent | undefined>;
+  /** Creates the agent from the sheet's draft. */
+  onCreateAgent: (
+    settings: AutomationAgentSettings,
+  ) => Promise<AutomationAgent>;
   /** Saves an agent and resolves to it as it is then stored. */
   onSaveAgent: (
     id: string,
@@ -271,10 +295,45 @@ export function AutomationEditor({
   /** The step whose failure path, which has steps, is about to be removed. */
   const [removingPath, setRemovingPath] = useState<string | null>(null);
   /** The agent open over the editor, to set up or change. */
-  const [agentOpen, setAgentOpen] = useState<{
-    id: string;
-    isNew: boolean;
-  } | null>(null);
+  const [agentOpen, setAgentOpen] = useState<AgentOpening | null>(null);
+  const agentOpener = useRef<HTMLButtonElement>(null);
+  const [creatingAgent, setCreatingAgent] = useState<NewAgentOpening | null>(
+    null,
+  );
+  const closeAgent = () =>
+    setAgentOpen((current) => (current === agentOpen ? null : current));
+  const assignCreatedAgent = useRef<
+    ((opening: NewAgentOpening, id: string) => void) | null
+  >(null);
+  function openNewAgent(stepId: string, previousAgentId: string | null) {
+    const opening: NewAgentOpening = { kind: "new", stepId, previousAgentId };
+    setAgentOpen(opening);
+    void automationsClient.agentDefaults().then(
+      (settings) =>
+        setAgentOpen((current) =>
+          current === opening ? { ...opening, settings } : current,
+        ),
+      (reason: unknown) => {
+        const failure = describeFailure(reason, "load agent settings");
+        setAgentOpen((current) =>
+          current === opening ? { ...opening, failure } : current,
+        );
+      },
+    );
+  }
+  async function createAgent(
+    opening: NewAgentOpening,
+    settings: AutomationAgentSettings,
+  ) {
+    setCreatingAgent(opening);
+    try {
+      const agent = await onCreateAgent(settings);
+      assignCreatedAgent.current?.(opening, agent.id);
+      return agent;
+    } finally {
+      setCreatingAgent((current) => (current === opening ? null : current));
+    }
+  }
   /** The runs in progress, while the person is asked how to switch off. */
   const [turningOff, setTurningOff] = useState<AutomationRun[] | null>(null);
   const onSwitch = useRef<HTMLButtonElement>(null);
@@ -365,6 +424,30 @@ export function AutomationEditor({
         ),
       ),
     });
+  useLayoutEffect(() => {
+    assignCreatedAgent.current = (opening, id) => {
+      if (
+        agentOpen !== opening ||
+        selected !== opening.stepId ||
+        openRun ||
+        view !== "steps"
+      )
+        return;
+      const step = everyStep(draft.steps).find(
+        (item) => item.id === opening.stepId,
+      );
+      if (
+        step?.kind !== "run_agent" ||
+        step.agent_id !== opening.previousAgentId
+      )
+        return;
+      // The Automation draft keeps this assignment for Retry if its write fails.
+      changeStep(step.id, { agent_id: id });
+    };
+    return () => {
+      assignCreatedAgent.current = null;
+    };
+  });
   /** Saves `steps` after some were taken out, with their paths. */
   const removeSteps = (steps: AutomationStep[]) => {
     change({ steps });
@@ -476,7 +559,10 @@ export function AutomationEditor({
   const removedSteps = everyStep(failurePath(removingPath)).length;
   const leftText = leftToFinish(automation.problems);
   const step = everyStep(draft.steps).find((item) => item.id === selected);
-  const openAgent = agents.find((agent) => agent.id === agentOpen?.id);
+  const openAgent =
+    agentOpen?.kind === "existing"
+      ? agents.find((agent) => agent.id === agentOpen.id)
+      : agentOpen?.settings;
   const trigger = draft.trigger;
   const TriggerIcon = CARD_ICONS[triggerCard(trigger).icon];
   const panel =
@@ -513,14 +599,14 @@ export function AutomationEditor({
           agents={agents}
           projects={projects}
           onChange={(patch) => changeStep(step.id, patch)}
-          onNewAgent={() =>
-            void onCreateAgent().then((agent) => {
-              if (!agent) return;
-              changeStep(step.id, { agent_id: agent.id });
-              setAgentOpen({ id: agent.id, isNew: true });
-            })
-          }
-          onEditAgent={(id) => setAgentOpen({ id, isNew: false })}
+          onNewAgent={(opener) => {
+            agentOpener.current = opener;
+            openNewAgent(step.id, step.agent_id);
+          }}
+          onEditAgent={(id) => {
+            agentOpener.current = null;
+            setAgentOpen({ kind: "existing", id });
+          }}
           onFail={onFail}
         />
       </StepPanel>
@@ -916,32 +1002,54 @@ export function AutomationEditor({
         </p>
       </DialogShell>
       <Sheet
-        open={openAgent !== undefined}
-        onOpenChange={(open) => !open && setAgentOpen(null)}
+        open={agentOpen?.kind === "new" || openAgent !== undefined}
+        onOpenChange={(open) => {
+          if (!open && creatingAgent !== agentOpen) closeAgent();
+        }}
       >
         <SheetContent
-          showCloseButton={false}
+          showCloseButton={!openAgent}
+          returnFocus={agentOpener}
           className="w-full sm:max-w-180"
           aria-describedby={undefined}
         >
           <SheetTitle className="sr-only">Agent</SheetTitle>
-          {openAgent && (
+          {agentOpen && openAgent ? (
             <AgentForm
-              key={openAgent.id}
+              key={agentOpen.kind === "existing" ? agentOpen.id : "new"}
               agent={openAgent}
               expanded={false}
               single={false}
               presentation="sheet"
-              canDelete={!agentOpen?.isNew}
-              onReturn={() => setAgentOpen(null)}
-              onClose={() => setAgentOpen(null)}
-              onSave={(settings) => onSaveAgent(openAgent.id, settings)}
+              isNew={agentOpen.kind === "new"}
+              onReturn={closeAgent}
+              onClose={closeAgent}
+              onSave={(settings) =>
+                agentOpen.kind === "existing"
+                  ? onSaveAgent(agentOpen.id, settings)
+                  : createAgent(agentOpen, settings)
+              }
               onDelete={() => {
-                setAgentOpen(null);
-                onDeleteAgent(openAgent.id);
+                if (agentOpen.kind === "existing") {
+                  closeAgent();
+                  onDeleteAgent(agentOpen.id);
+                }
               }}
             />
-          )}
+          ) : agentOpen?.kind === "new" ? (
+            agentOpen.failure ? (
+              <FailureState
+                failure={agentOpen.failure}
+                onRetry={() =>
+                  openNewAgent(agentOpen.stepId, agentOpen.previousAgentId)
+                }
+              />
+            ) : (
+              <p className="p-6" role="status">
+                Loading agent settings…
+              </p>
+            )
+          ) : null}
         </SheetContent>
       </Sheet>
     </section>

@@ -334,8 +334,8 @@ export function TicketContextLine({
         aria-label={`${projectName && planName ? "Project / Plan" : scope}: ${assignmentName}`}
         aria-keyshortcuts={
           projectName && planName
-            ? "P L"
-            : shortcutLabel(
+            ? `${ariaKeyShortcuts("ticket-project")} ${ariaKeyShortcuts("ticket-plan")}`
+            : ariaKeyShortcuts(
                 scope === "Project" ? "ticket-project" : "ticket-plan",
               )
         }
@@ -362,7 +362,9 @@ export function TicketContextLine({
           <DropdownMenuItem onSelect={() => setAssignment("Plan")}>
             <Layers aria-hidden="true" />
             Plan
-            <DropdownMenuShortcut aria-hidden="true">L</DropdownMenuShortcut>
+            <DropdownMenuShortcut aria-hidden="true">
+              {shortcutLabel("ticket-plan")}
+            </DropdownMenuShortcut>
           </DropdownMenuItem>
         </PropertyMenu>
       ) : (

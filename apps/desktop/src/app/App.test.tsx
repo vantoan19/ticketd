@@ -13281,6 +13281,14 @@ test("page zoom palette actions share keyboard operations, current values and re
       expect(option.textContent).toContain(
         label === "Zoom in" ? "100%" : "110%",
       );
+      expect(option.textContent).toContain(
+        label === "Zoom in"
+          ? "Ctrl++"
+          : label === "Zoom out"
+            ? "Ctrl+-"
+            : "Ctrl+0",
+      );
+      expect(option.querySelector("kbd")).toBeNull();
       expect(option.getAttribute("aria-keyshortcuts")).toContain("Control+");
       fireEvent.click(option);
       expect(await screen.findByText(`Zoom ${percent}%`)).toBeTruthy();

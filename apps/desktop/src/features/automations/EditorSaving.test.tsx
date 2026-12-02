@@ -108,7 +108,7 @@ function Page() {
       onStopAndTurnOff={() => {}}
       onDelete={() => {}}
       onDuplicate={() => {}}
-      onCreateAgent={async () => undefined}
+      onCreateAgent={vi.fn()}
       onSaveAgent={() => new Promise(() => {})}
       onDeleteAgent={() => {}}
       onFail={() => {}}

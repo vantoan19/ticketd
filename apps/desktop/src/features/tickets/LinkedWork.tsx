@@ -30,8 +30,14 @@ import { ConfirmPopover } from "@/components/ui/confirm-popover";
 import { Duplicates } from "@/features/tickets/Duplicates";
 import { LinkTicketDialog } from "@/features/tickets/LinkTicketDialog";
 import type { DuplicateTarget } from "@/lib/api/client";
+import type { FailureDescription } from "@/lib/api/describe-failure";
 import { ofTotal } from "@/lib/format";
-import { linkLabel, type LinkKind, type LinkRow } from "./linked-work";
+import {
+  isDuplicateKind,
+  linkLabel,
+  type LinkKind,
+  type LinkRow,
+} from "./linked-work";
 import { useLinkedGroup } from "./linked-group";
 import { Backlinks, type MentionTarget } from "./Backlinks";
 import { useOpenTicket } from "./open-ticket";
@@ -45,9 +51,6 @@ import { ReferenceRow } from "@/features/tickets/ReferenceRow";
 import { Presence } from "@/components/ui/motion";
 import { orderBlockers, type LinkedWorkState } from "./useLinkedWork";
 import "./linked-work.css";
-
-const isDuplicateKind = (kind: LinkRow["kind"]) =>
-  kind === "duplicate_of" || kind === "duplicates";
 
 /** The dialogs the relationship actions open; one instance serves the rail and Subtickets. */
 export function LinkedWorkDialogs({ work }: { work: LinkedWorkState }) {
@@ -351,7 +354,7 @@ export function LinkedWork({
                 row={row}
                 ticket={reference}
                 disabled={pending}
-                onRemove={() => void work.remove(row)}
+                onRemove={() => work.remove(row)}
               />
             )
           ) : blocker ? (
@@ -746,15 +749,19 @@ function RemoveDuplicate({
   row: LinkRow;
   ticket: string;
   disabled: boolean;
-  onRemove: () => void;
+  onRemove: () => Promise<FailureDescription | null | undefined>;
 }) {
   const [open, setOpen] = useState(false);
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
   const duplicate = row.kind === "duplicate_of" ? ticket : row.reference;
   const canonical = row.kind === "duplicate_of" ? row.reference : ticket;
   return (
     <ConfirmPopover
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => {
+        if (next) setFailure(null);
+        setOpen(next);
+      }}
       trigger={
         <IconButton
           label={`Remove ${row.reference} from ${linkLabel(row.kind)}`}
@@ -770,9 +777,13 @@ function RemoveDuplicate({
       icon={<Unlink />}
       confirmLabel="Remove duplicate link"
       confirmVariant="destructive"
+      busy={disabled}
+      error={failure}
       onConfirm={() => {
-        setOpen(false);
-        onRemove();
+        void onRemove().then((result) => {
+          if (result === null) setOpen(false);
+          else if (result) setFailure(result);
+        });
       }}
     />
   );

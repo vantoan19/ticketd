@@ -9,6 +9,7 @@ import {
 import { Trash2, AlertTriangle } from "lucide-react";
 import { afterEach, expect, test, vi } from "vitest";
 import { DialogShell } from "@/components/ui/dialog-shell";
+import { isMacPlatform } from "@/lib/platform";
 
 window.ResizeObserver = class {
   observe() {}
@@ -59,6 +60,45 @@ test("Escape that confirms an IME candidate does not close the dialog", () => {
   expect(onOpenChange).not.toHaveBeenCalled();
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
   expect(onOpenChange).toHaveBeenCalledWith(false);
+});
+
+test("the form shortcut submits only a valid, idle dialog outside IME composition", () => {
+  const submit = vi.fn();
+  const dialog = (blockedReason: string | null, busy = false) => (
+    <DialogShell
+      open
+      onOpenChange={vi.fn()}
+      title="New record"
+      primaryLabel="Create record"
+      blockedReason={blockedReason}
+      busy={busy}
+      submitShortcut
+      onSubmit={submit}
+    >
+      <input aria-label="Name" />
+    </DialogShell>
+  );
+  const { rerender } = render(dialog("Add a name to continue."));
+  const chord = {
+    key: "Enter",
+    metaKey: isMacPlatform(),
+    ctrlKey: !isMacPlatform(),
+  };
+  const input = screen.getByRole("textbox", { name: "Name" });
+  fireEvent.keyDown(input, chord);
+  rerender(dialog(null, true));
+  fireEvent.keyDown(input, chord);
+  rerender(dialog(null));
+  fireEvent.keyDown(input, { ...chord, isComposing: true });
+  expect(submit).not.toHaveBeenCalled();
+
+  const primary = screen.getByRole("button", { name: "Create record" });
+  expect(primary.getAttribute("aria-keyshortcuts")).toBe(
+    isMacPlatform() ? "Meta+Enter" : "Control+Enter",
+  );
+  expect(primary.textContent).toContain(isMacPlatform() ? "⌘↵" : "Ctrl+Enter");
+  fireEvent.keyDown(input, chord);
+  expect(submit).toHaveBeenCalledOnce();
 });
 
 test("a failed submit keeps the dialog open with the error above the footer", () => {
