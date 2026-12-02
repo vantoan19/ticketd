@@ -271,7 +271,10 @@ export function AutomationEditor({
   /** The step whose failure path, which has steps, is about to be removed. */
   const [removingPath, setRemovingPath] = useState<string | null>(null);
   /** The agent open over the editor, to set up or change. */
-  const [agentOpen, setAgentOpen] = useState<string | null>(null);
+  const [agentOpen, setAgentOpen] = useState<{
+    id: string;
+    isNew: boolean;
+  } | null>(null);
   /** The runs in progress, while the person is asked how to switch off. */
   const [turningOff, setTurningOff] = useState<AutomationRun[] | null>(null);
   const onSwitch = useRef<HTMLButtonElement>(null);
@@ -473,7 +476,7 @@ export function AutomationEditor({
   const removedSteps = everyStep(failurePath(removingPath)).length;
   const leftText = leftToFinish(automation.problems);
   const step = everyStep(draft.steps).find((item) => item.id === selected);
-  const openAgent = agents.find((agent) => agent.id === agentOpen);
+  const openAgent = agents.find((agent) => agent.id === agentOpen?.id);
   const trigger = draft.trigger;
   const TriggerIcon = CARD_ICONS[triggerCard(trigger).icon];
   const panel =
@@ -514,10 +517,10 @@ export function AutomationEditor({
             void onCreateAgent().then((agent) => {
               if (!agent) return;
               changeStep(step.id, { agent_id: agent.id });
-              setAgentOpen(agent.id);
+              setAgentOpen({ id: agent.id, isNew: true });
             })
           }
-          onEditAgent={setAgentOpen}
+          onEditAgent={(id) => setAgentOpen({ id, isNew: false })}
           onFail={onFail}
         />
       </StepPanel>
@@ -928,6 +931,8 @@ export function AutomationEditor({
               agent={openAgent}
               expanded={false}
               single={false}
+              presentation="sheet"
+              canDelete={!agentOpen?.isNew}
               onReturn={() => setAgentOpen(null)}
               onClose={() => setAgentOpen(null)}
               onSave={(settings) => onSaveAgent(openAgent.id, settings)}

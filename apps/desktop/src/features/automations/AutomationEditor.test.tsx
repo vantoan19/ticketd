@@ -77,17 +77,20 @@ let runs: AutomationRun[] = [];
 /** Every run, for the page's list of them. */
 let allRuns: (AutomationRun & { automation_name: string })[] = [];
 let projects: Project[] = [];
+let agentSaveFails = false;
 beforeEach(() => {
   automations = [];
   agents = [TRIAGE];
   runs = [];
   allRuns = [];
   projects = [];
+  agentSaveFails = false;
   vi.mocked(invoke).mockImplementation(async (command, args) => {
-    const { id, definition, enabled } = (args ?? {}) as {
+    const { id, definition, enabled, settings } = (args ?? {}) as {
       id?: string;
       definition?: AutomationDefinition;
       enabled?: boolean;
+      settings?: Partial<AutomationAgent>;
     };
     const change = (patch: Partial<Automation>) => {
       automations = automations.map((item) =>
@@ -126,6 +129,16 @@ beforeEach(() => {
         agents = [agent, ...agents];
         return agent;
       }
+      case "automation_agent_update": {
+        if (agentSaveFails) throw new Error("write failed");
+        agents = agents.map((item) =>
+          item.id === id ? { ...item, ...settings } : item,
+        );
+        return agents.find((item) => item.id === id);
+      }
+      case "automation_agent_delete":
+        agents = agents.filter((item) => item.id !== id);
+        return null;
       default:
         throw new Error(`unexpected command ${command}`);
     }
@@ -827,4 +840,145 @@ test("an open Automation refreshes Project choices and keeps its saved archived 
   expect(automations[0]?.conditions).toEqual([
     { kind: "project", any_of: ["existing"] },
   ]);
+});
+
+test("editing an existing agent in the right-edge Sheet puts Delete bottom-left and Cancel/Save bottom-right", async () => {
+  const steps = await openFirst([
+    automation({ steps: [runAgent("s1", "agent-1", "C:\\code\\web-app")] }),
+  ]);
+  fireEvent.click(
+    within(steps).getByRole("button", { name: /^Run agent: Triage, / }),
+  );
+  const panel = await screen.findByRole("complementary", { name: "Run agent" });
+  fireEvent.click(within(panel).getByRole("button", { name: "Edit agent" }));
+
+  const dialog = await screen.findByRole("dialog", { name: "Agent" });
+  const form = within(dialog).getByRole("region", { name: "Triage" });
+  // No one-item overflow menu in the Sheet header.
+  expect(
+    within(form).queryByRole("button", { name: "Agent actions" }),
+  ).toBeNull();
+
+  const footer = dialog.querySelector('[data-slot="sheet-footer"]');
+  expect(footer).not.toBeNull();
+  const deleteButton = within(
+    footer!.querySelector('[data-slot="sheet-footer-leading"]') as HTMLElement,
+  ).getByRole("button", { name: "Delete" });
+  expect(deleteButton.getAttribute("data-variant")).toBe("ghost-destructive");
+  const trailing = footer!.querySelector(
+    '[data-slot="sheet-footer-trailing"]',
+  ) as HTMLElement;
+  const cancelButton = within(trailing).getByRole("button", { name: "Cancel" });
+  const saveButton = within(trailing).getByRole("button", { name: "Save" });
+
+  // Cancel discards buffered edits without saving.
+  fireEvent.change(within(form).getByRole("textbox", { name: "Name" }), {
+    target: { value: "Renamed draft" },
+  });
+  expect(sent("automation_agent_update")).toHaveLength(0);
+  fireEvent.click(cancelButton);
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Agent" })).toBeNull(),
+  );
+  expect(sent("automation_agent_update")).toHaveLength(0);
+
+  // Reopen, edit, and Save persists the buffered edits and closes the Sheet.
+  fireEvent.click(within(panel).getByRole("button", { name: "Edit agent" }));
+  const reopened = await screen.findByRole("dialog", { name: "Agent" });
+  fireEvent.change(within(reopened).getByRole("textbox", { name: "Name" }), {
+    target: { value: "Triage v2" },
+  });
+  expect(sent("automation_agent_update")).toHaveLength(0);
+  fireEvent.click(within(reopened).getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(agents.find((item) => item.id === "agent-1")?.name).toBe(
+      "Triage v2",
+    ),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Agent" })).toBeNull(),
+  );
+  expect(saveButton).toBeTruthy();
+});
+
+test("a failed agent sheet save keeps the draft and offers retry within the sheet", async () => {
+  const steps = await openFirst([
+    automation({ steps: [runAgent("s1", "agent-1", null)] }),
+  ]);
+  fireEvent.click(
+    within(steps).getByRole("button", { name: /^Run agent: Triage, / }),
+  );
+  const panel = await screen.findByRole("complementary", { name: "Run agent" });
+  fireEvent.click(within(panel).getByRole("button", { name: "Edit agent" }));
+
+  const drawer = await screen.findByRole("dialog", { name: "Agent" });
+  const name = within(drawer).getByRole("textbox", { name: "Name" });
+  fireEvent.change(name, { target: { value: "Renamed draft" } });
+  agentSaveFails = true;
+  fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+  const failure = await within(drawer).findByRole("alert");
+  expect(failure.textContent).toContain("save the agent");
+  expect(name).toHaveProperty("value", "Renamed draft");
+  expect(agents[0]?.name).toBe("Triage");
+
+  agentSaveFails = false;
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Agent" })).toBeNull(),
+  );
+  expect(agents[0]?.name).toBe("Renamed draft");
+});
+
+test("Escape closes the agent deletion confirmation before the sheet and restores each opener’s focus", async () => {
+  const steps = await openFirst([
+    automation({ steps: [runAgent("s1", "agent-1", null)] }),
+  ]);
+  fireEvent.click(
+    within(steps).getByRole("button", { name: /^Run agent: Triage, / }),
+  );
+  const panel = await screen.findByRole("complementary", { name: "Run agent" });
+  const edit = within(panel).getByRole("button", { name: "Edit agent" });
+  edit.focus();
+  fireEvent.click(edit);
+
+  const drawer = await screen.findByRole("dialog", { name: "Agent" });
+  const remove = within(drawer).getByRole("button", { name: "Delete" });
+  remove.focus();
+  fireEvent.click(remove);
+  const confirmation = await screen.findByRole("dialog", {
+    name: "Delete agent?",
+  });
+  const cancel = within(confirmation).getByRole("button", { name: "Cancel" });
+  expect(document.activeElement).toBe(cancel);
+
+  fireEvent.keyDown(cancel, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(remove));
+  expect(screen.queryByRole("dialog", { name: "Delete agent?" })).toBeNull();
+  expect(screen.getByRole("dialog", { name: "Agent" })).toBe(drawer);
+  expect(sent("automation_agent_delete")).toHaveLength(0);
+
+  fireEvent.keyDown(remove, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(edit));
+  expect(screen.queryByRole("dialog", { name: "Agent" })).toBeNull();
+});
+
+test("a new agent opened in the right-edge Sheet omits Delete and shows Cancel and Save", async () => {
+  const steps = await openFirst([
+    automation({ steps: [runAgent("s1", null, null)] }),
+  ]);
+  fireEvent.click(
+    within(steps).getByRole("button", {
+      name: /^Run agent: Choose an agent, /,
+    }),
+  );
+  const panel = await screen.findByRole("complementary", { name: "Run agent" });
+  await choose(
+    within(panel).getByRole("button", { name: "Agent" }),
+    /New agent/,
+  );
+
+  const dialog = await screen.findByRole("dialog", { name: "Agent" });
+  expect(within(dialog).queryByRole("button", { name: "Delete" })).toBeNull();
+  expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeTruthy();
+  expect(within(dialog).getByRole("button", { name: "Save" })).toBeTruthy();
 });

@@ -731,4 +731,45 @@ describe("Save cadence", () => {
       expect(screen.queryByRole("dialog", { name: "Link" })).toBeNull(),
     );
   });
+
+  it("opens the compact Selection formatting bubble with a divider before Link when text is selected", async () => {
+    render(
+      <MarkdownEditor
+        value="Hello world"
+        chrome="compact"
+        onChange={vi.fn()}
+      />,
+    );
+    const editable = screen.getByRole("textbox", {
+      name: "Markdown document rich text",
+    });
+    Object.defineProperty(HTMLElement.prototype, "isContentEditable", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.closest('[contenteditable="true"]') !== null;
+      },
+    });
+    editable.focus();
+    const textNode = screen.getByText("Hello world").firstChild!;
+    act(() => {
+      const range = document.createRange();
+      range.setStart(textNode, 0);
+      range.setEnd(textNode, 5);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      fireEvent(document, new Event("selectionchange"));
+    });
+    const toolbar = await screen.findByRole("toolbar", {
+      name: "Selection formatting",
+    });
+    for (const label of ["Bold", "Italic", "Strikethrough", "Inline code"]) {
+      const button = within(toolbar).getByRole("button", { name: label });
+      expect(button.getAttribute("data-size")).toBe("icon-compact");
+    }
+    expect(within(toolbar).getByRole("button", { name: "Link" })).toBeTruthy();
+    expect(toolbar.querySelectorAll('[data-slot="bar-divider"]')).toHaveLength(
+      1,
+    );
+  });
 });

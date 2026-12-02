@@ -59,8 +59,7 @@
   background: var(--surface);
   box-shadow: var(--shadow-border-base);
 }
-.settings-list-row + .settings-list-row,
-.settings-list-row + .settings-list-footer {
+.settings-list-row + .settings-list-row {
   box-shadow: inset 0 1px 0 var(--group-hairline);
 }
 .settings-list-row-title {
@@ -75,7 +74,7 @@
   color: var(--muted-foreground);
 }
 .settings-list-footer {
-  background: var(--recessed);
+  background: transparent;
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   color: var(--muted-foreground);

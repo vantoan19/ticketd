@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { MermaidDiagram } from "./MermaidDiagram";
@@ -189,10 +190,22 @@ test("offers exact source copy and an expanded keyboard-accessible zoom view wit
   fireEvent.click(screen.getByRole("button", { name: "Copy" }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(source));
   fireEvent.click(screen.getByRole("button", { name: "Expand" }));
+  const dialog = screen.getByRole("dialog", {
+    name: "Expanded Mermaid diagram",
+  });
+  const header = dialog.querySelector('[data-slot="viewer-header"]');
+  expect(header).not.toBeNull();
+  const zoomIn = within(header as HTMLElement).getByRole("button", {
+    name: "Zoom in",
+  });
+  expect(zoomIn.getAttribute("data-size")).toBe("compact");
   expect(
-    screen.getByRole("dialog", { name: "Expanded Mermaid diagram" }),
+    within(header as HTMLElement).getByRole("button", { name: "Copy source" }),
   ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  const closeButton = within(header as HTMLElement).getByRole("button", {
+    name: "Close",
+  });
+  fireEvent.click(zoomIn);
   expect(
     screen.getByRole("button", { name: "Reset zoom" }).textContent,
   ).toContain("125%");
@@ -200,6 +213,10 @@ test("offers exact source copy and an expanded keyboard-accessible zoom view wit
   expect(
     screen.getByRole("button", { name: "Reset zoom" }).textContent,
   ).toContain("100%");
+  fireEvent.click(closeButton);
+  expect(
+    screen.queryByRole("dialog", { name: "Expanded Mermaid diagram" }),
+  ).toBeNull();
   expect(edit).not.toHaveBeenCalled();
 });
 

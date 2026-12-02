@@ -790,10 +790,10 @@
 .ui-button-ghost-foreground {
   color: var(--foreground);
 }
-.ui-button-ghost-destructive {
+.ui-button-ghost-destructive:not(:disabled):not([aria-disabled="true"]) {
   color: var(--destructive);
 }
-.ui-button-ghost-destructive:hover {
+.ui-button-ghost-destructive:not(:disabled):not([aria-disabled="true"]):hover {
   color: var(--destructive);
   background: var(--error-surface);
 }
@@ -1059,6 +1059,18 @@
 /* A navigation sheet: at most 280px, or the window less 32px (section 5). */
 .ui-sheet[data-size="nav"] {
   width: min(280px, calc(100vw - 32px));
+}
+/* Transparent F2 Edge-to-Edge Hairline footer for editor sheets (DESIGN section 11). */
+.ui-sheet-footer {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 11px 20px;
+  background: transparent;
+  box-shadow: inset 0 1px 0 var(--group-hairline);
 }
 .ui-overlay {
   background: color-mix(in srgb, var(--background) 80%, transparent);
@@ -2777,6 +2789,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   background: var(--surface);
   color: var(--muted-foreground);
 }
+.ui-sheet .detail-header {
+  box-shadow: inset 0 -1px 0 var(--group-hairline);
+}
 /* Nothing selected: no band over the empty pane, only the hint below. */
 .detail-header[data-empty] {
   box-shadow: none;
@@ -3355,12 +3370,28 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   max-width: 100%;
   height: auto;
 }
-/* The viewer size is taller than the diagram needs: keep its rows together. */
+/* The viewer fills the flush viewer dialog: 48px hairline header above the stage. */
 .mermaid-expanded {
-  align-content: start;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.mermaid-expanded-header {
+  background: var(--surface);
+}
+.mermaid-header-divider {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin-inline: 4px;
+  background: var(--group-hairline);
 }
 .mermaid-expanded .mermaid-viewer {
-  max-height: 70vh;
+  flex: 1 1 0;
+  max-height: none;
+  min-height: 0;
 }
 .mermaid-source {
   max-height: 320px;
@@ -3943,7 +3974,8 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   gap: 16px;
   min-height: 40px;
   padding: 0 16px;
-  background: var(--footer-band);
+  background: transparent;
+  box-shadow: inset 0 1px 0 var(--group-hairline);
   color: var(--muted-foreground);
   font-size: var(--text-caption);
 }
@@ -3959,7 +3991,9 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 }
 
 [data-variant="palette"] [data-slot="command-shortcut"] {
+  font-family: var(--font-mono);
   letter-spacing: normal;
+  font-variant-numeric: tabular-nums;
 }
 
 .ui-palette-scope {
@@ -4126,7 +4160,18 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   min-width: 0;
   overflow-x: auto;
   padding-inline: 4px;
-  border-inline: 1px solid var(--border);
+  border-inline: 1px solid var(--group-hairline);
+}
+.floating-edit-bar [data-slot="button"][data-size="icon-sm"] {
+  width: 28px;
+  height: 28px;
+}
+.floating-edit-bar [data-slot="button"][data-size="sm"] {
+  height: 28px;
+}
+.floating-edit-bar [data-slot="button"] > svg {
+  width: 14px;
+  height: 14px;
 }
 .description-reading:focus-visible {
   outline: 2px solid var(--input-focus);
@@ -4199,39 +4244,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   background: var(--accent);
 }
 
-/* A record summary shares the Card surface, with content roles rather than a band. */
-.ui-card-summary {
-  background: var(--card);
-  box-shadow: var(--shadow-card);
-}
-.ui-card-summary:has([data-slot="card-open"]:hover) {
-  background: var(--hover);
-}
-[data-slot="card-open"] {
-  border-radius: inherit;
-}
-[data-slot="card-open"]:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-.ui-card-title {
-  font-size: var(--text-reading);
-  line-height: var(--text-doc-line);
-  font-weight: 600;
-}
-.ui-card-caption {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
-.ui-card-description {
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.ui-card-summary[data-archived] [data-slot="card-title"] {
-  color: var(--muted-foreground);
-}
 .ui-progress-key {
   display: inline-flex;
   align-items: center;
@@ -4256,12 +4268,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 }
 .ui-progress-key [data-segment="progress"] {
   background: var(--seg-progress);
-}
-
-.ui-card-footer-summary {
-  color: inherit;
-  font-size: inherit;
-  line-height: inherit;
 }
 
 .ui-popover[data-variant="constrained-list"] {
@@ -4759,16 +4765,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   padding: 0;
   font-size: inherit;
   line-height: inherit;
-}
-
-.ui-card-value {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-.ui-card-caption time {
-  font-variant-numeric: tabular-nums;
 }
 
 /* S06 and S09 share the shell while retaining their own fixed bands. */

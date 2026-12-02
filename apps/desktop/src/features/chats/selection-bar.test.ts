@@ -9,7 +9,7 @@ test("the bar sits above the selection's first line, where that line starts", ()
   const last = { left: 300, top: 440, bottom: 460 };
   expect(barPlacement(first, last, viewport)).toEqual({
     left: 300,
-    top: 362,
+    top: 358,
     side: "top",
   });
 });
@@ -26,5 +26,5 @@ test("without room above, the bar flips below the last line", () => {
 
 test("the bar stays 16px inside the window's edges", () => {
   const line = { left: 1270, top: 400, bottom: 420 };
-  expect(barPlacement(line, line, viewport).left).toBe(1280 - 132 - 16);
+  expect(barPlacement(line, line, viewport).left).toBe(1280 - 156 - 16);
 });

@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Button } from "@/components/ui/button";
-import { Kbd } from "@/components/ui/kbd";
+import { Button, ButtonKeyHint } from "@/components/ui/button";
 
 type EditBars = {
   active: HTMLElement | null;
@@ -95,11 +94,13 @@ export function FloatingEditBar({
               {onDone && (
                 <Button
                   variant="outline"
-                  size="sm"
+                  size="compact"
                   aria-label="Done editing"
+                  aria-keyshortcuts="Escape"
                   onClick={onDone}
                 >
-                  Done <Kbd aria-hidden="true">esc</Kbd>
+                  Done
+                  <ButtonKeyHint>Esc</ButtonKeyHint>
                 </Button>
               )}
             </div>

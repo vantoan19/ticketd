@@ -57,7 +57,22 @@
 }
 .editor-bubble {
   display: inline-flex;
+  align-items: center;
   gap: 2px;
+}
+.editor-bubble [data-slot="button"] {
+  width: 28px;
+  height: 28px;
+}
+.editor-bubble [data-slot="button"] > svg {
+  width: 14px;
+  height: 14px;
+}
+.editor-bubble-divider {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin-inline: 2px;
 }
 .editor-link-form {
   display: flex;

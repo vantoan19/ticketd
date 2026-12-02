@@ -1,6 +1,19 @@
 import { useHarnessCatalogState } from "@/features/chats/harness-catalog";
-import { useId, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, Maximize2, Minimize2, Trash2, X } from "lucide-react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  ArrowLeft,
+  Check,
+  Maximize2,
+  Minimize2,
+  Trash2,
+  X,
+} from "lucide-react";
 import {
   Alert,
   AlertActions,
@@ -10,9 +23,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { ChoiceTile, ChoiceTiles } from "@/components/ui/choice-tiles";
 import { DialogShell } from "@/components/ui/dialog-shell";
-import { FailureState } from "@/components/ui/failure-alert";
+import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
+import { SheetFooter } from "@/components/ui/sheet";
 import { StatusDot } from "@/components/ui/status-dot";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
@@ -32,7 +46,10 @@ import {
   SettingsList,
   SettingsListFooter,
 } from "@/features/settings/layout/SettingsList";
-import { describeFailure } from "@/lib/api/describe-failure";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 import "@/features/settings/layout/settings-layout.css";
 
 type Tools = AutomationAgentSettings["tools"];
@@ -146,7 +163,7 @@ const settingsOf = (agent: AutomationAgent): AutomationAgentSettings =>
   automationAgentSettingsSchema.parse(agent);
 
 /**
- * One Automation agent, edited in place: every change is saved as it is made.
+ * One Automation agent, saved as it is edited in a pane or on Save in a sheet.
  * Mount it with the agent's id as `key`. It keeps the settings being edited and
  * takes an agent changed elsewhere (Workspace sync, another window) unless that
  * would lose a change of its own that was not saved; then it asks.
@@ -155,6 +172,8 @@ export function AgentForm({
   agent,
   expanded,
   single,
+  presentation = "pane",
+  canDelete = true,
   onExpand,
   onReturn,
   onClose,
@@ -164,6 +183,10 @@ export function AgentForm({
   agent: AutomationAgent;
   expanded: boolean;
   single: boolean;
+  /** `sheet` buffers edits behind an explicit F2 hairline footer (`[Cancel] [Save]`). */
+  presentation?: "pane" | "sheet";
+  /** Whether the bottom-left destructive `Delete` action appears in `sheet` presentation. */
+  canDelete?: boolean;
   /** Omitted where the form has no list to expand from. */
   onExpand?: () => void;
   onReturn: () => void;
@@ -172,8 +195,13 @@ export function AgentForm({
   onSave: (settings: AutomationAgentSettings) => Promise<AutomationAgent>;
   onDelete: () => void;
 }) {
+  const isSheet = presentation === "sheet";
   const fieldId = useId();
   const [draft, setDraft] = useState(() => settingsOf(agent));
+  const draftRef = useRef(draft);
+  useLayoutEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
   /** The command list as typed: one per line, blank lines and all. */
   const [commands, setCommands] = useState(
     agent.tools.allowed_commands.join("\n"),
@@ -197,18 +225,24 @@ export function AgentForm({
   const sends = useRef(0);
   /** The last save failed: the draft holds a change that is not stored. */
   const [unsaved, setUnsaved] = useState(false);
+  const [saveFailure, setSaveFailure] = useState<FailureDescription | null>(
+    null,
+  );
+  const dirty = isSheet && JSON.stringify(draft) !== stored;
   const take = (settings: AutomationAgentSettings) => {
     setStored(JSON.stringify(settings));
     setOwn([JSON.stringify(settings)]);
     setDraft(settings);
     setCommands(settings.tools.allowed_commands.join("\n"));
     setUnsaved(false);
+    setSaveFailure(null);
   };
   if (arrived !== seen) {
     setSeen(arrived);
     // With nothing of its own unsaved, the form takes it silently. While a
     // save is on its way, its answer says what is stored.
-    if (saving === 0 && !unsaved && arrived !== stored) take(settingsOf(agent));
+    if (saving === 0 && !unsaved && !dirty && arrived !== stored)
+      take(settingsOf(agent));
   }
   /**
    * Changed elsewhere while a change here is not stored: asked about until the
@@ -216,7 +250,8 @@ export function AgentForm({
    * received, so a change that came during a save that then failed is asked
    * about too, and a save that works ends it.
    */
-  const elsewhere = unsaved && saving === 0 && !own.includes(arrived);
+  const elsewhere =
+    (unsaved || dirty) && saving === 0 && !own.includes(arrived);
   const statusOf = useHarnessStatus();
   const catalogState = useHarnessCatalogState();
   const catalog = catalogState.entries;
@@ -224,9 +259,10 @@ export function AgentForm({
   /** Returns focus to Delete when the confirmation closes. */
   const actions = useRef<HTMLButtonElement>(null);
 
-  const save = (next: AutomationAgentSettings) => {
+  const save = (next: AutomationAgentSettings, closeAfter = false) => {
     const sent = ++sends.current;
     setSaving((count) => count + 1);
+    setSaveFailure(null);
     onSave(next).then(
       (saved) => {
         setSaving((count) => count - 1);
@@ -235,18 +271,24 @@ export function AgentForm({
         // ponytail: kept only as far back as an answer can lag; drop the cap if a slower path appears.
         setOwn((current) => [...current.slice(-49), json]);
         // Only the latest save says whether the draft is stored.
-        if (sent === sends.current) setUnsaved(false);
+        if (sent === sends.current) {
+          setUnsaved(false);
+          if (closeAfter && next === draftRef.current) onClose();
+        }
       },
-      () => {
+      (error: unknown) => {
         setSaving((count) => count - 1);
-        if (sent === sends.current) setUnsaved(true);
+        if (sent !== sends.current) return;
+        setUnsaved(true);
+        if (isSheet) setSaveFailure(describeFailure(error, "save the agent"));
       },
     );
   };
   const change = (patch: Partial<AutomationAgentSettings>) => {
-    const next = { ...draft, ...patch };
+    const next = { ...draftRef.current, ...patch };
+    draftRef.current = next;
     setDraft(next);
-    save(next);
+    if (!isSheet) save(next);
   };
   const changeTools = (patch: Partial<Tools>) =>
     change({ tools: { ...draft.tools, ...patch } });
@@ -271,6 +313,25 @@ export function AgentForm({
     usedBy !== undefined
       ? `Used by ${usedBy.trim() || "New Automation"}. Change that step first.`
       : undefined;
+  const deletionBlocked = !!deleteReason || (isSheet && saving > 0);
+  const deleteAction = (
+    <Tooltip content={deleteReason} fallbackSide={isSheet ? "top" : "bottom"}>
+      <Button
+        ref={actions}
+        type="button"
+        variant={isSheet ? "ghost-destructive" : "destructive"}
+        size={isSheet ? "sm" : "compact"}
+        aria-disabled={deletionBlocked || undefined}
+        {...(deleteReason && { "aria-description": deleteReason })}
+        onClick={() => {
+          if (!deletionBlocked) setDeleting(true);
+        }}
+      >
+        <Trash2 data-icon="inline-start" aria-hidden="true" />
+        {isSheet ? "Delete" : "Delete…"}
+      </Button>
+    </Tooltip>
+  );
   const harnessName = harness?.name ?? draft.harness;
   const standings = catalog
     .filter((item) => item.unattended !== null)
@@ -301,22 +362,7 @@ export function AgentForm({
           </h2>
         </div>
         <div className="detail-actions">
-          <Tooltip content={deleteReason} fallbackSide="bottom">
-            <Button
-              ref={actions}
-              type="button"
-              variant="destructive"
-              size="compact"
-              aria-disabled={deleteReason !== undefined || undefined}
-              {...(deleteReason && { "aria-description": deleteReason })}
-              onClick={() => {
-                if (!deleteReason) setDeleting(true);
-              }}
-            >
-              <Trash2 data-icon="inline-start" aria-hidden="true" />
-              Delete…
-            </Button>
-          </Tooltip>
+          {!isSheet && deleteAction}
           {expanded ? (
             <IconButton label="Show beside the list" onClick={onReturn}>
               <Minimize2 aria-hidden />
@@ -336,6 +382,13 @@ export function AgentForm({
       </div>
       <div className="agent-form">
         <div className="agent-column">
+          {saveFailure && !elsewhere && (
+            <FailureAlert
+              size="compact"
+              failure={saveFailure}
+              onRetry={() => save(draftRef.current, true)}
+            />
+          )}
           {elsewhere && (
             <Alert tone="attention">
               <AlertTitle>Changed somewhere else</AlertTitle>
@@ -354,7 +407,10 @@ export function AgentForm({
                   </Button>
                 }
                 trailing={
-                  <Button size="sm" onClick={() => save(draft)}>
+                  <Button
+                    size="sm"
+                    onClick={() => save(draftRef.current, isSheet)}
+                  >
                     Keep mine
                   </Button>
                 }
@@ -579,6 +635,29 @@ export function AgentForm({
           </div>
         </div>
       </div>
+      {isSheet && (
+        <SheetFooter
+          leading={canDelete && deleteAction}
+          trailing={
+            <>
+              <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                busy={saving > 0}
+                disabled={elsewhere}
+                onClick={() => save(draftRef.current, true)}
+              >
+                <Check data-icon="inline-start" aria-hidden="true" />
+                Save
+              </Button>
+            </>
+          }
+        />
+      )}
       <DialogShell
         open={deleting}
         onOpenChange={setDeleting}
@@ -587,7 +666,7 @@ export function AgentForm({
         primaryLabel="Delete"
         primaryIcon={<Trash2 />}
         primaryVariant="destructive"
-        blockedReason={null}
+        blockedReason={deleteReason ?? null}
         returnFocus={actions}
         onSubmit={() => {
           setDeleting(false);

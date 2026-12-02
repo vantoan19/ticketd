@@ -1,6 +1,6 @@
 /** The Add to chat bar's height and the width kept clear for it. */
-export const BAR_HEIGHT = 32;
-const BAR_WIDTH = 132;
+export const BAR_HEIGHT = 36;
+const BAR_WIDTH = 156;
 /** Space between the bar and the selected line. */
 const GAP = 6;
 /** Clearance from the window's edges. */

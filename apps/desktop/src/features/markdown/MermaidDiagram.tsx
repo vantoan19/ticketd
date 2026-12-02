@@ -1,13 +1,13 @@
 import { useEffect, useId, useState } from "react";
-import { Code, Maximize2 } from "lucide-react";
+import { Code, Maximize2, X } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
-  DialogHeader,
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
@@ -79,7 +79,7 @@ export function MermaidDiagram({ source }: { source: string }) {
       <Button
         type="button"
         variant="ghost"
-        size="sm"
+        size="compact"
         aria-label="Zoom out"
         disabled={zoom <= 50}
         onClick={() => setZoom((value) => Math.max(50, value - 25))}
@@ -89,7 +89,7 @@ export function MermaidDiagram({ source }: { source: string }) {
       <Button
         type="button"
         variant="ghost"
-        size="sm"
+        size="compact"
         aria-label="Reset zoom"
         onClick={() => setZoom(100)}
       >
@@ -98,7 +98,7 @@ export function MermaidDiagram({ source }: { source: string }) {
       <Button
         type="button"
         variant="ghost"
-        size="sm"
+        size="compact"
         aria-label="Zoom in"
         disabled={zoom >= 300}
         onClick={() => setZoom((value) => Math.min(300, value + 25))}
@@ -173,17 +173,32 @@ export function MermaidDiagram({ source }: { source: string }) {
             {source}
           </pre>
         )}
-        <DialogContent className="mermaid-expanded" size="viewer">
-          <DialogHeader>
-            <DialogTitle>Expanded Mermaid diagram</DialogTitle>
-            <DialogDescription>
+        <DialogContent variant="flush" size="viewer" showCloseButton={false}>
+          <div className="mermaid-expanded">
+            <div
+              data-slot="viewer-header"
+              className="ui-pane-header mermaid-expanded-header"
+            >
+              <span className="ui-pane-header-title">
+                <DialogTitle>Expanded Mermaid diagram</DialogTitle>
+              </span>
+              <span className="ui-pane-header-actions">
+                {zoomControls}
+                <span className="mermaid-header-divider" aria-hidden="true" />
+                <CopySourceButton label="Copy source" icon source={source} />
+                <DialogClose asChild>
+                  <IconButton label="Close" shortcut="Esc">
+                    <X aria-hidden="true" />
+                  </IconButton>
+                </DialogClose>
+              </span>
+            </div>
+            <DialogDescription className="sr-only">
               Scroll to explore the diagram, or adjust its zoom. Escape closes
               this view.
             </DialogDescription>
-          </DialogHeader>
-          {zoomControls}
-          {diagram}
-          <CopySourceButton label="Copy source" icon source={source} />
+            {diagram}
+          </div>
         </DialogContent>
       </Dialog>
     </section>

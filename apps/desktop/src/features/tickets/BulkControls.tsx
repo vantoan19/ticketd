@@ -218,7 +218,7 @@ export function BulkControls({
           {failure.retryable && (
             <Button
               variant="ghost"
-              size="sm"
+              size="compact"
               autoFocus
               onClick={() => void retry.current()}
             >
@@ -248,6 +248,11 @@ export function BulkControls({
                   {pending ? "Applying…" : `${count} selected`}
                 </CrossfadeText>
               </span>
+              <span
+                data-slot="bar-divider"
+                className="bulk-divider"
+                aria-hidden="true"
+              />
               <DropdownMenu>
                 <Tooltip content="Status of selected tickets">
                   <DropdownMenuTrigger asChild>
@@ -560,6 +565,11 @@ export function BulkControls({
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+              <span
+                data-slot="bar-divider"
+                className="bulk-divider"
+                aria-hidden="true"
+              />
               <IconButton
                 label="Clear selection"
                 size="icon-compact"
@@ -568,7 +578,7 @@ export function BulkControls({
                 disabled={pending}
                 onClick={bulk.clearSelection}
               >
-                <X />
+                <X aria-hidden="true" />
               </IconButton>
             </m.div>
           )}
