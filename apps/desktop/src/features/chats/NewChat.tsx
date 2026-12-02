@@ -511,6 +511,9 @@ export function NewChat({
   const guideScope = {
     folder: displayFolder,
     worktreeId: preparedWorktree?.id ?? selectedWorktree?.id ?? null,
+    newWorktree: Boolean(
+      worktreeEnabled && worktreeOptions && !preparedWorktree,
+    ),
     links: firstMessageLinks(linksOf(draftTokens)).filter(
       ({ kind }) => kind === "project" || kind === "ticket",
     ),

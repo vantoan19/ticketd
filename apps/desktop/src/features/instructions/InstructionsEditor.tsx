@@ -63,6 +63,7 @@ export function InstructionsEditor({
   metadata,
   projectTopic,
   feedback,
+  readOnlyReason = null,
   onClose,
   resolveReturnFocus,
 }: {
@@ -80,6 +81,7 @@ export function InstructionsEditor({
     onMode: (topic: InstructionTopic, mode: InstructionMode) => void;
   };
   feedback?: ReactNode;
+  readOnlyReason?: string | null;
   onClose: () => void;
   resolveReturnFocus?: Capture["resolveReturnFocus"];
 }) {
@@ -88,7 +90,8 @@ export function InstructionsEditor({
   const openTicket = useContext(TicketNavigation);
   const wrote = useWrote();
   const { pendingId: trashPendingId, setTrashed } = useInstructionTrash();
-  const blockedReason = editingBlockedReason(useWorkspaceState());
+  const workspaceBlockedReason = editingBlockedReason(useWorkspaceState());
+  const blockedReason = readOnlyReason ?? workspaceBlockedReason;
   const running = useRef(false);
   const useButton = useRef<HTMLButtonElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -153,13 +156,14 @@ export function InstructionsEditor({
   }
 
   function actions(afterSave: ModalCaptureAfterSave) {
-    const showInDocuments = openDocument
-      ? () =>
-          afterSave((saved) => {
-            destination.current = saved.id;
-            setCloseRequest((request) => request + 1);
-          })
-      : undefined;
+    const showInDocuments =
+      openDocument && !readOnlyReason
+        ? () =>
+            afterSave((saved) => {
+              destination.current = saved.id;
+              setCloseRequest((request) => request + 1);
+            })
+        : undefined;
     return (
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
@@ -246,6 +250,7 @@ export function InstructionsEditor({
       key={document.id}
       initial={document}
       closeRequest={closeRequest}
+      readOnlyReason={readOnlyReason}
       onClose={() => {
         const target = destination.current;
         onClose();

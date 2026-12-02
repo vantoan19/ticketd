@@ -12,7 +12,8 @@ use uuid::Uuid;
 
 use crate::{
     ChatLink, ChatLinkKind, DocumentRole, EffectiveGuideSource, EffectiveWorkflowGuide, Error,
-    Project, ProjectWorkflowGuideMode, Workspace, instructions::SETTINGS_ID,
+    Project, Workspace,
+    instructions::{guide_display_title, selected_guide_on},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,7 +93,7 @@ fn load_live_guide(
     };
     Ok(connection
         .query_row(
-            "SELECT d.id, coalesce(nullif(trim(d.title), ''), 'Untitled guide'), d.body
+            "SELECT d.id, d.title, d.body
              FROM documents d
              WHERE d.id = ?1 AND d.role = 'workflow_guide' AND d.trashed = 0",
             [guide_id],
@@ -100,7 +101,7 @@ fn load_live_guide(
                 let markdown: String = row.get(2)?;
                 Ok(ChatWorkflowGuide {
                     document_id: row.get(0)?,
-                    title: row.get(1)?,
+                    title: guide_display_title(row.get::<_, Option<String>>(1)?.as_deref()),
                     markdown_hash: hash(&markdown),
                     markdown,
                     project_id: project_id.clone(),
@@ -109,18 +110,6 @@ fn load_live_guide(
             },
         )
         .optional()?)
-}
-
-fn load_workspace_guide(connection: &Connection) -> Result<Option<ChatWorkflowGuide>, Error> {
-    let active_id: Option<String> = connection.query_row(
-        "SELECT active_guide_id FROM workspace_instructions WHERE id = ?1",
-        [SETTINGS_ID],
-        |row| row.get(0),
-    )?;
-    match active_id {
-        Some(id) => load_live_guide(connection, &id, None),
-        None => Ok(None),
-    }
 }
 
 /// Which input identified the active Project for the draft Chat.
@@ -164,10 +153,14 @@ fn resolve_scope_project(
                 worktree_id,
                 folder,
             )?
-        && let Ok(project) = crate::projects::find(connection, &project_id)
-        && !project.archived
     {
-        return Ok(Some((project, ChatProjectMatch::Worktree)));
+        match crate::projects::find(connection, &project_id) {
+            Ok(project) if !project.archived => {
+                return Ok(Some((project, ChatProjectMatch::Worktree)));
+            }
+            Ok(_) | Err(Error::ProjectNotFound(_)) => {}
+            Err(error) => return Err(error),
+        }
     }
     if let Some(folder) = folder
         && let Some((project, matched_by)) =
@@ -269,32 +262,28 @@ pub(super) fn freeze(connection: &Connection, chat_id: &str) -> Result<(), Error
     if !pending {
         return Ok(());
     }
-    let guide = match resolve_chat_project_on(connection, chat_id)? {
-        Some(project) => {
-            let (mode, guide_id): (ProjectWorkflowGuideMode, Option<String>) = connection
-                .query_row(
-                    "SELECT workflow_guide_mode, workflow_guide_id FROM projects WHERE id = ?1",
-                    [&project.id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )?;
-            match mode {
-                ProjectWorkflowGuideMode::Inherit => {
-                    load_workspace_guide(connection)?.map(FrozenWorkflowGuide::Guide)
-                }
-                ProjectWorkflowGuideMode::None => Some(FrozenWorkflowGuide::NoGuide(
-                    EffectiveGuideSource::ProjectNone {
-                        project_id: project.id,
-                        project_name: project.name,
-                    },
-                )),
-                ProjectWorkflowGuideMode::Guide => match guide_id {
-                    Some(id) => load_live_guide(connection, &id, Some((project.id, project.name)))?
-                        .map(FrozenWorkflowGuide::Guide),
-                    None => None,
-                },
-            }
+    let project = resolve_chat_project_on(connection, chat_id)?;
+    let (guide_id, source, _) = selected_guide_on(
+        connection,
+        project.as_ref().map(|project| project.id.as_str()),
+    )?;
+    let guide = match source {
+        source @ EffectiveGuideSource::ProjectNone { .. } => {
+            Some(FrozenWorkflowGuide::NoGuide(source))
         }
-        None => load_workspace_guide(connection)?.map(FrozenWorkflowGuide::Guide),
+        EffectiveGuideSource::Workspace => guide_id
+            .map(|id| load_live_guide(connection, &id, None))
+            .transpose()?
+            .flatten()
+            .map(FrozenWorkflowGuide::Guide),
+        EffectiveGuideSource::Project {
+            project_id,
+            project_name,
+        } => guide_id
+            .map(|id| load_live_guide(connection, &id, Some((project_id, project_name))))
+            .transpose()?
+            .flatten()
+            .map(FrozenWorkflowGuide::Guide),
     };
     connection.execute(
         "UPDATE chats SET workflow_guide = ?2 WHERE id = ?1",
@@ -329,10 +318,20 @@ impl Workspace {
         &self,
         folder: Option<&Path>,
         worktree_id: Option<Uuid>,
+        new_worktree: bool,
         links: &[ChatLink],
     ) -> Result<ChatGuidePreview, Error> {
         self.read(|workspace| {
-            let project = resolve_scope_project(&workspace.connection, folder, worktree_id, links)?;
+            let project = if new_worktree {
+                match folder {
+                    Some(source) => workspace
+                        .registered_worktree_source(source)?
+                        .map(|(project, _)| (project, ChatProjectMatch::Worktree)),
+                    None => None,
+                }
+            } else {
+                resolve_scope_project(&workspace.connection, folder, worktree_id, links)?
+            };
             let effective = workspace.effective_workflow_guide(
                 project.as_ref().map(|(project, _)| project.id.as_str()),
             )?;

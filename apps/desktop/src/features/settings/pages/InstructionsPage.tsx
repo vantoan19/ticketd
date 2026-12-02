@@ -25,7 +25,8 @@ export function InstructionsPage({
   initialProjectId?: string | undefined;
 }) {
   const instructions = useWorkspaceInstructions();
-  const projects = useProjectInstructionsSummaries();
+  const projects = useProjectInstructionsSummaries(true);
+  const activeProjects = projects.value?.filter(({ archived }) => !archived);
   const [selected, setSelected] = useState(initialProjectId);
   const project = projects.value?.find(
     ({ project_id }) => project_id === selected,
@@ -45,7 +46,10 @@ export function InstructionsPage({
         lede={`Instructions for ${project.project_name}. Unchanged topics follow Workspace defaults.`}
         onBack={() => setSelected(undefined)}
       >
-        <ProjectInstructionsEditor projectId={project.project_id} />
+        <ProjectInstructionsEditor
+          projectId={project.project_id}
+          archived={project.archived}
+        />
       </SettingsDrillIn>
     );
   }
@@ -70,12 +74,12 @@ export function InstructionsPage({
             <SettingsRow title={<Skeleton className="h-4 w-36" />} />
           </SettingsList>
         )}
-        {projects.value && (
+        {activeProjects && (
           <SettingsList>
-            {projects.value.length === 0 && (
+            {activeProjects.length === 0 && (
               <SettingsRow description="No active Projects." />
             )}
-            {projects.value.map(
+            {activeProjects.map(
               ({ project_id: id, project_name: name, ...summary }) => (
                 <SettingsRow
                   key={id}

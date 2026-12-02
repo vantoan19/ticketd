@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -12,6 +13,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { DocumentNavigation } from "@/features/documents/navigation";
+import {
+  fakeChangeSignal,
+  type FakeChangeSignal,
+} from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { SettingsView } from "../SettingsView";
 
@@ -21,14 +26,17 @@ vi.mock("@/features/markdown/LazyMarkdownEditor", () => ({
     value,
     onChange,
     placeholder,
+    readOnly,
   }: {
     value: string;
     onChange: (value: string) => void;
     placeholder?: string;
+    readOnly?: boolean;
   }) => (
     <textarea
       aria-label="Your thought"
       placeholder={placeholder}
+      readOnly={readOnly}
       value={value}
       onChange={(event) => onChange(event.target.value)}
     />
@@ -78,6 +86,7 @@ function renderInstructions(
   initialActiveId: string | null = null,
   openDocument = vi.fn(),
   setupProject?: (command: string, args: InvokeArgs | undefined) => unknown,
+  signal?: FakeChangeSignal,
 ) {
   const guides = [...initialGuides];
   let activeGuideId = initialActiveId;
@@ -162,7 +171,7 @@ function renderInstructions(
     }
   });
   return render(
-    <TestReads>
+    <TestReads {...(signal && { signal })}>
       <DocumentNavigation value={openDocument}>
         <StatusLineRegion>
           <SettingsView selected="instructions" onRestore={async () => {}} />
@@ -630,6 +639,7 @@ test("Project topic Capture starts empty and saves the selected mode for its Pro
     expect(invoke).toHaveBeenCalledWith("set_project_topic_mode", {
       projectId,
       topic,
+      documentId: seed.id,
       mode: "replace",
       requestId: expect.any(String),
     }),
@@ -767,4 +777,84 @@ test("trashing a Project’s guide offers plain Restore and Undo of the selectio
     expect(region.queryByRole("button", { name: "Restore" })).toBeNull(),
   );
   expect(region.getByText("No guide")).toBeTruthy();
+});
+
+test("keeps a Workflow guide draft open if the Project is archived from another desktop", async () => {
+  const signal = fakeChangeSignal();
+  let archived = false;
+  const details = {
+    project_id: "billing",
+    project_name: "Billing",
+    guide_mode: "guide",
+    guide_id: everydayGuide.id,
+  };
+  renderInstructions(
+    [everydayGuide],
+    everydayGuide.id,
+    vi.fn(),
+    (command) => {
+      if (command === "project_instructions_summaries") {
+        return [
+          {
+            ...details,
+            archived,
+            guide_title: everydayGuide.title,
+            has_trashed_guide: false,
+            topic_count: 0,
+            trashed_topic_count: 0,
+          },
+        ];
+      }
+      if (command === "project_instructions") {
+        return {
+          ...details,
+          archived,
+          trashed_guide: null,
+          effective_guide: everydayGuide,
+          topics: [],
+        };
+      }
+      return undefined;
+    },
+    signal,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Open instructions for Billing",
+    }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open", exact: true }),
+  );
+  const editor = await screen.findByRole("textbox", { name: "Your thought" });
+  fireEvent.change(editor, {
+    target: { value: "Draft sent before archiving." },
+  });
+
+  archived = true;
+  act(() => signal.change());
+  await screen.findByText(
+    "Billing is archived. Reactivate this Project to edit its instructions.",
+  );
+  expect(screen.getByRole("textbox", { name: "Your thought" })).toBe(editor);
+  expect(editor).toHaveProperty("value", "Draft sent before archiving.");
+  expect(editor).toHaveProperty("readOnly", true);
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.some(([command]) => command === "save_document"),
+  ).toBe(false);
+
+  archived = false;
+  act(() => signal.change());
+  await waitFor(() => expect(editor).toHaveProperty("readOnly", false));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "save_document",
+      expect.objectContaining({
+        id: everydayGuide.id,
+        body: "Draft sent before archiving.",
+      }),
+    ),
+  );
 });

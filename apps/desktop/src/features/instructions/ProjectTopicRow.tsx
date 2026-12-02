@@ -61,55 +61,56 @@ export function ProjectTopicRow({
     <SettingsRow
       title={copy.label}
       description={description}
-      {...(live && { onOpen, openLabel: `Open instructions for ${topic}` })}
+      {...((live || (readOnly && document)) && {
+        onOpen,
+        openLabel: `Open instructions for ${topic}`,
+      })}
       trailing={
-        live ? (
-          readOnly ? (
-            <small className="text-xs text-muted-foreground">
-              {modeCopy.state}
-            </small>
-          ) : (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="xs"
-                  disabled={blocked}
-                  busy={busy}
-                  aria-label={`How ${copy.label} instructions apply: ${modeCopy.state}`}
-                >
-                  {modeCopy.state}
-                  <ChevronDown data-icon="inline-end" aria-hidden />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="end"
-                className="w-64 max-w-(--radix-dropdown-menu-content-available-width)"
+        readOnly && document ? (
+          <small className="text-xs text-muted-foreground">
+            {modeCopy.state}
+          </small>
+        ) : live ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="outline"
+                size="xs"
+                disabled={blocked}
+                busy={busy}
+                aria-label={`How ${copy.label} instructions apply: ${modeCopy.state}`}
               >
-                <DropdownMenuRadioGroup
-                  value={mode}
-                  onValueChange={(value) =>
-                    onMode(value === "replace" ? "replace" : "append")
-                  }
-                >
-                  {instructionModes.map(({ value, label, description }) => (
-                    <DropdownMenuRadioItem
-                      key={value}
-                      value={value}
-                      textValue={label}
-                    >
-                      <span className="flex flex-col">
-                        <span>{label}</span>
-                        <span className="text-xs text-muted-foreground">
-                          {description}
-                        </span>
+                {modeCopy.state}
+                <ChevronDown data-icon="inline-end" aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="w-64 max-w-(--radix-dropdown-menu-content-available-width)"
+            >
+              <DropdownMenuRadioGroup
+                value={mode}
+                onValueChange={(value) =>
+                  onMode(value === "replace" ? "replace" : "append")
+                }
+              >
+                {instructionModes.map(({ value, label, description }) => (
+                  <DropdownMenuRadioItem
+                    key={value}
+                    value={value}
+                    textValue={label}
+                  >
+                    <span className="flex flex-col">
+                      <span>{label}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {description}
                       </span>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )
+                    </span>
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
         ) : (
           !readOnly && (
             <Button

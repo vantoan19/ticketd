@@ -14,6 +14,7 @@ import {
 import {
   syncReview,
   type Conflict,
+  type ConflictField,
   type ConflictSummary,
   type Resolution,
 } from "@/lib/sync-review-api";
@@ -33,15 +34,17 @@ function choiceDescription(
   kind: ConflictSummary["kind"],
   field: string,
   value: string,
+  guideMode: ConflictField["local_guide_mode"],
 ) {
   if (kind === "document" && field === "instruction_mode")
     return instructionModes.find(({ label }) => label === value)?.description;
-  if (kind === "project" && field === "workflow_guide") {
-    if (value === "Use Workspace default")
+  switch (guideMode) {
+    case "inherit":
       return "Uses the Workspace’s active guide";
-    return value === "No guide" || value.startsWith("No guide (")
-      ? "Overrides Workspace default"
-      : "Saved workflow guide";
+    case "none":
+      return "Overrides Workspace default";
+    case "guide":
+      return "Saved workflow guide";
   }
   return undefined;
 }
@@ -241,7 +244,12 @@ export function ConflictReview({
                   >
                     <ChoiceTile
                       value="local"
-                      description={choiceDescription(kind, field, local)}
+                      description={choiceDescription(
+                        kind,
+                        field,
+                        local,
+                        entry.local_guide_mode,
+                      )}
                       aria-label={`${label} from this desktop${body ? "" : `: ${local || "empty"}`}`}
                       title={
                         <FieldValue
@@ -254,7 +262,12 @@ export function ConflictReview({
                     />
                     <ChoiceTile
                       value="remote"
-                      description={choiceDescription(kind, field, remote)}
+                      description={choiceDescription(
+                        kind,
+                        field,
+                        remote,
+                        entry.remote_guide_mode,
+                      )}
                       aria-label={`${label} from ${remote_device}${body ? "" : `: ${remote || "empty"}`}`}
                       title={
                         <FieldValue

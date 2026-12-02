@@ -336,6 +336,14 @@ pub struct EffectiveWorkflowGuide {
     pub workspace_guide_title: Option<String>,
 }
 
+impl EffectiveWorkflowGuide {
+    pub fn guide_title(&self) -> Option<String> {
+        self.guide
+            .as_ref()
+            .map(|guide| guide_display_title(guide.title.as_deref()))
+    }
+}
+
 /// The resolved topic instructions for a Workspace or Project scope following the
 /// `append` / `replace` precedence matrix.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -575,14 +583,90 @@ fn scoped_topic_document_id(
     }
 }
 
-fn guide_display_title(document: &Document) -> String {
-    document
-        .title
-        .as_deref()
+pub(crate) fn guide_display_title(title: Option<&str>) -> String {
+    title
         .map(str::trim)
         .filter(|title| !title.is_empty())
         .unwrap_or("Untitled guide")
         .to_owned()
+}
+
+struct ProjectGuideSettings {
+    name: String,
+    archived: bool,
+    mode: ProjectWorkflowGuideMode,
+    guide_id: Option<String>,
+    trashed_guide_id: Option<String>,
+}
+
+fn project_guide_settings(
+    connection: &Connection,
+    project_id: &str,
+) -> Result<ProjectGuideSettings, Error> {
+    connection
+        .query_row(
+            "SELECT name, archived, workflow_guide_mode, workflow_guide_id, trashed_workflow_guide_id
+             FROM projects WHERE id = ?1",
+            [project_id],
+            |row| Ok(ProjectGuideSettings {
+                name: row.get(0)?,
+                archived: row.get(1)?,
+                mode: row.get(2)?,
+                guide_id: row.get(3)?,
+                trashed_guide_id: row.get(4)?,
+            }),
+        )
+        .optional()?
+        .ok_or_else(|| Error::ProjectNotFound(project_id.to_owned()))
+}
+
+fn workspace_guide_id(connection: &Connection) -> Result<Option<String>, Error> {
+    Ok(connection.query_row(
+        "SELECT active_guide_id FROM workspace_instructions WHERE id = ?1",
+        [SETTINGS_ID],
+        |row| row.get(0),
+    )?)
+}
+
+fn select_guide(
+    workspace_guide_id: Option<String>,
+    project: Option<(&str, &ProjectGuideSettings)>,
+) -> (Option<String>, EffectiveGuideSource) {
+    let Some((id, settings)) = project else {
+        return (workspace_guide_id, EffectiveGuideSource::Workspace);
+    };
+    match settings.mode {
+        ProjectWorkflowGuideMode::Inherit => (workspace_guide_id, EffectiveGuideSource::Workspace),
+        ProjectWorkflowGuideMode::Guide => (
+            settings.guide_id.clone(),
+            EffectiveGuideSource::Project {
+                project_id: id.to_owned(),
+                project_name: settings.name.clone(),
+            },
+        ),
+        ProjectWorkflowGuideMode::None => (
+            None,
+            EffectiveGuideSource::ProjectNone {
+                project_id: id.to_owned(),
+                project_name: settings.name.clone(),
+            },
+        ),
+    }
+}
+
+pub(crate) fn selected_guide_on(
+    connection: &Connection,
+    project_id: Option<&str>,
+) -> Result<(Option<String>, EffectiveGuideSource, Option<String>), Error> {
+    let workspace_id = workspace_guide_id(connection)?;
+    let project = project_id
+        .map(|id| project_guide_settings(connection, id).map(|settings| (id, settings)))
+        .transpose()?;
+    let (id, source) = select_guide(
+        workspace_id.clone(),
+        project.as_ref().map(|(id, settings)| (*id, settings)),
+    );
+    Ok((id, source, workspace_id))
 }
 
 fn markdown_code(text: &str) -> String {
@@ -659,34 +743,15 @@ impl Workspace {
     /// One Project's Workflow guide choice, effective guide, and all 6 topic slots, from one snapshot.
     pub fn project_instructions(&self, project_id: &str) -> Result<ProjectInstructions, Error> {
         self.read(|workspace| {
-            let (project_name, archived, guide_mode, guide_id, trashed_guide_id): (
-                String,
-                bool,
-                ProjectWorkflowGuideMode,
-                Option<String>,
-                Option<String>,
-            ) = workspace
-                .connection
-                .query_row(
-                    "SELECT name, archived, workflow_guide_mode, workflow_guide_id, trashed_workflow_guide_id
-                     FROM projects WHERE id = ?1",
-                    [project_id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
-                )
-                .optional()?
-                .ok_or_else(|| Error::ProjectNotFound(project_id.to_owned()))?;
-            let trashed_guide = trashed_guide_id
+            let settings = project_guide_settings(&workspace.connection, project_id)?;
+            let (effective_guide_id, _) = select_guide(
+                workspace_guide_id(&workspace.connection)?,
+                Some((project_id, &settings)),
+            );
+            let trashed_guide = settings
+                .trashed_guide_id
                 .map(|id| workspace.document_row(&id))
                 .transpose()?;
-            let effective_guide_id = match guide_mode {
-                ProjectWorkflowGuideMode::Guide => guide_id.clone(),
-                ProjectWorkflowGuideMode::None => None,
-                ProjectWorkflowGuideMode::Inherit => workspace.connection.query_row(
-                    "SELECT active_guide_id FROM workspace_instructions WHERE id = ?1",
-                    [SETTINGS_ID],
-                    |row| row.get(0),
-                )?,
-            };
             let effective_guide = effective_guide_id
                 .map(|id| workspace.document_row(&id))
                 .transpose()?;
@@ -700,37 +765,40 @@ impl Workspace {
                 let workspace_first_line = workspace_doc
                     .as_ref()
                     .and_then(|document| crate::derive_heading(&document.body));
-                let slot = match scoped_topic_document_id(&workspace.connection, Some(project_id), topic)? {
-                    Some(id) => {
-                        let document = workspace.show_document(&id)?;
-                        ProjectTopicSlot {
+                let slot =
+                    match scoped_topic_document_id(&workspace.connection, Some(project_id), topic)?
+                    {
+                        Some(id) => {
+                            let document = workspace.show_document(&id)?;
+                            ProjectTopicSlot {
+                                topic,
+                                document: Some(workspace.document_row(&id)?),
+                                instruction_mode: document.instruction_mode,
+                                trashed: document.trashed,
+                                first_line: crate::derive_heading(&document.body)
+                                    .unwrap_or_default(),
+                                workspace_has_instructions,
+                                workspace_first_line,
+                            }
+                        }
+                        None => ProjectTopicSlot {
                             topic,
-                            document: Some(workspace.document_row(&id)?),
-                            instruction_mode: document.instruction_mode,
-                            trashed: document.trashed,
-                            first_line: crate::derive_heading(&document.body).unwrap_or_default(),
+                            document: None,
+                            instruction_mode: None,
+                            trashed: false,
+                            first_line: String::new(),
                             workspace_has_instructions,
                             workspace_first_line,
-                        }
-                    }
-                    None => ProjectTopicSlot {
-                        topic,
-                        document: None,
-                        instruction_mode: None,
-                        trashed: false,
-                        first_line: String::new(),
-                        workspace_has_instructions,
-                        workspace_first_line,
-                    },
-                };
+                        },
+                    };
                 topics.push(slot);
             }
             Ok(ProjectInstructions {
                 project_id: project_id.to_owned(),
-                project_name,
-                archived,
-                guide_mode,
-                guide_id,
+                project_name: settings.name,
+                archived: settings.archived,
+                guide_mode: settings.mode,
+                guide_id: settings.guide_id,
                 trashed_guide,
                 effective_guide,
                 topics,
@@ -801,6 +869,7 @@ impl Workspace {
                     ("guide", Some(id.as_str()))
                 }
             };
+            crate::sync::cancel_waiting_project_guide(&workspace.connection, project_id)?;
             workspace.connection.execute(
                 "UPDATE projects
                  SET workflow_guide_mode = ?2,
@@ -818,12 +887,9 @@ impl Workspace {
 
     pub fn active_workflow_guide(&self) -> Result<Option<Document>, Error> {
         self.read(|workspace| {
-            let id: Option<String> = workspace.connection.query_row(
-                "SELECT active_guide_id FROM workspace_instructions WHERE id = ?1",
-                [SETTINGS_ID],
-                |row| row.get(0),
-            )?;
-            id.map(|id| workspace.show_document(&id)).transpose()
+            workspace_guide_id(&workspace.connection)?
+                .map(|id| workspace.show_document(&id))
+                .transpose()
         })
     }
 
@@ -990,16 +1056,28 @@ impl Workspace {
         topic: InstructionTopic,
         mode: InstructionMode,
     ) -> Result<Document, Error> {
+        self.set_project_topic_mode_on(project_id, topic, mode, None)
+    }
+
+    pub(crate) fn set_project_topic_mode_on(
+        &mut self,
+        project_id: &str,
+        topic: InstructionTopic,
+        mode: InstructionMode,
+        expected_document_id: Option<&str>,
+    ) -> Result<Document, Error> {
         self.in_write_scope(|workspace| {
             crate::projects::ensure_active(&workspace.connection, project_id)?;
-            let Some(id) =
-                scoped_topic_document_id(&workspace.connection, Some(project_id), topic)?
-            else {
-                return Err(Error::DocumentNotFound(format!(
+            let id = scoped_topic_document_id(&workspace.connection, Some(project_id), topic)?;
+            if expected_document_id.is_some_and(|expected| id.as_deref() != Some(expected)) {
+                return Err(Error::InstructionTargetChanged);
+            }
+            let id = id.ok_or_else(|| {
+                Error::DocumentNotFound(format!(
                     "{} instructions for project {project_id}",
                     topic.as_str()
-                )));
-            };
+                ))
+            })?;
             let current = workspace.show_document(&id)?;
             if current.trashed {
                 return Err(Error::DocumentTrashed(id));
@@ -1035,59 +1113,26 @@ impl Workspace {
         project_id: Option<&str>,
     ) -> Result<EffectiveWorkflowGuide, Error> {
         self.read(|workspace| {
-            let workspace_guide = workspace.active_workflow_guide()?;
-            let workspace_guide_title = workspace_guide.as_ref().map(guide_display_title);
-            let Some(project_id) = project_id else {
-                return Ok(EffectiveWorkflowGuide {
-                    guide: workspace_guide,
-                    source: EffectiveGuideSource::Workspace,
-                    workspace_guide_title,
-                });
-            };
-            let (project_name, mode, guide_id): (
-                String,
-                ProjectWorkflowGuideMode,
-                Option<String>,
-            ) = workspace
-                .connection
-                .query_row(
-                    "SELECT name, workflow_guide_mode, workflow_guide_id FROM projects WHERE id = ?1",
-                    [project_id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )
-                .optional()?
-                .ok_or_else(|| Error::ProjectNotFound(project_id.to_owned()))?;
-            match mode {
-                ProjectWorkflowGuideMode::Inherit => Ok(EffectiveWorkflowGuide {
-                    guide: workspace_guide,
-                    source: EffectiveGuideSource::Workspace,
-                    workspace_guide_title,
-                }),
-                ProjectWorkflowGuideMode::None => Ok(EffectiveWorkflowGuide {
-                    guide: None,
-                    source: EffectiveGuideSource::ProjectNone {
-                        project_id: project_id.to_owned(),
-                        project_name,
-                    },
-                    workspace_guide_title,
-                }),
-                ProjectWorkflowGuideMode::Guide => {
-                    let guide = guide_id
-                        .map(|id| workspace.show_document(&id))
-                        .transpose()?
-                        .filter(|doc| {
-                            !doc.trashed && doc.role == Some(DocumentRole::WorkflowGuide)
-                        });
-                    Ok(EffectiveWorkflowGuide {
-                        guide,
-                        source: EffectiveGuideSource::Project {
-                            project_id: project_id.to_owned(),
-                            project_name,
-                        },
-                        workspace_guide_title,
-                    })
-                }
+            let (guide_id, source, workspace_id) =
+                selected_guide_on(&workspace.connection, project_id)?;
+            let load = |id: &str| workspace.show_document(id);
+            let workspace_guide = workspace_id.as_deref().map(load).transpose()?;
+            let workspace_guide_title = workspace_guide
+                .as_ref()
+                .map(|guide| guide_display_title(guide.title.as_deref()));
+            let guide = if guide_id == workspace_id {
+                workspace_guide
+            } else {
+                guide_id.as_deref().map(load).transpose()?
             }
+            .filter(|document| {
+                !document.trashed && document.role == Some(DocumentRole::WorkflowGuide)
+            });
+            Ok(EffectiveWorkflowGuide {
+                guide,
+                source,
+                workspace_guide_title,
+            })
         })
     }
 

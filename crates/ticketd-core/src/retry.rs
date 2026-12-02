@@ -70,6 +70,8 @@ pub enum WriteRequest {
         project_id: String,
         topic: InstructionTopic,
         mode: InstructionMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_document_id: Option<String>,
     },
     ChooseWorkflowGuide {
         id: Option<String>,
@@ -750,7 +752,13 @@ impl Workspace {
                 project_id,
                 topic,
                 mode,
-            } => WriteResult::Document(self.set_project_topic_mode(&project_id, topic, mode)?),
+                expected_document_id,
+            } => WriteResult::Document(self.set_project_topic_mode_on(
+                &project_id,
+                topic,
+                mode,
+                expected_document_id.as_deref(),
+            )?),
             WriteRequest::ChooseWorkflowGuide { id } => {
                 self.choose_workflow_guide(id.as_deref())?;
                 WriteResult::WorkflowGuideChosen(id)

@@ -527,9 +527,10 @@ test.each([
     title: "Billing",
     field: "workflow_guide",
     label: "Workflow guide",
-    local: "Release workflow",
+    local: "No guide",
     remote: "No guide",
     detail: "Overrides Workspace default",
+    modes: { local_guide_mode: "guide", remote_guide_mode: "none" } as const,
   },
   {
     kind: "document" as const,
@@ -539,15 +540,16 @@ test.each([
     local: "Add to Workspace",
     remote: "Replace Workspace",
     detail: "Used instead of Workspace instructions",
+    modes: {},
   },
 ])(
   "review offers readable choices for $field",
-  async ({ kind, title, field, label, local, remote, detail }) => {
+  async ({ kind, title, field, label, local, remote, detail, modes }) => {
     const entry = { ...summary, kind, title, reference: null, fields: [field] };
     vi.mocked(syncReview.conflict).mockResolvedValue({
       ...entry,
       local_device: conflict.local_device,
-      fields: [{ ...conflict.fields[0]!, field, local, remote }],
+      fields: [{ ...conflict.fields[0]!, field, local, remote, ...modes }],
     });
     vi.mocked(syncReview.conflicts).mockResolvedValue([entry]);
     open(entry);
@@ -558,6 +560,8 @@ test.each([
       }),
     );
     expect(screen.getByText(detail)).toBeTruthy();
+    if (kind === "project")
+      expect(screen.getByText("Saved workflow guide")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(syncReview.resolve).toHaveBeenCalledWith(
       { kind, id: conflict.id },

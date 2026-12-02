@@ -553,7 +553,10 @@ pub(crate) fn local_worktree_folder_filter(
 }
 
 impl Workspace {
-    fn registered_worktree_source(&self, path: &Path) -> Result<Option<(Project, PathBuf)>, Error> {
+    pub(crate) fn registered_worktree_source(
+        &self,
+        path: &Path,
+    ) -> Result<Option<(Project, PathBuf)>, Error> {
         let Ok(source) = path.canonicalize() else {
             return Ok(None);
         };

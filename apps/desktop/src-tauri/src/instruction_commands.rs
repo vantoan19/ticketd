@@ -47,6 +47,7 @@ pub(crate) fn create_project_topic_instructions(
 pub(crate) fn set_project_topic_mode(
     project_id: String,
     topic: InstructionTopic,
+    document_id: String,
     mode: InstructionMode,
     request_id: String,
 ) -> Result<Document, BridgeFailure> {
@@ -56,6 +57,7 @@ pub(crate) fn set_project_topic_mode(
             project_id,
             topic,
             mode,
+            expected_document_id: Some(document_id),
         },
     )
 }
@@ -98,16 +100,24 @@ pub(crate) struct ChatWorkflowGuidePreview {
 pub(crate) fn preview_chat_workflow_guide(
     folder: Option<PathBuf>,
     worktree_id: Option<Uuid>,
+    new_worktree: bool,
     links: Vec<ChatLink>,
 ) -> Result<ChatWorkflowGuidePreview, BridgeFailure> {
     let workspace = open_workspace()?;
-    preview(&workspace, folder.as_deref(), worktree_id, &links)
+    preview(
+        &workspace,
+        folder.as_deref(),
+        worktree_id,
+        new_worktree,
+        &links,
+    )
 }
 
 fn preview(
     workspace: &Workspace,
     folder: Option<&Path>,
     worktree_id: Option<Uuid>,
+    new_worktree: bool,
     links: &[ChatLink],
 ) -> Result<ChatWorkflowGuidePreview, BridgeFailure> {
     // A Scratch Chat runs beside the Workspace file. Its location can itself
@@ -116,6 +126,9 @@ fn preview(
         .then(|| crate::chats::managed_chat_folders(workspace))
         .transpose()?;
     let folder = folder.or(scratch.as_deref());
+    let preview =
+        workspace.preview_chat_workflow_guide(folder, worktree_id, new_worktree, links)?;
+    let guide_title = preview.effective.guide_title();
     let ChatGuidePreview {
         effective:
             EffectiveWorkflowGuide {
@@ -124,17 +137,11 @@ fn preview(
                 workspace_guide_title,
             },
         project,
-    } = workspace.preview_chat_workflow_guide(folder, worktree_id, links)?;
+    } = preview;
     Ok(ChatWorkflowGuidePreview {
-        guide: guide.map(|document| GuideLabel {
+        guide: guide.zip(guide_title).map(|(document, title)| GuideLabel {
             id: document.id,
-            title: document
-                .title
-                .as_deref()
-                .map(str::trim)
-                .filter(|title| !title.is_empty())
-                .unwrap_or("Untitled guide")
-                .to_owned(),
+            title,
         }),
         source,
         workspace_guide_title,
@@ -143,22 +150,20 @@ fn preview(
 }
 
 #[cfg(test)]
-#[path = "../../../../crates/ticketd-core/tests/support/worktree_git.rs"]
-mod worktree_git;
-
-#[cfg(test)]
 mod tests {
     use serde_json::{json, to_value};
     use ticketd_core::{ChatLinkKind, DocumentPatch, NewManagedWorktree};
 
     use super::*;
+    use crate::worktree_git;
 
     #[test]
     fn the_draft_preview_sends_a_worktrees_guide_source_and_keeps_markdown_in_core() {
         let dir = tempfile::tempdir().unwrap();
         let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
-        let repository = dir.path().join("billing");
-        std::fs::create_dir(&repository).unwrap();
+        let other_folder = dir.path().join("umbrella");
+        let repository = other_folder.join("billing");
+        std::fs::create_dir_all(&repository).unwrap();
         worktree_git::git(&repository, &["init", "-b", "main"]);
         worktree_git::git(
             &repository,
@@ -188,10 +193,8 @@ mod tests {
                 },
             )
             .unwrap();
-        let other_folder = dir.path().join("support");
-        std::fs::create_dir(&other_folder).unwrap();
         let other = workspace
-            .create_project("Support", other_folder.to_str().unwrap())
+            .create_project("Accounting", other_folder.to_str().unwrap())
             .unwrap();
 
         let make_guide = |workspace: &mut Workspace, title: &str| {
@@ -225,8 +228,17 @@ mod tests {
             id: other.id.clone(),
         }];
         let draft = |workspace: &Workspace| {
-            to_value(preview(workspace, Some(&checkout.path), Some(checkout.id), &links).unwrap())
-                .unwrap()
+            to_value(
+                preview(
+                    workspace,
+                    Some(&checkout.path),
+                    Some(checkout.id),
+                    false,
+                    &links,
+                )
+                .unwrap(),
+            )
+            .unwrap()
         };
         assert_eq!(
             draft(&workspace),
@@ -241,7 +253,11 @@ mod tests {
                 "project": { "id": project.id, "name": "Billing", "matched_by": "worktree" },
             })
         );
-        let path_only = preview(&workspace, Some(&checkout.path), None, &links).unwrap();
+        let planned = preview(&workspace, Some(&repository), None, true, &links).unwrap();
+        assert_eq!(to_value(planned).unwrap(), draft(&workspace));
+        let ordinary = preview(&workspace, Some(&repository), None, false, &links).unwrap();
+        assert_eq!(ordinary.project.unwrap().id, other.id);
+        let path_only = preview(&workspace, Some(&checkout.path), None, false, &links).unwrap();
         assert_eq!(to_value(path_only).unwrap(), draft(&workspace));
         workspace
             .choose_project_workflow_guide(&project.id, &ProjectWorkflowGuideChoice::None)
@@ -283,7 +299,7 @@ mod tests {
         workspace
             .choose_project_workflow_guide(&checkout.id, &ProjectWorkflowGuideChoice::None)
             .unwrap();
-        let draft = preview(&workspace, None, None, &[]).unwrap();
+        let draft = preview(&workspace, None, None, false, &[]).unwrap();
         let scratch = crate::chats::managed_chat_folders(&workspace)
             .unwrap()
             .join(Uuid::new_v4().to_string());

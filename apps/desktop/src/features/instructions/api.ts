@@ -125,6 +125,7 @@ export type ChatWorkflowGuidePreview = z.infer<
 export type ChatWorkflowGuideScope = {
   folder: string | null;
   worktreeId: string | null;
+  newWorktree: boolean;
   links: LinkRef[];
 };
 
@@ -171,6 +172,7 @@ export const instructions = {
   setProjectTopicMode: async (
     projectId: string,
     topic: InstructionTopic,
+    documentId: string,
     mode: InstructionMode,
     requestId: string,
   ) =>
@@ -178,6 +180,7 @@ export const instructions = {
       await invoke("set_project_topic_mode", {
         projectId,
         topic,
+        documentId,
         mode,
         requestId,
       }),

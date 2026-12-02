@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -322,6 +323,7 @@ type DocumentEditorProps = {
   initial: Document | null;
   reading?: DocumentReading;
   modalCapture?: ModalCapture;
+  readOnlyReason?: string | null;
   onClose: () => void;
   onSaved?: (document: Document) => void;
   currentTicket?: string | null;
@@ -364,6 +366,7 @@ function RecoveredDocumentEditor({
   initial,
   reading,
   modalCapture,
+  readOnlyReason = null,
   onClose,
   onSaved,
   currentTicket,
@@ -381,6 +384,10 @@ function RecoveredDocumentEditor({
   preferReturnCrumb = false,
   children,
 }: DocumentEditorProps) {
+  const readOnly = useRef(readOnlyReason);
+  useLayoutEffect(() => {
+    readOnly.current = readOnlyReason;
+  }, [readOnlyReason]);
   const reader = modalCapture ? null : initial;
   const tagDisplay = useLibraryTagDisplay("documents", !!reader && active);
   const wrote = useWrote();
@@ -660,7 +667,7 @@ function RecoveredDocumentEditor({
   const finish = () => {
     const action = deferredAction.current;
     deferredAction.current = null;
-    action?.run();
+    if (!readOnly.current || action?.keepDraftOnFailure) action?.run();
   };
   const presence = useDialogPresence(onClose, capture);
   const close = useRef(capture ? presence.close : onClose);
@@ -737,6 +744,11 @@ function RecoveredDocumentEditor({
       if (deferredAction.current) finish();
       return;
     }
+    if (readOnly.current) {
+      const action = deferredAction.current;
+      if (action?.keepDraftOnFailure) void leaveKeepingDraft(action.run);
+      return;
+    }
     const request = pending.current ?? {
       id: id.current,
       title: snapshot.title.trim() ? snapshot.title : null,
@@ -765,6 +777,14 @@ function RecoveredDocumentEditor({
       await recovery.flush();
       await persistRecovery();
       await recovery.flush();
+      if (readOnly.current) {
+        window.clearTimeout(slow);
+        saving.current = false;
+        setStatus("Draft kept");
+        const action = deferredAction.current;
+        if (action?.keepDraftOnFailure) void leaveKeepingDraft(action.run);
+        return;
+      }
       const result = await documents.save(
         request.id,
         request.title,
@@ -852,7 +872,7 @@ function RecoveredDocumentEditor({
       void saveRef.current();
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [title, body, summary, suggestion]);
+  }, [title, body, summary, suggestion, readOnlyReason]);
   /**
    * Fold the stored Document into the editor. Returns true when it was settled (nothing
    * to resolve, or merged without touching the draft) and false when an outside change
@@ -1031,7 +1051,7 @@ function RecoveredDocumentEditor({
   };
   const navigate = (action: () => void) => leave(action);
   const runAfterSave: ModalCaptureAfterSave = (action) => {
-    if (trashedRef.current || blockWhileConflicted()) return;
+    if (readOnlyReason || trashedRef.current || blockWhileConflicted()) return;
     deferredAction.current = {
       run: () => {
         if (latestDocument.current) action(latestDocument.current);
@@ -1069,7 +1089,8 @@ function RecoveredDocumentEditor({
   const instructionProject = row?.instruction_project;
   const archivedProject = instructionProject?.archived ?? false;
   const instructionLocked = archivedProject || (!!reader?.project_id && !row);
-  const locked = trashed || transitioning || instructionLocked;
+  const locked =
+    trashed || transitioning || instructionLocked || !!readOnlyReason;
   const role = row ? row.role : reader?.role;
   const roleMetadata =
     role?.kind === "instructions" ? (
@@ -2027,12 +2048,12 @@ function RecoveredDocumentEditor({
           </DocumentRail>
         )}
         {reader && <NeedsReviewNotice kind="document" id={reader.id} />}
-        {instructionProject?.archived && (
+        {(readOnlyReason || instructionProject?.archived) && (
           <div className="document-trash-notice">
             <Alert role="status" size="compact">
               <AlertDescription>
-                {instructionProject.name} is archived. Reactivate this Project
-                to edit its instructions.
+                {readOnlyReason ??
+                  `${instructionProject?.name} is archived. Reactivate this Project to edit its instructions.`}
               </AlertDescription>
             </Alert>
           </div>

@@ -273,6 +273,12 @@ export function Projects({
   }, [dialog]);
   const [closedForArchive, setClosedForArchive] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [captureProject, setCaptureProject] = useState<string | null>(null);
+  // Capture is portaled. Keep its expanded row mounted if an archive transition
+  // moves it out of the visible list while the editor has a draft.
+  const captureRow = projects.find(({ id }) => id === captureProject);
+  const rows =
+    captureRow && !shown.includes(captureRow) ? [...shown, captureRow] : shown;
   const [editingId, setEditingId] = useState<string | null>(null);
   const sourceReview = useRef<string | null>(null);
   const [checkoutDrafts, setCheckoutDrafts] = useState<Record<string, string>>(
@@ -514,8 +520,8 @@ export function Projects({
       ) : (
         <>
           <ul className="project-list" aria-label="Projects">
-            <Presence key={String(archived)} initial={false}>
-              {shown.map((item, index) => {
+            <Presence initial={false}>
+              {rows.map((item, index) => {
                 const changing = lifecycle.pending.has(item.id);
                 const keepAction = (button: HTMLButtonElement | null) => {
                   if (button) rowActions.current.set(item.id, button);
@@ -528,6 +534,7 @@ export function Projects({
                   <m.li
                     key={item.id}
                     className="project-row"
+                    hidden={Boolean(item.archived) !== archived}
                     data-open={isOpen || undefined}
                     onFocusCapture={(event) => {
                       focusedRow.current = {
@@ -724,7 +731,10 @@ export function Projects({
                             <ProjectInstructionsEditor
                               projectId={item.id}
                               inline
-                              archived={archived}
+                              archived={Boolean(item.archived)}
+                              onCaptureChange={(open) =>
+                                setCaptureProject(open ? item.id : null)
+                              }
                             />
                           </SettingsSection>
                         )}

@@ -166,12 +166,29 @@ impl Workspace {
     }
 
     pub fn resolve_project(&self, directory: &std::path::Path) -> Result<Option<Project>, Error> {
+        self.resolve_project_for_directory(directory, false)
+    }
+
+    /// Resolve an explicit instruction scope from a folder, including managed worktrees.
+    pub fn resolve_instruction_project(&self, directory: &Path) -> Result<Option<Project>, Error> {
+        self.resolve_project_for_directory(directory, true)
+    }
+
+    fn resolve_project_for_directory(
+        &self,
+        directory: &Path,
+        include_worktrees: bool,
+    ) -> Result<Option<Project>, Error> {
         let directory = std::fs::canonicalize(directory)?;
         self.read(|workspace| {
-            let worktree_projects = crate::managed_worktrees::ready_worktree_projects_for_folder(
-                &workspace.connection,
-                &directory,
-            )?;
+            let worktree_projects = if include_worktrees {
+                crate::managed_worktrees::ready_worktree_projects_for_folder(
+                    &workspace.connection,
+                    &directory,
+                )?
+            } else {
+                Vec::new()
+            };
             let mut matches = Vec::new();
             for project in list_projects_on(&workspace.connection)?
                 .into_iter()
@@ -317,10 +334,10 @@ impl Workspace {
         find(&self.connection, id)
     }
 
-    /// The active Project whose ready managed worktree or registered checkout holds `folder`.
+    /// The Project whose registered checkout holds `folder`.
     /// Checkout paths are stored canonical, so the folder is resolved first when it exists.
-    pub fn project_for_folder(&self, folder: &std::path::Path) -> Result<Option<Project>, Error> {
-        self.read(|workspace| active_project_for_folder(&workspace.connection, folder))
+    pub fn project_for_folder(&self, folder: &Path) -> Result<Option<Project>, Error> {
+        Ok(Project::for_folder(&self.list_projects()?, folder).cloned())
     }
 
     pub fn list_projects(&self) -> Result<Vec<Project>, Error> {
@@ -348,15 +365,7 @@ pub(crate) enum ProjectFolderMatch {
     Checkout,
 }
 
-/// Active Project matching `folder` via a ready, non-removed managed worktree first,
-/// else via a registered Project checkout.
-pub(crate) fn active_project_for_folder(
-    connection: &Connection,
-    folder: &Path,
-) -> Result<Option<Project>, Error> {
-    Ok(match_active_project_folder(connection, folder)?.map(|(project, _)| project))
-}
-
+/// Active Project matching `folder` via a ready managed worktree, then a registered checkout.
 pub(crate) fn match_active_project_folder(
     connection: &Connection,
     folder: &Path,

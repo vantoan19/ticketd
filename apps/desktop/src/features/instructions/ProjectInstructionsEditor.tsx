@@ -39,16 +39,19 @@ type OpenInstruction = {
   opener: HTMLButtonElement | null;
   topic?: InstructionTopic;
   newlyCreated?: boolean;
+  readOnlyGuide?: boolean;
 };
 
 export function ProjectInstructionsEditor({
   projectId,
   inline = false,
   archived = false,
+  onCaptureChange,
 }: {
   projectId: string;
   inline?: boolean;
   archived?: boolean;
+  onCaptureChange?: (open: boolean) => void;
 }) {
   const read = useProjectInstructions(projectId);
   const project = read.value;
@@ -68,6 +71,11 @@ export function ProjectInstructionsEditor({
     retry: () => void;
   } | null>(null);
   const [editor, setEditor] = useState<OpenInstruction | null>(null);
+
+  function showEditor(value: OpenInstruction | null) {
+    setEditor(value);
+    onCaptureChange?.(value !== null);
+  }
 
   async function run(row: string, goal: string, action: () => Promise<void>) {
     if (running.current) return;
@@ -112,9 +120,19 @@ export function ProjectInstructionsEditor({
     );
   }
 
-  function changeMode(topic: InstructionTopic, mode: InstructionMode) {
+  function changeMode(
+    topic: InstructionTopic,
+    documentId: string,
+    mode: InstructionMode,
+  ) {
     update(topic, "change how these instructions apply", (requestId) =>
-      instructions.setProjectTopicMode(projectId, topic, mode, requestId),
+      instructions.setProjectTopicMode(
+        projectId,
+        topic,
+        documentId,
+        mode,
+        requestId,
+      ),
     );
   }
 
@@ -125,7 +143,7 @@ export function ProjectInstructionsEditor({
         await read.retry();
         return;
       }
-      setEditor({ document, opener });
+      showEditor({ document, opener, readOnlyGuide: readOnly });
     });
   }
 
@@ -158,7 +176,7 @@ export function ProjectInstructionsEditor({
           await read.retry();
           return;
         }
-        setEditor({ document, opener, topic, newlyCreated: !id });
+        showEditor({ document, opener, topic, newlyCreated: !id });
         if (!id) await wrote();
       },
     );
@@ -188,9 +206,8 @@ export function ProjectInstructionsEditor({
     />
   );
   const visibleTopics =
-    project?.topics.filter(
-      ({ document, trashed }) => !readOnly || (document && !trashed),
-    ) ?? [];
+    project?.topics.filter(({ document }) => !readOnly || document !== null) ??
+    [];
   const otherTopics = readOnly
     ? project?.topics.filter((entry) => !visibleTopics.includes(entry))
     : undefined;
@@ -211,7 +228,10 @@ export function ProjectInstructionsEditor({
             openTopic(entry.topic, button, entry.document?.id)
           }
           onRestore={(document) => void setTrashed(document, false)}
-          onMode={(mode) => changeMode(entry.topic, mode)}
+          onMode={(mode) => {
+            if (entry.document)
+              changeMode(entry.topic, entry.document.id, mode);
+          }}
         />
       ))}
       {!!otherTopics?.length && (
@@ -269,7 +289,7 @@ export function ProjectInstructionsEditor({
             </SettingsSection>
           </>
         ))}
-      {editor && project && readOnly && !editor.topic && (
+      {editor?.readOnlyGuide && project && (
         <DialogShell
           open
           title={
@@ -282,7 +302,7 @@ export function ProjectInstructionsEditor({
           showClose={false}
           onSubmit={() => {}}
           onOpenChange={(open) => {
-            if (!open) setEditor(null);
+            if (!open) showEditor(null);
           }}
           resolveReturnFocus={() => editor.opener}
         >
@@ -291,12 +311,17 @@ export function ProjectInstructionsEditor({
           </div>
         </DialogShell>
       )}
-      {editor && project && !readOnly && (
+      {editor && project && !editor.readOnlyGuide && (
         <InstructionsEditor
           document={editor.document}
           activeGuideId={workspace.value?.active_guide_id ?? null}
+          readOnlyReason={
+            readOnly
+              ? `${project.project_name} is archived. Reactivate this Project to edit its instructions.`
+              : null
+          }
           newlyCreated={editor.newlyCreated ?? false}
-          onClose={() => setEditor(null)}
+          onClose={() => showEditor(null)}
           resolveReturnFocus={() =>
             editor.opener?.isConnected
               ? editor.opener
@@ -318,7 +343,8 @@ export function ProjectInstructionsEditor({
                 editor.document.instruction_mode ??
                 "append",
               disabled: blocked || busy !== null,
-              onMode: changeMode,
+              onMode: (topic, mode) =>
+                changeMode(topic, editor.document.id, mode),
             },
           })}
         />

@@ -2090,30 +2090,27 @@ impl Apply<'_> {
                 field: field.to_owned(),
                 id: id.to_owned(),
             });
-            if !trashed {
+            if !trashed && !project {
                 if guide_trashed == Some(true) {
-                    // An explicit choice is pending on Restore. Clearing its
-                    // old marker now keeps the later Restore from looking like
-                    // a new local decision against the pending selection.
+                    // The Workspace selection can be waiting for an Undo.
                     self.c.execute(
-                        if project {
-                            "UPDATE projects SET trashed_workflow_guide_id = NULL
-                             WHERE id = ?1 AND trashed_workflow_guide_id = ?2"
-                        } else {
-                            "UPDATE workspace_instructions SET trashed_guide_id = NULL
-                             WHERE id = ?1 AND trashed_guide_id = ?2"
-                        },
+                        "UPDATE workspace_instructions SET trashed_guide_id = NULL
+                         WHERE id = ?1 AND trashed_guide_id = ?2",
                         params![self.record.id, id],
                     )?;
                 }
                 return Ok(());
             }
+            if !trashed && guide_trashed.is_none() {
+                return Ok(());
+            }
         }
 
         // A Trash choice clears the active guide even if its Document's Trash
-        // has yet to arrive. Restore becomes available when both files agree.
-        let active_id = id.filter(|_| !trashed);
-        let trashed_id = id.filter(|_| trashed && available);
+        // has yet to arrive. For a Project, an Active choice naming a trashed
+        // guide also clears locally while sync waits for a possible Undo.
+        let active_id = id.filter(|_| !trashed && available);
+        let trashed_id = id.filter(|_| guide_trashed == Some(true));
         if project {
             let mode = match (value, active_id) {
                 (_, Some(_)) => "guide",

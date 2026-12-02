@@ -70,10 +70,12 @@ const conflictSchema = conflictSummarySchema.extend({
         .nullable(),
       local: z.string(),
       local_image_png: iconPreviewSchema,
+      local_guide_mode: z.enum(["inherit", "guide", "none"]).optional(),
       /** When this desktop last changed the field; null when nothing recorded it. */
       local_changed_at: z.string().nullable(),
       remote: z.string(),
       remote_image_png: iconPreviewSchema,
+      remote_guide_mode: z.enum(["inherit", "guide", "none"]).optional(),
       /** When Drive received the other value; null when Drive could not say. */
       remote_changed_at: z.string().nullable(),
       /** Name of the desktop the other value came from. */

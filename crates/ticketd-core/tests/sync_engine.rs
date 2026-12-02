@@ -3166,16 +3166,19 @@ fn project_workflow_guide_waits_for_its_document_and_merges_as_one_choice() {
     assert_eq!(field.local, Some(SyncValue::Text(alternate)));
     assert_eq!(field.remote, Some(SyncValue::Text("none".into())));
 
-    devices.workspaces[1]
-        .resolve_sync_conflict(
-            review.kind,
-            &review.id,
-            &[SyncResolution {
-                field: field.field.clone(),
-                detected_at: field.detected_at.clone(),
-                choice: SyncChoice::Remote,
-            }],
-        )
+    let resolution = SyncResolution {
+        field: field.field.clone(),
+        detected_at: field.detected_at.clone(),
+        choice: SyncChoice::Remote,
+    };
+    let peer = &mut devices.workspaces[1];
+    peer.set_project_archived(&project.id, true).unwrap();
+    assert!(matches!(
+        peer.resolve_sync_conflict(review.kind, &review.id, std::slice::from_ref(&resolution)),
+        Err(Error::ProjectArchived(_))
+    ));
+    peer.set_project_archived(&project.id, false).unwrap();
+    peer.resolve_sync_conflict(review.kind, &review.id, &[resolution])
         .unwrap();
     devices.settle([1, 0, 2]);
     devices.assert_converged();
@@ -3379,6 +3382,8 @@ fn a_stale_project_guide_choice_clears_when_its_trashed_document_is_seen() {
         let project = source
             .create_project("Website", checkout.path().to_str().unwrap())
             .unwrap();
+        let workspace_guide = make_workflow_guide(source, "Workspace guide");
+        choose_workflow_guide(source, &workspace_guide);
         if known_project {
             devices.sync(0);
             devices.sync(1);
@@ -3418,12 +3423,14 @@ fn a_stale_project_guide_choice_clears_when_its_trashed_document_is_seen() {
         devices.sync(1);
         devices.sync(1);
         if known_project {
-            // An existing device can receive the active choice before the
-            // clear. It keeps waiting for a live guide until the clear arrives.
+            // A previously inherited Workspace guide must stop applying as
+            // soon as the older override and its trashed Document are known.
             let waiting = devices.workspaces[1]
                 .project_instructions(&project.id)
                 .unwrap();
+            assert_eq!(waiting.guide_mode, ProjectWorkflowGuideMode::None);
             assert!(waiting.effective_guide.is_none());
+            assert_eq!(waiting.trashed_guide.unwrap().id, guide);
             devices.hand_edit(RemoteKind::Project, &project.id, &cleared_file);
             devices.sync(1);
         }
@@ -3436,6 +3443,72 @@ fn a_stale_project_guide_choice_clears_when_its_trashed_document_is_seen() {
             published.contains(&format!("workflow_guide: \"trashed {guide}\"")),
             "{published}"
         );
+    }
+}
+
+#[test]
+fn an_active_project_guide_can_wait_for_a_live_restore_after_trash_arrives_first() {
+    use ticketd_core::{ProjectWorkflowGuideChoice, ProjectWorkflowGuideMode};
+
+    for explicit_no_guide in [false, true] {
+        let mut devices = devices();
+        let checkout = tempfile::tempdir().unwrap();
+        let source = &mut devices.workspaces[0];
+        let project = source
+            .create_project("Website", checkout.path().to_str().unwrap())
+            .unwrap();
+        let default = make_workflow_guide(source, "Workspace guide");
+        choose_workflow_guide(source, &default);
+        let guide = make_workflow_guide(source, "Project guide");
+        devices.settle([0, 1, 2]);
+        let source = &mut devices.workspaces[0];
+        source.set_document_trashed(&guide, true).unwrap();
+        devices.settle([0, 1, 2]);
+        let source = &mut devices.workspaces[0];
+        source.set_document_trashed(&guide, false).unwrap();
+        source
+            .choose_project_workflow_guide(
+                &project.id,
+                &ProjectWorkflowGuideChoice::Guide(guide.clone()),
+            )
+            .unwrap();
+        let restored = source
+            .export_sync_record(SyncKind::Document, &guide)
+            .unwrap()
+            .to_markdown();
+        let selected = source
+            .export_sync_record(SyncKind::Project, &project.id)
+            .unwrap()
+            .to_markdown();
+        devices.hand_edit(RemoteKind::Project, &project.id, &selected);
+        devices.sync(1);
+        let peer = &mut devices.workspaces[1];
+        let waiting = peer.project_instructions(&project.id).unwrap();
+        assert_eq!(waiting.guide_mode, ProjectWorkflowGuideMode::None);
+        assert!(waiting.effective_guide.is_none());
+        assert_eq!(waiting.trashed_guide.unwrap().id, guide);
+        if explicit_no_guide {
+            peer.choose_project_workflow_guide(&project.id, &ProjectWorkflowGuideChoice::None)
+                .unwrap();
+        }
+        let (_, published) = devices.remote_text(RemoteKind::Project, &project.id);
+        assert!(
+            published.contains(&format!("workflow_guide: \"{guide}\"")),
+            "{published}"
+        );
+        devices.hand_edit(RemoteKind::Document, &guide, &restored);
+        devices.sync(1);
+        let choice = devices.workspaces[1]
+            .project_instructions(&project.id)
+            .unwrap();
+        assert!(choice.trashed_guide.is_none());
+        if explicit_no_guide {
+            assert_eq!(choice.guide_mode, ProjectWorkflowGuideMode::None);
+            assert!(choice.effective_guide.is_none());
+        } else {
+            assert_eq!(choice.guide_mode, ProjectWorkflowGuideMode::Guide);
+            assert_eq!(choice.guide_id.as_deref(), Some(guide.as_str()));
+        }
     }
 }
 
@@ -3681,15 +3754,18 @@ fn different_project_topic_modes_need_review_when_neither_was_synced() {
         ),
         Err(Error::SyncReviewChanged)
     ));
-    devices.workspaces[1]
-        .resolve_sync_conflict(
-            review.kind,
-            &review.id,
-            &[SyncResolution {
-                choice: SyncChoice::Remote,
-                ..edited
-            }],
-        )
+    let resolution = SyncResolution {
+        choice: SyncChoice::Remote,
+        ..edited
+    };
+    let peer = &mut devices.workspaces[1];
+    peer.set_project_archived(&project.id, true).unwrap();
+    assert!(matches!(
+        peer.resolve_sync_conflict(review.kind, &review.id, std::slice::from_ref(&resolution)),
+        Err(Error::ProjectArchived(_))
+    ));
+    peer.set_project_archived(&project.id, false).unwrap();
+    peer.resolve_sync_conflict(review.kind, &review.id, &[resolution])
         .unwrap();
     devices.settle([1, 0, 2]);
     devices.assert_converged();
@@ -3781,7 +3857,7 @@ fn a_project_topic_demotion_keeps_both_documents_and_its_trashed_winner_reserves
     for field in ["role:", "project:", "instruction_mode:"] {
         assert!(!file.contains(field), "{file}");
     }
-    for peer in devices.workspaces {
+    for mut peer in devices.workspaces {
         assert!(
             peer.project_topic_instructions(&project.id, topic)
                 .unwrap()
@@ -3797,6 +3873,18 @@ fn a_project_topic_demotion_keeps_both_documents_and_its_trashed_winner_reserves
             (loser.role, loser.project_id, loser.instruction_mode),
             (None, None, None)
         );
+        assert!(matches!(
+            peer.write(
+                None,
+                ticketd_core::WriteRequest::SetProjectTopicMode {
+                    project_id: project.id.clone(),
+                    topic,
+                    mode: InstructionMode::Replace,
+                    expected_document_id: Some(higher.to_string()),
+                }
+            ),
+            Err(Error::InstructionTargetChanged)
+        ));
         assert_eq!(loser.body, *high_body);
         assert_eq!(
             peer.topic_instructions(topic).unwrap().unwrap().id,

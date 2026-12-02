@@ -282,6 +282,15 @@ fn display_guide(workspace: &Workspace, value: Option<&SyncValue>, absent: &str)
     }
 }
 
+fn project_guide_mode(value: Option<&SyncValue>) -> ticketd_core::ProjectWorkflowGuideMode {
+    use ticketd_core::ProjectWorkflowGuideMode::{Guide, Inherit, None as NoGuide};
+    match value {
+        Some(SyncValue::Text(raw)) if raw == "none" || raw.starts_with("trashed ") => NoGuide,
+        Some(SyncValue::Text(_)) => Guide,
+        _ => Inherit,
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct ConflictSummary {
     kind: SyncKind,
@@ -316,10 +325,14 @@ pub struct ConflictField {
     local: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     local_image_png: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    local_guide_mode: Option<ticketd_core::ProjectWorkflowGuideMode>,
     local_changed_at: Option<String>,
     remote: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     remote_image_png: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remote_guide_mode: Option<ticketd_core::ProjectWorkflowGuideMode>,
     remote_changed_at: Option<String>,
     remote_device: String,
     /// Names the other value shown; sent back with the choice made on it.
@@ -495,12 +508,15 @@ fn conflict(
                 };
                 let (local, local_image_png) = display(field.local.as_ref());
                 let (remote, remote_image_png) = display(field.remote.as_ref());
+                let is_project_guide = kind == SyncKind::Project && field.field == "workflow_guide";
                 ConflictField {
                     section: section(&record, &field.field),
                     local,
                     local_image_png,
                     remote,
                     remote_image_png,
+                    local_guide_mode: is_project_guide.then(|| project_guide_mode(field.local.as_ref())),
+                    remote_guide_mode: is_project_guide.then(|| project_guide_mode(field.remote.as_ref())),
                     local_changed_at: field.local_changed_at,
                     remote_changed_at: field.remote_changed_at,
                     remote_device: field

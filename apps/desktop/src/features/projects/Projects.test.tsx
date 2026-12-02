@@ -19,6 +19,29 @@ import { StatusLineRegion } from "@/components/ui/status-line";
 import { Projects } from "./Projects";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@/features/markdown/LazyMarkdownEditor", () => ({
+  LazyMarkdownEditor: ({
+    value,
+    onChange,
+    readOnly,
+  }: {
+    value: string;
+    onChange: (value: string) => void;
+    readOnly?: boolean;
+  }) => (
+    <textarea
+      aria-label="Your thought"
+      value={value}
+      readOnly={readOnly}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  ),
+}));
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 Element.prototype.scrollIntoView = () => {};
 
 afterEach(() => {
@@ -716,6 +739,17 @@ test("archived Project instructions remain inspectable in the expanded row", asy
         effective_guide: null,
         topics: [
           {
+            topic: "files",
+            document: {
+              id: "project-files",
+              heading: "Instructions for files",
+            },
+            instruction_mode: "append",
+            trashed: true,
+            first_line: "Keep originals",
+            workspace_has_instructions: false,
+          },
+          {
             topic: "tickets",
             document: {
               id: "project-tickets",
@@ -752,4 +786,77 @@ test("archived Project instructions remain inspectable in the expanded row", asy
     screen.getByRole("button", { name: "Open instructions for tickets" }),
   );
   expect(openDocument).toHaveBeenCalledWith("project-tickets");
+  expect(screen.getByText("In Trash.")).toBeTruthy();
+  expect(screen.getByText("Adds to Workspace")).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Open instructions for files" }),
+  );
+  expect(openDocument).toHaveBeenCalledWith("project-files");
+});
+
+test("a Project topic draft stays open when its row leaves the Active list", async () => {
+  const document = {
+    id: "project-tickets",
+    title: "Instructions for tickets",
+    heading: "Instructions for tickets",
+    project_id: project.id,
+    role: { kind: "instructions", topic: "tickets" },
+    instruction_mode: "append",
+    body: "Original text",
+    created_at: "2020-01-02T15:00:00Z",
+    updated_at: "2020-01-02T15:00:00Z",
+    trashed: false,
+  };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "show_document") return document;
+    if (command === "workspace_instructions")
+      return {
+        guides: [],
+        active_guide_id: null,
+        trashed_guide: null,
+        topics: [],
+      };
+    if (command === "project_instructions")
+      return {
+        project_id: project.id,
+        project_name: project.name,
+        archived: false,
+        guide_mode: "inherit",
+        guide_id: null,
+        trashed_guide: null,
+        effective_guide: null,
+        topics: [
+          {
+            topic: "tickets",
+            document,
+            instruction_mode: "append",
+            trashed: false,
+            first_line: document.body,
+            workspace_has_instructions: false,
+          },
+        ],
+      };
+    return [];
+  });
+  const { rerender } = render(<Projects {...props} />);
+  expand();
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Open instructions for tickets",
+    }),
+  );
+  const editor = await screen.findByRole("textbox", { name: "Your thought" });
+  fireEvent.change(editor, { target: { value: "Keep my unsaved draft" } });
+  const archivedProject = { ...project, archived: true };
+  rerender(<Projects {...props} projects={[archivedProject]} />);
+  await screen.findByText(
+    "Original is archived. Reactivate this Project to edit its instructions.",
+  );
+  expect(screen.getByRole("textbox", { name: "Your thought" })).toBe(editor);
+  expect(editor).toHaveProperty("value", "Keep my unsaved draft");
+  expect(editor).toHaveProperty("readOnly", true);
+
+  rerender(<Projects {...props} projects={[archivedProject]} archived />);
+  expect(screen.getByRole("textbox", { name: "Your thought" })).toBe(editor);
+  expect(editor).toHaveProperty("value", "Keep my unsaved draft");
 });

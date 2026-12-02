@@ -1318,9 +1318,44 @@ fn local_view(
             ticket_tags::align_pending_tag_aliases(connection, &mut applied, &mut local, &wanted)?;
             merge_records(Some(&applied), &local, &wanted).0
         }
+        (Some(applied), Some(wanted)) if kind == SyncKind::Project => {
+            let mut applied = Cow::Borrowed(applied);
+            if let Some(SyncValue::Text(value)) = applied.fields.get(PROJECT_GUIDE_FIELD)
+                && let Some(GuideSelection::Trashed(guide)) = GuideSelection::parse(value)
+                && wanted.fields.get(PROJECT_GUIDE_FIELD)
+                    == Some(&SyncValue::Text(guide.to_owned()))
+                && workflow_guide_trashed(connection, guide)? != Some(true)
+            {
+                // Restoring the Document drops the projected Trash marker. The
+                // pending selection still applies unless the person changed it.
+                applied
+                    .to_mut()
+                    .fields
+                    .insert(PROJECT_GUIDE_FIELD.into(), SyncValue::Text("none".into()));
+            }
+            merge_records(Some(&applied), &local, wanted).0
+        }
         (Some(applied), Some(wanted)) => merge_records(Some(applied), &local, wanted).0,
         _ => local,
     }))
+}
+
+pub(crate) fn cancel_waiting_project_guide(
+    connection: &Connection,
+    project_id: &str,
+) -> Result<(), Error> {
+    let mut waiting = stored(connection, SyncKind::Project, project_id)?;
+    if let (Some(wanted), Some(applied)) = (&mut waiting.wanted, &mut waiting.applied)
+        && wanted.fields.get(PROJECT_GUIDE_FIELD) != applied.fields.get(PROJECT_GUIDE_FIELD)
+    {
+        // This explicit choice replaces the waiting guide. Keep any unrelated
+        // fields that are still waiting.
+        wanted.fields.remove(PROJECT_GUIDE_FIELD);
+        applied.fields.remove(PROJECT_GUIDE_FIELD);
+        store(connection, SyncKind::Project, project_id, &waiting)?;
+        mark_dirty(connection, RecordKind::Project, project_id)?;
+    }
+    Ok(())
 }
 
 fn conflict_value<'a>(record: &'a SyncRecord, field: &str) -> Option<Cow<'a, SyncValue>> {
@@ -2770,6 +2805,11 @@ impl Workspace {
         let mut stored = stored(&self.connection, kind, id)?;
         let mut record = local_view(&self.connection, kind, id, &stored)?
             .ok_or_else(|| Error::NotFound(format!("{} {id}", name(kind))))?;
+        if kind == SyncKind::Document
+            && let Some(project_id) = self.show_document(id)?.project_id
+        {
+            crate::projects::ensure_active(&self.connection, &project_id)?;
+        }
         let local_grant = unrestricted_harness(&record.fields).map(str::to_owned);
         let mut remote_grant = None;
         for resolution in resolutions {
@@ -2779,6 +2819,9 @@ impl Workspace {
                 .find(|field| field.field == resolution.field)
                 .filter(|field| field.detected_at == resolution.detected_at)
                 .ok_or(Error::SyncReviewChanged)?;
+            if kind == SyncKind::Project && field.field == PROJECT_GUIDE_FIELD {
+                crate::projects::ensure_active(&self.connection, id)?;
+            }
             match &resolution.choice {
                 SyncChoice::Local if kind == SyncKind::TicketTagLayout => {
                     set_at(&mut record, &field.field, field.local.clone());
@@ -2816,6 +2859,13 @@ impl Workspace {
         }
         if kind == SyncKind::Document {
             reconcile_document_scope(&mut record.fields);
+            if let Some(SyncValue::Text(project_id)) = record.fields.get("project") {
+                match crate::projects::ensure_active(&self.connection, project_id) {
+                    // A remotely chosen scope can still be waiting for its Project file.
+                    Ok(_) | Err(Error::ProjectNotFound(_)) => {}
+                    Err(error) => return Err(error),
+                }
+            }
         }
         // Per-field conflicts left by an older reader can combine permission
         // flags from different desktops. An unrestricted grant needs one owner.

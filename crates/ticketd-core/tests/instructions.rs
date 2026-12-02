@@ -1082,6 +1082,7 @@ fn project_topic_instructions_enforce_scoped_uniqueness_fixed_titles_modes_and_g
                     project_id: alpha.id.clone(),
                     topic: InstructionTopic::Tickets,
                     mode: InstructionMode::Append,
+                    expected_document_id: None,
                 },
             )
             .unwrap(),
@@ -1178,6 +1179,7 @@ fn project_topic_instructions_enforce_scoped_uniqueness_fixed_titles_modes_and_g
             project_id: alpha.id.clone(),
             topic: InstructionTopic::Tickets,
             mode: InstructionMode::Replace,
+            expected_document_id: None,
         },
         WriteRequest::ChooseProjectWorkflowGuide {
             project_id: alpha.id.clone(),
@@ -1739,23 +1741,27 @@ fn folder_resolution_covers_managed_worktrees_and_registered_checkouts_and_exclu
     // Resolves from registered checkout, nested subdir, managed worktree root, and worktree subdir.
     assert_eq!(
         workspace
-            .resolve_project(&checkout_sub)
+            .resolve_instruction_project(&checkout_sub)
             .unwrap()
             .map(|p| p.id),
         Some(alpha.id.clone())
     );
     assert_eq!(
-        workspace.resolve_project(&wt.path).unwrap().map(|p| p.id),
+        workspace
+            .resolve_instruction_project(&wt.path)
+            .unwrap()
+            .map(|p| p.id),
         Some(alpha.id.clone())
     );
     assert_eq!(
-        workspace.resolve_project(&wt_sub).unwrap().map(|p| p.id),
+        workspace
+            .resolve_instruction_project(&wt_sub)
+            .unwrap()
+            .map(|p| p.id),
         Some(alpha.id.clone())
     );
-    assert_eq!(
-        workspace.project_for_folder(&wt_sub).unwrap().map(|p| p.id),
-        Some(alpha.id.clone())
-    );
+    assert_eq!(workspace.project_for_folder(&wt_sub).unwrap(), None);
+    assert_eq!(workspace.resolve_project(&wt_sub).unwrap(), None);
 
     // Overlapping active checkouts return AmbiguousProject.
     let parent_repo = dir.path().join("parent");
@@ -1768,21 +1774,35 @@ fn folder_resolution_covers_managed_worktrees_and_registered_checkouts_and_exclu
         .create_project("Child", child_repo.to_str().unwrap())
         .unwrap();
     assert!(matches!(
-        workspace.resolve_project(&child_repo),
+        workspace.resolve_instruction_project(&child_repo),
         Err(Error::AmbiguousProject(_))
     ));
 
     // Archived Project is excluded from both checkout and managed worktree resolution.
     workspace.set_project_archived(&alpha.id, true).unwrap();
-    assert_eq!(workspace.resolve_project(&checkout_sub).unwrap(), None);
-    assert_eq!(workspace.resolve_project(&wt.path).unwrap(), None);
-    assert_eq!(workspace.resolve_project(&wt_sub).unwrap(), None);
+    assert_eq!(
+        workspace
+            .resolve_instruction_project(&checkout_sub)
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        workspace.resolve_instruction_project(&wt.path).unwrap(),
+        None
+    );
+    assert_eq!(
+        workspace.resolve_instruction_project(&wt_sub).unwrap(),
+        None
+    );
     assert_eq!(workspace.project_for_folder(&wt_sub).unwrap(), None);
 
     // Reactivating restores worktree resolution.
     workspace.set_project_archived(&alpha.id, false).unwrap();
     assert_eq!(
-        workspace.resolve_project(&wt.path).unwrap().map(|p| p.id),
+        workspace
+            .resolve_instruction_project(&wt.path)
+            .unwrap()
+            .map(|p| p.id),
         Some(alpha.id.clone())
     );
 
@@ -1794,7 +1814,10 @@ fn folder_resolution_covers_managed_worktrees_and_registered_checkouts_and_exclu
         .remove_managed_worktree(wt.id, preview.review.as_deref().unwrap(), true)
         .unwrap();
     std::fs::create_dir_all(&wt.path).unwrap();
-    assert_eq!(workspace.resolve_project(&wt.path).unwrap(), None);
+    assert_eq!(
+        workspace.resolve_instruction_project(&wt.path).unwrap(),
+        None
+    );
     assert_eq!(workspace.project_for_folder(&wt.path).unwrap(), None);
 }
 
@@ -1914,7 +1937,7 @@ fn chat_project_resolution_and_workflow_guide_freezing_follow_priority_order() {
         Some(alpha.id.clone())
     );
     let wt_preview = workspace
-        .preview_chat_workflow_guide(Some(&wt.path), Some(wt.id), &wt_links)
+        .preview_chat_workflow_guide(Some(&wt.path), Some(wt.id), false, &wt_links)
         .unwrap();
     assert_eq!(
         wt_preview.effective.guide.as_ref().map(|g| g.id.as_str()),
@@ -1995,7 +2018,7 @@ fn chat_project_resolution_and_workflow_guide_freezing_follow_priority_order() {
 
     // 2. Registered checkout with explicit Project `None` freezes absence even when Workspace has a guide.
     let beta_preview = workspace
-        .preview_chat_workflow_guide(Some(&beta_repo), None, &[])
+        .preview_chat_workflow_guide(Some(&beta_repo), None, false, &[])
         .unwrap();
     assert_eq!(beta_preview.effective.guide, None);
     assert_eq!(
@@ -2136,7 +2159,7 @@ fn chat_project_resolution_and_workflow_guide_freezing_follow_priority_order() {
         None
     );
     let multi_preview = workspace
-        .preview_chat_workflow_guide(Some(&scratch), None, &multi_links)
+        .preview_chat_workflow_guide(Some(&scratch), None, false, &multi_links)
         .unwrap();
     assert_eq!(
         multi_preview

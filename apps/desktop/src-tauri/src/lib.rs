@@ -34,6 +34,9 @@ mod usage_scheduler;
 mod wake;
 mod webview_report;
 mod workspace_session;
+#[cfg(test)]
+#[path = "../../../../crates/ticketd-core/tests/support/worktree_git.rs"]
+mod worktree_git;
 mod worktree_storage_commands;
 
 use ticketd_core::{

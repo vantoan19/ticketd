@@ -145,7 +145,7 @@ pub fn run(
     let project_id = match args.project {
         explicit @ Some(_) => explicit,
         None if args.workspace => None,
-        None => match workspace.resolve_project(&std::env::current_dir()?) {
+        None => match workspace.resolve_instruction_project(&std::env::current_dir()?) {
             Ok(project) => project.map(|project| project.id),
             Err(Error::AmbiguousProject(projects)) => {
                 return Err(format!(
@@ -246,6 +246,7 @@ fn write(
                 project_id: project,
                 topic,
                 mode,
+                expected_document_id: None,
             },
         ),
     };
