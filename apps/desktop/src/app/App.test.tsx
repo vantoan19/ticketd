@@ -13113,7 +13113,12 @@ test("workspace failure defers the band while editing, recovers through its head
   );
 });
 
-test("deferred workspace notices share a pending protected Retry across pane headers", async () => {
+test("deferred workspace notices share a pending protected Retry across pane headers", async ({
+  onTestFinished,
+}) => {
+  // The counts spy measures Retry calls. Background refreshes also read counts.
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
   const tickets = paletteTickets();
   bridge.invoke.mockImplementation((command: string, args) =>
     command === "find_tickets"
