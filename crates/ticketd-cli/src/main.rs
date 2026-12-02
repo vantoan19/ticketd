@@ -488,7 +488,7 @@ enum Command {
         file: Option<String>,
     },
     /// Export portable Markdown, referenced files and manifest into a fresh folder; inspect JSON status for omissions
-    #[command(group(clap::ArgGroup::new("content").required(true).multiple(false).args(["ticket", "document", "markdown_file"])))]
+    #[command(group(clap::ArgGroup::new("content").required(true).multiple(false).args(["ticket", "document", "markdown_file", "instructions"])))]
     ExportMarkdown {
         /// Export this ticket (reference) with its Activities
         #[arg(long)]
@@ -499,6 +499,9 @@ enum Command {
         /// Export selected/current Markdown from a file (- reads stdin)
         #[arg(long)]
         markdown_file: Option<String>,
+        /// Export saved Workspace and Project instructions and frozen Chat guide choices
+        #[arg(long)]
+        instructions: bool,
         /// Existing parent folder; a new ticketd-export-* directory is created
         #[arg(long)]
         output: String,
@@ -2123,14 +2126,15 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             ticket,
             document,
             markdown_file,
+            instructions,
             output,
         } => {
-            let source = match (ticket, document, markdown_file) {
-                (Some(reference), None, None) => {
+            let source = match (ticket, document, markdown_file, instructions) {
+                (Some(reference), None, None, false) => {
                     ticketd_core::MarkdownExportSource::Ticket { reference }
                 }
-                (None, Some(id), None) => ticketd_core::MarkdownExportSource::Document { id },
-                (None, None, Some(path)) => {
+                (None, Some(id), None, false) => ticketd_core::MarkdownExportSource::Document { id },
+                (None, None, Some(path), false) => {
                     let body = if path == "-" {
                         let mut body = String::new();
                         std::io::stdin().read_to_string(&mut body)?;
@@ -2146,9 +2150,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     };
                     ticketd_core::MarkdownExportSource::Markdown { body }
                 }
+                (None, None, None, true) => ticketd_core::MarkdownExportSource::Instructions,
                 _ => {
                     return Err(
-                        "select exactly one of --ticket, --document or --markdown-file".into(),
+                        "select exactly one of --ticket, --document, --markdown-file or --instructions".into(),
                     );
                 }
             };

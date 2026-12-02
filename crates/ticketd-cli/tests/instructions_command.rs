@@ -63,6 +63,160 @@ fn write_instructions(
 }
 
 #[test]
+fn portable_instructions_export_keeps_project_choices_and_frozen_chat_guides() {
+    use ticketd_core::{ChatSubmissionIntent, NewChat, ProjectWorkflowGuideChoice};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    let checkout = directory.path().join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    let mut workspace = Workspace::open(&path).unwrap();
+    let project = workspace
+        .create_project("Website", checkout.to_str().unwrap())
+        .unwrap();
+    let guide = write_instructions(
+        &mut workspace,
+        WriteRequest::CreateWorkflowGuide,
+        DocumentPatch {
+            title: Some(Some("Website workflow".into())),
+            body: Some("Original guide.\n\n- Run smoke tests.".into()),
+            ..Default::default()
+        },
+    );
+    let topic = workspace
+        .create_project_topic_instructions(
+            &project.id,
+            InstructionTopic::Files,
+            "Save release screenshots.",
+            InstructionMode::Replace,
+        )
+        .unwrap();
+    let new_chat = || NewChat {
+        title: None,
+        harness: "codex".into(),
+        execution_folder: checkout.to_str().unwrap().into(),
+        folder_managed: false,
+        links: vec![],
+    };
+    let make_chat = |workspace: &mut Workspace| {
+        let chat = workspace.create_chat(None, new_chat()).unwrap();
+        let input = workspace
+            .save_chat_input(None, &chat.id, "A private conversation.")
+            .unwrap();
+        workspace
+            .record_chat_submission(&chat.id, &input.id, &chat.id, ChatSubmissionIntent::NewTurn)
+            .unwrap();
+        chat.id
+    };
+    workspace
+        .choose_project_workflow_guide(&project.id, &ProjectWorkflowGuideChoice::None)
+        .unwrap();
+    let no_guide = make_chat(&mut workspace);
+    workspace
+        .choose_project_workflow_guide(
+            &project.id,
+            &ProjectWorkflowGuideChoice::Guide(guide.id.clone()),
+        )
+        .unwrap();
+    let with_guide = make_chat(&mut workspace);
+    workspace
+        .change_document(
+            &guide.id,
+            DocumentPatch {
+                body: Some("Updated guide.".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    workspace.set_document_trashed(&guide.id, true).unwrap();
+    workspace.set_document_trashed(&topic.id, true).unwrap();
+    workspace.set_project_archived(&project.id, true).unwrap();
+    let workspace_absence = make_chat(&mut workspace);
+    let pending = workspace.create_chat(None, new_chat()).unwrap();
+    let ordinary = workspace
+        .create_document(None, "An unrelated Document.")
+        .unwrap();
+    drop(workspace);
+
+    let output = directory.path().to_str().unwrap();
+    let result: Value = serde_json::from_str(&run(
+        &path,
+        &["export-markdown", "--instructions", "--output", output],
+    ))
+    .unwrap();
+    assert_eq!(result["status"], "complete");
+    let bundle = Path::new(result["directory"].as_str().unwrap());
+    let manifest = std::fs::read_to_string(bundle.join("manifest.json")).unwrap();
+    let saved: Value = serde_json::from_str(&manifest).unwrap();
+    assert_eq!(saved["directory"], ".");
+    let records = &saved["instructions"];
+    let scope = &records["projects"][0];
+    assert_eq!(scope["id"], project.id);
+    assert_eq!(scope["archived"], true);
+    assert_eq!(scope["workflow_guide_mode"], "none");
+    assert_eq!(scope["trashed_workflow_guide_id"], guide.id);
+    let instructions = records["documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|record| record["id"] == topic.id)
+        .unwrap();
+    assert_eq!(instructions["project_id"], project.id);
+    assert_eq!(instructions["instruction_mode"], "replace");
+    assert_eq!(instructions["role"], "files");
+    assert_eq!(instructions["trashed"], true);
+    assert_eq!(instructions["body"], "Save release screenshots.");
+    let chats = records["chats"].as_array().unwrap();
+    assert_eq!(chats.len(), 3);
+    assert!(chats.iter().all(|chat| chat["id"] != pending.id));
+    let frozen = &chats.iter().find(|chat| chat["id"] == with_guide).unwrap()["workflow_guide"];
+    assert_eq!(frozen["markdown"], "Original guide.\n\n- Run smoke tests.");
+    assert_eq!(frozen["project_id"], project.id);
+    let absence = &chats.iter().find(|chat| chat["id"] == no_guide).unwrap()["workflow_guide"];
+    assert_eq!(absence["kind"], "project_none");
+    assert_eq!(absence["project_id"], project.id);
+    let absence = chats
+        .iter()
+        .find(|chat| chat["id"] == workspace_absence)
+        .unwrap();
+    assert_eq!(absence.get("workflow_guide"), Some(&Value::Null));
+
+    let markdown = std::fs::read_to_string(bundle.join("content.md")).unwrap();
+    for expected in [
+        "Website",
+        "Updated guide.",
+        "Original guide.",
+        "Save release screenshots.",
+    ] {
+        assert!(markdown.contains(expected), "{markdown}");
+    }
+    for private in [
+        "A private conversation.",
+        "An unrelated Document.",
+        &ordinary.id,
+        checkout.to_str().unwrap(),
+    ] {
+        assert!(!manifest.contains(private));
+        assert!(!markdown.contains(private));
+    }
+    assert!(
+        !invoke(
+            &path,
+            &[
+                "export-markdown",
+                "--instructions",
+                "--ticket",
+                "T-KQ1",
+                "--output",
+                output
+            ],
+        )
+        .status
+        .success()
+    );
+}
+
+#[test]
 fn the_overview_prints_the_guide_then_the_topics_agents_can_read() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");

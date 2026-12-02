@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Attachment, AttachmentKind, DocumentRole, Error, InstructionMode, InstructionTopic,
-    TagCollection, Workspace, attachments, scoped_tags,
+    TagCollection, Workspace, attachments, instruction_export::InstructionExport, scoped_tags,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -27,6 +27,7 @@ pub enum MarkdownExportSource {
     Ticket {
         reference: String,
     },
+    Instructions,
     /// Current editor content or selected Markdown, independent of a save.
     Markdown {
         body: String,
@@ -89,6 +90,14 @@ pub struct MarkdownExport {
     pub instruction_mode: Option<InstructionMode>,
 }
 
+#[derive(Serialize)]
+struct MarkdownManifest {
+    #[serde(flatten)]
+    export: MarkdownExport,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instructions: Option<InstructionExport>,
+}
+
 /// A Document's summary as the first paragraph of its export, after a leading `# ` heading.
 fn with_summary(body: &str, summary: Option<&str>) -> String {
     let Some(summary) = summary else {
@@ -141,6 +150,7 @@ impl Workspace {
         // Use the same file-lock-before-SQLite order as backup and upload recovery.
         let _files = self.attachment_backup_lock()?;
         let tx = self.connection.unchecked_transaction()?;
+        let mut instructions = None;
         let (mut body, direct, document) = match source {
             MarkdownExportSource::Markdown { body } => (body, Vec::new(), None),
             MarkdownExportSource::Selection { body, context } => (
@@ -164,6 +174,12 @@ impl Workspace {
                     .query_map([&ticket.id], |row| row.get::<_, String>(0))?
                     .collect::<Result<Vec<_>, _>>()?;
                 (ticket_markdown(&ticket), ids, None)
+            }
+            MarkdownExportSource::Instructions => {
+                let export = InstructionExport::read(&tx)?;
+                let body = export.markdown();
+                instructions = Some(export);
+                (body, Vec::new(), None)
             }
         };
         let document_tags = document
@@ -340,9 +356,12 @@ impl Workspace {
             instruction_mode,
         };
         write_synced(&stage.path().join("content.md"), body.as_bytes())?;
-        let manifest = MarkdownExport {
-            directory: PathBuf::from("."),
-            ..result.clone()
+        let manifest = MarkdownManifest {
+            export: MarkdownExport {
+                directory: PathBuf::from("."),
+                ..result.clone()
+            },
+            instructions,
         };
         write_synced(
             &stage.path().join("manifest.json"),
@@ -485,7 +504,7 @@ fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), Error> {
 }
 
 /// Plain metadata must not introduce authored references, formatting or active HTML.
-fn markdown_text(text: &str) -> String {
+pub(crate) fn markdown_text(text: &str) -> String {
     let mut output = String::new();
     for c in text.chars() {
         if c.is_ascii_punctuation() {

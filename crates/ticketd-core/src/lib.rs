@@ -64,6 +64,7 @@ pub use pull_requests::{
 mod failure;
 pub use failure::FailureKind;
 mod export;
+mod instruction_export;
 mod portable_export;
 pub use portable_export::{
     ExportAttachment, ExportAttachmentKind, ExportStatus, MarkdownExport, MarkdownExportSource,
