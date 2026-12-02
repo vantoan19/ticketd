@@ -503,6 +503,17 @@ impl Session {
             _ => {}
         }
         let Some(prompt) = self.prompt.as_mut() else {
+            // A pending `ask_question` can finish between prompts; retire its tracked ID so a
+            // later ordinary tool call reusing that ID is never swallowed.
+            if let acp::SessionUpdate::ToolCallUpdate(update) = update
+                && child_of(&update.tool_call_id).is_none()
+                && matches!(
+                    update.fields.status,
+                    Some(acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed)
+                )
+            {
+                self.question_tools.remove(&update.tool_call_id);
+            }
             return Vec::new();
         };
         let mut events = Vec::new();
@@ -553,6 +564,7 @@ impl Session {
                 } else {
                     // A sub-agent's call is not the main agent's: its words go on through it.
                     if child_of(&tool.tool_call_id).is_none() {
+                        self.question_tools.remove(&tool.tool_call_id);
                         prompt.flush_message(&mut events);
                         prompt.flush_thought(&mut events);
                     }
@@ -570,10 +582,11 @@ impl Session {
                 }
             }
             acp::SessionUpdate::ToolCallUpdate(update) => {
-                if child_of(&update.tool_call_id).is_none()
+                let is_question = child_of(&update.tool_call_id).is_none()
                     && (update.fields.name.as_deref() == Some(QUESTION_TOOL)
-                        || self.question_tools.contains(&update.tool_call_id))
-                {
+                        || (update.fields.name.is_none()
+                            && self.question_tools.contains(&update.tool_call_id)));
+                if is_question {
                     if matches!(
                         update.fields.status,
                         Some(acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed)
@@ -586,6 +599,7 @@ impl Session {
                     }
                 } else {
                     if child_of(&update.tool_call_id).is_none() {
+                        self.question_tools.remove(&update.tool_call_id);
                         prompt.flush_thought(&mut events);
                     }
                     prompt.tool_update(update, &mut events);

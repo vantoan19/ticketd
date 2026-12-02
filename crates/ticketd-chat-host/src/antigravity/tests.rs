@@ -3011,3 +3011,88 @@ fn stored_ask_question_tool_reads_as_no_steps() {
     );
     assert!(steps.is_empty(), "expected no steps, got {steps:?}");
 }
+
+#[tokio::test]
+async fn ordinary_tool_reusing_a_prior_ask_question_id_keeps_its_completion_updates() {
+    let (mut peer, mut opened) = open(PROMPT, SessionStart::New, settings::OWN).await;
+    let update = |update| {
+        json!({
+            "jsonrpc": "2.0", "method": "session/update",
+            "params": {"sessionId": "session-1", "update": update}
+        })
+    };
+
+    // Turn 1 leaves `call_reused` tracked as `ask_question` when the turn ends.
+    assert_eq!(
+        opened.runtime.submit(start_turn("reuse-1")).await,
+        DispatchOutcome::Written
+    );
+    let first_prompt = peer.written().await;
+    send(
+        &mut peer,
+        &update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_reused",
+            "name": "ask_question",
+            "status": "in_progress",
+            "kind": "other",
+            "title": "Run ask_question"
+        })),
+    )
+    .await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": first_prompt["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+    let (outcome, _) = prompt_end(&mut opened.events, "reuse-1").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+
+    // Turn 2 reuses `call_reused` for an ordinary tool call whose completion update omits `name`.
+    assert_eq!(
+        opened.runtime.submit(start_turn("reuse-2")).await,
+        DispatchOutcome::Written
+    );
+    let second_prompt = peer.written().await;
+    send(
+        &mut peer,
+        &update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_reused",
+            "name": "run_command",
+            "status": "in_progress",
+            "kind": "execute",
+            "title": "Run cargo test"
+        })),
+    )
+    .await;
+    send(
+        &mut peer,
+        &update(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_reused",
+            "status": "completed"
+        })),
+    )
+    .await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc": "2.0", "id": second_prompt["id"], "result": {"stopReason": "end_turn"}}),
+    )
+    .await;
+
+    let (outcome, events) = prompt_end(&mut opened.events, "reuse-2").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+    assert!(
+        events.iter().any(|kind| matches!(
+            kind,
+            EventKind::ToolUpdated {
+                item,
+                status: crate::ToolStatus::Succeeded,
+                ..
+            } if item.0 == "call_reused"
+        )),
+        "ordinary tool reusing an ask_question ID lost its completion update: {events:?}"
+    );
+    opened.runtime.close().await;
+}
