@@ -60,9 +60,9 @@ Pass `-` as the file to read stdin. If the target or revision changed, re-read
 and reconcile before retrying.
 
 - Create a Project topic with `ticketd instructions create --topic TOPIC
-  --project PROJECT_ID --body-file PATH`. Its default mode is `append`.
+--project PROJECT_ID --body-file PATH`. Its default mode is `append`.
 - Change a Project topic's mode with `ticketd instructions mode --topic TOPIC
-  --project PROJECT_ID --mode MODE`.
+--project PROJECT_ID --mode MODE`.
 - Set a Project's guide with `ticketd instructions set-guide --project PROJECT_ID`
   and one of `--inherit`, `--guide DOCUMENT_ID`, or `--no-guide`.
 
