@@ -437,7 +437,7 @@ enum DocumentCommand {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Read or edit workspace instructions
+    /// Read or change Workspace and Project instructions
     #[command(args_conflicts_with_subcommands = true)]
     Instructions(instructions::Arguments),
     /// Manage workspace file snapshots without the desktop running
