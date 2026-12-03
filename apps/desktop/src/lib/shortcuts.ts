@@ -176,6 +176,7 @@ export const SHORTCUTS = [
         "Zoom a PDF or picture in, out, or to fit",
       ],
       ["attachments-find", [["Mod", "F"], ["/"]], "Find in a log or text file"],
+      ["attachments-html-find", [["Mod", "F"]], "Find in an HTML preview"],
       ["attachments-wrap", [["W"]], "Wrap or unwrap the lines of a log"],
       ["attachments-back", [["Esc"]], "Back to Files"],
     ] as const

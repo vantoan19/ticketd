@@ -206,6 +206,33 @@ fn preview_uses_stored_content_and_workspace_identity_without_trusting_the_filen
 }
 
 #[test]
+fn checked_pdf_and_raster_bytes_take_precedence_over_web_preview_suffixes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let identity = workspace.attachment_workspace_id().unwrap();
+    for filename in ["report.html", "report.zip"] {
+        let pdf = b"%PDF-1.7\n";
+        let file = workspace
+            .import_attachment_bytes("PDF", filename, pdf, |_, _| true)
+            .unwrap();
+        let preview = workspace.attachment_preview(&identity, &file.id).unwrap();
+        assert!(preview.pdf, "{filename}");
+        assert!(!preview.html);
+        assert!(preview.html_bundle.is_none());
+        assert_eq!(workspace.attachment_pdf(&identity, &file.id).unwrap(), pdf);
+        assert!(workspace.attachment_media(&identity, &file.id).is_err());
+
+        let image = workspace
+            .import_attachment_bytes("PNG", filename, PNG, |_, _| true)
+            .unwrap();
+        let preview = workspace.attachment_preview(&identity, &image.id).unwrap();
+        assert_eq!(preview.media_type.as_deref(), Some("image/png"));
+        let mut media = workspace.attachment_media(&identity, &image.id).unwrap();
+        assert_eq!(media.read(0, media.len()).unwrap(), PNG);
+    }
+}
+
+#[test]
 fn missing_and_incomplete_bytes_keep_metadata_and_retry_observes_restoration() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();

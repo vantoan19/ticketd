@@ -90,10 +90,7 @@ function openHtmlFindShortcut(
         "[data-html-page-picker], [role='listbox'], [role='menu']",
       )
     ) &&
-    (event.metaKey || event.ctrlKey) &&
-    !event.altKey &&
-    !event.shiftKey &&
-    event.key.toLowerCase() === "f"
+    matchesShortcut(event, "attachments-html-find")
   ) {
     event.preventDefault();
     commands.open();

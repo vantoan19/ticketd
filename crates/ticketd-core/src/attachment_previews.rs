@@ -235,26 +235,38 @@ impl Workspace {
             Err(error) => (error.status, None, Some(error.message)),
         };
         let can_open = self.attachment_open_target(id).is_ok();
+        let is_pdf = status == PreviewStatus::Unsupported
+            && attachment.kind == AttachmentKind::LocalSnapshot
+            && self.is_pdf(&attachment);
+        let pdf_too_large = pdf
+            && attachment
+                .size_bytes
+                .is_some_and(|size| size > PDF_PREVIEW_BYTES);
+        if pdf_too_large {
+            status = PreviewStatus::TooLarge;
+            message = Some(
+                "This PDF is larger than the 32 MiB preview limit. Open it in its app.".into(),
+            );
+        }
         let local_zip = attachment.kind == AttachmentKind::LocalSnapshot
             && is_zip_name(&attachment.original_filename);
-        let html_bundle = if local_zip
-            && !static_only
-            && matches!(status, PreviewStatus::Unsupported | PreviewStatus::TooLarge)
-        {
-            match self.open_html_bundle(&attachment) {
-                Ok(bundle) => bundle.preview(),
-                Err(failure) => {
-                    status = failure.status;
-                    message = Some(failure.message);
-                    None
+        let html_bundle =
+            if local_zip && !is_pdf && !static_only && status == PreviewStatus::Unsupported {
+                match self.open_html_bundle(&attachment) {
+                    Ok(bundle) => bundle.preview(),
+                    Err(failure) => {
+                        status = failure.status;
+                        message = Some(failure.message);
+                        None
+                    }
                 }
-            }
-        } else {
-            None
-        };
+            } else {
+                None
+            };
         // A log over the media limit is still a text file: its end shows, so it gets the
         // text check too. Anything else that is too large stays too large.
         let text_excerpt = if !local_zip
+            && !is_pdf
             && matches!(status, PreviewStatus::Unsupported | PreviewStatus::TooLarge)
             && attachment.kind == AttachmentKind::LocalSnapshot
         {
@@ -273,6 +285,7 @@ impl Workspace {
         };
         let mut html = false;
         if status == PreviewStatus::Unsupported
+            && !is_pdf
             && attachment.kind == AttachmentKind::LocalSnapshot
             && is_html_name(&attachment.original_filename)
         {
@@ -288,25 +301,6 @@ impl Workspace {
                     || self
                         .read_html_snapshot(&attachment, html_limit, html_limit_message)
                         .is_ok_and(|bytes| std::str::from_utf8(&bytes).is_ok());
-            }
-        }
-        let mut pdf = false;
-        if status == PreviewStatus::Unsupported
-            && !html
-            && !local_zip
-            && attachment.kind == AttachmentKind::LocalSnapshot
-            && self.is_pdf(&attachment)
-        {
-            if attachment
-                .size_bytes
-                .is_some_and(|size| size > PDF_PREVIEW_BYTES)
-            {
-                status = PreviewStatus::TooLarge;
-                message = Some(
-                    "This PDF is larger than the 32 MiB preview limit. Open it in its app.".into(),
-                );
-            } else {
-                pdf = true;
             }
         }
         let text = (status == PreviewStatus::Unsupported && !html && text_excerpt.is_some())
@@ -553,28 +547,20 @@ impl Workspace {
                 "This file exceeds the 100 MiB preview limit. Export it or open it explicitly.",
             ));
         }
-        if is_html_name(&attachment.original_filename) {
-            return Err(SnapshotFailure::new(
-                PreviewStatus::Unsupported,
-                "HTML reports are not passive media.",
-            ));
-        }
-        if is_zip_name(&attachment.original_filename) {
-            return Err(SnapshotFailure::new(
-                PreviewStatus::Unsupported,
-                "Use the Attachment viewer to preview ZIP archives.",
-            ));
-        }
         let mut header = Vec::new();
         file.by_ref()
             .take(64 * 1024)
             .read_to_end(&mut header)
             .map_err(snapshot_io)?;
         let media_type = classify(&header).ok_or_else(|| {
-            SnapshotFailure::new(
-                PreviewStatus::Unsupported,
-                "Preview unavailable for this format. Export the file or open it explicitly.",
-            )
+            let message = if is_html_name(&attachment.original_filename) {
+                "HTML reports are not passive media."
+            } else if is_zip_name(&attachment.original_filename) {
+                "Use the Attachment viewer to preview ZIP archives."
+            } else {
+                "Preview unavailable for this format. Export the file or open it explicitly."
+            };
+            SnapshotFailure::new(PreviewStatus::Unsupported, message)
         })?;
         if media_type.starts_with("image/") {
             let dimensions = image_dimensions(&header, media_type);
@@ -621,6 +607,13 @@ fn text_excerpt_of(file: &File) -> Result<Option<TextExcerpt>, Error> {
 /// A PDF version header (`%PDF-1.7`) within the first kilobyte, which is where readers look
 /// for it. The bare token is not enough: a log that quotes `%PDF-` is still text.
 fn has_pdf_marker(bytes: &[u8]) -> bool {
+    // Stored ZIP entries can include a PDF marker near the start of the archive.
+    if matches!(
+        bytes.get(..4),
+        Some(b"PK\x03\x04" | b"PK\x05\x06" | b"PK\x07\x08")
+    ) {
+        return false;
+    }
     let window = &bytes[..bytes.len().min(PDF_MARKER_WINDOW + PDF_HEADER_BYTES)];
     window.windows(PDF_HEADER_BYTES).any(|w| {
         w.starts_with(b"%PDF-") && w[5].is_ascii_digit() && w[6] == b'.' && w[7].is_ascii_digit()

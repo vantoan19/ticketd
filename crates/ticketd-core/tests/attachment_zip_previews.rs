@@ -23,6 +23,10 @@ fn a_zip_bundle_exposes_its_root_page_and_relatively_addressed_assets() {
     let bytes = archive(&[
         ("00-summary.htm", HTML),
         ("index.html", HTML),
+        (
+            "reference-%PDF-1.7.txt",
+            b"a PDF marker in a ZIP entry name",
+        ),
         ("site.css", CSS),
     ])
     .unwrap();
@@ -45,6 +49,7 @@ fn a_zip_bundle_exposes_its_root_page_and_relatively_addressed_assets() {
     assert_eq!(style.media_type, "text/css; charset=utf-8");
     assert_eq!(style.bytes, CSS);
     assert!(workspace.attachment_media(&identity, &file.id).is_err());
+    assert!(workspace.attachment_pdf(&identity, &file.id).is_err());
     assert!(workspace.attachment_html(&identity, &file.id).is_err());
 }
 
@@ -61,6 +66,8 @@ fn bundle_layouts_preserve_relative_paths_and_choose_a_deterministic_page() {
                 ("wrap/canvas.dc.html", b"<x-dc>"),
                 ("__MACOSX/archive.html", HTML),
                 (".DS_Store", b"ignored"),
+                ("._wrap", b"ignored"),
+                ("wrap/._index.htm", b"ignored"),
             ])
             .unwrap(),
             "index.htm",

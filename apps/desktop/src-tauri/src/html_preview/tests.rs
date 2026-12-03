@@ -235,6 +235,72 @@ async fn a_zip_preview_routes_a_page_and_its_relative_assets_under_one_capabilit
     host.shutdown();
 }
 
+#[tokio::test]
+async fn unreadable_zip_pages_get_recovery_documents_under_a_live_capability() {
+    use std::io::{Cursor, Write};
+    use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    let identity = workspace.attachment_workspace_id().unwrap();
+    let broken_crc = b"CRC fixture marker";
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, bytes) in [
+        ("index.html", b"\xff".as_slice()),
+        ("linked.html", broken_crc.as_slice()),
+        ("readable.html", SECOND),
+    ] {
+        writer
+            .start_file(
+                name,
+                SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+            )
+            .unwrap();
+        writer.write_all(bytes).unwrap();
+    }
+    let mut archive = writer.finish().unwrap().into_inner();
+    let payload = archive
+        .windows(broken_crc.len())
+        .position(|bytes| bytes == broken_crc)
+        .unwrap();
+    archive[payload] = b'X';
+    let bundle = workspace
+        .import_attachment_bytes("bundle", "bundle.zip", &archive, |_, _| true)
+        .unwrap();
+    drop(workspace);
+
+    let host = PreviewHost::default();
+    let session = open_attachment(&host, &db, &identity, bundle.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        session.pages,
+        ["index.html", "linked.html", "readable.html"]
+    );
+    let path = |entry: &str| format!("/p/{}/{entry}", session.token);
+    for name in ["index.html", "linked.html"] {
+        let (headers, body) = fetch(&session, "GET", &path(name), "").await;
+        assert!(headers.starts_with("HTTP/1.1 422"), "{headers}");
+        assert!(headers.contains("Content-Type: text/html; charset=utf-8"));
+        assert!(headers.contains("Content-Security-Policy: default-src 'none';"));
+        let body = String::from_utf8(body).unwrap();
+        assert!(body.contains(&session.nonce));
+        assert!(body.contains("\"page-failed\""));
+        assert!(!body.contains("fixture marker"));
+    }
+    let (headers, body) = fetch(&session, "GET", &path("readable.html"), "").await;
+    assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+    assert!(body.ends_with(SECOND));
+    let (headers, body) = fetch(&session, "GET", &path("absent.html"), "").await;
+    assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
+    assert!(body.is_empty());
+    host.close(&session.token);
+    let (headers, body) = fetch(&session, "GET", &path("linked.html"), "").await;
+    assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
+    assert!(body.is_empty());
+}
+
 async fn open_attachment(
     host: &PreviewHost,
     db: &std::path::Path,

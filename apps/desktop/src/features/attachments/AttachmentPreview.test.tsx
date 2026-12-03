@@ -769,43 +769,29 @@ test("an HTML preview opens a clicked link and dismisses the viewer on unhandled
 });
 
 test("an HTML preview offers a retry when the frame never responds", async () => {
-  serveReport();
-  const onRetry = vi.fn();
+  const refreshed = nextReportSession(reportSession);
+  serveReport(
+    vi.fn().mockReturnValueOnce(reportSession).mockReturnValueOnce(refreshed),
+  );
   vi.useFakeTimers();
   try {
-    const stage = (attempt: number) => (
+    renderView(
       <HtmlStage
         workspace="workspace"
         file={reportFile}
-        attempt={attempt}
-        onRetry={onRetry}
-      />
+        attempt={0}
+        onRetry={vi.fn()}
+      />,
     );
-    const view = renderView(stage(0));
     await act(async () => {});
     expect(screen.getByLabelText("Report: E2E report")).toBeTruthy();
 
     await act(() => vi.advanceTimersByTimeAsync(45_000));
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(onRetry).toHaveBeenCalledOnce();
-
-    view.rerender(stage(1));
     await act(async () => {});
     const frame = screen.getByLabelText("Report: E2E report");
-    if (!(frame instanceof HTMLIFrameElement) || !frame.contentWindow)
-      throw new Error("The report frame is unavailable.");
-    fireEvent(
-      window,
-      new MessageEvent("message", {
-        data: {
-          type: "location",
-          nonce: reportSession.nonce,
-          path: "index.html",
-        },
-        origin: reportSession.origin,
-        source: frame.contentWindow,
-      }),
-    );
+    expect(frame.getAttribute("src")).toBe(refreshed.url);
+    reportMessage(frame, { type: "location", path: "index.html" }, refreshed);
 
     await act(() => vi.advanceTimersByTimeAsync(45_000));
     expect(screen.getByLabelText("Report: E2E report")).toBe(frame);
@@ -814,14 +800,18 @@ test("an HTML preview offers a retry when the frame never responds", async () =>
   }
 });
 
-function reportMessage(frame: HTMLElement, data: Record<string, unknown>) {
+function reportMessage(
+  frame: HTMLElement,
+  data: Record<string, unknown>,
+  session: HtmlPreviewSession = reportSession,
+) {
   if (!(frame instanceof HTMLIFrameElement) || !frame.contentWindow)
     throw new Error("The report frame is unavailable.");
   fireEvent(
     window,
     new MessageEvent("message", {
-      data: { ...data, nonce: reportSession.nonce },
-      origin: reportSession.origin,
+      data: { ...data, nonce: session.nonce },
+      origin: session.origin,
       source: frame.contentWindow,
     }),
   );
@@ -953,13 +943,19 @@ test("Find reveals an HTML match beyond the visible edge at Actual size", async 
 test("HTML zoom steps from Fit and Actual size without replacing the frame", async () => {
   serveReport();
   const user = userEvent.setup();
-  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1200);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
   render(
     <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
   );
   const frame = await screen.findByLabelText("Report: E2E report");
   reportMessage(frame, { type: "location", path: "index.html" });
-  reportMessage(frame, { type: "metrics", width: 1680, height: 1100 });
+  reportMessage(frame, {
+    type: "metrics",
+    width: 1680,
+    height: 1100,
+    viewportWidth: 1168,
+    clientWidth: 1168,
+  });
   const actual = screen.getByRole("button", { name: "Actual size (100%)" });
   const fit = screen.getByRole("button", { name: "Fit" });
   expect(actual.textContent).toBe("70%");
@@ -975,6 +971,80 @@ test("HTML zoom steps from Fit and Actual size without replacing the frame", asy
   await user.click(fit);
   expect(actual.textContent).toBe("70%");
   expect(screen.getByLabelText("Report: E2E report")).toBe(frame);
+});
+
+test("HTML Fit accommodates both scrollbars and follows later growth of a wide page", async () => {
+  serveReport();
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1200);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1185);
+  renderView(
+    <HtmlStage
+      workspace="workspace"
+      file={reportFile}
+      attempt={0}
+      onRetry={vi.fn()}
+    />,
+  );
+  const frame = await screen.findByLabelText("Report: E2E report");
+  reportMessage(frame, { type: "location", path: "index.html" });
+  const metrics = (width: number, viewportWidth: number, clientWidth: number) =>
+    reportMessage(frame, {
+      type: "metrics",
+      height: 1100,
+      width,
+      viewportWidth,
+      clientWidth,
+    });
+
+  metrics(1440, 1153, 1138);
+  expect(frame.style.width).toBe("1455px");
+  expect(
+    screen.getByRole("button", { name: "Actual size (100%)" }).textContent,
+  ).toBe("79%");
+  metrics(1440, 1455, 1440);
+  metrics(1680, 1455, 1440);
+  expect(frame.style.width).toBe("1695px");
+  expect(
+    screen.getByRole("button", { name: "Actual size (100%)" }).textContent,
+  ).toBe("68%");
+});
+
+test("HTML Fit does not keep expanding a page whose overflow follows its viewport", async () => {
+  serveReport();
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
+  renderView(
+    <HtmlStage
+      workspace="workspace"
+      file={reportFile}
+      attempt={0}
+      onRetry={vi.fn()}
+    />,
+  );
+  const frame = await screen.findByLabelText("Report: E2E report");
+  reportMessage(frame, { type: "location", path: "index.html" });
+  reportMessage(frame, {
+    type: "metrics",
+    width: 1218,
+    height: 900,
+    viewportWidth: 1168,
+    clientWidth: 1168,
+  });
+  expect(frame.style.width).toBe("1218px");
+  reportMessage(frame, {
+    type: "metrics",
+    width: 1268,
+    height: 900,
+    viewportWidth: 1218,
+    clientWidth: 1218,
+  });
+  reportMessage(frame, {
+    type: "metrics",
+    width: 1268,
+    height: 1000,
+    viewportWidth: 1218,
+    clientWidth: 1218,
+  });
+  expect(frame.style.width).toBe("1218px");
 });
 
 test("the ZIP picker follows links and selects encoded paths by keyboard", async () => {
@@ -1034,9 +1104,15 @@ test("the ZIP picker follows links and selects encoded paths by keyboard", async
   );
 });
 
-test("Reload restores a linked ZIP page and reruns Find at the current zoom", async () => {
+test("Reload refreshes the capability for a linked ZIP page at the current zoom and Find", async () => {
   const path = "localized/help.html";
-  serveReport(() => ({ ...reportSession, pages: ["index.html", path] }));
+  const initialSession = { ...reportSession, pages: ["index.html", path] };
+  const refreshed = nextReportSession(initialSession);
+  const open = vi
+    .fn()
+    .mockReturnValueOnce(initialSession)
+    .mockReturnValueOnce(refreshed);
+  serveReport(open);
   const user = userEvent.setup();
   render(
     <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
@@ -1052,11 +1128,15 @@ test("Reload restores a linked ZIP page and reruns Find at the current zoom", as
     target: { value: "Help" },
   });
   await user.click(screen.getByRole("button", { name: "Reload preview" }));
-  const reloaded = screen.getByLabelText("Report: E2E report");
+  const reloaded = await screen.findByLabelText("Report: E2E report");
   expect(reloaded).not.toBe(frame);
   expect(reloaded.getAttribute("src")).toBe(
-    reportSession.url.replace("index.html", path),
+    refreshed.url.replace("index.html", path),
   );
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(invoke).toHaveBeenCalledWith("close_html_preview", {
+    token: initialSession.token,
+  });
   expect(
     screen.getByRole("button", { name: "Actual size (100%)" }).textContent,
   ).toBe(scale);
@@ -1067,12 +1147,24 @@ test("Reload restores a linked ZIP page and reruns Find at the current zoom", as
   if (!(reloaded instanceof HTMLIFrameElement) || !reloaded.contentWindow)
     throw new Error("The reloaded frame is unavailable.");
   const post = vi.spyOn(reloaded.contentWindow, "postMessage");
-  reportMessage(reloaded, { type: "location", path });
+  reportMessage(reloaded, { type: "location", path }, refreshed);
   expect(post).toHaveBeenLastCalledWith(
     expect.objectContaining({ type: "find", query: "Help", direction: 0 }),
-    reportSession.origin,
+    refreshed.origin,
   );
 });
+
+function nextReportSession(session: HtmlPreviewSession): HtmlPreviewSession {
+  return {
+    ...session,
+    origin: "http://127.0.0.1:43001",
+    token: "c".repeat(64),
+    nonce: "d".repeat(64),
+    url: session.url
+      .replace("43000", "43001")
+      .replace(session.token, "c".repeat(64)),
+  };
+}
 
 test.each([
   { path: "index.html", showsPage: false },
@@ -1103,7 +1195,12 @@ test("retrying a failed ZIP page keeps the page selector and reopens that path",
     url: reportSession.url.replace("index.html", path),
     pages: [path],
   };
-  serveReport(() => session);
+  const refreshed = nextReportSession(session);
+  const open = vi
+    .fn()
+    .mockReturnValueOnce(session)
+    .mockReturnValueOnce(refreshed);
+  serveReport(open);
   vi.useFakeTimers();
   try {
     renderView(
@@ -1125,14 +1222,35 @@ test("retrying a failed ZIP page keeps the page selector and reopens that path",
     ).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await act(async () => {});
     frame = screen.getByLabelText("Report: E2E report");
-    expect(frame.getAttribute("src")).toBe(session.url);
-    reportMessage(frame, { type: "location", path });
+    expect(frame.getAttribute("src")).toBe(refreshed.url);
+    expect(open).toHaveBeenCalledTimes(2);
+    reportMessage(frame, { type: "location", path }, refreshed);
     await act(() => vi.advanceTimersByTimeAsync(45_000));
     expect(screen.getByLabelText("Report: E2E report")).toBe(frame);
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("a failed relative ZIP navigation selects the affected page and offers Retry", async () => {
+  const path = "mockups/setup.html";
+  serveReport(() => ({ ...reportSession, pages: ["index.html", path] }));
+  renderView(
+    <HtmlStage
+      workspace="workspace"
+      file={reportFile}
+      attempt={0}
+      onRetry={vi.fn()}
+    />,
+  );
+  const frame = await screen.findByLabelText("Report: E2E report");
+  reportMessage(frame, { type: "location", path: "index.html" });
+  reportMessage(frame, { type: "page-failed", path, status: "unavailable" });
+  expect(screen.getByRole("button", { name: `Page: ${path}` })).toBeTruthy();
+  expect(screen.getByText("Couldn't load setup.html")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
 });
 
 test("clicking inside the HTML report leaves keyboard focus in the frame", async () => {

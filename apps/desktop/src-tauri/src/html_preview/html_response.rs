@@ -10,10 +10,17 @@ const HTML_CSP: &str = concat!(
 
 const PASSIVE_DOCUMENT_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox;";
 const BRIDGE: &str = include_str!("bridge.js");
+const FAILURE_BRIDGE: &str = r#"({ parentOrigin, scope, nonce }) => {
+  if (parent === self || parent !== top || !location.pathname.startsWith(scope)) return;
+  const path = decodeURIComponent(location.pathname.slice(scope.length));
+  parent.postMessage({ type: "page-failed", status: "unavailable", nonce, path }, parentOrigin);
+}"#;
 
 pub(super) struct HtmlResponse {
     csp: String,
     script: String,
+    unavailable_csp: String,
+    unavailable_document: String,
 }
 
 impl HtmlResponse {
@@ -29,7 +36,22 @@ impl HtmlResponse {
         Self {
             csp: format!("{HTML_CSP}frame-ancestors 'self' {parent_origin};"),
             script: format!("<script>({BRIDGE})({config});</script>"),
+            unavailable_csp: format!(
+                "default-src 'none'; script-src 'unsafe-inline'; sandbox allow-scripts allow-same-origin; frame-ancestors {parent_origin};"
+            ),
+            unavailable_document: format!(
+                "<!doctype html><meta charset=utf-8><title>Preview page unavailable</title><script>({FAILURE_BRIDGE})({config});</script>"
+            ),
         }
+    }
+
+    /// A checked ZIP page failed to read. Only the app's script runs here.
+    pub(super) fn unavailable(&self) -> (&'static str, Option<&str>, [&[u8]; 3]) {
+        (
+            "text/html; charset=utf-8",
+            Some(&self.unavailable_csp),
+            [self.unavailable_document.as_bytes(), &[], &[]],
+        )
     }
 
     /// Send the original bytes around the script without copying the snapshot.

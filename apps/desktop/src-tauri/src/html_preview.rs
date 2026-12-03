@@ -11,7 +11,7 @@ use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use tauri::http::StatusCode;
 use tauri_plugin_opener::OpenerExt;
-use ticketd_core::{AttachmentHtmlEntry, Error, HTML_PREVIEW_ENTRY, Workspace};
+use ticketd_core::{AttachmentHtmlEntry, Error, HTML_PREVIEW_ENTRY, PreviewStatus, Workspace};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -124,6 +124,7 @@ impl PreviewHost {
             host,
             token: token.clone(),
             page_response: HtmlResponse::new(&parent_origin, &token, &nonce),
+            pages: pages.clone(),
             lease: lease.clone(),
             read,
             connections: Arc::clone(&self.connections),
@@ -286,6 +287,7 @@ struct Server {
     host: String,
     token: String,
     page_response: HtmlResponse,
+    pages: Vec<String>,
     lease: watch::Sender<Option<Instant>>,
     read: EntryReader,
     connections: Arc<Semaphore>,
@@ -328,11 +330,17 @@ impl Server {
 
     async fn respond(&self, mut stream: TcpStream) -> io::Result<()> {
         let Some(head) = read_head(&mut stream).await? else {
-            return response(&mut stream, StatusCode::BAD_REQUEST, None, false, None).await;
+            return response(
+                &mut stream,
+                StatusCode::BAD_REQUEST,
+                ResponseBody::Empty,
+                false,
+            )
+            .await;
         };
         let request = match parse_request(&head, &self.host, &self.token) {
             Ok(request) => request,
-            Err(status) => return response(&mut stream, status, None, true, None).await,
+            Err(status) => return response(&mut stream, status, ResponseBody::Empty, true).await,
         };
         if !self.lease.send_if_modified(|activity| {
             if activity.is_some_and(|last| Instant::now() < Self::deadline(Some(last))) {
@@ -342,7 +350,13 @@ impl Server {
                 false
             }
         }) {
-            return response(&mut stream, StatusCode::NOT_FOUND, None, request.head, None).await;
+            return response(
+                &mut stream,
+                StatusCode::NOT_FOUND,
+                ResponseBody::Empty,
+                request.head,
+            )
+            .await;
         }
 
         if request.document {
@@ -350,9 +364,8 @@ impl Server {
             return response(
                 &mut stream,
                 StatusCode::NO_CONTENT,
-                None,
+                ResponseBody::Empty,
                 request.head,
-                None,
             )
             .await;
         }
@@ -363,18 +376,32 @@ impl Server {
                 return Ok(());
             };
             let read = Arc::clone(&self.read);
+            let known_page = self.pages.contains(&request.path);
             let result = tokio::task::spawn_blocking(move || (read(&request.path), permit)).await;
             if let Ok((Ok(entry), _permit)) = result {
                 response(
                     &mut stream,
                     StatusCode::OK,
-                    Some(&entry),
+                    ResponseBody::Entry(&entry, &self.page_response),
                     request.head,
-                    Some(&self.page_response),
+                )
+                .await
+            } else if known_page {
+                response(
+                    &mut stream,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    ResponseBody::PageUnavailable(&self.page_response),
+                    request.head,
                 )
                 .await
             } else {
-                response(&mut stream, StatusCode::NOT_FOUND, None, request.head, None).await
+                response(
+                    &mut stream,
+                    StatusCode::NOT_FOUND,
+                    ResponseBody::Empty,
+                    request.head,
+                )
+                .await
             }
         };
         tokio::select! {
@@ -485,19 +512,26 @@ fn parse_request(head: &[u8], host: &str, token: &str) -> Result<Request, Status
     })
 }
 
+enum ResponseBody<'a> {
+    Empty,
+    Entry(&'a AttachmentHtmlEntry, &'a HtmlResponse),
+    PageUnavailable(&'a HtmlResponse),
+}
+
 async fn response(
     stream: &mut TcpStream,
     status: StatusCode,
-    entry: Option<&AttachmentHtmlEntry>,
+    body: ResponseBody<'_>,
     head: bool,
-    page_response: Option<&HtmlResponse>,
 ) -> io::Result<()> {
-    let (media_type, bytes) = entry.map_or(("text/plain; charset=utf-8", &[][..]), |entry| {
-        (entry.media_type, entry.bytes.as_slice())
-    });
-    let (csp, parts) = page_response.map_or((None, [bytes, &[], &[]]), |page| {
-        page.prepare(media_type, bytes)
-    });
+    let (media_type, csp, parts) = match body {
+        ResponseBody::Entry(entry, page) => {
+            let (csp, parts) = page.prepare(entry.media_type, &entry.bytes);
+            (entry.media_type, csp, parts)
+        }
+        ResponseBody::PageUnavailable(page) => page.unavailable(),
+        ResponseBody::Empty => ("text/plain; charset=utf-8", None, [&[][..], &[], &[]]),
+    };
     let content_length = parts.iter().map(|part| part.len()).sum::<usize>();
     let mut headers = format!(
         "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {media_type}\r\n\
@@ -529,16 +563,20 @@ fn authorize_attachment(
     id: &str,
 ) -> Result<(String, Vec<String>), Error> {
     let preview = workspace.attachment_preview(identity, id)?;
-    let (default_entry, pages) = preview.html_bundle.map_or_else(
-        || (HTML_PREVIEW_ENTRY.to_owned(), Vec::new()),
-        |bundle| (bundle.default_entry, bundle.pages),
-    );
-    // A standalone report has already passed its UTF-8 check. ZIP metadata
-    // describes the paths and sizes, so check the initial page's actual bytes.
-    if !preview.html {
-        workspace.attachment_html_entry(identity, id, &default_entry)?;
+    if let Some(bundle) = preview.html_bundle {
+        // A bundle can still be navigable when its default entry fails to read.
+        return Ok((bundle.default_entry, bundle.pages));
     }
-    Ok((default_entry, pages))
+    if preview.html {
+        return Ok((HTML_PREVIEW_ENTRY.to_owned(), Vec::new()));
+    }
+    if preview.status == PreviewStatus::Unsupported && !preview.pdf {
+        // Keep the checked read's explanation for unsupported standalone reports.
+        workspace.attachment_html_entry(identity, id, HTML_PREVIEW_ENTRY)?;
+    }
+    Err(Error::Attachment(preview.message.unwrap_or_else(|| {
+        "This Attachment has no HTML preview.".into()
+    })))
 }
 
 #[tauri::command]

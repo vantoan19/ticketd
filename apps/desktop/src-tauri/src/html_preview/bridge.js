@@ -23,8 +23,7 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
   let animation = 0;
   let observedRoot;
   let observedBody;
-  let lastWidth = 0;
-  let lastHeight = 0;
+  let lastMetrics;
   const resize = new ResizeObserver(scheduleLayout);
   function scheduleLayout() {
     if (!animation) animation = requestAnimationFrame(reportLayout);
@@ -46,10 +45,18 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
     }
     const width = Math.max(root.scrollWidth, body?.scrollWidth ?? 0);
     const height = Math.max(root.scrollHeight, body?.scrollHeight ?? 0);
-    if (width && height && (width !== lastWidth || height !== lastHeight)) {
-      lastWidth = width;
-      lastHeight = height;
-      send("metrics", { width, height });
+    const viewportWidth = window.innerWidth;
+    const clientWidth =
+      document.scrollingElement?.clientWidth ?? root.clientWidth;
+    const metrics = { width, height, viewportWidth, clientWidth };
+    if (
+      width &&
+      height &&
+      clientWidth &&
+      Object.keys(metrics).some((key) => metrics[key] !== lastMetrics?.[key])
+    ) {
+      lastMetrics = metrics;
+      send("metrics", metrics);
     }
     paintFallback();
   }
@@ -350,6 +357,8 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
     if (changes.some(({ target }) => !fallback.contains(target)))
       scheduleLayout();
   }).observe(document, {
+    attributes: true,
+    characterData: true,
     childList: true,
     subtree: true,
   });

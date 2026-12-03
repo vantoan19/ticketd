@@ -31,6 +31,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { HtmlPagePicker } from "./HtmlPagePicker";
 import { PreviewLoading } from "./PreviewState";
 import { ViewBar, ViewBarGroup } from "./ViewBar";
@@ -95,137 +96,132 @@ function revealFindResult(
   if (y) viewport.scrollTop += y;
 }
 
-type Loaded =
-  | { key: string; session: HtmlPreviewSession; acknowledge: () => void }
-  | { key: string; failure: FailureDescription };
+type ReportProps = {
+  workspace: string;
+  file: Attachment;
+  onRetry: () => void;
+  onEscape?: (() => void) | undefined;
+  findCommands?: Ref<HtmlFindCommands> | undefined;
+};
 
 /** A live HTML report, served from its own loopback origin. */
 export function HtmlStage({
+  attempt,
+  ...props
+}: ReportProps & { attempt: number }) {
+  return (
+    <HtmlReport
+      key={`${props.workspace}/${props.file.id}/${attempt}`}
+      {...props}
+    />
+  );
+}
+
+function HtmlReport({
   workspace,
   file,
-  attempt,
   onRetry,
   onEscape,
   findCommands,
-}: {
-  workspace: string;
-  file: Attachment;
-  attempt: number;
-  findCommands?: Ref<HtmlFindCommands> | undefined;
-  onRetry: () => void;
-  onEscape?: (() => void) | undefined;
-}) {
-  const key = `${workspace}/${file.id}/${attempt}`;
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
+}: ReportProps) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const [boundary, setBoundary] = useState<HTMLDivElement | null>(null);
+  const [request, setRequest] = useState({
+    path: null as string | null,
+    revision: 0,
+    sessionRevision: 0,
+  });
+  const { sessionRevision } = request;
+  const [opened, setOpened] = useState<{
+    revision: number;
+    session: HtmlPreviewSession;
+  } | null>(null);
+  const [openFailure, setOpenFailure] = useState<{
+    revision: number;
+    failure: FailureDescription;
+  } | null>(null);
   useEffect(() => {
     let active = true;
     let session: HtmlPreviewSession | undefined;
-    let responseTimeout: number | undefined;
-    const acknowledge = () => window.clearTimeout(responseTimeout);
     const close = (token: string) => {
       // The desktop also expires abandoned sessions.
       void attachments.closeHtmlPreview(token).catch(() => {});
     };
     attachments.openHtmlPreview(workspace, file.id).then(
-      (opened) => {
+      (result) => {
         if (active) {
-          session = opened;
-          if (!opened.pages.length)
-            responseTimeout = window.setTimeout(() => {
-              close(opened.token);
-              session = undefined;
-              setLoaded({
-                key,
-                failure: describeFailure(
-                  new Error("The local HTML preview did not respond."),
-                  "read the report",
-                ),
-              });
-            }, HTML_RESPONSE_TIMEOUT);
-          setLoaded({ key, session, acknowledge });
+          session = result;
+          setOpened({ revision: sessionRevision, session });
         } else {
-          close(opened.token);
+          close(result.token);
         }
       },
       (reason: unknown) => {
         if (active)
-          setLoaded({
-            key,
+          setOpenFailure({
+            revision: sessionRevision,
             failure: describeFailure(reason, "read the report"),
           });
       },
     );
     return () => {
       active = false;
-      acknowledge();
       if (session) close(session.token);
     };
-  }, [key, workspace, file.id]);
+  }, [workspace, file.id, sessionRevision]);
 
-  const current = loaded?.key === key ? loaded : null;
-  if (!current) return <PreviewLoading />;
-  if ("failure" in current)
-    return <FailureState failure={current.failure} onRetry={onRetry} />;
-  return (
-    <HtmlReport
-      key={current.session.token}
-      session={current.session}
-      name={file.display_name}
-      onEscape={onEscape}
-      findCommands={findCommands}
-      onLocation={current.acknowledge}
-    />
-  );
-}
-
-function HtmlReport({
-  session,
-  name,
-  onEscape,
-  onLocation: acknowledge,
-  findCommands,
-}: {
-  session: HtmlPreviewSession;
-  name: string;
-  onEscape?: (() => void) | undefined;
-  onLocation: () => void;
-  findCommands?: Ref<HtmlFindCommands> | undefined;
-}) {
-  const frame = useRef<HTMLIFrameElement>(null);
-  const viewport = useRef<HTMLDivElement>(null);
-  const [boundary, setBoundary] = useState<HTMLDivElement | null>(null);
-  const start = decodeURIComponent(
-    new URL(session.url).pathname.slice(previewPageBase(session).length),
-  );
-  const [activePath, setActivePath] = useState(start);
-  const [request, setRequest] = useState({ path: start, revision: 0 });
-  const [ready, setReady] = useState(false);
+  const session = opened?.revision === sessionRevision ? opened.session : null;
+  const manifest = opened?.session;
+  const start = manifest
+    ? decodeURIComponent(
+        new URL(manifest.url).pathname.slice(previewPageBase(manifest).length),
+      )
+    : "";
+  const [location, setLocation] = useState<{
+    revision: number;
+    path: string;
+    status: "ready" | "unavailable";
+  } | null>(null);
+  const currentLocation =
+    location?.revision === request.revision ? location : null;
+  const activePath = currentLocation?.path ?? request.path ?? start;
+  const ready = currentLocation?.status === "ready";
   const [loadedRevision, setLoadedRevision] = useState<number | null>(null);
-  const frameLoaded = loadedRevision === request.revision;
-  const [failedRevision, setFailedRevision] = useState<number | null>(null);
-  const failed = failedRevision === request.revision;
+  const frameLoaded =
+    Boolean(session?.pages.length) && loadedRevision === request.revision;
+  const [timedOutRevision, setTimedOutRevision] = useState<number | null>(null);
+  const timedOut = timedOutRevision === request.revision;
+  const leaseFailure =
+    openFailure?.revision === sessionRevision ? openFailure.failure : null;
+  const failed =
+    Boolean(leaseFailure) ||
+    timedOut ||
+    currentLocation?.status === "unavailable";
   useEffect(() => {
-    if (ready || (!session.pages.length && request.revision === 0)) return;
+    if (!session || ready || failed) return;
     const timer = window.setTimeout(
-      () => setFailedRevision(request.revision),
+      () => setTimedOutRevision(request.revision),
       frameLoaded ? HTML_BRIDGE_TIMEOUT : HTML_RESPONSE_TIMEOUT,
     );
     return () => window.clearTimeout(timer);
-  }, [ready, frameLoaded, request.revision, session.pages.length]);
-  const largestResponsiveWidth = useRef(0);
+  }, [ready, failed, frameLoaded, request.revision, session]);
+
+  const lastWidth = useRef<{
+    viewport: number;
+    overflow: number;
+    responsiveOverflow: number;
+  } | null>(null);
   const [available, setAvailable] = useState({ width: 0, height: 0 });
   const [boardWidth, setBoardWidth] = useState<number | null>(null);
   const [manualZoom, setManualZoom] = useState<number | null>(null);
+  const hasManifest = manifest !== undefined;
   useLayoutEffect(() => {
     const element = viewport.current;
     if (!element) return;
     const measure = () => {
-      const width = Math.max(0, element.offsetWidth - 2 * PAGE_INSET);
-      const height = Math.max(0, element.offsetHeight - 2 * PAGE_INSET);
-      largestResponsiveWidth.current = Math.max(
-        largestResponsiveWidth.current,
-        width,
-      );
+      const width = Math.max(0, element.clientWidth - 2 * PAGE_INSET);
+      const height = Math.max(0, element.clientHeight - 2 * PAGE_INSET);
       setAvailable((previous) =>
         previous.width === width && previous.height === height
           ? previous
@@ -237,7 +233,7 @@ function HtmlReport({
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [hasManifest]);
   const renderWidth = Math.max(available.width, boardWidth ?? 0);
   const fit =
     available.width > 0 ? Math.min(1, available.width / renderWidth) : 1;
@@ -262,38 +258,71 @@ function HtmlReport({
       if (frame.current && viewport.current)
         revealFindResult(result, frame.current, viewport.current, scale);
     },
-    onMetrics: ({ width }) => {
-      // A document's reported width includes its viewport. Expand once for an
-      // overflowing page, without treating a resize or our expansion as new content.
-      if (boardWidth === null && width > largestResponsiveWidth.current)
-        setBoardWidth(width);
+    onMetrics: ({ width, viewportWidth, clientWidth }) => {
+      if (renderWidth && viewportWidth !== renderWidth) return;
+      const previous = lastWidth.current;
+      const overflow = Math.max(0, width - clientWidth);
+      let responsiveOverflow = 0;
+      if (
+        previous?.viewport === viewportWidth &&
+        overflow >= previous.responsiveOverflow
+      )
+        responsiveOverflow = previous.responsiveOverflow;
+      // Overflow that does not shrink when the frame widens is driven by its
+      // viewport. Widening the iframe again would repeat the same overflow.
+      if (
+        previous &&
+        previous.viewport < viewportWidth &&
+        previous.overflow > 0 &&
+        overflow >= previous.overflow
+      )
+        responsiveOverflow = overflow;
+      lastWidth.current = {
+        viewport: viewportWidth,
+        overflow,
+        responsiveOverflow,
+      };
+      if (overflow > responsiveOverflow) {
+        // Document scrollWidth excludes a classic vertical scrollbar. The
+        // iframe needs enough room for the board and the scrollbar together.
+        setBoardWidth(Math.max(boardWidth ?? 0, viewportWidth + overflow));
+      }
     },
     onLocation: (path) => {
-      acknowledge();
       if (path !== activePath) {
-        updatePage(path);
+        resetPageWidth();
         setMatches(null);
       }
-      setReady(true);
+      setLocation({ revision: request.revision, path, status: "ready" });
       if (finding && query) bridge.find(query);
     },
+    onPageFailure: (path) => {
+      setMatches(null);
+      setLocation({ revision: request.revision, path, status: "unavailable" });
+    },
     onOpenExternal: (url) => {
+      if (!session) return;
       void attachments.openHtmlPreviewLink(session.token, url).catch(() => {
         show({ tone: "error", message: "Couldn't open the preview link." });
       });
     },
   });
 
-  function updatePage(path: string) {
-    setActivePath(path);
+  function resetPageWidth() {
     setBoardWidth(null);
-    largestResponsiveWidth.current = available.width;
+    lastWidth.current = null;
   }
-  function selectPage(path: string) {
-    if (path !== activePath) updatePage(path);
-    setReady(false);
+  function selectPage(path: string, renewSession = false) {
+    if (path !== activePath || renewSession) resetPageWidth();
     setMatches(null);
-    setRequest((previous) => ({ path, revision: previous.revision + 1 }));
+    setRequest((previous) => ({
+      path,
+      revision: previous.revision + 1,
+      sessionRevision: previous.sessionRevision + Number(renewSession),
+    }));
+  }
+  function renewPage() {
+    selectPage(activePath, true);
   }
 
   function openFind(opener = document.activeElement) {
@@ -334,7 +363,7 @@ function HtmlReport({
           findTrigger.current
         )?.focus({ preventScroll: true });
     }
-  }, [finding]);
+  }, [finding, hasManifest]);
 
   function updateQuery(value: string) {
     setQuery(value);
@@ -345,6 +374,12 @@ function HtmlReport({
   function step(direction: -1 | 1) {
     if (matches?.total) bridge.find(query, direction);
   }
+  if (!manifest) {
+    if (leaseFailure)
+      return <FailureState failure={leaseFailure} onRetry={onRetry} />;
+    return <PreviewLoading />;
+  }
+
   const matchCount = matches?.total
     ? `${matches.current} of ${matches.total}`
     : matches
@@ -421,16 +456,21 @@ function HtmlReport({
       >
         {failed ? (
           <FailureState
-            failure={{
-              code: "failed",
-              title: `Couldn't load ${filename}`,
-              sentence: `The preview did not respond. Folder ${folder}.`,
-              action: "retry",
-              details: activePath,
-            }}
-            onRetry={() => selectPage(activePath)}
+            failure={
+              leaseFailure ?? {
+                code: "failed",
+                title: `Couldn't load ${filename}`,
+                sentence:
+                  currentLocation?.status === "unavailable"
+                    ? `The page could not be read. Folder ${folder}.`
+                    : `The preview did not respond. Folder ${folder}.`,
+                action: "retry",
+                details: activePath,
+              }
+            }
+            onRetry={renewPage}
           />
-        ) : (
+        ) : session ? (
           <div
             className="attachment-report-page"
             style={{
@@ -443,11 +483,11 @@ function HtmlReport({
               ref={frame}
               key={request.revision}
               className="attachment-report-frame"
-              aria-label={`Report: ${name}`}
+              aria-label={`Report: ${file.display_name}`}
               sandbox="allow-scripts allow-same-origin allow-forms allow-modals"
               referrerPolicy="no-referrer"
               src={
-                request.revision === 0
+                request.path === null
                   ? session.url
                   : previewPageUrl(session, request.path)
               }
@@ -463,13 +503,15 @@ function HtmlReport({
               }}
             />
           </div>
+        ) : (
+          <PreviewLoading />
         )}
       </div>
       <div className="attachment-report-dock">
         <ViewBar label="View">
           <OverlayBoundary element={boundary}>
             <HtmlPagePicker
-              pages={session.pages}
+              pages={manifest.pages}
               start={start}
               current={activePath}
               onSelect={selectPage}
@@ -512,14 +554,17 @@ function HtmlReport({
             </Button>
           </ViewBarGroup>
           <ViewBarGroup>
-            <Tooltip content="Find in page">
+            <Tooltip
+              content="Find in page"
+              shortcut={shortcutLabel("attachments-html-find")}
+            >
               <Button
                 ref={findTrigger}
                 data-html-find-trigger=""
                 variant="ghost"
                 size="compact"
                 aria-label="Find in page"
-                aria-keyshortcuts="Meta+F Control+F"
+                aria-keyshortcuts={ariaKeyShortcuts("attachments-html-find")}
                 aria-pressed={finding}
                 onClick={(event) => {
                   if (!closeFind()) openFind(event.currentTarget);
@@ -532,7 +577,7 @@ function HtmlReport({
             <IconButton
               label="Reload preview"
               size="icon-compact"
-              onClick={() => selectPage(activePath)}
+              onClick={renewPage}
             >
               <RotateCw aria-hidden="true" />
             </IconButton>

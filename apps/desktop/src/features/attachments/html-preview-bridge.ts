@@ -2,7 +2,12 @@ import { useEffectEvent, useLayoutEffect, useRef, type RefObject } from "react";
 import { z } from "zod";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 
-export type HtmlPreviewMetrics = { width: number; height: number };
+export type HtmlPreviewMetrics = {
+  width: number;
+  height: number;
+  viewportWidth: number;
+  clientWidth: number;
+};
 export type HtmlPreviewFindResult = {
   total: number;
   current: number;
@@ -21,6 +26,7 @@ export type HtmlPreviewBridgeCallbacks = {
   onEscape?: (() => void) | undefined;
   onMetrics?: ((metrics: HtmlPreviewMetrics) => void) | undefined;
   onLocation?: ((path: string) => void) | undefined;
+  onPageFailure?: ((path: string) => void) | undefined;
 };
 
 const nonce = z.string();
@@ -58,11 +64,19 @@ const previewMessage = z.discriminatedUnion("type", [
     nonce,
     width: dimension,
     height: dimension,
+    viewportWidth: dimension,
+    clientWidth: dimension,
   }),
   z.strictObject({
     type: z.literal("location"),
     nonce,
     path: z.string().min(1).max(8192),
+  }),
+  z.strictObject({
+    type: z.literal("page-failed"),
+    nonce,
+    path: z.string().min(1).max(8192),
+    status: z.literal("unavailable"),
   }),
 ]);
 
@@ -137,10 +151,20 @@ export function useHtmlPreviewBridge(
         if (focused()) callbacks.onEscape?.();
         break;
       case "metrics":
-        callbacks.onMetrics?.({ width: data.width, height: data.height });
+        if (data.clientWidth <= data.viewportWidth)
+          callbacks.onMetrics?.({
+            width: data.width,
+            height: data.height,
+            viewportWidth: data.viewportWidth,
+            clientWidth: data.clientWidth,
+          });
         break;
       case "location":
         if (knownPage(session, data.path)) callbacks.onLocation?.(data.path);
+        break;
+      case "page-failed":
+        if (session.pages.includes(data.path))
+          callbacks.onPageFailure?.(data.path);
         break;
     }
   });

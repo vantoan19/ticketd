@@ -101,8 +101,11 @@ test("the current preview reports only supported keys and bounded document metad
   const onEscape = vi.fn();
   const onMetrics = vi.fn();
   const onLocation = vi.fn();
+  const onPageFailure = vi.fn();
   const view = render(
-    <Viewer callbacks={{ onOpenFind, onEscape, onMetrics, onLocation }} />,
+    <Viewer
+      callbacks={{ onOpenFind, onEscape, onMetrics, onLocation, onPageFailure }}
+    />,
   );
   const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
 
@@ -117,26 +120,56 @@ test("the current preview reports only supported keys and bounded document metad
     send({ type: "open-find", command: "unsafe" });
     send({ type: "navigate", path: "index.html" });
     send({ type: "escape", command: "unsafe" });
-    send({ type: "metrics", width: 1e100, height: 30 });
+    send({
+      type: "metrics",
+      width: 1e100,
+      height: 30,
+      viewportWidth: 100,
+      clientWidth: 100,
+    });
+    send({
+      type: "metrics",
+      width: 80,
+      height: 30,
+      viewportWidth: 100,
+      clientWidth: 101,
+    });
     send({ type: "location", path: "../outside.html" });
+    send({
+      type: "page-failed",
+      path: "../outside.html",
+      status: "unavailable",
+    });
+    send({ type: "page-failed", path: "index.html", status: "unknown" });
     expect(onOpenFind).not.toHaveBeenCalled();
     expect(onEscape).not.toHaveBeenCalled();
     expect(onMetrics).not.toHaveBeenCalled();
     expect(onLocation).not.toHaveBeenCalled();
+    expect(onPageFailure).not.toHaveBeenCalled();
 
     send({ type: "open-find" });
     send({ type: "escape" });
-    send({ type: "metrics", width: 1440, height: 900 });
+    send({
+      type: "metrics",
+      width: 1440,
+      height: 900,
+      viewportWidth: 1100,
+      clientWidth: 1085,
+    });
     send({ type: "location", path: "boards/Team space.html" });
+    send({ type: "page-failed", path: "index.html", status: "unavailable" });
     expect(onOpenFind).toHaveBeenCalledOnce();
     expect(onEscape).toHaveBeenCalledOnce();
     expect(onMetrics).toHaveBeenCalledExactlyOnceWith({
       width: 1440,
       height: 900,
+      viewportWidth: 1100,
+      clientWidth: 1085,
     });
     expect(onLocation).toHaveBeenCalledExactlyOnceWith(
       "boards/Team space.html",
     );
+    expect(onPageFailure).toHaveBeenCalledExactlyOnceWith("index.html");
   } finally {
     view.unmount();
     focus.mockRestore();

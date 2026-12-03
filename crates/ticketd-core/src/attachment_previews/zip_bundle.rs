@@ -75,7 +75,10 @@ impl ZipBundle {
                 return Err(invalid_zip(UNSAFE_ZIP));
             }
             if path.split('/').any(|segment| segment == "__MACOSX")
-                || path.rsplit('/').next() == Some(".DS_Store")
+                || path
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|name| name == ".DS_Store" || name.starts_with("._"))
             {
                 continue;
             }
