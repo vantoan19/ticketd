@@ -1,13 +1,13 @@
 name: Package
 
-# Manual builds of the installable packages from main, and the Linux native smoke test on any
-# branch. Kept out of the Quality workflow so its required "CI result" check only has to account
-# for the jobs of the change plan. The Release workflow builds every green main commit.
+# Manual builds of the installable packages from main, and native smoke tests on any branch.
+# Kept out of the Quality workflow so its required "CI result" check only has to account for the
+# jobs of the change plan. The Release workflow builds every green main commit.
 on:
   workflow_dispatch:
     inputs:
       target:
-        description: What to build
+        description: Package distribution or run native smoke tests on Linux and Windows
         type: choice
         default: distribution
         options:
@@ -110,6 +110,14 @@ jobs:
             done
           fi
 
+          preview_status=0
+          dpkg-query --show libwebkit2gtk-4.1-0 webkit2gtk-driver
+          mkdir "$smoke_data/html-preview"
+          TICKETD_TEST_WORKSPACE="$smoke_data/html-preview/workspace.sqlite3" \
+            XDG_DATA_HOME="$smoke_data/html-preview/data" \
+            XDG_CONFIG_HOME="$smoke_data/html-preview/config" \
+            run_native tests/native/html-preview.mjs || preview_status=$?
+
           export TICKETD_MINIO_NAME="ticketd-native-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           export TICKETD_MINIO_PORT=48736
           minio_started=true
@@ -137,7 +145,8 @@ jobs:
           mkdir "$smoke_data/s3" "$smoke_data/s3-config"
           export TICKETD_TEST_WORKSPACE="$smoke_data/s3/workspace.sqlite3"
           XDG_DATA_HOME="$smoke_data/s3" XDG_CONFIG_HOME="$smoke_data/s3-config" run_native tests/native/sync-s3.mjs
-          exit "$legacy_status"
+          if [[ "$legacy_status" != 0 ]]; then exit "$legacy_status"; fi
+          exit "$preview_status"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
@@ -157,9 +166,88 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: native-html-preview-webkitgtk
+          path: native-html-preview-*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  native-smoke-windows:
+    if: inputs.target == 'native-smoke'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          rust: true
+          cache: native-smoke
+      - run: npm run desktop -- build --debug --no-bundle -- --locked
+      - name: Run the WebView2 HTML preview smoke test
+        shell: pwsh
+        run: |
+          $smokeData = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ([guid]::NewGuid()))).FullName
+          try {
+            # The image's EdgeDriver matches full Edge. Check it against the separate Evergreen runtime.
+            $runtimeKey = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+            $runtimeVersion = @(
+              Get-ItemPropertyValue "HKLM:\SOFTWARE\WOW6432Node\$runtimeKey" -Name pv -ErrorAction SilentlyContinue
+              Get-ItemPropertyValue "HKCU:\SOFTWARE\$runtimeKey" -Name pv -ErrorAction SilentlyContinue
+            ) | Where-Object { $_ -match '^\d+(\.\d+){3}$' -and [version]$_ -gt [version]'0.0.0.0' } | Select-Object -First 1
+            if (!$runtimeVersion) { throw 'The runner has no registered WebView2 Evergreen Runtime' }
+            $versionPrefix = [regex]::Match($runtimeVersion, '^\d+\.\d+\.\d+').Value
+            $driver = if ($env:EDGEWEBDRIVER) { Join-Path $env:EDGEWEBDRIVER 'msedgedriver.exe' }
+            $driverVersion = if ($driver -and (Test-Path $driver)) {
+              [regex]::Match((& $driver --version | Out-String), '\d+(\.\d+){3}').Value
+            }
+            if (!$driverVersion -or !$driverVersion.StartsWith("$versionPrefix.")) {
+              $driverZip = Join-Path $smokeData 'edgedriver.zip'
+              Invoke-WebRequest -Uri "https://msedgedriver.microsoft.com/$runtimeVersion/edgedriver_win64.zip" -OutFile $driverZip -TimeoutSec 60
+              Expand-Archive -Path $driverZip -DestinationPath $smokeData
+              $driver = Join-Path $smokeData 'msedgedriver.exe'
+              $signature = Get-AuthenticodeSignature -LiteralPath $driver
+              if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN=Microsoft Corporation(?:,|$)') {
+                throw "Downloaded EdgeDriver does not have a valid Microsoft Authenticode signature ($($signature.Status))"
+              }
+              $driverVersion = [regex]::Match((& $driver --version | Out-String), '\d+(\.\d+){3}').Value
+              if (!$driverVersion.StartsWith("$versionPrefix.")) { throw "WebView2 $runtimeVersion and EdgeDriver $driverVersion do not match" }
+            }
+            Write-Host "WebView2 Runtime $runtimeVersion, Microsoft Edge WebDriver $driverVersion"
+            $env:TICKETD_TEST_WORKSPACE = Join-Path $smokeData 'workspace.sqlite3'
+            $env:TICKETD_SMOKE_CLI = Join-Path $env:GITHUB_WORKSPACE 'target/debug/ticketd.exe'
+            $env:TICKETD_SMOKE_DESKTOP = Join-Path $env:GITHUB_WORKSPACE 'target/debug/ticketd-desktop.exe'
+            $env:TICKETD_SMOKE_EDGE_DRIVER = $driver
+            node tests/native/html-preview.mjs
+            if ($LASTEXITCODE -ne 0) { throw "Native preview smoke exited with status $LASTEXITCODE" }
+          } finally {
+            # WebView2 can take a moment to release its profile after the test stops it.
+            for ($attempt = 1; $attempt -le 20; $attempt++) {
+              try {
+                Remove-Item -LiteralPath $smokeData -Recurse -Force -ErrorAction Stop
+                break
+              } catch {
+                if ($attempt -eq 20) { throw }
+                Start-Sleep -Milliseconds 250
+              }
+            }
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: native-html-preview-webview2
+          path: native-html-preview-*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
   distribution:
     # Credential-bearing builds use reviewed main only, never a PR or arbitrary branch.
-    if: inputs.target != 'native-smoke' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (inputs.target == 'distribution' || inputs.target == 'linux-distribution')
     uses: ./.github/workflows/distribution.yml
     with:
       sha: ${{ github.sha }}
