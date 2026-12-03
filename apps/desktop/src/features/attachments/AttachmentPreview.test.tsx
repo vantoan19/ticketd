@@ -691,8 +691,8 @@ test("Full-window and compact sizing keep the same live preview", async () => {
   );
   const frame = await screen.findByLabelText("Report: E2E report");
   const viewer = screen.getByRole("dialog");
-  const stage = screen.getByRole("group", { name: /E2E report,/ });
-  stage.scrollTop = 160;
+  const stage = screen.getByRole("region", { name: "HTML page viewport" });
+  stage.scrollLeft = 160;
   await user.click(screen.getByRole("button", { name: "Full-window" }));
   expect(viewer.hasAttribute("data-expanded")).toBe(true);
   expect(document.activeElement).toBe(
@@ -717,7 +717,7 @@ test("Full-window and compact sizing keep the same live preview", async () => {
   await user.click(screen.getByRole("button", { name: "Restore size" }));
   expect(viewer.hasAttribute("data-expanded")).toBe(false);
   expect(screen.getByLabelText("Report: E2E report")).toBe(frame);
-  expect(stage.scrollTop).toBe(160);
+  expect(stage.scrollLeft).toBe(160);
   expect(
     vi
       .mocked(invoke)
@@ -900,12 +900,14 @@ test("HTML Find works from the viewer and the frame, and Escape clears it first"
     reportSession.origin,
   );
 
+  result(0, 0); // The iframe acknowledges find-clear.
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   frame.focus();
   reportMessage(frame, { type: "open-find" });
   expect(document.activeElement).toBe(
     within(viewer).getByRole("textbox", { name: "Find in page" }),
   );
+  expect(within(viewer).queryByText("0 matches")).toBeNull();
   await user.click(within(viewer).getByRole("button", { name: "Close find" }));
   expect(document.activeElement).toBe(frame);
   expect(find.getAttribute("aria-pressed")).toBe("false");
@@ -1035,6 +1037,67 @@ test("Reload restores a linked ZIP page and reruns Find at the current zoom", as
     expect.objectContaining({ type: "find", query: "Help", direction: 0 }),
     reportSession.origin,
   );
+});
+
+test.each([
+  { path: "index.html", showsPage: false },
+  { path: "index.htm", showsPage: false },
+  { path: "mockups/setup.html", showsPage: true },
+])(
+  "a one-page ZIP selects $path when its path is needed",
+  async ({ path, showsPage }) => {
+    serveReport(() => ({
+      ...reportSession,
+      url: reportSession.url.replace("index.html", path),
+      pages: [path],
+    }));
+    render(
+      <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
+    );
+    await screen.findByLabelText("Report: E2E report");
+    expect(
+      Boolean(screen.queryByRole("combobox", { name: `Page: ${path}` })),
+    ).toBe(showsPage);
+  },
+);
+
+test("retrying a failed ZIP page keeps the page selector and reopens that path", async () => {
+  const path = "mockups/setup.html";
+  const session = {
+    ...reportSession,
+    url: reportSession.url.replace("index.html", path),
+    pages: [path],
+  };
+  serveReport(() => session);
+  vi.useFakeTimers();
+  try {
+    renderView(
+      <HtmlStage
+        workspace="workspace"
+        file={reportFile}
+        attempt={0}
+        onRetry={vi.fn()}
+      />,
+    );
+    await act(async () => {});
+    let frame = screen.getByLabelText("Report: E2E report");
+    // The iframe finished navigation but no bridge announced this page.
+    fireEvent.load(frame);
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(screen.getByText("Couldn't load setup.html")).toBeTruthy();
+    expect(
+      screen.getByRole("combobox", { name: `Page: ${path}` }),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    frame = screen.getByLabelText("Report: E2E report");
+    expect(frame.getAttribute("src")).toBe(session.url);
+    reportMessage(frame, { type: "location", path });
+    await act(() => vi.advanceTimersByTimeAsync(45_000));
+    expect(screen.getByLabelText("Report: E2E report")).toBe(frame);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("clicking inside the HTML report leaves keyboard focus in the frame", async () => {

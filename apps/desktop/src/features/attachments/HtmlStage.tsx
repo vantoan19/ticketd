@@ -42,6 +42,8 @@ import { stepZoom } from "./pdf-layout";
 
 // Wait for the local response and bridge, without waiting on authored assets.
 const HTML_RESPONSE_TIMEOUT = 45_000;
+// A completed frame load without its bridge usually means the page was unavailable.
+const HTML_BRIDGE_TIMEOUT = 1_500;
 const PAGE_INSET = 16;
 
 export type HtmlFindCommands = {
@@ -55,6 +57,12 @@ export function openHtmlFindShortcut(
 ) {
   if (
     commands &&
+    !(
+      event.target instanceof HTMLElement &&
+      event.target.closest(
+        "[data-html-page-picker], [role='listbox'], [role='menu']",
+      )
+    ) &&
     (event.metaKey || event.ctrlKey) &&
     !event.altKey &&
     !event.shiftKey &&
@@ -67,9 +75,13 @@ export function openHtmlFindShortcut(
   return false;
 }
 
+function previewPageBase(session: HtmlPreviewSession) {
+  return `/p/${session.token}/`;
+}
+
 function previewPageUrl(session: HtmlPreviewSession, path: string) {
   const encodedPath = path.split("/").map(encodeURIComponent).join("/");
-  return `${session.origin}/p/${session.token}/${encodedPath}`;
+  return session.origin + previewPageBase(session) + encodedPath;
 }
 
 type Loaded =
@@ -173,22 +185,24 @@ function HtmlReport({
   const [boundary, setBoundary] = useState<HTMLDivElement | null>(null);
   const [start] = useState(() =>
     decodeURIComponent(
-      new URL(session.url).pathname.slice(session.token.length + 4),
+      new URL(session.url).pathname.slice(previewPageBase(session).length),
     ),
   );
   const [activePath, setActivePath] = useState(start);
   const [request, setRequest] = useState({ path: start, revision: 0 });
   const [ready, setReady] = useState(false);
+  const [loadedRevision, setLoadedRevision] = useState<number | null>(null);
+  const frameLoaded = loadedRevision === request.revision;
   const [failedRevision, setFailedRevision] = useState<number | null>(null);
   const failed = failedRevision === request.revision;
   useEffect(() => {
     if (ready || (!session.pages.length && request.revision === 0)) return;
     const timer = window.setTimeout(
       () => setFailedRevision(request.revision),
-      HTML_RESPONSE_TIMEOUT,
+      frameLoaded ? HTML_BRIDGE_TIMEOUT : HTML_RESPONSE_TIMEOUT,
     );
     return () => window.clearTimeout(timer);
-  }, [ready, request.revision, session.pages.length]);
+  }, [ready, frameLoaded, request.revision, session.pages.length]);
   const largestResponsiveWidth = useRef(0);
   const [available, setAvailable] = useState({ width: 0, height: 0 });
   const [boardWidth, setBoardWidth] = useState<number | null>(null);
@@ -233,7 +247,9 @@ function HtmlReport({
       if (!closeFind()) onEscape?.();
     },
     onOpenFind: () => openFind(frame.current),
-    onFindResult: setMatches,
+    onFindResult: (result) => {
+      if (finding && query) setMatches(result);
+    },
     onMetrics: ({ width }) => {
       // A document's reported width includes its viewport. Expand once for an
       // overflowing page, without treating a resize or our expansion as new content.
@@ -300,9 +316,11 @@ function HtmlReport({
         document.activeElement === document.body ||
         document.activeElement === null
       )
-        (opener.isConnected ? opener : findTrigger.current)?.focus({
-          preventScroll: true,
-        });
+        (
+          (opener.isConnected ? opener : null) ??
+          (opener instanceof HTMLIFrameElement ? frame.current : null) ??
+          findTrigger.current
+        )?.focus({ preventScroll: true });
     }
   }, [finding]);
 
@@ -394,7 +412,7 @@ function HtmlReport({
             failure={{
               code: "unknown",
               title: `Couldn't load ${filename}`,
-              sentence: `The preview did not respond. Page folder ${folder}`,
+              sentence: `The preview did not respond. Folder ${folder}.`,
               action: "retry",
               details: activePath,
             }}
@@ -422,6 +440,7 @@ function HtmlReport({
                   : previewPageUrl(session, request.path)
               }
               onLoad={() => {
+                setLoadedRevision(request.revision);
                 if (ready && finding && query && !matches?.total)
                   bridge.find(query);
               }}
