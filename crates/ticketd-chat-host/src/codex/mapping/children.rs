@@ -113,6 +113,20 @@ fn direct_input(thread: &str, available: bool) -> EventKind {
     }
 }
 
+fn accepted_input(
+    sub_agent: NativeSubAgentId,
+    submission: SubmissionId,
+    run: NativeTurnId,
+    launch_confirmed: bool,
+) -> EventKind {
+    EventKind::SubAgentInputAccepted {
+        sub_agent,
+        submission,
+        run,
+        launch_confirmed,
+    }
+}
+
 pub(in crate::codex) fn child_input_acknowledged(
     kind: &SubmissionKind,
     result: &Value,
@@ -464,11 +478,12 @@ impl Session {
                 child.pending_start_run = None;
             }
         }
-        events.push(EventKind::SubAgentInputAccepted {
-            sub_agent: sub_agent.clone(),
-            submission: submission.clone(),
-            run: turn,
-        });
+        events.push(accepted_input(
+            sub_agent.clone(),
+            submission.clone(),
+            turn,
+            true,
+        ));
         events
     }
 
@@ -499,11 +514,12 @@ impl Session {
                 child.pending_start_run = Some(turn.to_owned());
             }
         }
-        vec![EventKind::SubAgentInputAccepted {
-            sub_agent: NativeSubAgentId::new(thread),
-            submission: SubmissionId::new(client),
-            run: NativeTurnId::new(turn),
-        }]
+        vec![accepted_input(
+            NativeSubAgentId::new(thread),
+            SubmissionId::new(client),
+            NativeTurnId::new(turn),
+            child.seen_turns.contains(turn),
+        )]
     }
 
     fn child_token_usage(&mut self, thread: &str, params: &Value) -> Vec<EventKind> {
@@ -558,16 +574,26 @@ impl Session {
                 .as_deref()
                 .is_none_or(|confirmed| confirmed == turn)
             && root.is_none_or(|root| root == turn);
-        if child.pending_start_run.as_deref() == Some(turn) {
-            child.pending_start = None;
+        let echoed_start = if child.pending_start_run.as_deref() == Some(turn) {
             child.pending_start_run = None;
-        }
+            child.pending_start.take()
+        } else {
+            None
+        };
         child.unloaded = false;
         child.turn = Some(turn.to_owned());
         child.run = Some(turn.to_owned());
         child.stopping = None;
-        let child = &*child;
-        vec![started(child, Some(turn.to_owned()), None, native)]
+        let mut events = vec![started(child, Some(turn.to_owned()), None, native)];
+        if let Some(submission) = echoed_start {
+            events.push(accepted_input(
+                NativeSubAgentId::new(thread),
+                submission,
+                NativeTurnId::new(turn),
+                true,
+            ));
+        }
+        events
     }
 
     fn child_turn_completed(&mut self, thread: &str, turn: &Value) -> Vec<EventKind> {
@@ -621,6 +647,9 @@ impl Session {
         if child.turn.as_deref().is_some_and(|current| current != id)
             || (child.turn.is_none() && child.run.is_some())
         {
+            // The terminal frame is still authoritative for this ID. A delayed
+            // start reply must not resurrect it or end the current turn's requests.
+            child.seen_turns.insert(id.to_owned());
             return events;
         }
         if child.turn.as_deref() == Some(id) {

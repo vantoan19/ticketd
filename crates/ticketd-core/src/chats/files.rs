@@ -7,7 +7,7 @@ use std::process::{Command, Output, Stdio};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 
-use crate::{Error, Workspace, attachment_previews};
+use crate::{Error, Workspace, attachment_previews, managed_worktrees::FileIdentity};
 
 use super::invalid;
 
@@ -122,19 +122,15 @@ fn open_regular(path: &Path) -> io::Result<File> {
 }
 
 #[cfg(windows)]
-fn open_regular(path: &Path) -> io::Result<File> {
+fn open_directories(path: &Path) -> io::Result<Vec<File>> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 
     const REPARSE: u32 = 0x400;
-    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
     const BACKUP_SEMANTICS: u32 = 0x0200_0000;
     const SHARE_READ_WRITE: u32 = 3;
-    let parent = path
-        .parent()
-        .ok_or_else(|| io::Error::other("missing parent folder"))?;
     let mut directories = Vec::new();
     let mut prefix = PathBuf::new();
-    for part in parent.components() {
+    for part in path.components() {
         prefix.push(part.as_os_str());
         if matches!(part, Component::Normal(_)) {
             let directory = File::options()
@@ -151,6 +147,22 @@ fn open_regular(path: &Path) -> io::Result<File> {
             directories.push(directory);
         }
     }
+    Ok(directories)
+}
+
+#[cfg(windows)]
+const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+#[cfg(windows)]
+fn open_regular(path: &Path) -> io::Result<File> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+
+    const REPARSE: u32 = 0x400;
+    const SHARE_READ_WRITE: u32 = 3;
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("missing parent folder"))?;
+    let _directories = open_directories(parent)?;
     let file = File::options()
         .read(true)
         .share_mode(SHARE_READ_WRITE)
@@ -176,6 +188,8 @@ impl Workspace {
 }
 
 const DIFF_FILE_BYTES: u64 = 1024 * 1024;
+const DIFF_PATCH_BYTES: usize = 4 * 1024 * 1024;
+const DIFF_RECORDS: usize = 20_000;
 
 /// A Step's native evidence, projected by the harness adapter into a file patch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -257,7 +271,7 @@ impl Workspace {
             {
                 match &patch.change {
                     ChatPatch::Unified(patch) => {
-                        let diff = read_patch(&name, patch);
+                        let diff = read_patch(&name, patch)?;
                         if diff.binary || !diff.hunks.is_empty() {
                             return Ok(diff);
                         }
@@ -271,17 +285,66 @@ impl Workspace {
                 }
             }
         }
+        let folder = DiffFolder::bind(&scoped.root)?;
         let current = match scoped.read(DIFF_FILE_BYTES) {
             Ok(bytes) => Some(bytes),
             Err(Error::Directory(error)) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
         };
-        let before = head_file(&scoped.root, &name)?;
+        folder.verify(&scoped.root)?;
+        let before = head_file(&scoped.root, &name);
+        folder.verify(&scoped.root)?;
+        let before = before?;
         if current.is_none() && before.is_none() {
             return Err(invalid("This file is no longer in the Chat's folder."));
         }
         diff_bytes(&name, before.as_deref(), current.as_deref())
     }
+}
+
+/// Bind a filesystem read and Git lookup to one canonical Chat folder.
+struct DiffFolder {
+    identity: FileIdentity,
+    #[cfg(unix)]
+    changed: (i64, i64),
+    #[cfg(windows)]
+    _directories: Vec<File>,
+}
+
+impl DiffFolder {
+    fn bind(root: &Path) -> io::Result<Self> {
+        #[cfg(windows)]
+        let directories = open_directories(root)?;
+        Ok(Self {
+            identity: FileIdentity::read(root)?,
+            #[cfg(unix)]
+            changed: directory_change_time(root)?,
+            #[cfg(windows)]
+            _directories: directories,
+        })
+    }
+
+    fn verify(&self, root: &Path) -> Result<(), Error> {
+        let changed = || invalid("The Chat's folder changed while reading this diff. Try again.");
+        if !self.identity.matches(root) {
+            return Err(changed());
+        }
+        // A directory moved away and back can retain its identity. On Windows
+        // the held handles prevent renames; on Unix they change the directory's ctime.
+        #[cfg(unix)]
+        if directory_change_time(root).ok() != Some(self.changed) {
+            return Err(changed());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+fn directory_change_time(path: &Path) -> io::Result<(i64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+
+    let metadata = fs::symlink_metadata(path)?;
+    Ok((metadata.ctime(), metadata.ctime_nsec()))
 }
 
 fn read_git(root: &Path) -> Command {
@@ -408,7 +471,7 @@ fn diff_bytes(
         return Err(invalid("This file is too large to diff."));
     }
     if before == after {
-        return Ok(read_patch(name, ""));
+        return read_patch(name, "");
     }
     // This Git invocation sees only private, bounded copies. Compare against a null
     // device for an addition or deletion so the hunk carries the right zero range.
@@ -445,7 +508,7 @@ fn diff_bytes(
     if !matches!(output.status.code(), Some(0 | 1)) {
         return Err(git_failure("compare this file", &output));
     }
-    let mut diff = read_patch(name, &String::from_utf8_lossy(&output.stdout));
+    let mut diff = read_patch(name, &String::from_utf8_lossy(&output.stdout))?;
     diff.change = match (before, after) {
         (None, Some(_)) => Some(ChatFileDiffKind::Added),
         (Some(_), None) => Some(ChatFileDiffKind::Deleted),
@@ -454,18 +517,23 @@ fn diff_bytes(
     Ok(diff)
 }
 
-fn read_patch(name: &str, patch: &str) -> ChatFileDiff {
+fn read_patch(name: &str, patch: &str) -> Result<ChatFileDiff, Error> {
+    if patch.len() > DIFF_PATCH_BYTES {
+        return Err(invalid("This patch is too large to preview."));
+    }
     let mut result = ChatFileDiff {
         path: name.to_owned(),
         binary: false,
         change: None,
         hunks: Vec::new(),
     };
+    let mut records = 0;
     for line in patch.split_terminator('\n') {
         if line.starts_with("Binary files ") || line == "GIT binary patch" {
             result.binary = true;
         } else if let Some(hunk) = hunk_header(line) {
             result.hunks.push(hunk);
+            records += 1;
         } else if let Some(hunk) = result.hunks.last_mut() {
             if line == "\\ No newline at end of file" {
                 if let Some(previous) = hunk.lines.last_mut() {
@@ -484,9 +552,13 @@ fn read_patch(name: &str, patch: &str) -> ChatFileDiff {
                 text: text.to_owned(),
                 no_newline: false,
             });
+            records += 1;
+        }
+        if records > DIFF_RECORDS {
+            return Err(invalid("This diff has too many lines to preview."));
         }
     }
-    result
+    Ok(result)
 }
 
 fn hunk_header(line: &str) -> Option<ChatDiffHunk> {
@@ -505,4 +577,22 @@ fn hunk_header(line: &str) -> Option<ChatDiffHunk> {
         new_count,
         lines: Vec::new(),
     })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_head_baseline_rejects_a_chat_folder_replaced_during_the_reads() {
+        let parent = tempfile::tempdir().unwrap();
+        let folder = parent.path().join("chat");
+        let moved = parent.path().join("moved");
+        fs::create_dir(&folder).unwrap();
+        let bound = DiffFolder::bind(&folder).unwrap();
+
+        fs::rename(&folder, &moved).unwrap();
+        fs::create_dir(&folder).unwrap();
+        assert!(bound.verify(&folder).is_err());
+    }
 }

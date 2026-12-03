@@ -11,6 +11,9 @@ running, and a ticket a sub-agent updated could not say who updated it.
 This decision gives a Chat a sub-agent lane beside its Turns. ticketd shows
 the sub-agents the harness starts; it does not start them.
 
+[ADR 0039](0039-allow-direct-input-when-codex-confirms-it.md) supersedes the
+read-only rule in decision 8 for supported Codex sub-agents.
+
 ## Decision
 
 ### Scope
@@ -60,9 +63,7 @@ the sub-agents the harness starts; it does not start them.
 
 - (8) A sub-agent is one collapsed row in its parent's transcript. It opens a
   read-only view with a path back to the Chat, and has no composer. A strip
-  above the composer lists the running sub-agents. Direct input was added later
-  for loaded Codex threads that explicitly report support. See
-  [Chat architecture](../architecture.md#persistence-and-delivery-observations).
+  above the composer lists the running sub-agents.
 - (9) **Approvals** live as long as the agent that asked, not the Turn they
   arrived in. They name the sub-agent, move into its view when that view is
   open, notify at once and outrank "working". The asker's identity is carried

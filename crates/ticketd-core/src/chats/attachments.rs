@@ -166,7 +166,7 @@ impl ChatAttachmentContent {
                 src: self.data_url(),
             };
         }
-        if attachment_previews::has_pdf_marker(&self.bytes) {
+        if looks_like_pdf(&self.bytes) {
             return if size <= attachment_previews::PDF_PREVIEW_BYTES {
                 Pdf { bytes: self.bytes }
             } else {
@@ -220,6 +220,18 @@ impl ChatAttachmentContent {
             "sha256": format!("{:x}", Sha256::digest(&self.bytes)),
         })
     }
+}
+
+fn looks_like_pdf(bytes: &[u8]) -> bool {
+    let header = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    // A PDF header can follow a preamble. In that case require a trailer too,
+    // so a note or log quoting the version marker still opens as text.
+    let trailer = &bytes[bytes.len().saturating_sub(1024)..];
+    attachment_previews::has_pdf_marker(bytes)
+        && (header.starts_with(b"%PDF-")
+            || trailer
+                .windows(b"%%EOF".len())
+                .any(|window| window == b"%%EOF"))
 }
 
 fn svg_name(name: &str) -> bool {
@@ -312,7 +324,29 @@ impl Workspace {
         chat_id: &str,
         id: &str,
     ) -> Result<ChatAttachmentPreview, Error> {
-        Ok(self.chat_attachment_content(chat_id, id)?.preview())
+        // The PDF preview cap is the largest cap; SQLite can check a BLOB's length
+        // without pulling its bytes into the preview request.
+        let content = self
+            .connection
+            .query_row(
+                "SELECT a.name, a.media_type,
+                        CASE WHEN length(a.bytes) <= ?3 THEN a.bytes END
+                 FROM chat_attachments a JOIN chat_messages m ON m.id = a.message_id
+                 WHERE m.chat_id = ?1 AND a.id = ?2",
+                params![chat_id, id, attachment_previews::PDF_PREVIEW_BYTES],
+                |row| {
+                    if row.get_ref(2)? == rusqlite::types::ValueRef::Null {
+                        return Ok(None);
+                    }
+                    read_content(row).map(Some)
+                },
+            )
+            .optional()?
+            .ok_or_else(|| invalid("This attachment could not be found in the Chat."))?;
+        Ok(content.map_or(
+            ChatAttachmentPreview::Unsupported,
+            ChatAttachmentContent::preview,
+        ))
     }
 
     pub fn export_chat_attachment(

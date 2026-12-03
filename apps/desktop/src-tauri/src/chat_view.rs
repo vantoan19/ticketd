@@ -2920,14 +2920,14 @@ pub fn chat_state(
         },
         retention: retention(chat),
         activity,
-        // Only sub-agents run (or the main agent is about to resume): no turn does. One
-        // of them may be waiting for the person's approval.
+        // Sub-agents may be starting, running, or waiting for approval. The main agent
+        // may also be about to resume. None of these is a Main Chat turn.
         turn_running: (matches!(activity, "working" | "waiting")
             && chat.active_turn.is_none()
             && opening.is_none()
             && !live.delivery_unconfirmed
             && live.sending.is_empty()
-            && (live.sub_agents > 0 || live.waking))
+            && (live.sub_agents > 0 || live.sub_agent_starting || live.waking))
             .then_some(false),
         restart_notice: (!chat.restart_notice.is_empty()).then(|| RestartNotice {
             sub_agents: chat.restart_notice.clone(),
@@ -5156,6 +5156,15 @@ mod tests {
             ("working", Some(false))
         );
         assert!(state.doing.is_none(), "no working line without a turn");
+        let starting = ChatLive {
+            activity: Activity::Working,
+            sub_agent_starting: true,
+            ..ChatLive::idle()
+        };
+        assert_eq!(
+            chat_state(&chat, &starting, &tracker, &around).turn_running,
+            Some(false)
+        );
         // The main agent about to resume counts as the same.
         let waking = ChatLive {
             activity: Activity::Working,

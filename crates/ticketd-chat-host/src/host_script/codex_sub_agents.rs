@@ -814,3 +814,58 @@ async fn a_v2_child_with_failed_or_negative_metadata_stays_read_only() {
     h.play_all().await;
     h.finish().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn stop_at_rest_closes_the_harness_with_an_unconfirmed_direct_start() {
+    let mut h = HostScript::codex()
+        .process([
+            fixture!("codex", "handshake_direct_input"),
+            fixture!("codex", "sub_agent_direct_input_stop"),
+        ])
+        .start();
+    h.send("Delegate a check").await;
+    // Play the main turn to completion without waiting for the child's later input.
+    h.play_to("the main turn is finished").await;
+    assert_eq!(latest(&h), ChatSubAgentState::Stopped);
+    assert_eq!(h.turns()[0].state, ChatTurnState::Completed);
+
+    let host = h.host().clone();
+    let chat = h.chat_id().to_owned();
+    let child = only_sub_agent(&h).native_id;
+    assert!(h.live().await.sub_agent_direct_input.contains(&child));
+    let sent = tokio::spawn(async move { host.send_sub_agent(&chat, &child, "Check again").await });
+    // The fixture binds its submission ID from durable history before reading the frame.
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        while !h
+            .items()
+            .iter()
+            .any(|item| matches!(item, ChatItem::Message(message) if message.text == "Check again"))
+        {
+            assert!(
+                !sent.is_finished(),
+                "the direct start ended before it was staged"
+            );
+            h.settle().await;
+        }
+    })
+    .await
+    .expect("the host staged the direct start");
+    h.play_to("the child start is written without a reply")
+        .await;
+    assert!(!sent.is_finished());
+    let live = h.live().await;
+    assert_eq!(live.activity, crate::Activity::Working);
+    assert!(live.sub_agent_starting);
+
+    h.stop().await;
+    assert!(h.harness_input_closed().await);
+    h.lose_process(0).await;
+    assert!(matches!(
+        sent.await.unwrap(),
+        Err(crate::HostError::SubAgentInputUnconfirmed)
+    ));
+    assert_eq!(latest(&h), ChatSubAgentState::Stopped);
+    assert_eq!(h.turns()[0].state, ChatTurnState::Completed);
+    assert!(!h.live().await.running);
+    h.finish().await;
+}

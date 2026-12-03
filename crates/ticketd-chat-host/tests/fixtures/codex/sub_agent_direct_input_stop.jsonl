@@ -1,0 +1,13 @@
+{"note":"A direct Codex child start is written while Main Chat is idle, but Codex has not reported the child turn."}
+{"client":{"id":3,"method":"turn/start","params":{"threadId":"thr_1","clientUserMessageId":"sub-1","input":[{"type":"text","text":"Delegate a check","text_elements":[]}]}}}
+{"server":{"id":3,"result":{"turn":{"id":"main-1","status":"inProgress"}}}}
+{"server":{"method":"turn/started","params":{"threadId":"thr_1","turn":{"id":"main-1"}}}}
+{"server":{"method":"item/completed","params":{"threadId":"thr_1","turnId":"main-1","item":{"type":"collabAgentToolCall","tool":"spawnAgent","id":"call-1","status":"completed","senderThreadId":"thr_1","receiverThreadIds":["child-1"],"prompt":"Child"}}}}
+{"server":{"method":"turn/started","params":{"threadId":"child-1","turn":{"id":"child-first","rootTurnId":"main-1"}}}}
+{"client":{"id":4,"method":"thread/read","params":{"threadId":"child-1","includeTurns":false}}}
+{"server":{"id":4,"result":{"thread":{"id":"child-1","status":{"type":"active"},"canAcceptDirectInput":true}}}}
+{"server":{"method":"turn/completed","params":{"threadId":"child-1","turn":{"id":"child-first","status":"interrupted"}}}}
+{"server":{"method":"turn/completed","params":{"threadId":"thr_1","turn":{"id":"main-1","status":"completed"}}}}
+{"mark":"the main turn is finished"}
+{"client":{"id":5,"method":"turn/start","params":{"threadId":"child-1","clientUserMessageId":"sub-2","input":[{"type":"text","text":"Check again","text_elements":[]}]}}}
+{"mark":"the child start is written without a reply"}

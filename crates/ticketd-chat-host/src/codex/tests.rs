@@ -448,6 +448,47 @@ async fn a_concurrent_parent_run_keeps_its_origin_and_does_not_release_a_direct_
             && start.native["root_turn"] == "parent-root")));
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_late_start_reply_cannot_reopen_a_direct_run_that_completed_during_another_run() {
+    let (mut peer, runtime, mut events) = open().await;
+    peer.send(concat!(
+        r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"first","rootTurnId":"main"}}}"#, "\n",
+        r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"first","status":"completed"}}}"#, "\n",
+        r#"{"method":"thread/started","params":{"thread":{"id":"child","canAcceptDirectInput":true}}}"#, "\n",
+    )).await;
+    let _ = drain(&mut events).await;
+    let request = crate::SendSubAgentRequest {
+        generation: GENERATION,
+        sub_agent: crate::NativeSubAgentId::new("child"),
+        submission: SubmissionId::new("direct-start"),
+        kind: SubmissionKind::StartTurn,
+        text: "Check again".to_owned(),
+    };
+    let sent = tokio::spawn(async move { runtime.send_sub_agent(request).await });
+    let start = peer.try_written().await.unwrap().expect("the start frame");
+    assert_eq!(start["method"], "turn/start");
+    peer.send(concat!(
+        r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"parent-run","rootTurnId":"main"}}}"#, "\n",
+        r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"person-run","status":"completed","rootTurnId":"person-run"}}}"#, "\n",
+        r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"parent-run","status":"completed"}}}"#, "\n",
+    )).await;
+    let _ = drain(&mut events).await;
+    let reply = json!({
+        "id": start["id"],
+        "result": {"turn": {"id": "person-run", "rootTurnId": "person-run", "status": "inProgress"}}
+    });
+    peer.send(&format!("{reply}\n")).await;
+    assert_eq!(
+        sent.await.unwrap(),
+        DispatchOutcome::Acknowledged {
+            turn: NativeTurnId::new("person-run"),
+        }
+    );
+    assert!(!drain(&mut events).await.iter().any(|event| matches!(
+        event, EventKind::SubAgentStarted(start) if start.run.as_deref() == Some("person-run")
+    )));
+}
+
 /// Runs everything until idle, then returns the events so far in short form.
 async fn seen(events: &mut EventStream) -> Vec<String> {
     drain(events).await.iter().map(brief).collect()

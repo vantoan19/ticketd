@@ -6225,6 +6225,12 @@ async fn a_chat_reads_structured_diffs_for_its_literal_worktree_paths() {
                 "lines": [{"kind": "context", "text": "same"}, {"kind": "remove", "text": "old"}, {"kind": "add", "text": "new"}]}]
         })
     );
+    std::fs::write(&path, "x\n".repeat(25_000)).unwrap();
+    let large = f.chats.file_diff(&id, "file.txt", None).unwrap_err();
+    assert!(
+        large.message.contains("too many lines to preview"),
+        "{large:?}"
+    );
     assert!(f.chats.file_diff(&id, "nested/../file.txt", None).is_err());
     #[cfg(unix)]
     {
@@ -6404,6 +6410,8 @@ async fn a_chat_previews_its_saved_html_and_text_snapshots_in_memory() {
     let id = f.chat().await;
     let other = f.chat().await;
     let mut core = f.core();
+
+    let pdf = b"leading preamble\n%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n";
     let files = [
         ChatAttachmentContent::from_data_url(
             "report.html",
@@ -6411,15 +6419,29 @@ async fn a_chat_previews_its_saved_html_and_text_snapshots_in_memory() {
             1024,
         )
         .unwrap(),
-        ChatAttachmentContent::from_data_url("notes.txt", "data:text/plain;base64,SGVsbG8K", 1024)
-            .unwrap(),
+        ChatAttachmentContent::from_data_url(
+            "notes.txt",
+            "data:text/plain;base64,RXhhbXBsZSBoZWFkZXI6ICVQREYtMS43Cg==",
+            1024,
+        )
+        .unwrap(),
+        ChatAttachmentContent::from_data_url(
+            "report.pdf",
+            concat!(
+                "data:application/pdf;base64,bGVhZGluZyBwcmVhbWJsZQolUERGLTEuNwoxIDAgb2JqCjw8IC9U",
+                "eXBlIC9DYXRhbG9nID4+CmVuZG9iagolJUVPRgo=",
+            ),
+            1024,
+        )
+        .unwrap(),
     ];
     let saved = core
         .save_chat_input_with_attachments(None, &id, "My files", &files)
         .unwrap();
     for (file, expected) in saved.attachments.iter().zip([
         json!({"kind":"html", "text":"<h1>Report</h1>"}),
-        json!({"kind":"text", "text":"Hello\n"}),
+        json!({"kind":"text", "text":"Example header: %PDF-1.7\n"}),
+        json!({"kind":"pdf", "bytes": pdf.as_slice()}),
     ]) {
         let preview = f.chats.attachment_preview(&id, &file.id).unwrap();
         assert_eq!(serde_json::to_value(preview).unwrap(), expected);

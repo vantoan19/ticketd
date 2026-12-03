@@ -473,6 +473,10 @@ export const subAgentSchema = z.object({
   ended_at: z.string().nullish(),
   /** How many runs it has had: 2 or more once it was resumed. */
   runs: z.number().int().positive().default(1),
+  current_step: z.string().optional(),
+  steps_count: z.number().int().nonnegative().default(0),
+  files_changed: z.number().int().nonnegative().default(0),
+  usage: z.object({ total_tokens: z.number().int().nonnegative() }).optional(),
   /** What it was asked. `text` is absent when the harness does not report it. */
   brief: z
     .object({
