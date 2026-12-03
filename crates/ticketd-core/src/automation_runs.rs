@@ -907,8 +907,10 @@ impl Workspace {
         chat_id: &str,
         replied: bool,
     ) -> Result<Option<AutomationRun>, Error> {
-        crate::write_scope::run(&self.connection, |connection| {
-            take_over_chat(connection, chat_id, replied)
+        self.with_chat_busy_timeout(std::time::Duration::ZERO, |workspace| {
+            crate::write_scope::run(&workspace.connection, |connection| {
+                take_over_chat(connection, chat_id, replied)
+            })
         })
     }
 

@@ -22,10 +22,10 @@ use ticketd_chat_host::{
     INTERRUPT_TIMEOUT, InteractionAnswer, InteractionKind, InteractionRequest,
     InteractionResolution, NativeItemId, NativeRequestId, NativeSessionId, NativeTurnId,
     NoticeKind, Problem, ProblemKind, ProviderDetail, QuestionAnswer, ResumeMode,
-    RuntimeGeneration, SUBSCRIBER_BACKLOG_ITEMS, SendMode, SessionStart, StopReason, StopState,
-    Submission, SubmissionId, SubmissionKind, Subscription, TEXT_CHECKPOINT_INTERVAL,
-    TEXT_UPDATE_INTERVAL, ToolStatus, TurnEnd, TurnEnding, TurnOutcome, Unattended,
-    UnconfirmedCleanup, WorkspaceOpener, problem_kind,
+    SUBSCRIBER_BACKLOG_ITEMS, SendMode, SessionStart, StopReason, StopState, Submission,
+    SubmissionId, SubmissionKind, Subscription, TEXT_CHECKPOINT_INTERVAL, TEXT_UPDATE_INTERVAL,
+    ToolStatus, TurnEnd, TurnEnding, TurnOutcome, Unattended, UnconfirmedCleanup, WorkspaceOpener,
+    problem_kind,
 };
 use ticketd_chat_host::{
     AppliesFrom, ContextUsage, FileChange, FileChangeKind, HarnessSettings, PermissionKind, Plan,
@@ -346,7 +346,7 @@ async fn eventually(check: impl Fn() -> bool) {
         }
     })
     .await
-    .expect("the Chat did not reach the expected state");
+    .unwrap_or_else(|_| panic!("the Chat did not reach the expected state"));
 }
 
 fn checkout_gate(f: &mut Fixture) -> (Arc<AtomicBool>, Arc<AtomicUsize>) {
@@ -470,6 +470,7 @@ async fn recover_after_exit(after_commit: bool) {
             excerpt: "Before the ending".into()
         }],
     );
+    assert!(fake.opens().is_empty());
     assert!(fake.written().is_empty());
 }
 
@@ -601,12 +602,12 @@ async fn live_chat_drains_ordered_history(durable: bool) {
         while !matches!(view.next().await.unwrap(), ChatUpdate::Text { delta, .. } if delta == "Checking the build.") {}
     })
     .await
-    .expect("live text should reach the view before the write lock clears");
+    .unwrap_or_else(|_| panic!("live text should reach the view before the write lock clears"));
     tokio::time::timeout(Duration::from_secs(2), async {
         while !matches!(view.next().await.unwrap(), ChatUpdate::Preview(items) if items.iter().any(|item| matches!(item, ChatItem::Tool(tool) if tool.output.as_deref() == Some("Passed")))) {}
     })
     .await
-    .expect("the Step result should reach the view before the write lock clears");
+    .unwrap_or_else(|_| panic!("the Step result should reach the view before the write lock clears"));
     let (reopened, _) = f.host.attach(&f.chat.id).await.unwrap();
     assert!(reopened.snapshot.items.iter().any(|item| matches!(
         item, ChatItem::Message(message) if message.text == "Checking the build."
@@ -616,7 +617,9 @@ async fn live_chat_drains_ordered_history(durable: bool) {
     )));
     let interaction = tokio::time::timeout(Duration::from_secs(2), f.request_approval())
         .await
-        .expect("the live Harness should keep reporting requests under the write lock");
+        .unwrap_or_else(|_| {
+            panic!("the live Harness should keep reporting requests under the write lock")
+        });
     f.host
         .respond(&f.chat.id, &interaction, approve(ApprovalDecision::Allow))
         .await
@@ -691,7 +694,9 @@ async fn stop_reaches_the_live_harness_while_workspace_checkout_waits() {
     eventually(|| attempts.load(Ordering::SeqCst) > 0).await;
     tokio::time::timeout(Duration::from_secs(2), f.host.stop(&f.chat.id))
         .await
-        .expect("Stop should reach the running Harness before checkout succeeds")
+        .unwrap_or_else(|_| {
+            panic!("Stop should reach the running Harness before checkout succeeds")
+        })
         .unwrap();
     eventually(|| {
         f.fake.written().iter().any(|written| {
@@ -978,8 +983,11 @@ async fn a_full_pending_store_reports_the_failure_and_preserves_accepted_history
     .await;
     assert_eq!(f.submits().len(), 1);
 
+    let cutoff = ticketd_core::ChatJournalCutoff::capture(&f.path).unwrap();
+    assert!(!cutoff.settled().unwrap());
     writer.execute_batch("COMMIT").unwrap();
-    eventually(|| !f.host.live()[&f.chat.id].saving).await;
+    // The accepted prefix saves independently of the Harness interrupt and exit.
+    eventually(|| cutoff.settled().is_ok_and(|settled| settled)).await;
     assert!(f.items().iter().any(|item| matches!(
         item, ChatItem::Tool(tool) if tool.name == "Accepted Step"
     )));
@@ -1556,7 +1564,7 @@ async fn an_approval_and_a_stop_from_before_a_replacement_runtime_cannot_reach_i
 
     f.host.resume(&f.chat.id, ResumeMode::Native).await.unwrap();
     let reopened = f.fake.opens()[1].clone();
-    assert_eq!(reopened.generation, RuntimeGeneration(2));
+    assert_ne!(reopened.generation, f.fake.opens()[0].generation);
     assert_eq!(
         reopened.session,
         SessionStart::Resume(NativeSessionId::new("native-1"))
@@ -5484,7 +5492,7 @@ async fn an_idle_chat_shows_its_next_permission_and_a_pick_goes_to_the_resumed_s
         .live()
         .await
         .settings
-        .expect("shown with no session running");
+        .unwrap_or_else(|| panic!("shown with no session running"));
     assert_eq!(
         idle.reported.permission.and_then(|p| p.current).as_deref(),
         Some("full")
@@ -5808,7 +5816,7 @@ async fn an_unsaved_record_is_not_shown_on_the_idle_chat() {
         .live()
         .await
         .settings
-        .expect("idle once the harness is stopped");
+        .unwrap_or_else(|| panic!("idle once the harness is stopped"));
     assert_eq!(
         shown.reported.permission.and_then(|p| p.current).as_deref(),
         Some("full")

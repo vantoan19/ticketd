@@ -275,11 +275,15 @@ impl AutomationPromptAdmission {
 
     /// Rechecks independently ended runs immediately before attempting the write.
     pub fn check(&self) -> Result<(), Refusal> {
-        if self.lifecycle.serving().is_err() {
+        if !self
+            .lifecycle
+            .serves_workspace_generation(self.workspace_generation)
+        {
             return Err(Refusal::RuntimeClosed);
         }
-        let workspace =
-            (self.open_workspace)().map_err(|_| Refusal::AutomationPromptOwnershipUnavailable)?;
+        let workspace = (self.open_workspace)();
+        // A checkout can itself refuse once a replacement begins. Check the
+        // generation again before interpreting its error as failed storage.
         // The lease pins the file until this check is finished. Admission also
         // owns the input pipe, which restore must quiesce before swapping files.
         if !self
@@ -288,6 +292,7 @@ impl AutomationPromptAdmission {
         {
             return Err(Refusal::RuntimeClosed);
         }
+        let workspace = workspace.map_err(|_| Refusal::AutomationPromptOwnershipUnavailable)?;
         match workspace.automation_chat_owned_by_run(&self.chat_id, &self.run_id) {
             Ok(true) => Ok(()),
             Ok(false) => Err(Refusal::AutomationPromptNotAllowed),

@@ -402,6 +402,15 @@ impl FakeAdapter {
         events.send(RuntimeEvent { generation, kind }).await.is_ok()
     }
 
+    /// Delivers a delayed frame without changing the current runtime's state.
+    pub async fn emit_delayed(&self, event: RuntimeEvent) -> bool {
+        let events = self.state().live.as_ref().map(|live| live.events.clone());
+        match events {
+            Some(events) => events.send(event).await.is_ok(),
+            None => false,
+        }
+    }
+
     /// Kills the live process: emits `RuntimeLost`, ends the stream and makes later
     /// commands `RuntimeClosed`.
     pub async fn lose_process(&self) {
