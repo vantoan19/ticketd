@@ -1530,3 +1530,6 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 ## 123
 + column chat_messages.queue_position
 + column chats.pinned
+
+## 124
++ column chat_messages.native_sub_agent_run_id
