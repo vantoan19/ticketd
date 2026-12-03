@@ -620,6 +620,24 @@ async function documentsAndChat(page, capture) {
   await text(meta, "Active workflow guide").waitFor();
   await heading(page, "Ticket types").waitFor();
   await capture("I-Documents");
+  if (width === 1280) {
+    const listView = page.locator(".documents-list-view");
+    const listHeader = listView.locator(".documents-list-head .ui-pane-header");
+    const docBar = page.locator(".document-bar");
+    await sameLine(listHeader, docBar, "Documents list and reader headers");
+    assert.equal(
+      await listView.evaluate(
+        (node) => getComputedStyle(node).borderRightWidth,
+      ),
+      "1px",
+      "Documents full-height divider between headers",
+    );
+    assert.equal(
+      await docBar.evaluate((node) => getComputedStyle(node).boxShadow),
+      await listHeader.evaluate((node) => getComputedStyle(node).boxShadow),
+      "Documents header hairlines align without a 1px step",
+    );
+  }
   await dot(meta);
 
   if (width === 480) await button(page, "Back to Documents").click();

@@ -4145,7 +4145,10 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 
 /* Documents use the shared pane, navigator and reading roles (S13). */
 .documents-list-view {
-  box-shadow: inset -1px 0 0 var(--border);
+  border-inline-end: 1px solid var(--border);
+}
+:where([data-width~="max-879"]) .documents-list-view {
+  border-inline-end: 0;
 }
 .documents-group {
   color: var(--muted-foreground);
@@ -4196,7 +4199,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   border-radius: var(--radius-segment);
 }
 .document-bar {
-  box-shadow: 0 1px 0 var(--header-boundary);
+  box-shadow: inset 0 -1px 0 0 var(--header-boundary);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
@@ -4488,7 +4491,10 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 
 /* Library navigator and file-preview visual variants (S13/S14). */
 .attachment-list-pane {
-  box-shadow: 1px 0 0 var(--border);
+  border-inline-end: 1px solid var(--border);
+}
+.attachment-workspace:is([data-empty], [data-narrow]) .attachment-list-pane {
+  border-inline-end: 0;
 }
 .attachment-mrow-main {
   border: 0;
