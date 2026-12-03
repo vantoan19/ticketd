@@ -204,6 +204,9 @@ function HtmlReport({
     Boolean(leaseFailure) ||
     Boolean(timedOut) ||
     currentLocation?.status === "unavailable";
+  const [finding, setFinding] = useState(false);
+  const [query, setQuery] = useState("");
+  const [matches, setMatches] = useState<HtmlPreviewFindResult | null>(null);
   useEffect(() => {
     if (!session || failed || (ready && !unconfirmedLoad)) return;
     const timer = window.setTimeout(
@@ -286,9 +289,6 @@ function HtmlReport({
   const findInput = useRef<HTMLInputElement>(null);
   const findTrigger = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
-  const [finding, setFinding] = useState(false);
-  const [query, setQuery] = useState("");
-  const [matches, setMatches] = useState<HtmlPreviewFindResult | null>(null);
   const bridge = useHtmlPreviewBridge(session, frame, {
     onEscape: () => {
       if (!closeFind()) onEscape?.();
