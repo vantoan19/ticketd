@@ -581,6 +581,41 @@ pub(crate) fn apply(
     read_ticket(scope, reference)
 }
 
+/// Emit auto-link observations for a Ticket patch on an existing Ticket (outside initial batch creation).
+pub(crate) fn record_patch_auto_link(
+    scope: &WriteScope<'_>,
+    ticket: &Ticket,
+    patch: &TicketPatch,
+    has_activities: bool,
+) -> Result<(), Error> {
+    let has_ticket_field = patch.title.is_some()
+        || patch.body.is_some()
+        || patch.status.is_some()
+        || patch.project_id.is_some()
+        || has_activities;
+    if has_ticket_field {
+        crate::chats::auto_link::record_write(
+            scope,
+            crate::ChatLinkKind::Ticket,
+            &ticket.id,
+            Some(&ticket.reference),
+            false,
+            None,
+        )?;
+    } else if let Some(Some(plan_id)) = &patch.plan_id {
+        // Assigning an existing Ticket to a Plan (`plan add`) links the Plan only, not the Ticket.
+        crate::chats::auto_link::record_write(
+            scope,
+            crate::ChatLinkKind::Plan,
+            plan_id,
+            None,
+            false,
+            None,
+        )?;
+    }
+    Ok(())
+}
+
 impl Workspace {
     /// Change one ticket with every edit of a [`TicketChange`], atomically. It is a batch
     /// of one: it has a batch's limits and refuses to leave Duplicate.
@@ -618,7 +653,16 @@ impl Workspace {
     ) -> Result<Ticket, Error> {
         non_empty_title(title)?;
         write_scope::run(&self.connection, |scope| {
-            create(scope, title, project_id, plan_id)
+            let ticket = create(scope, title, project_id, plan_id)?;
+            crate::chats::auto_link::record_write(
+                scope,
+                crate::ChatLinkKind::Ticket,
+                &ticket.id,
+                Some(&ticket.reference),
+                plan_id.is_some(),
+                plan_id,
+            )?;
+            Ok(ticket)
         })
     }
 
@@ -626,7 +670,9 @@ impl Workspace {
     pub fn change_ticket(&mut self, reference: &str, patch: TicketPatch) -> Result<Ticket, Error> {
         patch.title.as_deref().map(non_empty_title).transpose()?;
         commit(&self.connection, reference, |scope| {
-            edit(scope, reference, &patch, Mode::Single)
+            edit(scope, reference, &patch, Mode::Single)?;
+            let ticket = read_ticket(scope, reference)?;
+            record_patch_auto_link(scope, &ticket, &patch, false)
         })
     }
 
@@ -637,7 +683,9 @@ impl Workspace {
         agent: Option<&str>,
     ) -> Result<Activity, Error> {
         write_scope::run(&self.connection, |scope| {
-            post_update(scope, reference, content, agent)
+            let activity = post_update(scope, reference, content, agent)?;
+            crate::chats::auto_link::record_ticket_write(scope, &activity.ticket_id, false, None)?;
+            Ok(activity)
         })
     }
 }

@@ -6322,3 +6322,77 @@ async fn automation_protects_a_nested_working_folder_until_its_agent_exits() {
     assert_eq!(run.await.unwrap().unwrap(), TurnEnd::Finished);
     core.claim_managed_worktree_removal(checkout.id).unwrap();
 }
+
+#[tokio::test(start_paused = true)]
+async fn agent_driven_auto_links_stay_quiet_mid_session_while_ui_edits_and_resumes_refresh_context()
+{
+    let f = fixture_with_link_context(FakeAdapter::codex(), || Ok(()));
+    let _subscription = f.host.attach(&f.chat.id).await.unwrap().1;
+
+    // 1. Freshly started session receives initial context from current chat_links.
+    f.send("first").await;
+    f.wait_for_submissions(1).await;
+    f.emit(EventKind::SessionIdentified {
+        native_session: NativeSessionId::new("session-1"),
+    })
+    .await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+
+    // 2. Agent-driven CLI write auto-links a Plan and notifies views, without re-injecting
+    //    context on the next turn of the live session.
+    {
+        let mut cli = f.core();
+        cli.act_for_chat(&f.chat.id).unwrap();
+        cli.create_plan("Agent Plan").unwrap();
+    }
+    f.host.notify_changed(&f.chat.id).await.unwrap();
+    f.send("second").await;
+    f.wait_for_submissions(2).await;
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-2"),
+        TurnOutcome::Completed,
+    ))
+    .await;
+
+    // 3. Human UI link edit via host.links_changed refreshes context on the next turn.
+    let human_ticket = f.core().create_ticket("Human link").unwrap();
+    f.core()
+        .set_chat_link(
+            &f.chat.id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: human_ticket.id,
+            },
+            true,
+        )
+        .unwrap();
+    f.host.links_changed(&f.chat.id).await.unwrap();
+    f.send("third").await;
+    f.wait_for_submissions(3).await;
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-3"),
+        TurnOutcome::Completed,
+    ))
+    .await;
+
+    // 4. Resumed native session builds context from current chat_links (including new auto-links).
+    f.host.stop_all(ticketd_chat_host::StopReason::Quit).await;
+    {
+        let mut cli = f.core();
+        cli.act_for_chat(&f.chat.id).unwrap();
+        cli.create_ticket("Auto while stopped").unwrap();
+    }
+    f.send("fourth").await;
+    f.wait_for_submissions(4).await;
+
+    let texts: Vec<String> = f.submits().into_iter().map(|s| s.text).collect();
+    assert_eq!(
+        texts,
+        [
+            "linked records: 0\n\nfirst",
+            "second",
+            "linked records: 2\n\nthird",
+            "linked records: 3\n\nfourth",
+        ]
+    );
+}

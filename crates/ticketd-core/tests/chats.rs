@@ -4496,3 +4496,371 @@ fn a_chat_with_sub_agents_runs_and_their_work_is_exported_and_survives_backup_an
     assert_eq!(after.sub_agents, saved.sub_agents);
     assert_eq!(after, saved);
 }
+
+#[test]
+fn main_agent_cli_writes_auto_link_qualifying_plans_and_tickets_with_suppression() {
+    use ticketd_core::{
+        ActivityPatch, BatchOperation, EvidenceInput, EvidenceKind, Status, TicketChange,
+        TicketPatch, WriteRequest,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut host = Workspace::open(&path).unwrap();
+    let mut cli = Workspace::open(&path).unwrap();
+
+    let chat = host.create_chat(None, new_chat()).unwrap();
+    cli.act_for_chat(&chat.id).unwrap();
+
+    // Unknown / stale TICKETD_CHAT_ID must never fail a CLI write with a FK error.
+    let mut stale_cli = Workspace::open(&path).unwrap();
+    stale_cli.act_for_chat("missing-chat-id").unwrap();
+    let ignored_ticket = stale_cli.create_ticket("Stale chat ticket").unwrap();
+    assert!(!ignored_ticket.id.is_empty());
+
+    // 1. Plan qualifying writes: create, rename, purpose, spec, document, add.
+    let plan = cli.create_plan("Autonomous Linking").unwrap();
+    assert_eq!(
+        host.chat(&chat.id).unwrap().links,
+        vec![ChatLink {
+            kind: ChatLinkKind::Plan,
+            id: plan.id.clone(),
+        }]
+    );
+
+    let plan_for_rename = host.create_plan("Rename Target").unwrap();
+    cli.change_plan(&plan_for_rename.id, Some("Renamed Plan"), None)
+        .unwrap();
+    let plan_for_purpose = host.create_plan("Purpose Target").unwrap();
+    cli.set_plan_purpose(&plan_for_purpose.id, "Clear purpose")
+        .unwrap();
+    let spec_doc = host.create_document(Some("Spec Doc"), "Body").unwrap();
+    let plan_for_spec = host.create_plan("Spec Target").unwrap();
+    cli.set_plan_spec(&plan_for_spec.id, Some(&spec_doc.id))
+        .unwrap();
+    let attached_doc = host.create_document(Some("Attached Doc"), "Body").unwrap();
+    let plan_for_doc = host.create_plan("Doc Target").unwrap();
+    cli.set_plan_document(&plan_for_doc.id, &attached_doc.id, true)
+        .unwrap();
+
+    let existing_ticket = host.create_ticket("Existing member").unwrap();
+    let plan_for_add = host.create_plan("Add Target").unwrap();
+    cli.set_plan(&existing_ticket.reference, Some(&plan_for_add.id), None)
+        .unwrap();
+
+    // Creating member Tickets in a Plan links the Plan only (Plan-batch restraint).
+    let plan_for_create = host.create_plan("Batch Create Target").unwrap();
+    let member_ticket = cli
+        .create_ticket_in_context("Plan member via create", None, Some(&plan_for_create.id))
+        .unwrap();
+    let plan_for_batch = host.create_plan("Batch Array Target").unwrap();
+    let batch_created = cli
+        .apply_batch(vec![
+            BatchOperation::Create {
+                name: "a".into(),
+                title: "Batch member 1".into(),
+                project_id: None,
+            },
+            BatchOperation::Change {
+                ticket: "$a".into(),
+                change: Box::new(TicketChange {
+                    patch: TicketPatch {
+                        plan_id: Some(Some(plan_for_batch.id.clone())),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+            },
+        ])
+        .unwrap();
+    let plan_for_write = host.create_plan("Write CreateWithContent Target").unwrap();
+    let ticketd_core::WriteResult::Ticket(write_created) = cli
+        .write_from_cli(
+            None,
+            WriteRequest::CreateTicketWithContent {
+                title: "Write member".into(),
+                body: "Details".into(),
+                status: Status::Todo,
+                project_id: None,
+                plan_id: Some(plan_for_write.id.clone()),
+                tags: Vec::new(),
+                follow: false,
+                blockers: Vec::new(),
+            },
+        )
+        .unwrap()
+    else {
+        panic!("expected ticket");
+    };
+
+    let links = host.chat(&chat.id).unwrap().links;
+    for expected_plan in [
+        &plan,
+        &plan_for_rename,
+        &plan_for_purpose,
+        &plan_for_spec,
+        &plan_for_doc,
+        &plan_for_add,
+        &plan_for_create,
+        &plan_for_batch,
+        &plan_for_write,
+    ] {
+        assert!(
+            links.contains(&ChatLink {
+                kind: ChatLinkKind::Plan,
+                id: expected_plan.id.clone(),
+            }),
+            "expected Plan {} in {links:?}",
+            expected_plan.name
+        );
+    }
+    // None of the Documents or Plan-created/added member Tickets were linked.
+    assert!(!links.iter().any(|l| l.kind == ChatLinkKind::Document));
+    for skipped_ticket in [
+        &existing_ticket,
+        &member_ticket,
+        &batch_created[0],
+        &write_created,
+    ] {
+        assert!(
+            !links.contains(&ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: skipped_ticket.id.clone(),
+            }),
+            "ticket {} should not auto-link on Plan batch/add",
+            skipped_ticket.reference
+        );
+    }
+
+    // 2. Standalone Ticket creation & qualifying Ticket updates link the Ticket.
+    let solo = cli.create_ticket("Standalone ticket").unwrap();
+    let changed_ticket = host.create_ticket("Changed ticket").unwrap();
+    cli.change_ticket(
+        &changed_ticket.reference,
+        TicketPatch {
+            status: Some(Status::InProgress),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let act_ticket = host.create_ticket("Activity add ticket").unwrap();
+    cli.add_activity(&act_ticket.reference, "Progress", Some("claude-code"))
+        .unwrap();
+    let act_edit_ticket = host.create_ticket("Activity edit ticket").unwrap();
+    let act = host
+        .add_activity(&act_edit_ticket.reference, "Draft", None)
+        .unwrap();
+    cli.edit_activity(
+        &act_edit_ticket.reference,
+        &act.id,
+        ActivityPatch {
+            brief: Some("Revised".into()),
+            editing_agent: Some("claude-code".into()),
+        },
+    )
+    .unwrap();
+    let ev_add_ticket = host.create_ticket("Evidence add ticket").unwrap();
+    let ev = cli
+        .add_evidence(
+            &ev_add_ticket.reference,
+            EvidenceInput {
+                kind: EvidenceKind::Verification,
+                name: "tests".into(),
+                value: "pass".into(),
+                editing_agent: None,
+            },
+        )
+        .unwrap();
+    let ev_edit_ticket = host.create_ticket("Evidence edit ticket").unwrap();
+    let ev2 = host
+        .add_evidence(
+            &ev_edit_ticket.reference,
+            EvidenceInput {
+                kind: EvidenceKind::Branch,
+                name: "branch".into(),
+                value: "feat/x".into(),
+                editing_agent: None,
+            },
+        )
+        .unwrap();
+    assert_ne!(ev.id, ev2.id);
+    cli.edit_evidence(
+        &ev_edit_ticket.reference,
+        &ev2.id,
+        EvidenceInput {
+            kind: EvidenceKind::Branch,
+            name: "branch".into(),
+            value: "feat/y".into(),
+            editing_agent: None,
+        },
+    )
+    .unwrap();
+    let batch_update_ticket = host.create_ticket("Batch update ticket").unwrap();
+    cli.apply_ticket_change(
+        &batch_update_ticket.reference,
+        TicketChange {
+            patch: TicketPatch {
+                body: Some("Updated body".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let links = host.chat(&chat.id).unwrap().links;
+    for linked_ticket in [
+        &solo,
+        &changed_ticket,
+        &act_ticket,
+        &act_edit_ticket,
+        &ev_add_ticket,
+        &ev_edit_ticket,
+        &batch_update_ticket,
+    ] {
+        assert!(
+            links.contains(&ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: linked_ticket.id.clone(),
+            }),
+            "expected Ticket {} in {links:?}",
+            linked_ticket.reference
+        );
+    }
+    // chat_summaries and chat_linked_records stay consistent with chat().
+    assert_eq!(
+        host.chat_summaries(ChatListFilter::Active).unwrap()[0]
+            .chat
+            .links,
+        links
+    );
+    assert_eq!(
+        host.chat_linked_records(&chat.id).unwrap().len(),
+        links.len()
+    );
+
+    // 3. Non-triggering operations MUST NOT auto-link.
+    let before_non_trigger = host.chat(&chat.id).unwrap().links;
+    let doc_only = cli.create_document(Some("Doc only"), "Text").unwrap();
+    cli.change_document(
+        &doc_only.id,
+        ticketd_core::DocumentPatch {
+            body: Some("Edited".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let proj_dir = dir.path().join("proj");
+    std::fs::create_dir_all(&proj_dir).unwrap();
+    let proj = cli
+        .create_project("Proj", proj_dir.to_str().unwrap())
+        .unwrap();
+    let t_non = host.create_ticket("Non-triggering ops").unwrap();
+    cli.set_ticket_document(&t_non.reference, &doc_only.id, true)
+        .unwrap();
+    cli.add_tag_as(&t_non.reference, "triage", None).unwrap();
+    cli.remove_tag_as(&t_non.reference, "triage", None).unwrap();
+    cli.set_reminder(&t_non.reference, Some("2030-01-01T00:00:00Z"))
+        .unwrap();
+    let t_blocker = host.create_ticket("Blocker").unwrap();
+    cli.add_dependency(&t_blocker.reference, &t_non.reference, None)
+        .unwrap();
+    cli.apply_ticket_change(
+        &t_non.reference,
+        TicketChange {
+            add_tags: vec!["tag-only".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    cli.set_trashed(&t_non.reference, true, None).unwrap();
+    cli.set_trashed(&t_non.reference, false, None).unwrap();
+    let t_plan_rem = host.create_ticket("In plan for remove").unwrap();
+    let p_rem = host.create_plan("Remove plan").unwrap();
+    host.set_plan(&t_plan_rem.reference, Some(&p_rem.id), None)
+        .unwrap();
+    cli.set_plan(&t_plan_rem.reference, None, None).unwrap();
+    cli.set_plan_document(&p_rem.id, &doc_only.id, false)
+        .unwrap();
+    cli.change_plan(&p_rem.id, None, Some(true)).unwrap();
+    let _ = proj;
+    assert_eq!(host.chat(&chat.id).unwrap().links, before_non_trigger);
+
+    // 4. Unlink suppression + manual re-link clearing + backup/restore & export.
+    let solo_link = ChatLink {
+        kind: ChatLinkKind::Ticket,
+        id: solo.id.clone(),
+    };
+    host.set_chat_link(&chat.id, solo_link.clone(), false)
+        .unwrap();
+    assert!(!host.chat(&chat.id).unwrap().links.contains(&solo_link));
+
+    // Subsequent qualifying write to suppressed Ticket does not re-link it.
+    cli.change_ticket(
+        &solo.reference,
+        TicketPatch {
+            title: Some("Edited after unlink".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(!host.chat(&chat.id).unwrap().links.contains(&solo_link));
+
+    // Export and backup/restore preserve suppressions.
+    let export = host.export().unwrap();
+    assert!(
+        export["chat_link_suppressions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["chat_id"] == chat.id && row["target_id"] == solo.id)
+    );
+    assert!(export.get("chat_link_observations").is_none());
+
+    let backup = dir.path().join("backup.sqlite3");
+    host.backup(&backup).unwrap();
+    let restored_path = dir.path().join("restored.sqlite3");
+    Workspace::restore(&restored_path, &backup).unwrap();
+    let mut restored_host = Workspace::open(&restored_path).unwrap();
+    let mut restored_cli = Workspace::open(&restored_path).unwrap();
+    restored_cli.act_for_chat(&chat.id).unwrap();
+    restored_cli
+        .add_activity(&solo.reference, "Still suppressed after restore", None)
+        .unwrap();
+    assert!(
+        !restored_host
+            .chat(&chat.id)
+            .unwrap()
+            .links
+            .contains(&solo_link)
+    );
+
+    // Manual re-link clears suppression.
+    restored_host
+        .add_chat_links(&chat.id, std::slice::from_ref(&solo_link))
+        .unwrap();
+    assert!(
+        restored_host
+            .chat(&chat.id)
+            .unwrap()
+            .links
+            .contains(&solo_link)
+    );
+    restored_host
+        .set_chat_link(&chat.id, solo_link.clone(), false)
+        .unwrap();
+    restored_cli
+        .add_activity(
+            &solo.reference,
+            "Suppressed again after second unlink",
+            None,
+        )
+        .unwrap();
+    assert!(
+        !restored_host
+            .chat(&chat.id)
+            .unwrap()
+            .links
+            .contains(&solo_link)
+    );
+}

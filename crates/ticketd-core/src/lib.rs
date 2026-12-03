@@ -1024,6 +1024,7 @@ impl Workspace {
                 rusqlite::params![document_id, activity.id],
             )?;
             inbox::record(tx, &ticket, "activity", &activity.id, brief, agent)?;
+            chats::auto_link::record_ticket_write(tx, &ticket, false, None)?;
             activities::get(tx, &ticket, &activity.id)
         })
     }
@@ -1035,7 +1036,9 @@ impl Workspace {
     ) -> Result<Activity, Error> {
         write_scope::run(&self.connection, |scope| {
             let id_ticket = scope.editable(reference)?;
-            activities::edit(scope, &id_ticket, id, patch)
+            let activity = activities::edit(scope, &id_ticket, id, patch)?;
+            chats::auto_link::record_ticket_write(scope, &id_ticket, false, None)?;
+            Ok(activity)
         })
     }
     pub fn delete_activity(&mut self, reference: &str, id: &str) -> Result<(), Error> {

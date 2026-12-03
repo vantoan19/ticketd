@@ -710,3 +710,221 @@ fn a_write_made_with_the_harness_call_key_is_credited_to_the_agent_that_ran_the_
     assert_eq!(by_brief("Metadata that is not JSON names nothing"), None);
     assert_eq!(credits.activities.len(), 6);
 }
+
+#[test]
+fn real_cli_writes_with_chat_id_and_automation_run_auto_link_plans_and_tickets() {
+    use ticketd_core::{AUTOMATION_RUN_ID_VARIABLE, CHAT_ID_VARIABLE};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let mut workspace = Workspace::open(workspace_path(path)).unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "claude-code".into(),
+                execution_folder: path.display().to_string(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    let auto_chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: path.display().to_string(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+
+    let run_chat = |chat_id: &str, automation_run: Option<&str>, args: &[&str]| -> Value {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ticketd"));
+        command
+            .args(args)
+            .current_dir(path)
+            .env("TICKETD_TEST_WORKSPACE", workspace_path(path))
+            .env(CHAT_ID_VARIABLE, chat_id)
+            .env_remove("CODEX_TOOL_CALL_ID")
+            .env_remove("ANTIGRAVITY_SOURCE_METADATA");
+        if let Some(run_id) = automation_run {
+            command.env(AUTOMATION_RUN_ID_VARIABLE, run_id);
+        } else {
+            command.env_remove(AUTOMATION_RUN_ID_VARIABLE);
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap_or(Value::Null)
+    };
+
+    // Plan lifecycle + Plan-batch restraint via CLI.
+    let created_plan = run_chat(&chat.id, None, &["plan", "create", "Autonomous Plan"]);
+    let plan_id = created_plan["id"].as_str().unwrap().to_owned();
+    let member = run_chat(
+        &chat.id,
+        None,
+        &["create", "Plan member", "--plan", &plan_id],
+    );
+    let member_id = member["id"].as_str().unwrap().to_owned();
+    let doc = run_chat(
+        &chat.id,
+        None,
+        &["document", "create", "--title", "Notes", "--body", "Body"],
+    );
+    let doc_id = doc["id"].as_str().unwrap().to_owned();
+    run_chat(&chat.id, None, &["plan", "spec", &plan_id, &doc_id]);
+    run_chat(&chat.id, None, &["plan", "purpose", &plan_id, "Goal"]);
+    run_chat(&chat.id, None, &["plan", "rename", &plan_id, "Renamed"]);
+
+    // Standalone Ticket create + change + activity add/edit + evidence add/edit + batch/write.
+    let solo = run_chat(&chat.id, None, &["create", "Standalone"]);
+    let solo_ref = solo["reference"].as_str().unwrap().to_owned();
+    let solo_id = solo["id"].as_str().unwrap().to_owned();
+    run_chat(
+        &chat.id,
+        None,
+        &["change", &solo_ref, "--status", "In progress"],
+    );
+    let act = run_chat(
+        &chat.id,
+        None,
+        &["activity", "add", &solo_ref, "--brief", "Started"],
+    );
+    let act_id = act["id"].as_str().unwrap().to_owned();
+    run_chat(
+        &chat.id,
+        None,
+        &["activity", "edit", &solo_ref, &act_id, "--brief", "Updated"],
+    );
+    let ev = run_chat(
+        &chat.id,
+        None,
+        &[
+            "evidence",
+            "add",
+            &solo_ref,
+            "--kind",
+            "verification",
+            "--name",
+            "unit",
+            "--value",
+            "pass",
+        ],
+    );
+    let ev_id = ev["id"].as_str().unwrap().to_owned();
+    run_chat(
+        &chat.id,
+        None,
+        &[
+            "evidence",
+            "edit",
+            &solo_ref,
+            &ev_id,
+            "--kind",
+            "verification",
+            "--name",
+            "unit",
+            "--value",
+            "all green",
+        ],
+    );
+
+    let batch_plan = workspace.create_plan("CLI Batch Plan").unwrap();
+    let batch_file = path.join("batch.json");
+    std::fs::write(
+        &batch_file,
+        serde_json::to_vec(&json!([
+            { "operation": "create", "name": "b1", "title": "Batch ticket" },
+            { "operation": "change", "ticket": "$b1", "change": { "plan_id": batch_plan.id } }
+        ]))
+        .unwrap(),
+    )
+    .unwrap();
+    let batch_out = run_chat(&chat.id, None, &["batch", batch_file.to_str().unwrap()]);
+    let batch_ticket_id = batch_out[0]["id"].as_str().unwrap().to_owned();
+
+    // Non-triggering CLI commands must not add links.
+    let unrelated = workspace.create_ticket("Unrelated").unwrap();
+    let unrelated_plan = workspace.create_plan("Unrelated Plan").unwrap();
+    workspace
+        .set_plan(&unrelated.reference, Some(&unrelated_plan.id), None)
+        .unwrap();
+    run_chat(&chat.id, None, &["show", &unrelated.reference]);
+    run_chat(&chat.id, None, &["list"]);
+    run_chat(&chat.id, None, &["plan", "show", &unrelated_plan.id]);
+    run_chat(&chat.id, None, &["add-tag", &unrelated.reference, "triage"]);
+    run_chat(&chat.id, None, &["trash", &unrelated.reference]);
+    run_chat(&chat.id, None, &["restore", &unrelated.reference]);
+    run_chat(&chat.id, None, &["plan", "remove", &unrelated.reference]);
+    run_chat(
+        &chat.id,
+        None,
+        &[
+            "reminder",
+            "set",
+            &unrelated.reference,
+            "2030-01-01T00:00:00Z",
+        ],
+    );
+
+    let links = workspace.chat(&chat.id).unwrap().links;
+    assert_eq!(
+        links,
+        vec![
+            ChatLink {
+                kind: ChatLinkKind::Plan,
+                id: plan_id,
+            },
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: solo_id.clone(),
+            },
+            ChatLink {
+                kind: ChatLinkKind::Plan,
+                id: batch_plan.id,
+            },
+        ]
+    );
+    assert!(!links.iter().any(|l| l.id == member_id));
+    assert!(!links.iter().any(|l| l.id == doc_id));
+    assert!(!links.iter().any(|l| l.id == batch_ticket_id));
+    assert!(!links.iter().any(|l| l.id == unrelated.id));
+
+    // Unlink suppression blocks future CLI auto-relinking until manually re-linked.
+    let solo_link = ChatLink {
+        kind: ChatLinkKind::Ticket,
+        id: solo_id,
+    };
+    workspace
+        .set_chat_link(&chat.id, solo_link.clone(), false)
+        .unwrap();
+    run_chat(
+        &chat.id,
+        None,
+        &["change", &solo_ref, "--title", "Re-edited"],
+    );
+    assert!(!workspace.chat(&chat.id).unwrap().links.contains(&solo_link));
+
+    // Automation runs with TICKETD_CHAT_ID + TICKETD_AUTOMATION_RUN_ID follow the same rules.
+    let auto_ticket = run_chat(
+        &auto_chat.id,
+        Some("run-auto-1"),
+        &["create", "Automation follow-up"],
+    );
+    assert_eq!(
+        workspace.chat(&auto_chat.id).unwrap().links,
+        vec![ChatLink {
+            kind: ChatLinkKind::Ticket,
+            id: auto_ticket["id"].as_str().unwrap().to_owned(),
+        }]
+    );
+}
