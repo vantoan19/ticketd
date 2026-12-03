@@ -474,7 +474,7 @@ fn an_unfinished_escape_sequence_never_swallows_the_lines_after_it() {
 }
 
 #[test]
-fn an_html_report_with_a_bad_byte_past_its_excerpt_stays_text() {
+fn an_invalid_html_report_is_rejected_even_when_its_excerpt_is_valid_utf8() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     let identity = workspace.attachment_workspace_id().unwrap();
@@ -485,9 +485,17 @@ fn an_html_report_with_a_bad_byte_past_its_excerpt_stays_text() {
     let file = workspace
         .import_attachment_bytes("late", "late.html", &report, |_, _| true)
         .unwrap();
-    let preview = workspace.attachment_preview(&identity, &file.id).unwrap();
-    assert!(!preview.html);
-    assert!(preview.text_excerpt.is_some() && preview.text.is_some());
+    for preview in [
+        workspace.attachment_preview(&identity, &file.id).unwrap(),
+        workspace
+            .attachment_card_preview(&identity, &file.id)
+            .unwrap(),
+    ] {
+        assert_eq!(preview.status, PreviewStatus::InvalidHtml);
+        assert!(preview.message.unwrap().contains("UTF-8"));
+        assert!(!preview.html);
+        assert!(preview.text_excerpt.is_none() && preview.text.is_none());
+    }
     assert!(workspace.attachment_html(&identity, &file.id).is_err());
 }
 
