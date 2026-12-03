@@ -5479,6 +5479,93 @@ fn sub_agent_ticket_links_isolate_accumulate_suppress_and_survive_backup_and_exp
             .any(|t| t.id == t_overlap_a.id)
     );
 
+    // Overlapping shell windows of the same kind disambiguate when a Ticket's UUID is named.
+    let t_uuid_a = host.create_ticket("Overlap UUID A").unwrap();
+    let t_uuid_b = host.create_ticket("Overlap UUID B").unwrap();
+    host.record_chat_observations(
+        &chat.id,
+        vec![
+            ChatObservation::Tool {
+                tool_id: "bash-uuid-sa1".into(),
+                turn_id: None,
+                owner: ChatOwner::SubAgent {
+                    native_id: "sa-1".into(),
+                },
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Running,
+                output: None,
+            },
+            ChatObservation::ShellStep {
+                tool_id: "bash-uuid-sa1".into(),
+                writes: vec![ChatPlannedWrite {
+                    kind: ChatPlannedWriteKind::Status,
+                    references: vec![t_uuid_a.id.clone()],
+                }],
+            },
+            ChatObservation::Tool {
+                tool_id: "bash-uuid-sa2".into(),
+                turn_id: None,
+                owner: ChatOwner::SubAgent {
+                    native_id: "sa-2".into(),
+                },
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Running,
+                output: None,
+            },
+            ChatObservation::ShellStep {
+                tool_id: "bash-uuid-sa2".into(),
+                writes: vec![ChatPlannedWrite {
+                    kind: ChatPlannedWriteKind::Status,
+                    references: vec![t_uuid_b.id.clone()],
+                }],
+            },
+        ],
+    )
+    .unwrap();
+    let mut cli_uuid = Workspace::open(&path).unwrap();
+    cli_uuid.act_for_chat(&chat.id).unwrap();
+    cli_uuid
+        .change_ticket(
+            &t_uuid_a.reference,
+            TicketPatch {
+                status: Some(Status::InProgress),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    cli_uuid
+        .change_ticket(
+            &t_uuid_b.reference,
+            TicketPatch {
+                status: Some(Status::InProgress),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let links_after_uuid_overlap = host.sub_agent_linked_tickets(&chat.id).unwrap();
+    assert!(
+        links_after_uuid_overlap["sa-1"]
+            .iter()
+            .any(|t| t.id == t_uuid_a.id)
+    );
+    assert!(
+        !links_after_uuid_overlap["sa-1"]
+            .iter()
+            .any(|t| t.id == t_uuid_b.id)
+    );
+    assert!(
+        links_after_uuid_overlap["sa-2"]
+            .iter()
+            .any(|t| t.id == t_uuid_b.id)
+    );
+    assert!(
+        !links_after_uuid_overlap["sa-2"]
+            .iter()
+            .any(|t| t.id == t_uuid_a.id)
+    );
+
     // Manual unlink suppression via set_sub_agent_ticket_link blocks auto-relinking,
     // and manual re-link clears suppression.
     let seq_before_unlink = host.chat_change_sequence().unwrap();

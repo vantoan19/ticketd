@@ -174,6 +174,12 @@ enum Done {
         request: Uuid,
         context: Result<Option<String>, String>,
     },
+    /// The ticketd context read silently after `Command::Changed` to keep `runtime.link_context`
+    /// in sync with agent-driven changes without blocking turns or injecting into the session.
+    SilentContext {
+        generation: RuntimeGeneration,
+        context: Result<Option<String>, String>,
+    },
     Interrupted {
         generation: RuntimeGeneration,
         outcome: InterruptOutcome,
@@ -1104,7 +1110,21 @@ impl Supervisor {
             Command::LinksChanged => self.refresh_context(ContextRefreshScope::NextTurn),
             // Views read the Chat again even when no record changed: what they show
             // can depend on the folder too, such as its branch.
-            Command::Changed => self.last_live = None,
+            Command::Changed => {
+                self.last_live = None;
+                if let Some(runtime) = &self.runtime
+                    && self.refreshing.is_none()
+                    && self.session_context.is_none()
+                    && self.pending_link_context().is_none()
+                    && self.opening.is_none()
+                {
+                    let generation = runtime.generation;
+                    self.spawn_context_read(move |context| Done::SilentContext {
+                        generation,
+                        context,
+                    });
+                }
+            }
             Command::Shutdown(..) => {}
         }
     }
@@ -1258,9 +1278,9 @@ impl Supervisor {
     /// Reads the ticketd context again for the live session. Without one there is nothing
     /// to tell: the next session reads the context when it opens.
     fn refresh_context(&mut self, mut scope: ContextRefreshScope) {
-        let Some(source) = self.context.clone() else {
+        if self.context.is_none() {
             return;
-        };
+        }
         if let Some(opening) = &mut self.opening {
             if opening.context_changed != Some(ContextRefreshScope::NextTurn) {
                 opening.context_changed = Some(scope);
@@ -1297,24 +1317,34 @@ impl Supervisor {
             }
             None => false,
         };
-        let (done, chat_id, generation) =
-            (self.done.clone(), self.chat_id.clone(), runtime.generation);
+        let generation = runtime.generation;
         let request = Uuid::new_v4();
         self.refreshing = Some(ContextRefresh::Reading {
             request,
             retrying,
             scope,
         });
+        self.spawn_context_read(move |context| Done::Context {
+            generation,
+            request,
+            context,
+        });
+    }
+
+    fn spawn_context_read(
+        &self,
+        make_done: impl FnOnce(Result<Option<String>, String>) -> Done + Send + 'static,
+    ) {
+        let Some(source) = self.context.clone() else {
+            return;
+        };
+        let (done, chat_id) = (self.done.clone(), self.chat_id.clone());
         tokio::spawn(async move {
             // It runs the CLI and can take seconds: off the async threads.
             let context = tokio::task::spawn_blocking(move || source(&chat_id))
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            let _ = done.send(Done::Context {
-                generation,
-                request,
-                context,
-            });
+            let _ = done.send(make_done(context));
         });
     }
 
@@ -3574,8 +3604,27 @@ impl Supervisor {
                     Ok(Some(context)) if self.link_context_given() != Some(context.as_str()) => {
                         self.set_session_context(context);
                     }
-                    Ok(_) => {}
+                    Ok(None) => {
+                        self.session_context = None;
+                        if let Some(runtime) = &mut self.runtime {
+                            runtime.link_context = None;
+                        }
+                    }
+                    Ok(Some(_)) => {}
                     Err(error) => self.context_read_failed(error, retrying, scope),
+                }
+            }
+            Done::SilentContext {
+                generation,
+                context,
+            } => {
+                if self.refreshing.is_none()
+                    && self.session_context.is_none()
+                    && self.pending_link_context().is_none()
+                    && let Some(runtime) = &mut self.runtime
+                    && runtime.generation == generation
+                {
+                    runtime.link_context = context.ok().flatten().map(Arc::from);
                 }
             }
             Done::Interrupted {

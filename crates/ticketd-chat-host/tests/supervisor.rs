@@ -6396,3 +6396,218 @@ async fn agent_driven_auto_links_stay_quiet_mid_session_while_ui_edits_and_resum
         ]
     );
 }
+
+fn fixture_with_detailed_link_context(
+    fake: FakeAdapter,
+) -> (Fixture, tokio::sync::mpsc::UnboundedReceiver<()>) {
+    let mut f = Fixture::new(fake);
+    let path = f.path.clone();
+    let context_path = path.clone();
+    let (read_tx, read_rx) = tokio::sync::mpsc::unbounded_channel();
+    f.host = ChatHost::with_context(
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
+        Some(Arc::new(move |chat_id| {
+            let result = {
+                let core = Workspace::open(&context_path).map_err(|error| error.to_string())?;
+                let chat = core.chat(chat_id).map_err(|error| error.to_string())?;
+                let mut ids: Vec<String> = chat.links.into_iter().map(|link| link.id).collect();
+                ids.sort();
+                if ids.is_empty() {
+                    None
+                } else {
+                    Some(format!("linked ids: {}", ids.join(",")))
+                }
+            };
+            let _ = read_tx.send(());
+            Ok(result)
+        })),
+    )
+    .unwrap();
+    (f, read_rx)
+}
+
+#[tokio::test]
+async fn agent_unlink_syncs_live_link_context_so_later_ui_relink_reinjects() {
+    let (f, mut reads) = fixture_with_detailed_link_context(FakeAdapter::codex());
+    let _subscription = f.host.attach(&f.chat.id).await.unwrap().1;
+    let t1 = f.core().create_ticket("Ticket One").unwrap();
+    f.core()
+        .set_chat_link(
+            &f.chat.id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: t1.id.clone(),
+            },
+            true,
+        )
+        .unwrap();
+
+    // 1. Live session starts with [T-1].
+    f.send("first").await;
+    f.wait_for_submissions(1).await;
+    reads.recv().await.unwrap();
+    f.emit(EventKind::SessionIdentified {
+        native_session: NativeSessionId::new("session-1"),
+    })
+    .await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+
+    // 2. Agent unlinks T-1 via CLI and notifies views (`Command::Changed`), staying quiet.
+    {
+        let mut cli = f.core();
+        cli.act_for_chat(&f.chat.id).unwrap();
+        cli.cli_chat_unlink(
+            &f.chat.id,
+            None,
+            ticketd_core::ChatLinkTarget::Ticket(t1.reference.clone()),
+        )
+        .unwrap();
+    }
+    f.host.notify_changed(&f.chat.id).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), reads.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    f.send("quiet after unlink").await;
+    f.wait_for_submissions(2).await;
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-2"),
+        TurnOutcome::Completed,
+    ))
+    .await;
+
+    // 3. Human manually re-links T-1 in UI; next turn must receive refreshed [T-1] context.
+    f.core()
+        .set_chat_link(
+            &f.chat.id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: t1.id.clone(),
+            },
+            true,
+        )
+        .unwrap();
+    f.host.links_changed(&f.chat.id).await.unwrap();
+    f.send("after ui relink").await;
+    f.wait_for_submissions(3).await;
+    reads.recv().await.unwrap();
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-3"),
+        TurnOutcome::Completed,
+    ))
+    .await;
+
+    // 4. Human unlinks the last link (Ok(None)), then re-links T-1; context must re-inject again.
+    f.core()
+        .set_chat_link(
+            &f.chat.id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: t1.id.clone(),
+            },
+            false,
+        )
+        .unwrap();
+    f.host.links_changed(&f.chat.id).await.unwrap();
+    f.send("after ui unlink").await;
+    f.wait_for_submissions(4).await;
+    reads.recv().await.unwrap();
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-4"),
+        TurnOutcome::Completed,
+    ))
+    .await;
+
+    f.core()
+        .set_chat_link(
+            &f.chat.id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: t1.id.clone(),
+            },
+            true,
+        )
+        .unwrap();
+    f.host.links_changed(&f.chat.id).await.unwrap();
+    f.send("after ui unlink then relink").await;
+    f.wait_for_submissions(5).await;
+
+    let texts: Vec<String> = f.submits().into_iter().map(|s| s.text).collect();
+    assert_eq!(
+        texts,
+        [
+            format!("linked ids: {}\n\nfirst", t1.id),
+            "quiet after unlink".to_owned(),
+            format!("linked ids: {}\n\nafter ui relink", t1.id),
+            "after ui unlink".to_owned(),
+            format!("linked ids: {}\n\nafter ui unlink then relink", t1.id),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn agent_autolink_syncs_live_link_context_so_later_ui_unlink_refreshes() {
+    let (f, mut reads) = fixture_with_detailed_link_context(FakeAdapter::codex());
+    let _subscription = f.host.attach(&f.chat.id).await.unwrap().1;
+    let t1 = f.core().create_ticket("Ticket One").unwrap();
+    f.core()
+        .set_chat_link(
+            &f.chat.id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: t1.id.clone(),
+            },
+            true,
+        )
+        .unwrap();
+
+    // 1. Live session starts with [T-1].
+    f.send("first").await;
+    f.wait_for_submissions(1).await;
+    reads.recv().await.unwrap();
+    f.emit(EventKind::SessionIdentified {
+        native_session: NativeSessionId::new("session-1"),
+    })
+    .await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+
+    // 2. Agent auto-links T-2 via CLI write and notifies views (`Command::Changed`).
+    let t2 = {
+        let mut cli = f.core();
+        cli.act_for_chat(&f.chat.id).unwrap();
+        cli.create_ticket("Ticket Two").unwrap()
+    };
+    f.host.notify_changed(&f.chat.id).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), reads.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    // 3. Human unlinks T-2 in UI; next turn must receive refreshed [T-1] context.
+    f.core()
+        .set_chat_link(
+            &f.chat.id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: t2.id,
+            },
+            false,
+        )
+        .unwrap();
+    f.host.links_changed(&f.chat.id).await.unwrap();
+    f.send("after ui unlink t2").await;
+    f.wait_for_submissions(2).await;
+
+    let texts: Vec<String> = f.submits().into_iter().map(|s| s.text).collect();
+    assert_eq!(
+        texts,
+        [
+            format!("linked ids: {}\n\nfirst", t1.id),
+            format!("linked ids: {}\n\nafter ui unlink t2", t1.id),
+        ]
+    );
+}

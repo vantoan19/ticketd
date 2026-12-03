@@ -20,7 +20,6 @@ pub(crate) enum Caller {
 
 /// An input event to [`AutoLinkEngine`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum AutoLinkEvent {
     AutoWrite {
         kind: ChatLinkKind,
@@ -28,19 +27,11 @@ pub(crate) enum AutoLinkEvent {
         in_plan_batch: bool,
         plan_id: Option<String>,
     },
-    ExplicitCliLink {
+    ExplicitLink {
         kind: ChatLinkKind,
         target_id: String,
     },
-    ExplicitCliUnlink {
-        kind: ChatLinkKind,
-        target_id: String,
-    },
-    HumanUiLink {
-        kind: ChatLinkKind,
-        target_id: String,
-    },
-    HumanUiUnlink {
+    ExplicitUnlink {
         kind: ChatLinkKind,
         target_id: String,
     },
@@ -123,8 +114,7 @@ impl AutoLinkEngine {
                     }
                 }
             },
-            AutoLinkEvent::ExplicitCliLink { kind, target_id }
-            | AutoLinkEvent::HumanUiLink { kind, target_id } => match caller {
+            AutoLinkEvent::ExplicitLink { kind, target_id } => match caller {
                 Caller::MainAgent => {
                     state.chat_suppressions.remove(&(kind, target_id.clone()));
                     let link = ChatLink {
@@ -152,8 +142,7 @@ impl AutoLinkEngine {
                 }
                 Caller::Ambiguous => {}
             },
-            AutoLinkEvent::ExplicitCliUnlink { kind, target_id }
-            | AutoLinkEvent::HumanUiUnlink { kind, target_id } => match caller {
+            AutoLinkEvent::ExplicitUnlink { kind, target_id } => match caller {
                 Caller::MainAgent => {
                     state.chat_suppressions.insert((kind, target_id.clone()));
                     let before = state.chat_links.len();
@@ -209,7 +198,7 @@ impl LinkWindow {
         seq > start && end.map_or(self.open, |end| seq <= end)
     }
 
-    fn could_write(&self, action: &str, kind: ChatLinkKind, reference: &str) -> bool {
+    fn could_write(&self, action: &str, kind: ChatLinkKind, refs: &[&str]) -> bool {
         self.writes.iter().any(|plan| {
             let kind_matches = match action {
                 "explicit_link" => {
@@ -237,7 +226,7 @@ impl LinkWindow {
                         | (ChatLinkKind::Plan, ChatPlannedWriteKind::Plan)
                 ),
             };
-            kind_matches && plan.names(reference)
+            kind_matches && refs.iter().any(|reference| plan.names(reference))
         })
     }
 
@@ -316,42 +305,38 @@ pub(crate) fn resolve_cli_caller(
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
-    match open.as_slice() {
-        [only] => Ok(caller_from_owner(only.owner.as_deref())),
-        [] => {
-            let child_active: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = ?1 AND state = 'running')",
-                [chat_id],
-                |row| row.get(0),
-            )?;
-            Ok(if child_active {
-                Caller::Ambiguous
-            } else {
-                Caller::MainAgent
-            })
-        }
-        several => {
-            let first_owner = &several[0].owner;
-            if several.iter().all(|window| &window.owner == first_owner) {
-                return Ok(caller_from_owner(first_owner.as_deref()));
-            }
-            let mut matching = several
-                .iter()
-                .filter(|window| window.could_run_cli_link(command));
-            if let Some(first) = matching.next()
-                && matching.all(|other| other.owner == first.owner)
-            {
-                return Ok(caller_from_owner(first.owner.as_deref()));
-            }
-            Ok(Caller::Ambiguous)
-        }
+    let window_refs: Vec<&LinkWindow> = open.iter().collect();
+    if window_refs.is_empty() {
+        let sub_agent_active = has_running_sub_agent(connection, chat_id)?;
+        return Ok(caller_from_windows(&window_refs, sub_agent_active, |_| {
+            false
+        }));
     }
+    Ok(caller_from_windows(&window_refs, false, |window| {
+        window.could_run_cli_link(command)
+    }))
+}
+
+fn has_running_sub_agent(connection: &Connection, chat_id: &str) -> Result<bool, Error> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = ?1 AND state = 'running')",
+        [chat_id],
+        |row| row.get(0),
+    )?)
+}
+
+fn has_pending_observations(connection: &Connection, chat_id: &str) -> Result<bool, Error> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM chat_link_observations WHERE chat_id = ?1 AND resolved = 0)",
+        [chat_id],
+        |row| row.get(0),
+    )?)
 }
 
 struct AttributionContext {
     windows: Vec<LinkWindow>,
     steps: Vec<(String, Option<String>)>,
-    child_active: bool,
+    sub_agent_active: bool,
 }
 
 impl AttributionContext {
@@ -377,27 +362,18 @@ impl AttributionContext {
         let steps = statement
             .query_map([chat_id], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<Vec<_>, _>>()?;
-        let child_active: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = ?1 AND state = 'running')",
-            [chat_id],
-            |row| row.get(0),
-        )?;
+        let sub_agent_active = has_running_sub_agent(connection, chat_id)?;
         Ok(Self {
             windows,
             steps,
-            child_active,
+            sub_agent_active,
         })
     }
 
     fn by_key(&self, key: &str) -> Option<&Option<String>> {
         self.steps
             .iter()
-            .find(|(id, _)| {
-                id == key
-                    || id
-                        .strip_suffix(key)
-                        .is_some_and(|before| before.ends_with(':'))
-            })
+            .find(|(id, _)| super::credit::key_matches(id, key))
             .map(|(_, owner)| owner)
     }
 }
@@ -412,6 +388,36 @@ fn caller_from_owner(owner: Option<&str>) -> Caller {
         Some(native_id) => Caller::SubAgent(native_id.to_owned()),
         None => Caller::MainAgent,
     }
+}
+
+fn consensus_owner<'a>(
+    mut windows: impl Iterator<Item = &'a LinkWindow>,
+) -> Option<Option<&'a str>> {
+    let first = windows.next()?;
+    windows
+        .all(|other| other.owner == first.owner)
+        .then_some(first.owner.as_deref())
+}
+
+fn caller_from_windows(
+    windows: &[&LinkWindow],
+    sub_agent_active: bool,
+    matches: impl Fn(&LinkWindow) -> bool,
+) -> Caller {
+    if windows.is_empty() {
+        return if sub_agent_active {
+            Caller::Ambiguous
+        } else {
+            Caller::MainAgent
+        };
+    }
+    if let Some(owner) = consensus_owner(windows.iter().copied()) {
+        return caller_from_owner(owner);
+    }
+    if let Some(owner) = consensus_owner(windows.iter().copied().filter(|w| matches(w))) {
+        return caller_from_owner(owner);
+    }
+    Caller::Ambiguous
 }
 
 fn attribute_observation(
@@ -431,30 +437,23 @@ fn attribute_observation(
         .iter()
         .filter(|window| window.holds(obs.seq))
         .collect();
-    match inside.as_slice() {
-        [] => Attribution::Settled(if ctx.child_active {
-            Caller::Ambiguous
-        } else {
-            Caller::MainAgent
-        }),
-        [only] => Attribution::Settled(caller_from_owner(only.owner.as_deref())),
-        several => {
-            let first_owner = &several[0].owner;
-            if several.iter().all(|window| &window.owner == first_owner) {
-                return Attribution::Settled(caller_from_owner(first_owner.as_deref()));
-            }
-            let reference = obs.target_reference.as_deref().unwrap_or(&obs.target_id);
-            let mut matching = several
-                .iter()
-                .filter(|window| window.could_write(&obs.action, obs.kind, reference));
-            if let Some(first) = matching.next()
-                && matching.all(|other| other.owner == first.owner)
-            {
-                return Attribution::Settled(caller_from_owner(first.owner.as_deref()));
-            }
-            Attribution::Settled(Caller::Ambiguous)
+    let target_id = obs.target_id.as_str();
+    let ref_pair: [&str; 2];
+    let refs: &[&str] = match (obs.kind, obs.target_reference.as_deref()) {
+        (ChatLinkKind::Ticket, Some(reference)) => {
+            ref_pair = [target_id, reference];
+            &ref_pair
         }
-    }
+        _ => {
+            ref_pair = [target_id, target_id];
+            &ref_pair[..1]
+        }
+    };
+    Attribution::Settled(caller_from_windows(
+        &inside,
+        ctx.sub_agent_active,
+        |window| window.could_write(&obs.action, obs.kind, refs),
+    ))
 }
 
 fn load_unresolved_observations(
@@ -551,11 +550,11 @@ fn observation_to_event(obs: Observation) -> Option<AutoLinkEvent> {
             in_plan_batch: obs.in_plan_batch,
             plan_id: obs.plan_id,
         }),
-        "explicit_link" => Some(AutoLinkEvent::ExplicitCliLink {
+        "explicit_link" => Some(AutoLinkEvent::ExplicitLink {
             kind: obs.kind,
             target_id: obs.target_id,
         }),
-        "explicit_unlink" => Some(AutoLinkEvent::ExplicitCliUnlink {
+        "explicit_unlink" => Some(AutoLinkEvent::ExplicitUnlink {
             kind: obs.kind,
             target_id: obs.target_id,
         }),
@@ -634,12 +633,7 @@ pub(crate) fn materialize_chat(
     chat_id: &str,
     force_settle: bool,
 ) -> Result<(), Error> {
-    let has_pending: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM chat_link_observations WHERE chat_id = ?1 AND resolved = 0)",
-        [chat_id],
-        |row| row.get(0),
-    )?;
-    if !has_pending {
+    if !has_pending_observations(connection, chat_id)? {
         return Ok(());
     }
 
@@ -762,12 +756,7 @@ fn resolve_state_in_memory(
     chat_id: &str,
     state: &mut AutoLinkState,
 ) -> Result<bool, Error> {
-    let has_pending: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM chat_link_observations WHERE chat_id = ?1 AND resolved = 0)",
-        [chat_id],
-        |row| row.get(0),
-    )?;
-    if !has_pending {
+    if !has_pending_observations(connection, chat_id)? {
         return Ok(false);
     }
     let observations = load_unresolved_observations(connection, chat_id)?;
@@ -807,12 +796,7 @@ pub(crate) fn resolve_chat_links_in_memory(
     chat_id: &str,
     links: &mut Vec<ChatLink>,
 ) -> Result<(), Error> {
-    let has_pending: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM chat_link_observations WHERE chat_id = ?1 AND resolved = 0)",
-        [chat_id],
-        |row| row.get(0),
-    )?;
-    if !has_pending {
+    if !has_pending_observations(connection, chat_id)? {
         return Ok(());
     }
     let mut state = AutoLinkState {
@@ -833,12 +817,7 @@ pub(crate) fn resolve_sub_agent_links_in_memory(
     chat_id: &str,
     links: &mut Vec<(String, String)>,
 ) -> Result<(), Error> {
-    let has_pending: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM chat_link_observations WHERE chat_id = ?1 AND resolved = 0)",
-        [chat_id],
-        |row| row.get(0),
-    )?;
-    if !has_pending {
+    if !has_pending_observations(connection, chat_id)? {
         return Ok(());
     }
     let mut state = AutoLinkState {
@@ -1029,7 +1008,7 @@ mod tests {
         let outcome = AutoLinkEngine::transition(
             &mut state,
             &Caller::MainAgent,
-            AutoLinkEvent::HumanUiUnlink {
+            AutoLinkEvent::ExplicitUnlink {
                 kind: ChatLinkKind::Ticket,
                 target_id: "t-solo".into(),
             },
@@ -1050,11 +1029,11 @@ mod tests {
         );
         assert_eq!(outcome, AutoLinkOutcome::default());
 
-        // Manual UI re-link clears suppression.
+        // Manual re-link clears suppression.
         let outcome = AutoLinkEngine::transition(
             &mut state,
             &Caller::MainAgent,
-            AutoLinkEvent::HumanUiLink {
+            AutoLinkEvent::ExplicitLink {
                 kind: ChatLinkKind::Ticket,
                 target_id: "t-solo".into(),
             },

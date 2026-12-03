@@ -236,6 +236,7 @@ test("unified Chats menu mixes direct Chats and linked sub-agents, opening sub-a
   expect(runningItem.textContent).toContain(
     "in Plan & implement Named Codex accounts",
   );
+  expect(runningItem.querySelector(".chat-spin")).not.toBeNull();
   const completedItem = screen.getByRole("menuitem", {
     name: "Verify callback error codes, Sub-agent in Plan & implement Named Codex accounts, Completed",
   });
@@ -249,6 +250,76 @@ test("unified Chats menu mixes direct Chats and linked sub-agents, opening sub-a
     from: "T-KQ12",
     subAgent: "sa-run",
   });
+});
+
+test("sub-agent approval uses StatusLabel and failed sub-agent marks data-failed", async () => {
+  show(
+    [
+      {
+        chat: chatState({
+          id: "c-sub",
+          title: "Parent Chat",
+          sub_agents: [
+            {
+              id: "sa-ask",
+              title: "Ask before migrating",
+              status: "running",
+              started_at: "2026-11-10T09:30:00Z",
+              runs: 1,
+              capabilities: {
+                brief: true,
+                text: true,
+                reasoning: true,
+                model: true,
+                end: true,
+                stop: true,
+                resume: true,
+              },
+            },
+            {
+              id: "sa-fail",
+              title: "Run smoke suite",
+              status: "failed",
+              started_at: "2026-11-10T08:00:00Z",
+              ended_at: "2026-11-10T08:15:00Z",
+              runs: 1,
+              capabilities: {
+                brief: true,
+                text: true,
+                reasoning: true,
+                model: true,
+                end: true,
+                stop: true,
+                resume: true,
+              },
+            },
+          ],
+        }),
+        items: [{ ...approval, owner: "sa-ask" }],
+        updated_at: "2026-11-10T09:30:00Z",
+      },
+    ],
+    [
+      { chatId: "c-sub", subAgentId: "sa-ask", ticketId: "t1" },
+      { chatId: "c-sub", subAgentId: "sa-fail", ticketId: "t1" },
+    ],
+  );
+  const line = await screen.findByRole("button", {
+    name: "Chats: 2, Approval needed",
+  });
+  fireEvent.keyDown(line, { key: "Enter" });
+
+  const askItem = await screen.findByRole("menuitem", {
+    name: "Ask before migrating, Sub-agent in Parent Chat, Approval needed",
+  });
+  expect(askItem.querySelector('[data-slot="status-label"]')).not.toBeNull();
+  expect(askItem.textContent).toContain("Approval needed");
+
+  const failItem = screen.getByRole("menuitem", {
+    name: "Run smoke suite, Sub-agent in Parent Chat, Failed",
+  });
+  expect(failItem.querySelector("[data-failed]")).not.toBeNull();
+  expect(failItem.textContent).toContain("Failed");
 });
 
 test("hideEmpty hides LinkedChats when no Chats or sub-agents are linked", async () => {
