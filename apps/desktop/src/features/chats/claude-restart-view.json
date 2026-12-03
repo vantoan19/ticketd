@@ -71,7 +71,8 @@
           "usage": true,
           "end": true,
           "stop": false,
-          "resume": true
+          "resume": true,
+          "direct_message": false
         }
       },
       {
@@ -98,7 +99,8 @@
           "usage": true,
           "end": true,
           "stop": false,
-          "resume": true
+          "resume": true,
+          "direct_message": false
         }
       },
       {
@@ -125,7 +127,8 @@
           "usage": true,
           "end": true,
           "stop": false,
-          "resume": true
+          "resume": true,
+          "direct_message": false
         }
       }
     ]

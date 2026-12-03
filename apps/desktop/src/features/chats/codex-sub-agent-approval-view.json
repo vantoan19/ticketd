@@ -63,7 +63,8 @@
           "usage": true,
           "end": true,
           "stop": true,
-          "resume": false
+          "resume": false,
+          "direct_message": false
         }
       }
     ]
