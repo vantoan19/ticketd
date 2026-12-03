@@ -6243,6 +6243,13 @@ async fn a_permission_restart_retry_keeps_waiting_for_the_same_native_session() 
     let requested = f.host.resume(&f.chat.id, ResumeMode::Native).await;
     assert!(matches!(requested, Err(HostError::Harness(problem)) if problem == missing_history));
 
+    // The failed native reopen queued a pause. Observe that save before asking
+    // the queue to run again.
+    let (view, mut changes) = f.host.attach(&f.chat.id).await.unwrap();
+    if view.live.saving {
+        while !matches!(changes.next().await.unwrap(), ChatUpdate::Live(live) if !live.saving) {}
+    }
+
     f.host.resume_queue(&f.chat.id).await.unwrap();
     settle().await;
     let opens = f.fake.opens();
