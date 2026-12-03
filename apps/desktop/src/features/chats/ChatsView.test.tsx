@@ -1860,23 +1860,26 @@ test("an approval preserves option focus order, numbered shortcuts, and retry", 
   expect(document.activeElement).toBe(guidance);
 });
 
-test("a Deny reply that arrives before the host update returns focus when the request leaves", async () => {
-  const client = await open(
-    one({ id: "c1", title: "Limiter", activity: "waiting" }, [approval]),
-  );
-  const answer = vi.spyOn(client, "answer").mockResolvedValueOnce(undefined);
-  const deny = button("Deny");
-  deny.focus();
-  await act(async () => fireEvent.keyDown(deny, { key: "3" }));
-  expect(answer).toHaveBeenCalledWith("c1", "req-1", { option_id: "deny" });
-  expect(document.activeElement).toBe(deny);
-  fireEvent.keyDown(deny, { key: "1" });
-  expect(answer).toHaveBeenCalledTimes(1);
+test.each(["answered", "expired"] as const)(
+  "a Deny reply waits for the host to mark the request %s before returning focus",
+  async (state) => {
+    const client = await open(
+      one({ id: "c1", title: "Limiter", activity: "waiting" }, [approval]),
+    );
+    const answer = vi.spyOn(client, "answer").mockResolvedValueOnce(undefined);
+    const deny = button("Deny");
+    deny.focus();
+    await act(async () => fireEvent.keyDown(deny, { key: "3" }));
+    expect(answer).toHaveBeenCalledWith("c1", "req-1", { option_id: "deny" });
+    expect(document.activeElement).toBe(deny);
+    fireEvent.keyDown(deny, { key: "1" });
+    expect(answer).toHaveBeenCalledTimes(1);
 
-  act(() => client.push("c1", { ...approval, state: "answered" }));
-  const box = await screen.findByLabelText("Tell Codex what to do instead");
-  expect(document.activeElement).toBe(box);
-});
+    act(() => client.push("c1", { ...approval, state }));
+    const box = await screen.findByLabelText("Tell Codex what to do instead");
+    expect(document.activeElement).toBe(box);
+  },
+);
 
 test("multi-option Chat questions keep their vertical choice-row stack instead of an approval footer", async () => {
   await open(
@@ -1918,10 +1921,15 @@ test("answering a request that expired behind a lost update is refused, then the
   // The expiry never reaches this view.
   client.dropChanges("c1", 1);
   act(() => client.push("c1", { ...approval, state: "expired" }));
-  fireEvent.click(button("Allow once"));
+  const answer = vi.spyOn(client, "answer");
+  const allow = button("Allow once");
+  allow.focus();
+  fireEvent.click(allow);
   expect((await screen.findByRole("alert")).textContent).toContain(
     "Couldn't apply your answer. The request had already closed.",
   );
+  expect(allow.getAttribute("aria-disabled")).toBeNull();
+  expect(document.activeElement).toBe(allow);
   // The next change exposes the gap; the view takes a fresh snapshot.
   act(() => client.patch("c1", { activity: "idle" }));
   await waitFor(() =>
@@ -1930,6 +1938,8 @@ test("answering a request that expired behind a lost update is refused, then the
     ),
   );
   noButton("Allow once");
+  expect(document.activeElement).not.toBe(composer("Message Codex"));
+  expect(answer).toHaveBeenCalledTimes(1);
 });
 
 const question: TranscriptItem = {

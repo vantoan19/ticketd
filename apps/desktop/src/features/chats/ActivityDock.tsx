@@ -120,7 +120,7 @@ function Request({
   count: number;
   /** Take focus on the title when shown: the Chat was opened from its notification. */
   focusTitle?: boolean | number;
-  onAnswer: (answer: RequestAnswer) => Promise<void>;
+  onAnswer: (answer: RequestAnswer) => Promise<void | false>;
   answerInComposer: boolean;
   answerDraft?: AnswerDraft | undefined;
   questionDrafts: QuestionDrafts;
@@ -156,9 +156,13 @@ function Request({
     const origin = document.activeElement;
     setError(null);
     onAnswer(answer).then(
-      () => {
-        // The main Chat closes the draft once the host publishes the answer.
-        // Keep the choices locked until then, including when the reply wins.
+      (result) => {
+        if (result === false) {
+          questionDrafts.settle(request.id, answer, false);
+          return;
+        }
+        // The main Chat closes the draft once the host removes the request
+        // from pending. Keep the choices locked even if the reply comes first.
         if (onAnswered) {
           onAnswered(request.id, origin);
           return;
@@ -639,7 +643,8 @@ export function ActivityDock({
   /** Names the sub-agent a request is for, in its title; absent: the host's words stand. */
   asker?: RequestAsker;
   dockRef?: Ref<HTMLDivElement>;
-  onAnswer: (requestId: string, answer: RequestAnswer) => Promise<void>;
+  /** Returns false when the caller already reported a refused answer. */
+  onAnswer: (requestId: string, answer: RequestAnswer) => Promise<void | false>;
   composerQuestion?: string | undefined;
   answerDraft?: AnswerDraft | undefined;
   questionDrafts: QuestionDrafts;

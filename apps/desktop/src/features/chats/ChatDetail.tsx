@@ -773,7 +773,7 @@ function Conversation({
         if (deniedChoice(requestId, response)) setDenied(true);
       },
       (reason: unknown) => {
-        // The request left the dock; say why the pick did nothing.
+        // The host no longer holds the request, even if the dock still shows it.
         if (reason instanceof ChatError && reason.code === "stale")
           setFailure({
             failure: {
@@ -786,6 +786,7 @@ function Conversation({
           });
         else throw reason;
         if (onRequestsAnswered) throw reason;
+        return false as const;
       },
     );
   const finishEdit = (result: boolean | undefined) => {
