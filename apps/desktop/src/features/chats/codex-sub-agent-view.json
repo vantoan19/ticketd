@@ -59,7 +59,8 @@
           "end": true,
           "stop": false,
           "resume": false
-        }
+        },
+        "linked_tickets": []
       },
       {
         "id": "thr_b",
@@ -81,7 +82,8 @@
           "end": true,
           "stop": false,
           "resume": false
-        }
+        },
+        "linked_tickets": []
       }
     ]
   },

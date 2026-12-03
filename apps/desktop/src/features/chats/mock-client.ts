@@ -27,6 +27,7 @@ import {
   type ProblemKind,
   type ProjectFolder,
   type ProjectRef,
+  type SubAgentLinkedTicket,
   type TranscriptItem,
 } from "@/features/chats/client";
 import { changeHeld, changePending } from "@/features/chats/composer-settings";
@@ -581,6 +582,8 @@ export function createMockChatClient(
   );
   /** Chats the person marked unread: as the host, they keep their seen words. */
   const marked = new Set<string>();
+  const suppressedSubAgentLinks = new Set<string>();
+  const knownSubAgentTickets = new Map<string, SubAgentLinkedTicket>();
   const store = (entry: MockChat) =>
     chats.set(entry.chat.id, {
       chat: entry.chat,
@@ -1589,6 +1592,57 @@ export function createMockChatClient(
         links: get(id).chat.links.filter(
           (item) => !(item.kind === link.kind && item.id === link.id),
         ),
+      });
+    },
+    async setSubAgentTicketLink(chatId, subAgentId, ticketId, present) {
+      const entry = get(chatId);
+      const matchesAgent = (agent: ChatState["sub_agents"][number]) =>
+        (agent.native_id ?? agent.id) === subAgentId || agent.id === subAgentId;
+      const target = entry.chat.sub_agents.find(matchesAgent);
+      if (!target) return;
+      const agentKey = target.native_id ?? target.id;
+      const suppressionKey = `${chatId}:${agentKey}:${ticketId}`;
+      for (const ticket of target.linked_tickets ?? []) {
+        knownSubAgentTickets.set(ticket.id, ticket);
+      }
+      if (!present) {
+        suppressedSubAgentLinks.add(suppressionKey);
+        patch(chatId, {
+          sub_agents: entry.chat.sub_agents.map((agent) =>
+            matchesAgent(agent)
+              ? {
+                  ...agent,
+                  linked_tickets: (agent.linked_tickets ?? []).filter(
+                    (ticket) => ticket.id !== ticketId,
+                  ),
+                }
+              : agent,
+          ),
+        });
+        return;
+      }
+      suppressedSubAgentLinks.delete(suppressionKey);
+      const seededRecord = (seed.records ?? []).find(
+        (record): record is Extract<LinkedRecord, { kind: "ticket" }> =>
+          record.kind === "ticket" && record.id === ticketId,
+      );
+      const ticket: SubAgentLinkedTicket | undefined =
+        knownSubAgentTickets.get(ticketId) ??
+        (seededRecord && {
+          id: seededRecord.id,
+          reference: seededRecord.reference,
+          title: seededRecord.title,
+          status: seededRecord.status,
+          trashed: false,
+        });
+      if (!ticket) return;
+      patch(chatId, {
+        sub_agents: entry.chat.sub_agents.map((agent) => {
+          if (!matchesAgent(agent)) return agent;
+          const existing = agent.linked_tickets ?? [];
+          if (existing.some((item) => item.id === ticketId)) return agent;
+          return { ...agent, linked_tickets: [...existing, ticket] };
+        }),
       });
     },
     async resume(id, history) {

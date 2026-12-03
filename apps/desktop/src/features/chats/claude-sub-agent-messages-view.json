@@ -62,7 +62,8 @@
           "end": true,
           "stop": false,
           "resume": true
-        }
+        },
+        "linked_tickets": []
       }
     ]
   },

@@ -942,6 +942,20 @@ pub async fn chat_set_link(
 }
 
 #[tauri::command]
+pub async fn chat_set_sub_agent_ticket_link(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    sub_agent_id: String,
+    ticket_id: String,
+    present: bool,
+) -> Outcome<bool> {
+    bridge
+        .chats
+        .set_sub_agent_ticket_link(&chat_id, &sub_agent_id, &ticket_id, present)
+        .await
+}
+
+#[tauri::command]
 pub async fn chat_resume(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
