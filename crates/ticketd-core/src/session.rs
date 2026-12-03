@@ -27,12 +27,14 @@ use rusqlite::Connection;
 
 use crate::{Error, OPEN_WORKSPACES_WAIT, Workspace, backup, document_links};
 
+pub(crate) const WORKSPACE_BUSY_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Connection setup shared by every connection the core opens: the Workspace's own
 /// opens, and the raw ones that read or write backups and snapshots.
 pub(crate) fn configure(connection: &Connection) -> Result<(), Error> {
     document_links::register_heading_function(connection)?;
     crate::attachment_browse::register_attachment_type(connection)?;
-    connection.busy_timeout(Duration::from_secs(10))?;
+    connection.busy_timeout(WORKSPACE_BUSY_TIMEOUT)?;
     // Room for every statement hydrating a ticket at once (the default is 16),
     // so a list does not evict and re-prepare them per ticket.
     connection.set_prepared_statement_cache_capacity(64);
@@ -364,6 +366,12 @@ impl Drop for ExclusiveEnd<'_> {
 pub struct WorkspaceGuard {
     session: Arc<WorkspaceSession>,
     warm: Option<Warm>,
+}
+
+impl WorkspaceGuard {
+    pub fn chat_receipt_reader(&self) -> crate::ChatReceiptReader {
+        crate::ChatReceiptReader(self.session.resolved.clone())
+    }
 }
 
 impl Deref for WorkspaceGuard {

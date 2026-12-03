@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use ticketd_core::ChatChange;
+use ticketd_core::{ChatChange, ChatItem};
 use tokio::sync::Notify;
 
 use crate::host::ChatLive;
@@ -17,6 +17,8 @@ pub const SUBSCRIBER_BACKLOG_BYTES: usize = 8 * 1024 * 1024;
 pub enum ChatUpdate {
     /// Committed records in change order. Apply as upserts keyed by ID.
     Changes(Vec<ChatChange>),
+    /// Locally accepted history presented under the same IDs the commit will use.
+    Preview(Vec<ChatItem>),
     /// Streamed assistant text not yet committed. Append `delta` to the message; a later
     /// change for the same message replaces its text.
     Text {
@@ -36,6 +38,7 @@ impl ChatUpdate {
         match self {
             // ponytail: serializes once more than the bridge will; estimate if it shows up in profiles.
             Self::Changes(changes) => serde_json::to_vec(changes).map_or(0, |json| json.len()),
+            Self::Preview(items) => serde_json::to_vec(items).map_or(0, |json| json.len()),
             Self::Text { delta, .. } => delta.len(),
             Self::Live(_) | Self::Resync => 256,
         }

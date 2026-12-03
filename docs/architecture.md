@@ -96,6 +96,13 @@ observations. They coordinate with the supervisor around submission and approval
 responses; they do not write workspace storage. The supervisor calls core
 workflows, which own validation, transactions and durable Chat records.
 
+The supervisor submits ordered observations to Chat persistence. Locally accepted
+observations can appear in the view while a background drain waits for the
+Workspace. Committed history replaces that preview by record identity. A queued
+Turn waits for the preceding history to commit and has its own submission
+attempt recorded before it reaches the harness. Stop uses the live runtime's
+generation and holds dispatch while the queue pause waits to save.
+
 Adapters also do not decide how a turn or its tools read. They report what the
 harness said plus the evidence they saw: that an interrupt was written before a
 failure, that an unattended session's allowed tools denied something, that a command

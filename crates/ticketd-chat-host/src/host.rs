@@ -213,6 +213,8 @@ pub struct ChatLive {
     pub steering_images_refused: bool,
     /// A new turn was handed to the harness and nothing confirmed it yet.
     pub delivery_unconfirmed: bool,
+    /// Observations are accepted locally and still await a Workspace commit.
+    pub saving: bool,
     /// Input the person sent that is held to go out as soon as the session can take it,
     /// in order. It waits for no queue; see `ChatMessage::standing_while`.
     pub sending: Vec<String>,
@@ -242,6 +244,7 @@ impl ChatLive {
             steering: None,
             steering_images_refused: false,
             delivery_unconfirmed: false,
+            saving: false,
             sending: Vec::new(),
             prepared_queue_edits: HashSet::new(),
             interactions: Vec::new(),
@@ -391,6 +394,7 @@ impl Board {
 
 struct Inner {
     open_workspace: WorkspaceOpener,
+    persistence: Arc<crate::persistence::Persistence>,
     context: Option<ContextSource>,
     board: Arc<Board>,
     adapters: HashMap<&'static str, Arc<dyn HarnessAdapter>>,
@@ -654,15 +658,38 @@ impl ChatHost {
         adapters: Vec<Arc<dyn HarnessAdapter>>,
         context: Option<ContextSource>,
     ) -> Result<Self, HostError> {
+        Self::with_observation_store(
+            open_workspace,
+            adapters,
+            context,
+            Box::new(crate::persistence::MemoryStore::default()),
+        )
+    }
+
+    pub(crate) fn with_observation_store(
+        open_workspace: WorkspaceOpener,
+        adapters: Vec<Arc<dyn HarnessAdapter>>,
+        context: Option<ContextSource>,
+        store: Box<dyn crate::persistence::PendingStore>,
+    ) -> Result<Self, HostError> {
         let restarted = TurnEnding::ContactLost(Some("ticketd was restarted".to_owned()));
-        open_workspace()?.mark_chat_contact_lost(
+        let mut workspace = open_workspace()?;
+        workspace.mark_chat_contact_lost(
             None,
             &restarted.detail().unwrap_or_default(),
             &restarted.key(),
         )?;
+        let lifecycle = Arc::new(HostLifecycle::default());
+        let persistence = crate::persistence::Persistence::new(
+            open_workspace.clone(),
+            lifecycle.clone(),
+            workspace.chat_receipt_reader(),
+            store,
+        );
         Ok(Self {
             inner: Arc::new(Inner {
                 open_workspace,
+                persistence,
                 context,
                 board: Arc::new(Board::new()),
                 adapters: adapters
@@ -675,7 +702,7 @@ impl ChatHost {
                 prompt_fences: Mutex::new(HashMap::new()),
                 taking_over: Mutex::new(HashMap::new()),
                 closing_agents: Mutex::new(HashMap::new()),
-                lifecycle: Arc::new(HostLifecycle::default()),
+                lifecycle,
             }),
         })
     }
@@ -1087,6 +1114,29 @@ impl ChatHost {
     /// person's Stop and nothing else: when ticketd closes an agent because its run
     /// ended, it uses `end_run_agents`.
     pub async fn stop(&self, chat_id: &str) -> Result<(), HostError> {
+        // An ordinary running Chat already has a supervisor that owns its
+        // generation. Its Stop must not require a Workspace checkout.
+        let ordinary = {
+            let chats = self.chats();
+            self.serving()?;
+            chats
+                .get(chat_id)
+                .filter(|commands| !commands.is_closed())
+                .cloned()
+        };
+        if self.settings(chat_id).is_none()
+            && self.live().get(chat_id).is_some_and(|live| live.running)
+            && let Some(commands) = ordinary
+        {
+            let (reply, stopped) = oneshot::channel();
+            commands
+                .send(Command::StopOrdinary(reply))
+                .await
+                .map_err(|_| HostError::Quitting)?;
+            if stopped.await.map_err(|_| HostError::Quitting)?? {
+                return Ok(());
+            }
+        }
         let mut sibling_cleanup_unconfirmed = false;
         let run_id = self.workspace()?.automation_chat_run_id(chat_id)?;
         if let Some(run_id) = run_id {
@@ -1615,7 +1665,7 @@ impl ChatHost {
     ) -> mpsc::Sender<Command> {
         Supervisor::spawn(
             chat,
-            self.inner.open_workspace.clone(),
+            self.inner.persistence.clone(),
             adapter,
             self.inner.context.clone(),
             self.inner.board.clone(),

@@ -1422,7 +1422,7 @@ impl Chats {
                 log_failure(
                     Some(&chat_id),
                     "mark the Chat seen",
-                    self.mark_seen(&chat_id).await,
+                    self.mark_seen(&chat_id, false).await,
                 );
                 log_failure(
                     Some(&chat_id),
@@ -1447,12 +1447,22 @@ impl Chats {
     }
 
     /// The person saw the Chat's outcome. Rows and counts follow when that changed.
-    async fn mark_seen(&self, chat_id: &str) -> Outcome<()> {
+    async fn mark_seen(&self, chat_id: &str, wait: bool) -> Outcome<()> {
         let host = self.host()?;
         let mut workspace = self.workspace()?;
         let seen = |chat: &Chat| (chat.seen_through, chat.marked_unread);
         let before = seen(&workspace.chat(chat_id)?);
-        if seen(&workspace.mark_chat_seen(chat_id)?) != before {
+        let updated = if wait {
+            workspace.mark_chat_seen(chat_id)?
+        } else {
+            match workspace.try_mark_chat_seen(chat_id) {
+                Err(error) if error.kind() == ticketd_core::FailureKind::WorkspaceLocked => {
+                    return Ok(());
+                }
+                result => result?,
+            }
+        };
+        if seen(&updated) != before {
             drop(workspace);
             host.notify_changed(chat_id).await?;
         }
@@ -1461,7 +1471,7 @@ impl Chats {
 
     /// Mark as read: clears an unseen outcome, never a live request.
     pub async fn mark_read(&self, chat_id: &str) -> Outcome<()> {
-        self.mark_seen(chat_id).await
+        self.mark_seen(chat_id, true).await
     }
 
     /// Mark as unread: the last turn reads as unseen until the Chat is next opened.
@@ -2283,7 +2293,7 @@ impl Chats {
         log_failure(
             Some(chat_id),
             "mark the Chat seen",
-            self.mark_seen(chat_id).await,
+            self.mark_seen(chat_id, false).await,
         );
         let projects = self.projects.subscribe();
         let workspace_changes = crate::wake::CHANGED.subscribe();
@@ -2483,6 +2493,16 @@ impl Chats {
                     records.extend(view.tracker.refolded());
                     records
                 }
+                Update::Chat(Some(ChatUpdate::Preview(mut records))) => {
+                    for item in &records {
+                        if let ChatItem::Turn(turn) = item {
+                            view.chat.active_turn = Some(turn.clone());
+                        }
+                        view.tracker.note(item);
+                    }
+                    records.extend(view.tracker.refolded());
+                    records
+                }
                 Update::Chat(Some(ChatUpdate::Text {
                     message_id,
                     turn_id,
@@ -2521,8 +2541,11 @@ impl Chats {
                     if context_only {
                         Vec::new()
                     } else {
-                        // Live state the same as before is a request to read again.
-                        view.around = None;
+                        // While observations wait to save, use the surroundings already
+                        // shown. Committed changes can refresh them when storage returns.
+                        if !view.live.saving {
+                            view.around = None;
+                        }
                         // Whether a stored request can still be answered is live state.
                         let mut records = view.tracker.dependents();
                         // Input the host began or stopped holding to send reads differently.
@@ -2565,7 +2588,7 @@ impl Chats {
                 log_failure(
                     Some(&view.chat.id),
                     "mark the Chat seen",
-                    self.mark_seen(&view.chat.id).await,
+                    self.mark_seen(&view.chat.id, false).await,
                 );
             }
             // At most one workspace use per update, and only when something needs it.

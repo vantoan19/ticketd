@@ -1055,6 +1055,8 @@ shows its setup and skill status with usage marked “Not reported.”
   Documents, evidence, and status changes under native permission rules. Messages never
   become Activities or Documents automatically; Save as Document is offered.
 - **Retention and recovery.** History and queued input are saved automatically.
+  While the Workspace is temporarily busy, an active Chat still shows its progress
+  and takes Stop. Queued turns wait for the preceding history to save.
   Long Chats open on recent history. Load earlier messages at the top of the
   transcript reveals older saved messages and work. Archive
   hides a Chat while work continues; trash stops work and is recoverable. Complete

@@ -861,6 +861,7 @@ export const chatStateSchema = z.object({
   opening: z.enum(["resume", "start"]).nullish(),
   /** The view reattached to live work and is still receiving what it missed. */
   catching_up: z.boolean().default(false),
+  saving_history: z.boolean().optional(),
   /** Whether Send can reach the turn in progress; otherwise input is queued. */
   steering: z.object({
     available: z.boolean(),

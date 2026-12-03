@@ -705,3 +705,17 @@ impl HarnessRuntime for FakeRuntime {
         outcome
     }
 }
+
+/// Starts the ordinary Chat host with a small in-memory budget for pending observations.
+pub fn chat_host_with_pending_bytes(
+    open: crate::WorkspaceOpener,
+    adapters: Vec<Arc<dyn HarnessAdapter>>,
+    max_bytes: usize,
+) -> Result<crate::ChatHost, crate::HostError> {
+    crate::ChatHost::with_observation_store(
+        open,
+        adapters,
+        None,
+        Box::new(crate::persistence::MemoryStore::with_bytes(max_bytes)),
+    )
+}
