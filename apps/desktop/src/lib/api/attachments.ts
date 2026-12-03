@@ -204,6 +204,7 @@ const previewSchema = lazySchema(() =>
       "incomplete",
       "unavailable",
       "too_large",
+      "invalid_archive",
     ]),
     media_type: z
       .enum([
@@ -229,8 +230,15 @@ const previewSchema = lazySchema(() =>
       .object({ text: z.string(), truncated: z.boolean() })
       .nullable()
       .optional(),
-    /** A UTF-8 HTML report the viewer renders read-only; its text comes from `html()`. */
+    /** A UTF-8 report eligible for the interactive HTML viewer. */
     html: z.boolean().optional(),
+    html_bundle: z
+      .object({
+        default_entry: z.string().min(1),
+        pages: z.array(z.string().min(1)).min(1),
+      })
+      .refine(({ default_entry, pages }) => pages.includes(default_entry))
+      .nullish(),
     /** A stored PDF the viewer renders page by page; its bytes come from `pdf()`. */
     pdf: z.boolean().optional(),
     /** A plain-text file the viewer reads with `text()`: whole, or only its end when long. */

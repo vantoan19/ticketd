@@ -5394,6 +5394,7 @@ dependencies = [
  "url",
  "uuid",
  "windows",
+ "zip",
 ]
 
 [[package]]
@@ -5427,6 +5428,7 @@ dependencies = [
  "tracing",
  "uuid",
  "webkit2gtk",
+ "zip",
 ]
 
 [[package]]

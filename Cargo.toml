@@ -19,6 +19,8 @@ ticketd-automation-runner = { path = "crates/ticketd-automation-runner" }
 ticketd-diagnostics = { path = "crates/ticketd-diagnostics" }
 ticketd-macos-notifications = { path = "crates/ticketd-macos-notifications" }
 tracing = "0.1"
+# The ZIP preview reader uses the versioned iterable archive API.
+zip = { version = "=9.7.0", default-features = false, features = ["deflate"] }
 # Only the pieces the two binaries install: the filter, the JSON and text formatters, and
 # the reload handle behind detailed logging.
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "registry", "fmt", "json", "env-filter", "smallvec", "tracing-log"] }

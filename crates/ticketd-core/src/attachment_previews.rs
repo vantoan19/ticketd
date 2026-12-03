@@ -9,6 +9,9 @@ use uuid::Uuid;
 
 use crate::{Attachment, AttachmentHome, AttachmentKind, Error, Workspace};
 
+mod zip_bundle;
+use zip_bundle::ZipBundle;
+
 /// Independent of a configurable upload limit: WebViews buffer protocol responses.
 pub const MAX_PREVIEW_BYTES: u64 = 100 * 1024 * 1024;
 /// The most of a plain-text file a preview shows: the start, never the whole file.
@@ -50,6 +53,7 @@ pub enum PreviewStatus {
     Incomplete,
     Unavailable,
     TooLarge,
+    InvalidArchive,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -67,6 +71,8 @@ pub struct AttachmentPreview {
     /// A UTF-8 HTML report small enough for the isolated live viewer.
     /// HTML reports are never passive media.
     pub html: bool,
+    /// The pages of a local ZIP bundle eligible for the isolated live viewer.
+    pub html_bundle: Option<AttachmentHtmlBundle>,
     /// A stored PDF (by its `%PDF-` header, not its name) small enough to read whole
     /// with `attachment_pdf`. The viewer renders its pages in the WebView; it is never
     /// media.
@@ -74,6 +80,13 @@ pub struct AttachmentPreview {
     /// A plain-text file (a log, notes) the viewer reads with `attachment_text`, whole up to
     /// `TEXT_WHOLE_BYTES` and otherwise its end. Never media or HTML.
     pub text: Option<TextScope>,
+}
+
+/// The initial page and available pages of a ZIP HTML bundle.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AttachmentHtmlBundle {
+    pub default_entry: String,
+    pub pages: Vec<String>,
 }
 
 /// A web preview entry, read from checked Attachment storage.
@@ -222,9 +235,27 @@ impl Workspace {
             Err(error) => (error.status, None, Some(error.message)),
         };
         let can_open = self.attachment_open_target(id).is_ok();
+        let local_zip = attachment.kind == AttachmentKind::LocalSnapshot
+            && is_zip_name(&attachment.original_filename);
+        let html_bundle = if local_zip
+            && !static_only
+            && matches!(status, PreviewStatus::Unsupported | PreviewStatus::TooLarge)
+        {
+            match self.open_html_bundle(&attachment) {
+                Ok(bundle) => bundle.preview(),
+                Err(failure) => {
+                    status = failure.status;
+                    message = Some(failure.message);
+                    None
+                }
+            }
+        } else {
+            None
+        };
         // A log over the media limit is still a text file: its end shows, so it gets the
         // text check too. Anything else that is too large stays too large.
-        let text_excerpt = if matches!(status, PreviewStatus::Unsupported | PreviewStatus::TooLarge)
+        let text_excerpt = if !local_zip
+            && matches!(status, PreviewStatus::Unsupported | PreviewStatus::TooLarge)
             && attachment.kind == AttachmentKind::LocalSnapshot
         {
             self.text_excerpt(&attachment)
@@ -262,6 +293,7 @@ impl Workspace {
         let mut pdf = false;
         if status == PreviewStatus::Unsupported
             && !html
+            && !local_zip
             && attachment.kind == AttachmentKind::LocalSnapshot
             && self.is_pdf(&attachment)
         {
@@ -290,6 +322,7 @@ impl Workspace {
             home: self.attachment_home(id)?,
             text_excerpt,
             html,
+            html_bundle,
             pdf,
             text,
         })
@@ -346,8 +379,8 @@ impl Workspace {
             && has_pdf_marker(&head)
     }
 
-    /// A checked HTML entry for the live preview. A single report exposes one
-    /// canonical path, without exporting its original filename or storage path.
+    /// Read a checked HTML or ZIP entry for the live preview. The relative path is
+    /// local to the HTML report or bundle.
     pub fn attachment_html_entry(
         &self,
         workspace: &str,
@@ -355,6 +388,12 @@ impl Workspace {
         path: &str,
     ) -> Result<AttachmentHtmlEntry, Error> {
         let attachment = self.preview_attachment(workspace, id)?;
+        if is_zip_name(&attachment.original_filename) {
+            return self
+                .open_html_bundle(&attachment)
+                .map_err(|failure| Error::Attachment(failure.message))?
+                .read(path);
+        }
         if path != HTML_PREVIEW_ENTRY {
             return Err(Error::Attachment(
                 "This HTML preview has no such entry.".into(),
@@ -366,6 +405,11 @@ impl Workspace {
             bytes,
             media_type: HTML_MEDIA_TYPE,
         })
+    }
+
+    fn open_html_bundle(&self, attachment: &Attachment) -> Result<ZipBundle, SnapshotFailure> {
+        let (_, file) = open_snapshot(&self.connection, attachment)?;
+        ZipBundle::inspect(file)
     }
 
     /// The markup for a static file-card still.
@@ -515,6 +559,12 @@ impl Workspace {
                 "HTML reports are not passive media.",
             ));
         }
+        if is_zip_name(&attachment.original_filename) {
+            return Err(SnapshotFailure::new(
+                PreviewStatus::Unsupported,
+                "Use the Attachment viewer to preview ZIP archives.",
+            ));
+        }
         let mut header = Vec::new();
         file.by_ref()
             .take(64 * 1024)
@@ -581,6 +631,11 @@ fn is_html_name(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, extension)| {
         extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")
     })
+}
+
+fn is_zip_name(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("zip"))
 }
 
 /// Text when the bytes read as UTF-8 without NUL or control characters other than
