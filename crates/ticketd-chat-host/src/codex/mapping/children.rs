@@ -70,6 +70,14 @@ pub(super) struct Child {
     tools: HashMap<String, ToolProgress>,
 }
 
+impl Child {
+    fn is_earlier_turn(&self, turn: &str) -> bool {
+        // Some items name the root turn. Only a turn this child previously ran can
+        // establish that its output is older than its latest run.
+        self.seen_turns.contains(turn) && self.run.as_deref() != Some(turn)
+    }
+}
+
 /// What a person reads as a sub-agent's name: the last part of its path, in words.
 fn agent_name(path: &str) -> Option<String> {
     let name = path.rsplit('/').find(|part| !part.is_empty())?;
@@ -642,9 +650,9 @@ impl Session {
         let turn = text(params, &["turnId"]);
         let mut events = self.known(thread, turn, json!({}));
         if kind != "userMessage"
-            && self.child(thread).is_some_and(|child| {
-                turn.is_some_and(|turn| child.run.as_deref().is_some_and(|current| turn != current))
-            })
+            && self
+                .child(thread)
+                .is_some_and(|child| turn.is_some_and(|turn| child.is_earlier_turn(turn)))
         {
             return events;
         }
@@ -722,7 +730,7 @@ impl Session {
         let Some(child) = self.child_mut(thread) else {
             return events;
         };
-        if child.run.as_deref().is_some_and(|run| run != turn.0) {
+        if child.is_earlier_turn(&turn.0) {
             return events;
         }
         let (title, output, input) = progress_output(&mut child.tools, &item.0, words);
