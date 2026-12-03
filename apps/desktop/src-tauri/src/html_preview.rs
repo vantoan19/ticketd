@@ -10,7 +10,8 @@ use std::{
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use tauri::http::StatusCode;
-use ticketd_core::{AttachmentHtmlEntry, HTML_PREVIEW_ENTRY};
+use tauri_plugin_opener::OpenerExt;
+use ticketd_core::{AttachmentHtmlEntry, Error, HTML_PREVIEW_ENTRY, Workspace};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -21,6 +22,11 @@ use tokio::{
 
 use crate::{BridgeFailure, open_workspace};
 
+mod html_response;
+mod link;
+use html_response::HtmlResponse;
+use link::preview_link;
+
 const MAX_SESSIONS: usize = 16;
 const MAX_CONNECTIONS: usize = 32;
 const MAX_READS: usize = 4;
@@ -30,18 +36,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const RETIRED_TIMEOUT: Duration = Duration::from_secs(60);
 
-const HTML_CSP: &str = concat!(
-    "default-src 'self' https: data: blob:; ",
-    "script-src 'self' https: data: blob: 'unsafe-inline' 'unsafe-eval'; ",
-    "style-src 'self' https: data: blob: 'unsafe-inline'; ",
-    "frame-src 'self' https: data: blob: about:; ",
-    "worker-src blob:; ",
-    "object-src 'none'; base-uri 'self'; form-action 'self' https:; ",
-    "sandbox allow-scripts allow-same-origin allow-forms allow-modals; ",
-);
+const EXTERNAL_LINK_INTERVAL: Duration = Duration::from_secs(1);
 
-type EntryReader =
-    Arc<dyn Fn(&str) -> Result<AttachmentHtmlEntry, ticketd_core::Error> + Send + Sync>;
+type EntryReader = Arc<dyn Fn(&str) -> Result<AttachmentHtmlEntry, Error> + Send + Sync>;
 
 #[derive(Serialize)]
 pub(crate) struct PreviewSession {
@@ -56,6 +53,7 @@ pub(crate) struct PreviewSession {
 struct Registry {
     closed: bool,
     listeners: Vec<RegisteredListener>,
+    last_external_link: Option<Instant>,
     // A reused port would reuse the browser origin and its state. The set has at most
     // one item per TCP port, irrespective of how many previews the process opens.
     used_ports: HashSet<u16>,
@@ -93,17 +91,17 @@ impl Default for PreviewHost {
 impl PreviewHost {
     async fn open(
         &self,
+        authorize: impl FnOnce() -> Result<(String, Vec<String>), Error> + Send + 'static,
         read: EntryReader,
-        ancestors: String,
+        parent_origin: String,
     ) -> Result<PreviewSession, BridgeFailure> {
-        let check = Arc::clone(&read);
         let permit = Arc::clone(&self.reads)
             .acquire_owned()
             .await
             .map_err(|_| BridgeFailure::plain("HTML previews are unavailable."))?;
-        tokio::task::spawn_blocking(move || {
+        let (default_entry, pages) = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            check(HTML_PREVIEW_ENTRY).map(|_| ())
+            authorize()
         })
         .await
         .map_err(|_| BridgeFailure::plain("Could not check the HTML preview."))?
@@ -113,12 +111,19 @@ impl PreviewHost {
         let nonce = capability()?;
         let (listener, host) = self.bind().await?;
         let origin = format!("http://{host}");
-        let url = format!("{origin}/p/{token}/{HTML_PREVIEW_ENTRY}");
+        let invalid_url = |_| BridgeFailure::plain("Could not address the HTML preview.");
+        let mut url = tauri::Url::parse(&origin).map_err(invalid_url)?;
+        url.path_segments_mut()
+            .map_err(|()| BridgeFailure::plain("Could not address the HTML preview."))?
+            .clear()
+            .push("p")
+            .push(&token)
+            .extend(default_entry.split('/'));
         let (lease, _) = watch::channel(Some(Instant::now()));
         let server = Server {
             host,
             token: token.clone(),
-            csp: format!("{HTML_CSP}frame-ancestors 'self' {ancestors};"),
+            page_response: HtmlResponse::new(&parent_origin, &token, &nonce),
             lease: lease.clone(),
             read,
             connections: Arc::clone(&self.connections),
@@ -151,11 +156,11 @@ impl PreviewHost {
             task: tokio::spawn(Arc::new(server).serve(listener)),
         });
         Ok(PreviewSession {
-            url,
+            url: url.into(),
             origin,
             token,
             nonce,
-            pages: Vec::new(),
+            pages,
         })
     }
 
@@ -189,6 +194,35 @@ impl PreviewHost {
                 .lease
                 .send_if_modified(|activity| activity.take().is_some());
         }
+    }
+
+    fn authorize_external_link(&self, token: &str) -> Result<(), BridgeFailure> {
+        let mut registry = self
+            .registry
+            .lock()
+            .map_err(|_| BridgeFailure::plain("HTML previews are unavailable."))?;
+        let now = Instant::now();
+        if !registry.listeners.iter().any(|entry| {
+            entry.token == token
+                && !entry.task.is_finished()
+                && entry
+                    .lease
+                    .borrow()
+                    .is_some_and(|last| now < last + SESSION_IDLE_TIMEOUT)
+        }) {
+            return Err(BridgeFailure::plain("This HTML preview has expired."));
+        }
+        if registry
+            .last_external_link
+            .is_some_and(|previous| now - previous < EXTERNAL_LINK_INTERVAL)
+        {
+            return Err(BridgeFailure::coded(
+                "rate_limited",
+                "Wait a moment before opening another preview link.".into(),
+            ));
+        }
+        registry.last_external_link = Some(now);
+        Ok(())
     }
 
     pub(crate) fn shutdown(&self) {
@@ -251,7 +285,7 @@ fn capability() -> Result<String, BridgeFailure> {
 struct Server {
     host: String,
     token: String,
-    csp: String,
+    page_response: HtmlResponse,
     lease: watch::Sender<Option<Instant>>,
     read: EntryReader,
     connections: Arc<Semaphore>,
@@ -331,11 +365,14 @@ impl Server {
             let read = Arc::clone(&self.read);
             let result = tokio::task::spawn_blocking(move || (read(&request.path), permit)).await;
             if let Ok((Ok(entry), _permit)) = result {
-                let csp = entry
-                    .media_type
-                    .starts_with("text/html")
-                    .then_some(self.csp.as_str());
-                response(&mut stream, StatusCode::OK, Some(&entry), request.head, csp).await
+                response(
+                    &mut stream,
+                    StatusCode::OK,
+                    Some(&entry),
+                    request.head,
+                    Some(&self.page_response),
+                )
+                .await
             } else {
                 response(&mut stream, StatusCode::NOT_FOUND, None, request.head, None).await
             }
@@ -453,18 +490,22 @@ async fn response(
     status: StatusCode,
     entry: Option<&AttachmentHtmlEntry>,
     head: bool,
-    csp: Option<&str>,
+    page_response: Option<&HtmlResponse>,
 ) -> io::Result<()> {
     let (media_type, bytes) = entry.map_or(("text/plain; charset=utf-8", &[][..]), |entry| {
         (entry.media_type, entry.bytes.as_slice())
     });
+    let (csp, parts) = page_response.map_or((None, [bytes, &[], &[]]), |page| {
+        page.prepare(media_type, bytes)
+    });
+    let content_length = parts.iter().map(|part| part.len()).sum::<usize>();
     let mut headers = format!(
         "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {media_type}\r\n\
          X-Content-Type-Options: nosniff\r\n\
          Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n",
     );
     if status != StatusCode::NO_CONTENT {
-        headers.push_str(&format!("Content-Length: {}\r\n", bytes.len()));
+        headers.push_str(&format!("Content-Length: {content_length}\r\n"));
     }
     if let Some(csp) = csp {
         headers.push_str(&format!("Content-Security-Policy: {csp}\r\n"));
@@ -475,29 +516,58 @@ async fn response(
     headers.push_str("\r\n");
     stream.write_all(headers.as_bytes()).await?;
     if !head && status != StatusCode::NO_CONTENT {
-        stream.write_all(bytes).await?;
+        for bytes in parts {
+            stream.write_all(bytes).await?;
+        }
     }
     stream.shutdown().await
 }
 
+fn authorize_attachment(
+    workspace: &Workspace,
+    identity: &str,
+    id: &str,
+) -> Result<(String, Vec<String>), Error> {
+    let preview = workspace.attachment_preview(identity, id)?;
+    let (default_entry, pages) = preview.html_bundle.map_or_else(
+        || (HTML_PREVIEW_ENTRY.to_owned(), Vec::new()),
+        |bundle| (bundle.default_entry, bundle.pages),
+    );
+    // A standalone report has already passed its UTF-8 check. ZIP metadata
+    // describes the paths and sizes, so check the initial page's actual bytes.
+    if !preview.html {
+        workspace.attachment_html_entry(identity, id, &default_entry)?;
+    }
+    Ok((default_entry, pages))
+}
+
 #[tauri::command]
 pub(crate) async fn open_html_preview(
-    app: tauri::AppHandle,
+    webview: tauri::WebviewWindow,
     host: tauri::State<'_, PreviewHost>,
     workspace: String,
     id: String,
 ) -> Result<PreviewSession, BridgeFailure> {
-    let mut ancestors =
-        "tauri://localhost http://tauri.localhost https://tauri.localhost".to_owned();
-    if tauri::is_dev()
-        && let Some(url) = &app.config().build.dev_url
-    {
-        ancestors.push(' ');
-        ancestors.push_str(&url.origin().ascii_serialization());
-    }
+    let url = webview
+        .url()
+        .map_err(|_| BridgeFailure::plain("Could not locate the desktop viewer."))?;
+    let parent_origin = match url.scheme() {
+        // WebKit gives the Tauri custom scheme this origin for postMessage.
+        "tauri" if url.host_str() == Some("localhost") => "tauri://localhost".to_owned(),
+        "http" | "https" => url.origin().ascii_serialization(),
+        _ => return Err(BridgeFailure::plain("Could not locate the desktop viewer.")),
+    };
+    let read_workspace = workspace.clone();
+    let read_id = id.clone();
     host.open(
-        Arc::new(move |path| open_workspace()?.attachment_html_entry(&workspace, &id, path)),
-        ancestors,
+        move || {
+            let current = open_workspace()?;
+            authorize_attachment(&current, &workspace, &id)
+        },
+        Arc::new(move |path| {
+            open_workspace()?.attachment_html_entry(&read_workspace, &read_id, path)
+        }),
+        parent_origin,
     )
     .await
 }
@@ -505,6 +575,21 @@ pub(crate) async fn open_html_preview(
 #[tauri::command]
 pub(crate) fn close_html_preview(host: tauri::State<'_, PreviewHost>, token: String) {
     host.close(&token);
+}
+
+#[tauri::command]
+pub(crate) fn open_html_preview_link(
+    app: tauri::AppHandle,
+    host: tauri::State<'_, PreviewHost>,
+    token: String,
+    url: String,
+) -> Result<(), BridgeFailure> {
+    let target = preview_link(&url)
+        .ok_or_else(|| BridgeFailure::plain("This HTML preview link is invalid."))?;
+    host.authorize_external_link(&token)?;
+    app.opener()
+        .open_url(target.as_str(), None::<&str>)
+        .map_err(|_| BridgeFailure::plain("Could not open the HTML preview link."))
 }
 
 #[cfg(test)]

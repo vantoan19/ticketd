@@ -559,6 +559,7 @@ export function AttachmentPreview({
                   detailsShown={details.shown}
                   renaming={renaming}
                   onNavigate={close}
+                  onHtmlEscape={close}
                   notice={fromOpeningReference ? notice : undefined}
                   stageRef={stage}
                   capturePdfPosition={capturePdfPosition}
@@ -808,6 +809,7 @@ export function AttachmentPreviewPane({
         renaming={renaming}
         stageRef={stage}
         notice={notice}
+        onHtmlEscape={onClose}
         strip={browse && <FileSetStrip {...browse} currentId={initial.id} />}
         onReplace={undefined}
         onRestoreBackup={

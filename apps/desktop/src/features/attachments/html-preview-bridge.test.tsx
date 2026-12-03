@@ -1,0 +1,201 @@
+// @vitest-environment jsdom
+import { useRef } from "react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import type { HtmlPreviewSession } from "@/lib/api/attachments";
+import {
+  useHtmlPreviewBridge,
+  type HtmlPreviewBridgeCallbacks,
+} from "./html-preview-bridge";
+
+const session: HtmlPreviewSession = {
+  origin: "http://127.0.0.1:43100",
+  url: "http://127.0.0.1:43100/p/" + "a".repeat(64) + "/index.html",
+  token: "a".repeat(64),
+  nonce: "b".repeat(64),
+  pages: ["index.html", "boards/Team space.html"],
+};
+
+function Viewer({ callbacks }: { callbacks: HtmlPreviewBridgeCallbacks }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const bridge = useHtmlPreviewBridge(session, frame, callbacks);
+  return (
+    <>
+      <button type="button">Viewer control</button>
+      <button type="button" onClick={() => bridge.find("example")}>
+        Find example
+      </button>
+      <button type="button" onClick={() => bridge.find("example", 1)}>
+        Next example
+      </button>
+      <button type="button" onClick={() => bridge.clearFind()}>
+        Clear Find
+      </button>
+      <iframe aria-label="Report" ref={frame} src={session.url} />
+    </>
+  );
+}
+
+function previewFrame() {
+  const frame = screen.getByLabelText("Report");
+  if (!(frame instanceof HTMLIFrameElement) || !frame.contentWindow)
+    throw new Error("The report frame is unavailable.");
+  const source = frame.contentWindow;
+  return {
+    frame,
+    send(data: object, overrides: MessageEventInit = {}) {
+      fireEvent(
+        window,
+        new MessageEvent("message", {
+          origin: session.origin,
+          source,
+          data: { ...data, nonce: session.nonce },
+          ...overrides,
+        }),
+      );
+    },
+  };
+}
+
+test("a preview opens an external link only from its active, user-activated frame", () => {
+  const openExternal = vi.fn();
+  const view = render(<Viewer callbacks={{ onOpenExternal: openExternal }} />);
+  const { frame, send } = previewFrame();
+  const url = "https://example.test/preview-reference";
+  const message = { type: "open-external", url };
+  const activation = { isActive: false, hasBeenActive: false };
+  Object.defineProperty(navigator, "userActivation", {
+    configurable: true,
+    value: activation,
+  });
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+
+  try {
+    frame.focus();
+    send(message);
+    activation.isActive = true;
+    focus.mockReturnValue(false);
+    send(message);
+    focus.mockReturnValue(true);
+    screen.getByRole("button", { name: "Viewer control" }).focus();
+    send(message);
+    frame.focus();
+    send(message, { source: window });
+    send(message, { origin: "https://example.test" });
+    send(message, { data: { ...message, nonce: "c".repeat(64) } });
+    send({ ...message, url: "file:///synthetic" });
+    expect(openExternal).not.toHaveBeenCalled();
+
+    send(message);
+    send(message);
+    expect(openExternal).toHaveBeenCalledExactlyOnceWith(url);
+  } finally {
+    view.unmount();
+    focus.mockRestore();
+    Reflect.deleteProperty(navigator, "userActivation");
+  }
+});
+
+test("the current preview reports only supported keys and bounded document metadata", () => {
+  const onOpenFind = vi.fn();
+  const onEscape = vi.fn();
+  const onMetrics = vi.fn();
+  const onLocation = vi.fn();
+  const view = render(
+    <Viewer callbacks={{ onOpenFind, onEscape, onMetrics, onLocation }} />,
+  );
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+
+  try {
+    const { frame, send } = previewFrame();
+    send({ type: "open-find" });
+    send({ type: "escape" });
+    expect(onOpenFind).not.toHaveBeenCalled();
+    expect(onEscape).not.toHaveBeenCalled();
+
+    frame.focus();
+    send({ type: "open-find", command: "unsafe" });
+    send({ type: "navigate", path: "index.html" });
+    send({ type: "escape", command: "unsafe" });
+    send({ type: "metrics", width: 1e100, height: 30 });
+    send({ type: "location", path: "../outside.html" });
+    expect(onOpenFind).not.toHaveBeenCalled();
+    expect(onEscape).not.toHaveBeenCalled();
+    expect(onMetrics).not.toHaveBeenCalled();
+    expect(onLocation).not.toHaveBeenCalled();
+
+    send({ type: "open-find" });
+    send({ type: "escape" });
+    send({ type: "metrics", width: 1440, height: 900 });
+    send({ type: "location", path: "boards/Team space.html" });
+    expect(onOpenFind).toHaveBeenCalledOnce();
+    expect(onEscape).toHaveBeenCalledOnce();
+    expect(onMetrics).toHaveBeenCalledExactlyOnceWith({
+      width: 1440,
+      height: 900,
+    });
+    expect(onLocation).toHaveBeenCalledExactlyOnceWith(
+      "boards/Team space.html",
+    );
+  } finally {
+    view.unmount();
+    focus.mockRestore();
+  }
+});
+
+test("Find sends commands to the preview origin and ignores stale or invalid results", () => {
+  const onFindResult = vi.fn();
+  const view = render(<Viewer callbacks={{ onFindResult }} />);
+  const { frame, send } = previewFrame();
+  if (!frame.contentWindow) throw new Error("The report frame is unavailable.");
+  const post = vi.spyOn(frame.contentWindow, "postMessage");
+
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Find example" }));
+    expect(post).toHaveBeenNthCalledWith(
+      1,
+      {
+        type: "find",
+        nonce: session.nonce,
+        query: "example",
+        direction: 0,
+        requestId: 1,
+      },
+      session.origin,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next example" }));
+    expect(post).toHaveBeenNthCalledWith(
+      2,
+      {
+        type: "find",
+        nonce: session.nonce,
+        query: "example",
+        direction: 1,
+        requestId: 2,
+      },
+      session.origin,
+    );
+    send({ type: "find-result", total: 5, current: 1, requestId: 1 });
+    send({ type: "find-result", total: 3, current: 4, requestId: 2 });
+    expect(onFindResult).not.toHaveBeenCalled();
+
+    send({ type: "find-result", total: 5, current: 2, requestId: 2 });
+    send({ type: "find-result", total: 5, current: 3, requestId: 2 });
+    expect(onFindResult).toHaveBeenCalledExactlyOnceWith({
+      total: 5,
+      current: 2,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear Find" }));
+    expect(post).toHaveBeenNthCalledWith(
+      3,
+      { type: "find-clear", nonce: session.nonce, requestId: 3 },
+      session.origin,
+    );
+    send({ type: "find-result", total: 0, current: 0, requestId: 3 });
+    expect(onFindResult).toHaveBeenNthCalledWith(2, { total: 0, current: 0 });
+  } finally {
+    post.mockRestore();
+    view.unmount();
+  }
+});

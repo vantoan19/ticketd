@@ -14,6 +14,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { AttachmentPreview } from "./AttachmentPreview";
+import { HtmlStage } from "./HtmlStage";
 import { ShellSlotProvider } from "@/components/ui/list-header";
 import type {
   Attachment,
@@ -721,6 +722,95 @@ test("Full-window and compact sizing keep the same live preview", async () => {
       .mocked(invoke)
       .mock.calls.filter(([command]) => command === "open_html_preview"),
   ).toHaveLength(1);
+});
+
+test("an HTML preview opens a clicked link and dismisses the viewer on unhandled Escape", async () => {
+  serveReport();
+  const onClose = vi.fn();
+  render(
+    <AttachmentPreview target={{ id: reportFile.id }} onClose={onClose} />,
+  );
+  const frame = await screen.findByLabelText("Report: E2E report");
+  if (!(frame instanceof HTMLIFrameElement) || !frame.contentWindow)
+    throw new Error("The report frame is unavailable.");
+  const source = frame.contentWindow;
+  Object.defineProperty(navigator, "userActivation", {
+    configurable: true,
+    value: { isActive: true, hasBeenActive: true },
+  });
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+
+  const send = (data: object) => {
+    fireEvent(
+      window,
+      new MessageEvent("message", {
+        data: { ...data, nonce: reportSession.nonce },
+        origin: reportSession.origin,
+        source,
+      }),
+    );
+  };
+
+  try {
+    frame.focus();
+    const url = "https://example.test/preview-reference";
+    send({ type: "open-external", url });
+    expect(invoke).toHaveBeenCalledWith("open_html_preview_link", {
+      token: reportSession.token,
+      url,
+    });
+
+    send({ type: "escape" });
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  } finally {
+    Reflect.deleteProperty(navigator, "userActivation");
+  }
+});
+
+test("an HTML preview offers a retry when the frame never responds", async () => {
+  serveReport();
+  const onRetry = vi.fn();
+  vi.useFakeTimers();
+  try {
+    const stage = (attempt: number) => (
+      <HtmlStage
+        workspace="workspace"
+        file={reportFile}
+        attempt={attempt}
+        onRetry={onRetry}
+      />
+    );
+    const view = renderView(stage(0));
+    await act(async () => {});
+    expect(screen.getByLabelText("Report: E2E report")).toBeTruthy();
+
+    await act(() => vi.advanceTimersByTimeAsync(45_000));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledOnce();
+
+    view.rerender(stage(1));
+    await act(async () => {});
+    const frame = screen.getByLabelText("Report: E2E report");
+    if (!(frame instanceof HTMLIFrameElement) || !frame.contentWindow)
+      throw new Error("The report frame is unavailable.");
+    fireEvent(
+      window,
+      new MessageEvent("message", {
+        data: {
+          type: "location",
+          nonce: reportSession.nonce,
+          path: "index.html",
+        },
+        origin: reportSession.origin,
+        source: frame.contentWindow,
+      }),
+    );
+
+    await act(() => vi.advanceTimersByTimeAsync(45_000));
+    expect(screen.getByLabelText("Report: E2E report")).toBe(frame);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("clicking inside the HTML report leaves keyboard focus in the frame", async () => {
@@ -2075,3 +2165,94 @@ test("after Next is clicked with the mouse the stage has focus again, so the rea
   });
   await waitFor(() => expect(document.activeElement).toBe(stage));
 });
+
+const bundleFile = {
+  ...reportFile,
+  id: "bundle-1",
+  display_name: "Mock screens",
+  original_filename: "screens.zip",
+};
+const bundlePreview = {
+  ...reportPreview,
+  attachment: bundleFile,
+  html: false,
+  text_excerpt: null,
+};
+
+test("a ZIP with web pages opens in the HTML sandbox and describes the bundle", async () => {
+  const pages = ["index.html", "screens/detail.htm"];
+  const bundleSession = { ...reportSession, pages };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_preview")
+      return {
+        ...bundlePreview,
+        html_bundle: { default_entry: "index.html", pages },
+      };
+    if (command === "open_html_preview") return bundleSession;
+    return null;
+  });
+  render(
+    <AttachmentPreview target={{ id: bundleFile.id }} onClose={() => {}} />,
+  );
+
+  const frame = await screen.findByLabelText("Report: Mock screens");
+  expect(frame.getAttribute("src")).toBe(bundleSession.url);
+  expect(screen.getByText("HTML bundle · 2 pages")).toBeTruthy();
+  expect(
+    screen.getByText("Isolated sandbox · Interactive & online"),
+  ).toBeTruthy();
+});
+
+test.each([
+  {
+    status: "unsupported",
+    message: null,
+    sentence: "ticketd can't show what's inside a ZIP archive.",
+  },
+  {
+    status: "invalid_archive",
+    message: "This ZIP archive is damaged or uses an unsupported format.",
+    sentence: "This ZIP archive is damaged or uses an unsupported format.",
+  },
+  {
+    status: "too_large",
+    message: "This ZIP archive exceeds the 100 MiB uncompressed preview limit.",
+    sentence:
+      "This ZIP archive exceeds the 100 MiB uncompressed preview limit.",
+  },
+])(
+  "a ZIP in the $status state keeps Open and Export available",
+  async ({ status, message, sentence }) => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "attachment_workspace_id") return "workspace";
+      if (command === "attachment_preview")
+        return {
+          ...bundlePreview,
+          status,
+          message,
+        };
+      return null;
+    });
+    render(
+      <AttachmentPreview target={{ id: bundleFile.id }} onClose={() => {}} />,
+    );
+    const card = await screen.findByRole("region", {
+      name: "File information",
+    });
+    expect(
+      within(card).getByText((text) => text.startsWith(sentence)),
+    ).toBeTruthy();
+    expect(
+      within(card).getByRole("button", { name: "Export…" }),
+    ).toHaveProperty("disabled", false);
+    expect(screen.getByRole("button", { name: "Open file" })).toHaveProperty(
+      "disabled",
+      false,
+    );
+    expect(invoke).not.toHaveBeenCalledWith(
+      "open_html_preview",
+      expect.anything(),
+    );
+  },
+);
