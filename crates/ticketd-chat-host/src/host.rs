@@ -1296,6 +1296,7 @@ impl ChatHost {
                     *save
                         .as_ref()
                         .map_err(|detail| HostError::StorageFailed(detail.clone()))?,
+                    generation,
                 )
                 .await?;
             }

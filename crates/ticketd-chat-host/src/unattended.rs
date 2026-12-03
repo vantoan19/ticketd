@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use ticketd_core::{AutomationRunStatus, ChatObservation, Workspace};
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, sleep, timeout_at};
 
 use crate::host::{Activity, ChatHost, ChatLive, ChatProblem, HostError};
 use crate::supervisor::Command;
@@ -127,9 +127,9 @@ impl ChatHost {
                 *save
                     .as_ref()
                     .map_err(|detail| HostError::StorageFailed(detail.clone()))?,
+                generation,
             )
             .await?;
-            self.check_route_workspace(generation)?;
         }
         self.wait_for_takeover(chat_id).await;
         ended
@@ -229,18 +229,30 @@ impl ChatHost {
         }
     }
 
-    pub(crate) async fn wait_for_unattended_save(&self, position: u64) -> Result<(), HostError> {
+    pub(crate) async fn wait_for_unattended_save(
+        &self,
+        position: u64,
+        generation: u64,
+    ) -> Result<(), HostError> {
         let mut confirmations = self.save_confirmations();
-        let report = confirmations
-            .wait_for(|report| report.committed >= position || report.failure.is_some())
-            .await
-            .map_err(|_| HostError::Quitting)?;
-        if report.committed < position
-            && let Some(detail) = &report.failure
-        {
-            return Err(HostError::StorageFailed(detail.clone()));
+        loop {
+            self.check_route_workspace(generation)?;
+            {
+                let report = confirmations.borrow_and_update();
+                if report.committed >= position {
+                    return Ok(());
+                }
+                if let Some(detail) = &report.failure {
+                    return Err(HostError::StorageFailed(detail.clone()));
+                }
+            }
+            tokio::select! {
+                changed = confirmations.changed() => changed.map_err(|_| HostError::Quitting)?,
+                // Shutdown and restore also need to release a takeover gate when
+                // a competing writer is still keeping Chat history from saving.
+                () = sleep(Duration::from_secs(1)) => {}
+            }
         }
-        Ok(())
     }
 
     /// Stops the Chat's supervisor and its harness process with bounded cleanup.
