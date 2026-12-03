@@ -15,6 +15,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ChatClientContext } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
+import { TicketNavigation } from "@/features/tickets/navigation";
 import {
   createMockChatClient,
   type MockChat,
@@ -31,16 +32,21 @@ window.ResizeObserver = class {
 
 afterEach(cleanup);
 
-async function open(chat: MockChat) {
+async function open(
+  chat: MockChat,
+  onOpenTicket: ((reference: string) => void) | null = null,
+) {
   const client = createMockChatClient({ chats: [chat] });
   render(
-    <ChatClientContext value={client}>
-      <ChatProvider>
-        <TestReads>
-          <ChatsView />
-        </TestReads>
-      </ChatProvider>
-    </ChatClientContext>,
+    <TicketNavigation.Provider value={onOpenTicket}>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <TestReads>
+            <ChatsView />
+          </TestReads>
+        </ChatProvider>
+      </ChatClientContext>
+    </TicketNavigation.Provider>,
   );
   fireEvent.click(
     await screen.findByRole("button", {
@@ -620,4 +626,114 @@ test("the view's status says the state; its ticking clock is not read", async ()
       ?.getAttribute("aria-hidden"),
   ).toBeNull();
   expect(clock?.closest(".chat-subagent-foot-words")).toBeTruthy();
+});
+
+test("the multi-agent strip popover shows sibling Ticket anchors that open the Ticket and close the popover", async () => {
+  const base = fixtures().reply;
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent) =>
+        agent.id === "sa-bypass"
+          ? {
+              ...agent,
+              linked_tickets: [
+                {
+                  id: "t-1",
+                  reference: "T-UB471",
+                  title: "Add OAuth PKCE callback",
+                  status: "In progress",
+                  trashed: false,
+                },
+                {
+                  id: "t-2",
+                  reference: "T-UB472",
+                  title: "Persist named credentials",
+                  status: "Todo",
+                  trashed: false,
+                },
+                {
+                  id: "t-3",
+                  reference: "T-UB473",
+                  title: "Show account switcher",
+                  status: "Done",
+                  trashed: false,
+                },
+              ],
+            }
+          : agent,
+      ),
+    },
+  };
+  const opened: string[] = [];
+  await open(chat, (reference) => opened.push(reference));
+  fireEvent.click(screen.getByRole("button", { name: "2 sub-agents running" }));
+  const list = await screen.findByRole("dialog", {
+    name: "Running sub-agents",
+  });
+  const firstRowButton = within(list).getByRole("button", {
+    name: /^Find limiter bypasses/,
+  });
+  expect(firstRowButton.querySelector("button")).toBeNull();
+  const rowLi = firstRowButton.closest("li") as HTMLElement;
+  const ticketRef = within(rowLi).getByRole("button", {
+    name: "Open T-UB471 Add OAuth PKCE callback",
+  });
+  expect(
+    within(rowLi).getByRole("button", {
+      name: "Show 1 more linked ticket",
+    }).textContent,
+  ).toBe("+1");
+
+  // ArrowDown still moves between the primary .chat-subagent-item buttons.
+  firstRowButton.focus();
+  fireEvent.keyDown(firstRowButton, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(
+    within(list).getByRole("button", { name: /^Check limiter test coverage/ }),
+  );
+
+  // Clicking a sibling Ticket anchor opens the Ticket and closes the strip popover.
+  fireEvent.click(ticketRef);
+  expect(opened).toEqual(["T-UB471"]);
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: "Running sub-agents" }),
+    ).toBeNull(),
+  );
+});
+
+test("one running sub-agent pill displays its primary Ticket reference without nested buttons and hides below 460px", async () => {
+  const base = fixtures().one;
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent) =>
+        agent.id === "sa-bypass"
+          ? {
+              ...agent,
+              linked_tickets: [
+                {
+                  id: "t-1",
+                  reference: "T-UB471",
+                  title: "Add OAuth PKCE callback",
+                  status: "In progress",
+                  trashed: false,
+                },
+              ],
+            }
+          : agent,
+      ),
+    },
+  };
+  await open(chat);
+  const pill = screen.getByRole("button", {
+    name: /^Find limiter bypasses, working, 2m \d+s$/,
+  });
+  expect(pill.querySelector("button")).toBeNull();
+  expect(within(pill).getByText("T-UB471")).toBeTruthy();
+  expect(chatsCss).toMatch(
+    /:where\(\.chat-pane\[data-width~="max-460"\]\)\s*\.chat-subagent-pill-ref\s*\{[^}]*display:\s*none/,
+  );
 });

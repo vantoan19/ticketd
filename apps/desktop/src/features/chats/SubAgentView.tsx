@@ -1,10 +1,22 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Info, Square, Unplug } from "lucide-react";
+import {
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { Info, Square, Unplug, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
-import type { TranscriptItem } from "@/features/chats/client";
+import { Reference } from "@/components/ui/reference";
+import {
+  useChatClient,
+  type SubAgentLinkedTicket,
+  type TranscriptItem,
+} from "@/features/chats/client";
 import {
   duration,
+  goneWords,
   requestLabel,
   turnStatus,
   type PendingRequest,
@@ -22,6 +34,8 @@ import {
   ReadingContext,
   useTranscriptScroll,
 } from "@/features/chats/use-transcript-scroll";
+import { TicketNavigation } from "@/features/tickets/navigation";
+import { StatusIcon } from "@/features/tickets/StatusIcon";
 
 /** The brief the main agent gave the sub-agent, where a message would be. */
 function Brief({ view }: { view: SubAgentViewData }) {
@@ -108,6 +122,182 @@ export function SubAgentControl({
 }
 
 /**
+ * Clickable Ticket chips linked to the sub-agent, matching `.chat-linked` calm.
+ * Unlinking records per-sub-agent suppression and offers a compact inline Undo.
+ */
+function SubAgentLinkedTickets({
+  chatId,
+  agentId,
+  tickets,
+  scrolled,
+}: {
+  chatId: string;
+  agentId: string;
+  tickets: readonly SubAgentLinkedTicket[];
+  scrolled: boolean;
+}) {
+  const client = useChatClient();
+  const openTicket = useContext(TicketNavigation);
+  const [hiddenIds, setHiddenIds] = useState<string[]>([]);
+  const [restored, setRestored] = useState<SubAgentLinkedTicket | null>(null);
+  const [undone, setUndone] = useState<SubAgentLinkedTicket | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const undoButton = useRef<HTMLButtonElement>(null);
+  const chipFocusId = useRef<string | null>(null);
+  const focusUndo = useRef(false);
+
+  const visibleTickets = (() => {
+    const base = tickets.filter((ticket) => !hiddenIds.includes(ticket.id));
+    if (restored && !base.some((ticket) => ticket.id === restored.id)) {
+      return [...base, restored];
+    }
+    return base;
+  })();
+
+  useLayoutEffect(() => {
+    if (focusUndo.current && undone) {
+      focusUndo.current = false;
+      undoButton.current?.focus();
+    }
+  }, [undone]);
+
+  useLayoutEffect(() => {
+    const id = chipFocusId.current;
+    if (!id) return;
+    const button = document.querySelector<HTMLButtonElement>(
+      `[data-subagent-ticket="${id}"]`,
+    );
+    if (button) {
+      chipFocusId.current = null;
+      button.focus();
+    }
+  }, [visibleTickets]);
+
+  if (visibleTickets.length === 0 && !undone && !error) return null;
+
+  const unlink = async (ticket: SubAgentLinkedTicket) => {
+    setError(null);
+    setHiddenIds((current) =>
+      current.includes(ticket.id) ? current : [...current, ticket.id],
+    );
+    setRestored((current) => (current?.id === ticket.id ? null : current));
+    focusUndo.current = true;
+    setUndone(ticket);
+    try {
+      await client.setSubAgentTicketLink(chatId, agentId, ticket.id, false);
+    } catch (reason) {
+      setHiddenIds((current) => current.filter((id) => id !== ticket.id));
+      setUndone((current) => (current?.id === ticket.id ? null : current));
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : `Couldn't unlink ${ticket.reference}.`,
+      );
+    }
+  };
+
+  const undo = async (ticket: SubAgentLinkedTicket) => {
+    setError(null);
+    setHiddenIds((current) => current.filter((id) => id !== ticket.id));
+    setRestored(ticket);
+    setUndone(null);
+    chipFocusId.current = ticket.id;
+    try {
+      await client.setSubAgentTicketLink(chatId, agentId, ticket.id, true);
+    } catch (reason) {
+      setRestored((current) => (current?.id === ticket.id ? null : current));
+      setHiddenIds((current) =>
+        current.includes(ticket.id) ? current : [...current, ticket.id],
+      );
+      setUndone(ticket);
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : `Couldn't restore link to ${ticket.reference}.`,
+      );
+    }
+  };
+
+  return (
+    <div
+      className="chat-linked chat-subagent-linked"
+      data-scrolled={scrolled ? "" : undefined}
+    >
+      <div className="chat-subagent-linked-wrap">
+        {visibleTickets.length > 0 && (
+          <div
+            className="chat-subagent-linked-list"
+            role="group"
+            aria-label="Linked tickets"
+          >
+            {visibleTickets.map((ticket) => {
+              const gone = ticket.trashed ? goneWords("trashed") : "";
+              const name = `${ticket.reference} ${ticket.title}${gone}`;
+              return (
+                <span
+                  key={ticket.id}
+                  className="chat-chip"
+                  data-trashed={ticket.trashed ? "" : undefined}
+                >
+                  <button
+                    type="button"
+                    data-subagent-ticket={ticket.id}
+                    aria-label={`Open ${name}`}
+                    onKeyDown={(event) => {
+                      if (event.key === "Delete") {
+                        event.preventDefault();
+                        void unlink(ticket);
+                      }
+                    }}
+                    onClick={() => openTicket?.(ticket.reference)}
+                  >
+                    <StatusIcon status={ticket.status} size={14} decorative />
+                    <Reference>{ticket.reference}</Reference>
+                    <span className="chat-chip-title">{ticket.title}</span>
+                    {ticket.trashed && (
+                      <span className="chat-chip-trashed">{gone}</span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Remove the link to ${name}`}
+                    onClick={() => void unlink(ticket)}
+                  >
+                    <X size={14} aria-hidden />
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+        )}
+        {undone && (
+          <div className="chat-subagent-undo" role="status">
+            <span>
+              Removed the link to <Reference>{undone.reference}</Reference> ·
+              Auto-relink suppressed
+            </span>
+            <Button
+              ref={undoButton}
+              variant="ghost"
+              size="xs"
+              aria-label={`Undo removing link to ${undone.reference}`}
+              onClick={() => void undo(undone)}
+            >
+              Undo
+            </Button>
+          </div>
+        )}
+        {error && (
+          <p className="chat-fine" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
  * A sub-agent's read-only view, in the Chat's pane: its brief, then its work in
  * the turn's own parts, then how it ended. It has no composer. Its tray holds
  * only what there is to act on (requests, another agent that needs you, Stop),
@@ -131,6 +321,7 @@ export function SubAgentView({
 }) {
   const { chat, agent } = view;
   const [body, setBody] = useState<HTMLDivElement | null>(null);
+  const [scrolled, setScrolled] = useState(false);
   const { root, content, marker, following, reading, follow, onScroll } =
     useTranscriptScroll(`${chat.id}/${agent.id}`, { historyStart });
   const ownRequest = items.find(
@@ -143,6 +334,12 @@ export function SubAgentView({
   return (
     <OverlayBoundary element={body}>
       <div ref={setBody} className="chat-body">
+        <SubAgentLinkedTickets
+          chatId={chat.id}
+          agentId={agent.native_id ?? agent.id}
+          tickets={agent.linked_tickets ?? []}
+          scrolled={scrolled}
+        />
         <div className="chat-reading">
           <ReadingContext value={reading}>
             <div
@@ -150,7 +347,10 @@ export function SubAgentView({
               className="chat-scroll"
               tabIndex={0}
               aria-label="Conversation"
-              onScroll={onScroll}
+              onScroll={(event) => {
+                onScroll();
+                setScrolled(event.currentTarget.scrollTop > 0);
+              }}
             >
               <InSubAgent value>
                 <Transcript
