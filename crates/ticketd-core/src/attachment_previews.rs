@@ -238,10 +238,11 @@ impl Workspace {
         let is_pdf = status == PreviewStatus::Unsupported
             && attachment.kind == AttachmentKind::LocalSnapshot
             && self.is_pdf(&attachment);
-        let pdf_too_large = pdf
+        let pdf_too_large = is_pdf
             && attachment
                 .size_bytes
                 .is_some_and(|size| size > PDF_PREVIEW_BYTES);
+        let pdf = is_pdf && !pdf_too_large;
         if pdf_too_large {
             status = PreviewStatus::TooLarge;
             message = Some(
