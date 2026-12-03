@@ -128,7 +128,7 @@ impl From<DocumentSummary> for DocumentSearchResult {
     }
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct DocumentPatch {
     /// Outer None leaves the title unchanged; Some(None) removes it.
     #[serde(

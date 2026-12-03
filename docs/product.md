@@ -302,6 +302,9 @@ filters (project, `--unlinked`, Plan, status, tag, `--availability ready|blocked
   names the failing operation's index. Names such as `$parent` refer to tickets
   created earlier in the batch. Requests are bounded (1 MiB, 100 operations).
 - **Safe retries.** `ticketd write` runs a JSON write request with `--request-id`.
+  When the Workspace is temporarily locked, the CLI retries the same request
+  and reports success after its outcome commits. If contention persists beyond
+  the retry window, the command reports the Workspace error.
   Repeating an ID with the same content returns the original result without repeating
   changes; reusing it with different content fails. Outcomes persist atomically with
   the changes and are kept in backups. `activity add`, `activity edit`,
