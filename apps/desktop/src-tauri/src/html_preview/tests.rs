@@ -3,11 +3,30 @@ use tokio::{
     net::TcpStream,
 };
 
-use super::{PreviewHost, PreviewSession, authorize_attachment};
+use super::{
+    MAX_CONNECTIONS_PER_ORIGIN, PreviewHost, PreviewSession, authorize_attachment,
+    connection_permit,
+};
 use ticketd_core::Workspace;
 
 const FIRST: &[u8] = b"\xEF\xBB\xBF<!-- header -->\n<!DOCTYPE html><main>First report</main>";
 const SECOND: &[u8] = b"<!doctype html><main>Second report</main>";
+
+#[test]
+fn one_origin_cannot_consume_the_shared_connection_budget() {
+    let host = PreviewHost::default();
+    let first_origin: Vec<_> = (0..MAX_CONNECTIONS_PER_ORIGIN)
+        .map(|active| connection_permit(&host.connections, active).unwrap())
+        .collect();
+    assert!(connection_permit(&host.connections, first_origin.len()).is_none());
+
+    let _second_origin = connection_permit(&host.connections, 0).unwrap();
+    let _remaining = host
+        .connections
+        .try_acquire_many(host.connections.available_permits() as u32)
+        .unwrap();
+    assert!(connection_permit(&host.connections, 1).is_none());
+}
 
 #[tokio::test]
 async fn an_http_preview_serves_only_its_authorized_report_until_revoked() {

@@ -15,7 +15,7 @@ use ticketd_core::{AttachmentHtmlEntry, Error, HTML_PREVIEW_ENTRY, PreviewStatus
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::{Semaphore, watch},
+    sync::{OwnedSemaphorePermit, Semaphore, watch},
     task::{JoinHandle, JoinSet},
     time::{Instant, sleep_until, timeout},
 };
@@ -29,6 +29,7 @@ use link::preview_link;
 
 const MAX_SESSIONS: usize = 16;
 const MAX_CONNECTIONS: usize = 32;
+const MAX_CONNECTIONS_PER_ORIGIN: usize = 8;
 const MAX_READS: usize = 4;
 const MAX_HEADER_BYTES: usize = 8192;
 const MAX_HEADERS: usize = 48;
@@ -314,7 +315,7 @@ impl Server {
                 _ = requests.join_next(), if !requests.is_empty() => {}
                 next = listener.accept() => {
                     let Ok((stream, _)) = next else { break };
-                    if let Ok(permit) = self.connections.clone().try_acquire_owned() {
+                    if let Some(permit) = connection_permit(&self.connections, requests.len()) {
                         let server = Arc::clone(&self);
                         requests.spawn(async move {
                             let _permit = permit;
@@ -415,6 +416,16 @@ impl Server {
             result = read_response => result,
         }
     }
+}
+
+fn connection_permit(
+    shared: &Arc<Semaphore>,
+    active_on_origin: usize,
+) -> Option<OwnedSemaphorePermit> {
+    if active_on_origin >= MAX_CONNECTIONS_PER_ORIGIN {
+        return None;
+    }
+    Arc::clone(shared).try_acquire_owned().ok()
 }
 
 async fn read_head(stream: &mut TcpStream) -> io::Result<Option<Vec<u8>>> {
