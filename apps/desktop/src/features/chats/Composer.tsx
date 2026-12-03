@@ -24,6 +24,7 @@ import {
 } from "@/features/chats/composer-attachments";
 import { ComposerDraft, type SaveResult } from "@/features/chats/drafts";
 import {
+  linuxClipboardPickerType,
   readLinuxClipboardImage,
   redactedLinuxPaste,
 } from "@/features/chats/linux-clipboard";
@@ -34,8 +35,6 @@ type Submit = (
   files?: ChatAttachmentInput[],
 ) => Promise<SaveResult>;
 
-// Matches the dedicated chooser request handled by the Linux desktop adapter.
-const CLIPBOARD_FILE_PICKER = "application/x-ticketd-clipboard";
 const NO_TOKENS: Token[] = [];
 
 /**
@@ -153,8 +152,7 @@ export function Composer({
     },
     [],
   );
-  const linuxDesktop =
-    "__TAURI_INTERNALS__" in window && /^linux/i.test(navigator.platform);
+  const clipboardPickerType = linuxClipboardPickerType();
   const setText = (next: string, nextTokens: Token[] = []) => {
     if (draft.locked()) return;
     const changed = answeringQuestion
@@ -396,14 +394,14 @@ export function Composer({
                 aria-label="Choose files to attach"
                 onChange={(event) => addPickedFiles(event.currentTarget)}
               />
-              {linuxDesktop && (
+              {clipboardPickerType && (
                 <>
                   <input
                     ref={bindClipboardFilePicker}
                     type="file"
                     multiple
                     hidden
-                    accept={CLIPBOARD_FILE_PICKER}
+                    accept={clipboardPickerType}
                     onChange={(event) => {
                       setReceivingClipboardFiles(false);
                       addPickedFiles(event.currentTarget);
