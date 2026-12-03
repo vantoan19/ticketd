@@ -192,10 +192,11 @@ jobs:
         shell: pwsh
         run: |
           $smokeId = [guid]::NewGuid().ToString('N')
+          $desktopIdentifier = (Get-Content 'apps/desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).identifier
+          $smokeIdentifier = "${desktopIdentifier}.native-smoke-$smokeId"
+          # The pinned runtime drops WindowConfig.dataDirectory and uses LocalAppData/<identifier>.
+          $profile = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) $smokeIdentifier
           $smokeData = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "ticketd-native-smoke-$smokeId")).FullName
-          $profileName = "ticketd-native-smoke-$smokeId"
-          # Tauri resolves dataDirectory under LocalAppData/<window label>.
-          $profile = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "main/$profileName"
           try {
             # WebView2 Runtime 150+ ignores environment overrides for elevated hosts.
             # Pass the options via Tauri to the WebView2 API in this unbundled test build.
@@ -210,7 +211,7 @@ jobs:
             }
             # Keep the pinned Wry defaults when setting additionalBrowserArgs explicitly.
             $mainWindow['additionalBrowserArgs'] = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --remote-debugging-port=$debugPort"
-            $mainWindow['dataDirectory'] = $profileName
+            $desktopConfig['identifier'] = $smokeIdentifier
             $smokeConfig = Join-Path $smokeData 'tauri-smoke.json'
             $desktopConfig | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $smokeConfig -Encoding utf8
             npm run desktop -- build --debug --no-bundle --config $smokeConfig -- --locked
@@ -247,10 +248,11 @@ jobs:
             $env:TICKETD_SMOKE_EDGE_DRIVER = $driver
             $env:TICKETD_SMOKE_WEBVIEW2_PORT = [string]$debugPort
             node tests/native/html-preview.mjs
-            if ($LASTEXITCODE -ne 0) {
-              Write-Host "Isolated WebView2 profile created: $(Test-Path -LiteralPath $profile)"
-              throw "Native preview smoke exited with status $LASTEXITCODE"
-            }
+            $smokeStatus = $LASTEXITCODE
+            $profileCreated = Test-Path -LiteralPath (Join-Path $profile 'EBWebView') -PathType Container
+            Write-Host "Isolated WebView2 profile created: $profileCreated"
+            if ($smokeStatus -ne 0) { throw "Native preview smoke exited with status $smokeStatus" }
+            if (!$profileCreated) { throw 'The native smoke build did not create its isolated WebView2 profile' }
           } finally {
             # WebView2 can take a moment to release its profile after the test stops it.
             foreach ($directory in @($smokeData, $profile)) {
