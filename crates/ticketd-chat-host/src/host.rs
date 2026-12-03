@@ -1279,12 +1279,6 @@ impl ChatHost {
             let (closed, run) = tokio::join!(biased; closing, committing);
             drop(prompt);
             let run = run?;
-            if agent_chat != chat_id
-                && let Some(message_id) = owner.first_message.get()
-            {
-                host.set_aside_first_prompt(&agent_chat, message_id, StopReason::TakenOver)
-                    .await;
-            }
             let sibling_unconfirmed = if let Some(run) = run {
                 gate.cover_steps(&run);
                 host.finish_take_over(&chat_id, run).await.1
@@ -1299,6 +1293,12 @@ impl ChatHost {
                     generation,
                 )
                 .await?;
+            }
+            if agent_chat != chat_id
+                && let Some(message_id) = owner.first_message.get()
+            {
+                host.set_aside_first_prompt(&agent_chat, message_id, StopReason::TakenOver)
+                    .await;
             }
             if sibling_unconfirmed || closed.is_some_and(|closed| closed.unconfirmed.is_some()) {
                 return Err(HostError::PermissionRestartCleanupUnconfirmed);
@@ -1991,6 +1991,7 @@ impl ChatHost {
                 closing.insert(chat_id.to_owned(), done.clone());
                 let host = self.clone();
                 let chat_id = chat_id.to_owned();
+                let generation = self.workspace_generation();
                 tokio::spawn(async move {
                     let cleanup = match commands {
                         Some(commands) => Self::close_unattended(commands, why).await,
@@ -1999,7 +2000,17 @@ impl ChatHost {
                     if !prompt_settled_by_takeover
                         && let Some(message_id) = unattended.first_message.get()
                     {
-                        host.set_aside_first_prompt(&chat_id, message_id, why).await;
+                        let saved = match unattended.shutdown_save.get() {
+                            Some(Ok(position)) => host
+                                .wait_for_unattended_save(*position, generation)
+                                .await
+                                .is_ok(),
+                            Some(Err(_)) => false,
+                            None => true,
+                        };
+                        if saved {
+                            host.set_aside_first_prompt(&chat_id, message_id, why).await;
+                        }
                     }
                     host.inner.board.notify(&chat_id);
                     let mut closing = host.closing_agents();
