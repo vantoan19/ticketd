@@ -368,7 +368,7 @@ function HtmlReport({
     onLocation: showPage,
     onLocationConfirmed: (path, documentId) => {
       setFrameLoad(null);
-      showPage(path ?? activePath, documentId);
+      showPage(path ?? activePath, documentId, true);
     },
     onNavigate: (path) => {
       navigationHint.current = {
@@ -389,7 +389,7 @@ function HtmlReport({
     },
   });
 
-  function showPage(path: string, documentId: string) {
+  function showPage(path: string, documentId: string, loaded = false) {
     const changed =
       path !== activePath ||
       (currentLocation?.status === "ready" &&
@@ -404,7 +404,10 @@ function HtmlReport({
       status: "ready",
       documentId,
     });
-    if (finding && query && (changed || !matches?.total)) bridge.find(query);
+    if (finding && query) {
+      if (loaded && !changed) bridge.refreshFind(query);
+      else if (changed || !matches?.total) bridge.find(query);
+    }
   }
 
   function confirmFrameLoad() {

@@ -336,25 +336,42 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
     return matchRect(range, window);
   }
 
-  function find(term, direction, requestId) {
+  function sameRange(a, b) {
+    return (
+      a.startContainer === b.startContainer &&
+      a.startOffset === b.startOffset &&
+      a.endContainer === b.endContainer &&
+      a.endOffset === b.endOffset
+    );
+  }
+
+  function find(term, direction, requestId, refresh = false) {
+    const stepping = query === term && direction !== 0;
+    const previous =
+      refresh && query === term ? matches[activeMatch] : undefined;
     for (const clear of clearPaint) clear();
     clearPaint = [];
-    const stepping = query === term && direction !== 0;
     query = term;
     matches = visibleMatches(term);
+    const retained = previous
+      ? matches.findIndex((range) => sameRange(previous, range))
+      : -1;
     const total = matches.length;
     let rect;
     if (total === 0) {
       activeMatch = -1;
     } else {
-      activeMatch = stepping
-        ? (activeMatch + direction + total) % total
-        : direction === -1
-          ? total - 1
-          : 0;
+      activeMatch =
+        retained >= 0
+          ? retained
+          : stepping
+            ? (activeMatch + direction + total) % total
+            : direction === -1
+              ? total - 1
+              : 0;
       if (activeMatch < 0) activeMatch = total - 1;
       const current = matches[activeMatch];
-      rect = revealMatch(current);
+      if (retained < 0) rect = revealMatch(current);
       paintMatches(current);
     }
     send("find-result", {
@@ -395,12 +412,14 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
     } else if (data.type === "find-clear") {
       find("", 0, data.requestId);
     } else if (
-      data.type === "find" &&
+      (data.type === "find" || data.type === "find-refresh") &&
       typeof data.query === "string" &&
-      data.query.length <= 8192 &&
-      [-1, 0, 1].includes(data.direction)
+      data.query.length <= 8192
     ) {
-      find(data.query, data.direction, data.requestId);
+      if (data.type === "find-refresh")
+        find(data.query, 0, data.requestId, true);
+      else if ([-1, 0, 1].includes(data.direction))
+        find(data.query, data.direction, data.requestId);
     }
   });
 

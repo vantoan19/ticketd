@@ -893,7 +893,7 @@ test.each([
   },
 );
 
-test("HTML Find keeps its selected match when the same document finishes loading", async () => {
+test("HTML Find refreshes after the same document finishes loading and resets on replacement", async () => {
   serveReport();
   renderView(
     <HtmlStage
@@ -935,9 +935,16 @@ test("HTML Find keeps its selected match when the same document finishes loading
   });
   expect(screen.getByText("2 of 3")).toBeTruthy();
   expect(post).toHaveBeenLastCalledWith(
-    expect.objectContaining({ type: "check-location" }),
+    expect.objectContaining({ type: "find-refresh", query: "release" }),
     reportSession.origin,
   );
+  reportMessage(frame, {
+    type: "find-result",
+    requestId: latest().requestId,
+    current: 0,
+    total: 0,
+  });
+  expect(screen.getByText("0 matches")).toBeTruthy();
 
   fireEvent.load(frame);
   reportMessage(frame, {
@@ -946,7 +953,7 @@ test("HTML Find keeps its selected match when the same document finishes loading
     path: "index.html",
     documentId: "f".repeat(32),
   });
-  expect(screen.queryByText("2 of 3")).toBeNull();
+  expect(screen.queryByText("0 matches")).toBeNull();
   expect(post).toHaveBeenLastCalledWith(
     expect.objectContaining({ type: "find", query: "release", direction: 0 }),
     reportSession.origin,
@@ -1413,6 +1420,7 @@ test("Reload refreshes the capability for a linked ZIP page at the current zoom 
   );
   const frame = await screen.findByLabelText("Report: E2E report");
   reportMessage(frame, { type: "location", path });
+  const previousWindow = (frame as HTMLIFrameElement).contentWindow;
   await user.click(screen.getByRole("button", { name: "Zoom in" }));
   const scale = screen.getByRole("button", {
     name: "Actual size (100%)",
@@ -1446,6 +1454,24 @@ test("Reload refreshes the capability for a linked ZIP page at the current zoom 
     expect.objectContaining({ type: "find", query: "Help", direction: 0 }),
     refreshed.origin,
   );
+  const command = post.mock.lastCall?.[0] as { requestId: number };
+  const result = {
+    type: "find-result",
+    requestId: command.requestId,
+    current: 1,
+    total: 2,
+  };
+  fireEvent(
+    window,
+    new MessageEvent("message", {
+      data: { ...result, nonce: initialSession.nonce },
+      origin: initialSession.origin,
+      source: previousWindow,
+    }),
+  );
+  expect(screen.queryByText("1 of 2")).toBeNull();
+  reportMessage(reloaded, result, refreshed);
+  expect(screen.getByText("1 of 2")).toBeTruthy();
 });
 
 function nextReportSession(session: HtmlPreviewSession): HtmlPreviewSession {

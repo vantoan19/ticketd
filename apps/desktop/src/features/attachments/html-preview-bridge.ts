@@ -18,6 +18,7 @@ export type HtmlPreviewFindResult = {
 type FindDirection = -1 | 0 | 1;
 type FindCommand =
   | { type: "find"; query: string; direction: FindDirection }
+  | { type: "find-refresh"; query: string }
   | { type: "find-clear" };
 
 export type HtmlPreviewBridgeCallbacks = {
@@ -243,6 +244,7 @@ export function useHtmlPreviewBridge(
     },
     find: (query: string, direction: FindDirection = 0) =>
       send({ type: "find", query, direction }),
+    refreshFind: (query: string) => send({ type: "find-refresh", query }),
     clearFind: () => send({ type: "find-clear" }),
   };
 }
