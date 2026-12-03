@@ -105,10 +105,23 @@ fn skip_preamble(mut bytes: &[u8]) -> &[u8] {
         let Some(comment) = bytes.strip_prefix(b"<!--") else {
             return bytes;
         };
-        let Some(end) = comment.windows(3).position(|part| part == b"-->") else {
+        // HTML tokenization also closes empty comments at <!--> and <!--->,
+        // and closes a comment ending in --!>.
+        let after = comment
+            .strip_prefix(b">")
+            .or_else(|| comment.strip_prefix(b"->"))
+            .or_else(|| {
+                comment.iter().enumerate().find_map(|(index, &byte)| {
+                    (byte == b'>'
+                        && (comment[..index].ends_with(b"--")
+                            || comment[..index].ends_with(b"--!")))
+                    .then_some(&comment[index + 1..])
+                })
+            });
+        let Some(after) = after else {
             return bytes;
         };
-        bytes = &comment[end + 3..];
+        bytes = after;
     }
 }
 
@@ -161,6 +174,20 @@ mod tests {
             csp.unwrap()
                 .contains("frame-ancestors 'self' tauri://localhost;")
         );
+    }
+
+    #[test]
+    fn the_html_bridge_keeps_the_doctype_after_abrupt_comment_endings() {
+        let response = HtmlResponse::new("tauri://localhost", "token", "session-nonce");
+        for comment in ["<!-->", "<!--->", "<!-- header --!>"] {
+            let doctype = format!("{comment}<!doctype html>");
+            let body = "<p>Original report";
+            let original = format!("{doctype}{body}");
+            let (_, parts) = response.prepare("text/html", original.as_bytes());
+            assert_eq!(parts[0], doctype.as_bytes());
+            assert!(parts[1].starts_with(b"<script>"));
+            assert_eq!(parts[2], body.as_bytes());
+        }
     }
 
     #[test]
