@@ -305,7 +305,12 @@ impl Server {
                 _ = activity.changed() => {
                     deadline = Self::deadline(*activity.borrow_and_update());
                 }
-                _ = sleep_until(deadline) => break,
+                _ = sleep_until(deadline) => {
+                    // A request may renew the lease after the watch arm was polled.
+                    let Some(last) = *activity.borrow_and_update() else { break };
+                    deadline = Self::deadline(Some(last));
+                    if deadline <= Instant::now() { break; }
+                }
                 _ = requests.join_next(), if !requests.is_empty() => {}
                 next = listener.accept() => {
                     let Ok((stream, _)) = next else { break };
