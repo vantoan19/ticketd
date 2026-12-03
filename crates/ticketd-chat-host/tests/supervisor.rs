@@ -11,7 +11,10 @@ use std::task::Poll;
 use std::time::Duration;
 
 use ticketd_chat_host::records::{FILES_RECORD_NAME, PLAN_RECORD_NAME, REASONING_RECORD_NAME};
-use ticketd_chat_host::testing::{FakeAdapter, SubmitReply, Written, chat_host_with_pending_bytes};
+use ticketd_chat_host::testing::{
+    FakeAdapter, SubmitReply, Written, chat_host_before_journal_cleanup,
+    chat_host_with_durable_pending_bytes, chat_host_with_memory,
+};
 use ticketd_chat_host::{
     AGENT_CHANGES_RECORD_NAME, Activity, ApprovalDecision, ApprovalOption, CONTEXT_RECORD_NAME,
     Capabilities, Capability, ChatHost, ChatProblem, ChatUpdate, CloseOutcome,
@@ -267,17 +270,32 @@ fn start_host(
     storage_up: &Arc<AtomicBool>,
     fake: &FakeAdapter,
 ) -> ChatHost {
+    chat_host_with_memory(
+        workspace_opener(path, storage_up),
+        vec![Arc::new(fake.clone())],
+    )
+    .unwrap()
+}
+
+fn workspace_opener(path: &std::path::Path, storage_up: &Arc<AtomicBool>) -> WorkspaceOpener {
     let (path, storage_up) = (path.to_owned(), storage_up.clone());
-    let opener: WorkspaceOpener = Arc::new(move || {
+    Arc::new(move || {
         if storage_up.load(Ordering::SeqCst) {
             WorkspaceSession::for_file(&path)?.workspace()
         } else {
             Err(Error::NoDataDirectory)
         }
-    });
+    })
+}
+
+fn start_durable_host(
+    path: &std::path::Path,
+    storage_up: &Arc<AtomicBool>,
+    fake: &FakeAdapter,
+) -> ChatHost {
     ChatHost::new(
-        opener,
-        vec![Arc::new(fake.clone()) as Arc<dyn HarnessAdapter>],
+        workspace_opener(path, storage_up),
+        vec![Arc::new(fake.clone())],
     )
     .unwrap()
 }
@@ -356,8 +374,204 @@ fn checkout_gate(f: &mut Fixture) -> (Arc<AtomicBool>, Arc<AtomicUsize>) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn normal_startup_recovers_a_turn_accepted_before_workspace_commit() {
+    recover_after_exit(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn normal_startup_reuses_the_receipt_after_workspace_commit_before_cleanup() {
+    recover_after_exit(true).await;
+}
+
+async fn recover_after_exit(after_commit: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", "save_chat_history_then_exit"])
+        .env("TICKETD_CHAT_RECOVERY_TEST_DIRECTORY", dir.path());
+    if after_commit {
+        command.env("TICKETD_CHAT_RECOVERY_TEST_AFTER_COMMIT", "1");
+    }
+    let child = command.output().unwrap();
+    assert_eq!(
+        child.status.code(),
+        Some(if after_commit { 24 } else { 23 }),
+        "{}\n{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr),
+    );
+
+    let path = dir.path().join("workspace.sqlite3");
+    let chat_id = std::fs::read_to_string(dir.path().join("chat-id")).unwrap();
+    let mut workspace = Workspace::open(&path).unwrap();
+    let previous = workspace.chat_latest_turn(&chat_id).unwrap().unwrap();
+    let expected = if after_commit {
+        ChatTurnState::Interrupted
+    } else {
+        ChatTurnState::Completed
+    };
+    assert_eq!(
+        previous.state,
+        if after_commit {
+            expected
+        } else {
+            ChatTurnState::Active
+        }
+    );
+    let cutoff = ticketd_core::ChatJournalCutoff::capture(&path).unwrap();
+    assert!(cutoff.accepted() > 0);
+    assert!(!cutoff.settled().unwrap());
+    let original_position = workspace.chat_change_sequence().unwrap();
+    let ticket = std::fs::read_to_string(dir.path().join("ticket-reference")).unwrap();
+    workspace.act_for_chat(&chat_id).unwrap();
+    workspace
+        .add_activity(&ticket, "After the ending", Some("codex"))
+        .unwrap();
+    drop(workspace);
+
+    let fake = FakeAdapter::codex();
+    let host = start_durable_host(&path, &Arc::new(AtomicBool::new(true)), &fake);
+    let (view, _) = host.attach(&chat_id).await.unwrap();
+    assert_eq!(
+        view.snapshot
+            .items
+            .iter()
+            .filter(|item| matches!(
+                item, ChatItem::Message(message) if message.role == ChatRole::Assistant
+                    && message.text == "The build passed." && message.complete
+            ))
+            .count(),
+        1
+    );
+    assert_eq!(
+        view.snapshot.items.iter().filter(|item| matches!(
+            item, ChatItem::Tool(tool) if tool.name == "Build check" && tool.output.as_deref() == Some("Passed")
+        )).count(),
+        1
+    );
+    let workspace = Workspace::open(&path).unwrap();
+    let recovered = workspace.chat_latest_turn(&chat_id).unwrap().unwrap();
+    assert_eq!(recovered.id, previous.id);
+    assert_eq!(recovered.state, expected);
+    if after_commit {
+        assert_eq!(workspace.chat_change_sequence().unwrap(), original_position);
+    } else {
+        assert!(workspace.chat_change_sequence().unwrap() > original_position);
+    }
+    assert!(cutoff.settled().unwrap());
+    let receipt = workspace
+        .chat_latest_tool_input(&chat_id, AGENT_CHANGES_RECORD_NAME)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Vec<ticketd_core::ChatAgentChange>>(&receipt).unwrap(),
+        [ticketd_core::ChatAgentChange::Update {
+            reference: ticket,
+            excerpt: "Before the ending".into()
+        }],
+    );
+    assert!(fake.written().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn save_chat_history_then_exit() {
+    let Some(dir) = std::env::var_os("TICKETD_CHAT_RECOVERY_TEST_DIRECTORY") else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let path = dir.join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let fake = FakeAdapter::codex();
+    let chat = new_chat(&mut workspace, fake.harness().key.as_str(), &dir);
+    let ticket = workspace.create_ticket("Record the build").unwrap();
+    drop(workspace);
+    std::fs::write(dir.join("chat-id"), &chat.id).unwrap();
+    std::fs::write(dir.join("ticket-reference"), &ticket.reference).unwrap();
+    let after_commit = std::env::var_os("TICKETD_CHAT_RECOVERY_TEST_AFTER_COMMIT").is_some();
+    let storage_up = Arc::new(AtomicBool::new(true));
+    let host = if after_commit {
+        chat_host_before_journal_cleanup(
+            workspace_opener(&path, &storage_up),
+            vec![Arc::new(fake.clone())],
+            |batch| {
+                if batch.turn_end.is_some() {
+                    std::process::exit(24);
+                }
+            },
+        )
+        .unwrap()
+    } else {
+        start_durable_host(&path, &storage_up, &fake)
+    };
+    host.send(&chat.id, None, "Check the build", SendMode::Auto)
+        .await
+        .unwrap();
+    eventually(|| {
+        Workspace::open(&path)
+            .unwrap()
+            .chat(&chat.id)
+            .unwrap()
+            .active_turn
+            .is_some()
+    })
+    .await;
+    let mut workspace = Workspace::open(&path).unwrap();
+    workspace.act_for_chat(&chat.id).unwrap();
+    workspace
+        .add_activity(&ticket.reference, "Before the ending", Some("codex"))
+        .unwrap();
+    drop(workspace);
+    let writer = rusqlite::Connection::open(&path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    fake.emit(EventKind::ToolUpdated {
+        turn: turn_1(),
+        item: NativeItemId::new("build"),
+        title: "Build check".into(),
+        status: ToolStatus::Succeeded,
+        output: Some("Passed".into()),
+        detail: None,
+    })
+    .await;
+    fake.emit(EventKind::MessageCompleted {
+        turn: turn_1(),
+        item: NativeItemId::new("final"),
+        text: "The build passed.".into(),
+    })
+    .await;
+    let outcome = if after_commit {
+        TurnOutcome::Interrupted
+    } else {
+        TurnOutcome::Completed
+    };
+    fake.emit(turn_ended(turn_1(), outcome)).await;
+    eventually(|| {
+        let live = &host.live()[&chat.id];
+        live.activity == Activity::Idle && live.saving && live.problem.is_none()
+    })
+    .await;
+    if after_commit {
+        writer.execute_batch("COMMIT").unwrap();
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        panic!("the ending committed without stopping at cleanup");
+    }
+    std::process::exit(23);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_live_chat_drains_ordered_history_and_sends_its_queue_after_a_long_workspace_lock() {
-    let f = Fixture::new(FakeAdapter::codex());
+    live_chat_drains_ordered_history(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_durable_chat_drains_ordered_history_and_sends_its_queue_after_a_long_workspace_lock() {
+    live_chat_drains_ordered_history(true).await;
+}
+
+async fn live_chat_drains_ordered_history(durable: bool) {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    if durable {
+        f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
+    }
     f.send("first").await;
     f.queue("next").await;
     f.wait_for_submissions(1).await;
@@ -422,8 +636,17 @@ async fn a_live_chat_drains_ordered_history_and_sends_its_queue_after_a_long_wor
     assert_eq!(f.turns()[0].state, ChatTurnState::Active);
     assert_eq!(f.submits().len(), 1);
 
+    let cutoff = durable.then(|| ticketd_core::ChatJournalCutoff::capture(&f.path).unwrap());
+    if let Some(cutoff) = &cutoff {
+        assert!(cutoff.accepted() > 0);
+        assert!(!cutoff.settled().unwrap());
+    }
+
     writer.execute_batch("COMMIT").unwrap();
     f.wait_for_submissions(2).await;
+    if let Some(cutoff) = &cutoff {
+        assert!(cutoff.settled().unwrap());
+    }
     assert_eq!(f.turns()[0].state, ChatTurnState::Completed);
     let history: Vec<_> = f
         .items()
@@ -562,11 +785,156 @@ async fn a_delayed_turn_receipt_excludes_later_writes_even_if_the_cutoff_was_una
     }
 }
 
+#[tokio::test]
+async fn opening_a_workspace_from_before_the_journal_preserves_its_chat_and_queued_files() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let file = saved_file();
+    let input = f
+        .core()
+        .save_chat_input_with_attachments(None, &f.chat.id, "Existing queued input", &[file])
+        .unwrap();
+    let snapshot = f.core().chat_snapshot(&f.chat.id, 100).unwrap();
+    // The two Chat journal tables are the only additions in format 123. This
+    // leaves the prior format's database with its ordinary saved Chat records.
+    let old = rusqlite::Connection::open(&f.path).unwrap();
+    old.execute_batch(
+        "DROP TABLE chat_observation_receipts;
+         DROP TABLE chat_workspace_generation;
+         PRAGMA user_version = 122;",
+    )
+    .unwrap();
+    drop(old);
+
+    let host = start_durable_host(&f.path, &f.storage_up, &f.fake);
+    let (reopened, _) = host.attach(&f.chat.id).await.unwrap();
+    assert_eq!(reopened.snapshot.items, snapshot.items);
+    assert_eq!(f.queued(), ["Existing queued input"]);
+    let restored = f.message(&input.id);
+    assert_eq!(restored.attachments, input.attachments);
+    assert_eq!(restored.attachments[0].name, "saved.txt");
+    assert!(f.fake.written().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn replacing_the_workspace_keeps_the_old_journal_tail_unsettled() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let copy = f._dir.path().join("older-copy.sqlite3");
+    f.core().backup(&copy).unwrap();
+    let (locked, attempts) = checkout_gate(&mut f);
+    f.send("first").await;
+    f.queue("keep this input in the original").await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
+
+    locked.store(true, Ordering::SeqCst);
+    f.emit(EventKind::MessageCompleted {
+        turn: turn_1(),
+        item: NativeItemId::new("after-backup"),
+        text: "Only the original Workspace accepted this.".into(),
+    })
+    .await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    eventually(|| {
+        let live = &f.host.live()[&f.chat.id];
+        attempts.load(Ordering::SeqCst) > 0 && live.activity == Activity::Idle && live.saving
+    })
+    .await;
+    let original = ticketd_core::ChatJournalCutoff::capture(&f.path).unwrap();
+    assert!(original.accepted() > 0);
+    assert!(!original.settled().unwrap());
+
+    Workspace::restore(&f.path, &copy).unwrap();
+    locked.store(false, Ordering::SeqCst);
+    let (restored, _) = f.host.attach(&f.chat.id).await.unwrap();
+    assert!(restored.snapshot.items.is_empty());
+    assert!(f.queued().is_empty());
+    assert_eq!(f.submits().len(), 1);
+    assert!(original.verify_workspace(&f.core()).is_err());
+    assert!(!original.settled().unwrap());
+    assert_eq!(
+        ticketd_core::ChatJournalCutoff::capture(&f.path)
+            .unwrap()
+            .accepted(),
+        0
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unavailable_journal_keeps_the_accepted_prefix_and_holds_dispatch() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
+    f.send("first").await;
+    f.queue("keep queued").await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
+    let writer = rusqlite::Connection::open(&f.path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let before = ticketd_core::ChatJournalCutoff::capture(&f.path)
+        .unwrap()
+        .accepted();
+    f.emit(EventKind::ToolUpdated {
+        turn: turn_1(),
+        item: NativeItemId::new("retained"),
+        title: "Retained Step".into(),
+        status: ToolStatus::Succeeded,
+        output: Some("Saved independently".into()),
+        detail: None,
+    })
+    .await;
+    eventually(|| {
+        ticketd_core::ChatJournalCutoff::capture(&f.path)
+            .is_ok_and(|cutoff| cutoff.accepted() > before)
+    })
+    .await;
+    let cutoff = ticketd_core::ChatJournalCutoff::capture(&f.path).unwrap();
+    assert!(!cutoff.settled().unwrap());
+
+    // The source of failure is external to ChatHost, just as an unavailable or busy
+    // local journal would be. The Workspace's own writer remains independently held.
+    let journal_path = f.path.with_extension("sqlite3.chat-journal.sqlite3");
+    let journal_writer = rusqlite::Connection::open(journal_path).unwrap();
+    journal_writer.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    f.emit(EventKind::MessageCompleted {
+        turn: turn_1(),
+        item: NativeItemId::new("rejected"),
+        text: "Recording is unavailable".into(),
+    })
+    .await;
+    eventually(|| matches!(
+        &f.host.live()[&f.chat.id].problem,
+        Some(ChatProblem::StorageFailed { detail }) if detail.contains("local Chat journal") && detail.contains("retry")
+    )).await;
+    assert_eq!(f.submits().len(), 1);
+
+    journal_writer.execute_batch("ROLLBACK").unwrap();
+    writer.execute_batch("ROLLBACK").unwrap();
+    f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
+    f.host.recover_storage(&f.chat.id).await.unwrap();
+    eventually(|| !f.host.live()[&f.chat.id].saving).await;
+    assert!(cutoff.settled().unwrap());
+    assert!(f.items().iter().any(|item| matches!(
+        item, ChatItem::Tool(tool) if tool.name == "Retained Step"
+    )));
+    assert!(!f.items().iter().any(|item| matches!(
+        item, ChatItem::Message(message) if message.text == "Recording is unavailable"
+    )));
+    assert_eq!(f.queued(), ["keep queued"]);
+    assert_eq!(f.submits().len(), 1);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_full_pending_store_reports_the_failure_and_preserves_accepted_history_and_queue() {
     let mut f = Fixture::new(FakeAdapter::codex());
     let path = f.path.clone();
-    f.host = chat_host_with_pending_bytes(
+    f.host = chat_host_with_durable_pending_bytes(
         Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
         vec![Arc::new(f.fake.clone())],
         4 * 1024,
@@ -742,7 +1110,7 @@ async fn a_crash_between_recording_and_writing_is_uncertain_after_restart_and_no
         .unwrap();
     drop(core);
 
-    let restarted = start_host(&f.path, &f.storage_up, &f.fake);
+    let restarted = start_durable_host(&f.path, &f.storage_up, &f.fake);
     let (view, _subscription) = restarted.attach(&f.chat.id).await.unwrap();
     tokio::time::sleep(Duration::from_secs(3_600)).await;
 

@@ -228,6 +228,7 @@ pub use automations::{
     NotifyTarget, Schedule, Step, StepAction, StepChange, Trigger, Weekday,
 };
 pub use chat_suggestions::{ChatSuggestion, SuggestedTicket};
+pub use chats::journal::{ChatJournal, ChatJournalCutoff, JournaledChatBatch};
 pub use chats::{
     AGENT_CHANGES_RECORD_NAME, CHAT_AGENT_CHANGES_LIMIT, CHAT_CHANGE_TAIL,
     CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_ID_VARIABLE, CHAT_NOTICE_LIMIT, CHAT_RESET_TIME_MAX,
@@ -322,6 +323,15 @@ pub enum Error {
     WorktreeSelectionRequired,
     #[error("invalid Chat record: {0}")]
     Chat(String),
+    #[error("{0}")]
+    ChatJournal(String),
+    #[error(
+        "Cannot use the local Chat journal. Check available disk space and the Workspace folder permissions, then retry. {source}"
+    )]
+    ChatJournalUnavailable {
+        #[source]
+        source: Box<Error>,
+    },
     #[error("backup or restore failed: {0}")]
     Backup(String),
     #[error(

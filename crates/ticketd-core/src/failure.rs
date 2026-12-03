@@ -80,7 +80,8 @@ impl Error {
             },
             Self::BatchOperation { source, .. }
             | Self::BatchNamed { source, .. }
-            | Self::SafetyCopy { source } => source.kind(),
+            | Self::SafetyCopy { source }
+            | Self::ChatJournalUnavailable { source } => source.kind(),
             Self::Restore { source, .. } | Self::Migration { source, .. } => match source.kind() {
                 kind if kind.is_workspace() => kind,
                 _ => FailureKind::Failed,
@@ -232,7 +233,8 @@ impl Error {
             | Self::SyncFile(_)
             | Self::SyncFileIdentityCollision
             | Self::Sync(_)
-            | Self::NewerSchema(_) => FailureKind::Failed,
+            | Self::NewerSchema(_)
+            | Self::ChatJournal(_) => FailureKind::Failed,
         }
     }
 }

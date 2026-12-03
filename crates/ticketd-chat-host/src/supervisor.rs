@@ -603,7 +603,7 @@ impl Supervisor {
             span,
             chat_id: chat.id.clone(),
             number: NEXT_SUPERVISOR.fetch_add(1, Ordering::Relaxed),
-            open_workspace: persistence.open.clone(),
+            open_workspace: persistence.workspace_opener(lifecycle.workspace_generation()),
             confirmations: persistence.confirmations(),
             persistence,
             accepted: 0,
@@ -764,11 +764,12 @@ impl Supervisor {
     }
 
     async fn stop_if_storage_failed(&mut self) {
-        if self.storage_failed.is_some()
-            && (self.runtime.is_some() || self.opening.is_some())
-            && let Some(reason) = self.stop_runtime(StopReason::StorageFailed).await
-        {
-            self.notice(format!("Stopping the harness was not confirmed: {reason}"));
+        if self.storage_failed.is_some() && (self.runtime.is_some() || self.opening.is_some()) {
+            // Publish the storage failure while the Harness is still being closed.
+            self.publish();
+            if let Some(reason) = self.stop_runtime(StopReason::StorageFailed).await {
+                self.notice(format!("Stopping the harness was not confirmed: {reason}"));
+            }
         }
     }
 
@@ -1725,6 +1726,9 @@ impl Supervisor {
 
     async fn recover_pending_storage(&mut self) -> Result<(), HostError> {
         if self.storage_failed.is_none() {
+            self.persistence
+                .retry_admission()
+                .map_err(HostError::StorageFailed)?;
             return self.recover_storage();
         }
         if self.saving() {
@@ -1740,6 +1744,9 @@ impl Supervisor {
                     .map_err(|_| HostError::Working)??;
             }
         }
+        self.persistence
+            .retry_admission()
+            .map_err(HostError::StorageFailed)?;
         self.recover_storage()?;
         if self.saving() {
             timeout(CLOSE_TIMEOUT, self.wait_for_save())
@@ -3124,7 +3131,10 @@ impl Supervisor {
             || self.lifecycle.has_runtime_cleanup(&self.chat_id)
             || self.storage_failed.is_some()
             || self.saving()
-            || self.confirmations.borrow().failure.is_some()
+            || {
+                let report = self.confirmations.borrow();
+                report.failure.is_some() || report.admission_failure.is_some()
+            }
             || self.dispatching.is_some()
             || self.opening.is_some()
             || self.unconfirmed_start.is_some()
@@ -5120,7 +5130,12 @@ impl Supervisor {
                 })
                 .collect(),
             stop: self.stop,
-            problem: match &self.storage_failed {
+            problem: match self.storage_failed.as_ref().or(self
+                .confirmations
+                .borrow()
+                .admission_failure
+                .as_ref())
+            {
                 Some(detail) => Some(ChatProblem::StorageFailed {
                     detail: detail.clone(),
                 }),

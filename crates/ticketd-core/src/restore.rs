@@ -290,6 +290,7 @@ impl Workspace {
         // A failed pause leaves the live Workspace alone, and an installed copy is
         // safe even if the desktop is interrupted before reconciling its Chats.
         pause_restored_chat_queues(&restored)?;
+        crate::chats::journal::renew_generation(&restored)?;
         drop(restored);
         staged.as_file().sync_all()?;
         let root = backup_archive::attachment_root(&workspace);
