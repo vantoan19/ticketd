@@ -1494,15 +1494,16 @@ export function ChatDetail({
       <div className="detail-header">
         <div className="detail-title-group">
           {view && chat ? (
-            // A sub-agent's view: the path back through the Chat and any parent,
-            // then its own mark and name. No folder, links or Chat actions.
+            // A sub-agent's view: any external return crumb, the path back through
+            // the Chat and any parent, then its own mark and name.
             <>
+              {crumb}
               {[chat.title, ...view.ancestors.map((one) => one.title)].map(
                 (origin, index) => (
                   <ReturnCrumb
                     key={index}
                     origin={origin}
-                    arrow={index === 0}
+                    arrow={!crumb && index === 0}
                     onReturn={() => back(index)}
                   />
                 ),

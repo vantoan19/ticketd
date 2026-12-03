@@ -2829,12 +2829,13 @@ impl Chats {
         Ok(folder_files(Path::new(&folder), query))
     }
 
-    /// The Chats outside the trash linked to one record, for the record's own page.
+    /// The Chats (and, for a ticket, linked sub-agents) outside the trash linked to
+    /// one record, for the record's own page.
     pub fn linked_to(&self, link: &LinkRef) -> Outcome<Vec<Summary>> {
         self.host()?;
         let link = ChatLink::from(link.clone());
         let workspace = self.workspace()?;
-        let mut ids = HashSet::new();
+        let mut direct_ids = HashSet::new();
         for filter in [ChatListFilter::Active, ChatListFilter::Archived] {
             for chat in workspace.list_chats(filter)? {
                 if chat
@@ -2842,13 +2843,90 @@ impl Chats {
                     .iter()
                     .any(|old| old.kind == link.kind && old.id == link.id)
                 {
-                    ids.insert(chat.id);
+                    direct_ids.insert(chat.id);
                 }
             }
         }
-        let mut rows = self.summaries(ChatListFilter::Active)?;
-        rows.extend(self.summaries(ChatListFilter::Archived)?);
-        rows.retain(|row| ids.contains(&row.id));
+        let mut summaries = self.summaries(ChatListFilter::Active)?;
+        summaries.extend(self.summaries(ChatListFilter::Archived)?);
+        let by_id: HashMap<String, Summary> = summaries
+            .iter()
+            .map(|row| (row.id.clone(), row.clone()))
+            .collect();
+        let mut rows: Vec<Summary> = summaries
+            .into_iter()
+            .filter(|row| direct_ids.contains(&row.id))
+            .collect();
+
+        if link.kind == ChatLinkKind::Ticket {
+            let linked_subs = workspace.ticket_linked_sub_agents(&link.id)?;
+            if !linked_subs.is_empty() {
+                let live_map = self
+                    .started_host()
+                    .map(|host| host.live())
+                    .unwrap_or_default();
+                let mut snapshots = HashMap::new();
+                for linked_sub in linked_subs {
+                    let Some(parent) = by_id.get(&linked_sub.chat_id) else {
+                        continue;
+                    };
+                    let live = live_map
+                        .get(&linked_sub.chat_id)
+                        .cloned()
+                        .unwrap_or_else(ChatLive::idle);
+                    if !snapshots.contains_key(&linked_sub.chat_id) {
+                        let snapshot =
+                            workspace.chat_snapshot(&linked_sub.chat_id, SUMMARY_ITEMS)?;
+                        let outside = live_requests_outside(
+                            &workspace,
+                            &linked_sub.chat_id,
+                            &live,
+                            &snapshot.items,
+                        )?;
+                        snapshots.insert(linked_sub.chat_id.clone(), (snapshot, outside));
+                    }
+                    let Some((snapshot, outside)) = snapshots.get(&linked_sub.chat_id) else {
+                        continue;
+                    };
+                    let Some(sub_agent) = snapshot
+                        .sub_agents
+                        .iter()
+                        .find(|record| record.native_id == linked_sub.sub_agent_id)
+                    else {
+                        continue;
+                    };
+                    if let Some(sub_row) = chat_view::sub_agent_summary(
+                        parent,
+                        &live,
+                        sub_agent,
+                        snapshot.items.iter().chain(outside),
+                    ) {
+                        rows.push(sub_row);
+                    }
+                }
+            }
+        }
+
+        let mut seen = HashSet::new();
+        rows.retain(|row| {
+            seen.insert((
+                row.id.clone(),
+                row.sub_agent.as_ref().map(|sub| sub.id.clone()),
+            ))
+        });
+        rows.sort_by(|a, b| {
+            a.status
+                .rank
+                .cmp(&b.status.rank)
+                .then_with(|| b.updated_at.cmp(&a.updated_at))
+                .then_with(|| a.id.cmp(&b.id))
+                .then_with(|| {
+                    a.sub_agent
+                        .as_ref()
+                        .map(|sub| sub.id.as_str())
+                        .cmp(&b.sub_agent.as_ref().map(|sub| sub.id.as_str()))
+                })
+        });
         Ok(rows)
     }
 

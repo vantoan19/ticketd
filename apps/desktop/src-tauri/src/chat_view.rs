@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
-use ticketd_chat_host::attention::{self, Asking, Facts, Status};
+use ticketd_chat_host::attention::{self, Asking, Facts, Rank, Status};
 use ticketd_chat_host::conditions::ChatProblemKind;
 use ticketd_chat_host::{
     AGENT_CHANGES_RECORD_NAME, Activity, ApprovalDecision, CONTEXT_RECORD_NAME, ChatLive,
@@ -655,6 +655,13 @@ pub struct CommandView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LinkedSubAgentView {
+    pub id: String,
+    pub title: String,
+    pub status: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Summary {
     pub id: String,
     pub title: String,
@@ -686,6 +693,8 @@ pub struct Summary {
     /// The ranked status every Chat surface shows (spec 21.3).
     pub status: Status,
     pub muted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_agent: Option<LinkedSubAgentView>,
 }
 
 /// The history a fresh session was started with. It is known only for the run of
@@ -3007,7 +3016,100 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
             .unwrap_or(chat.created_at.clone()),
         status,
         muted: chat.muted,
+        sub_agent: None,
     }
+}
+
+/// Builds a Ticket-detail `Summary` row for one sub-agent linked to that Ticket,
+/// carrying its parent Chat's metadata while reflecting the sub-agent's own state.
+pub fn sub_agent_summary<'a>(
+    parent: &Summary,
+    live: &ChatLive,
+    sub_agent: &ChatSubAgent,
+    items: impl IntoIterator<Item = &'a ChatItem>,
+) -> Option<Summary> {
+    let latest = sub_agent.latest()?;
+    let mut row = parent.clone();
+    row.sub_agent = Some(LinkedSubAgentView {
+        id: sub_agent.native_id.clone(),
+        title: sub_agent.title(),
+        status: status_word(latest.state),
+    });
+    row.turn_running = false;
+    row.tracked_main_turn = false;
+    row.legacy_ticket_request = None;
+    row.interruption = None;
+    row.problem = None;
+    row.problem_past = false;
+    row.status.unseen = false;
+    row.status.detail = None;
+
+    if latest.state == ChatSubAgentState::Running {
+        let pending_kind = items.into_iter().find_map(|item| match item {
+            ChatItem::Interaction(interaction)
+                if interaction.state == ChatInteractionState::Pending
+                    && matches!(
+                        &interaction.owner,
+                        ChatOwner::SubAgent { native_id } if native_id == &sub_agent.native_id
+                    )
+                    && live
+                        .interactions
+                        .iter()
+                        .any(|asked| asked.interaction_id == interaction.id) =>
+            {
+                Some(interaction.kind)
+            }
+            _ => None,
+        });
+        match pending_kind {
+            Some(ChatInteractionKind::Approval) => {
+                row.status.rank = Rank::Approval;
+                row.status.word = "Approval needed".to_owned();
+                row.status.label = "Approval needed".to_owned();
+                row.needs_you = true;
+                row.activity = "waiting";
+            }
+            Some(ChatInteractionKind::Question) => {
+                row.status.rank = Rank::Question;
+                row.status.word = "Question".to_owned();
+                row.status.label = "Question".to_owned();
+                row.needs_you = true;
+                row.activity = "waiting";
+            }
+            None => {
+                row.status.rank = Rank::Working;
+                row.status.word = "Working".to_owned();
+                row.status.label = "Working".to_owned();
+                row.needs_you = false;
+                row.activity = "working";
+            }
+        }
+        if !latest.started_at.is_empty() && row.updated_at < latest.started_at {
+            row.updated_at = latest.started_at.clone();
+        }
+    } else {
+        let word = match latest.state {
+            ChatSubAgentState::Completed => "Completed",
+            ChatSubAgentState::Failed => "Failed",
+            ChatSubAgentState::Stopped => "Stopped",
+            ChatSubAgentState::Lost => "Contact lost",
+            ChatSubAgentState::Running => unreachable!(),
+        };
+        row.status.rank = Rank::Idle;
+        row.status.word = word.to_owned();
+        row.status.label = word.to_owned();
+        row.needs_you = false;
+        row.activity = "idle";
+        let at = latest
+            .ended_at
+            .as_deref()
+            .filter(|at| !at.is_empty())
+            .unwrap_or(latest.started_at.as_str());
+        if !at.is_empty() {
+            row.updated_at = at.to_owned();
+        }
+    }
+    Some(row)
 }
 
 #[cfg(test)]
