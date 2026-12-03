@@ -12,6 +12,12 @@ main frame to that frame. See the [upstream Wry discussion](https://github.com/t
 On macOS, the native message delegate checks WebKit's frame metadata before
 processing an IPC message. Messages from subframes stop at the delegate.
 
+On WebKitGTK, the native message handler lives in a named script world.
+A main-frame-only script relays string IPC messages from the desktop document
+through a DOM event. The page world keeps Tauri's fallback transport through
+`window.ipc` in the main frame.
+
 Once upstream ships equivalent desktop behavior, remove the path override and
 vendor directory, update `Cargo.lock`, and rerun the native checks. Package with
-`target=native-smoke` checks both report frames and a Workspace read on Windows.
+`target=native-smoke` checks both report frames and a Workspace read on Linux and
+Windows, including the Linux fallback transport.
