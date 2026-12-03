@@ -5,15 +5,17 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
   const send = (type, fields = {}) =>
     window.parent.postMessage({ type, nonce, ...fields }, parentOrigin);
 
-  let lastPath;
-  function reportLocation() {
-    if (!location.pathname.startsWith(scope)) return;
-    let path;
+  function pagePath(pathname) {
+    if (!pathname.startsWith(scope)) return;
     try {
-      path = decodeURIComponent(location.pathname.slice(scope.length));
+      return decodeURIComponent(pathname.slice(scope.length));
     } catch {
       return;
     }
+  }
+  let lastPath;
+  function reportLocation() {
+    const path = pagePath(location.pathname);
     if (path && path !== lastPath) {
       lastPath = path;
       send("location", { path });
@@ -245,7 +247,10 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
       data.requestId <= 0
     )
       return;
-    if (data.type === "find-clear") {
+    if (data.type === "check-location") {
+      const path = pagePath(location.pathname);
+      if (path) send("location-confirmed", { path, requestId: data.requestId });
+    } else if (data.type === "find-clear") {
       find("", 0, data.requestId);
     } else if (
       data.type === "find" &&
@@ -275,8 +280,26 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
         event.preventDefault();
         return;
       }
-      if (url.origin === location.origin && url.pathname.startsWith(scope))
+      if (url.origin === location.origin && url.pathname.startsWith(scope)) {
+        const path = pagePath(url.pathname);
+        const target = link.getAttribute("target") ?? "";
+        if (
+          path &&
+          path !== lastPath &&
+          event.isTrusted &&
+          event.button === 0 &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.shiftKey &&
+          (!target || target === "_self") &&
+          !link.hasAttribute("download")
+        ) {
+          // A failed destination might never have a working bridge of its own.
+          send("navigate", { path });
+        }
         return;
+      }
 
       event.preventDefault();
       if (

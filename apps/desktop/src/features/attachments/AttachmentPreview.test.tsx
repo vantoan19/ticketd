@@ -1047,6 +1047,37 @@ test("HTML Fit does not keep expanding a page whose overflow follows its viewpor
   expect(frame.style.width).toBe("1218px");
 });
 
+test("HTML Fit can cross a breakpoint that widens a fixed board", async () => {
+  serveReport();
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
+  renderView(
+    <HtmlStage
+      workspace="workspace"
+      file={reportFile}
+      attempt={0}
+      onRetry={vi.fn()}
+    />,
+  );
+  const frame = await screen.findByLabelText("Report: E2E report");
+  reportMessage(frame, { type: "location", path: "index.html" });
+  const metrics = (width: number, viewportWidth: number) =>
+    reportMessage(frame, {
+      type: "metrics",
+      width,
+      height: 900,
+      viewportWidth,
+      clientWidth: viewportWidth,
+    });
+  metrics(1200, 1168);
+  expect(frame.style.width).toBe("1200px");
+  metrics(1600, 1200);
+  metrics(1600, 1600);
+  expect(frame.style.width).toBe("1600px");
+  expect(
+    screen.getByRole("button", { name: "Actual size (100%)" }).textContent,
+  ).toBe("73%");
+});
+
 test("the ZIP picker follows links and selects encoded paths by keyboard", async () => {
   vi.stubGlobal(
     "ResizeObserver",
@@ -1251,6 +1282,42 @@ test("a failed relative ZIP navigation selects the affected page and offers Retr
   expect(screen.getByRole("button", { name: `Page: ${path}` })).toBeTruthy();
   expect(screen.getByText("Couldn't load setup.html")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+});
+
+test("a relative ZIP link after expiry can retry the destination on a fresh capability", async () => {
+  const path = "mockups/setup.html";
+  const initial = { ...reportSession, pages: ["index.html", path] };
+  const refreshed = nextReportSession(initial);
+  serveReport(
+    vi.fn().mockReturnValueOnce(initial).mockReturnValueOnce(refreshed),
+  );
+  vi.useFakeTimers();
+  try {
+    renderView(
+      <HtmlStage
+        workspace="workspace"
+        file={reportFile}
+        attempt={0}
+        onRetry={vi.fn()}
+      />,
+    );
+    await act(async () => {});
+    const frame = screen.getByLabelText("Report: E2E report");
+    reportMessage(frame, { type: "location", path: "index.html" });
+    reportMessage(frame, { type: "navigate", path });
+    // The network or revoked-token error loaded in the already-ready frame.
+    fireEvent.load(frame);
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(screen.getByRole("button", { name: `Page: ${path}` })).toBeTruthy();
+    expect(screen.getByText("Couldn't load setup.html")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await act(async () => {});
+    expect(
+      screen.getByLabelText("Report: E2E report").getAttribute("src"),
+    ).toBe(refreshed.url.replace("index.html", path));
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("clicking inside the HTML report leaves keyboard focus in the frame", async () => {

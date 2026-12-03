@@ -26,10 +26,13 @@ export type HtmlPreviewBridgeCallbacks = {
   onEscape?: (() => void) | undefined;
   onMetrics?: ((metrics: HtmlPreviewMetrics) => void) | undefined;
   onLocation?: ((path: string) => void) | undefined;
+  onLocationConfirmed?: ((path: string) => void) | undefined;
+  onNavigate?: ((path: string) => void) | undefined;
   onPageFailure?: ((path: string) => void) | undefined;
 };
 
 const nonce = z.string();
+const pagePath = z.string().min(1).max(8192);
 const dimension = z.int().positive().max(1_000_000);
 const coordinate = z.number().min(-1_000_000).max(1_000_000);
 const previewMessage = z.discriminatedUnion("type", [
@@ -70,12 +73,23 @@ const previewMessage = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("location"),
     nonce,
-    path: z.string().min(1).max(8192),
+    path: pagePath,
+  }),
+  z.strictObject({
+    type: z.literal("location-confirmed"),
+    nonce,
+    path: pagePath,
+    requestId: z.int().positive(),
+  }),
+  z.strictObject({
+    type: z.literal("navigate"),
+    nonce,
+    path: pagePath,
   }),
   z.strictObject({
     type: z.literal("page-failed"),
     nonce,
-    path: z.string().min(1).max(8192),
+    path: pagePath,
     status: z.literal("unavailable"),
   }),
 ]);
@@ -97,6 +111,11 @@ export function useHtmlPreviewBridge(
   const lastExternal = useRef(-Infinity);
   const lastFind = useRef(0);
   const pendingFind = useRef<{ token: string; requestId: number } | null>(null);
+  const lastLocationCheck = useRef(0);
+  const pendingLocationCheck = useRef<{
+    token: string;
+    requestId: number;
+  } | null>(null);
   const receive = useEffectEvent((event: MessageEvent<unknown>) => {
     const frame = iframe.current;
     if (
@@ -162,6 +181,20 @@ export function useHtmlPreviewBridge(
       case "location":
         if (knownPage(session, data.path)) callbacks.onLocation?.(data.path);
         break;
+      case "location-confirmed":
+        if (
+          pendingLocationCheck.current?.token !== session.token ||
+          pendingLocationCheck.current.requestId !== data.requestId ||
+          !knownPage(session, data.path)
+        )
+          return;
+        pendingLocationCheck.current = null;
+        callbacks.onLocationConfirmed?.(data.path);
+        break;
+      case "navigate":
+        if (session.pages.includes(data.path))
+          callbacks.onNavigate?.(data.path);
+        break;
       case "page-failed":
         if (session.pages.includes(data.path))
           callbacks.onPageFailure?.(data.path);
@@ -186,6 +219,16 @@ export function useHtmlPreviewBridge(
     );
   }
   return {
+    checkLocation: () => {
+      const target = iframe.current?.contentWindow;
+      if (!session || !target) return;
+      const requestId = ++lastLocationCheck.current;
+      pendingLocationCheck.current = { token: session.token, requestId };
+      target.postMessage(
+        { type: "check-location", nonce: session.nonce, requestId },
+        session.origin,
+      );
+    },
     find: (query: string, direction: FindDirection = 0) =>
       send({ type: "find", query, direction }),
     clearFind: () => send({ type: "find-clear" }),

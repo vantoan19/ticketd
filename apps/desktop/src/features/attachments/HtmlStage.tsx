@@ -104,6 +104,8 @@ type ReportProps = {
   findCommands?: Ref<HtmlFindCommands> | undefined;
 };
 
+type RequestedPage = { revision: number; path: string };
+
 /** A live HTML report, served from its own loopback origin. */
 export function HtmlStage({
   attempt,
@@ -178,39 +180,47 @@ function HtmlReport({
         new URL(manifest.url).pathname.slice(previewPageBase(manifest).length),
       )
     : "";
-  const [location, setLocation] = useState<{
-    revision: number;
-    path: string;
-    status: "ready" | "unavailable";
-  } | null>(null);
+  const [location, setLocation] = useState<
+    | (RequestedPage & {
+        status: "ready" | "unavailable";
+      })
+    | null
+  >(null);
   const currentLocation =
     location?.revision === request.revision ? location : null;
-  const activePath = currentLocation?.path ?? request.path ?? start;
   const ready = currentLocation?.status === "ready";
-  const [loadedRevision, setLoadedRevision] = useState<number | null>(null);
-  const frameLoaded =
-    Boolean(session?.pages.length) && loadedRevision === request.revision;
-  const [timedOutRevision, setTimedOutRevision] = useState<number | null>(null);
-  const timedOut = timedOutRevision === request.revision;
+  const [frameLoad, setFrameLoad] = useState<RequestedPage | null>(null);
+  const unconfirmedLoad =
+    frameLoad?.revision === request.revision ? frameLoad : null;
+  const navigationHint = useRef<(RequestedPage & { at: number }) | null>(null);
+  const [timeout, setTimeoutPage] = useState<RequestedPage | null>(null);
+  const timedOut = timeout?.revision === request.revision ? timeout : null;
+  const activePath =
+    timedOut?.path ?? currentLocation?.path ?? request.path ?? start;
   const leaseFailure =
     openFailure?.revision === sessionRevision ? openFailure.failure : null;
   const failed =
     Boolean(leaseFailure) ||
-    timedOut ||
+    Boolean(timedOut) ||
     currentLocation?.status === "unavailable";
   useEffect(() => {
-    if (!session || ready || failed) return;
+    if (!session || failed || (ready && !unconfirmedLoad)) return;
     const timer = window.setTimeout(
-      () => setTimedOutRevision(request.revision),
-      frameLoaded ? HTML_BRIDGE_TIMEOUT : HTML_RESPONSE_TIMEOUT,
+      () =>
+        setTimeoutPage({
+          revision: request.revision,
+          path: unconfirmedLoad?.path ?? activePath,
+        }),
+      unconfirmedLoad ? HTML_BRIDGE_TIMEOUT : HTML_RESPONSE_TIMEOUT,
     );
     return () => window.clearTimeout(timer);
-  }, [ready, failed, frameLoaded, request.revision, session]);
+  }, [activePath, ready, failed, unconfirmedLoad, request.revision, session]);
 
   const lastWidth = useRef<{
     viewport: number;
     overflow: number;
     responsiveOverflow: number;
+    triedBreakpoint: boolean;
   } | null>(null);
   const [available, setAvailable] = useState({ width: 0, height: 0 });
   const [boardWidth, setBoardWidth] = useState<number | null>(null);
@@ -263,24 +273,30 @@ function HtmlReport({
       const previous = lastWidth.current;
       const overflow = Math.max(0, width - clientWidth);
       let responsiveOverflow = 0;
+      let triedBreakpoint =
+        overflow > 0 && (previous?.triedBreakpoint ?? false);
       if (
         previous?.viewport === viewportWidth &&
         overflow >= previous.responsiveOverflow
       )
         responsiveOverflow = previous.responsiveOverflow;
-      // Overflow that does not shrink when the frame widens is driven by its
-      // viewport. Widening the iframe again would repeat the same overflow.
+      // Constant overflow follows the viewport. Changing overflow can come
+      // from a media query breakpoint, so allow one more widening to settle.
       if (
         previous &&
         previous.viewport < viewportWidth &&
         previous.overflow > 0 &&
         overflow >= previous.overflow
-      )
-        responsiveOverflow = overflow;
+      ) {
+        if (overflow === previous.overflow || triedBreakpoint)
+          responsiveOverflow = overflow;
+        else triedBreakpoint = true;
+      }
       lastWidth.current = {
         viewport: viewportWidth,
         overflow,
         responsiveOverflow,
+        triedBreakpoint,
       };
       if (overflow > responsiveOverflow) {
         // Document scrollWidth excludes a classic vertical scrollbar. The
@@ -288,13 +304,17 @@ function HtmlReport({
         setBoardWidth(Math.max(boardWidth ?? 0, viewportWidth + overflow));
       }
     },
-    onLocation: (path) => {
-      if (path !== activePath) {
-        resetPageWidth();
-        setMatches(null);
-      }
-      setLocation({ revision: request.revision, path, status: "ready" });
-      if (finding && query) bridge.find(query);
+    onLocation: showPage,
+    onLocationConfirmed: (path) => {
+      setFrameLoad(null);
+      showPage(path);
+    },
+    onNavigate: (path) => {
+      navigationHint.current = {
+        revision: request.revision,
+        path,
+        at: performance.now(),
+      };
     },
     onPageFailure: (path) => {
       setMatches(null);
@@ -307,6 +327,30 @@ function HtmlReport({
       });
     },
   });
+
+  function showPage(path: string) {
+    if (path !== activePath) {
+      resetPageWidth();
+      setMatches(null);
+    }
+    setLocation({ revision: request.revision, path, status: "ready" });
+    if (finding && query) bridge.find(query);
+  }
+
+  function confirmFrameLoad() {
+    // WindowProxy identity survives ordinary links. A fresh reply confirms
+    // that this load still has a bridge, even if the previous page was ready.
+    const hint = navigationHint.current;
+    navigationHint.current = null;
+    const path =
+      hint?.revision === request.revision &&
+      performance.now() - hint.at < HTML_RESPONSE_TIMEOUT
+        ? hint.path
+        : activePath;
+    setMatches(null);
+    setFrameLoad({ revision: request.revision, path });
+    bridge.checkLocation();
+  }
 
   function resetPageWidth() {
     setBoardWidth(null);
@@ -491,11 +535,7 @@ function HtmlReport({
                   ? session.url
                   : previewPageUrl(session, request.path)
               }
-              onLoad={() => {
-                setLoadedRevision(request.revision);
-                if (ready && finding && query && !matches?.total)
-                  bridge.find(query);
-              }}
+              onLoad={confirmFrameLoad}
               style={{
                 width: renderWidth || undefined,
                 height: available.height || undefined,
