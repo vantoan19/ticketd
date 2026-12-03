@@ -13,14 +13,17 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { Reference } from "@/components/ui/reference";
 import type { SubAgent } from "@/features/chats/client";
 import { duration } from "@/features/chats/model";
+import { SubAgentTicketAnchors } from "@/features/chats/SubAgentRow";
 import {
   runningTree,
   runningWords,
   STRIP_OPENER,
 } from "@/features/chats/sub-agents";
 import { useNow } from "@/features/chats/use-now";
+import { StatusIcon } from "@/features/tickets/StatusIcon";
 
 /** How long a running sub-agent has gone, or nothing before a second. */
 function clock(agent: SubAgent, now: number) {
@@ -98,6 +101,7 @@ export function SubAgentStrip({
   if (tree.length === 1) {
     const { agent } = first;
     const time = clock(agent, now);
+    const primaryTicket = agent.linked_tickets?.[0];
     return (
       <button
         ref={noteLeaving}
@@ -120,6 +124,13 @@ export function SubAgentStrip({
             </span>
             <span className="chat-plan-pill-now">{time}</span>
           </>
+        )}
+        {primaryTicket && (
+          <span className="chat-subagent-pill-ref" aria-hidden="true">
+            <span className="chat-plan-pill-separator">·</span>
+            <StatusIcon status={primaryTicket.status} size={12} decorative />
+            <Reference>{primaryTicket.reference}</Reference>
+          </span>
         )}
       </button>
     );
@@ -191,6 +202,11 @@ export function SubAgentStrip({
                 <span className="chat-subagent-title">{agent.title}</span>
                 <span className="chat-subagent-time">{clock(agent, now)}</span>
               </button>
+              <SubAgentTicketAnchors
+                tickets={agent.linked_tickets ?? []}
+                agentTitle={agent.title}
+                onNavigate={() => setOpen(false)}
+              />
               {agent.capabilities.stop && (
                 <IconButton
                   label={`Stop ${agent.title}`}

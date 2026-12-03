@@ -6252,3 +6252,144 @@ async fn reuse_keeps_the_worktree_and_chat_history_through_folder_recovery() {
     assert_eq!(opened_folder(), source.canonicalize().unwrap());
     assert_eq!(workspace.chat_worktree_id(id).unwrap(), Some(worktree.id));
 }
+
+#[tokio::test(start_paused = true)]
+async fn sub_agent_view_exposes_ordered_linked_tickets_trashed_state_and_unlink_suppression() {
+    use crate::chat_view::SubAgentLinkedTicket;
+
+    let f = Fixture::new().await;
+    let mut workspace = f.core();
+    let t1 = workspace.create_ticket("First sub-agent ticket").unwrap();
+    let t2 = workspace.create_ticket("Trashed sub-agent ticket").unwrap();
+    let t3 = workspace.create_ticket("Third sub-agent ticket").unwrap();
+    workspace.set_trashed(&t2.reference, true, None).unwrap();
+
+    let chat_id = f.chat().await;
+    f.start_sub_agent(
+        "sa-links",
+        json!({ "description": "Investigate linked tickets" }),
+    )
+    .await;
+
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-links", &t1.id, true)
+            .await
+            .unwrap()
+    );
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-links", &t2.id, true)
+            .await
+            .unwrap()
+    );
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-links", &t3.id, true)
+            .await
+            .unwrap()
+    );
+    // Re-linking an already linked Ticket is idempotent.
+    assert!(
+        !f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-links", &t1.id, true)
+            .await
+            .unwrap()
+    );
+
+    let (opened, changes) = f.open(&chat_id).await;
+    let agent = opened
+        .snapshot
+        .chat
+        .sub_agents
+        .iter()
+        .find(|agent| agent.native_id == "sa-links")
+        .expect("sa-links in sub_agents");
+    assert_eq!(
+        agent.linked_tickets,
+        vec![
+            SubAgentLinkedTicket {
+                id: t1.id.clone(),
+                reference: t1.reference.clone(),
+                title: t1.title.clone(),
+                status: "Todo".to_owned(),
+                trashed: false,
+            },
+            SubAgentLinkedTicket {
+                id: t2.id.clone(),
+                reference: t2.reference.clone(),
+                title: t2.title.clone(),
+                status: "Todo".to_owned(),
+                trashed: true,
+            },
+            SubAgentLinkedTicket {
+                id: t3.id.clone(),
+                reference: t3.reference.clone(),
+                title: t3.title.clone(),
+                status: "Todo".to_owned(),
+                trashed: false,
+            },
+        ]
+    );
+    // Sub-agent links never leak into the parent Chat's links.
+    assert!(opened.snapshot.chat.links.is_empty());
+
+    // Unlinking emits a resync on open views and records suppression.
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-links", &t1.id, false)
+            .await
+            .unwrap()
+    );
+    settle().await;
+    {
+        let recorded = lock(&changes);
+        assert!(
+            recorded.iter().any(|change| change["kind"] == "resync"),
+            "expected resync after unlink: {recorded:?}"
+        );
+    }
+
+    // Subsequent agent write to the unlinked Ticket remains suppressed.
+    f.sub_agent_writes(&chat_id, "sa-links", &t1.reference);
+    let (after_write, _) = f.open(&chat_id).await;
+    let agent = after_write
+        .snapshot
+        .chat
+        .sub_agents
+        .iter()
+        .find(|agent| agent.native_id == "sa-links")
+        .unwrap();
+    assert_eq!(
+        agent
+            .linked_tickets
+            .iter()
+            .map(|ticket| ticket.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![t2.id.as_str(), t3.id.as_str()]
+    );
+
+    // Explicit Undo (re-link with present=true) clears suppression and restores the Ticket.
+    assert!(
+        f.chats
+            .set_sub_agent_ticket_link(&chat_id, "sa-links", &t1.id, true)
+            .await
+            .unwrap()
+    );
+    let (after_undo, _) = f.open(&chat_id).await;
+    let agent = after_undo
+        .snapshot
+        .chat
+        .sub_agents
+        .iter()
+        .find(|agent| agent.native_id == "sa-links")
+        .unwrap();
+    assert_eq!(
+        agent
+            .linked_tickets
+            .iter()
+            .map(|ticket| ticket.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![t2.id.as_str(), t3.id.as_str(), t1.id.as_str()]
+    );
+}

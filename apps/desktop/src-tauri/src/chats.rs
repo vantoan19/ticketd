@@ -851,8 +851,10 @@ fn surroundings(
         .filter(|record| record.trashed)
         .map(|record| record.id)
         .collect();
+    let sub_agent_links = workspace.sub_agent_linked_tickets(&chat.id)?;
     Ok(Surroundings {
         trashed_links,
+        sub_agent_links,
         workflow_guide: workspace.chat_workflow_guide_status(&chat.id)?,
         checked_turn,
         folder_missing,
@@ -2417,14 +2419,7 @@ impl Chats {
                     Vec::new()
                 }
                 Update::Workspace => {
-                    if let Some(around) = &mut view.around
-                        && around.workflow_guide.is_some()
-                        && let Ok(guide) = self.workspace().and_then(|workspace| {
-                            Ok(workspace.chat_workflow_guide_status(&view.chat.id)?)
-                        })
-                    {
-                        around.workflow_guide = guide;
-                    }
+                    view.around = None;
                     Vec::new()
                 }
                 Update::Chat(Some(ChatUpdate::Changes(changes))) => {
@@ -2434,6 +2429,7 @@ impl Chats {
                     for change in &changes {
                         if let ChatRecord::SubAgent(record) = &change.record {
                             view.tracker.note_sub_agent(record);
+                            view.around = None;
                             hidden |= std::iter::once(record.tool_id.as_deref())
                                 .chain(record.runs.iter().map(|run| run.tool_id.as_deref()))
                                 .flatten()
@@ -3325,6 +3321,27 @@ impl Chats {
             .set_chat_link(chat_id, link.into(), present)?;
         // A running session is told with its next message.
         Ok(host.links_changed(chat_id).await?)
+    }
+
+    pub async fn set_sub_agent_ticket_link(
+        &self,
+        chat_id: &str,
+        sub_agent_id: &str,
+        ticket_id: &str,
+        present: bool,
+    ) -> Outcome<bool> {
+        let host = self.host()?;
+        let changed = self.workspace()?.set_sub_agent_ticket_link(
+            chat_id,
+            sub_agent_id,
+            ticket_id,
+            present,
+        )?;
+        if changed {
+            self.resync(chat_id);
+            host.notify_changed(chat_id).await?;
+        }
+        Ok(changed)
     }
 
     /// Continues the same Chat in a fresh harness session, optionally with selected

@@ -61,7 +61,8 @@
           "end": true,
           "stop": false,
           "resume": false
-        }
+        },
+        "linked_tickets": []
       },
       {
         "id": "00000000-0000-4000-8000-000000000009",
@@ -82,7 +83,8 @@
           "end": true,
           "stop": true,
           "resume": false
-        }
+        },
+        "linked_tickets": []
       }
     ]
   },

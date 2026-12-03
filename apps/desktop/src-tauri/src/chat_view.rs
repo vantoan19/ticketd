@@ -13,6 +13,7 @@ use ticketd_chat_host::{
     SearchScope, StepAction, StepOutcomeOverride, StopState, ToolEvidence, ToolStep, TurnEnding,
     WebAction, read_tool_steps,
 };
+pub use ticketd_core::SubAgentLinkedTicket;
 use ticketd_core::harnesses::{ResumePolicy, descriptor};
 use ticketd_core::{
     Chat, ChatAgentChange, ChatAttachment, ChatDelivery, ChatInputStanding, ChatInteraction,
@@ -621,6 +622,8 @@ pub struct SubAgentView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub brief: Option<BriefView>,
     pub capabilities: SubAgentCapabilities,
+    #[serde(default)]
+    pub linked_tickets: Vec<SubAgentLinkedTicket>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -724,6 +727,8 @@ pub struct Surroundings {
     pub checked_turn: Option<String>,
     /// Ids of linked records now in the trash.
     pub trashed_links: Vec<String>,
+    /// Tickets linked to each sub-agent, keyed by sub-agent `native_id` in link order.
+    pub sub_agent_links: HashMap<String, Vec<SubAgentLinkedTicket>>,
 }
 
 /// What a view has to remember from the history it has seen, because a change names
@@ -919,9 +924,25 @@ impl Tracker {
 
     /// The Chat's sub-agents as the screens read them.
     pub fn sub_agent_views(&self, chat: &Chat, live: &ChatLive) -> Vec<SubAgentView> {
+        self.sub_agent_views_with_links(chat, live, &HashMap::new())
+    }
+
+    /// The Chat's sub-agents with their linked Tickets populated in link insertion order.
+    pub fn sub_agent_views_with_links(
+        &self,
+        chat: &Chat,
+        live: &ChatLive,
+        linked_tickets: &HashMap<String, Vec<SubAgentLinkedTicket>>,
+    ) -> Vec<SubAgentView> {
         self.sub_agents
             .iter()
-            .filter_map(|record| sub_agent_view(record, chat, live))
+            .filter_map(|record| {
+                let tickets = linked_tickets
+                    .get(&record.native_id)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                sub_agent_view(record, chat, live, tickets)
+            })
             .collect()
     }
 
@@ -2319,7 +2340,12 @@ pub(crate) fn running_words(tool: &ChatTool, chat: &Chat) -> Option<String> {
 }
 
 /// A sub-agent as the screens read it, or `None` when it has no run yet.
-fn sub_agent_view(record: &ChatSubAgent, chat: &Chat, live: &ChatLive) -> Option<SubAgentView> {
+fn sub_agent_view(
+    record: &ChatSubAgent,
+    chat: &Chat,
+    live: &ChatLive,
+    linked_tickets: &[SubAgentLinkedTicket],
+) -> Option<SubAgentView> {
     let latest = record.latest()?;
     let harness = harness_name(&chat.harness);
     let support = descriptor(&chat.harness).map(|descriptor| descriptor.sub_agents);
@@ -2378,6 +2404,7 @@ fn sub_agent_view(record: &ChatSubAgent, chat: &Chat, live: &ChatLive) -> Option
             },
         }),
         capabilities,
+        linked_tickets: linked_tickets.to_vec(),
     })
 }
 
@@ -2840,7 +2867,7 @@ pub fn chat_state(
                 description: command.description.clone(),
             })
             .collect(),
-        sub_agents: tracker.sub_agent_views(chat, live),
+        sub_agents: tracker.sub_agent_views_with_links(chat, live, &around.sub_agent_links),
     }
 }
 

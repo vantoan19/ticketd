@@ -448,6 +448,15 @@ export const subAgentCapabilitiesSchema = z.object({
 });
 export type SubAgentCapabilities = z.infer<typeof subAgentCapabilitiesSchema>;
 
+export const subAgentLinkedTicketSchema = z.object({
+  id: z.string(),
+  reference: z.string(),
+  title: z.string(),
+  status: z.string(),
+  trashed: z.boolean(),
+});
+export type SubAgentLinkedTicket = z.infer<typeof subAgentLinkedTicketSchema>;
+
 /**
  * One sub-agent of a Chat: started by the Chat's harness, not by the person. It
  * keeps one record across its runs (a resume adds a run); `status`, `started_at`
@@ -496,6 +505,7 @@ export const subAgentSchema = z.object({
     stop: false,
     resume: false,
   }),
+  linked_tickets: z.array(subAgentLinkedTicketSchema).optional(),
 });
 export type SubAgent = z.infer<typeof subAgentSchema>;
 
@@ -1206,6 +1216,12 @@ export interface ChatClient {
   searchRecords(query: string): Promise<LinkedRecord[]>;
   addLink(id: string, link: LinkRef): Promise<void>;
   removeLink(id: string, link: LinkRef): Promise<void>;
+  setSubAgentTicketLink(
+    chatId: string,
+    subAgentId: string,
+    ticketId: string,
+    present: boolean,
+  ): Promise<void>;
   /** Continues the same Chat in a fresh harness session started with the chosen history. */
   resume(id: string, history: HistorySelection): Promise<void>;
   /**

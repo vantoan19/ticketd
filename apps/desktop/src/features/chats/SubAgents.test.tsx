@@ -13,6 +13,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ChatClientContext } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
+import { TicketNavigation } from "@/features/tickets/navigation";
 import {
   createMockChatClient,
   type MockChat,
@@ -41,16 +42,21 @@ afterEach(() => {
   watching.clear();
 });
 
-async function open(chat: MockChat) {
+async function open(
+  chat: MockChat,
+  onOpenTicket: ((reference: string) => void) | null = null,
+) {
   const client = createMockChatClient({ chats: [chat] });
   render(
-    <ChatClientContext value={client}>
-      <ChatProvider>
-        <TestReads>
-          <ChatsView />
-        </TestReads>
-      </ChatProvider>
-    </ChatClientContext>,
+    <TicketNavigation.Provider value={onOpenTicket}>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <TestReads>
+            <ChatsView />
+          </TestReads>
+        </ChatProvider>
+      </ChatClientContext>
+    </TicketNavigation.Provider>,
   );
   fireEvent.click(
     await screen.findByRole("button", {
@@ -356,4 +362,245 @@ test("a sub-agent just started says it is starting, and a running one has only i
   ).toBeTruthy();
   expect(tray.querySelector("[data-request]")).toBeNull();
   expect(within(document.body).queryByRole("textbox")).toBeNull();
+});
+
+test("a sub-agent row renders up to 2 sibling Ticket anchors and a +N overflow popover without nested buttons", async () => {
+  const base = subAgentFixtures().finished;
+  const linked = [
+    {
+      id: "t-1",
+      reference: "T-UB471",
+      title: "Add OAuth PKCE callback",
+      status: "In progress",
+      trashed: false,
+    },
+    {
+      id: "t-2",
+      reference: "T-UB472",
+      title: "Persist named credentials",
+      status: "Todo",
+      trashed: true,
+    },
+    {
+      id: "t-3",
+      reference: "T-UB473",
+      title: "Show account switcher",
+      status: "In review",
+      trashed: false,
+    },
+    {
+      id: "t-4",
+      reference: "T-UB474",
+      title: "Verify account recovery",
+      status: "Done",
+      trashed: false,
+    },
+  ];
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent, index) =>
+        index === 0 ? { ...agent, linked_tickets: linked } : agent,
+      ),
+    },
+  };
+  const opened: string[] = [];
+  await open(chat, (reference) => opened.push(reference));
+
+  const rowButton = row(/^Sub-agent Find limiter bypasses/);
+  const rowContainer = rowButton.closest(".chat-subagent-row") as HTMLElement;
+  expect(rowContainer).toBeTruthy();
+  // Zero nested <button> elements inside the row button.
+  expect(rowButton.querySelector("button")).toBeNull();
+
+  // First 2 inline Ticket anchors + +2 overflow trigger.
+  const firstRef = within(rowContainer).getByRole("button", {
+    name: "Open T-UB471 Add OAuth PKCE callback",
+  });
+  const trashedRef = within(rowContainer).getByRole("button", {
+    name: "Open T-UB472 Persist named credentials (in Trash)",
+  });
+  expect(trashedRef.hasAttribute("data-trashed")).toBe(true);
+  const more = within(rowContainer).getByRole("button", {
+    name: "Show 2 more linked tickets",
+  });
+  expect(more.textContent).toBe("+2");
+  expect(
+    within(rowContainer).queryByRole("button", { name: /T-UB473/ }),
+  ).toBeNull();
+
+  // Clicking a sibling Ticket anchor opens the Ticket without opening SubAgentView.
+  fireEvent.click(firstRef);
+  expect(opened).toEqual(["T-UB471"]);
+  expect(
+    screen.queryByRole("heading", { name: "Find limiter bypasses" }),
+  ).toBeNull();
+
+  // Clicking +2 opens the popover with the remaining Ticket anchors, and clicking one opens it and closes the popover.
+  fireEvent.click(more);
+  const popover = await screen.findByRole("dialog", {
+    name: "More linked tickets",
+  });
+  expect(within(popover).queryByText("T-UB471")).toBeNull();
+  const thirdRef = within(popover).getByRole("button", {
+    name: "Open T-UB473 Show account switcher",
+  });
+  expect(within(popover).getByText("Show account switcher")).toBeTruthy();
+  fireEvent.click(thirdRef);
+  expect(opened).toEqual(["T-UB471", "T-UB473"]);
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: "More linked tickets" }),
+    ).toBeNull(),
+  );
+
+  // Clicking the primary row button opens SubAgentView.
+  fireEvent.click(rowButton);
+  expect(
+    await screen.findByRole("heading", { name: "Find limiter bypasses" }),
+  ).toBeTruthy();
+});
+
+test("SubAgentView displays linked Ticket chips with trashed state, × unlink, and inline Undo", async () => {
+  const base = subAgentFixtures().finished;
+  const linked = [
+    {
+      id: "t-1",
+      reference: "T-UB471",
+      title: "Add OAuth PKCE callback",
+      status: "In progress",
+      trashed: false,
+    },
+    {
+      id: "t-2",
+      reference: "T-UB472",
+      title: "Old trashed ticket",
+      status: "Todo",
+      trashed: true,
+    },
+  ];
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent, index) =>
+        index === 0 ? { ...agent, linked_tickets: linked } : agent,
+      ),
+    },
+  };
+  const opened: string[] = [];
+  const client = await open(chat, (reference) => opened.push(reference));
+  const setLinkSpy = vi.spyOn(client, "setSubAgentTicketLink");
+
+  // Agent with 0 linked tickets omits the header strip cleanly.
+  fireEvent.click(row(/^Sub-agent Check limiter test coverage/));
+  await screen.findByRole("heading", { name: "Check limiter test coverage" });
+  expect(screen.queryByRole("group", { name: "Linked tickets" })).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Back to Review the rate limiter" }),
+  );
+  await screen.findByRole("heading", { name: "Review the rate limiter" });
+
+  // Agent with linked tickets shows all clickable chips + sibling × unlink buttons.
+  fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
+  await screen.findByRole("heading", { name: "Find limiter bypasses" });
+
+  const group = screen.getByRole("group", { name: "Linked tickets" });
+  const ticketLink = within(group).getByRole("button", {
+    name: "Open T-UB471 Add OAuth PKCE callback",
+  });
+  expect(ticketLink.querySelector("button")).toBeNull();
+  expect(within(ticketLink).getByText("T-UB471")).toBeTruthy();
+  expect(within(ticketLink).getByText("Add OAuth PKCE callback")).toBeTruthy();
+
+  const trashedLink = within(group).getByRole("button", {
+    name: "Open T-UB472 Old trashed ticket (in Trash)",
+  });
+  expect(within(trashedLink).getByText("(in Trash)")).toBeTruthy();
+  expect(trashedLink.closest(".chat-chip")?.hasAttribute("data-trashed")).toBe(
+    true,
+  );
+
+  fireEvent.click(ticketLink);
+  expect(opened).toEqual(["T-UB471"]);
+
+  // Click × to unlink T-UB471 and show inline Undo.
+  const removeButton = within(group).getByRole("button", {
+    name: "Remove the link to T-UB471 Add OAuth PKCE callback",
+  });
+  fireEvent.click(removeButton);
+
+  expect(setLinkSpy).toHaveBeenCalledWith(
+    chat.chat.id,
+    "toolu_01bypass",
+    "t-1",
+    false,
+  );
+  await waitFor(() =>
+    expect(
+      within(group).queryByRole("button", {
+        name: "Open T-UB471 Add OAuth PKCE callback",
+      }),
+    ).toBeNull(),
+  );
+  const undoButton = await screen.findByRole("button", {
+    name: "Undo removing link to T-UB471",
+  });
+  expect(document.activeElement).toBe(undoButton);
+
+  // Clicking Undo re-links T-UB471 and restores the chip.
+  fireEvent.click(undoButton);
+  expect(setLinkSpy).toHaveBeenCalledWith(
+    chat.chat.id,
+    "toolu_01bypass",
+    "t-1",
+    true,
+  );
+  expect(
+    await within(group).findByRole("button", {
+      name: "Open T-UB471 Add OAuth PKCE callback",
+    }),
+  ).toBeTruthy();
+});
+
+test("Main Chat linked chips render Plans and Tickets uniformly without auto badges and call removeLink on ×", async () => {
+  const base = subAgentFixtures().finished;
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      links: [
+        { kind: "plan", id: "p-1", title: "Autonomous linking" },
+        {
+          kind: "ticket",
+          id: "t-1",
+          reference: "T-UB555",
+          title: "Display clickable Ticket chips",
+          status: "In progress",
+        },
+      ],
+    },
+  };
+  const client = await open(chat);
+  const removeSpy = vi.spyOn(client, "removeLink");
+  const group = screen.getByRole("group", { name: "Linked records" });
+  const planChip = within(group).getByRole("button", {
+    name: "Open the Plan Autonomous linking",
+  });
+  const ticketChip = within(group).getByRole("button", {
+    name: "Open T-UB555 Display clickable Ticket chips",
+  });
+  expect(planChip.textContent).toBe("Autonomous linking");
+  expect(ticketChip.textContent).not.toMatch(/auto/i);
+
+  fireEvent.click(
+    within(group).getByRole("button", {
+      name: "Remove the link to T-UB555 Display clickable Ticket chips",
+    }),
+  );
+  expect(removeSpy).toHaveBeenCalledWith(chat.chat.id, {
+    kind: "ticket",
+    id: "t-1",
+  });
 });
