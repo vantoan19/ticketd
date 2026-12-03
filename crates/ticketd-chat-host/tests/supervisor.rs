@@ -346,7 +346,7 @@ async fn eventually(check: impl Fn() -> bool) {
         }
     })
     .await
-    .expect("the Chat did not reach the expected state");
+    .unwrap_or_else(|_| panic!("the Chat did not reach the expected state"));
 }
 
 fn checkout_gate(f: &mut Fixture) -> (Arc<AtomicBool>, Arc<AtomicUsize>) {
@@ -602,12 +602,12 @@ async fn live_chat_drains_ordered_history(durable: bool) {
         while !matches!(view.next().await.unwrap(), ChatUpdate::Text { delta, .. } if delta == "Checking the build.") {}
     })
     .await
-    .expect("live text should reach the view before the write lock clears");
+    .unwrap_or_else(|_| panic!("live text should reach the view before the write lock clears"));
     tokio::time::timeout(Duration::from_secs(2), async {
         while !matches!(view.next().await.unwrap(), ChatUpdate::Preview(items) if items.iter().any(|item| matches!(item, ChatItem::Tool(tool) if tool.output.as_deref() == Some("Passed")))) {}
     })
     .await
-    .expect("the Step result should reach the view before the write lock clears");
+    .unwrap_or_else(|_| panic!("the Step result should reach the view before the write lock clears"));
     let (reopened, _) = f.host.attach(&f.chat.id).await.unwrap();
     assert!(reopened.snapshot.items.iter().any(|item| matches!(
         item, ChatItem::Message(message) if message.text == "Checking the build."
@@ -617,7 +617,9 @@ async fn live_chat_drains_ordered_history(durable: bool) {
     )));
     let interaction = tokio::time::timeout(Duration::from_secs(2), f.request_approval())
         .await
-        .expect("the live Harness should keep reporting requests under the write lock");
+        .unwrap_or_else(|_| {
+            panic!("the live Harness should keep reporting requests under the write lock")
+        });
     f.host
         .respond(&f.chat.id, &interaction, approve(ApprovalDecision::Allow))
         .await
@@ -692,7 +694,9 @@ async fn stop_reaches_the_live_harness_while_workspace_checkout_waits() {
     eventually(|| attempts.load(Ordering::SeqCst) > 0).await;
     tokio::time::timeout(Duration::from_secs(2), f.host.stop(&f.chat.id))
         .await
-        .expect("Stop should reach the running Harness before checkout succeeds")
+        .unwrap_or_else(|_| {
+            panic!("Stop should reach the running Harness before checkout succeeds")
+        })
         .unwrap();
     eventually(|| {
         f.fake.written().iter().any(|written| {
@@ -5484,7 +5488,7 @@ async fn an_idle_chat_shows_its_next_permission_and_a_pick_goes_to_the_resumed_s
         .live()
         .await
         .settings
-        .expect("shown with no session running");
+        .unwrap_or_else(|| panic!("shown with no session running"));
     assert_eq!(
         idle.reported.permission.and_then(|p| p.current).as_deref(),
         Some("full")
@@ -5808,7 +5812,7 @@ async fn an_unsaved_record_is_not_shown_on_the_idle_chat() {
         .live()
         .await
         .settings
-        .expect("idle once the harness is stopped");
+        .unwrap_or_else(|| panic!("idle once the harness is stopped"));
     assert_eq!(
         shown.reported.permission.and_then(|p| p.current).as_deref(),
         Some("full")
