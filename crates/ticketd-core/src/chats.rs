@@ -3160,8 +3160,6 @@ impl Workspace {
         })
     }
 
-    /// The person saw the Chat's outcome: every turn that has ended is seen. Changes
-    /// nothing, and logs nothing, when nothing ended unseen.
     /// A view opening must stay usable when its incidental mark-as-seen write waits.
     pub fn try_mark_chat_seen(&mut self, id: &str) -> Result<Chat, Error> {
         self.with_chat_busy_timeout(std::time::Duration::ZERO, |workspace| {
@@ -3169,6 +3167,8 @@ impl Workspace {
         })
     }
 
+    /// The person saw the Chat's outcome: every turn that has ended is seen. Changes
+    /// nothing, and logs nothing, when nothing ended unseen.
     pub fn mark_chat_seen(&mut self, id: &str) -> Result<Chat, Error> {
         let chat = self.chat(id)?;
         let through = self

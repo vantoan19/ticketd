@@ -94,6 +94,8 @@ pub(super) enum Boundary<'a> {
     Submission(&'a str),
     Start(&'a str),
     End(&'a str),
+    UnavailableStart(&'a str),
+    UnavailableEnd(&'a str),
 }
 
 impl Boundary<'_> {
@@ -102,6 +104,8 @@ impl Boundary<'_> {
             Self::Submission(id) => (SUBMISSION_KEY, id),
             Self::Start(id) => ("turn-start:", id),
             Self::End(id) => ("turn-end:", id),
+            Self::UnavailableStart(id) => ("turn-start-unavailable:", id),
+            Self::UnavailableEnd(id) => ("turn-end-unavailable:", id),
         };
         format!("{prefix}{id}").into_bytes()
     }
@@ -136,12 +140,23 @@ pub(super) fn record_turn_boundary<'a>(
     let matching = |receipt: &&mut ChatTurnReceipt| matches!(boundary, Boundary::Start(id) | Boundary::End(id) if id == receipt.turn_id);
     if let Some(receipt) = pending.filter(matching) {
         let end = ChatTurnReceipt::end_boundary(&mut receipt.end, connection)?;
-        save_boundary(
-            connection,
-            chat_id,
-            boundary,
-            Some(end.feed_heads.as_deref().unwrap_or("null")),
-        )?;
+        if let Some(heads) = &end.feed_heads {
+            save_boundary(connection, chat_id, boundary, Some(heads))?;
+        } else {
+            // Keep unavailable evidence separate so older readers can still read
+            // the same Workspace format using their legacy timestamp fallback.
+            let unavailable = match boundary {
+                Boundary::Start(id) => Boundary::UnavailableStart(id),
+                Boundary::End(id) => Boundary::UnavailableEnd(id),
+                other => other,
+            };
+            save_boundary(
+                connection,
+                chat_id,
+                unavailable,
+                Some(r#"{"history":0,"activities":0}"#),
+            )?;
+        }
         return Ok(Some(&end.at));
     }
     record_boundary(connection, chat_id, boundary)?;
@@ -184,19 +199,16 @@ pub(super) fn incomplete(
     chat_id: &str,
     turn_id: &str,
 ) -> Result<bool, Error> {
-    for boundary in [Boundary::Start(turn_id), Boundary::End(turn_id)] {
-        if boundary_payload(connection, chat_id, boundary)?.as_deref() == Some("null") {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(
+        boundary_payload(connection, chat_id, Boundary::UnavailableStart(turn_id))?.is_some()
+            || boundary_payload(connection, chat_id, Boundary::UnavailableEnd(turn_id))?.is_some(),
+    )
 }
 
 fn decode_boundary(payload: Option<&str>) -> Result<Option<FeedHeads>, Error> {
     payload
         .map(serde_json::from_str)
         .transpose()
-        .map(Option::flatten)
         .map_err(Into::into)
 }
 
@@ -272,7 +284,8 @@ pub(super) fn read_changes(
     let end_payload = boundary_payload(connection, chat_id, Boundary::End(turn_id))?;
     let mut start = decode_boundary(start_payload.as_deref())?;
     let end = decode_boundary(end_payload.as_deref())?;
-    let missing_end = end_payload.as_deref() == Some("null");
+    let missing_end = end_payload.is_none()
+        && boundary_payload(connection, chat_id, Boundary::UnavailableEnd(turn_id))?.is_some();
     let mut submissions = connection.prepare(
         "SELECT a.recorded_at, w.history_number
          FROM chat_messages m JOIN chat_submission_attempts a ON a.message_id = m.id

@@ -1512,11 +1512,13 @@ impl ChatHost {
     /// running Chat. Nothing runs until `finish_restore`.
     pub async fn begin_restore(&self) -> Result<Vec<UnconfirmedCleanup>, UnconfirmedCleanup> {
         self.inner.lifecycle.restoring.store(true, Ordering::SeqCst);
+        let mut warnings = self.stop_all(StopReason::Restore).await;
+        // Cleanup may save to the original file. Fence it once restore is
+        // ready to hand off to the Workspace's exclusive replacement.
         self.inner
             .lifecycle
             .workspace_generation
             .fetch_add(1, Ordering::SeqCst);
-        let mut warnings = self.stop_all(StopReason::Restore).await;
         let confirmed = self.inner.lifecycle.confirm_restore_cleanup().await?;
         let mut closing = self.closing_agents();
         for chat_id in &confirmed {

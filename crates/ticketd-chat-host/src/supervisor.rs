@@ -522,6 +522,7 @@ pub(crate) struct Supervisor {
     /// What the Chat's sessions last reported in effect, as recorded with the Chat
     /// (`Chat::effective_settings`): what a session opened for it again starts with.
     recorded_settings: Option<String>,
+    pending_recorded_settings: Option<(u64, String)>,
 }
 
 async fn next_event(runtime: &mut Option<Runtime>) -> Option<RuntimeEvent> {
@@ -670,6 +671,7 @@ impl Supervisor {
             permission_restart_pending: false,
             lifecycle,
             recorded_settings: chat.effective_settings.clone(),
+            pending_recorded_settings: None,
         };
         (supervisor, sender)
     }
@@ -680,13 +682,7 @@ impl Supervisor {
             tokio::select! {
                 Ok(()) = self.confirmations.changed() => {
                     let report = self.confirmations.borrow_and_update().clone();
-                    self.unpublished = true;
-                    self.preview.committed(report.committed);
-                    if self.accepted > report.committed
-                        && let Some(error) = report.failure
-                    {
-                        self.storage_failed = Some(error);
-                    }
+                    self.on_confirmation(report);
                 }
                 command = self.commands.recv() => match command {
                     Some(Command::Shutdown(why, reply)) => {
@@ -695,7 +691,7 @@ impl Supervisor {
                             && self.runtime.is_none()
                             && self.opening.is_none();
                         let unconfirmed = self.stop_runtime(why).await;
-                        if why != StopReason::Restore && self.saving() {
+                        if self.saving() {
                             let _ = timeout(CLOSE_TIMEOUT, self.wait_for_save()).await;
                         }
                         if why == StopReason::TurnedOff && self.unattended.is_some() {
@@ -841,12 +837,17 @@ impl Supervisor {
 
     /// Records observations after any streamed text that precedes them.
     fn record(&mut self, observations: Vec<ChatObservation>) {
+        let _ = self.stage_observations(observations);
+    }
+
+    fn stage_observations(&mut self, observations: Vec<ChatObservation>) -> Result<(), String> {
         let observations = self.observation_batch(observations);
-        if !observations.is_empty() {
-            let mut batch = ChatObservationBatch::new(self.chat_id.clone(), observations);
-            batch.turn_start = self.turn_start.take();
-            let _ = self.stage(batch);
+        if observations.is_empty() {
+            return Ok(());
         }
+        let mut batch = ChatObservationBatch::new(self.chat_id.clone(), observations);
+        batch.turn_start = self.turn_start.take();
+        self.stage(batch)
     }
 
     fn observation_batch(
@@ -881,14 +882,18 @@ impl Supervisor {
         match self.persistence.accept(self.workspace_generation, batch) {
             Ok(position) => {
                 self.accepted = position;
-                let visible = preview
-                    .iter()
-                    .filter(|item| !matches!(item, ChatItem::Message(message) if !message.complete))
-                    .cloned()
-                    .collect::<Vec<_>>();
-                if !visible.is_empty() {
-                    for subscriber in &self.subscribers {
-                        subscriber.push(ChatUpdate::Preview(visible.clone()));
+                if !self.subscribers.is_empty() {
+                    let visible = preview
+                        .iter()
+                        .filter(
+                            |item| !matches!(item, ChatItem::Message(message) if !message.complete),
+                        )
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    if !visible.is_empty() {
+                        for subscriber in &self.subscribers {
+                            subscriber.push(ChatUpdate::Preview(visible.clone()));
+                        }
                     }
                 }
                 self.preview.accepted(position, preview);
@@ -906,22 +911,44 @@ impl Supervisor {
         self.accepted > self.confirmations.borrow().committed
     }
 
+    fn on_confirmation(&mut self, report: Confirmation) {
+        self.unpublished = true;
+        self.preview.committed(report.committed);
+        if self.accepted > report.committed
+            && let Some(error) = report.failure
+        {
+            self.storage_failed = Some(error);
+        }
+        if let Some((_, settings)) = self
+            .pending_recorded_settings
+            .take_if(|(position, _)| *position <= report.committed)
+        {
+            self.recorded_settings = Some(settings);
+        }
+    }
+
     async fn wait_for_save(&mut self) -> Result<(), HostError> {
         let accepted = self.accepted;
         let confirmation = self
             .confirmations
             .wait_for(|report| report.committed >= accepted || report.failure.is_some())
             .await
-            .map_err(|_| HostError::Quitting)?;
-        match &confirmation.failure {
+            .map_err(|_| HostError::Quitting)?
+            .clone();
+        let result = match &confirmation.failure {
             Some(error) if confirmation.committed < accepted => {
                 Err(HostError::StorageFailed(error.clone()))
             }
-            _ => {
-                self.unpublished = true;
-                Ok(())
-            }
-        }
+            _ => Ok(()),
+        };
+        self.on_confirmation(confirmation);
+        result
+    }
+
+    async fn wait_for_save_bounded(&mut self) -> Result<(), HostError> {
+        timeout(CLOSE_TIMEOUT, self.wait_for_save())
+            .await
+            .map_err(|_| HostError::Working)?
     }
 
     fn stage_pause(&mut self) -> Result<(), String> {
@@ -1114,10 +1141,15 @@ impl Supervisor {
             }
             Command::Trash(reply) => {
                 let chat = self.chat_id.clone();
-                let result = match self.write(|core| core.set_chat_trashed(&chat, true)) {
-                    Ok(_) => Ok(self.stop_runtime(StopReason::Trashed).await),
-                    Err(error) => Err(error.into()),
-                };
+                let result = async {
+                    self.write(|core| core.set_chat_trashed(&chat, true))?;
+                    let unconfirmed = self.stop_runtime(StopReason::Trashed).await;
+                    if self.saving() {
+                        self.wait_for_save_bounded().await?;
+                    }
+                    Ok(unconfirmed)
+                }
+                .await;
                 let _ = reply.send(result);
             }
             Command::ChangeSetting {
@@ -1720,6 +1752,9 @@ impl Supervisor {
     async fn resume_queue(&mut self) -> Result<(), HostError> {
         self.recover_pending_storage().await?;
         self.confirm_permission_restart_cleanup().await?;
+        if self.saving() && self.queue_paused {
+            return Err(HostError::Working);
+        }
         let chat = self.chat_id.clone();
         self.write(|core| core.set_chat_queue_paused(&chat, false))?;
         self.prepared_queue_edits.clear();
@@ -1842,8 +1877,9 @@ impl Supervisor {
     }
 
     async fn stop_requested(&mut self) -> Result<(), HostError> {
-        self.request_stop()?;
-        self.stop_sub_agents_at_rest().await
+        let paused = self.request_stop();
+        let stopped = self.stop_sub_agents_at_rest().await;
+        paused.and(stopped)
     }
 
     /// Stop pauses the queue first, so nothing unsent is dispatched whatever the
@@ -2495,6 +2531,12 @@ impl Supervisor {
         }
         if self.runtime.is_some() {
             self.stop_runtime(StopReason::ExplicitResume).await;
+        }
+        if self.saving()
+            && let Err(error) = self.wait_for_save_bounded().await
+        {
+            let _ = reply.send(Err(error));
+            return;
         }
         // Another Workspace connection can change or trash the Chat during cleanup.
         let chat = match self.chat_for_resume() {
@@ -4631,10 +4673,14 @@ impl Supervisor {
                 }
                 NoticeKind::EffectiveSettings => {
                     let settings = detail.map_or(message, |detail| detail.payload().to_owned());
-                    self.record(vec![ChatObservation::EffectiveSettings {
-                        settings: settings.clone(),
-                    }]);
-                    self.recorded_settings = Some(settings);
+                    if self
+                        .stage_observations(vec![ChatObservation::EffectiveSettings {
+                            settings: settings.clone(),
+                        }])
+                        .is_ok()
+                    {
+                        self.pending_recorded_settings = Some((self.accepted, settings));
+                    }
                 }
             },
             EventKind::ReasoningUpdated {

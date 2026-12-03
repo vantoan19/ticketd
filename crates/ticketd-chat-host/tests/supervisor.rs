@@ -514,7 +514,7 @@ async fn a_delayed_turn_receipt_excludes_later_writes_even_if_the_cutoff_was_una
         tokio::time::sleep(Duration::from_millis(10)).await;
 
         locked.store(true, Ordering::SeqCst);
-        let exclusive = missing.then(|| {
+        let exclusive = if missing {
             let lock_path = f.path.with_extension("sqlite3.lock");
             let file = std::fs::File::options()
                 .read(true)
@@ -522,9 +522,11 @@ async fn a_delayed_turn_receipt_excludes_later_writes_even_if_the_cutoff_was_una
                 .open(lock_path)
                 .unwrap();
             // The fixture releases each Workspace use before the next event.
-            file.try_lock().unwrap();
-            file
-        });
+            eventually(|| file.try_lock().is_ok()).await;
+            Some(file)
+        } else {
+            None
+        };
         f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
         eventually(|| {
             let live = &f.host.live()[&f.chat.id];
@@ -1085,6 +1087,11 @@ async fn only_the_first_of_two_answers_reaches_the_harness() {
     assert_eq!(responses, [approve(ApprovalDecision::Deny)]);
     // The second answer is refused by the host itself, not left for the harness to refuse.
     assert_eq!(f.fake.respond_calls(), 1);
+    eventually(|| f.items().iter().any(|item| matches!(
+        item,
+        ChatItem::Interaction(request) if request.id == interaction && request.state == ChatInteractionState::Answered
+    )))
+    .await;
     let stored = f.items().into_iter().find_map(|item| match item {
         ChatItem::Interaction(interaction) => Some(interaction),
         _ => None,
@@ -1928,10 +1935,11 @@ async fn a_workspace_lock_while_opening_storage_does_not_interrupt_the_turn() {
     assert_eq!(f.live().await.problem, None);
     assert_eq!(f.turns()[0].state, ChatTurnState::Active);
     assert_eq!(f.fake.written().len(), 1);
-    assert!(f.items().iter().any(|item| matches!(
+    eventually(|| f.items().iter().any(|item| matches!(
         item,
         ChatItem::Message(message) if message.role == ChatRole::Assistant && message.text == "response"
-    )));
+    )))
+    .await;
 
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
     assert_eq!(f.turns()[0].state, ChatTurnState::Completed);
