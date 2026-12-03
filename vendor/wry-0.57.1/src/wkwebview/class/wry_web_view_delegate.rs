@@ -38,6 +38,12 @@ define_class!(
     ) {
       // Safety: objc runtime calls are unsafe
       unsafe {
+        let frame_info = msg.frameInfo();
+        #[cfg(target_os = "macos")]
+        if !frame_info.isMainFrame() {
+          return;
+        }
+
         #[cfg(feature = "tracing")]
         let _span = tracing::info_span!(parent: None, "wry::ipc::handle").entered();
 
@@ -46,7 +52,6 @@ define_class!(
         if let Ok(body) = body.downcast::<NSString>() {
           let js_utf8 = body.UTF8String();
 
-          let frame_info = msg.frameInfo();
           let request = frame_info.request();
           let url = request.URL().unwrap();
           let absolute_url = url.absoluteString().unwrap();

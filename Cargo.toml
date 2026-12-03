@@ -36,7 +36,7 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-updater = "2"
 
-# Keep the Windows frame initialization backport until an upstream release passes the native smoke.
+# Keep the desktop IPC isolation backports until an upstream release passes the native checks.
 [patch.crates-io]
 wry = { path = "vendor/wry-0.57.1" }
 
