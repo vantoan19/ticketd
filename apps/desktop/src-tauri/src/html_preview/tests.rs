@@ -85,17 +85,16 @@ async fn an_http_preview_serves_only_its_authorized_report_until_revoked() {
                 .starts_with("HTTP/1.1 404 Not Found\r\n")
         );
     }
-    assert!(
-        fetch(
-            &one,
-            "GET",
-            &path(&one.token),
-            "Sec-Fetch-Dest: document\r\n"
-        )
-        .await
-        .0
-        .starts_with("HTTP/1.1 404 Not Found\r\n")
-    );
+    let (headers, body) = fetch(
+        &one,
+        "GET",
+        &path(&one.token),
+        "Sec-Fetch-Dest: document\r\n",
+    )
+    .await;
+    assert!(headers.starts_with("HTTP/1.1 204 No Content\r\n"));
+    assert!(!headers.contains("Content-Length:"));
+    assert!(body.is_empty());
     assert!(
         fetch(&one, "POST", &path(&one.token), "Content-Length: 16\r\n")
             .await

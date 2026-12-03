@@ -214,7 +214,10 @@ impl PreviewHost {
 pub(crate) fn install_navigation_guard(webview: &webkit2gtk::WebView, app: tauri::AppHandle) {
     use gtk::glib::object::Cast;
     use tauri::Manager;
-    use webkit2gtk::{PolicyDecisionType, ResponsePolicyDecision, prelude::*};
+    use webkit2gtk::{
+        PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision, ResponsePolicyDecisionExt,
+        URIRequestExt, WebViewExt,
+    };
 
     webview.connect_decide_policy(move |_, decision, kind| {
         if kind != PolicyDecisionType::Response {
@@ -308,6 +311,18 @@ impl Server {
             return response(&mut stream, StatusCode::NOT_FOUND, None, request.head, None).await;
         }
 
+        if request.document {
+            // A 204 aborts the navigation without replacing the trusted app document.
+            return response(
+                &mut stream,
+                StatusCode::NO_CONTENT,
+                None,
+                request.head,
+                None,
+            )
+            .await;
+        }
+
         let mut lease = self.lease.subscribe();
         let read_response = async {
             let Ok(permit) = Arc::clone(&self.reads).acquire_owned().await else {
@@ -356,6 +371,7 @@ async fn read_head(stream: &mut TcpStream) -> io::Result<Option<Vec<u8>>> {
 
 struct Request {
     head: bool,
+    document: bool,
     path: String,
 }
 
@@ -392,8 +408,7 @@ fn parse_request(head: &[u8], host: &str, token: &str) -> Result<Request, Status
     // Native navigation callbacks cannot distinguish subframes on all platforms.
     // Browsers identify top-level navigations and service-worker scripts at the request.
     if request.headers.iter().any(|h| {
-        (h.name.eq_ignore_ascii_case("Sec-Fetch-Dest")
-            && matches!(h.value, b"document" | b"object" | b"embed"))
+        (h.name.eq_ignore_ascii_case("Sec-Fetch-Dest") && matches!(h.value, b"object" | b"embed"))
             || h.name.eq_ignore_ascii_case("Service-Worker")
     }) {
         return Err(StatusCode::NOT_FOUND);
@@ -422,7 +437,15 @@ fn parse_request(head: &[u8], host: &str, token: &str) -> Result<Request, Status
         })
         .collect();
     let path = segments.ok_or(StatusCode::NOT_FOUND)?.join("/");
-    Ok(Request { head, path })
+    let document = request
+        .headers
+        .iter()
+        .any(|h| h.name.eq_ignore_ascii_case("Sec-Fetch-Dest") && h.value == b"document");
+    Ok(Request {
+        head,
+        document,
+        path,
+    })
 }
 
 async fn response(
@@ -437,10 +460,12 @@ async fn response(
     });
     let mut headers = format!(
         "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {media_type}\r\n\
-         Content-Length: {}\r\nX-Content-Type-Options: nosniff\r\n\
+         X-Content-Type-Options: nosniff\r\n\
          Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n",
-        bytes.len(),
     );
+    if status != StatusCode::NO_CONTENT {
+        headers.push_str(&format!("Content-Length: {}\r\n", bytes.len()));
+    }
     if let Some(csp) = csp {
         headers.push_str(&format!("Content-Security-Policy: {csp}\r\n"));
     }
@@ -449,7 +474,7 @@ async fn response(
     }
     headers.push_str("\r\n");
     stream.write_all(headers.as_bytes()).await?;
-    if !head {
+    if !head && status != StatusCode::NO_CONTENT {
         stream.write_all(bytes).await?;
     }
     stream.shutdown().await
