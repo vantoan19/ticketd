@@ -351,7 +351,7 @@ function HtmlReport({
     onLocation: showPage,
     onLocationConfirmed: (path) => {
       setFrameLoad(null);
-      showPage(path);
+      showPage(path ?? activePath);
     },
     onNavigate: (path) => {
       navigationHint.current = {

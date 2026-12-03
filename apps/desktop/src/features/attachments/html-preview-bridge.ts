@@ -27,7 +27,7 @@ export type HtmlPreviewBridgeCallbacks = {
   onEscape?: (() => void) | undefined;
   onMetrics?: ((metrics: HtmlPreviewMetrics) => void) | undefined;
   onLocation?: ((path: string) => void) | undefined;
-  onLocationConfirmed?: ((path: string) => void) | undefined;
+  onLocationConfirmed?: ((path?: string) => void) | undefined;
   onNavigate?: ((path: string) => void) | undefined;
   onPageFailure?: ((path: string) => void) | undefined;
 };
@@ -80,7 +80,7 @@ const previewMessage = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("location-confirmed"),
     nonce,
-    path: pagePath,
+    path: pagePath.optional(),
     requestId: z.int().positive(),
   }),
   z.strictObject({
@@ -187,12 +187,15 @@ export function useHtmlPreviewBridge(
       case "location-confirmed":
         if (
           pendingLocationCheck.current?.token !== session.token ||
-          pendingLocationCheck.current.requestId !== data.requestId ||
-          !knownPage(session, data.path)
+          pendingLocationCheck.current.requestId !== data.requestId
         )
           return;
         pendingLocationCheck.current = null;
-        callbacks.onLocationConfirmed?.(data.path);
+        // A live report can be on an authored History API route. Only known
+        // entries can replace the page the picker, Reload, and Retry use.
+        callbacks.onLocationConfirmed?.(
+          data.path && knownPage(session, data.path) ? data.path : undefined,
+        );
         break;
       case "navigate":
         if (session.pages.includes(data.path))

@@ -198,10 +198,21 @@ test("the current preview reports only supported keys and bounded document metad
       session.origin,
     );
     send({ type: "location-confirmed", path: "index.html", requestId: 2 });
-    send({ type: "location-confirmed", path: "../outside.html", requestId: 1 });
+    const virtual = {
+      type: "location-confirmed",
+      path: "virtual/app",
+      requestId: 1,
+    };
+    send(virtual, { source: window });
+    send(virtual, { origin: "http://127.0.0.1:43099" });
+    send(virtual, { data: { ...virtual, nonce: "c".repeat(64) } });
     expect(onLocationConfirmed).not.toHaveBeenCalled();
+    send(virtual);
     send({ type: "location-confirmed", path: "index.html", requestId: 1 });
-    expect(onLocationConfirmed).toHaveBeenCalledExactlyOnceWith("index.html");
+    expect(onLocationConfirmed).toHaveBeenCalledExactlyOnceWith(undefined);
+    fireEvent.click(screen.getByRole("button", { name: "Check location" }));
+    send({ type: "location-confirmed", path: "index.html", requestId: 2 });
+    expect(onLocationConfirmed).toHaveBeenLastCalledWith("index.html");
     post.mockRestore();
   } finally {
     view.unmount();

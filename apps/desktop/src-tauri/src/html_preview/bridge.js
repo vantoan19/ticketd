@@ -383,7 +383,10 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
       return;
     if (data.type === "check-location") {
       const path = pagePath(location.pathname);
-      if (path) send("location-confirmed", { path, requestId: data.requestId });
+      send("location-confirmed", {
+        requestId: data.requestId,
+        ...(path && path.length <= 8192 && { path }),
+      });
     } else if (data.type === "find-clear") {
       find("", 0, data.requestId);
     } else if (

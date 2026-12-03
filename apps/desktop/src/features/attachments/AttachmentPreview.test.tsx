@@ -817,6 +817,69 @@ function reportMessage(
   );
 }
 
+test.each([
+  {
+    format: "standalone",
+    pages: [],
+    lastPage: "index.html",
+    virtualPath: undefined,
+  },
+  {
+    format: "ZIP",
+    pages: ["index.html", "boards/overview.html"],
+    lastPage: "boards/overview.html",
+    virtualPath: "virtual/dashboard",
+  },
+])(
+  "a $format preview stays open at an authored virtual URL and reloads its last readable page",
+  async ({ format, pages, lastPage, virtualPath }) => {
+    const initial = { ...reportSession, pages };
+    const refreshed = nextReportSession(initial);
+    serveReport(
+      vi.fn().mockReturnValueOnce(initial).mockReturnValueOnce(refreshed),
+    );
+    vi.useFakeTimers();
+    try {
+      renderView(
+        <HtmlStage
+          workspace="workspace"
+          file={reportFile}
+          attempt={0}
+          onRetry={vi.fn()}
+        />,
+      );
+      await act(async () => {});
+      const frame = screen.getByLabelText("Report: E2E report");
+      if (format === "ZIP")
+        reportMessage(frame, { type: "location", path: lastPage }, initial);
+      fireEvent.load(frame);
+      reportMessage(
+        frame,
+        {
+          type: "location-confirmed",
+          requestId: 1,
+          ...(virtualPath && { path: virtualPath }),
+        },
+        initial,
+      );
+
+      await act(() => vi.advanceTimersByTimeAsync(45_000));
+      expect(screen.getByLabelText("Report: E2E report")).toBe(frame);
+      if (format === "ZIP")
+        expect(
+          screen.getByRole("button", { name: `Page: ${lastPage}` }),
+        ).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Reload preview" }));
+      await act(async () => {});
+      expect(
+        screen.getByLabelText("Report: E2E report").getAttribute("src"),
+      ).toBe(refreshed.url.replace("index.html", lastPage));
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 test("HTML Find works from the viewer and the frame, and Escape clears it first", async () => {
   serveReport();
   const user = userEvent.setup();
