@@ -88,60 +88,87 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
     const view = doc.defaultView;
     if (!doc.body || !view) return;
     const laidOut = (rect) => rect.width && rect.height;
-    const tree = doc.createTreeWalker(
-      doc.body,
-      NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
-      {
-        acceptNode(node) {
-          const parent = node.parentElement;
-          if (
-            parent?.matches("details:not([open])") &&
-            node !== parent.querySelector(":scope > summary")
-          )
-            return NodeFilter.FILTER_REJECT;
-          if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;
-          if (
-            overlays.has(node) ||
-            node.matches("script, style, noscript, template, [hidden]")
-          )
-            return NodeFilter.FILTER_REJECT;
-          const style = view.getComputedStyle(node);
-          if (
-            style.display === "none" ||
-            style.contentVisibility === "hidden" ||
-            style.opacity === "0"
-          )
-            return NodeFilter.FILTER_REJECT;
-          return node.matches("iframe, frame")
-            ? NodeFilter.FILTER_ACCEPT
-            : NodeFilter.FILTER_SKIP;
-        },
-      },
-    );
+    let text = "";
+    let pieces = [];
 
-    for (let node = tree.nextNode(); node; node = tree.nextNode()) {
-      if (node.nodeType === Node.ELEMENT_NODE) {
-        // contentDocument is null for cross-origin and sandbox-opaque frames.
-        if (
-          view.getComputedStyle(node).visibility !== "visible" ||
-          !laidOut(node.getBoundingClientRect())
-        )
-          continue;
-        const child = node.contentDocument;
-        if (child) collectMatches(child, pattern, ranges);
-        continue;
-      }
-      if (view.getComputedStyle(node.parentElement).visibility !== "visible")
-        continue;
-      for (const match of node.data.matchAll(pattern)) {
+    function finishRun() {
+      let piece = 0;
+      for (const match of text.matchAll(pattern)) {
+        const start = match.index;
+        const end = start + match[0].length;
+        while (pieces[piece + 1]?.start <= start) piece++;
+        const first = pieces[piece];
+        while (pieces[piece + 1]?.start < end) piece++;
+        const last = pieces[piece];
         const range = doc.createRange();
-        range.setStart(node, match.index);
-        range.setEnd(node, match.index + match[0].length);
+        range.setStart(first.node, start - first.start);
+        range.setEnd(last.node, end - last.start);
         // Collapsed subtrees can have visible styles without laying out any text.
         if (Array.from(range.getClientRects()).some(laidOut))
           ranges.push(range);
       }
+      text = "";
+      pieces = [];
     }
+
+    const pending = [doc.body];
+    while (pending.length) {
+      const node = pending.pop();
+      if (!node) {
+        finishRun();
+        continue;
+      }
+      if (node.nodeType === Node.TEXT_NODE) {
+        if (
+          view.getComputedStyle(node.parentElement).visibility !== "visible"
+        ) {
+          finishRun();
+        } else if (node.data) {
+          pieces.push({ node, start: text.length });
+          text += node.data;
+        }
+        continue;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) continue;
+
+      const style = view.getComputedStyle(node);
+      if (
+        overlays.has(node) ||
+        node.matches("br, script, style, noscript, template, [hidden]") ||
+        style.display === "none" ||
+        style.contentVisibility === "hidden" ||
+        style.opacity === "0"
+      ) {
+        finishRun();
+        continue;
+      }
+      if (node.matches("iframe, frame")) {
+        finishRun();
+        // contentDocument is null for cross-origin and sandbox-opaque frames.
+        if (
+          style.visibility === "visible" &&
+          laidOut(node.getBoundingClientRect())
+        ) {
+          const child = node.contentDocument;
+          if (child) collectMatches(child, pattern, ranges);
+        }
+        continue;
+      }
+      const separate =
+        style.display !== "inline" && style.display !== "contents";
+      if (separate) {
+        finishRun();
+        pending.push(null);
+      }
+      if (node.matches("details:not([open])")) {
+        const summary = node.querySelector(":scope > summary");
+        if (summary) pending.push(summary);
+      } else {
+        for (let child = node.lastChild; child; child = child.previousSibling)
+          pending.push(child);
+      }
+    }
+    finishRun();
   }
 
   // The fallback paints inert markers over text ranges so references held by

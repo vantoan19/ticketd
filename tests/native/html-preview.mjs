@@ -115,7 +115,7 @@ function seedFiles(localUrl) {
     history.replaceState({}, "", "#ran");
     button.textContent = "Report ran";
     const frame = document.createElement("iframe");
-    frame.src = URL.createObjectURL(new Blob(["<p>Nested preview</p>"], { type: "text/html" }));
+    frame.src = URL.createObjectURL(new Blob(["<p>Nested <strong>pre</strong>view</p>"], { type: "text/html" }));
     frame.addEventListener("load", () => {
       document.body.dataset.blob = frame.contentDocument?.body?.textContent;
       document.body.dataset.nestedIpc = typeof frame.contentWindow.__TAURI_INTERNALS__;
