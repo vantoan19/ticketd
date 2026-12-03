@@ -758,6 +758,7 @@ async fn a_person_can_start_and_steer_a_sub_agent_without_opening_a_chat_turn() 
     h.play_to("the child was steered").await;
     assert_eq!(h.core().chat_queue(h.chat_id()).unwrap(), queued_before);
     assert_eq!(h.turns().len(), 1);
+    h.play_to("the first main turn completed").await;
     h.play_to("the main queue finished while the child still worked")
         .await;
     assert_eq!(h.live().await.activity, crate::Activity::Working);
