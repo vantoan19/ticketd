@@ -313,7 +313,7 @@ impl InnerWebView {
     // IPC handler
     let ipc_enabled = attributes.ipc_handler.is_some();
     if let Some(ipc_handler) = attributes.ipc_handler.take() {
-      Self::attach_ipc_handler(webview.clone(), ipc_handler);
+      Self::attach_ipc_handler(webview.clone(), ipc_handler)?;
     }
 
     // Drag drop handler
@@ -349,7 +349,16 @@ impl InnerWebView {
 
     // Initialize message handler
     if ipc_enabled {
-      w.init("Object.defineProperty(window, 'ipc', { value: Object.freeze({ postMessage: function(x) { window.webkit.messageHandlers['ipc'].postMessage(x) } }) })", true)?;
+      w.init(
+        r#"Object.defineProperty(window, 'ipc', { value: Object.freeze({
+          postMessage: function (message) {
+            if (typeof message === 'string') {
+              document.dispatchEvent(new CustomEvent('wry:ipc', { detail: message }));
+            }
+          }
+        }) });"#,
+        true,
+      )?;
     }
 
     // Initialize scripts
@@ -728,14 +737,14 @@ impl InnerWebView {
     is_in_fixed_parent
   }
 
-  fn attach_ipc_handler(webview: WebView, ipc_handler: Box<dyn Fn(Request<String>)>) {
-    // Message handler
+  fn attach_ipc_handler(webview: WebView, ipc_handler: Box<dyn Fn(Request<String>)>) -> Result<()> {
+    const IPC_WORLD: &str = "wry-ipc";
     let manager = webview
       .user_content_manager()
-      .expect("WebView does not have UserContentManager");
+      .ok_or(Error::InitScriptError)?;
 
     // Connect before registering as recommended by the docs
-    manager.connect_script_message_received(None, move |_m, msg| {
+    manager.connect_script_message_received(Some("ipc"), move |_m, msg| {
       #[cfg(feature = "tracing")]
       let _span = tracing::info_span!(parent: None, "wry::ipc::handle").entered();
 
@@ -751,8 +760,25 @@ impl InnerWebView {
       }
     });
 
-    // Register the handler we just connected
-    manager.register_script_message_handler("ipc");
+    // GTK's message signal has no sender frame. Only the isolated main-frame
+    // script can reach the native handler. The shared DOM carries the trusted
+    // page's fallback IPC strings between JavaScript worlds.
+    if !manager.register_script_message_handler_in_world("ipc", IPC_WORLD) {
+      return Err(Error::InitScriptError);
+    }
+    manager.add_script(&UserScript::for_world(
+      r#"document.addEventListener('wry:ipc', function (event) {
+        if (event.target === document && typeof event.detail === 'string') {
+          window.webkit.messageHandlers.ipc.postMessage(event.detail);
+        }
+      });"#,
+      UserContentInjectedFrames::TopFrame,
+      UserScriptInjectionTime::Start,
+      IPC_WORLD,
+      &[],
+      &[],
+    ));
+    Ok(())
   }
 
   #[cfg(any(debug_assertions, feature = "devtools"))]

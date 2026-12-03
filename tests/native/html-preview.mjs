@@ -121,11 +121,13 @@ function seedFiles(localUrl) {
       document.body.dataset.blob = frame.contentDocument?.body?.textContent;
       document.body.dataset.nestedIpc = typeof frame.contentWindow.__TAURI_INTERNALS__;
       document.body.dataset.nestedWryIpc = typeof frame.contentWindow.ipc;
+      document.body.dataset.nestedWebKitIpc = typeof frame.contentWindow.webkit?.messageHandlers?.ipc;
       URL.revokeObjectURL(frame.src);
     });
     document.body.append(frame);
     document.body.dataset.ipc = typeof window.__TAURI_INTERNALS__;
     document.body.dataset.wryIpc = typeof window.ipc;
+    document.body.dataset.webKitIpc = typeof window.webkit?.messageHandlers?.ipc;
     try {
       await fetch(${JSON.stringify(localUrl)}, { signal: AbortSignal.timeout(2500) });
       document.body.dataset.localOrigin = "reachable";
@@ -230,6 +232,37 @@ async function capture(browser, label) {
   }
 }
 
+async function readTrustedAttachments(browser, useFallback = false) {
+  return browser.execute(async (useFallback) => {
+    if (window !== window.top) throw new Error("Expected the desktop shell");
+    const originalFetch = window.fetch;
+    // A trusted read must still work when Tauri's custom protocol is unavailable.
+    if (useFallback) {
+      window.fetch = (input, options) => {
+        if (
+          typeof input === "string" &&
+          /^(ipc:|https?:\/\/ipc\.localhost\/)/.test(input)
+        ) {
+          return Promise.reject(new Error("Synthetic IPC transport failure"));
+        }
+        return originalFetch.call(window, input, options);
+      };
+    }
+    try {
+      const files = await window.__TAURI_INTERNALS__.invoke(
+        "list_attachments",
+        {
+          limit: 50,
+          offset: 0,
+        },
+      );
+      return files.map((file) => file.display_name).sort();
+    } finally {
+      if (useFallback) window.fetch = originalFetch;
+    }
+  }, useFallback);
+}
+
 let localRequests = 0;
 const local = createServer((_request, response) => {
   localRequests += 1;
@@ -312,15 +345,8 @@ try {
     browser,
     '//*[@role="radio" and (normalize-space(.)="Recent" or @aria-label="Recent")]',
   );
-  const recentNames = await browser.execute(async () => {
-    if (window !== window.top) throw new Error("Expected the desktop shell");
-    const files = await window.__TAURI_INTERNALS__.invoke("list_attachments", {
-      limit: 50,
-      offset: 0,
-    });
-    return files.map((file) => file.display_name);
-  });
-  assert.deepEqual(recentNames.sort(), [...fixtureNames].sort());
+  const expectedAttachments = [...fixtureNames].sort();
+  assert.deepEqual(await readTrustedAttachments(browser), expectedAttachments);
   await inPreview(browser, "native-report.html", async () => {
     await click(browser, "button=Run report");
     await browser.waitUntil(
@@ -341,8 +367,10 @@ try {
       hash: location.hash,
       ipc: document.body.dataset.ipc,
       wryIpc: document.body.dataset.wryIpc,
+      webKitIpc: document.body.dataset.webKitIpc,
       nestedIpc: document.body.dataset.nestedIpc,
       nestedWryIpc: document.body.dataset.nestedWryIpc,
+      nestedWebKitIpc: document.body.dataset.nestedWebKitIpc,
       localOrigin: document.body.dataset.localOrigin,
     }));
     assert.deepEqual(result, {
@@ -350,8 +378,10 @@ try {
       hash: "#ran",
       ipc: "undefined",
       wryIpc: "undefined",
+      webKitIpc: "undefined",
       nestedIpc: "undefined",
       nestedWryIpc: "undefined",
+      nestedWebKitIpc: "undefined",
       localOrigin: "refused",
     });
     assert.equal(
@@ -434,8 +464,15 @@ try {
     false,
   );
   await capture(browser, "invalid-html");
+  if (!windows) {
+    assert.deepEqual(
+      await readTrustedAttachments(browser, true),
+      expectedAttachments,
+    );
+    console.log("WebKitGTK isolated IPC fallback read the synthetic Workspace");
+  }
   console.log(
-    `${engine} rendered interactive HTML, relative ZIP assets, and passive image media. The shell read its attachments, both report frames lacked Tauri and Wry IPC, and the local origin was refused.`,
+    `${engine} rendered interactive HTML, relative ZIP assets, and passive image media. The shell read its attachments, the preview and nested frame lacked Tauri, Wry and WebKit IPC, and the local origin was refused.`,
   );
 } catch (error) {
   failed = true;

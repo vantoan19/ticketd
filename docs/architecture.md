@@ -1120,7 +1120,10 @@ The desktop CSP permits loopback frames and data fonts while retaining its scrip
 and IPC connection directives. The existing navigation guard still refuses
 `attachment-media`. WebView2's main-frame navigation hook rejects preview
 origins. A [Wry backport](../vendor/README.md) restricts WebView2's Tauri initialization
-and IPC helper to the main frame before report scripts execute. WebKitGTK rejects
+and IPC helper to the main frame before report scripts execute. The macOS native
+message handler rejects WebKit script messages from subframes. WebKitGTK keeps the
+native message handler in an isolated script world and relays fallback IPC from
+the desktop document through a top-frame script. WebKitGTK rejects
 preview origins at the main-frame resource response decision.
 The Linux native Chat clipboard fallback also requires a grant from the trusted
 desktop page. macOS uses the server's early Fetch Metadata check because the
