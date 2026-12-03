@@ -1,6 +1,7 @@
 [workspace]
 members = ["crates/ticketd-core", "crates/ticketd-cli", "crates/ticketd-chat-host", "crates/ticketd-automation-runner", "crates/ticketd-diagnostics", "crates/ticketd-source-sdk", "crates/ticketd-source-linear", "crates/ticketd-macos-notifications", "apps/desktop/src-tauri"]
 default-members = ["crates/ticketd-core", "crates/ticketd-cli", "crates/ticketd-chat-host", "crates/ticketd-automation-runner", "crates/ticketd-diagnostics", "crates/ticketd-source-sdk", "crates/ticketd-source-linear"]
+exclude = ["vendor/wry-0.57.1"]
 resolver = "3"
 
 [workspace.package]
@@ -34,6 +35,10 @@ tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-updater = "2"
+
+# Keep the Windows frame initialization backport until an upstream release passes the native smoke.
+[patch.crates-io]
+wry = { path = "vendor/wry-0.57.1" }
 
 # Smaller, faster release binaries at the cost of a longer release build. Panics keep
 # unwinding: the desktop relies on tokio containing a task panic, and Cargo does not

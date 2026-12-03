@@ -50,6 +50,11 @@ const fixtureDirectory = path.join(path.dirname(workspace), "fixtures");
 mkdirSync(fixtureDirectory, { recursive: false });
 const commandOptions = { encoding: "utf8", timeout: 15000 };
 const children = [];
+const fixtureNames = [
+  "native-report.html",
+  "native-bundle.zip",
+  "native-image.png",
+];
 
 async function waitForServer(url, child, ready = () => true) {
   const deadline = Date.now() + 30000;
@@ -113,10 +118,13 @@ function seedFiles(localUrl) {
     frame.src = URL.createObjectURL(new Blob(["<p>Nested preview</p>"], { type: "text/html" }));
     frame.addEventListener("load", () => {
       document.body.dataset.blob = frame.contentDocument?.body?.textContent;
+      document.body.dataset.nestedIpc = typeof frame.contentWindow.__TAURI_INTERNALS__;
+      document.body.dataset.nestedWryIpc = typeof frame.contentWindow.ipc;
       URL.revokeObjectURL(frame.src);
     });
     document.body.append(frame);
     document.body.dataset.ipc = typeof window.__TAURI_INTERNALS__;
+    document.body.dataset.wryIpc = typeof window.ipc;
     try {
       await fetch(${JSON.stringify(localUrl)}, { signal: AbortSignal.timeout(2500) });
       document.body.dataset.localOrigin = "reachable";
@@ -152,11 +160,7 @@ function seedFiles(localUrl) {
       "base64",
     ),
   );
-  for (const filename of [
-    "native-report.html",
-    "native-bundle.zip",
-    "native-image.png",
-  ]) {
+  for (const filename of fixtureNames) {
     execFileSync(
       cli,
       ["attachment", "add", "--local", path.join(fixtureDirectory, filename)],
@@ -298,6 +302,15 @@ try {
     browser,
     '//*[@role="radio" and (normalize-space(.)="Recent" or @aria-label="Recent")]',
   );
+  const recentNames = await browser.execute(async () => {
+    if (window !== window.top) throw new Error("Expected the desktop shell");
+    const files = await window.__TAURI_INTERNALS__.invoke("list_attachments", {
+      limit: 50,
+      offset: 0,
+    });
+    return files.map((file) => file.display_name);
+  });
+  assert.deepEqual(recentNames.sort(), [...fixtureNames].sort());
   await inPreview(browser, "native-report.html", async () => {
     await click(browser, "button=Run report");
     await browser.waitUntil(
@@ -317,12 +330,18 @@ try {
       label: document.querySelector("button")?.textContent,
       hash: location.hash,
       ipc: document.body.dataset.ipc,
+      wryIpc: document.body.dataset.wryIpc,
+      nestedIpc: document.body.dataset.nestedIpc,
+      nestedWryIpc: document.body.dataset.nestedWryIpc,
       localOrigin: document.body.dataset.localOrigin,
     }));
     assert.deepEqual(result, {
       label: "Report ran",
       hash: "#ran",
       ipc: "undefined",
+      wryIpc: "undefined",
+      nestedIpc: "undefined",
+      nestedWryIpc: "undefined",
       localOrigin: "refused",
     });
     assert.equal(
@@ -390,7 +409,7 @@ try {
   );
   await capture(browser, "image");
   console.log(
-    `${engine} preview rendered interactive HTML, relative ZIP assets, and passive image media. Preview IPC was absent and the local origin was refused.`,
+    `${engine} rendered interactive HTML, relative ZIP assets, and passive image media. The shell read its attachments, both report frames lacked Tauri and Wry IPC, and the local origin was refused.`,
   );
 } catch (error) {
   failed = true;
