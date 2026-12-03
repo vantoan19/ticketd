@@ -2202,6 +2202,19 @@ impl Supervisor {
         self.record(batch);
     }
 
+    fn refresh_sub_agent_direct_input(&self, sub_agent: NativeSubAgentId) {
+        if self.unattended.is_none()
+            && self
+                .adapter
+                .as_ref()
+                .is_some_and(|adapter| adapter.harness().sub_agents.direct_message)
+            && let Some(runtime) = &self.runtime
+        {
+            let handle = runtime.handle.clone();
+            tokio::spawn(async move { handle.refresh_sub_agent_direct_input(sub_agent).await });
+        }
+    }
+
     /// Saves the input once the current runtime confirms this sub-agent can receive it.
     fn prepare_sub_agent_input(
         &mut self,
@@ -4510,21 +4523,13 @@ impl Supervisor {
                     ChatSubAgentInputOutcome::NotSent,
                 );
             }
+            EventKind::SubAgentDirectInputRefreshNeeded(sub_agent) => {
+                self.refresh_sub_agent_direct_input(sub_agent);
+            }
             EventKind::SubAgentStarted(mut start) => {
                 self.name_the_model(&mut start.native);
-                if start.run.is_some()
-                    && self.unattended.is_none()
-                    && self
-                        .adapter
-                        .as_ref()
-                        .is_some_and(|adapter| adapter.harness().sub_agents.direct_message)
-                    && let Some(runtime) = &self.runtime
-                {
-                    let handle = runtime.handle.clone();
-                    let sub_agent = start.sub_agent.clone();
-                    tokio::spawn(
-                        async move { handle.refresh_sub_agent_direct_input(sub_agent).await },
-                    );
+                if start.run.is_some() {
+                    self.refresh_sub_agent_direct_input(start.sub_agent.clone());
                 }
                 self.sub_agents
                     .insert(start.sub_agent.0.clone(), start.background);

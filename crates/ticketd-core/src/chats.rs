@@ -1946,7 +1946,7 @@ fn save_input_request(
     Ok(request)
 }
 
-fn delete_queued_input(connection: &Connection, message_id: &str) -> Result<(), Error> {
+fn delete_user_input(connection: &Connection, message_id: &str) -> Result<(), Error> {
     connection.execute(
         "DELETE FROM chat_submission_attempts WHERE message_id = ?1",
         [message_id],
@@ -3486,7 +3486,7 @@ impl Workspace {
                     return Err(invalid("the original message is no longer held for editing"));
                 }
                 requires_link_context |= message.requires_link_context;
-                delete_queued_input(connection, original)?;
+                delete_user_input(connection, original)?;
             }
             let links_changed = !links.is_empty() && add_links(connection, chat_id, links)?;
             let run = if matches!(source, InputSource::AutomationReply) {
@@ -3669,7 +3669,7 @@ impl Workspace {
             let Some(message) = message.filter(|message| message.queued) else {
                 return Err(invalid("this input is not in the queue"));
             };
-            delete_queued_input(connection, message_id)?;
+            delete_user_input(connection, message_id)?;
             let position = log(connection, chat_id, "chat", chat_id)?;
             if message.editing {
                 advance_change_floor(connection, chat_id, position)?;
@@ -3908,7 +3908,7 @@ impl Workspace {
                     return Ok(true);
                 }
                 ChatSubAgentInputOutcome::NotSent => {
-                    delete_queued_input(connection, &message_id)?;
+                    delete_user_input(connection, &message_id)?;
                     log(connection, chat_id, "message", &message_id)?;
                 }
                 ChatSubAgentInputOutcome::Uncertain => {

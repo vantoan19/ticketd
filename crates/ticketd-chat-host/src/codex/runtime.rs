@@ -935,7 +935,14 @@ impl HarnessRuntime for CodexRuntime {
                     if let SubmissionKind::Steer { expected_turn } = &request.kind {
                         params["expectedTurnId"] = json!(expected_turn.0);
                     }
-                    Ok((params, Call::SubAgentInput(request)))
+                    Ok((
+                        params,
+                        Call::SubAgentInput {
+                            sub_agent: request.sub_agent,
+                            submission: request.submission,
+                            kind: request.kind,
+                        },
+                    ))
                 },
                 |reply| child_input_acknowledged(&kind, reply),
                 rejection_reason,

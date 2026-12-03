@@ -341,6 +341,9 @@ pub(crate) fn brief(kind: &EventKind) -> String {
             start.background,
             start.native
         ),
+        EventKind::SubAgentDirectInputRefreshNeeded(sub_agent) => {
+            format!("sub-agent-direct-input-refresh {}", sub_agent.0)
+        }
         EventKind::SubAgentDirectInput {
             sub_agent,
             available,

@@ -736,6 +736,25 @@ async fn a_person_can_start_and_steer_a_sub_agent_without_opening_a_chat_turn() 
             .await
     })
     .await;
+    h.play_to("the wrong-run echo was ignored").await;
+    let pending_steer = h
+        .items()
+        .into_iter()
+        .find_map(|item| match item {
+            ChatItem::Message(message) if message.text == "Include the summary" => Some(message),
+            _ => None,
+        })
+        .unwrap();
+    assert!(pending_steer.native_sub_agent_run_id.is_none());
+    assert!(!pending_steer.attempts[0].received());
+    assert!(matches!(
+        h.host()
+            .send_sub_agent(h.chat_id(), &child, "A second steer")
+            .await,
+        Err(crate::HostError::SubAgentInputRefused(
+            crate::Refusal::StartUnconfirmed
+        ))
+    ));
     h.play_to("the child was steered").await;
     assert_eq!(h.core().chat_queue(h.chat_id()).unwrap(), queued_before);
     assert_eq!(h.turns().len(), 1);
@@ -762,4 +781,35 @@ async fn a_person_can_start_and_steer_a_sub_agent_without_opening_a_chat_turn() 
         turns[2].origin.as_ref().map(|origin| origin.by),
         Some(ChatTurnStarter::Ticketd)
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_v2_child_with_failed_or_negative_metadata_stays_read_only() {
+    let mut h = HostScript::codex()
+        .process([
+            fixture!("codex", "handshake_direct_input"),
+            fixture!("codex", "sub_agent_direct_input_v2_read_only"),
+        ])
+        .start();
+    h.send("Delegate a check").await;
+    for mark in [
+        "the first metadata read failed",
+        "the loaded v2 child explicitly refused direct input",
+    ] {
+        h.play_to(mark).await;
+        let child = only_sub_agent(&h).native_id;
+        assert!(!h.live().await.sub_agent_direct_input.contains(&child));
+        assert!(matches!(
+            h.host()
+                .send_sub_agent(h.chat_id(), &child, "Read this")
+                .await,
+            Err(crate::HostError::SubAgentInputRefused(
+                crate::Refusal::Unsupported
+            ))
+        ));
+        assert!(h.sub_agent_transcript(&child).is_empty());
+        assert!(h.core().chat_queue(h.chat_id()).unwrap().is_empty());
+    }
+    h.play_all().await;
+    h.finish().await;
 }

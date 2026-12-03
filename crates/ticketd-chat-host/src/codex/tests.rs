@@ -350,6 +350,104 @@ async fn a_codex_child_requires_a_current_explicit_direct_input_grant() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_concurrent_parent_run_keeps_its_origin_and_does_not_release_a_direct_start() {
+    let (mut peer, runtime, mut events) = open().await;
+    peer.send(concat!(
+        r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"first","rootTurnId":"main"}}}"#, "\n",
+        r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"first","status":"completed"}}}"#, "\n",
+        r#"{"method":"thread/started","params":{"thread":{"id":"child","canAcceptDirectInput":true}}}"#, "\n",
+    )).await;
+    let _ = drain(&mut events).await;
+    let request = crate::SendSubAgentRequest {
+        generation: GENERATION,
+        sub_agent: crate::NativeSubAgentId::new("child"),
+        submission: SubmissionId::new("direct-start"),
+        kind: SubmissionKind::StartTurn,
+        text: "Please check the result.".to_owned(),
+    };
+    let written = {
+        let runtime = runtime.clone();
+        let request = request.clone();
+        tokio::spawn(async move { runtime.send_sub_agent(request).await })
+    };
+    let frame = peer.try_written().await.unwrap().expect("the start frame");
+    assert_eq!(frame["method"], "turn/start");
+    assert_eq!(frame["params"]["threadId"], "child");
+    peer.send(concat!(
+        r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"from-parent","rootTurnId":"parent-root"}}}"#,
+        "\n",
+    )).await;
+    assert!(drain(&mut events).await.iter().any(|event| matches!(event,
+        EventKind::SubAgentStarted(start) if !start.started_by_person
+            && start.run.as_deref() == Some("from-parent"))));
+    assert_eq!(
+        runtime
+            .send_sub_agent(crate::SendSubAgentRequest {
+                submission: SubmissionId::new("second-input"),
+                kind: SubmissionKind::Steer {
+                    expected_turn: NativeTurnId::new("from-parent")
+                },
+                ..request.clone()
+            })
+            .await,
+        DispatchOutcome::NotSent(Refusal::StartUnconfirmed)
+    );
+    let reply = |id: &Value, turn: &str| {
+        format!(
+            "{}\n",
+            json!({
+                "id": id,
+                "result": {"turn": {"id": turn, "rootTurnId": "parent-root", "status": "inProgress"}}
+            })
+        )
+    };
+    peer.send(&reply(&frame["id"], "from-parent")).await;
+    assert_eq!(
+        written.await.unwrap(),
+        DispatchOutcome::Acknowledged {
+            turn: NativeTurnId::new("from-parent")
+        }
+    );
+    assert!(
+        !drain(&mut events)
+            .await
+            .iter()
+            .any(|event| matches!(event, EventKind::SubAgentStarted(_)))
+    );
+
+    // The reply can be the first frame describing a run started by the parent.
+    peer.send(concat!(
+        r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"from-parent","status":"completed"}}}"#,
+        "\n",
+    )).await;
+    let _ = drain(&mut events).await;
+    let following = tokio::spawn(async move {
+        runtime
+            .send_sub_agent(crate::SendSubAgentRequest {
+                submission: SubmissionId::new("following"),
+                ..request
+            })
+            .await
+    });
+    let frame = peer
+        .try_written()
+        .await
+        .unwrap()
+        .expect("the following start frame");
+    peer.send(&reply(&frame["id"], "from-parent-again")).await;
+    assert_eq!(
+        following.await.unwrap(),
+        DispatchOutcome::Acknowledged {
+            turn: NativeTurnId::new("from-parent-again")
+        }
+    );
+    assert!(drain(&mut events).await.iter().any(|event| matches!(event,
+        EventKind::SubAgentStarted(start) if !start.started_by_person
+            && start.run.as_deref() == Some("from-parent-again")
+            && start.native["root_turn"] == "parent-root")));
+}
+
 /// Runs everything until idle, then returns the events so far in short form.
 async fn seen(events: &mut EventStream) -> Vec<String> {
     drain(events).await.iter().map(brief).collect()

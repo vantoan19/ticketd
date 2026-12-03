@@ -13,7 +13,7 @@ use crate::{
     ApprovalDecision, DeliveryEvidence, EventKind, InteractionAnswer, InteractionKind,
     InteractionRequest, NativeItemId, NativeRequestId, NativeSessionId, NativeSubAgentId,
     NativeTurnId, NoticeKind, Problem, ProblemKind, ProviderDetail, Question, Refusal,
-    SendSubAgentRequest, SubmissionId, ToolStatus, TurnEvidence, TurnOutcome, reset_time,
+    SubmissionId, SubmissionKind, ToolStatus, TurnEvidence, TurnOutcome, reset_time,
 };
 
 mod children;
@@ -68,7 +68,11 @@ pub(super) enum Call {
     OpenThread,
     StartTurn(SubmissionId),
     Steer(SubmissionId),
-    SubAgentInput(SendSubAgentRequest),
+    SubAgentInput {
+        sub_agent: NativeSubAgentId,
+        submission: SubmissionId,
+        kind: SubmissionKind,
+    },
     SubAgentRead {
         thread: String,
         revision: u64,
@@ -163,7 +167,14 @@ impl Session {
                 vec![self.reports.profiles_listed(reply)]
             }
             (Call::OpenThread, Ok(result)) => self.thread_opened(result),
-            (Call::SubAgentInput(request), reply) => self.child_input_reply(request, reply, late),
+            (
+                Call::SubAgentInput {
+                    sub_agent,
+                    submission,
+                    kind,
+                },
+                reply,
+            ) => self.child_input_reply(sub_agent, submission, kind, reply, late),
             (Call::SubAgentRead { thread, revision }, Ok(result)) => {
                 self.child_read_reply(thread, *revision, result)
             }

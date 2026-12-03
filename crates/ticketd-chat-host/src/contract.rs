@@ -580,6 +580,8 @@ pub enum EventKind {
     /// recorded in the turn that is active, if one is. A sub-agent seen again with the
     /// same `run` changes nothing; one with another `run` is a resume.
     SubAgentStarted(SubAgentStart),
+    /// A known thread loaded again and can report fresh input availability.
+    SubAgentDirectInputRefreshNeeded(NativeSubAgentId),
     /// The loaded sub-agent's current ability to receive a person's input.
     SubAgentDirectInput {
         sub_agent: NativeSubAgentId,

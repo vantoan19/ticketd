@@ -4477,6 +4477,15 @@ fn uncertain_direct_input_does_not_join_the_main_chat_queue_on_reopen() {
     assert_eq!(accepted.native_sub_agent_run_id.as_deref(), Some("run-1"));
     assert_eq!(accepted.turn_id, None);
     assert_eq!(accepted.attempts[0].delivery, ChatDelivery::Acknowledged);
+    let export = workspace.export().unwrap();
+    let exported = export["chat_messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == input.id)
+        .unwrap();
+    assert_eq!(exported["sub_agent_id"], "child");
+    assert_eq!(exported["native_sub_agent_run_id"], "run-1");
 }
 
 #[test]
