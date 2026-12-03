@@ -27,7 +27,7 @@ const HTML_LIMIT_MESSAGE: &str =
     "This report is larger than the 50 MiB preview limit. Open it in its app.";
 const HTML_STILL_LIMIT_MESSAGE: &str =
     "This report is larger than the 8 MiB still limit. Open it in the viewer.";
-const HTML_UTF8_MESSAGE: &str = "This report is not UTF-8 text. Open it in its app.";
+const HTML_UTF8_MESSAGE: &str = "This HTML report is not encoded as UTF-8.";
 /// The most of one PDF the viewer reads whole. It crosses to the WebView as one binary
 /// IPC response and is parsed in memory there, so this stays well under the media limit.
 pub const PDF_PREVIEW_BYTES: u64 = 32 * 1024 * 1024;
@@ -53,6 +53,7 @@ pub enum PreviewStatus {
     Incomplete,
     Unavailable,
     TooLarge,
+    InvalidHtml,
     InvalidArchive,
 }
 
@@ -266,7 +267,7 @@ impl Workspace {
             };
         // A log over the media limit is still a text file: its end shows, so it gets the
         // text check too. Anything else that is too large stays too large.
-        let text_excerpt = if !local_zip
+        let mut text_excerpt = if !local_zip
             && !is_pdf
             && matches!(status, PreviewStatus::Unsupported | PreviewStatus::TooLarge)
             && attachment.kind == AttachmentKind::LocalSnapshot
@@ -298,10 +299,23 @@ impl Workspace {
                 // whole file (HTML can be valid UTF-8 without qualifying as plain text).
                 html = text_excerpt
                     .as_ref()
-                    .is_some_and(|excerpt| !excerpt.lossy && !excerpt.truncated)
-                    || self
-                        .read_html_snapshot(&attachment, html_limit, html_limit_message)
-                        .is_ok_and(|bytes| std::str::from_utf8(&bytes).is_ok());
+                    .is_some_and(|excerpt| !excerpt.lossy && !excerpt.truncated);
+                if !html {
+                    match self.read_html_snapshot(&attachment, html_limit, html_limit_message) {
+                        Ok(bytes) if std::str::from_utf8(&bytes).is_ok() => html = true,
+                        Ok(_) => {
+                            status = PreviewStatus::InvalidHtml;
+                            message = Some(HTML_UTF8_MESSAGE.into());
+                        }
+                        Err(error) => {
+                            status = PreviewStatus::Unavailable;
+                            message = Some(error.to_string());
+                        }
+                    }
+                    if !html {
+                        text_excerpt = None;
+                    }
+                }
             }
         }
         let text = (status == PreviewStatus::Unsupported && !html && text_excerpt.is_some())

@@ -132,12 +132,18 @@ fn an_html_report_reads_whole_for_the_viewer_and_never_as_media() {
     let latin = workspace
         .import_attachment_bytes("latin", "latin.htm", b"<p>caf\xe9</p>", |_, _| true)
         .unwrap();
-    assert!(
-        !workspace
-            .attachment_preview(&identity, &latin.id)
-            .unwrap()
-            .html
-    );
+    for preview in [
+        workspace.attachment_preview(&identity, &latin.id).unwrap(),
+        workspace
+            .attachment_card_preview(&identity, &latin.id)
+            .unwrap(),
+    ] {
+        assert_eq!(preview.status, PreviewStatus::InvalidHtml);
+        assert!(preview.message.unwrap().contains("UTF-8"));
+        assert!(!preview.html);
+        assert!(preview.text_excerpt.is_none());
+        assert!(preview.text.is_none());
+    }
     assert!(workspace.attachment_html(&identity, &latin.id).is_err());
 
     assert!(

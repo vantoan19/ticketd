@@ -204,6 +204,7 @@ const previewSchema = lazySchema(() =>
       "incomplete",
       "unavailable",
       "too_large",
+      "invalid_html",
       "invalid_archive",
     ]),
     media_type: z

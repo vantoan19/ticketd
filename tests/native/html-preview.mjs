@@ -52,6 +52,7 @@ const commandOptions = { encoding: "utf8", timeout: 15000 };
 const children = [];
 const fixtureNames = [
   "native-report.html",
+  "native-invalid-report.html",
   "native-bundle.zip",
   "native-image.png",
 ];
@@ -133,6 +134,14 @@ function seedFiles(localUrl) {
     }
   });
 </script>`,
+  );
+
+  writeFileSync(
+    path.join(fixtureDirectory, "native-invalid-report.html"),
+    Buffer.concat([
+      Buffer.from("<!doctype html><p>Invalid encoding "),
+      Buffer.of(0xff),
+    ]),
   );
 
   const bundle = path.join(fixtureDirectory, "native-bundle.zip");
@@ -413,6 +422,18 @@ try {
     },
   );
   await capture(browser, "image");
+  await openFile(browser, "native-invalid-report.html");
+  const invalid = await browser.$('section[aria-label="File information"]');
+  await invalid.waitForDisplayed({ timeout: 10000 });
+  assert.match(await invalid.getText(), /not encoded as UTF-8/);
+  await (
+    await invalid.$("button=Export…")
+  ).waitForDisplayed({ timeout: 10000 });
+  assert.equal(
+    await browser.$('section[aria-label="File preview"] iframe').isExisting(),
+    false,
+  );
+  await capture(browser, "invalid-html");
   console.log(
     `${engine} rendered interactive HTML, relative ZIP assets, and passive image media. The shell read its attachments, both report frames lacked Tauri and Wry IPC, and the local origin was refused.`,
   );

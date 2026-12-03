@@ -382,6 +382,8 @@ export function PreviewStage({
         }
       />
     );
+  else if (info?.status === "invalid_html")
+    body = noPreview(info.message ?? "This HTML report couldn’t be previewed.");
   else if (info?.status === "invalid_archive")
     body = noPreview(info.message ?? "This ZIP archive couldn’t be previewed.");
   else if (info?.status === "unsupported" && file?.size_bytes === 0)
