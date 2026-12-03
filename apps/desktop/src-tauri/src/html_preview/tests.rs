@@ -6,7 +6,7 @@ use tokio::{
 use super::{EntryReader, PreviewHost, PreviewSession};
 use ticketd_core::Workspace;
 
-const FIRST: &[u8] = b"<!doctype html><main>First report</main>";
+const FIRST: &[u8] = b"\xEF\xBB\xBF<!-- header -->\n<!DOCTYPE html><main>First report</main>";
 const SECOND: &[u8] = b"<!doctype html><main>Second report</main>";
 
 #[tokio::test]
@@ -45,7 +45,13 @@ async fn an_http_preview_serves_only_its_authorized_report_until_revoked() {
     assert_ne!(one.token, one.nonce);
     let (headers, body) = fetch(&one, "GET", &path(&one.token), "").await;
     assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
-    assert_eq!(body, FIRST);
+    let report = std::str::from_utf8(&body).unwrap();
+    assert!(report.starts_with("\u{feff}<!-- header -->\n<!DOCTYPE html><script>"));
+    assert!(report.contains(&one.nonce));
+    assert!(report.contains("tauri://localhost"));
+    assert!(!report.contains(&two.nonce));
+    assert!(report.ends_with("<main>First report</main>"));
+    let response_length = body.len();
     let headers = headers.to_ascii_lowercase();
     for header in [
         "content-type: text/html; charset=utf-8",
@@ -69,9 +75,12 @@ async fn an_http_preview_serves_only_its_authorized_report_until_revoked() {
 
     let (head, body) = fetch(&one, "HEAD", &path(&one.token), "").await;
     assert!(head.starts_with("HTTP/1.1 200 OK\r\n"));
-    assert!(head.contains(&format!("Content-Length: {}\r\n", FIRST.len())));
+    assert!(head.contains(&format!("Content-Length: {response_length}\r\n")));
     assert!(body.is_empty());
-    assert_eq!(fetch(&two, "GET", &path(&two.token), "").await.1, SECOND);
+    let second = fetch(&two, "GET", &path(&two.token), "").await.1;
+    let second = std::str::from_utf8(&second).unwrap();
+    assert!(second.contains(&two.nonce));
+    assert!(second.ends_with("<main>Second report</main>"));
 
     for target in [
         path(&two.token),

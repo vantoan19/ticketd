@@ -14,6 +14,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { AttachmentPreview } from "./AttachmentPreview";
+import { HtmlStage } from "./HtmlStage";
 import { ShellSlotProvider } from "@/components/ui/list-header";
 import type {
   Attachment,
@@ -664,6 +665,95 @@ test("an HTML report opens an interactive sandbox and revokes it on close", asyn
   expect(invoke).toHaveBeenCalledWith("close_html_preview", {
     token: reportSession.token,
   });
+});
+
+test("an HTML preview opens a clicked link and dismisses the viewer on unhandled Escape", async () => {
+  serveReport();
+  const onClose = vi.fn();
+  render(
+    <AttachmentPreview target={{ id: reportFile.id }} onClose={onClose} />,
+  );
+  const frame = await screen.findByLabelText("Report: E2E report");
+  if (!(frame instanceof HTMLIFrameElement) || !frame.contentWindow)
+    throw new Error("The report frame is unavailable.");
+  const source = frame.contentWindow;
+  Object.defineProperty(navigator, "userActivation", {
+    configurable: true,
+    value: { isActive: true, hasBeenActive: true },
+  });
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+
+  const send = (data: object) => {
+    fireEvent(
+      window,
+      new MessageEvent("message", {
+        data: { ...data, nonce: reportSession.nonce },
+        origin: reportSession.origin,
+        source,
+      }),
+    );
+  };
+
+  try {
+    frame.focus();
+    const url = "https://example.test/preview-reference";
+    send({ type: "open-external", url });
+    expect(invoke).toHaveBeenCalledWith("open_html_preview_link", {
+      token: reportSession.token,
+      url,
+    });
+
+    send({ type: "escape" });
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  } finally {
+    Reflect.deleteProperty(navigator, "userActivation");
+  }
+});
+
+test("an HTML preview offers a retry when the frame never responds", async () => {
+  serveReport();
+  const onRetry = vi.fn();
+  vi.useFakeTimers();
+  try {
+    const stage = (attempt: number) => (
+      <HtmlStage
+        workspace="workspace"
+        file={reportFile}
+        attempt={attempt}
+        onRetry={onRetry}
+      />
+    );
+    const view = renderView(stage(0));
+    await act(async () => {});
+    expect(screen.getByLabelText("Report: E2E report")).toBeTruthy();
+
+    await act(() => vi.advanceTimersByTimeAsync(45_000));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledOnce();
+
+    view.rerender(stage(1));
+    await act(async () => {});
+    const frame = screen.getByLabelText("Report: E2E report");
+    if (!(frame instanceof HTMLIFrameElement) || !frame.contentWindow)
+      throw new Error("The report frame is unavailable.");
+    fireEvent(
+      window,
+      new MessageEvent("message", {
+        data: {
+          type: "location",
+          nonce: reportSession.nonce,
+          path: "index.html",
+        },
+        origin: reportSession.origin,
+        source: frame.contentWindow,
+      }),
+    );
+
+    await act(() => vi.advanceTimersByTimeAsync(45_000));
+    expect(screen.getByLabelText("Report: E2E report")).toBe(frame);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("clicking inside the HTML report leaves keyboard focus in the frame", async () => {

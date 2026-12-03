@@ -560,6 +560,9 @@ export const attachments = {
   async closeHtmlPreview(token: string) {
     await invoke("close_html_preview", { token });
   },
+  async openHtmlPreviewLink(token: string, url: string) {
+    await invoke("open_html_preview_link", { token, url });
+  },
   /** The bytes of a stored PDF, for the viewer to render. One raw binary response. */
   async pdf(workspace: string, id: string): Promise<Uint8Array> {
     return rawBytes(await invoke("attachment_pdf", { workspace, id }), "PDF");
