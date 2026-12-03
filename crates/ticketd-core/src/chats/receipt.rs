@@ -1,5 +1,8 @@
-use rusqlite::{Connection, OptionalExtension, named_params, params};
-use serde::Deserialize;
+use std::path::PathBuf;
+
+use chrono::{SecondsFormat, Utc};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, named_params, params};
+use serde::{Deserialize, Serialize};
 
 use super::{CHAT_AGENT_CHANGES_LIMIT, CHAT_AGENT_EXCERPT_LIMIT, ChatAgentChange, NOW, invalid};
 use crate::Error;
@@ -11,14 +14,16 @@ pub(super) const FEED_HEADS: &str = "json_object(
 
 /// The observed Turn whose receipt is due. Keep this value across storage failures
 /// so a retry uses the first end boundary it could read.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatTurnReceipt {
     turn_id: String,
     end: Option<EndBoundary>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct EndBoundary {
     at: String,
-    feed_heads: String,
+    feed_heads: Option<String>,
 }
 
 impl ChatTurnReceipt {
@@ -28,6 +33,10 @@ impl ChatTurnReceipt {
 
     pub fn turn_id(&self) -> &str {
         &self.turn_id
+    }
+
+    pub fn observed_at(&self) -> Option<&str> {
+        self.end.as_ref().map(|boundary| boundary.at.as_str())
     }
 
     pub(super) fn capture_end(&mut self, connection: &Connection) -> Result<(), Error> {
@@ -49,7 +58,7 @@ impl ChatTurnReceipt {
                 |row| {
                     Ok(EndBoundary {
                         at: row.get(0)?,
-                        feed_heads: row.get(1)?,
+                        feed_heads: Some(row.get(1)?),
                     })
                 },
             )?),
@@ -57,10 +66,36 @@ impl ChatTurnReceipt {
     }
 }
 
+/// Reads Ticket feed heads at a live Turn boundary without waiting for a write
+/// checkout. The shared file lock prevents reading across a Workspace replacement.
+#[derive(Clone)]
+pub struct ChatReceiptReader(pub(crate) PathBuf);
+
+impl ChatReceiptReader {
+    pub fn capture(&self, turn_id: String) -> ChatTurnReceipt {
+        let at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+        let feed_heads = self.read_heads().ok();
+        ChatTurnReceipt {
+            turn_id,
+            end: Some(EndBoundary { at, feed_heads }),
+        }
+    }
+
+    fn read_heads(&self) -> Result<String, Error> {
+        let lock = std::fs::File::open(crate::backup::lock_path(&self.0))?;
+        fs2::FileExt::try_lock_shared(&lock)?;
+        let connection = Connection::open_with_flags(&self.0, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        connection.busy_timeout(std::time::Duration::ZERO)?;
+        Ok(connection.query_row(&format!("SELECT {FEED_HEADS}"), [], |row| row.get(0))?)
+    }
+}
+
 pub(super) enum Boundary<'a> {
     Submission(&'a str),
     Start(&'a str),
     End(&'a str),
+    UnavailableStart(&'a str),
+    UnavailableEnd(&'a str),
 }
 
 impl Boundary<'_> {
@@ -69,6 +104,8 @@ impl Boundary<'_> {
             Self::Submission(id) => (SUBMISSION_KEY, id),
             Self::Start(id) => ("turn-start:", id),
             Self::End(id) => ("turn-end:", id),
+            Self::UnavailableStart(id) => ("turn-start-unavailable:", id),
+            Self::UnavailableEnd(id) => ("turn-end-unavailable:", id),
         };
         format!("{prefix}{id}").into_bytes()
     }
@@ -103,7 +140,23 @@ pub(super) fn record_turn_boundary<'a>(
     let matching = |receipt: &&mut ChatTurnReceipt| matches!(boundary, Boundary::Start(id) | Boundary::End(id) if id == receipt.turn_id);
     if let Some(receipt) = pending.filter(matching) {
         let end = ChatTurnReceipt::end_boundary(&mut receipt.end, connection)?;
-        save_boundary(connection, chat_id, boundary, Some(&end.feed_heads))?;
+        if let Some(heads) = &end.feed_heads {
+            save_boundary(connection, chat_id, boundary, Some(heads))?;
+        } else {
+            // Keep unavailable evidence separate so older readers can still read
+            // the same Workspace format using their legacy timestamp fallback.
+            let unavailable = match boundary {
+                Boundary::Start(id) => Boundary::UnavailableStart(id),
+                Boundary::End(id) => Boundary::UnavailableEnd(id),
+                other => other,
+            };
+            save_boundary(
+                connection,
+                chat_id,
+                unavailable,
+                Some(r#"{"history":0,"activities":0}"#),
+            )?;
+        }
         return Ok(Some(&end.at));
     }
     record_boundary(connection, chat_id, boundary)?;
@@ -126,19 +179,30 @@ fn save_boundary(
     Ok(())
 }
 
-fn read_boundary(
+fn boundary_payload(
     connection: &Connection,
     chat_id: &str,
     boundary: Boundary<'_>,
-) -> Result<Option<FeedHeads>, Error> {
-    let payload: Option<String> = connection
+) -> Result<Option<String>, Error> {
+    let payload = connection
         .query_row(
             "SELECT history_number FROM chat_record_writes WHERE activity_id = ?1 AND chat_id = ?2",
             params![boundary.key(), chat_id],
             |row| row.get(0),
         )
         .optional()?;
-    decode_boundary(payload.as_deref())
+    Ok(payload)
+}
+
+pub(super) fn incomplete(
+    connection: &Connection,
+    chat_id: &str,
+    turn_id: &str,
+) -> Result<bool, Error> {
+    Ok(
+        boundary_payload(connection, chat_id, Boundary::UnavailableStart(turn_id))?.is_some()
+            || boundary_payload(connection, chat_id, Boundary::UnavailableEnd(turn_id))?.is_some(),
+    )
 }
 
 fn decode_boundary(payload: Option<&str>) -> Result<Option<FeedHeads>, Error> {
@@ -216,8 +280,12 @@ pub(super) fn read_changes(
     }
 
     let mut attributed_start = observed_start.clone();
-    let mut start = read_boundary(connection, chat_id, Boundary::Start(turn_id))?;
-    let end = read_boundary(connection, chat_id, Boundary::End(turn_id))?;
+    let start_payload = boundary_payload(connection, chat_id, Boundary::Start(turn_id))?;
+    let end_payload = boundary_payload(connection, chat_id, Boundary::End(turn_id))?;
+    let mut start = decode_boundary(start_payload.as_deref())?;
+    let end = decode_boundary(end_payload.as_deref())?;
+    let missing_end = end_payload.is_none()
+        && boundary_payload(connection, chat_id, Boundary::UnavailableEnd(turn_id))?.is_some();
     let mut submissions = connection.prepare(
         "SELECT a.recorded_at, w.history_number
          FROM chat_messages m JOIN chat_submission_attempts a ON a.message_id = m.id
@@ -266,9 +334,9 @@ pub(super) fn read_changes(
          )
          SELECT kind, reference, title, from_value, to_value FROM changes
          WHERE (writer = :chat_id AND (:ordered_start OR at >= :attributed_start)
-             AND (:ordered_end OR :ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT ordered_writer)))
+             AND (:ordered_end OR :ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT ordered_writer AND NOT :missing_end)))
             OR (writer IS NULL AND agent = :harness AND at >= :observed_start
-             AND (:ended_at IS NULL OR at <= :ended_at) AND NOT EXISTS (
+             AND (:ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT :missing_end)) AND NOT EXISTS (
                  SELECT 1 FROM chat_turns o JOIN chats oc ON oc.id = o.chat_id
                  WHERE oc.harness = :harness AND o.chat_id <> :chat_id AND o.started_at <= at
                    AND (o.ended_at IS NULL OR o.ended_at >= at)))
@@ -284,6 +352,7 @@ pub(super) fn read_changes(
                 ":ended_at": ended_at,
                 ":ordered_start": ordered_start,
                 ":ordered_end": ordered_end,
+                ":missing_end": missing_end,
                 ":history_start": start.history,
                 ":history_end": end.history,
                 ":activities_start": start.activities,

@@ -236,14 +236,15 @@ pub use chats::{
     ChatHistoryPage, ChatInputChange, ChatInputReceipt, ChatInputStanding, ChatInteraction,
     ChatInteractionKind, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatLinkedRecord,
     ChatListFilter, ChatMessage, ChatMessageNote, ChatMessageNoteKind, ChatNotice, ChatObservation,
-    ChatOwner, ChatPlannedWrite, ChatPlannedWriteKind, ChatQueueEdit, ChatRecord, ChatRole,
-    ChatSession, ChatSessionOrigin, ChatSnapshot, ChatStartPicks, ChatSubAgent, ChatSubAgentRun,
-    ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionAttempt, ChatSubmissionIntent,
-    ChatSummary, ChatTool, ChatToolState, ChatTurn, ChatTurnOrigin, ChatTurnReceipt,
-    ChatTurnStarter, ChatTurnState, ChatWorkflowGuide, ChatWorkflowGuideStatus, ChatWriteCredit,
-    FolderChat, NewChat, PreparedChatInput, ReviewHandoff, ReviewHandoffUnavailable,
-    TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker,
-    TicketWriteCredits, TicketWritingAgent, sub_agent_title,
+    ChatObservationBatch, ChatOwner, ChatPlannedWrite, ChatPlannedWriteKind, ChatQueueEdit,
+    ChatReceiptReader, ChatRecord, ChatRole, ChatRuntimeLoss, ChatSession, ChatSessionOrigin,
+    ChatSnapshot, ChatStartPicks, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState,
+    ChatSubAgentStopper, ChatSubmissionAttempt, ChatSubmissionIntent, ChatSummary, ChatTool,
+    ChatToolState, ChatTurn, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState,
+    ChatWorkflowGuide, ChatWorkflowGuideStatus, ChatWriteCredit, FolderChat, NewChat,
+    PreparedChatInput, ReviewHandoff, ReviewHandoffUnavailable, TicketWorkAction,
+    TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker, TicketWriteCredits,
+    TicketWritingAgent, sub_agent_title,
 };
 pub use events::{AUTOMATION_RUN_ID_VARIABLE, WorkspaceActor, WorkspaceEvent, WorkspaceEventType};
 pub use history::{HistoryEntry, Status};

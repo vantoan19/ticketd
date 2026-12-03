@@ -11,7 +11,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use ticketd_chat_host::records::{FILES_RECORD_NAME, PLAN_RECORD_NAME, REASONING_RECORD_NAME};
-use ticketd_chat_host::testing::{FakeAdapter, SubmitReply, Written};
+use ticketd_chat_host::testing::{FakeAdapter, SubmitReply, Written, chat_host_with_pending_bytes};
 use ticketd_chat_host::{
     AGENT_CHANGES_RECORD_NAME, Activity, ApprovalDecision, ApprovalOption, CONTEXT_RECORD_NAME,
     Capabilities, Capability, ChatHost, ChatProblem, ChatUpdate, CloseOutcome,
@@ -319,6 +319,303 @@ fn text_delta(text: &str) -> EventKind {
 
 fn approve(decision: ApprovalDecision) -> InteractionAnswer {
     InteractionAnswer::Approval(decision)
+}
+
+async fn eventually(check: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !check() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the Chat did not reach the expected state");
+}
+
+fn checkout_gate(f: &mut Fixture) -> (Arc<AtomicBool>, Arc<AtomicUsize>) {
+    let path = f.path.clone();
+    let locked = Arc::new(AtomicBool::new(false));
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let gate = locked.clone();
+    let retries = attempts.clone();
+    f.host = ChatHost::new(
+        Arc::new(move || {
+            if gate.load(Ordering::SeqCst) {
+                retries.fetch_add(1, Ordering::SeqCst);
+                return Err(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                    None,
+                )
+                .into());
+            }
+            WorkspaceSession::for_file(&path)?.workspace()
+        }),
+        vec![Arc::new(f.fake.clone())],
+    )
+    .unwrap();
+    (locked, attempts)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_live_chat_drains_ordered_history_and_sends_its_queue_after_a_long_workspace_lock() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    f.queue("next").await;
+    f.wait_for_submissions(1).await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
+    let (_, mut view) = f.host.attach(&f.chat.id).await.unwrap();
+    assert_eq!(f.turns()[0].state, ChatTurnState::Active);
+
+    let writer = rusqlite::Connection::open(&f.path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let locked_at = tokio::time::Instant::now();
+    f.emit(text_delta("Checking the build.")).await;
+    f.emit(EventKind::ToolUpdated {
+        turn: turn_1(),
+        item: NativeItemId::new("build"),
+        title: "Build check".into(),
+        status: ToolStatus::Succeeded,
+        output: Some("Passed".into()),
+        detail: None,
+    })
+    .await;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !matches!(view.next().await.unwrap(), ChatUpdate::Text { delta, .. } if delta == "Checking the build.") {}
+    })
+    .await
+    .expect("live text should reach the view before the write lock clears");
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !matches!(view.next().await.unwrap(), ChatUpdate::Preview(items) if items.iter().any(|item| matches!(item, ChatItem::Tool(tool) if tool.output.as_deref() == Some("Passed")))) {}
+    })
+    .await
+    .expect("the Step result should reach the view before the write lock clears");
+    let (reopened, _) = f.host.attach(&f.chat.id).await.unwrap();
+    assert!(reopened.snapshot.items.iter().any(|item| matches!(
+        item, ChatItem::Message(message) if message.text == "Checking the build."
+    )));
+    assert!(reopened.snapshot.items.iter().any(|item| matches!(
+        item, ChatItem::Tool(tool) if tool.output.as_deref() == Some("Passed")
+    )));
+    let interaction = tokio::time::timeout(Duration::from_secs(2), f.request_approval())
+        .await
+        .expect("the live Harness should keep reporting requests under the write lock");
+    f.host
+        .respond(&f.chat.id, &interaction, approve(ApprovalDecision::Allow))
+        .await
+        .unwrap();
+    f.emit(EventKind::MessageCompleted {
+        turn: turn_1(),
+        item: NativeItemId::new("final"),
+        text: "The build passed.".into(),
+    })
+    .await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    tokio::time::sleep_until(locked_at + Duration::from_secs(32)).await;
+    let live = &f.host.live()[&f.chat.id];
+    assert!(live.running);
+    assert!(live.saving);
+    assert!(live.problem.is_none());
+    assert_eq!(f.turns()[0].state, ChatTurnState::Active);
+    assert_eq!(f.submits().len(), 1);
+
+    writer.execute_batch("COMMIT").unwrap();
+    f.wait_for_submissions(2).await;
+    assert_eq!(f.turns()[0].state, ChatTurnState::Completed);
+    let history: Vec<_> = f
+        .items()
+        .into_iter()
+        .filter_map(|item| match item {
+            ChatItem::Message(message) if message.role == ChatRole::Assistant => Some(message.text),
+            ChatItem::Tool(tool) if tool.name == "Build check" => tool.output,
+            ChatItem::Interaction(interaction) => Some(format!("{:?}", interaction.state)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        history,
+        [
+            "Checking the build.",
+            "Passed",
+            "Answered",
+            "The build passed."
+        ]
+    );
+    assert_eq!(f.submits().len(), 2);
+    assert_eq!(f.submits()[1].text, "next");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_reaches_the_live_harness_while_workspace_checkout_waits() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let (locked, attempts) = checkout_gate(&mut f);
+    f.send("first").await;
+    f.queue("keep queued").await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
+
+    let writer = rusqlite::Connection::open(&f.path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    locked.store(true, Ordering::SeqCst);
+    f.emit(text_delta("Before Stop.")).await;
+    eventually(|| attempts.load(Ordering::SeqCst) > 0).await;
+    tokio::time::timeout(Duration::from_secs(2), f.host.stop(&f.chat.id))
+        .await
+        .expect("Stop should reach the running Harness before checkout succeeds")
+        .unwrap();
+    eventually(|| {
+        f.fake.written().iter().any(|written| {
+        matches!(written, Written::Interrupt(request) if request.expected_turn == turn_1())
+    })
+    })
+    .await;
+    assert!(f.host.live()[&f.chat.id].stop.is_some());
+    f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
+    assert_eq!(f.submits().len(), 1);
+    assert_eq!(f.turns()[0].state, ChatTurnState::Active);
+
+    locked.store(false, Ordering::SeqCst);
+    writer.execute_batch("COMMIT").unwrap();
+    eventually(|| f.turns()[0].state == ChatTurnState::Interrupted).await;
+    assert_eq!(f.queued(), ["keep queued"]);
+    assert!(f.core().chat(&f.chat.id).unwrap().queue_paused);
+    assert_eq!(f.submits().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_delayed_turn_receipt_excludes_later_writes_even_if_the_cutoff_was_unavailable() {
+    use ticketd_core::ChatAgentChange;
+
+    for missing in [false, true] {
+        let mut f = Fixture::new(FakeAdapter::codex());
+        let (locked, _) = checkout_gate(&mut f);
+        let ticket = f.core().create_ticket("Reset email").unwrap();
+        f.send("Update the ticket").await;
+        eventually(|| {
+            f.turns()
+                .first()
+                .is_some_and(|turn| turn.state == ChatTurnState::Active)
+        })
+        .await;
+        {
+            let mut writer = f.core();
+            writer.act_for_chat(&f.chat.id).unwrap();
+            writer
+                .add_activity(&ticket.reference, "Before the end", Some("codex"))
+                .unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+
+        locked.store(true, Ordering::SeqCst);
+        let exclusive = if missing {
+            let lock_path = f.path.with_extension("sqlite3.lock");
+            let file = std::fs::File::options()
+                .read(true)
+                .write(true)
+                .open(lock_path)
+                .unwrap();
+            // The fixture releases each Workspace use before the next event.
+            eventually(|| file.try_lock().is_ok()).await;
+            Some(file)
+        } else {
+            None
+        };
+        f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+        eventually(|| {
+            let live = &f.host.live()[&f.chat.id];
+            live.activity == Activity::Idle && live.saving
+        })
+        .await;
+        drop(exclusive);
+        {
+            let mut writer = f.core();
+            writer.act_for_chat(&f.chat.id).unwrap();
+            writer
+                .add_activity(&ticket.reference, "After the end", Some("codex"))
+                .unwrap();
+        }
+        locked.store(false, Ordering::SeqCst);
+        eventually(|| f.turns()[0].state == ChatTurnState::Completed).await;
+        let record = f
+            .core()
+            .chat_latest_tool_input(&f.chat.id, AGENT_CHANGES_RECORD_NAME)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Vec<ChatAgentChange>>(&record).unwrap(),
+            [ChatAgentChange::Update {
+                reference: ticket.reference,
+                excerpt: "Before the end".into()
+            }],
+        );
+        assert_eq!(
+            f.items().iter().any(|item| matches!(item, ChatItem::Notice(notice) if notice.text.contains("Ticket attribution") && notice.text.contains("incomplete"))),
+            missing,
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_full_pending_store_reports_the_failure_and_preserves_accepted_history_and_queue() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let path = f.path.clone();
+    f.host = chat_host_with_pending_bytes(
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        vec![Arc::new(f.fake.clone())],
+        4 * 1024,
+    )
+    .unwrap();
+    f.send("first").await;
+    f.queue("keep queued").await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
+    let writer = rusqlite::Connection::open(&f.path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    for (id, title, output) in [
+        ("first", "Accepted Step", "saved output".to_owned()),
+        ("too-large", "Unaccepted Step", "x".repeat(4 * 1024)),
+    ] {
+        f.emit(EventKind::ToolUpdated {
+            turn: turn_1(),
+            item: NativeItemId::new(id),
+            title: title.to_owned(),
+            status: ToolStatus::Succeeded,
+            output: Some(output),
+            detail: None,
+        })
+        .await;
+    }
+    eventually(|| {
+        matches!(
+            &f.host.live()[&f.chat.id].problem,
+            Some(ChatProblem::StorageFailed { detail }) if detail.contains("local limit")
+        )
+    })
+    .await;
+    assert_eq!(f.submits().len(), 1);
+
+    writer.execute_batch("COMMIT").unwrap();
+    eventually(|| !f.host.live()[&f.chat.id].saving).await;
+    assert!(f.items().iter().any(|item| matches!(
+        item, ChatItem::Tool(tool) if tool.name == "Accepted Step"
+    )));
+    assert!(!f.items().iter().any(|item| matches!(
+        item, ChatItem::Tool(tool) if tool.name == "Unaccepted Step"
+    )));
+    assert_eq!(f.queued(), ["keep queued"]);
+    assert_eq!(f.submits().len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -790,6 +1087,11 @@ async fn only_the_first_of_two_answers_reaches_the_harness() {
     assert_eq!(responses, [approve(ApprovalDecision::Deny)]);
     // The second answer is refused by the host itself, not left for the harness to refuse.
     assert_eq!(f.fake.respond_calls(), 1);
+    eventually(|| f.items().iter().any(|item| matches!(
+        item,
+        ChatItem::Interaction(request) if request.id == interaction && request.state == ChatInteractionState::Answered
+    )))
+    .await;
     let stored = f.items().into_iter().find_map(|item| match item {
         ChatItem::Interaction(interaction) => Some(interaction),
         _ => None,
@@ -1633,10 +1935,11 @@ async fn a_workspace_lock_while_opening_storage_does_not_interrupt_the_turn() {
     assert_eq!(f.live().await.problem, None);
     assert_eq!(f.turns()[0].state, ChatTurnState::Active);
     assert_eq!(f.fake.written().len(), 1);
-    assert!(f.items().iter().any(|item| matches!(
+    eventually(|| f.items().iter().any(|item| matches!(
         item,
         ChatItem::Message(message) if message.role == ChatRole::Assistant && message.text == "response"
-    )));
+    )))
+    .await;
 
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
     assert_eq!(f.turns()[0].state, ChatTurnState::Completed);

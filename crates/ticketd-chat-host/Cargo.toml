@@ -29,4 +29,4 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 ticketd-core = { workspace = true, features = ["test-device-code"] }
 # Tests read what reaches the log folder, as the logging standard says.
 ticketd-diagnostics.workspace = true
-tokio = { version = "1", features = ["macros", "rt", "test-util"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }

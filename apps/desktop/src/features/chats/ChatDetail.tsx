@@ -1015,6 +1015,11 @@ function Conversation({
         </div>
         <div className="chat-dock">
           {notice && <p className="chat-line chat-note">{notice}</p>}
+          {chat.saving_history && !failure && (
+            <p className="chat-line chat-note" role="status">
+              Waiting to save Chat history…
+            </p>
+          )}
           <div className="sr-only" aria-live="polite">
             {pending[0]
               ? requestLabel(
