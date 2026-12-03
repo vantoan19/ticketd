@@ -299,17 +299,17 @@ test("the actions menu captions the update and orders the available actions", as
       .getAttribute("data-variant"),
   ).toBe("destructive");
   expect(
-    within(menu).getByText(
-      "ticketd context T-KQ1 --relationships --activities --evidence",
-    ),
-  ).toBeTruthy();
-  expect(
-    within(menu).getByText("Updates and approvals reach your Inbox"),
-  ).toBeTruthy();
-  await within(menu).findByRole("menuitemcheckbox", {
+    within(menu)
+      .getByRole("menuitem", { name: "Copy for an agent" })
+      .getAttribute("aria-description"),
+  ).toBe("ticketd context T-KQ1 --relationships --activities --evidence");
+  const follow = await within(menu).findByRole("menuitemcheckbox", {
     name: "Follow",
     checked: true,
   });
+  expect(follow.getAttribute("aria-description")).toBe(
+    "Updates and approvals reach your Inbox",
+  );
 });
 
 test("Follow offers its failed write again when the workspace unlocks", async () => {

@@ -19,6 +19,12 @@
   min-height: 24px;
   gap: 4px;
 }
+.ticket-report-review-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-end: 4px;
+}
 
 .ticket-report-meta {
   margin-inline-start: auto;

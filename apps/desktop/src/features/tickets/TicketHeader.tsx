@@ -458,20 +458,13 @@ export function TicketHeader({
                         Copy as Markdown
                       </DropdownMenuItem>
                       <DropdownMenuItem
-                        className="items-start"
-                        aria-label="Copy for an agent"
                         aria-description={agentCommand}
                         onSelect={() =>
                           void copyFromMenu("Context command", agentCommand)
                         }
                       >
                         <Terminal aria-hidden="true" />
-                        <span className="flex min-w-0 flex-col">
-                          Copy for an agent
-                          <span className="wrap-anywhere font-mono text-xs/4 text-muted-foreground">
-                            {agentCommand}
-                          </span>
-                        </span>
+                        Copy for an agent
                       </DropdownMenuItem>
                     </DropdownMenuGroup>
                     <DropdownMenuSeparator />
@@ -481,7 +474,6 @@ export function TicketHeader({
                           {!ticket.trashed && (
                             <>
                               <DropdownMenuCheckboxItem
-                                className="items-start"
                                 aria-label="Follow"
                                 aria-keyshortcuts={ariaKeyShortcuts(
                                   "ticket-follow",
@@ -493,12 +485,7 @@ export function TicketHeader({
                                 onCheckedChange={() => void follow.toggle()}
                               >
                                 <Eye aria-hidden="true" />
-                                <span className="flex min-w-0 flex-col">
-                                  Follow
-                                  <span className="text-xs/4 text-muted-foreground">
-                                    Updates and approvals reach your Inbox
-                                  </span>
-                                </span>
+                                Follow
                                 <DropdownMenuShortcut>
                                   {shortcutLabel("ticket-follow")}
                                 </DropdownMenuShortcut>

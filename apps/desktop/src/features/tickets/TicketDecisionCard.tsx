@@ -718,6 +718,12 @@ function TicketReport({
       ? "Update"
       : "You");
   const state = review ? "Ready for review" : "Latest update";
+  const reviewWithoutReport = review && !update;
+  const reportNotice = loading
+    ? "Loading update…"
+    : review
+      ? "No report yet"
+      : "No update yet";
   return (
     <>
       <div className="ticket-decision-byline ticket-report-byline">
@@ -734,7 +740,19 @@ function TicketReport({
             {newUpdate && <NewUpdateDot />}
           </>
         )}
-        <h3 className="ticket-report-state ms-auto">{state}</h3>
+        <h3
+          className={
+            reviewWithoutReport
+              ? "ticket-report-review-heading"
+              : "ticket-report-state ms-auto"
+          }
+        >
+          {reviewWithoutReport && <StatusDot tone="attention" />}
+          {state}
+        </h3>
+        {reviewWithoutReport && !failure && (
+          <span className="ticket-report-state">{reportNotice}</span>
+        )}
       </div>
       {failure && (
         <FailureState size="inline" failure={failure} onRetry={retry} />
@@ -758,15 +776,8 @@ function TicketReport({
           )}
         </div>
       ) : (
-        !failure && (
-          <p className="ticket-decision-byline">
-            {loading
-              ? "Loading update…"
-              : review
-                ? "No report yet"
-                : "No update yet"}
-          </p>
-        )
+        !reviewWithoutReport &&
+        !failure && <p className="ticket-decision-byline">{reportNotice}</p>
       )}
       <TicketReviewProof
         onEvidence={onEvidence}
