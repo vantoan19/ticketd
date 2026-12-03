@@ -5594,8 +5594,8 @@ mod tests {
                 direct_run,
             ],
         );
-        let input = ChatMessage {
-            role: ChatRole::User,
+        let input = ticketd_core::ChatMessage {
+            role: ticketd_core::ChatRole::User,
             turn_id: None,
             native_sub_agent_run_id: Some("native-direct".to_owned()),
             ..said_by("a", "msg", 29, "Check again.")
