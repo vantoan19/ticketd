@@ -17,8 +17,18 @@ const htmlPreviewSessionSchema = lazySchema(() =>
       pages: z.array(z.string()),
     })
     .refine(({ url, origin, token }) => {
-      return url.startsWith(`${origin}/p/${token}/`);
-    }),
+      const prefix = `/p/${token}/`;
+      if (!url.startsWith(origin + prefix)) return false;
+      try {
+        const { pathname } = new URL(url);
+        return (
+          pathname.startsWith(prefix) &&
+          decodeURIComponent(pathname.slice(prefix.length)).length > 0
+        );
+      } catch {
+        return false;
+      }
+    }, "Invalid HTML preview session URL"),
 );
 export type HtmlPreviewSession = z.infer<typeof htmlPreviewSessionSchema>;
 

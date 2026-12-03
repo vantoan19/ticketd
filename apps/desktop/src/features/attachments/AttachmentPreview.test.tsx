@@ -826,20 +826,26 @@ function reportMessage(
 
 test.each([
   {
-    format: "standalone",
+    destination: "a standalone virtual URL",
+    pages: [],
+    lastPage: "index.html",
+    virtualPath: "virtual/dashboard",
+  },
+  {
+    destination: "a standalone location with no session path",
     pages: [],
     lastPage: "index.html",
     virtualPath: undefined,
   },
   {
-    format: "ZIP",
+    destination: "a ZIP virtual URL",
     pages: ["index.html", "boards/overview.html"],
     lastPage: "boards/overview.html",
     virtualPath: "virtual/dashboard",
   },
 ])(
-  "a $format preview stays open at an authored virtual URL and reloads its last readable page",
-  async ({ format, pages, lastPage, virtualPath }) => {
+  "an HTML preview at $destination stays open and reloads its last readable page",
+  async ({ pages, lastPage, virtualPath }) => {
     const initial = { ...reportSession, pages };
     const refreshed = nextReportSession(initial);
     serveReport(
@@ -857,7 +863,7 @@ test.each([
       );
       await act(async () => {});
       const frame = screen.getByLabelText("Report: E2E report");
-      if (format === "ZIP")
+      if (pages.length)
         reportMessage(frame, { type: "location", path: lastPage }, initial);
       fireEvent.load(frame);
       reportMessage(
@@ -872,7 +878,7 @@ test.each([
 
       await act(() => vi.advanceTimersByTimeAsync(45_000));
       expect(screen.getByLabelText("Report: E2E report")).toBe(frame);
-      if (format === "ZIP")
+      if (pages.length)
         expect(
           screen.getByRole("button", { name: `Page: ${lastPage}` }),
         ).toBeTruthy();
