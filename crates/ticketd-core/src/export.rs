@@ -241,6 +241,14 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
         "a change feed the interface polls, not content",
     ),
     (
+        "chat_observation_receipts",
+        "device-local receipts for replaying accepted Chat observations",
+    ),
+    (
+        "chat_workspace_generation",
+        "device-local identity for the independent Chat journal",
+    ),
+    (
         "chat_record_writes",
         "bookkeeping for crediting CLI writes to Chat Turns and sub-agents",
     ),

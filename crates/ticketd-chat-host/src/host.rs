@@ -14,6 +14,7 @@ use ticketd_core::{
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, broadcast, mpsc, oneshot, watch};
 use tokio::time::{Instant, timeout};
 
+use crate::StopReason;
 use crate::supervisor::{Command, Reply, Supervisor, bounded_close};
 use crate::unattended::{UnattendedChat, set_aside_first_message};
 use crate::usage_cache::{HarnessUsageUpdate, UsageCache};
@@ -22,7 +23,6 @@ use crate::{
     HarnessUsage, Inspection, InteractionAnswer, InteractionKind, Problem, ProblemKind, SettingKey,
     SettingOutcome, StartSettings, SteeringBehavior, Subscription,
 };
-use crate::{StopReason, TurnEnding};
 
 /// Provisional bounds, to be measured in #267.
 pub const TEXT_UPDATE_INTERVAL: Duration = Duration::from_millis(100);
@@ -644,7 +644,7 @@ impl HostLifecycle {
 
 impl ChatHost {
     /// Starts the host. Stored state from an earlier process has no runtime behind it,
-    /// so it is reconciled as lost contact before anything runs.
+    /// so accepted history is replayed before reconciling lost contact.
     pub fn new(
         open_workspace: WorkspaceOpener,
         adapters: Vec<Arc<dyn HarnessAdapter>>,
@@ -658,12 +658,29 @@ impl ChatHost {
         adapters: Vec<Arc<dyn HarnessAdapter>>,
         context: Option<ContextSource>,
     ) -> Result<Self, HostError> {
-        Self::with_observation_store(
+        Self::with_durable_store(
             open_workspace,
             adapters,
             context,
-            Box::new(crate::persistence::MemoryStore::default()),
+            crate::persistence::MAX_PENDING_BYTES,
+            None,
         )
+    }
+
+    pub(crate) fn with_durable_store(
+        open_workspace: WorkspaceOpener,
+        adapters: Vec<Arc<dyn HarnessAdapter>>,
+        context: Option<ContextSource>,
+        max_bytes: usize,
+        before_cleanup: Option<crate::persistence::BeforeCleanup>,
+    ) -> Result<Self, HostError> {
+        let mut workspace = open_workspace()?;
+        let store = Box::new(crate::persistence::DurableStore::open(
+            &workspace,
+            max_bytes,
+            before_cleanup,
+        )?);
+        Self::start(open_workspace, adapters, context, &mut workspace, store)
     }
 
     pub(crate) fn with_observation_store(
@@ -672,14 +689,19 @@ impl ChatHost {
         context: Option<ContextSource>,
         store: Box<dyn crate::persistence::PendingStore>,
     ) -> Result<Self, HostError> {
-        let restarted = TurnEnding::ContactLost(Some("ticketd was restarted".to_owned()));
         let mut workspace = open_workspace()?;
-        workspace.mark_chat_contact_lost(
-            None,
-            &restarted.detail().unwrap_or_default(),
-            &restarted.key(),
-        )?;
+        Self::start(open_workspace, adapters, context, &mut workspace, store)
+    }
+
+    fn start(
+        open_workspace: WorkspaceOpener,
+        adapters: Vec<Arc<dyn HarnessAdapter>>,
+        context: Option<ContextSource>,
+        workspace: &mut WorkspaceGuard,
+        mut store: Box<dyn crate::persistence::PendingStore>,
+    ) -> Result<Self, HostError> {
         let lifecycle = Arc::new(HostLifecycle::default());
+        crate::persistence::replay_before_reconciliation(workspace, store.as_mut(), &lifecycle)?;
         let persistence = crate::persistence::Persistence::new(
             open_workspace.clone(),
             lifecycle.clone(),
@@ -1575,12 +1597,33 @@ impl ChatHost {
         Ok(())
     }
 
+    /// External replacement can leave this host alive at the same path. Before routing
+    /// to the replacement, detach supervisors and recover its own generation.
+    fn refresh_journal_workspace(&self) -> Result<(), HostError> {
+        if !self.inner.persistence.needs_rebind()? {
+            return Ok(());
+        }
+        let mut chats = self.chats();
+        self.serving()?;
+        if self.inner.persistence.needs_rebind()? {
+            let mut workspace = self.workspace()?;
+            self.inner
+                .lifecycle
+                .workspace_generation
+                .fetch_add(1, Ordering::SeqCst);
+            chats.clear();
+            self.inner.persistence.resume_on_workspace(&mut workspace)?;
+        }
+        Ok(())
+    }
+
     fn sender_for(
         &self,
         chat_id: &str,
         after_take_over: bool,
     ) -> Result<mpsc::Sender<Command>, HostError> {
         self.serving()?;
+        self.refresh_journal_workspace()?;
         {
             let chats = self.chats();
             self.serving()?;
@@ -1629,6 +1672,7 @@ impl ChatHost {
         chat_id: &str,
     ) -> Result<Option<mpsc::Sender<Command>>, HostError> {
         self.serving()?;
+        self.refresh_journal_workspace()?;
         let workspace_generation = self.inner.lifecycle.workspace_generation();
         let chat = (self.inner.open_workspace)()?.chat(chat_id)?;
         let adapter = self.inner.adapters.get(chat.harness.as_str()).cloned();
