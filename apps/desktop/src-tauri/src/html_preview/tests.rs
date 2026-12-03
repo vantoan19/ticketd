@@ -291,7 +291,10 @@ async fn unreadable_zip_pages_get_recovery_documents_under_a_live_capability() {
     }
     let (headers, body) = fetch(&session, "GET", &path("readable.html"), "").await;
     assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
-    assert!(body.ends_with(SECOND));
+    let body = std::str::from_utf8(&body).unwrap();
+    assert!(body.starts_with("<!doctype html><script>"));
+    assert!(body.contains(&session.nonce));
+    assert!(body.ends_with("<main>Second report</main>"));
     let (headers, body) = fetch(&session, "GET", &path("absent.html"), "").await;
     assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
     assert!(body.is_empty());
