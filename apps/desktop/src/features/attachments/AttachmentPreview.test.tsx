@@ -1262,6 +1262,79 @@ test.each([
   },
 );
 
+test.each([false, true])(
+  "HTML Fit keeps a cooldown invalidation pending until it can run or the page changes (%s)",
+  async (changePage) => {
+    const next = "second.html";
+    const session = { ...reportSession, pages: ["index.html", next] };
+    serveReport(() => session);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
+    vi.useFakeTimers();
+    try {
+      renderView(
+        <HtmlStage
+          workspace="workspace"
+          file={reportFile}
+          attempt={0}
+          onRetry={vi.fn()}
+        />,
+      );
+      await act(async () => {});
+      const frame = screen.getByLabelText("Report: E2E report");
+      const metrics = (
+        width: number,
+        viewportWidth: number,
+        shrinkRevision: number,
+      ) =>
+        reportMessage(
+          frame,
+          {
+            type: "metrics",
+            width,
+            height: 900,
+            viewportWidth,
+            clientWidth: viewportWidth,
+            shrinkRevision,
+          },
+          session,
+        );
+      reportMessage(frame, { type: "location", path: "index.html" }, session);
+      metrics(1680, 1168, 0);
+      metrics(1680, 1680, 0);
+      metrics(1680, 1680, 1);
+      expect(frame.style.width).toBe("1168px");
+      metrics(1680, 1168, 1);
+      metrics(1680, 1680, 1);
+
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      metrics(1680, 1680, 2);
+      expect(frame.style.width).toBe("1680px");
+      if (changePage) {
+        reportMessage(
+          frame,
+          { type: "location", path: next, documentId: "f".repeat(32) },
+          session,
+        );
+        metrics(1400, 1168, 0);
+        metrics(1400, 1400, 0);
+      }
+      await act(() => vi.advanceTimersByTimeAsync(149));
+      expect(frame.style.width).toBe(changePage ? "1400px" : "1680px");
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(frame.style.width).toBe(changePage ? "1400px" : "1168px");
+      if (!changePage) {
+        metrics(1168, 1168, 2);
+        expect(
+          screen.getByRole("button", { name: "Actual size (100%)" })
+            .textContent,
+        ).toBe("100%");
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 test("the ZIP picker follows links and selects encoded paths by keyboard", async () => {
   vi.stubGlobal(
     "ResizeObserver",

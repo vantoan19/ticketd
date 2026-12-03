@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -228,8 +229,14 @@ function HtmlReport({
   const lastRemeasure = useRef(-Infinity);
   const [available, setAvailable] = useState({ width: 0, height: 0 });
   const [boardWidth, setBoardWidth] = useState<number | null>(null);
+  const [remeasurePending, setRemeasurePending] = useState(false);
   const [measuringNaturalWidth, setMeasuringNaturalWidth] = useState(false);
   const [manualZoom, setManualZoom] = useState<number | null>(null);
+  const startRemeasure = useCallback(() => {
+    lastRemeasure.current = performance.now();
+    setRemeasurePending(false);
+    setMeasuringNaturalWidth(true);
+  }, []);
   useEffect(() => {
     if (!measuringNaturalWidth) return;
     const timer = window.setTimeout(
@@ -258,6 +265,17 @@ function HtmlReport({
     return () => observer.disconnect();
   }, [hasManifest]);
   const renderWidth = Math.max(available.width, boardWidth ?? 0);
+  const canRemeasure =
+    ready && !failed && available.width > 0 && renderWidth > available.width;
+  useEffect(() => {
+    if (!remeasurePending || !canRemeasure || measuringNaturalWidth) return;
+    const remaining = Math.max(
+      0,
+      FIT_REMEASURE_INTERVAL - (performance.now() - lastRemeasure.current),
+    );
+    const timer = window.setTimeout(startRemeasure, remaining);
+    return () => window.clearTimeout(timer);
+  }, [remeasurePending, canRemeasure, measuringNaturalWidth, startRemeasure]);
   const frameWidth = measuringNaturalWidth ? available.width : renderWidth;
   const fit =
     available.width > 0 ? Math.min(1, available.width / renderWidth) : 1;
@@ -299,23 +317,21 @@ function HtmlReport({
         };
         return;
       }
-      const now = performance.now();
       if (
-        ready &&
-        available.width > 0 &&
-        renderWidth > available.width &&
+        canRemeasure &&
         overflow === 0 &&
         previous?.viewport === viewportWidth &&
-        previous.shrinkRevision !== shrinkRevision &&
-        now - lastRemeasure.current >= FIT_REMEASURE_INTERVAL
+        previous.shrinkRevision !== shrinkRevision
       ) {
         // A fitted frame reports at least its own width, even after a wide
         // element is removed. Recheck at the natural width before shrinking it.
         lastWidth.current = { ...previous, shrinkRevision };
-        lastRemeasure.current = now;
-        setMeasuringNaturalWidth(true);
+        if (performance.now() - lastRemeasure.current >= FIT_REMEASURE_INTERVAL)
+          startRemeasure();
+        else setRemeasurePending(true);
         return;
       }
+      if (overflow > 0) setRemeasurePending(false);
       let responsiveOverflow = 0;
       let triedBreakpoint =
         overflow > 0 && (previous?.triedBreakpoint ?? false);
@@ -407,6 +423,7 @@ function HtmlReport({
 
   function resetPageWidth() {
     setBoardWidth(null);
+    setRemeasurePending(false);
     setMeasuringNaturalWidth(false);
     lastWidth.current = null;
     lastRemeasure.current = -Infinity;
