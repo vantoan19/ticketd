@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ticketd_automation_runner::Runner;
-use ticketd_chat_host::testing::{FakeAdapter, Written};
+use ticketd_chat_host::testing::{FakeAdapter, Written, chat_host_with_memory};
 use ticketd_chat_host::{
     ApprovalDecision, Capabilities, Capability, ChatHost, CloseOutcome, EventKind, HarnessAdapter,
     HostError, InteractionKind, InteractionRequest, NativeItemId, NativeRequestId, NativeSessionId,
@@ -718,7 +718,7 @@ async fn a_run_left_running_when_ticketd_closed_needs_attention_at_the_next_star
     f.agent_working().await;
 
     // A new process: a new host and runner over the same Workspace.
-    let host = ChatHost::new(opener(&f.path), Vec::new()).unwrap();
+    let host = chat_host_with_memory(opener(&f.path), Vec::new()).unwrap();
     Runner::new(
         opener(&f.path),
         Arc::new(move || Ok(host.clone())),
@@ -1675,7 +1675,7 @@ async fn a_storage_failure_starting_the_agent_ends_the_run_without_its_failure_p
         }
         WorkspaceSession::for_file(&path)?.workspace()
     });
-    let host = ChatHost::new(
+    let host = chat_host_with_memory(
         flaky,
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
     )
@@ -1766,7 +1766,7 @@ async fn a_storage_failure_while_the_agent_works_ends_the_run_without_its_failur
         }
         WorkspaceSession::for_file(&path)?.workspace()
     });
-    let host = ChatHost::new(
+    let host = chat_host_with_memory(
         flaky,
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
     )

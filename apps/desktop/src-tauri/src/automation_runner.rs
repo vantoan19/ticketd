@@ -172,11 +172,11 @@ pub(crate) async fn run(runner: AutomationRunner) {
     let _ = STARTED.set(());
     let mut seen = 0;
     loop {
-        let busy = runner.host_available() && {
+        let busy = {
             let runner = runner.clone();
-            // The pass reads SQLite and may run the CLI: off the async threads.
-            // It starts its runs on this runtime, which a blocking thread is in.
-            tauri::async_runtime::spawn_blocking(move || runner.pass())
+            // Host recovery and the pass use SQLite: keep both off the async threads.
+            // The pass starts its runs on this runtime, which a blocking thread is in.
+            tauri::async_runtime::spawn_blocking(move || runner.host_available() && runner.pass())
                 .await
                 .unwrap_or(true)
         };
