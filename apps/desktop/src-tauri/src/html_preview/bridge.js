@@ -533,11 +533,8 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
           return Array.from(change.removedNodes).some(
             (node) => !findElements.has(node),
           );
-        return (
-          change.type === "characterData" ||
-          (change.type === "attributes" &&
-            ["class", "hidden", "open", "style"].includes(change.attributeName))
-        );
+        // Authored CSS can hide or resize content through any attribute.
+        return change.type === "characterData" || change.type === "attributes";
       })
     )
       shrinkRevision++;

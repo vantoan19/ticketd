@@ -107,6 +107,8 @@ function seedFiles(localUrl) {
     `<!doctype html>
 <meta charset="utf-8">
 <title>Native HTML report</title>
+<style>#fit-panel[data-expanded] { width: 4096px; height: 1px; }</style>
+<div id="fit-panel" data-expanded></div>
 <div id="app"></div>
 <script type="module">
   const button = document.createElement("button");
@@ -348,6 +350,18 @@ try {
   const expectedAttachments = [...fixtureNames].sort();
   assert.deepEqual(await readTrustedAttachments(browser), expectedAttachments);
   await inPreview(browser, "native-report.html", async () => {
+    await browser.waitUntil(() => browser.execute(() => innerWidth >= 4096), {
+      timeout: 10000,
+      timeoutMsg: "Fit did not make room for the expanded report",
+    });
+    await browser.execute(() =>
+      document.querySelector("#fit-panel").removeAttribute("data-expanded"),
+    );
+    await browser.waitUntil(() => browser.execute(() => innerWidth < 4096), {
+      timeout: 10000,
+      timeoutMsg:
+        "Fit did not shrink after the report collapsed its wide panel",
+    });
     await click(browser, "button=Run report");
     await browser.waitUntil(
       () =>
