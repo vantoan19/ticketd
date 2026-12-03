@@ -2977,8 +2977,7 @@ impl Supervisor {
                 expected_turn: active.native.clone(),
             };
             if why == StopReason::TakenOver {
-                self.stop = Some(StopState::Requested);
-                self.publish();
+                self.publish_takeover_stop(StopState::Requested);
             }
             let interrupting = handle.clone();
             let outcome = self
@@ -2988,8 +2987,7 @@ impl Supervisor {
                 .await;
             if outcome == Ok(InterruptOutcome::Acknowledged) {
                 if why == StopReason::TakenOver && self.active.is_some() {
-                    self.stop = Some(StopState::Acknowledged);
-                    self.publish();
+                    self.publish_takeover_stop(StopState::Acknowledged);
                 }
                 // Give the harness a moment to report the interrupted turn.
                 let deadline = Instant::now() + CLOSE_TIMEOUT;
@@ -5227,6 +5225,15 @@ impl Supervisor {
         }
     }
 
+    /// Stop must be visible and reach the Harness even when a history read would wait.
+    fn publish_takeover_stop(&mut self, state: StopState) {
+        self.stop = Some(state);
+        let live = self.live();
+        self.board
+            .report(&self.chat_id, self.number, Some(live.clone()));
+        self.publish_live(live);
+    }
+
     /// Publishes committed changes since the last call, then live state if it changed.
     fn publish(&mut self) {
         // Reading the changes moves nothing live state is built from: built once.
@@ -5268,6 +5275,10 @@ impl Supervisor {
                 }
             }
         }
+        self.publish_live(live);
+    }
+
+    fn publish_live(&mut self, live: ChatLive) {
         if self.last_live.as_ref() != Some(&live) {
             for subscriber in &self.subscribers {
                 subscriber.push(ChatUpdate::Live(Box::new(live.clone())));
