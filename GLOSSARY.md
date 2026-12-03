@@ -40,7 +40,7 @@ The agent a Chat's harness runs for the person. Messages sent in Main Chat go to
 _Avoid_: Parent, lead
 
 **Sub-agent**:
-An agent the Chat's harness starts by itself to do part of the work. It runs under the Chat's session, permissions and billing. The person can inspect its transcript and can message or steer it directly where its harness confirms support for that sub-agent. ticketd can stop it where the harness allows and credits ticket writes to it. The harness creates the sub-agent. A sub-agent the main agent resumes is the same sub-agent with a new run. Background commands and monitors are Steps, not sub-agents.
+An agent the Chat's harness starts by itself to do part of the work. It runs under the Chat's session, permissions and billing. The person can inspect its transcript and can message or steer it directly where its harness confirms support for that sub-agent. ticketd can stop it where the harness allows and credits ticket writes to it. The harness creates the sub-agent. When the main agent or the person resumes a sub-agent, it begins a new run of the same sub-agent. Background commands and monitors are Steps, not sub-agents.
 _Avoid_: Subagent, helper, child, task, thread, worker
 
 **Steer**:

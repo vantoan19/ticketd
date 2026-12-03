@@ -440,6 +440,27 @@ impl Session {
         let Some(id) = text(turn, &["id"]) else {
             return Vec::new();
         };
+        let requested_stop = self
+            .child(thread)
+            .is_some_and(|child| child.stopping.as_deref() == Some(id));
+        let (outcome, detail) = match text(turn, &["status"]) {
+            Some("completed") => (SubAgentOutcome::Completed, None),
+            Some("failed") => (
+                SubAgentOutcome::Failed,
+                text(turn, &["error", "message"]).map(str::to_owned),
+            ),
+            // Interrupted: by ticketd when it asked, else by the main agent, the only
+            // other thing that ends a child's turn.
+            Some("interrupted") => (
+                SubAgentOutcome::Stopped(if requested_stop {
+                    SubAgentStopper::Person
+                } else {
+                    SubAgentStopper::MainAgent
+                }),
+                None,
+            ),
+            _ => return Vec::new(),
+        };
         let mut events = Vec::new();
         // A terminal notification can arrive before the start reply. It still describes
         // this run, and the late reply cannot open it again.
@@ -452,24 +473,6 @@ impl Session {
         }
         let Some(child) = self.child_mut(thread) else {
             return events;
-        };
-        let (outcome, detail) = match text(turn, &["status"]) {
-            Some("completed") => (SubAgentOutcome::Completed, None),
-            Some("failed") => (
-                SubAgentOutcome::Failed,
-                text(turn, &["error", "message"]).map(str::to_owned),
-            ),
-            // Interrupted: by ticketd when it asked, else by the main agent, the only
-            // other thing that ends a child's turn.
-            Some("interrupted") => (
-                SubAgentOutcome::Stopped(if child.stopping.as_deref() == Some(id) {
-                    SubAgentStopper::Person
-                } else {
-                    SubAgentStopper::MainAgent
-                }),
-                None,
-            ),
-            _ => return Vec::new(),
         };
         if child.stopping.as_deref() == Some(id) {
             child.stopped = child.stopping.take();

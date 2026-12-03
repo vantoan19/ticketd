@@ -680,6 +680,10 @@ struct CodexRuntime {
     steering: bool,
 }
 
+fn text_input(text: &str) -> Value {
+    json!({"type": "text", "text": text, "text_elements": []})
+}
+
 fn attachment_input(
     text: String,
     attachments: Vec<ChatAttachmentContent>,
@@ -687,7 +691,7 @@ fn attachment_input(
     let mut input = Vec::new();
     let mut files = None;
     if !text.is_empty() || attachments.is_empty() {
-        input.push(json!({"type": "text", "text": text, "text_elements": []}));
+        input.push(text_input(&text));
     }
     for attachment in attachments {
         if let Some(url) = attachment.image_data_url() {
@@ -700,11 +704,9 @@ fn attachment_input(
             let path = files.materialize(&attachment)?;
             let path = path.to_str().ok_or(std::io::ErrorKind::InvalidData)?;
             let reference = json!({"name": attachment.name(), "path": path});
-            input.push(json!({
-                "type": "text",
-                "text": format!("Read this Chat attachment snapshot: {reference}"),
-                "text_elements": []
-            }));
+            input.push(text_input(&format!(
+                "Read this Chat attachment snapshot: {reference}"
+            )));
         }
     }
     Ok((input, files))
@@ -928,7 +930,7 @@ impl HarnessRuntime for CodexRuntime {
                     let mut params = json!({
                         "threadId": request.sub_agent.0,
                         "clientUserMessageId": request.submission.0,
-                        "input": [{"type": "text", "text": request.text, "text_elements": []}],
+                        "input": [text_input(&request.text)],
                     });
                     if let SubmissionKind::Steer { expected_turn } = &request.kind {
                         params["expectedTurnId"] = json!(expected_turn.0);

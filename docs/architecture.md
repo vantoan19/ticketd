@@ -278,9 +278,16 @@ every notification by its `threadId`: a child's `turn/started` starts a run of i
 stopped, and none of it is a turn of the Chat or touches the thread's active turn. Codex
 children run on when their parent's turn ends or is interrupted, so they are background
 sub-agents and Stop interrupts the Chat's turn and then each child's live turn through
-`HarnessRuntime::interrupt_sub_agents`, also when no turn runs. A child's messages are
-owned assistant messages, as a Claude sub-agent's are, so nothing that reads the Chat's
-own messages takes them for the main agent's. Codex reports no brief.
+`HarnessRuntime::interrupt_sub_agents`, also when no turn runs. The sub-agent owns its replies and any input sent directly
+to it. Codex reports no brief.
+
+For a known Codex sub-agent, ticketd reads the loaded thread's metadata with
+`thread/read` and enables direct input only when Codex explicitly reports
+`canAcceptDirectInput: true`. The grant lasts for that loaded thread in the current
+runtime. A message to an idle sub-agent starts a new run; a steer names the active
+child turn. Both use the native child thread and bypass the Main Chat queue. ticketd
+keeps delivery evidence in the child lane and associates accepted input with the run
+that received it. A run started this way has no spawning Main Chat turn.
 
 A sub-agent's approval lives as long as the sub-agent that asked, not the turn it arrived
 in. Claude Code names the asker in `canUseTool`'s `agentID` (the task ID the bridge

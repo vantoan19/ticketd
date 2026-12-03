@@ -2202,10 +2202,7 @@ impl Supervisor {
         self.record(batch);
     }
 
-    /// The person stops one sub-agent. Only a background one that runs now can be stopped
-    /// alone: a foreground one ends with its turn. The harness is asked, and its report of
-    /// the sub-agent's end (the person's, as ticketd asked) is what changes the record, so
-    /// the record never says stopped while the harness still runs it.
+    /// Saves the input once the current runtime confirms this sub-agent can receive it.
     fn prepare_sub_agent_input(
         &mut self,
         native_id: String,
@@ -2276,6 +2273,10 @@ impl Supervisor {
         })?)
     }
 
+    /// The person stops one sub-agent. Only a background one that runs now can be stopped
+    /// alone: a foreground one ends with its turn. The harness is asked, and its report of
+    /// the sub-agent's end (the person's, as ticketd asked) is what changes the record, so
+    /// the record never says stopped while the harness still runs it.
     async fn stop_sub_agent(&mut self, native_id: &str) -> Result<(), HostError> {
         if self.sub_agents.get(native_id) != Some(&true) {
             return Err(HostError::SubAgentGone);

@@ -60,7 +60,9 @@ the sub-agents the harness starts; it does not start them.
 
 - (8) A sub-agent is one collapsed row in its parent's transcript. It opens a
   read-only view with a path back to the Chat, and has no composer. A strip
-  above the composer lists the running sub-agents.
+  above the composer lists the running sub-agents. Direct input was added later
+  for loaded Codex threads that explicitly report support. See
+  [Chat architecture](../architecture.md#persistence-and-delivery-observations).
 - (9) **Approvals** live as long as the agent that asked, not the Turn they
   arrived in. They name the sub-agent, move into its view when that view is
   open, notify at once and outrank "working". The asker's identity is carried

@@ -596,7 +596,6 @@ pub struct ChatState {
 pub struct RestartNotice {
     pub sub_agents: Vec<String>,
     pub resume: bool,
-    pub direct_message: bool,
 }
 
 /// One sub-agent of a Chat, as the screens read it. Title, type and model are worded from
@@ -659,6 +658,7 @@ pub struct SubAgentCapabilities {
     pub end: bool,
     pub stop: bool,
     pub resume: bool,
+    pub direct_message: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

@@ -2976,8 +2976,7 @@ impl Chats {
         Ok(self.host()?.stop(chat_id).await?)
     }
 
-    /// The person stops one sub-agent of the Chat, named as the view names it. It no longer
-    /// running is a stale view, not a failure.
+    /// Sends the person's text to one sub-agent in the live session.
     pub async fn send_sub_agent(&self, chat_id: &str, sub_agent: &str, text: &str) -> Outcome<()> {
         text_argument(text, "The message")?;
         Ok(self
@@ -2986,6 +2985,8 @@ impl Chats {
             .await?)
     }
 
+    /// The person stops one sub-agent of the Chat, named as the view names it. It no longer
+    /// running is a stale view, not a failure.
     pub async fn stop_sub_agent(&self, chat_id: &str, sub_agent: &str) -> Outcome<()> {
         Ok(self.host()?.stop_sub_agent(chat_id, sub_agent).await?)
     }

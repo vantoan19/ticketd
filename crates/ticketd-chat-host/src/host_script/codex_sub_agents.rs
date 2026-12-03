@@ -690,6 +690,7 @@ async fn a_person_can_start_and_steer_a_sub_agent_without_opening_a_chat_turn() 
     let chat = h.chat_id().to_owned();
     let native_id = child.clone();
     let refused = tokio::spawn(async move { host.send_sub_agent(&chat, &native_id, "Hold").await });
+    h.settle().await;
     h.play_to("the harness refused the direct message").await;
     assert!(matches!(
         refused.await.unwrap(),
