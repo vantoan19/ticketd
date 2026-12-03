@@ -402,7 +402,6 @@ export function PreviewStage({
         file={file}
         attempt={preview.attempt}
         onRetry={preview.retry}
-        renderUnusable={noPreview}
       />
     );
   } else if (
@@ -441,6 +440,17 @@ export function PreviewStage({
         reachable={!stageRef}
       />
     );
+  } else if (info?.status === "too_large") {
+    // A picture within the file-size limit is held back by its pixels, not its bytes.
+    const size = file?.size_bytes;
+    const tooManyPixels =
+      type.family === "image" && size != null && size <= PREVIEW_BYTES;
+    const sizeNote = size == null ? "" : ` (${formatSize(size)})`;
+    body = noPreview(
+      tooManyPixels
+        ? "Its picture has too many pixels to show here."
+        : `This file is too large to preview${sizeNote}.`,
+    );
   } else if (info?.text_excerpt)
     body = (
       <div className="attachment-preview-textual">
@@ -458,18 +468,7 @@ export function PreviewStage({
         )}
       </div>
     );
-  else if (info?.status === "too_large") {
-    // A picture within the file-size limit is held back by its pixels, not its bytes.
-    const size = file?.size_bytes;
-    const tooManyPixels =
-      type.family === "image" && size != null && size <= PREVIEW_BYTES;
-    const sizeNote = size == null ? "" : ` (${formatSize(size)})`;
-    body = noPreview(
-      tooManyPixels
-        ? "Its picture has too many pixels to show here."
-        : `This file is too large to preview${sizeNote}.`,
-    );
-  } else if (info)
+  else if (info)
     body = noPreview(
       type.family === "archive"
         ? `ticketd can't show what's inside a ${type.word}.`

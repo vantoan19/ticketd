@@ -75,7 +75,7 @@ export function PreviewFacts({
       {info?.html && (
         <>
           <dt>Preview</dt>
-          <dd>Read-only, offline · Scripts and network are off</dd>
+          <dd>Isolated sandbox · Interactive &amp; online</dd>
         </>
       )}
     </dl>

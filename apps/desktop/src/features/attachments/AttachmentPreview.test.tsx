@@ -3,7 +3,6 @@ import { StrictMode, useState, type ReactElement } from "react";
 import {
   act,
   cleanup,
-  createEvent,
   fireEvent,
   render as renderView,
   type RenderOptions,
@@ -16,13 +15,16 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { AttachmentPreview } from "./AttachmentPreview";
 import { ShellSlotProvider } from "@/components/ui/list-header";
-import type { Attachment, AttachmentHome } from "@/lib/api/attachments";
+import type {
+  Attachment,
+  AttachmentHome,
+  HtmlPreviewSession,
+} from "@/lib/api/attachments";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { setPreference } from "@/lib/preferences";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { TestReads } from "@/lib/workspace-reads/testing";
-import reportSource from "@/test/fixtures/attachment-report.html?raw";
 import { fakePdf } from "@/test/fake-pdf";
 import { openPdf, PdfUnreadable } from "./pdf-document";
 
@@ -619,84 +621,85 @@ const reportPreview = {
   text_excerpt: { text: "<!doctype html>", truncated: true },
   usage: { total: 0, entries: [], legacy_drafts_pending: false },
 };
-function serveReport(html: () => Promise<string> | string, canOpen = true) {
+function serveReport(
+  open: () => HtmlPreviewSession | Promise<HtmlPreviewSession> = () =>
+    reportSession,
+) {
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "attachment_workspace_id") return "workspace";
-    if (command === "attachment_preview")
-      return { ...reportPreview, can_open: canOpen };
-    if (command === "attachment_html") return html();
+    if (command === "attachment_preview") return reportPreview;
+    if (command === "open_html_preview") return open();
     return null;
   });
 }
 
-test("an HTML report renders read-only in an isolated frame, with scripts and network off", async () => {
-  serveReport(() => reportSource);
-  render(
+const reportSession = {
+  url: "http://127.0.0.1:43000/p/" + "a".repeat(64) + "/index.html",
+  origin: "http://127.0.0.1:43000",
+  token: "a".repeat(64),
+  nonce: "b".repeat(64),
+  pages: [],
+};
+
+test("an HTML report opens an interactive sandbox and revokes it on close", async () => {
+  serveReport();
+  const view = render(
     <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
   );
   const frame = await screen.findByLabelText("Report: E2E report");
-  expect(invoke).toHaveBeenCalledWith("attachment_html", {
+  expect(invoke).toHaveBeenCalledWith("open_html_preview", {
     workspace: "workspace",
     id: "report-1",
   });
-  // An empty sandbox: no scripts, forms, popups or app origin.
-  expect(frame.getAttribute("sandbox")).toBe("");
+  expect(frame.getAttribute("sandbox")).toBe(
+    "allow-scripts allow-same-origin allow-forms allow-modals",
+  );
   expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
-  const srcdoc = frame.getAttribute("srcdoc") ?? "";
-  expect(srcdoc).toContain("default-src 'none'");
-  expect(srcdoc).toContain("<table>");
-  expect(srcdoc).not.toContain("<script");
+  expect(frame.getAttribute("src")).toBe(reportSession.url);
+  expect(frame.hasAttribute("srcdoc")).toBe(false);
   expect(
-    screen.getByText("Scripts and online images are off in this preview."),
+    screen.getByText("Isolated sandbox · Interactive & online"),
   ).toBeTruthy();
-  // It never goes through the passive-media protocol.
-  expect(screen.queryByRole("img")).toBeNull();
-  // The facts say how it is shown.
-  expect(screen.getByText(/Read-only, offline/)).toBeTruthy();
+  view.unmount();
+  expect(invoke).toHaveBeenCalledWith("close_html_preview", {
+    token: reportSession.token,
+  });
 });
 
-test("clicking into the report hands focus back to the stage so Esc, J and K keep working", async () => {
-  serveReport(() => reportSource);
+test("clicking inside the HTML report leaves keyboard focus in the frame", async () => {
+  serveReport();
   render(
     <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
   );
   const frame = await screen.findByLabelText("Report: E2E report");
-  const stage = screen.getByRole("group", { name: /^E2E report/ });
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   // A click inside the frame moves focus there, which the window sees as a blur.
   frame.focus();
-  expect(document.activeElement).toBe(frame);
   fireEvent.blur(window);
-  await waitFor(() => expect(document.activeElement).toBe(stage));
-  // The frame stays script-less and isolated all the while.
-  expect(frame.getAttribute("sandbox")).toBe("");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(document.activeElement).toBe(frame);
 });
 
-test("Tabbing into the report is left alone, and so is the window losing focus", async () => {
-  serveReport(() => reportSource);
-  render(
+test("a preview session that opens after the viewer closes is revoked", async () => {
+  let proceed!: (session: HtmlPreviewSession) => void;
+  const pending = new Promise<HtmlPreviewSession>((resolve) => {
+    proceed = resolve;
+  });
+  serveReport(() => pending);
+  const view = render(
     <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
   );
-  const frame = await screen.findByLabelText("Report: E2E report");
-  vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  // The focus step can take longer than a real Tab on a loaded test runner.
-  const tab = createEvent.keyDown(frame.parentElement!, { key: "Tab" });
-  const arrival = createEvent.blur(window);
-  Object.defineProperty(arrival, "timeStamp", { value: tab.timeStamp + 1 });
-  fireEvent(frame.parentElement!, tab);
-  frame.focus();
-  fireEvent(window, arrival);
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(document.activeElement).toBe(frame);
-  // The app losing focus altogether is not a click either.
-  vi.spyOn(document, "hasFocus").mockReturnValue(false);
-  const losingFocus = createEvent.blur(window);
-  Object.defineProperty(losingFocus, "timeStamp", {
-    value: tab.timeStamp + 200,
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("open_html_preview", {
+      workspace: "workspace",
+      id: reportFile.id,
+    }),
+  );
+  view.unmount();
+  await act(async () => proceed(reportSession));
+  expect(invoke).toHaveBeenCalledWith("close_html_preview", {
+    token: reportSession.token,
   });
-  fireEvent(window, losingFocus);
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(document.activeElement).toBe(frame);
 });
 
 test("a .mov is named the same in the stage, the live region and the description", async () => {
@@ -744,25 +747,34 @@ test("a .mov is named the same in the stage, the live region and the description
   );
 });
 
-test("an HTML report that can't render offers Export and explains what is missing", async () => {
-  serveReport(() => '<div id="app"></div><script>render()</script>', false);
+test("an HTML report over the limit offers Open and Export without starting a session", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_preview")
+      return {
+        ...reportPreview,
+        attachment: { ...reportFile, size_bytes: 51 * 1024 * 1024 },
+        html: false,
+        status: "too_large",
+      };
+    return null;
+  });
   render(
     <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
   );
   const card = await screen.findByRole("region", { name: "File information" });
-  expect(
-    within(card).getByText(
-      "This report needs scripts or files outside the preview. Export it to open it in another app.",
-    ),
-  ).toBeTruthy();
+  expect(within(card).getByText(/too large to preview/)).toBeTruthy();
   expect(within(card).getByRole("button", { name: "Export…" })).toHaveProperty(
     "disabled",
     false,
   );
-  expect(screen.queryByLabelText("Report: E2E report")).toBeNull();
   expect(screen.getByRole("button", { name: "Open file" })).toHaveProperty(
     "disabled",
-    true,
+    false,
+  );
+  expect(invoke).not.toHaveBeenCalledWith(
+    "open_html_preview",
+    expect.anything(),
   );
 });
 
@@ -771,7 +783,7 @@ test("a report that can't be read says so and retries", async () => {
   serveReport(() => {
     attempt += 1;
     if (attempt === 1) throw new Error("This report is not UTF-8 text.");
-    return reportSource;
+    return reportSession;
   });
   render(
     <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
@@ -782,7 +794,7 @@ test("a report that can't be read says so and retries", async () => {
 
 test("I opens Details in the viewer and the choice is kept", async () => {
   setPreference("attachmentDetails", false);
-  serveReport(() => reportSource);
+  serveReport();
   const view = render(
     <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
   );
@@ -813,7 +825,7 @@ test("closing with Escape puts the ticket back where it was", async () => {
       </div>
     );
   }
-  serveReport(() => reportSource);
+  serveReport();
   render(<Ticket />);
   // jsdom has no layout: a scroll position the test controls.
   const pane = screen.getByTestId("pane");
@@ -1237,7 +1249,7 @@ function serveWalk() {
     if (command === "attachment_workspace_id") return "workspace";
     if (command === "attachment_preview")
       return previews[(args as { id: string }).id];
-    if (command === "attachment_html") return reportSource;
+    if (command === "open_html_preview") return reportSession;
     if (command === "attachment_pdf") return new Uint8Array([37, 80, 68, 70]);
     return null;
   });
@@ -1401,10 +1413,13 @@ test("browsing a mixed set: each file shows its own state and recovery, J and K 
         id,
       });
   });
-  // J: the PDF, with its pages and bar; the report's frame is gone.
+  // J: the PDF, with its pages and bar; the old HTML session is revoked.
   fireEvent.keyDown(viewer, { key: "j" });
   expect(await screen.findByRole("img", { name: "Page 3" })).toBeTruthy();
   expect(screen.queryByLabelText("Report: E2E report")).toBeNull();
+  expect(invoke).toHaveBeenCalledWith("close_html_preview", {
+    token: reportSession.token,
+  });
   expect(header().textContent).toContain("3 of 4");
   expect(screen.getByRole("heading", { name: "Refunds API" })).toBeTruthy();
   // The unavailable file brings its own recovery and none of the PDF's controls.
@@ -1771,7 +1786,7 @@ test("a long log shows its scope and keeps Open and Export, and Find leaves brow
 });
 
 test("the viewer's header takes none of the shell's controls", async () => {
-  serveReport(() => reportSource);
+  serveReport();
   render(
     <ShellSlotProvider
       nav={<button type="button">Open navigation</button>}
@@ -1789,7 +1804,7 @@ test("the viewer's header takes none of the shell's controls", async () => {
 
 test("the … menu leads each item with an icon and Details is in the header", async () => {
   setPreference("attachmentDetails", false);
-  serveReport(() => reportSource);
+  serveReport();
   render(
     <AttachmentPreview
       target={{ id: reportFile.id }}
@@ -1812,18 +1827,7 @@ test("the … menu leads each item with an icon and Details is in the header", a
   for (const item of items) expect(item.querySelector("svg")).not.toBeNull();
 });
 
-test("the scripts line carries an info glyph, and a damaged PDF sits in the centred block", async () => {
-  serveReport(() => "<script>1</script><p>Hello</p>");
-  const view = render(
-    <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
-  );
-  const note = (
-    await screen.findByText(
-      "Scripts and online images are off in this preview.",
-    )
-  ).closest("p");
-  expect(note?.querySelector("svg")).not.toBeNull();
-  view.unmount();
+test("a damaged PDF sits in the centred block", async () => {
   servePdf();
   vi.mocked(openPdf).mockRejectedValue(new PdfUnreadable());
   render(<AttachmentPreview target={{ id: pdfFile.id }} onClose={() => {}} />);
@@ -1870,7 +1874,7 @@ test("a report is not read until the storage has said it is on this computer", a
     if (command === "attachment_availability")
       return new Promise((resolve) => (answer = resolve));
     if (command === "attachment_preview") return reportPreview;
-    if (command === "attachment_html") return reportSource;
+    if (command === "open_html_preview") return reportSession;
     return null;
   });
   render(
@@ -1883,7 +1887,10 @@ test("a report is not read until the storage has said it is on this computer", a
     ),
   );
   await act(async () => {});
-  expect(invoke).not.toHaveBeenCalledWith("attachment_html", expect.anything());
+  expect(invoke).not.toHaveBeenCalledWith(
+    "open_html_preview",
+    expect.anything(),
+  );
   expect(screen.queryByLabelText("Report: E2E report")).toBeNull();
   // Once it has, the file reads as it always did.
   await act(async () => answer([]));
@@ -1907,7 +1914,7 @@ test("a preview that recovers after a download drops its old read error", async 
       if (availability === "not_downloaded") throw new Error("bytes pending");
       return reportPreview;
     }
-    if (command === "attachment_html") return reportSource;
+    if (command === "open_html_preview") return reportSession;
     return null;
   });
   const viewer = (version: number) => (
@@ -1942,7 +1949,7 @@ test("a successful preview read preserves a newer Open failure", async () => {
       recoveryRequested = true;
       return recovery;
     }
-    if (command === "attachment_html") return reportSource;
+    if (command === "open_html_preview") return reportSession;
     if (command === "open_attachment") throw new Error("could not open");
     return null;
   });

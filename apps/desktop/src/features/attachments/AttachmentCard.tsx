@@ -138,7 +138,7 @@ export function AttachmentCard({
             aria-hidden="true"
             tabIndex={-1}
             inert
-            // The same isolation as the viewer's report: no scripts, no network.
+            // Static stills keep scripts and network off.
             sandbox=""
             referrerPolicy="no-referrer"
             srcDoc={still.srcdoc}

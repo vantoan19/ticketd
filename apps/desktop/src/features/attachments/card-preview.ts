@@ -20,7 +20,7 @@ export function readCardPreview(workspace: string, id: string) {
   const key = `${workspace}/${id}`;
   let read = reading.get(key);
   if (!read) {
-    read = attachments.preview(workspace, id).finally(() => {
+    read = attachments.preview(workspace, id, true).finally(() => {
       reading.delete(key);
     });
     reading.set(key, read);

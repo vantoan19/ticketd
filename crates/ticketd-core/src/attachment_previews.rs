@@ -13,9 +13,18 @@ use crate::{Attachment, AttachmentHome, AttachmentKind, Error, Workspace};
 pub const MAX_PREVIEW_BYTES: u64 = 100 * 1024 * 1024;
 /// The most of a plain-text file a preview shows: the start, never the whole file.
 pub const TEXT_EXCERPT_BYTES: usize = 64 * 1024;
-/// The most of one HTML report the viewer reads whole. It crosses to the WebView as
-/// one string, so this stays well under the media limit.
-pub const HTML_PREVIEW_BYTES: u64 = 8 * 1024 * 1024;
+/// The most of one HTML report the live viewer reads whole.
+pub const HTML_PREVIEW_BYTES: u64 = 50 * 1024 * 1024;
+/// Static card markup still crosses the desktop bridge as one string.
+const HTML_STILL_BYTES: u64 = 8 * 1024 * 1024;
+/// The entry URL for a single-file report, independent of its display or original name.
+pub const HTML_PREVIEW_ENTRY: &str = "index.html";
+const HTML_MEDIA_TYPE: &str = "text/html; charset=utf-8";
+const HTML_LIMIT_MESSAGE: &str =
+    "This report is larger than the 50 MiB preview limit. Open it in its app.";
+const HTML_STILL_LIMIT_MESSAGE: &str =
+    "This report is larger than the 8 MiB still limit. Open it in the viewer.";
+const HTML_UTF8_MESSAGE: &str = "This report is not UTF-8 text. Open it in its app.";
 /// The most of one PDF the viewer reads whole. It crosses to the WebView as one binary
 /// IPC response and is parsed in memory there, so this stays well under the media limit.
 pub const PDF_PREVIEW_BYTES: u64 = 32 * 1024 * 1024;
@@ -55,8 +64,8 @@ pub struct AttachmentPreview {
     pub home: Option<AttachmentHome>,
     /// The start of a plain-text file that is not media, shown as text.
     pub text_excerpt: Option<TextExcerpt>,
-    /// A UTF-8 HTML report small enough to read whole with `attachment_html`. The
-    /// viewer shows it read-only in an isolated frame; it is never media.
+    /// A UTF-8 HTML report small enough for the isolated live viewer.
+    /// HTML reports are never passive media.
     pub html: bool,
     /// A stored PDF (by its `%PDF-` header, not its name) small enough to read whole
     /// with `attachment_pdf`. The viewer renders its pages in the WebView; it is never
@@ -65,6 +74,13 @@ pub struct AttachmentPreview {
     /// A plain-text file (a log, notes) the viewer reads with `attachment_text`, whole up to
     /// `TEXT_WHOLE_BYTES` and otherwise its end. Never media or HTML.
     pub text: Option<TextScope>,
+}
+
+/// A web preview entry, read from checked Attachment storage.
+#[derive(Debug)]
+pub struct AttachmentHtmlEntry {
+    pub bytes: Vec<u8>,
+    pub media_type: &'static str,
 }
 
 /// How much of a text file the viewer shows, so it can say so when it is only the end.
@@ -177,6 +193,25 @@ impl Workspace {
         workspace: &str,
         id: &str,
     ) -> Result<AttachmentPreview, Error> {
+        self.preview_attachment_for(workspace, id, false)
+    }
+
+    /// File cards use the same availability and still facts with a smaller HTML
+    /// budget, since they can inspect many Attachments as the viewport moves.
+    pub fn attachment_card_preview(
+        &self,
+        workspace: &str,
+        id: &str,
+    ) -> Result<AttachmentPreview, Error> {
+        self.preview_attachment_for(workspace, id, true)
+    }
+
+    fn preview_attachment_for(
+        &self,
+        workspace: &str,
+        id: &str,
+        static_only: bool,
+    ) -> Result<AttachmentPreview, Error> {
         let attachment = self.preview_attachment(workspace, id)?;
         let (mut status, media_type, mut message) = match self.open_media(&attachment) {
             Ok(media) => (
@@ -200,26 +235,28 @@ impl Workspace {
             status = PreviewStatus::Unsupported;
             message = None;
         }
+        let (html_limit, html_limit_message) = if static_only {
+            (HTML_STILL_BYTES, HTML_STILL_LIMIT_MESSAGE)
+        } else {
+            (HTML_PREVIEW_BYTES, HTML_LIMIT_MESSAGE)
+        };
         let mut html = false;
         if status == PreviewStatus::Unsupported
             && attachment.kind == AttachmentKind::LocalSnapshot
             && is_html_name(&attachment.original_filename)
         {
-            if attachment
-                .size_bytes
-                .is_some_and(|size| size > HTML_PREVIEW_BYTES)
-            {
+            if attachment.size_bytes.is_some_and(|size| size > html_limit) {
                 status = PreviewStatus::TooLarge;
-                message = Some(
-                    "This report is larger than the 8 MiB preview limit. Open it in its app."
-                        .into(),
-                );
+                message = Some(html_limit_message.into());
             } else {
-                // The viewer renders the whole report, so an excerpt that is valid UTF-8 is
-                // not enough when the report goes on: a later invalid byte keeps it text.
-                html = text_excerpt.as_ref().is_some_and(|excerpt| {
-                    !excerpt.lossy && (!excerpt.truncated || self.is_utf8(&attachment))
-                });
+                // A complete, lossless excerpt already proves UTF-8. Otherwise check the
+                // whole file (HTML can be valid UTF-8 without qualifying as plain text).
+                html = text_excerpt
+                    .as_ref()
+                    .is_some_and(|excerpt| !excerpt.lossy && !excerpt.truncated)
+                    || self
+                        .read_html_snapshot(&attachment, html_limit, html_limit_message)
+                        .is_ok_and(|bytes| std::str::from_utf8(&bytes).is_ok());
             }
         }
         let mut pdf = false;
@@ -297,19 +334,6 @@ impl Workspace {
         text_window_first_line(file, TEXT_WHOLE_BYTES, TEXT_TAIL_BYTES)
     }
 
-    /// Whether the whole of a stored local file (read up to the HTML preview limit) is valid
-    /// UTF-8, as `attachment_html` requires. A file that cannot be read is not.
-    fn is_utf8(&self, attachment: &Attachment) -> bool {
-        let Ok((_, file)) = open_snapshot(&self.connection, attachment) else {
-            return false;
-        };
-        let mut bytes = Vec::new();
-        file.take(HTML_PREVIEW_BYTES)
-            .read_to_end(&mut bytes)
-            .is_ok()
-            && std::str::from_utf8(&bytes).is_ok()
-    }
-
     /// Whether a stored local file starts like a PDF. A file that cannot be read is not.
     fn is_pdf(&self, attachment: &Attachment) -> bool {
         let Ok((_, file)) = open_snapshot(&self.connection, attachment) else {
@@ -322,30 +346,64 @@ impl Workspace {
             && has_pdf_marker(&head)
     }
 
-    /// The whole text of a stored HTML report, for the viewer to render in an isolated,
-    /// read-only frame. It reads through the checked snapshot (never a path) and only a
-    /// `.html` or `.htm` file up to `HTML_PREVIEW_BYTES` that is valid UTF-8.
-    pub fn attachment_html(&self, workspace: &str, id: &str) -> Result<String, Error> {
+    /// A checked HTML entry for the live preview. A single report exposes one
+    /// canonical path, without exporting its original filename or storage path.
+    pub fn attachment_html_entry(
+        &self,
+        workspace: &str,
+        id: &str,
+        path: &str,
+    ) -> Result<AttachmentHtmlEntry, Error> {
         let attachment = self.preview_attachment(workspace, id)?;
-        if !is_html_name(&attachment.original_filename) {
-            return Err(Error::Attachment("This file is not an HTML report.".into()));
-        }
-        let (_, file) = open_snapshot(&self.connection, &attachment)
-            .map_err(|failure| Error::Attachment(failure.message))?;
-        if file.metadata()?.len() > HTML_PREVIEW_BYTES {
+        if path != HTML_PREVIEW_ENTRY {
             return Err(Error::Attachment(
-                "This report is larger than the 8 MiB preview limit. Open it in its app.".into(),
+                "This HTML preview has no such entry.".into(),
             ));
         }
-        let mut bytes = Vec::new();
-        file.take(HTML_PREVIEW_BYTES).read_to_end(&mut bytes)?;
-        let text = String::from_utf8(bytes).map_err(|_| {
-            Error::Attachment("This report is not UTF-8 text. Open it in its app.".into())
-        })?;
+        let bytes = self.read_html_snapshot(&attachment, HTML_PREVIEW_BYTES, HTML_LIMIT_MESSAGE)?;
+        std::str::from_utf8(&bytes).map_err(|_| Error::Attachment(HTML_UTF8_MESSAGE.into()))?;
+        Ok(AttachmentHtmlEntry {
+            bytes,
+            media_type: HTML_MEDIA_TYPE,
+        })
+    }
+
+    /// The markup for a static file-card still.
+    pub fn attachment_html(&self, workspace: &str, id: &str) -> Result<String, Error> {
+        let attachment = self.preview_attachment(workspace, id)?;
+        let bytes =
+            self.read_html_snapshot(&attachment, HTML_STILL_BYTES, HTML_STILL_LIMIT_MESSAGE)?;
+        let text =
+            String::from_utf8(bytes).map_err(|_| Error::Attachment(HTML_UTF8_MESSAGE.into()))?;
         Ok(match text.strip_prefix('\u{feff}') {
             Some(rest) => rest.to_owned(),
             None => text,
         })
+    }
+
+    fn read_html_snapshot(
+        &self,
+        attachment: &Attachment,
+        limit: u64,
+        limit_message: &str,
+    ) -> Result<Vec<u8>, Error> {
+        if !is_html_name(&attachment.original_filename) {
+            return Err(Error::Attachment("This file is not an HTML report.".into()));
+        }
+        let (_, file) = open_snapshot(&self.connection, attachment)
+            .map_err(|failure| Error::Attachment(failure.message))?;
+        let length = attachment.size_bytes.unwrap_or(0);
+        if length > limit {
+            return Err(Error::Attachment(limit_message.into()));
+        }
+        let mut bytes = Vec::with_capacity(length as usize + 1);
+        file.take(length + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 != length {
+            return Err(Error::Attachment(
+                "Stored bytes are incomplete. Restore the snapshot and retry, or choose a replacement for this reference.".into(),
+            ));
+        }
+        Ok(bytes)
     }
 
     /// The start of a stored file when it reads as text; None for anything else,
@@ -449,6 +507,12 @@ impl Workspace {
             return Err(SnapshotFailure::new(
                 PreviewStatus::TooLarge,
                 "This file exceeds the 100 MiB preview limit. Export it or open it explicitly.",
+            ));
+        }
+        if is_html_name(&attachment.original_filename) {
+            return Err(SnapshotFailure::new(
+                PreviewStatus::Unsupported,
+                "HTML reports are not passive media.",
             ));
         }
         let mut header = Vec::new();

@@ -1,6 +1,6 @@
 use ticketd_core::{
-    AttachmentQuery, HTML_PREVIEW_BYTES, PDF_PREVIEW_BYTES, PreviewStatus, TEXT_EXCERPT_BYTES,
-    TEXT_TAIL_BYTES, TEXT_WHOLE_BYTES, Workspace,
+    AttachmentQuery, PDF_PREVIEW_BYTES, PreviewStatus, TEXT_EXCERPT_BYTES, TEXT_TAIL_BYTES,
+    TEXT_WHOLE_BYTES, Workspace,
 };
 
 /// The size past which a file is too large to preview as media (100 MiB).
@@ -109,6 +109,12 @@ fn an_html_report_reads_whole_for_the_viewer_and_never_as_media() {
         report
     );
 
+    let entry = workspace
+        .attachment_html_entry(&identity, &file.id, "index.html")
+        .unwrap();
+    assert_eq!(entry.media_type, "text/html; charset=utf-8");
+    assert_eq!(entry.bytes, bytes);
+
     // Only an HTML file, and only under this workspace's identity.
     let notes = workspace
         .import_attachment_bytes("notes", "notes.txt", b"<p>hi</p>", |_, _| true)
@@ -134,6 +140,12 @@ fn an_html_report_reads_whole_for_the_viewer_and_never_as_media() {
     );
     assert!(workspace.attachment_html(&identity, &latin.id).is_err());
 
+    assert!(
+        workspace
+            .attachment_html_entry(&identity, &latin.id, "index.html")
+            .is_err()
+    );
+
     // A missing stored copy falls back, with no path in the failure.
     std::fs::remove_file(
         dir.path()
@@ -145,6 +157,12 @@ fn an_html_report_reads_whole_for_the_viewer_and_never_as_media() {
         .attachment_html(&identity, &file.id)
         .unwrap_err()
         .to_string();
+    let entry_failure = workspace
+        .attachment_html_entry(&identity, &file.id, "index.html")
+        .unwrap_err()
+        .to_string();
+    assert!(entry_failure.contains("Stored bytes are missing."));
+    assert!(!entry_failure.contains(dir.path().to_str().unwrap()));
     assert!(!failure.contains(dir.path().to_str().unwrap()));
     assert!(
         !workspace
@@ -155,18 +173,56 @@ fn an_html_report_reads_whole_for_the_viewer_and_never_as_media() {
 }
 
 #[test]
+fn a_fifty_mib_report_can_preview_as_html() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let identity = workspace.attachment_workspace_id().unwrap();
+    let mut report = b"<!doctype html><main></main>".to_vec();
+    report.resize(50 * 1024 * 1024, b' ');
+    let file = workspace
+        .import_attachment_bytes("large", "large.htm", &report, |_, _| true)
+        .unwrap();
+    let preview = workspace.attachment_preview(&identity, &file.id).unwrap();
+    assert!(preview.html);
+    assert_eq!(
+        workspace
+            .attachment_card_preview(&identity, &file.id)
+            .unwrap()
+            .status,
+        PreviewStatus::TooLarge,
+    );
+    assert_eq!(
+        workspace
+            .attachment_html_entry(&identity, &file.id, "index.html")
+            .unwrap()
+            .bytes,
+        report,
+    );
+    assert!(workspace.attachment_media(&identity, &file.id).is_err());
+}
+
+#[test]
 fn a_report_over_the_limit_is_too_large_to_preview() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     let identity = workspace.attachment_workspace_id().unwrap();
     let mut big = b"<p>".to_vec();
-    big.resize(HTML_PREVIEW_BYTES as usize + 1, b'a');
+    big.resize(50 * 1024 * 1024 + 1, b'a');
     let file = workspace
         .import_attachment_bytes("big", "big.html", &big, |_, _| true)
         .unwrap();
     let preview = workspace.attachment_preview(&identity, &file.id).unwrap();
     assert_eq!(preview.status, PreviewStatus::TooLarge);
     assert!(!preview.html);
+    assert_eq!(
+        preview.message.as_deref(),
+        Some("This report is larger than the 50 MiB preview limit. Open it in its app."),
+    );
+    assert!(
+        workspace
+            .attachment_html_entry(&identity, &file.id, "index.html")
+            .is_err()
+    );
     assert!(workspace.attachment_html(&identity, &file.id).is_err());
 }
 

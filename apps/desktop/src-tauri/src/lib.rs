@@ -16,6 +16,7 @@ mod diagnostics_commands;
 mod drive_commands;
 mod folder_probe;
 mod github_commands;
+mod html_preview;
 mod notification_permission;
 mod pull_request_refresh;
 mod restore_points;
@@ -3069,6 +3070,7 @@ pub fn run() -> Result<(), tauri::Error> {
                 attachment_media::handle(request, responder);
             },
         )
+        .manage(html_preview::PreviewHost::default())
         .manage(drive_commands::DrivePickerOperations::default())
         .manage(std::sync::Arc::new(
             ticketd_core::source::PendingExtensions::default(),
@@ -3093,8 +3095,11 @@ pub fn run() -> Result<(), tauri::Error> {
                 } else {
                     None
                 };
+                let app = app.handle().clone();
                 window.with_webview(move |webview| {
-                    chat_clipboard::install(&webview.inner(), dev_url);
+                    let webview = webview.inner();
+                    html_preview::install_navigation_guard(&webview, app);
+                    chat_clipboard::install(&webview, dev_url);
                 })?;
             }
             #[cfg(all(debug_assertions, unix))]
@@ -3204,9 +3209,25 @@ pub fn run() -> Result<(), tauri::Error> {
         // Tauri classifies registered schemes as local IPC origins. Media is never a document.
         .plugin(
             tauri::plugin::Builder::<_, ()>::new("attachment-media-navigation")
-                .on_navigation(|_, url| {
-                    url.scheme() != "attachment-media"
-                        && url.host_str() != Some("attachment-media.localhost")
+                .on_navigation(|_webview, url| {
+                    if url.scheme() == "attachment-media"
+                        || url.host_str() == Some("attachment-media.localhost")
+                    {
+                        return false;
+                    }
+                    // Wry provides a main-frame-only callback on WebView2. On other
+                    // engines this callback also receives legitimate iframe navigation.
+                    #[cfg(target_os = "windows")]
+                    {
+                        use tauri::Manager;
+                        if _webview
+                            .state::<html_preview::PreviewHost>()
+                            .recognizes_origin(url)
+                        {
+                            return false;
+                        }
+                    }
+                    true
                 })
                 .build(),
         )
@@ -3298,6 +3319,8 @@ pub fn run() -> Result<(), tauri::Error> {
             attachment_commands::resolve_attachment_uri,
             attachment_commands::attachment_preview,
             attachment_commands::attachment_html,
+            html_preview::open_html_preview,
+            html_preview::close_html_preview,
             attachment_commands::attachment_text_first_line,
             attachment_commands::attachment_pdf,
             attachment_commands::attachment_text,
@@ -3630,6 +3653,7 @@ pub fn run() -> Result<(), tauri::Error> {
             if let Some(sources) = app.try_state::<SourceRegistry>() {
                 sources.shutdown();
             }
+            app.state::<html_preview::PreviewHost>().shutdown();
             chat_commands::shutdown(app);
             updates::install_on_quit(app);
             drop(logs);
