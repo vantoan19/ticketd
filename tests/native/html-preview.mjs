@@ -15,6 +15,7 @@ const {
   TICKETD_SMOKE_EDGE_DRIVER: edgeDriver,
 } = process.env;
 const windows = process.platform === "win32";
+const debuggerPort = Number(process.env.TICKETD_SMOKE_WEBVIEW2_PORT);
 assert(
   windows || process.platform === "linux",
   "Expected WebView2 or WebKitGTK",
@@ -37,6 +38,13 @@ assert(
     (edgeDriver && path.isAbsolute(edgeDriver) && existsSync(edgeDriver)),
   "Provide the absolute path to a matching Microsoft Edge WebDriver",
 );
+assert(
+  !windows ||
+    (Number.isInteger(debuggerPort) &&
+      debuggerPort > 0 &&
+      debuggerPort <= 65535),
+  "Provide the WebView2 port from the smoke build configuration",
+);
 const fixtureDirectory = path.join(path.dirname(workspace), "fixtures");
 // Requiring a new fixture directory prevents a rerun from reusing old attachments.
 mkdirSync(fixtureDirectory, { recursive: false });
@@ -45,6 +53,7 @@ const children = [];
 
 async function waitForServer(url, child, ready = () => true) {
   const deadline = Date.now() + 30000;
+  let lastError;
   while (Date.now() < deadline) {
     if (child?.exitCode != null) {
       throw new Error(
@@ -56,13 +65,18 @@ async function waitForServer(url, child, ready = () => true) {
       if (response.ok) {
         const data = await response.json();
         if (ready(data)) return data;
+        lastError = new Error("The service did not report the expected state");
+      } else {
+        lastError = new Error(`HTTP ${response.status}`);
       }
-    } catch {
-      // The test server is still starting.
+    } catch (error) {
+      lastError = error;
     }
     await delay(250);
   }
-  throw new Error(`Native smoke service did not become ready at ${url}`);
+  throw new Error(`Native smoke service did not become ready at ${url}`, {
+    cause: lastError,
+  });
 }
 
 async function startWindowsProcess(binary, args, env) {
@@ -229,24 +243,12 @@ try {
   let driver;
   // WebView2 attach mode keeps EdgeDriver from having to launch the native app.
   if (windows) {
-    const debuggerReservation = await reservePort();
-    const debuggerPort = debuggerReservation.address().port;
-    try {
-      const driverReservation = await reservePort();
-      driverPort = driverReservation.address().port;
-      driverReservation.close();
-    } finally {
-      debuggerReservation.close();
-    }
     debuggerAddress = `127.0.0.1:${debuggerPort}`;
-    const desktop = await startWindowsProcess(application, [], {
-      ...process.env,
-      WEBVIEW2_USER_DATA_FOLDER: path.join(path.dirname(workspace), "webview2"),
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debuggerPort}`,
-    });
+    const desktop = await startWindowsProcess(application, [], process.env);
     const info = await waitForServer(
       `http://${debuggerAddress}/json/version`,
       desktop,
+      (version) => typeof version.Browser === "string",
     );
     console.log(`WebView2 debugger reports ${info.Browser}`);
     await waitForServer(
@@ -258,6 +260,9 @@ try {
             type === "page" && /^https?:\/\/tauri\.localhost\//.test(url),
         ),
     );
+    const driverReservation = await reservePort();
+    driverPort = driverReservation.address().port;
+    driverReservation.close();
     driver = await startWindowsProcess(edgeDriver, [`--port=${driverPort}`], {
       ...process.env,
       MSEDGEDRIVER_TELEMETRY_OPTOUT: "1",

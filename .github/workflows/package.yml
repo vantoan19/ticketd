@@ -188,12 +188,34 @@ jobs:
         with:
           rust: true
           cache: native-smoke
-      - run: npm run desktop -- build --debug --no-bundle -- --locked
-      - name: Run the WebView2 HTML preview smoke test
+      - name: Build and run the WebView2 HTML preview smoke test
         shell: pwsh
         run: |
-          $smokeData = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ([guid]::NewGuid()))).FullName
+          $smokeId = [guid]::NewGuid().ToString('N')
+          $smokeData = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "ticketd-native-smoke-$smokeId")).FullName
+          $profileName = "ticketd-native-smoke-$smokeId"
+          # Tauri resolves dataDirectory under LocalAppData/<window label>.
+          $profile = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "main/$profileName"
           try {
+            # WebView2 Runtime 150+ ignores environment overrides for elevated hosts.
+            # Pass the options via Tauri to the WebView2 API in this unbundled test build.
+            # https://github.com/MicrosoftEdge/WebView2Feedback/issues/5645
+            $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+            $listener.Start()
+            try { $debugPort = $listener.LocalEndpoint.Port } finally { $listener.Stop() }
+            $desktopConfig = Get-Content 'apps/desktop/src-tauri/tauri.windows.conf.json' -Raw | ConvertFrom-Json -AsHashtable
+            $mainWindow = $desktopConfig.app.windows[0]
+            if ($desktopConfig.app.windows.Count -ne 1 -or ($mainWindow.label -and $mainWindow.label -ne 'main')) {
+              throw 'The smoke configuration expects one main window'
+            }
+            # Keep the pinned Wry defaults when setting additionalBrowserArgs explicitly.
+            $mainWindow['additionalBrowserArgs'] = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --remote-debugging-port=$debugPort"
+            $mainWindow['dataDirectory'] = $profileName
+            $smokeConfig = Join-Path $smokeData 'tauri-smoke.json'
+            $desktopConfig | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $smokeConfig -Encoding utf8
+            npm run desktop -- build --debug --no-bundle --config $smokeConfig -- --locked
+            if ($LASTEXITCODE -ne 0) { throw "Native preview smoke build exited with status $LASTEXITCODE" }
+
             # The image's EdgeDriver matches full Edge. Check it against the separate Evergreen runtime.
             $runtimeKey = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
             $runtimeVersion = @(
@@ -223,17 +245,23 @@ jobs:
             $env:TICKETD_SMOKE_CLI = Join-Path $env:GITHUB_WORKSPACE 'target/debug/ticketd.exe'
             $env:TICKETD_SMOKE_DESKTOP = Join-Path $env:GITHUB_WORKSPACE 'target/debug/ticketd-desktop.exe'
             $env:TICKETD_SMOKE_EDGE_DRIVER = $driver
+            $env:TICKETD_SMOKE_WEBVIEW2_PORT = [string]$debugPort
             node tests/native/html-preview.mjs
-            if ($LASTEXITCODE -ne 0) { throw "Native preview smoke exited with status $LASTEXITCODE" }
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "Isolated WebView2 profile created: $(Test-Path -LiteralPath $profile)"
+              throw "Native preview smoke exited with status $LASTEXITCODE"
+            }
           } finally {
             # WebView2 can take a moment to release its profile after the test stops it.
-            for ($attempt = 1; $attempt -le 20; $attempt++) {
-              try {
-                Remove-Item -LiteralPath $smokeData -Recurse -Force -ErrorAction Stop
-                break
-              } catch {
-                if ($attempt -eq 20) { throw }
-                Start-Sleep -Milliseconds 250
+            foreach ($directory in @($smokeData, $profile)) {
+              for ($attempt = 1; $attempt -le 20 -and (Test-Path -LiteralPath $directory); $attempt++) {
+                try {
+                  Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction Stop
+                  break
+                } catch {
+                  if ($attempt -eq 20) { throw }
+                  Start-Sleep -Milliseconds 250
+                }
               }
             }
           }
