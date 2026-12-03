@@ -432,8 +432,15 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
           (!target || target === "_self") &&
           !link.hasAttribute("download")
         ) {
-          // A failed destination might never have a working bridge of its own.
-          send("navigate", { path });
+          // Wait for authored click handlers. If navigation happens before the
+          // timer, pagehide can still report the hint from this document.
+          const report = () => {
+            window.clearTimeout(timer);
+            window.removeEventListener("pagehide", report);
+            if (!event.defaultPrevented) send("navigate", { path });
+          };
+          const timer = window.setTimeout(report, 0);
+          window.addEventListener("pagehide", report, { once: true });
         }
         return;
       }
