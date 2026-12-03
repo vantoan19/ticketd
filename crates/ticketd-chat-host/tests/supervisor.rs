@@ -470,6 +470,7 @@ async fn recover_after_exit(after_commit: bool) {
             excerpt: "Before the ending".into()
         }],
     );
+    assert!(fake.opens().is_empty());
     assert!(fake.written().is_empty());
 }
 
@@ -974,8 +975,11 @@ async fn a_full_pending_store_reports_the_failure_and_preserves_accepted_history
     .await;
     assert_eq!(f.submits().len(), 1);
 
+    let cutoff = ticketd_core::ChatJournalCutoff::capture(&f.path).unwrap();
+    assert!(!cutoff.settled().unwrap());
     writer.execute_batch("COMMIT").unwrap();
-    eventually(|| !f.host.live()[&f.chat.id].saving).await;
+    // The accepted prefix saves independently of the Harness interrupt and exit.
+    eventually(|| cutoff.settled().is_ok_and(|settled| settled)).await;
     assert!(f.items().iter().any(|item| matches!(
         item, ChatItem::Tool(tool) if tool.name == "Accepted Step"
     )));
