@@ -6,7 +6,7 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use ticketd_core::{AutomationRunStatus, ChatObservation, Workspace};
+use ticketd_core::{AutomationRunStatus, ChatItem, ChatObservation, Workspace};
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout_at};
 
@@ -277,12 +277,23 @@ pub(crate) fn set_aside_first_message(
     message_id: &str,
     why: StopReason,
 ) {
-    let set_aside = workspace
-        .set_aside_queued_chat_input(chat_id, message_id)
-        .is_ok()
-        || workspace
+    // An already delivered Prompt needs no write. In particular, do not wait
+    // for a competing writer merely to find that there is nothing to set aside.
+    let Ok(Some(ChatItem::Message(message))) = workspace.chat_history_item(chat_id, message_id)
+    else {
+        return;
+    };
+    let set_aside = if message.queued && !message.editing {
+        workspace
+            .set_aside_queued_chat_input(chat_id, message_id)
+            .is_ok()
+    } else if message.awaits_decision() {
+        workspace
             .discard_uncertain_chat_submission(chat_id, message_id)
-            .is_ok();
+            .is_ok()
+    } else {
+        false
+    };
     if set_aside {
         let notice = ChatObservation::Notice {
             notice_id: uuid::Uuid::new_v4().to_string(),

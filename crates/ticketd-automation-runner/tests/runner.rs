@@ -619,6 +619,8 @@ async fn a_turn_still_going_at_the_time_limit_is_stopped_and_fails_the_step() {
     let f = Fixture::new();
     f.agent_working().await;
 
+    let chat = f.chat();
+    eventually(|| f.core().chat_latest_turn(&chat).unwrap().is_some()).await;
     let writer = hold_workspace_writer(&f);
     tokio::time::advance(Duration::from_secs(4 * 60)).await;
     assert_eq!(f.runs()[0].status, AutomationRunStatus::Running);
@@ -627,7 +629,7 @@ async fn a_turn_still_going_at_the_time_limit_is_stopped_and_fails_the_step() {
     eventually(|| interrupted(&f)).await;
     f.end_turn(TurnOutcome::Interrupted).await;
     tokio::time::advance(ticketd_chat_host::CLOSE_TIMEOUT * 2).await;
-    settle().await;
+    tokio::task::yield_now().await;
     assert!(f.first_turn_ending().is_none());
     assert_eq!(f.runs()[0].status, AutomationRunStatus::Running);
 
