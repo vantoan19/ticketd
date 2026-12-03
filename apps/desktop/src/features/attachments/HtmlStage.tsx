@@ -45,6 +45,7 @@ import { stepZoom } from "./pdf-layout";
 const HTML_RESPONSE_TIMEOUT = 45_000;
 // A completed frame load without its bridge usually means the page was unavailable.
 const HTML_BRIDGE_TIMEOUT = 1_500;
+const FIT_REMEASURE_INTERVAL = 250;
 const PAGE_INSET = 16;
 
 export type HtmlFindCommands = {
@@ -221,10 +222,21 @@ function HtmlReport({
     overflow: number;
     responsiveOverflow: number;
     triedBreakpoint: boolean;
+    shrinkRevision: number;
   } | null>(null);
+  const lastRemeasure = useRef(-Infinity);
   const [available, setAvailable] = useState({ width: 0, height: 0 });
   const [boardWidth, setBoardWidth] = useState<number | null>(null);
+  const [measuringNaturalWidth, setMeasuringNaturalWidth] = useState(false);
   const [manualZoom, setManualZoom] = useState<number | null>(null);
+  useEffect(() => {
+    if (!measuringNaturalWidth) return;
+    const timer = window.setTimeout(
+      () => setMeasuringNaturalWidth(false),
+      HTML_BRIDGE_TIMEOUT,
+    );
+    return () => window.clearTimeout(timer);
+  }, [measuringNaturalWidth]);
   const hasManifest = manifest !== undefined;
   useLayoutEffect(() => {
     const element = viewport.current;
@@ -245,6 +257,7 @@ function HtmlReport({
     return () => observer.disconnect();
   }, [hasManifest]);
   const renderWidth = Math.max(available.width, boardWidth ?? 0);
+  const frameWidth = measuringNaturalWidth ? available.width : renderWidth;
   const fit =
     available.width > 0 ? Math.min(1, available.width / renderWidth) : 1;
   const scale = manualZoom ?? fit;
@@ -268,10 +281,40 @@ function HtmlReport({
       if (frame.current && viewport.current)
         revealFindResult(result, frame.current, viewport.current, scale);
     },
-    onMetrics: ({ width, viewportWidth, clientWidth }) => {
-      if (renderWidth && viewportWidth !== renderWidth) return;
+    onMetrics: ({ width, viewportWidth, clientWidth, shrinkRevision }) => {
+      if (frameWidth && viewportWidth !== frameWidth) return;
       const previous = lastWidth.current;
       const overflow = Math.max(0, width - clientWidth);
+      if (measuringNaturalWidth) {
+        // The zoom stays put while this one measurement tests the available width.
+        setMeasuringNaturalWidth(false);
+        setBoardWidth(overflow ? viewportWidth + overflow : null);
+        lastWidth.current = {
+          viewport: viewportWidth,
+          overflow,
+          responsiveOverflow: 0,
+          triedBreakpoint: false,
+          shrinkRevision,
+        };
+        return;
+      }
+      const now = performance.now();
+      if (
+        ready &&
+        available.width > 0 &&
+        renderWidth > available.width &&
+        overflow === 0 &&
+        previous?.viewport === viewportWidth &&
+        previous.shrinkRevision !== shrinkRevision &&
+        now - lastRemeasure.current >= FIT_REMEASURE_INTERVAL
+      ) {
+        // A fitted frame reports at least its own width, even after a wide
+        // element is removed. Recheck at the natural width before shrinking it.
+        lastWidth.current = { ...previous, shrinkRevision };
+        lastRemeasure.current = now;
+        setMeasuringNaturalWidth(true);
+        return;
+      }
       let responsiveOverflow = 0;
       let triedBreakpoint =
         overflow > 0 && (previous?.triedBreakpoint ?? false);
@@ -297,6 +340,7 @@ function HtmlReport({
         overflow,
         responsiveOverflow,
         triedBreakpoint,
+        shrinkRevision,
       };
       if (overflow > responsiveOverflow) {
         // Document scrollWidth excludes a classic vertical scrollbar. The
@@ -354,7 +398,9 @@ function HtmlReport({
 
   function resetPageWidth() {
     setBoardWidth(null);
+    setMeasuringNaturalWidth(false);
     lastWidth.current = null;
+    lastRemeasure.current = -Infinity;
   }
   function selectPage(path: string, renewSession = false) {
     if (path !== activePath || renewSession) resetPageWidth();
@@ -537,7 +583,7 @@ function HtmlReport({
               }
               onLoad={confirmFrameLoad}
               style={{
-                width: renderWidth || undefined,
+                width: frameWidth || undefined,
                 height: available.height || undefined,
                 transform: `scale(${scale})`,
               }}

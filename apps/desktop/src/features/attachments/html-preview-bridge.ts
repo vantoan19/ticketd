@@ -7,6 +7,7 @@ export type HtmlPreviewMetrics = {
   height: number;
   viewportWidth: number;
   clientWidth: number;
+  shrinkRevision: number;
 };
 export type HtmlPreviewFindResult = {
   total: number;
@@ -69,6 +70,7 @@ const previewMessage = z.discriminatedUnion("type", [
     height: dimension,
     viewportWidth: dimension,
     clientWidth: dimension,
+    shrinkRevision: z.int().nonnegative().optional(),
   }),
   z.strictObject({
     type: z.literal("location"),
@@ -176,6 +178,7 @@ export function useHtmlPreviewBridge(
             height: data.height,
             viewportWidth: data.viewportWidth,
             clientWidth: data.clientWidth,
+            shrinkRevision: data.shrinkRevision ?? 0,
           });
         break;
       case "location":

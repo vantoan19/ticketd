@@ -169,6 +169,7 @@ test("the current preview reports only supported keys and bounded document metad
       height: 900,
       viewportWidth: 1100,
       clientWidth: 1085,
+      shrinkRevision: 2,
     });
     send({ type: "location", path: "boards/Team space.html" });
     send({ type: "navigate", path: "boards/Team space.html" });
@@ -180,6 +181,7 @@ test("the current preview reports only supported keys and bounded document metad
       height: 900,
       viewportWidth: 1100,
       clientWidth: 1085,
+      shrinkRevision: 2,
     });
     expect(onLocation).toHaveBeenCalledExactlyOnceWith(
       "boards/Team space.html",

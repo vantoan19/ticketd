@@ -115,7 +115,7 @@ function seedFiles(localUrl) {
     history.replaceState({}, "", "#ran");
     button.textContent = "Report ran";
     const frame = document.createElement("iframe");
-    frame.src = URL.createObjectURL(new Blob(["<p>Nested preview</p>"], { type: "text/html" }));
+    frame.src = URL.createObjectURL(new Blob(["<p>Nested <strong>pre</strong>view</p>"], { type: "text/html" }));
     frame.addEventListener("load", () => {
       document.body.dataset.blob = frame.contentDocument?.body?.textContent;
       document.body.dataset.nestedIpc = typeof frame.contentWindow.__TAURI_INTERNALS__;
@@ -140,6 +140,7 @@ function seedFiles(localUrl) {
     "wrapper/index.html": `<!doctype html><meta charset="utf-8"><title>Native bundle</title>
 <link rel="stylesheet" href="assets/report.css">
 <p id="bundle">Loading</p><script type="module" src="assets/report.mjs"></script>`,
+    "wrapper/history.html": "<!doctype html><p>History destination</p>",
     "wrapper/assets/report.mjs": `document.querySelector("#bundle").textContent = "ZIP module loaded";`,
     "wrapper/assets/report.css": `#bundle { color: rgb(23, 54, 87); }`,
   };
@@ -351,6 +352,26 @@ try {
     );
   });
   await capture(browser, "report");
+  const findButton =
+    'section[aria-label="File preview"] button[aria-label="Find in page"]';
+  await click(browser, findButton);
+  const find = await browser.$('input[aria-label="Find in page"]');
+  await find.waitForDisplayed({ timeout: 10000 });
+  await find.setValue("Nested preview");
+  await browser.waitUntil(
+    () =>
+      browser.execute(
+        () =>
+          document.querySelector('[role="search"] [role="status"]')
+            ?.textContent === "1 of 1",
+      ),
+    {
+      timeout: 10000,
+      timeoutMsg:
+        "Find did not match the visible text in the nested blob frame",
+    },
+  );
+  await click(browser, 'button[aria-label="Close find"]');
   await inPreview(browser, "native-bundle.zip", async () => {
     await (await browser.$("#bundle")).waitForDisplayed({ timeout: 10000 });
     await browser.waitUntil(
@@ -364,7 +385,11 @@ try {
         }),
       { timeout: 10000, timeoutMsg: "ZIP module and stylesheet did not load" },
     );
+    await browser.execute(() => history.replaceState({}, "", "history.html"));
   });
+  await (
+    await browser.$('button[aria-label="Page: history.html"]')
+  ).waitForDisplayed({ timeout: 10000 });
   await capture(browser, "bundle");
   await openFile(browser, "native-image.png");
   await browser.waitUntil(

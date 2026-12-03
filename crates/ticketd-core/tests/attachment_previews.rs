@@ -213,7 +213,7 @@ fn checked_pdf_and_raster_bytes_take_precedence_over_web_preview_suffixes() {
     for filename in ["report.html", "report.zip"] {
         let pdf = b"%PDF-1.7\n";
         let file = workspace
-            .import_attachment_bytes("PDF", filename, pdf, |_, _| true)
+            .import_attachment_bytes(&format!("PDF-{filename}"), filename, pdf, |_, _| true)
             .unwrap();
         let preview = workspace.attachment_preview(&identity, &file.id).unwrap();
         assert!(preview.pdf, "{filename}");
@@ -223,7 +223,7 @@ fn checked_pdf_and_raster_bytes_take_precedence_over_web_preview_suffixes() {
         assert!(workspace.attachment_media(&identity, &file.id).is_err());
 
         let image = workspace
-            .import_attachment_bytes("PNG", filename, PNG, |_, _| true)
+            .import_attachment_bytes(&format!("PNG-{filename}"), filename, PNG, |_, _| true)
             .unwrap();
         let preview = workspace.attachment_preview(&identity, &image.id).unwrap();
         assert_eq!(preview.media_type.as_deref(), Some("image/png"));

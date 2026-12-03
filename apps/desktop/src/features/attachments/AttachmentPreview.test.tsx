@@ -1078,6 +1078,60 @@ test("HTML Fit can cross a breakpoint that widens a fixed board", async () => {
   ).toBe("73%");
 });
 
+test.each([
+  {
+    page: "a report that closes its wide panel",
+    naturalWidth: 1168,
+    zoom: "100%",
+  },
+  {
+    page: "a fixed wide report that changes its contents",
+    naturalWidth: 1680,
+    zoom: "70%",
+  },
+])(
+  "HTML Fit remeasures $page once at the available width",
+  async ({ naturalWidth, zoom }) => {
+    serveReport();
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
+    renderView(
+      <HtmlStage
+        workspace="workspace"
+        file={reportFile}
+        attempt={0}
+        onRetry={vi.fn()}
+      />,
+    );
+    const frame = await screen.findByLabelText("Report: E2E report");
+    reportMessage(frame, { type: "location", path: "index.html" });
+    const metrics = (
+      width: number,
+      viewportWidth: number,
+      shrinkRevision: number,
+    ) =>
+      reportMessage(frame, {
+        type: "metrics",
+        width,
+        height: 900,
+        viewportWidth,
+        clientWidth: viewportWidth,
+        shrinkRevision,
+      });
+    metrics(1680, 1168, 0);
+    metrics(1680, 1680, 0);
+    expect(frame.style.width).toBe("1680px");
+
+    metrics(1680, 1680, 1);
+    expect(frame.style.width).toBe("1168px");
+    metrics(naturalWidth, 1168, 1);
+    metrics(naturalWidth, naturalWidth, 1);
+    expect(frame.style.width).toBe(`${naturalWidth}px`);
+    expect(
+      screen.getByRole("button", { name: "Actual size (100%)" }).textContent,
+    ).toBe(zoom);
+  },
+);
+
 test("the ZIP picker follows links and selects encoded paths by keyboard", async () => {
   vi.stubGlobal(
     "ResizeObserver",
