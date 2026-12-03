@@ -81,7 +81,7 @@
 .chat-row-item:has(.chat-row-more[data-open]) .chat-row-time {
   visibility: hidden;
 }
-.chat-row {
+.chat-row[data-slot="item"] {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;
   column-gap: 10px;
@@ -1749,12 +1749,13 @@
 /* Group labels stay inside the one keyboard-navigable Chat list. */
 .chat-list-group {
   /* Left: the row's 8px margin and 10px padding, so label and row marks share an edge. */
-  padding: 16px 16px 6px 18px;
+  margin: 0 8px 4px;
+  padding: 16px 10px 6px;
 }
 
 /* Touch has a permanent trailing lane, so More never covers the time or subline. */
 @media (pointer: coarse) {
-  .chat-row {
+  .chat-row[data-slot="item"] {
     padding-right: 64px;
   }
   .chat-row-more {
