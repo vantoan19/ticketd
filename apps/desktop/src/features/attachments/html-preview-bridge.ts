@@ -1,0 +1,150 @@
+import { useEffectEvent, useLayoutEffect, useRef, type RefObject } from "react";
+import { z } from "zod";
+import type { HtmlPreviewSession } from "@/lib/api/attachments";
+
+export type HtmlPreviewMetrics = { width: number; height: number };
+export type HtmlPreviewFindResult = { total: number; current: number };
+
+type FindDirection = -1 | 0 | 1;
+type FindCommand =
+  | { type: "find"; query: string; direction: FindDirection }
+  | { type: "find-clear" };
+
+export type HtmlPreviewBridgeCallbacks = {
+  onOpenExternal?: ((url: string) => void) | undefined;
+  onOpenFind?: (() => void) | undefined;
+  onFindResult?: ((result: HtmlPreviewFindResult) => void) | undefined;
+  onEscape?: (() => void) | undefined;
+  onMetrics?: ((metrics: HtmlPreviewMetrics) => void) | undefined;
+  onLocation?: ((path: string) => void) | undefined;
+};
+
+const nonce = z.string();
+const dimension = z.int().positive().max(1_000_000);
+const previewMessage = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("open-external"),
+    nonce,
+    url: z
+      .string()
+      .max(8192)
+      .regex(/^(?:https:\/\/|mailto:)/i),
+  }),
+  z.strictObject({ type: z.literal("open-find"), nonce }),
+  z.strictObject({
+    type: z.literal("find-result"),
+    nonce,
+    requestId: z.int().positive(),
+    total: z.int().nonnegative(),
+    current: z.int().nonnegative(),
+  }),
+  z.strictObject({ type: z.literal("escape"), nonce }),
+  z.strictObject({
+    type: z.literal("metrics"),
+    nonce,
+    width: dimension,
+    height: dimension,
+  }),
+  z.strictObject({
+    type: z.literal("location"),
+    nonce,
+    path: z.string().min(1).max(8192),
+  }),
+]);
+
+// Activation can stay active across several messages from one gesture.
+const EXTERNAL_LINK_INTERVAL = 1000;
+
+function knownPage(session: HtmlPreviewSession, path: string) {
+  return session.pages.length
+    ? session.pages.includes(path)
+    : session.url === session.origin + "/p/" + session.token + "/" + path;
+}
+
+export function useHtmlPreviewBridge(
+  session: HtmlPreviewSession | null,
+  iframe: RefObject<HTMLIFrameElement | null>,
+  callbacks: HtmlPreviewBridgeCallbacks,
+) {
+  const lastExternal = useRef(-Infinity);
+  const lastFind = useRef(0);
+  const pendingFind = useRef<{ token: string; requestId: number } | null>(null);
+  const receive = useEffectEvent((event: MessageEvent<unknown>) => {
+    const frame = iframe.current;
+    if (
+      !session ||
+      !frame?.contentWindow ||
+      event.source !== frame.contentWindow ||
+      event.origin !== session.origin
+    )
+      return;
+
+    const parsed = previewMessage.safeParse(event.data);
+    if (!parsed.success || parsed.data.nonce !== session.nonce) return;
+
+    const data = parsed.data;
+    const focused = () =>
+      document.activeElement === frame && document.hasFocus();
+    switch (data.type) {
+      case "open-external": {
+        // A preview script can see its nonce. The embedding document verifies
+        // focus and browser activation before trusting a request to use the OS.
+        const now = performance.now();
+        if (
+          !focused() ||
+          !navigator.userActivation?.isActive ||
+          now - lastExternal.current < EXTERNAL_LINK_INTERVAL
+        )
+          return;
+        lastExternal.current = now;
+        callbacks.onOpenExternal?.(data.url);
+        break;
+      }
+      case "open-find":
+        if (focused()) callbacks.onOpenFind?.();
+        break;
+      case "find-result":
+        if (
+          pendingFind.current?.token !== session.token ||
+          pendingFind.current.requestId !== data.requestId ||
+          data.current > data.total ||
+          (data.total > 0 && data.current === 0)
+        )
+          return;
+        pendingFind.current = null;
+        callbacks.onFindResult?.({ total: data.total, current: data.current });
+        break;
+      case "escape":
+        if (focused()) callbacks.onEscape?.();
+        break;
+      case "metrics":
+        callbacks.onMetrics?.({ width: data.width, height: data.height });
+        break;
+      case "location":
+        if (knownPage(session, data.path)) callbacks.onLocation?.(data.path);
+        break;
+    }
+  });
+
+  useLayoutEffect(() => {
+    const listen = (event: MessageEvent<unknown>) => receive(event);
+    window.addEventListener("message", listen);
+    return () => window.removeEventListener("message", listen);
+  }, []);
+
+  function send(command: FindCommand) {
+    const target = iframe.current?.contentWindow;
+    if (!session || !target) return;
+    const requestId = ++lastFind.current;
+    pendingFind.current = { token: session.token, requestId };
+    target.postMessage(
+      { ...command, nonce: session.nonce, requestId },
+      session.origin,
+    );
+  }
+  return {
+    find: (query: string, direction: FindDirection = 0) =>
+      send({ type: "find", query, direction }),
+    clearFind: () => send({ type: "find-clear" }),
+  };
+}

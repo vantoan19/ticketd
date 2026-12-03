@@ -95,6 +95,7 @@ export function PreviewStage({
   fading = false,
   capturePdfPosition,
   pdfReadingPosition,
+  onHtmlEscape,
 }: {
   preview: Preview;
   /** The viewer's stage takes focus when it opens, so the reading keys work at once. */
@@ -109,6 +110,7 @@ export function PreviewStage({
   onRestoreBackup: (() => void) | undefined;
   onChanged: (() => void) | undefined;
   onNavigate?: (() => void) | undefined;
+  onHtmlEscape?: (() => void) | undefined;
   renaming: boolean;
 }) {
   const { file, info, busy, error, external, awaited, failed } = preview;
@@ -402,6 +404,7 @@ export function PreviewStage({
         file={file}
         attempt={preview.attempt}
         onRetry={preview.retry}
+        onEscape={onHtmlEscape}
       />
     );
   } else if (

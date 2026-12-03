@@ -3330,6 +3330,7 @@ pub fn run() -> Result<(), tauri::Error> {
             attachment_commands::attachment_html,
             html_preview::open_html_preview,
             html_preview::close_html_preview,
+            html_preview::open_html_preview_link,
             attachment_commands::attachment_text_first_line,
             attachment_commands::attachment_pdf,
             attachment_commands::attachment_text,
