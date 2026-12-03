@@ -830,6 +830,10 @@ async fn replacing_the_workspace_keeps_the_old_journal_tail_unsettled() {
     })
     .await;
 
+    let safety_cutoff = ticketd_core::ChatJournalCutoff::capture(&f.path)
+        .unwrap()
+        .wait_for_settlement(|| {})
+        .unwrap();
     locked.store(true, Ordering::SeqCst);
     f.emit(EventKind::MessageCompleted {
         turn: turn_1(),
@@ -847,7 +851,7 @@ async fn replacing_the_workspace_keeps_the_old_journal_tail_unsettled() {
     assert!(original.accepted() > 0);
     assert!(!original.settled().unwrap());
 
-    Workspace::restore(&f.path, &copy).unwrap();
+    Workspace::restore_at_cutoff(&f.path, &copy, &safety_cutoff).unwrap();
     locked.store(false, Ordering::SeqCst);
     let (restored, _) = f.host.attach(&f.chat.id).await.unwrap();
     assert!(restored.snapshot.items.is_empty());

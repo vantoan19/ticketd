@@ -1857,6 +1857,18 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         }
         _ => None,
     };
+    if let Command::Backup { path } = &command {
+        match std::env::var_os("TICKETD_TEST_WORKSPACE") {
+            Some(workspace) => Workspace::backup_file(workspace, path)?,
+            None => Workspace::backup_default(path)?,
+        };
+        writeln!(
+            output,
+            "{}",
+            serde_json::to_string(&output::BackupSaved { path: path.clone() })?
+        )?;
+        return Ok(());
+    }
     if let Command::RestoreWorkspace { path, target } = &command {
         let destination = target
             .as_ref()
@@ -2145,10 +2157,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             workspace.deliver_due_reminders()?;
             serde_json::to_string(&workspace.inbox(limit, offset)?)?
         }
-        Command::Backup { path } => {
-            workspace.backup(&path)?;
-            serde_json::to_string(&output::BackupSaved { path })?
-        }
+        Command::Backup { .. } => return Err("backup was not performed".into()),
         Command::InspectBackup { path } => {
             let inspection = workspace.inspect_backup(path)?;
             let text = serde_json::to_string(&inspection)?;

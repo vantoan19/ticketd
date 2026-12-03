@@ -1,7 +1,7 @@
 //! The Chat service over the bridge: commands for the Chat screens, the events they
 //! listen to, and what closing the window and quitting do while Chats are working.
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -989,10 +989,8 @@ pub async fn restore_workspace(
             // Sync is held off while the Workspace file is replaced, and the desktop's
             // session lets go of it.
             let _no_run = scheduler.hold();
-            crate::workspace_session()
-                .and_then(|session| {
-                    session.exclusive(|path| ticketd_core::Workspace::restore(path, backup))
-                })
+            let path = ticketd_core::default_workspace_path().map_err(|error| error.to_string())?;
+            replace_workspace(&path, &backup, crate::workspace_session)
                 .map_err(|error| error.to_string())
         })
         .await;
@@ -1002,6 +1000,15 @@ pub async fn restore_workspace(
         let _ = app.emit(OVERVIEW_EVENT, overview);
     }
     restored
+}
+
+pub(crate) fn replace_workspace(
+    workspace: &Path,
+    backup: &Path,
+    session: impl FnOnce() -> Result<Arc<ticketd_core::WorkspaceSession>, ticketd_core::Error>,
+) -> Result<PathBuf, ticketd_core::Error> {
+    let cutoff = ticketd_core::ChatJournalCutoff::capture(workspace)?.wait_for_settlement(|| {})?;
+    session()?.exclusive(|path| ticketd_core::Workspace::restore_at_cutoff(path, backup, &cutoff))
 }
 
 /// The person's answer to the Quit confirmation.

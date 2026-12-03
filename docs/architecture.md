@@ -983,6 +983,14 @@ Trash, recovery manifests, and retained quarantine are included; incomplete
 upload staging and coordination locks are excluded. Remote records remain
 references and metadata; credentials and implicit remote downloads are excluded.
 
+Complete backups capture the local Chat journal's accepted position before
+waiting for it to commit. The wait holds no Workspace checkout or attachment
+lock. New observations can continue arriving while the fixed position settles.
+The snapshot verifies that it opened the captured Workspace instance and may
+include later commits. Restore waits for the safety copy's position before
+taking exclusive ownership. Its staged database has a fresh Chat generation,
+so later observations from the original Workspace stay with that instance.
+
 The format of a Workspace is defined by the migration ladder in
 `crates/ticketd-core/src/format.rs` and nothing else (ADR 0014): a Workspace at
 format version V is what steps 1 through V leave behind. Restore and inspection

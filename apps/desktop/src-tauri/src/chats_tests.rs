@@ -2178,6 +2178,114 @@ async fn resending_an_uncertain_message_sends_that_message_alone_as_a_new_submis
     assert!(f.core().chat(&id).unwrap().queue_paused);
 }
 
+#[tokio::test]
+async fn back_up_now_waits_for_accepted_chat_history_while_the_chat_keeps_running() {
+    use ticketd_core::{ChatAttachmentContent, ChatItem, ChatJournalCutoff, WorkspaceSession};
+
+    let f = Fixture::new().await;
+    let path = f.dir.path().join("workspace.sqlite3");
+    let mut input = f.input("Read the attached findings");
+    let name = "findings.txt";
+    let bytes = "data:text/plain;base64,bm90ZXM=";
+    input.attachments = vec![AttachmentInput {
+        name: name.into(),
+        data_url: bytes.into(),
+    }];
+    let created = f.chats.create(input).await.unwrap();
+    assert_eq!(created.send_error, None);
+    let id = created.chat_id;
+    assert_eq!(f.chats.working(), 1);
+
+    let before = ChatJournalCutoff::capture(&path).unwrap().accepted();
+    f.storage_locked.store(true, Ordering::SeqCst);
+    f.emit(EventKind::MessageCompleted {
+        turn: turn(),
+        item: NativeItemId::new("accepted"),
+        text: "The response needed for the restore point".into(),
+    })
+    .await;
+    let wait_for_admission = async |after| {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let cutoff = ChatJournalCutoff::capture(&path).unwrap();
+                if cutoff.accepted() > after {
+                    break cutoff;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap()
+    };
+    let cutoff = wait_for_admission(before).await;
+    assert!(!cutoff.settled().unwrap());
+
+    let (waiting, captured) = oneshot::channel();
+    let saving = tokio::task::spawn_blocking({
+        let path = path.clone();
+        move || {
+            crate::restore_points::save_manual(
+                &path,
+                || WorkspaceSession::for_file(&path)?.workspace(),
+                || waiting.send(()).unwrap(),
+            )
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(5), captured)
+        .await
+        .unwrap()
+        .unwrap();
+    f.emit(EventKind::MessageCompleted {
+        turn: turn(),
+        item: NativeItemId::new("later"),
+        text: "More output during the backup".into(),
+    })
+    .await;
+    assert!(
+        !wait_for_admission(cutoff.accepted())
+            .await
+            .settled()
+            .unwrap()
+    );
+    assert!(!saving.is_finished());
+    f.storage_locked.store(false, Ordering::SeqCst);
+    let point = tokio::time::timeout(Duration::from_secs(15), saving)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(point.problem, None);
+    assert_eq!(f.chats.working(), 1);
+
+    f.chats
+        .restore(PathBuf::from(point.path), move |backup| {
+            crate::chat_commands::replace_workspace(&path, &backup, || {
+                WorkspaceSession::for_file(&path)
+            })
+            .map_err(|error| error.to_string())
+        })
+        .await
+        .unwrap();
+    let workspace = f.core();
+    let history = workspace.chat_snapshot(&id, 50).unwrap().items;
+    assert!(history.iter().any(|item| matches!(item, ChatItem::Message(message) if message.text == "The response needed for the restore point")));
+    let attachments = history
+        .iter()
+        .find_map(|item| match item {
+            ChatItem::Message(message) if message.text == "Read the attached findings" => {
+                Some(&message.attachments)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        workspace
+            .chat_attachment_content(&id, &attachments[0].id)
+            .unwrap(),
+        ChatAttachmentContent::from_data_url(name, bytes, 100).unwrap()
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn restoring_the_workspace_stops_chats_reconciles_and_dispatches_nothing() {
     let f = Fixture::new().await;
@@ -2199,9 +2307,10 @@ async fn restoring_the_workspace_stops_chats_reconciles_and_dispatches_nothing()
     let restored = f
         .chats
         .restore(backup, move |backup| {
-            ticketd_core::WorkspaceSession::for_file(live)
-                .and_then(|session| session.exclusive(|path| Workspace::restore(path, backup)))
-                .map_err(|error| error.to_string())
+            crate::chat_commands::replace_workspace(&live, &backup, || {
+                ticketd_core::WorkspaceSession::for_file(&live)
+            })
+            .map_err(|error| error.to_string())
         })
         .await
         .unwrap();

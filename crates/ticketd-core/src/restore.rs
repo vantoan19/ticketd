@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    Error, FORMAT_VERSION, Workspace, backup, backup_archive, backup_review,
-    chats::QUEUED_CHAT_INPUT, default_path, session,
+    ChatJournalCutoff, Error, FORMAT_VERSION, SettledChatJournalCutoff, Workspace, backup,
+    backup_archive, backup_review, chats::QUEUED_CHAT_INPUT, default_path, session,
 };
 
 #[derive(Serialize, Deserialize)]
@@ -129,7 +129,17 @@ impl Workspace {
         workspace: impl AsRef<Path>,
         backup: impl AsRef<Path>,
     ) -> Result<PathBuf, Error> {
-        Self::restore_from(workspace.as_ref(), backup.as_ref(), false)
+        Self::restore_from(workspace.as_ref(), backup.as_ref(), false, None)
+    }
+
+    /// Restores a backup using the safety-copy cutoff settled before an enclosing session
+    /// was closed for replacement.
+    pub fn restore_at_cutoff(
+        workspace: impl AsRef<Path>,
+        backup: impl AsRef<Path>,
+        cutoff: &SettledChatJournalCutoff,
+    ) -> Result<PathBuf, Error> {
+        Self::restore_from(workspace.as_ref(), backup.as_ref(), false, Some(cutoff))
     }
 
     /// [`Workspace::restore`], optionally keeping the backup's sync folder: for
@@ -138,6 +148,7 @@ impl Workspace {
         workspace: &Path,
         backup: &Path,
         keep_sync_folder: bool,
+        cutoff: Option<&SettledChatJournalCutoff>,
     ) -> Result<PathBuf, Error> {
         backup_review::require_backup_file(backup)?;
         let folder = workspace
@@ -151,11 +162,19 @@ impl Workspace {
                 .unwrap_or_else(|| std::io::ErrorKind::NotADirectory.into());
             return Err(crate::path_error("target folder", folder, missing));
         }
+        let captured;
+        let cutoff = match cutoff {
+            Some(cutoff) => cutoff,
+            None => {
+                captured = ChatJournalCutoff::capture(workspace)?.wait_for_settlement(|| {})?;
+                &captured
+            }
+        };
         let lock = backup::resolve(workspace)
             .ok()
             .map(|r| backup::lock_path(&r));
         let lock_existed = lock.as_ref().is_some_and(|lock| lock.exists());
-        let result = Self::restore_checked(workspace, backup, keep_sync_folder);
+        let result = Self::restore_checked(workspace, backup, keep_sync_folder, cutoff);
         // A restore that fails before it replaces anything leaves no new lock file behind.
         // Another process holding the lock is not ours to remove.
         if let (Err(error), Some(lock)) = (&result, lock)
@@ -171,9 +190,11 @@ impl Workspace {
         workspace: &Path,
         backup: &Path,
         keep_sync_folder: bool,
+        cutoff: &SettledChatJournalCutoff,
     ) -> Result<PathBuf, Error> {
         // Warm sessions elsewhere are asked to let go first (ADR 0016).
         let _lock = session::lock_exclusive(workspace, session::RELEASE_WAIT)?;
+        cutoff.verify_path(workspace)?;
         let reported_workspace = if workspace
             .symlink_metadata()
             .is_ok_and(|m| m.file_type().is_symlink())
