@@ -49,7 +49,10 @@ commands, see the [contributor guide](../CONTRIBUTING.md#where-to-start).
 | [Diagnostics](../crates/ticketd-diagnostics/)                                              | Configures logging for the CLI and desktop. See [Logging](#logging).                                                                                                 |
 | [macOS notifications](../crates/ticketd-macos-notifications/)                              | Reads and asks for ticketd's macOS notification permission; the one crate that may use `unsafe`, for Apple's callback pointer. Nothing on other platforms.           |
 
-Runtime failures exit with status 1. Argument validation errors exit with status 2. The core classifies a failure as a `FailureKind` (`failure.rs`) so an interface can choose its words and next step, and only the desktop uses it.
+Runtime failures exit with status 1. Argument validation errors exit with status 2.
+The core classifies failures as `FailureKind` (`failure.rs`). The desktop uses
+this classification to choose its next step, and the CLI uses it to recognize
+temporary Workspace lock contention.
 
 The core has one public workflow interface. Its implementation is organized internally into domain rules, write operations, read queries, and SQLite persistence. Callers do not coordinate transactions or access storage directly. Keep domain calculations independent of SQL and Tauri without exposing a general-purpose storage framework.
 

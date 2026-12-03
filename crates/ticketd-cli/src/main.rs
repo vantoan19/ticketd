@@ -10,6 +10,7 @@ use ticketd_core::{
 
 mod instructions;
 mod output;
+mod retry;
 mod skills;
 mod source_refresh;
 
@@ -1735,6 +1736,40 @@ fn conformance_skip(raw: &str) -> Result<(String, String), String> {
         .ok_or_else(|| "give a check and a nonempty reason as CHECK=REASON".into())
 }
 
+impl Command {
+    fn replayable_request_id(&self) -> Option<&str> {
+        match self {
+            Self::Write { request_id, .. }
+            | Self::Activity {
+                command:
+                    ActivityCommand::Add { request_id, .. } | ActivityCommand::Edit { request_id, .. },
+            }
+            | Self::Document {
+                command:
+                    DocumentCommand::Create { request_id, .. }
+                    | DocumentCommand::Change { request_id, .. }
+                    | DocumentCommand::LinkTicket { request_id, .. }
+                    | DocumentCommand::UnlinkTicket { request_id, .. },
+            }
+            | Self::Attachment {
+                command:
+                    AttachmentCommand::RemoveFromTicketd { request_id, .. }
+                    | AttachmentCommand::Quarantine { request_id, .. }
+                    | AttachmentCommand::Restore { request_id, .. }
+                    | AttachmentCommand::Rename { request_id, .. },
+            } => request_id.as_deref(),
+            Self::Work {
+                command:
+                    WorkCommand::Start { ticket, .. }
+                    | WorkCommand::Progress { ticket, .. }
+                    | WorkCommand::Finish { ticket, .. },
+            } => ticket.request_id.as_deref(),
+            // Uploads and external publication have their own recovery protocols.
+            _ => None,
+        }
+    }
+}
+
 fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::error::Error>> {
     use clap::{CommandFactory, FromArgMatches};
     let args = Arguments::from_arg_matches(&describe(Arguments::command(), &[]).get_matches())
@@ -1863,17 +1898,19 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         )?;
         return Ok(());
     }
-    let mut workspace = open_workspace()?;
+    let mut workspace = retry::on_workspace_lock(command.replayable_request_id(), "open", || {
+        let mut workspace = open_workspace()?;
+        workspace.act_from_command_line()?;
+        // Each attempt preserves the original Chat and Automation attribution.
+        if let Some(chat) = &origin.chat_id {
+            workspace.act_for_chat_call(chat, origin.call_id.as_deref())?;
+        }
+        if origin.automation_run_id.is_some() {
+            workspace.act_for_automation()?;
+        }
+        Ok(workspace)
+    })?;
     tracing::debug!("workspace opened");
-    workspace.act_from_command_line()?;
-    // Run by a Chat's harness: what this command writes is credited to that Chat.
-    if let Some(chat) = &origin.chat_id {
-        workspace.act_for_chat_call(chat, origin.call_id.as_deref())?;
-    }
-    // Run inside an Automation run: what this command writes cannot trigger Automations.
-    if origin.automation_run_id.is_some() {
-        workspace.act_for_automation()?;
-    }
     if let Command::Source {
         command:
             SourceCommand::Github {
@@ -1917,7 +1954,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 id,
                 ticket,
                 request_id,
-            } => bare(workspace.write(
+            } => bare(retry::write(
+                &mut workspace,
                 request_id.as_deref(),
                 WriteRequest::SetTicketDocument {
                     reference: ticket,
@@ -1929,7 +1967,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 id,
                 ticket,
                 request_id,
-            } => bare(workspace.write(
+            } => bare(retry::write(
+                &mut workspace,
                 request_id.as_deref(),
                 WriteRequest::SetTicketDocument {
                     reference: ticket,
@@ -1963,7 +2002,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                         summary.as_deref(),
                         &body,
                     )?)?,
-                    Some(id) => bare(workspace.write(
+                    Some(id) => bare(retry::write(
+                        &mut workspace,
                         Some(&id),
                         WriteRequest::CreateDocument {
                             title,
@@ -2078,7 +2118,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                         "provide --title, --clear-title, --summary, --body or --body-file".into(),
                     );
                 }
-                bare(workspace.write_from_cli(
+                bare(retry::write(
+                    &mut workspace,
                     request_id.as_deref(),
                     WriteRequest::ChangeDocument { id, patch },
                 )?)?
@@ -2165,7 +2206,11 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         Command::Write { file, request_id } => {
             let input = read_content(None, Some(file))?.ok_or("missing request")?;
             let request: WriteRequest = serde_json::from_str(&input)?;
-            serde_json::to_string(&workspace.write_from_cli(request_id.as_deref(), request)?)?
+            serde_json::to_string(&retry::write(
+                &mut workspace,
+                request_id.as_deref(),
+                request,
+            )?)?
         }
         Command::Batch { file } => {
             let reader: Box<dyn Read> = if file == "-" {
@@ -2377,20 +2422,19 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 WorkCommand::Progress { ticket, brief } => (ticket, TicketWorkAction::Progress, brief),
                 WorkCommand::Finish { ticket, brief } => (ticket, TicketWorkAction::Finish, brief),
             };
-            // The harness can launch the command before its Step reaches the host.
-            // A short grace period lets the exact per-call receipt win over a Chat-only link.
-            for _ in 0..10 {
-                if workspace.ticket_work_call_observed()? {
-                    break;
+            let request_id = ticket.request_id.as_deref();
+            let receipt = retry::on_workspace_lock(request_id, "record work", || {
+                // The harness can launch the command before its Step reaches the host.
+                // A short grace period lets the exact per-call receipt win over a Chat-only link.
+                for _ in 0..10 {
+                    if workspace.ticket_work_call_observed()? {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
                 }
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            serde_json::to_string(&workspace.record_ticket_work(
-                &ticket.reference,
-                action,
-                &text,
-                ticket.request_id.as_deref(),
-            )?)?
+                workspace.record_ticket_work(&ticket.reference, action, &text, request_id)
+            })?;
+            serde_json::to_string(&receipt)?
         }
         Command::Activity { command } => match command {
             ActivityCommand::Add {
@@ -2408,7 +2452,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 let brief = read_brief(brief, file)?.ok_or("provide --brief or --file")?;
                 let details = read_content(None, details_file)?;
                 if request_id.is_some() {
-                    bare(workspace.write(
+                    bare(retry::write(
+                        &mut workspace,
                         request_id.as_deref(),
                         WriteRequest::AddActivityWithDetails {
                             reference,
@@ -2444,7 +2489,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     return Err("provide --brief or --file (or --agent) to change".into());
                 }
                 if request_id.is_some() {
-                    bare(workspace.write(
+                    bare(retry::write(
+                        &mut workspace,
                         request_id.as_deref(),
                         WriteRequest::EditActivity {
                             reference,
@@ -3328,7 +3374,8 @@ fn attachment_command(
         AttachmentCommand::Purge { id, confirm: _ } => {
             serde_json::to_string(&workspace.purge_attachment(&id)?)?
         }
-        AttachmentCommand::RemoveFromTicketd { id, request_id } => match workspace.write(
+        AttachmentCommand::RemoveFromTicketd { id, request_id } => match retry::write(
+            workspace,
             request_id.as_deref(),
             WriteRequest::RemoveRemoteAttachment { id },
         )? {
@@ -3339,14 +3386,16 @@ fn attachment_command(
             Some(id) => serde_json::to_string(&workspace.attachment_cleanup_review(&id)?)?,
             None => serde_json::to_string(&workspace.attachment_cleanup_reviews(limit, offset)?)?,
         },
-        AttachmentCommand::Quarantine { id, request_id } => match workspace.write(
+        AttachmentCommand::Quarantine { id, request_id } => match retry::write(
+            workspace,
             request_id.as_deref(),
             WriteRequest::QuarantineAttachment { id },
         )? {
             WriteResult::Attachment(file) => serde_json::to_string(&file)?,
             _ => return Err("unexpected quarantine result".into()),
         },
-        AttachmentCommand::Restore { id, request_id } => match workspace.write(
+        AttachmentCommand::Restore { id, request_id } => match retry::write(
+            workspace,
             request_id.as_deref(),
             WriteRequest::RestoreAttachment { id },
         )? {
@@ -3389,7 +3438,8 @@ fn attachment_command(
             id,
             display_name,
             request_id,
-        } => match workspace.write(
+        } => match retry::write(
+            workspace,
             request_id.as_deref(),
             WriteRequest::RenameAttachment { id, display_name },
         )? {
