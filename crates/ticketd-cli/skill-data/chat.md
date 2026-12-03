@@ -34,6 +34,38 @@ ticketd chat rename "Fix the cache after sign-in"
 Use the task or outcome as the title and keep it to one line. Rename it again if
 the focus changes substantially.
 
+## Link records to the Chat
+
+Qualifying writes inside a Chat automatically link the touched record to the
+acting agent, so do not run a redundant `ticketd chat link` after writing:
+
+- **Main agent writes** automatically link Plans (`plan *` and creating member
+  Tickets inside a Plan) and standalone Tickets (`create`, `change`, `activity`,
+  `evidence`, `batch`, `write`). Creating member Tickets inside a Plan links the
+  Plan only rather than flooding the Chat header with each member Ticket.
+- **Sub-agent writes** (`create`, `change`, `activity`, `evidence`, `batch`,
+  `write`) automatically link the touched Ticket to that Sub-agent.
+- Reads (`show`, `context`, `list`, `search`), tags, dependencies, reminders,
+  trash/restore, and Document or Project writes do not auto-link.
+
+Use the explicit link commands when reading without writing (such as a read-only
+review or research Sub-agent), when attaching a Document or Project, or when
+inspecting or fixing links:
+
+```sh
+ticketd chat link [<TICKET_REF>] [--plan <ID>] [--document <ID>] [--project <ID>]
+ticketd chat unlink [<TICKET_REF>] [--plan <ID>] [--document <ID>] [--project <ID>]
+ticketd chat links
+```
+
+- Read-only review or research Sub-agents should run `ticketd chat link <TICKET_REF>`
+  to attach the Ticket they are reviewing to themselves. Sub-agents can only link
+  Tickets; `--plan`, `--document`, and `--project` are available to the Main agent
+  only.
+- `ticketd chat unlink` removes a link and suppresses automatic re-linking for
+  that record until it is explicitly linked again. `ticketd chat links` prints
+  the caller's active links as JSON.
+
 ## Follow the Workspace's reporting instructions
 
 Use the workflow guide sent with the Chat's first message. `ticketd instructions`

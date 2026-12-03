@@ -46,6 +46,61 @@ enum ChatCommand {
         /// A non-empty, single-line title of at most 1000 characters
         title: String,
     },
+    /// Link a Ticket, Plan, Document, or Project to the current Chat
+    Link {
+        #[command(flatten)]
+        target: ChatLinkTargetArgs,
+    },
+    /// Unlink a Ticket, Plan, Document, or Project from the current Chat
+    Unlink {
+        #[command(flatten)]
+        target: ChatLinkTargetArgs,
+    },
+    /// List active links for the current Chat
+    Links,
+}
+
+#[derive(Args)]
+#[command(group(
+    clap::ArgGroup::new("target")
+        .required(true)
+        .multiple(false)
+        .args(["ticket", "plan", "document", "project"])
+))]
+struct ChatLinkTargetArgs {
+    /// Ticket reference (e.g. T-KQ12) or Ticket ID
+    #[arg(value_name = "TICKET_REF", value_parser = non_blank_target)]
+    ticket: Option<String>,
+    /// Plan ID (see `plan list`)
+    #[arg(long, value_name = "ID", value_parser = non_blank_target)]
+    plan: Option<String>,
+    /// Document ID (see `document recent` or `document search`)
+    #[arg(long, value_name = "ID", value_parser = non_blank_target)]
+    document: Option<String>,
+    /// Project ID (see `project list`)
+    #[arg(long, value_name = "ID", value_parser = non_blank_target)]
+    project: Option<String>,
+}
+
+impl ChatLinkTargetArgs {
+    fn into_target(self) -> ticketd_core::ChatLinkTarget {
+        match (self.ticket, self.plan, self.document, self.project) {
+            (Some(id), None, None, None) => ticketd_core::ChatLinkTarget::Ticket(id),
+            (None, Some(id), None, None) => ticketd_core::ChatLinkTarget::Plan(id),
+            (None, None, Some(id), None) => ticketd_core::ChatLinkTarget::Document(id),
+            (None, None, None, Some(id)) => ticketd_core::ChatLinkTarget::Project(id),
+            _ => unreachable!("clap ArgGroup enforces exactly one target"),
+        }
+    }
+}
+
+fn non_blank_target(value: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        Err("target identifier must not be empty".to_owned())
+    } else {
+        Ok(trimmed.to_owned())
+    }
 }
 
 #[derive(Subcommand)]
@@ -1741,21 +1796,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         .unwrap_or_else(|error| error.exit());
     let command = match args.command {
         CliCommand::Skills { command } => return skills::run(command, output),
-        CliCommand::Chat {
-            command: ChatCommand::Rename { title },
-        } => {
-            let id = origin
-                .chat_id
-                .as_deref()
-                .ok_or("run `ticketd chat rename` from a ticketd Chat")?;
-            let chat = open_workspace()?.set_chat_title(id, Some(&title))?;
-            writeln!(
-                output,
-                "{}",
-                serde_json::json!({"id": chat.id, "title": chat.title})
-            )?;
-            return Ok(());
-        }
+        CliCommand::Chat { command } => return chat_command(output, origin, command),
         CliCommand::Workspace(command) => command,
     };
     let command = match command {
@@ -3274,6 +3315,55 @@ fn source_settings(
     Ok(values)
 }
 
+fn require_chat_id<'a>(origin: &'a Origin, subcommand: &str) -> Result<&'a str, String> {
+    origin
+        .chat_id
+        .as_deref()
+        .ok_or_else(|| format!("run `ticketd chat {subcommand}` from a ticketd Chat"))
+}
+
+fn chat_command(
+    output: &mut impl Write,
+    origin: &Origin,
+    command: ChatCommand,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match command {
+        ChatCommand::Rename { title } => {
+            let id = require_chat_id(origin, "rename")?;
+            let chat = open_workspace()?.set_chat_title(id, Some(&title))?;
+            writeln!(
+                output,
+                "{}",
+                serde_json::json!({"id": chat.id, "title": chat.title})
+            )?;
+        }
+        ChatCommand::Link { target } => {
+            let id = require_chat_id(origin, "link")?;
+            let result = open_workspace()?.cli_chat_link(
+                id,
+                origin.call_id.as_deref(),
+                target.into_target(),
+            )?;
+            writeln!(output, "{}", serde_json::to_string(&result)?)?;
+        }
+        ChatCommand::Unlink { target } => {
+            let id = require_chat_id(origin, "unlink")?;
+            let result = open_workspace()?.cli_chat_unlink(
+                id,
+                origin.call_id.as_deref(),
+                target.into_target(),
+            )?;
+            writeln!(output, "{}", serde_json::to_string(&result)?)?;
+        }
+        ChatCommand::Links => {
+            let id = require_chat_id(origin, "links")?;
+            let result = open_workspace()?.cli_chat_links(id, origin.call_id.as_deref())?;
+            writeln!(output, "{}", serde_json::to_string(&result)?)?;
+        }
+    }
+    Ok(())
+}
+
 fn open_workspace() -> Result<Workspace, ticketd_core::Error> {
     // Integration tests run the real executable against a private database on every OS.
     // ProjectDirs on Windows uses known folders and ignores HOME and XDG_DATA_HOME.
@@ -3312,6 +3402,11 @@ fn main() {
         eprintln!("error: {message}");
         let exit_code = if matches!(source, Some(SourceError::RefreshCanceled)) {
             130
+        } else if matches!(
+            error.downcast_ref::<ticketd_core::Error>(),
+            Some(ticketd_core::Error::InvalidChatLinkTarget(_))
+        ) {
+            2
         } else {
             1
         };

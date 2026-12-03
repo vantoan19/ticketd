@@ -928,3 +928,236 @@ fn real_cli_writes_with_chat_id_and_automation_run_auto_link_plans_and_tickets()
         }]
     );
 }
+
+#[test]
+fn chat_link_unlink_and_links_manage_chat_links_and_enforce_exit_codes() {
+    use ticketd_core::CHAT_ID_VARIABLE;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let ws_path = workspace_path(path);
+    let mut workspace = Workspace::open(&ws_path).unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "claude-code".into(),
+                execution_folder: path.display().to_string(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    let ticket_by_ref = workspace.create_ticket("Ticket by ref").unwrap();
+    let ticket_by_id = workspace.create_ticket("Ticket by ID").unwrap();
+    let plan = workspace.create_plan("Target Plan").unwrap();
+    let document = workspace
+        .create_document(Some("Target Doc"), "Doc body")
+        .unwrap();
+    let proj_dir = path.join("proj");
+    std::fs::create_dir_all(&proj_dir).unwrap();
+    let project = workspace
+        .create_project("Target Project", proj_dir.to_str().unwrap())
+        .unwrap();
+    let archived_dir = path.join("archived-proj");
+    std::fs::create_dir_all(&archived_dir).unwrap();
+    let archived_project = workspace
+        .create_project("Archived Project", archived_dir.to_str().unwrap())
+        .unwrap();
+    workspace
+        .set_project_archived(&archived_project.id, true)
+        .unwrap();
+
+    let run_with_chat = |chat_id: Option<&str>, args: &[&str]| -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ticketd"));
+        command
+            .args(args)
+            .current_dir(path)
+            .env("TICKETD_TEST_WORKSPACE", &ws_path)
+            .env_remove(CHAT_ID_VARIABLE);
+        if let Some(id) = chat_id {
+            command.env(CHAT_ID_VARIABLE, id);
+        }
+        command.output().unwrap()
+    };
+
+    // 1. Missing or blank TICKETD_CHAT_ID exits with status 1 and clear message.
+    for chat_id in [None, Some(""), Some("   ")] {
+        for (subcommand, args) in [
+            ("link", vec!["chat", "link", &ticket_by_ref.reference]),
+            ("unlink", vec!["chat", "unlink", &ticket_by_ref.reference]),
+            ("links", vec!["chat", "links"]),
+        ] {
+            let out = run_with_chat(chat_id, &args);
+            assert_eq!(out.status.code(), Some(1), "{args:?}");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                err.contains(&format!(
+                    "run `ticketd chat {subcommand}` from a ticketd Chat"
+                )),
+                "{args:?}: {err}"
+            );
+        }
+    }
+
+    // 2. Zero, multiple, or blank target arguments exit with status 2.
+    for bad_args in [
+        vec!["chat", "link"],
+        vec!["chat", "unlink"],
+        vec!["chat", "link", &ticket_by_ref.reference, "--plan", &plan.id],
+        vec![
+            "chat",
+            "unlink",
+            "--plan",
+            &plan.id,
+            "--document",
+            &document.id,
+        ],
+        vec!["chat", "link", ""],
+        vec!["chat", "link", "   "],
+        vec!["chat", "link", "--plan", "  "],
+        vec!["chat", "unlink", "--document", ""],
+        vec!["chat", "unlink", "--project", "   "],
+    ] {
+        let out = run_with_chat(Some(&chat.id), &bad_args);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for {bad_args:?}, stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // 3. Unknown Chat, missing record, or archived Project exits with status 1.
+    assert_eq!(
+        run_with_chat(Some("missing-chat"), &["chat", "links"])
+            .status
+            .code(),
+        Some(1)
+    );
+    for runtime_fail in [
+        vec!["chat", "link", "T-XX99"],
+        vec!["chat", "link", "--plan", "missing-plan"],
+        vec!["chat", "link", "--document", "missing-doc"],
+        vec!["chat", "link", "--project", &archived_project.id],
+    ] {
+        let out = run_with_chat(Some(&chat.id), &runtime_fail);
+        assert_eq!(out.status.code(), Some(1), "{runtime_fail:?}");
+    }
+
+    let ok_json = |args: &[&str]| -> Value {
+        let out = run_with_chat(Some(&chat.id), args);
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+
+    // 4. Link across all 4 ChatLinkKinds (Ticket by ref and by ID, Plan, Document, Project).
+    let linked_ref = ok_json(&["chat", "link", &ticket_by_ref.reference]);
+    assert_eq!(
+        linked_ref,
+        json!({
+            "scope": "chat",
+            "chat_id": chat.id,
+            "kind": "ticket",
+            "id": ticket_by_ref.id,
+            "reference": ticket_by_ref.reference,
+            "changed": true,
+        })
+    );
+    let linked_ref_repeat = ok_json(&["chat", "link", &ticket_by_ref.id]);
+    assert_eq!(linked_ref_repeat["changed"], false);
+
+    let linked_id = ok_json(&["chat", "link", &ticket_by_id.id]);
+    assert_eq!(linked_id["reference"], ticket_by_id.reference);
+    assert_eq!(linked_id["changed"], true);
+
+    let linked_plan = ok_json(&["chat", "link", "--plan", &plan.id]);
+    assert_eq!(
+        linked_plan,
+        json!({
+            "scope": "chat",
+            "chat_id": chat.id,
+            "kind": "plan",
+            "id": plan.id,
+            "reference": null,
+            "changed": true,
+        })
+    );
+    let linked_doc = ok_json(&["chat", "link", "--document", &document.id]);
+    assert_eq!(linked_doc["kind"], "document");
+    assert_eq!(linked_doc["changed"], true);
+
+    let linked_proj = ok_json(&["chat", "link", "--project", &project.id]);
+    assert_eq!(linked_proj["kind"], "project");
+    assert_eq!(linked_proj["changed"], true);
+
+    // 5. Inspect links with `ticketd chat links` (including trashed Ticket state).
+    workspace
+        .set_trashed(&ticket_by_id.reference, true, None)
+        .unwrap();
+    let listed = ok_json(&["chat", "links"]);
+    assert_eq!(listed["scope"], "chat");
+    assert_eq!(listed["chat_id"], chat.id);
+    let links_arr = listed["links"].as_array().unwrap();
+    assert_eq!(links_arr.len(), 5);
+    assert_eq!(links_arr[0]["kind"], "ticket");
+    assert_eq!(links_arr[0]["id"], ticket_by_ref.id);
+    assert_eq!(links_arr[0]["reference"], ticket_by_ref.reference);
+    assert_eq!(links_arr[0]["title"], ticket_by_ref.title);
+    assert_eq!(links_arr[0]["trashed"], false);
+    assert_eq!(links_arr[1]["id"], ticket_by_id.id);
+    assert_eq!(links_arr[1]["trashed"], true);
+
+    // 6. Unlink removes the link, records suppression against auto-writes, and re-link clears it.
+    let unlinked = ok_json(&["chat", "unlink", &ticket_by_ref.reference]);
+    assert_eq!(
+        unlinked,
+        json!({
+            "scope": "chat",
+            "chat_id": chat.id,
+            "kind": "ticket",
+            "id": ticket_by_ref.id,
+            "reference": ticket_by_ref.reference,
+            "changed": true,
+        })
+    );
+    let unlinked_repeat = ok_json(&["chat", "unlink", &ticket_by_ref.reference]);
+    assert_eq!(unlinked_repeat["changed"], false);
+
+    // Qualifying auto-write stays suppressed.
+    let edit_out = run_with_chat(
+        Some(&chat.id),
+        &[
+            "change",
+            &ticket_by_ref.reference,
+            "--status",
+            "In progress",
+        ],
+    );
+    assert!(edit_out.status.success());
+    let links_after_write = ok_json(&["chat", "links"]);
+    assert!(
+        !links_after_write["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == ticket_by_ref.id)
+    );
+
+    // Explicit re-link clears suppression and restores the link.
+    let relinked = ok_json(&["chat", "link", &ticket_by_ref.reference]);
+    assert_eq!(relinked["changed"], true);
+    let links_after_relink = ok_json(&["chat", "links"]);
+    assert!(
+        links_after_relink["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == ticket_by_ref.id)
+    );
+}

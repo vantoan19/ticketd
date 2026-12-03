@@ -360,6 +360,67 @@ pub struct ChatLinkedRecord {
     pub trashed: bool,
 }
 
+/// Which agent scope an explicit `ticketd chat link`, `unlink`, or `links` call targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatLinkScope {
+    Chat,
+    SubAgent,
+}
+
+/// A target supplied to `Workspace::cli_chat_link` or `Workspace::cli_chat_unlink`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatLinkTarget {
+    Ticket(String),
+    Plan(String),
+    Document(String),
+    Project(String),
+}
+
+impl ChatLinkTarget {
+    /// The link kind this target selects.
+    pub fn kind(&self) -> ChatLinkKind {
+        match self {
+            Self::Ticket(_) => ChatLinkKind::Ticket,
+            Self::Plan(_) => ChatLinkKind::Plan,
+            Self::Document(_) => ChatLinkKind::Document,
+            Self::Project(_) => ChatLinkKind::Project,
+        }
+    }
+
+    fn raw(&self) -> &str {
+        match self {
+            Self::Ticket(value)
+            | Self::Plan(value)
+            | Self::Document(value)
+            | Self::Project(value) => value,
+        }
+    }
+}
+
+/// Structured result of `Workspace::cli_chat_link` and `Workspace::cli_chat_unlink`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CliChatLinkResult {
+    pub scope: ChatLinkScope,
+    pub chat_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub_agent_id: Option<String>,
+    pub kind: ChatLinkKind,
+    pub id: String,
+    pub reference: Option<String>,
+    pub changed: bool,
+}
+
+/// Structured result of `Workspace::cli_chat_links`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CliChatLinksResult {
+    pub scope: ChatLinkScope,
+    pub chat_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub_agent_id: Option<String>,
+    pub links: Vec<ChatLinkedRecord>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewChat {
     pub title: Option<String>,
@@ -1533,6 +1594,58 @@ fn ensure_link_target(connection: &Connection, link: &ChatLink) -> Result<(), Er
         Ok(())
     } else {
         Err(missing(link.id.clone()))
+    }
+}
+
+fn resolve_cli_target(
+    connection: &Connection,
+    target: &ChatLinkTarget,
+    require_active_project: bool,
+) -> Result<(ChatLink, Option<String>), Error> {
+    let raw = target.raw().trim();
+    if raw.is_empty() {
+        return Err(Error::InvalidChatLinkTarget(
+            "target identifier must not be empty".into(),
+        ));
+    }
+    match target {
+        ChatLinkTarget::Ticket(_) => {
+            let found: Option<(String, String)> = connection
+                .query_row(
+                    "SELECT id, reference FROM tickets WHERE reference = ?1 OR id = ?1",
+                    [raw],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let (id, reference) = found.ok_or_else(|| Error::NotFound(raw.to_owned()))?;
+            Ok((
+                ChatLink {
+                    kind: ChatLinkKind::Ticket,
+                    id,
+                },
+                Some(reference),
+            ))
+        }
+        ChatLinkTarget::Project(_) => {
+            let link = ChatLink {
+                kind: ChatLinkKind::Project,
+                id: raw.to_owned(),
+            };
+            if require_active_project {
+                ensure_link_target(connection, &link)?;
+            } else {
+                crate::projects::find(connection, &link.id)?;
+            }
+            Ok((link, None))
+        }
+        ChatLinkTarget::Plan(_) | ChatLinkTarget::Document(_) => {
+            let link = ChatLink {
+                kind: target.kind(),
+                id: raw.to_owned(),
+            };
+            ensure_link_target(connection, &link)?;
+            Ok((link, None))
+        }
     }
 }
 
@@ -3112,6 +3225,91 @@ impl Workspace {
     /// those to Projects archived since they were linked.
     pub fn add_chat_links(&mut self, id: &str, links: &[ChatLink]) -> Result<bool, Error> {
         self.chat_write(|connection| add_links(connection, id, links))
+    }
+
+    /// Explicitly link a target record to the current Chat from the CLI.
+    /// Clears any unlink suppression, inserts idempotently, and emits `chat_changes`
+    /// only when newly added without triggering live session context re-injection.
+    pub fn cli_chat_link(
+        &mut self,
+        chat_id: &str,
+        _call_id: Option<&str>,
+        target: ChatLinkTarget,
+    ) -> Result<CliChatLinkResult, Error> {
+        self.chat_write(|connection| {
+            read_chat(connection, chat_id)?;
+            let (link, reference) = resolve_cli_target(connection, &target, true)?;
+            auto_link::materialize_chat(connection, chat_id, false)?;
+            auto_link::set_chat_suppression(connection, chat_id, &link, false)?;
+            let inserted = connection.execute(
+                "INSERT OR IGNORE INTO chat_links (chat_id, kind, target_id) VALUES (?1, ?2, ?3)",
+                params![chat_id, name(link.kind)?, link.id],
+            )?;
+            let changed = inserted > 0;
+            if changed {
+                log(connection, chat_id, "chat", chat_id)?;
+                trim(connection, chat_id)?;
+            }
+            Ok(CliChatLinkResult {
+                scope: ChatLinkScope::Chat,
+                chat_id: chat_id.to_owned(),
+                sub_agent_id: None,
+                kind: link.kind,
+                id: link.id,
+                reference,
+                changed,
+            })
+        })
+    }
+
+    /// Explicitly unlink a target record from the current Chat via the CLI.
+    /// Deletes from `chat_links` if present (emitting `chat_changes` if removed)
+    /// and records an unlink suppression.
+    pub fn cli_chat_unlink(
+        &mut self,
+        chat_id: &str,
+        _call_id: Option<&str>,
+        target: ChatLinkTarget,
+    ) -> Result<CliChatLinkResult, Error> {
+        self.chat_write(|connection| {
+            read_chat(connection, chat_id)?;
+            let (link, reference) = resolve_cli_target(connection, &target, false)?;
+            auto_link::materialize_chat(connection, chat_id, false)?;
+            let deleted = connection.execute(
+                "DELETE FROM chat_links WHERE chat_id = ?1 AND kind = ?2 AND target_id = ?3",
+                params![chat_id, name(link.kind)?, link.id],
+            )?;
+            auto_link::set_chat_suppression(connection, chat_id, &link, true)?;
+            let changed = deleted > 0;
+            if changed {
+                log(connection, chat_id, "chat", chat_id)?;
+                trim(connection, chat_id)?;
+            }
+            Ok(CliChatLinkResult {
+                scope: ChatLinkScope::Chat,
+                chat_id: chat_id.to_owned(),
+                sub_agent_id: None,
+                kind: link.kind,
+                id: link.id,
+                reference,
+                changed,
+            })
+        })
+    }
+
+    /// Return the active linked records for the current Chat caller.
+    pub fn cli_chat_links(
+        &self,
+        chat_id: &str,
+        _call_id: Option<&str>,
+    ) -> Result<CliChatLinksResult, Error> {
+        let links = self.chat_linked_records(chat_id)?;
+        Ok(CliChatLinksResult {
+            scope: ChatLinkScope::Chat,
+            chat_id: chat_id.to_owned(),
+            sub_agent_id: None,
+            links,
+        })
     }
 
     /// Archive hides a Chat; it does not stop its work or change its queue.

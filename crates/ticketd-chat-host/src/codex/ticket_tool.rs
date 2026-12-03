@@ -324,6 +324,22 @@ mod tests {
     }
 
     #[test]
+    fn chat_link_unlink_and_links_commands_are_permitted() {
+        for arguments in [
+            vec!["chat", "link", "T-KQ1"],
+            vec!["chat", "link", "--plan", "plan-1"],
+            vec!["chat", "link", "--document", "doc-1"],
+            vec!["chat", "link", "--project", "proj-1"],
+            vec!["chat", "unlink", "T-KQ1"],
+            vec!["chat", "unlink", "--plan", "plan-1"],
+            vec!["chat", "links"],
+        ] {
+            let call = parse(&json!({"arguments": arguments})).unwrap();
+            assert_eq!(call.arguments, arguments);
+        }
+    }
+
+    #[test]
     fn the_declared_tool_takes_the_same_input_it_checks() {
         let spec = spec();
         assert_eq!(spec["name"], NAME);
