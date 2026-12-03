@@ -13,6 +13,7 @@ import { ChatClientContext } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { useChatFeature } from "@/features/chats/use-chats";
+import { TicketNavigation } from "@/features/tickets/navigation";
 import type { ChatRequest } from "@/features/chats/ticket-chat";
 import {
   createMockChatClient,
@@ -178,4 +179,43 @@ test("a sub-agent the Chat does not know leaves the Chat open", async () => {
   expect(
     await screen.findByRole("heading", { name: chat.chat.title }),
   ).toBeTruthy();
+});
+
+test("opening a sub-agent from a Ticket shows a 1-click Back crumb to the Ticket before the Chat crumb", async () => {
+  const chat = subAgentFixtures().running;
+  const openTicket = vi.fn();
+  const client = createMockChatClient({ chats: [chat] });
+  render(
+    <TicketNavigation.Provider value={openTicket}>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <Asker
+            request={{
+              kind: "open",
+              chatId: chat.chat.id,
+              retention: "active",
+              from: "T-KQ29",
+              subAgent: "sa-tests",
+            }}
+          />
+          <TestReads>
+            <ChatsView />
+          </TestReads>
+        </ChatProvider>
+      </ChatClientContext>
+    </TicketNavigation.Provider>,
+  );
+  await ask(chat.chat.title);
+  const heading = await screen.findByRole("heading", {
+    name: "Check limiter test coverage",
+  });
+  const pane = heading.closest("section") as HTMLElement;
+  const backToTicket = within(pane).getByRole("button", {
+    name: "Back to T-KQ29",
+  });
+  expect(
+    within(pane).getByRole("button", { name: new RegExp(chat.chat.title) }),
+  ).toBeTruthy();
+  fireEvent.click(backToTicket);
+  expect(openTicket).toHaveBeenCalledWith("T-KQ29");
 });

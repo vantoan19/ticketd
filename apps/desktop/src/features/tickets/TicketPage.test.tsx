@@ -16,6 +16,12 @@ import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { OpenTicket } from "./open-ticket";
 import { TestOpenTicket } from "./open-ticket/testing";
 import { TicketPage } from "./TicketPage";
+import { ChatClientContext, type ChatSummary } from "@/features/chats/client";
+import { createMockChatClient } from "@/features/chats/mock-client";
+import {
+  ChatFeatureContext,
+  NO_CHAT_OVERVIEW,
+} from "@/features/chats/use-chats";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
@@ -96,6 +102,96 @@ test("a change made by the CLI appears in a section of the open page", async () 
     await screen.findByText("Unit tests passed", {}, { timeout: 5000 }),
   ).toBeTruthy();
 });
+
+test.each([true, false])(
+  "TicketPage shows unified Chats in rail=%s only when linked entries exist and opens sub-agents directly",
+  async (rail) => {
+    const requestChat = vi.fn();
+    let linkedChats: ChatSummary[] = [];
+    const client = {
+      ...createMockChatClient({}),
+      linkedTo: async () => linkedChats,
+    };
+    bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+      if (command === "show_ticket") return ticket;
+      if (command === "is_following") return false;
+      if (command === "reminder") return null;
+      return bridgeDefault(command, args as { reference?: string });
+    });
+    const renderPage = (revision: number) => (
+      <ChatClientContext value={client}>
+        <ChatFeatureContext
+          value={{
+            overview: NO_CHAT_OVERVIEW,
+            revision,
+            openRequest: null,
+            chatRequest: null,
+            requestChat,
+          }}
+        >
+          <TickingChanges>
+            <OpenTicket reference="T-KQ1">
+              <TicketPage
+                active
+                rail={rail}
+                projects={[]}
+                plans={[]}
+                select={vi.fn()}
+                noteTarget={null}
+                mention={null}
+                onMention={vi.fn()}
+              />
+            </OpenTicket>
+          </TickingChanges>
+        </ChatFeatureContext>
+      </ChatClientContext>
+    );
+    const { rerender } = render(renderPage(0));
+    await screen.findByDisplayValue("Ship the rail");
+    expect(screen.queryByRole("button", { name: /^Chats:/ })).toBeNull();
+
+    linkedChats = [
+      {
+        id: "c-plan",
+        title: "Auth plan Chat",
+        harness_id: "claude-code",
+        harness_name: "Claude Code",
+        tickets: [],
+        retention: "active",
+        activity: "idle",
+        needs_you: false,
+        created_at: "2026-11-10T09:00:00Z",
+        updated_at: "2026-11-10T09:10:00Z",
+        status: {
+          rank: "idle",
+          unseen: false,
+          word: "Completed",
+          label: "Completed",
+        },
+        muted: false,
+        sub_agent: {
+          id: "sa-pkce",
+          title: "Check PKCE callback",
+          status: "completed",
+        },
+      },
+    ];
+    rerender(renderPage(1));
+    const trigger = await screen.findByRole("button", { name: "Chats: 1" });
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    const item = await screen.findByRole("menuitem", {
+      name: "Check PKCE callback, Sub-agent in Auth plan Chat, Completed",
+    });
+    fireEvent.click(item);
+    expect(requestChat).toHaveBeenCalledWith({
+      kind: "open",
+      chatId: "c-plan",
+      retention: "active",
+      from: "T-KQ1",
+      subAgent: "sa-pkce",
+    });
+  },
+);
 
 test("a checklist in Trash shows its state without editing the ticket", async () => {
   render(

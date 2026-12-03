@@ -713,11 +713,23 @@ export function CommandPalette({
                       </CommandItem>
                     )}
                   {linkedChats?.chats
-                    .filter((item) => matches(`open chat ${item.title}`))
+                    .filter((item) =>
+                      matches(
+                        `open chat ${item.sub_agent ? `${item.sub_agent.title} ${item.title}` : item.title}`,
+                      ),
+                    )
                     .map((item) => (
                       <CommandItem
-                        key={item.id}
-                        value={`chat-${item.id}`}
+                        key={
+                          item.sub_agent
+                            ? `${item.id}:${item.sub_agent.id}`
+                            : item.id
+                        }
+                        value={
+                          item.sub_agent
+                            ? `chat-${item.id}-${item.sub_agent.id}`
+                            : `chat-${item.id}`
+                        }
                         onSelect={() =>
                           run(() =>
                             chat.requestChat({
@@ -725,13 +737,18 @@ export function CommandPalette({
                               chatId: item.id,
                               retention: item.retention,
                               from: actions.ticket!.reference,
+                              ...(item.sub_agent && {
+                                subAgent: item.sub_agent.id,
+                              }),
                             }),
                           )
                         }
                       >
                         <MessagesSquare aria-hidden="true" />
                         <span className="flex-1">
-                          Open its Chat, “{item.title}”
+                          {item.sub_agent
+                            ? `Open sub-agent, “${item.sub_agent.title}”`
+                            : `Open its Chat, “${item.title}”`}
                         </span>
                         <CommandShortcut>
                           {statusLabel(item.status)}

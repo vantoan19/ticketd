@@ -121,7 +121,7 @@ export function TicketAgentSession({
 
   const attention = useInboxAttention();
   const agents = useTicketAgents(ticket ? ticket.id : null);
-  const linked = list?.chats ?? [];
+  const linked = (list?.chats ?? []).filter((chat) => !chat.sub_agent);
   const projected =
     attention?.chats.filter((chat) =>
       chat.tickets.some((link) => link.reference === reference),

@@ -55,8 +55,15 @@ const requested = () =>
     screen.getByRole("status", { name: "Requested" }).textContent || "null",
   ) as unknown;
 
-function show(chats: MockChat[]) {
-  const client = createMockChatClient({ chats });
+function show(
+  chats: MockChat[],
+  subAgentLinks?: { chatId: string; subAgentId: string; ticketId: string }[],
+  hideEmpty?: boolean,
+) {
+  const client = createMockChatClient({
+    chats,
+    ...(subAgentLinks && { subAgentLinks }),
+  });
   render(
     <ChatClientContext value={client}>
       <ChatProvider>
@@ -70,6 +77,7 @@ function show(chats: MockChat[]) {
             trashed: false,
           }}
           folder="/work/api"
+          {...(hideEmpty !== undefined && { hideEmpty })}
         />
       </ChatProvider>
     </ChatClientContext>,
@@ -150,5 +158,105 @@ test("Chat about this ticket asks for New Chat with the ticket and its Project's
       start: { ticket, folder: "/work/api" },
     }),
   );
+  expect(screen.queryByRole("button", { name: /^Chats:/ })).toBeNull();
+});
+
+test("unified Chats menu mixes direct Chats and linked sub-agents, opening sub-agents directly", async () => {
+  show(
+    [
+      {
+        chat: chatState({
+          id: "c-direct",
+          title: "Investigate PKCE redirect URI",
+          links: [ticket],
+        }),
+        updated_at: "2026-11-10T09:00:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-plan",
+          title: "Plan & implement Named Codex accounts",
+          sub_agents: [
+            {
+              id: "sa-run",
+              title: "Review PKCE schema diff",
+              status: "running",
+              started_at: "2026-11-10T09:30:00Z",
+              runs: 1,
+              capabilities: {
+                brief: true,
+                text: true,
+                reasoning: true,
+                model: true,
+                end: true,
+                stop: true,
+                resume: true,
+              },
+            },
+            {
+              id: "sa-done",
+              title: "Verify callback error codes",
+              status: "completed",
+              started_at: "2026-11-10T08:00:00Z",
+              ended_at: "2026-11-10T08:15:00Z",
+              runs: 1,
+              capabilities: {
+                brief: true,
+                text: true,
+                reasoning: true,
+                model: true,
+                end: true,
+                stop: true,
+                resume: true,
+              },
+            },
+          ],
+        }),
+        updated_at: "2026-11-10T09:30:00Z",
+      },
+    ],
+    [
+      { chatId: "c-plan", subAgentId: "sa-run", ticketId: "t1" },
+      { chatId: "c-plan", subAgentId: "sa-done", ticketId: "t1" },
+    ],
+  );
+  const line = await screen.findByRole("button", {
+    name: "Chats: 3, Working",
+  });
+  fireEvent.keyDown(line, { key: "Enter" });
+
+  expect(
+    await screen.findByRole("menuitem", {
+      name: "Investigate PKCE redirect URI, Codex, Idle",
+    }),
+  ).toBeTruthy();
+  const runningItem = screen.getByRole("menuitem", {
+    name: "Review PKCE schema diff, Sub-agent in Plan & implement Named Codex accounts, Working",
+  });
+  expect(runningItem.textContent).toContain(
+    "in Plan & implement Named Codex accounts",
+  );
+  const completedItem = screen.getByRole("menuitem", {
+    name: "Verify callback error codes, Sub-agent in Plan & implement Named Codex accounts, Completed",
+  });
+  expect(completedItem.textContent).toContain("Completed");
+
+  fireEvent.click(runningItem);
+  expect(requested()).toEqual({
+    kind: "open",
+    chatId: "c-plan",
+    retention: "active",
+    from: "T-KQ12",
+    subAgent: "sa-run",
+  });
+});
+
+test("hideEmpty hides LinkedChats when no Chats or sub-agents are linked", async () => {
+  const client = show([], undefined, true);
+  await client.linkedTo({ kind: "ticket", id: "t1" });
+  await waitFor(() => expect(screen.queryByText("Loading Chats…")).toBeNull());
+  expect(
+    screen.queryByRole("button", { name: "Chat about this ticket" }),
+  ).toBeNull();
   expect(screen.queryByRole("button", { name: /^Chats:/ })).toBeNull();
 });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { chatSummarySchema } from "@/features/chats/client";
 import { creditedSubAgentSchema } from "@/lib/api/credit";
 import {
   agentName,
@@ -9,7 +10,7 @@ import {
   creditedTests,
   ticketAgentFixtures,
 } from "@/features/chats/ticket-agent-fixtures";
-import { createMockChatClient } from "@/features/chats/mock-client";
+import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 
 describe("the ticket agents contract", () => {
   it("fills the defaults of a host that sends only what it knows", () => {
@@ -63,5 +64,70 @@ describe("the ticket agents contract", () => {
     expect(await client.ticketAgents("t-2")).toEqual([]);
     client.setTicketAgents("t-1", []);
     expect(await client.ticketAgents("t-1")).toEqual([]);
+  });
+
+  it("parses optional sub_agent on ChatSummary and serves linked sub-agents in the mock", async () => {
+    const parsed = chatSummarySchema.parse({
+      id: "c-plan",
+      title: "Implement Auth plan",
+      harness_name: "Claude Code",
+      retention: "active",
+      activity: "idle",
+      needs_you: false,
+      created_at: "2026-11-10T10:00:00Z",
+      updated_at: "2026-11-10T10:05:00Z",
+      status: { rank: "idle", unseen: false, word: "Completed" },
+      muted: false,
+      sub_agent: {
+        id: "sa-pkce",
+        title: "Check PKCE callback",
+        status: "completed",
+      },
+    });
+    expect(parsed.sub_agent).toEqual({
+      id: "sa-pkce",
+      title: "Check PKCE callback",
+      status: "completed",
+    });
+
+    const client = createMockChatClient({
+      chats: [
+        {
+          chat: chatState({
+            id: "c-plan",
+            title: "Implement Auth plan",
+            sub_agents: [
+              {
+                id: "sa-pkce",
+                title: "Check PKCE callback",
+                status: "completed",
+                started_at: "2026-11-10T10:00:00Z",
+                ended_at: "2026-11-10T10:02:00Z",
+                runs: 1,
+                capabilities: {
+                  brief: true,
+                  text: true,
+                  reasoning: true,
+                  model: true,
+                  end: true,
+                  stop: true,
+                  resume: true,
+                },
+              },
+            ],
+          }),
+        },
+      ],
+      subAgentLinks: [
+        { chatId: "c-plan", subAgentId: "sa-pkce", ticketId: "t-1" },
+      ],
+    });
+    const linked = await client.linkedTo({ kind: "ticket", id: "t-1" });
+    expect(linked).toHaveLength(1);
+    expect(linked[0]?.sub_agent).toEqual({
+      id: "sa-pkce",
+      title: "Check PKCE callback",
+      status: "completed",
+    });
   });
 });

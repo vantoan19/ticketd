@@ -1,4 +1,4 @@
-import { ChevronRight, Plus } from "lucide-react";
+import { Bot, ChevronRight, LoaderCircle, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
 import {
@@ -8,9 +8,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { StatusDot } from "@/components/ui/status-dot";
 import { RailSection } from "@/features/tickets/RailSection";
 import { ChatStatus } from "@/features/chats/ChatStatus";
 import { HarnessMark } from "@/features/chats/HarnessMark";
+import type { ChatSummary } from "@/features/chats/client";
 import { chatCount, emphasised, statusLabel } from "@/features/chats/model";
 import { useChatFeature, useLinkedChats } from "@/features/chats/use-chats";
 import {
@@ -18,6 +20,71 @@ import {
   useChatAboutTicket,
   type ChatTicket,
 } from "@/features/chats/use-ticket-chats";
+
+function subAgentEntryStatus(chat: ChatSummary) {
+  const status = chat.sub_agent?.status;
+  if (status === "running") {
+    if (chat.status.rank === "approval") {
+      return {
+        label: "Approval needed",
+        tone: "attention" as const,
+        spinning: false,
+        attention: true,
+        failed: false,
+      };
+    }
+    if (chat.status.rank === "question") {
+      return {
+        label: "Question",
+        tone: "attention" as const,
+        spinning: false,
+        attention: true,
+        failed: false,
+      };
+    }
+    return {
+      label: "Working",
+      tone: null,
+      spinning: true,
+      attention: true,
+      failed: false,
+    };
+  }
+  if (status === "failed") {
+    return {
+      label: "Failed",
+      tone: null,
+      spinning: false,
+      attention: false,
+      failed: true,
+    };
+  }
+  if (status === "stopped") {
+    return {
+      label: "Stopped",
+      tone: null,
+      spinning: false,
+      attention: false,
+      failed: false,
+    };
+  }
+  if (status === "lost") {
+    return {
+      label: "Contact lost",
+      tone: null,
+      spinning: false,
+      attention: false,
+      failed: false,
+    };
+  }
+  return {
+    label: "Completed",
+    tone: null,
+    spinning: false,
+    attention: false,
+    failed: false,
+  };
+}
 
 /**
  * The ticket's Chats as one quiet line, `3 Chats · ● Approval needed ›`, that
@@ -29,16 +96,19 @@ export function LinkedChats({
   ticket,
   folder,
   chip = false,
+  hideEmpty = false,
 }: {
   ticket: ChatTicket;
   /** The ticket's Project's folder, offered to a new Chat. */
   folder: string | null;
   chip?: boolean;
+  hideEmpty?: boolean;
 }) {
   const { requestChat } = useChatFeature();
   const { list, retry } = useLinkedChats({ kind: "ticket", id: ticket.id });
   const chatAbout = useChatAboutTicket(ticket, folder);
   const chats = list?.chats ?? [];
+  if (hideEmpty && (!list || list.error || chats.length === 0)) return null;
   const top = topChat(chats);
   const action = chatAbout && (
     <Button variant="ghost" size="sm" onClick={chatAbout}>
@@ -74,41 +144,89 @@ export function LinkedChats({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" collisionPadding={8}>
-        {chats.map((chat) => (
-          <DropdownMenuItem
-            key={chat.id}
-            aria-label={`${chat.title}, ${chat.harness_name}, ${statusLabel(chat.status)}`}
-            onSelect={() =>
-              requestChat({
-                kind: "open",
-                chatId: chat.id,
-                retention: chat.retention,
-                from: ticket.reference,
-              })
-            }
-          >
-            <HarnessMark
-              harness={chat.harness_id}
-              name={chat.harness_name}
-              className="linked-chats-mark"
-              decorative
-            />
-            <span
-              className="linked-chats-item"
-              data-attention={emphasised(chat.status) ? "" : undefined}
+        {chats.map((chat) => {
+          const sub = chat.sub_agent;
+          if (sub) {
+            const info = subAgentEntryStatus(chat);
+            return (
+              <DropdownMenuItem
+                key={`${chat.id}:${sub.id}`}
+                aria-label={`${sub.title}, Sub-agent in ${chat.title}, ${info.label}`}
+                onSelect={() =>
+                  requestChat({
+                    kind: "open",
+                    chatId: chat.id,
+                    retention: chat.retention,
+                    from: ticket.reference,
+                    subAgent: sub.id,
+                  })
+                }
+              >
+                <Bot className="linked-chats-mark" aria-hidden />
+                <span
+                  className="linked-chats-item linked-chats-subagent-item"
+                  data-attention={info.attention ? "" : undefined}
+                >
+                  <span className="linked-chats-item-main">
+                    <span className="linked-chats-item-title">{sub.title}</span>
+                    <span className="linked-chats-item-sub">
+                      in {chat.title}
+                    </span>
+                  </span>
+                  <span
+                    className="linked-chats-subagent-status"
+                    data-attention={info.attention ? "" : undefined}
+                    data-failed={info.failed ? "" : undefined}
+                  >
+                    {info.tone && <StatusDot tone={info.tone} />}
+                    {info.spinning && (
+                      <LoaderCircle
+                        className="size-3 motion-safe:animate-spin"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>{info.label}</span>
+                  </span>
+                </span>
+              </DropdownMenuItem>
+            );
+          }
+          return (
+            <DropdownMenuItem
+              key={chat.id}
+              aria-label={`${chat.title}, ${chat.harness_name}, ${statusLabel(chat.status)}`}
+              onSelect={() =>
+                requestChat({
+                  kind: "open",
+                  chatId: chat.id,
+                  retention: chat.retention,
+                  from: ticket.reference,
+                })
+              }
             >
-              <span className="linked-chats-item-title">{chat.title}</span>
-              <ChatStatus
-                status={{
-                  ...chat.status,
-                  word: statusLabel(chat.status),
-                  detail: null,
-                }}
-                activity={chat.activity}
+              <HarnessMark
+                harness={chat.harness_id}
+                name={chat.harness_name}
+                className="linked-chats-mark"
+                decorative
               />
-            </span>
-          </DropdownMenuItem>
-        ))}
+              <span
+                className="linked-chats-item"
+                data-attention={emphasised(chat.status) ? "" : undefined}
+              >
+                <span className="linked-chats-item-title">{chat.title}</span>
+                <ChatStatus
+                  status={{
+                    ...chat.status,
+                    word: statusLabel(chat.status),
+                    detail: null,
+                  }}
+                  activity={chat.activity}
+                />
+              </span>
+            </DropdownMenuItem>
+          );
+        })}
         {chatAbout && (
           <>
             <DropdownMenuSeparator />

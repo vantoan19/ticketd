@@ -168,6 +168,24 @@ export const worktreeBranchChoicesSchema = z.object({
 export type WorktreeBranchChoices = z.infer<typeof worktreeBranchChoicesSchema>;
 export type NewWorktree = { base_ref: string; branch: string };
 
+/** How a sub-agent, or one run of it, stands. */
+export const subAgentStatusSchema = z.enum([
+  "running",
+  "completed",
+  "failed",
+  "stopped",
+  /** ticketd quit while it ran: nothing says whether it still does. */
+  "lost",
+]);
+export type SubAgentStatus = z.infer<typeof subAgentStatusSchema>;
+
+export const linkedSubAgentSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  status: subAgentStatusSchema,
+});
+export type LinkedSubAgent = z.infer<typeof linkedSubAgentSchema>;
+
 export const chatSummarySchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -203,6 +221,7 @@ export const chatSummarySchema = z.object({
   updated_at: z.string(),
   status: chatStatusSchema,
   muted: z.boolean(),
+  sub_agent: linkedSubAgentSchema.optional(),
 });
 export type ChatSummary = z.infer<typeof chatSummarySchema>;
 
@@ -402,17 +421,6 @@ const item = {
   turn_id: z.string().nullish(),
   owner: z.string().nullish(),
 };
-
-/** How a sub-agent, or one run of it, stands. */
-export const subAgentStatusSchema = z.enum([
-  "running",
-  "completed",
-  "failed",
-  "stopped",
-  /** ticketd quit while it ran: nothing says whether it still does. */
-  "lost",
-]);
-export type SubAgentStatus = z.infer<typeof subAgentStatusSchema>;
 
 /** Who ended a stopped sub-agent. */
 export const subAgentStopperSchema = z.enum([
