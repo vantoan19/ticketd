@@ -501,7 +501,7 @@ test("Project login recovery opens only the editor for the selected Project and 
     name: "GitHub CLI login",
   });
   expect(login.value).toBe("enterprise-user");
-  expect(document.activeElement).toBe(login);
+  await waitFor(() => expect(document.activeElement).toBe(login));
   await userEvent.click(
     within(projects).getByRole("button", { name: "Use active login" }),
   );
