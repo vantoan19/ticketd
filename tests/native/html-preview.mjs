@@ -1,0 +1,405 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createServer as createPortReservation } from "node:net";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { remote } from "webdriverio";
+
+const {
+  TICKETD_SMOKE_CLI: cli,
+  TICKETD_SMOKE_DESKTOP: application,
+  TICKETD_TEST_WORKSPACE: workspace,
+  TICKETD_SMOKE_EDGE_DRIVER: edgeDriver,
+} = process.env;
+const windows = process.platform === "win32";
+assert(
+  windows || process.platform === "linux",
+  "Expected WebView2 or WebKitGTK",
+);
+assert(
+  cli && application && workspace,
+  "Missing native smoke application or workspace paths",
+);
+assert(
+  [cli, application, workspace].every((filename) => path.isAbsolute(filename)),
+  "Native smoke paths must be absolute",
+);
+assert(
+  existsSync(cli) && existsSync(application),
+  "Build the native debug executables first",
+);
+assert(!existsSync(workspace), "Expected a new smoke Workspace");
+assert(
+  !windows ||
+    (edgeDriver && path.isAbsolute(edgeDriver) && existsSync(edgeDriver)),
+  "Provide the absolute path to a matching Microsoft Edge WebDriver",
+);
+const fixtureDirectory = path.join(path.dirname(workspace), "fixtures");
+// Requiring a new fixture directory prevents a rerun from reusing old attachments.
+mkdirSync(fixtureDirectory, { recursive: false });
+const commandOptions = { encoding: "utf8", timeout: 15000 };
+const children = [];
+
+async function waitForServer(url, child, ready = () => true) {
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    if (child?.exitCode != null) {
+      throw new Error(
+        `Native smoke process exited with status ${child.exitCode} before ${url} was ready`,
+      );
+    }
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(1000) });
+      if (response.ok) {
+        const data = await response.json();
+        if (ready(data)) return data;
+      }
+    } catch {
+      // The test server is still starting.
+    }
+    await delay(250);
+  }
+  throw new Error(`Native smoke service did not become ready at ${url}`);
+}
+
+async function startWindowsProcess(binary, args, env) {
+  const child = spawn(binary, args, {
+    env,
+    stdio: ["ignore", "inherit", "inherit"],
+  });
+  await once(child, "spawn");
+  children.push(child);
+  return child;
+}
+
+async function reservePort() {
+  const reservation = createPortReservation().listen(0, "127.0.0.1");
+  await once(reservation, "listening");
+  return reservation;
+}
+
+function seedFiles(localUrl) {
+  writeFileSync(
+    path.join(fixtureDirectory, "native-report.html"),
+    `<!doctype html>
+<meta charset="utf-8">
+<title>Native HTML report</title>
+<div id="app"></div>
+<script type="module">
+  const button = document.createElement("button");
+  button.textContent = "Run report";
+  document.querySelector("#app").append(button);
+  button.addEventListener("click", async () => {
+    history.replaceState({}, "", "#ran");
+    button.textContent = "Report ran";
+    const frame = document.createElement("iframe");
+    frame.src = URL.createObjectURL(new Blob(["<p>Nested preview</p>"], { type: "text/html" }));
+    frame.addEventListener("load", () => {
+      document.body.dataset.blob = frame.contentDocument?.body?.textContent;
+      URL.revokeObjectURL(frame.src);
+    });
+    document.body.append(frame);
+    document.body.dataset.ipc = typeof window.__TAURI_INTERNALS__;
+    try {
+      await fetch(${JSON.stringify(localUrl)}, { signal: AbortSignal.timeout(2500) });
+      document.body.dataset.localOrigin = "reachable";
+    } catch (error) {
+      document.body.dataset.localOrigin = error.name === "TypeError" ? "refused" : error.name;
+    }
+  });
+</script>`,
+  );
+
+  const bundle = path.join(fixtureDirectory, "native-bundle.zip");
+  const files = {
+    "wrapper/index.html": `<!doctype html><meta charset="utf-8"><title>Native bundle</title>
+<link rel="stylesheet" href="assets/report.css">
+<p id="bundle">Loading</p><script type="module" src="assets/report.mjs"></script>`,
+    "wrapper/assets/report.mjs": `document.querySelector("#bundle").textContent = "ZIP module loaded";`,
+    "wrapper/assets/report.css": `#bundle { color: rgb(23, 54, 87); }`,
+  };
+  execFileSync(
+    windows ? "python" : "python3",
+    [
+      "-c",
+      "import json, sys, zipfile\nwith zipfile.ZipFile(sys.argv[1], 'w', compression=zipfile.ZIP_DEFLATED) as archive:\n for filename, contents in json.load(sys.stdin).items():\n  archive.writestr(filename, contents)\n",
+      bundle,
+    ],
+    { ...commandOptions, input: JSON.stringify(files) },
+  );
+
+  writeFileSync(
+    path.join(fixtureDirectory, "native-image.png"),
+    Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQNwsHAAEMAKWq93jUAAAAAElFTkSuQmCC",
+      "base64",
+    ),
+  );
+  for (const filename of [
+    "native-report.html",
+    "native-bundle.zip",
+    "native-image.png",
+  ]) {
+    execFileSync(
+      cli,
+      ["attachment", "add", "--local", path.join(fixtureDirectory, filename)],
+      commandOptions,
+    );
+  }
+}
+
+async function click(browser, selector) {
+  const item = await browser.$(selector);
+  await item.waitForDisplayed({ timeout: 15000 });
+  await browser.waitUntil(
+    async () => (await item.isStable()) && (await item.isClickable()),
+    { timeout: 10000, timeoutMsg: `Could not click ${selector}` },
+  );
+  await item.click();
+}
+
+async function openFile(browser, name) {
+  const selector = `button[data-slot="attachment-row"][aria-label="${name}"]`;
+  if (!(await (await browser.$(selector)).isDisplayed())) {
+    const compactBack = await browser.$('button[aria-label="Back to Files"]');
+    if (await compactBack.isDisplayed()) await compactBack.click();
+  }
+  await click(browser, selector);
+}
+
+async function inPreview(browser, name, check) {
+  await openFile(browser, name);
+  const iframe = await browser.$(
+    `section[aria-label="File preview"] iframe[aria-label="Report: ${name}"][src^="http://127.0.0.1:"]`,
+  );
+  await iframe.waitForDisplayed({ timeout: 15000 });
+  const sandbox = (await iframe.getAttribute("sandbox"))?.split(/\s+/).sort();
+  assert.deepEqual(sandbox, [
+    "allow-forms",
+    "allow-modals",
+    "allow-same-origin",
+    "allow-scripts",
+  ]);
+  await browser.switchFrame(iframe);
+  try {
+    await check();
+  } finally {
+    await browser.switchFrame(null);
+  }
+}
+
+async function capture(browser, label) {
+  try {
+    await browser?.saveScreenshot(`native-html-preview-${label}.png`);
+  } catch (error) {
+    console.warn(
+      `Could not capture native preview screenshot (${label})`,
+      error,
+    );
+  }
+}
+
+let localRequests = 0;
+const local = createServer((_request, response) => {
+  localRequests += 1;
+  response.writeHead(200, {
+    "Access-Control-Allow-Origin": "*",
+    "Content-Type": "text/plain",
+  });
+  response.end("Ordinary local smoke fixture");
+});
+local.listen(0, "127.0.0.1");
+let browser;
+let failed = false;
+try {
+  await once(local, "listening");
+  const localUrl = `http://127.0.0.1:${local.address().port}/ordinary-local-fixture`;
+  assert.equal(
+    await (await fetch(localUrl, { signal: AbortSignal.timeout(2000) })).text(),
+    "Ordinary local smoke fixture",
+  );
+  const baselineLocalRequests = localRequests;
+  seedFiles(localUrl);
+
+  let driverPort = 4444; // tauri-driver in the Linux smoke runner
+  let debuggerAddress;
+  let driver;
+  // WebView2 attach mode keeps EdgeDriver from having to launch the native app.
+  if (windows) {
+    const debuggerReservation = await reservePort();
+    const debuggerPort = debuggerReservation.address().port;
+    try {
+      const driverReservation = await reservePort();
+      driverPort = driverReservation.address().port;
+      driverReservation.close();
+    } finally {
+      debuggerReservation.close();
+    }
+    debuggerAddress = `127.0.0.1:${debuggerPort}`;
+    const desktop = await startWindowsProcess(application, [], {
+      ...process.env,
+      WEBVIEW2_USER_DATA_FOLDER: path.join(path.dirname(workspace), "webview2"),
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debuggerPort}`,
+    });
+    const info = await waitForServer(
+      `http://${debuggerAddress}/json/version`,
+      desktop,
+    );
+    console.log(`WebView2 debugger reports ${info.Browser}`);
+    await waitForServer(
+      `http://${debuggerAddress}/json/list`,
+      desktop,
+      (targets) =>
+        targets.some(
+          ({ type, url }) =>
+            type === "page" && /^https?:\/\/tauri\.localhost\//.test(url),
+        ),
+    );
+    driver = await startWindowsProcess(edgeDriver, [`--port=${driverPort}`], {
+      ...process.env,
+      MSEDGEDRIVER_TELEMETRY_OPTOUT: "1",
+    });
+  }
+  await waitForServer(`http://127.0.0.1:${driverPort}/status`, driver);
+  browser = await remote({
+    hostname: "127.0.0.1",
+    port: driverPort,
+    logLevel: "error",
+    connectionRetryCount: 0,
+    connectionRetryTimeout: 30000,
+    capabilities: windows
+      ? {
+          browserName: "webview2",
+          "ms:edgeOptions": { debuggerAddress },
+          "wdio:enforceWebDriverClassic": true,
+        }
+      : {
+          "tauri:options": { application },
+          "wdio:enforceWebDriverClassic": true,
+        },
+  });
+  const engine = windows ? "WebView2" : "WebKitGTK";
+  console.log(
+    `${engine} ${browser.capabilities.browserVersion ?? "version unavailable"}`,
+  );
+  await click(
+    browser,
+    '//nav[@aria-label="Context"]//button[normalize-space(.)="Files"]',
+  );
+  await click(
+    browser,
+    '//*[@role="radio" and (normalize-space(.)="Recent" or @aria-label="Recent")]',
+  );
+  await inPreview(browser, "native-report.html", async () => {
+    await click(browser, "button=Run report");
+    await browser.waitUntil(
+      () =>
+        browser.execute(
+          () =>
+            document.body.dataset.blob === "Nested preview" &&
+            !!document.body.dataset.localOrigin,
+        ),
+      {
+        timeout: 10000,
+        timeoutMsg:
+          "Preview could not load a nested blob frame or complete the local-origin check",
+      },
+    );
+    const result = await browser.execute(() => ({
+      label: document.querySelector("button")?.textContent,
+      hash: location.hash,
+      ipc: document.body.dataset.ipc,
+      localOrigin: document.body.dataset.localOrigin,
+    }));
+    assert.deepEqual(result, {
+      label: "Report ran",
+      hash: "#ran",
+      ipc: "undefined",
+      localOrigin: "refused",
+    });
+    assert.equal(
+      localRequests,
+      baselineLocalRequests,
+      "The local fixture received a preview request",
+    );
+  });
+  await capture(browser, "report");
+  await inPreview(browser, "native-bundle.zip", async () => {
+    await (await browser.$("#bundle")).waitForDisplayed({ timeout: 10000 });
+    await browser.waitUntil(
+      () =>
+        browser.execute(() => {
+          const report = document.querySelector("#bundle");
+          return (
+            report.textContent === "ZIP module loaded" &&
+            getComputedStyle(report).color === "rgb(23, 54, 87)"
+          );
+        }),
+      { timeout: 10000, timeoutMsg: "ZIP module and stylesheet did not load" },
+    );
+  });
+  await capture(browser, "bundle");
+  await openFile(browser, "native-image.png");
+  await browser.waitUntil(
+    () =>
+      browser.execute(() => {
+        const image = document.querySelector(
+          'section[aria-label="File preview"] img[alt="native-image.png"]',
+        );
+        return (
+          image?.naturalWidth === 1 &&
+          image.naturalHeight === 1 &&
+          /^(attachment-media:|https?:\/\/attachment-media\.localhost\/)/.test(
+            image.src,
+          )
+        );
+      }),
+    {
+      timeout: 10000,
+      timeoutMsg:
+        "Files did not render the passive image through its native media protocol",
+    },
+  );
+  await capture(browser, "image");
+  console.log(
+    `${engine} preview rendered interactive HTML, relative ZIP assets, and passive image media. Preview IPC was absent and the local origin was refused.`,
+  );
+} catch (error) {
+  failed = true;
+  await capture(browser, "failure");
+  throw error;
+} finally {
+  const cleanupErrors = [];
+  try {
+    await browser?.deleteSession();
+  } catch (error) {
+    cleanupErrors.push(error);
+  }
+  local.close();
+  local.closeAllConnections();
+  for (const child of children.reverse()) {
+    if (child.exitCode === null && child.signalCode === null) {
+      try {
+        execFileSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], {
+          ...commandOptions,
+          stdio: "ignore",
+        });
+      } catch (error) {
+        child.kill();
+        cleanupErrors.push(error);
+      }
+    }
+    child.unref();
+  }
+  if (cleanupErrors.length) {
+    const error = new AggregateError(
+      cleanupErrors,
+      "Could not clean up native preview smoke",
+    );
+    if (!failed) throw error;
+    console.error(error);
+  }
+}
