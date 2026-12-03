@@ -372,4 +372,19 @@ test("reset clears history, graphs and places from a replaced Workspace", () => 
   act(() => result.current.back());
   expect(result.current.place.record).toBeNull();
   expect(result.current.place.key).toBe(ALL_TICKETS);
+
+  // Entering Settings from Chats keeps Back to Chats without any old Chat record or key.
+  act(() => {
+    result.current.openRecord("chats", { key: "old-chat", record: "T-OLD" });
+    result.current.goTo("settings");
+    result.current.reset();
+  });
+  expect(result.current.wayBack).toMatchObject({ to: "chats", name: "Chats" });
+  act(() => result.current.back());
+  expect(result.current.place).toEqual({
+    view: "chats",
+    graphOrigin: null,
+    key: null,
+    record: null,
+  });
 });

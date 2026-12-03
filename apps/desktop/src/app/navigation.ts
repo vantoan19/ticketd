@@ -501,18 +501,33 @@ function reduce(state: State, action: Action): State {
     }
     case "reset": {
       const here = currentOf(state);
+      const before =
+        here.view === "settings"
+          ? lastOf(
+              state.steps.slice(0, state.index),
+              (step) => step.view !== "settings",
+            )
+          : undefined;
+      const originView = before?.view ?? "tickets";
       const base: Step = {
-        view: "tickets",
+        view: originView,
         graphOrigin: null,
-        key: ALL_TICKETS,
+        key: originView === "tickets" ? ALL_TICKETS : null,
         record: null,
       };
       const steps: Step[] =
-        here.view === "tickets"
-          ? [base]
-          : [
+        here.view === "settings"
+          ? [
               base,
-              { view: here.view, graphOrigin: null, key: null, record: null },
+              { view: "settings", graphOrigin: null, key: null, record: null },
+            ]
+          : [
+              {
+                view: here.view,
+                graphOrigin: null,
+                key: here.view === "tickets" ? ALL_TICKETS : null,
+                record: null,
+              },
             ];
       return {
         steps,
