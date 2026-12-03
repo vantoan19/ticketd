@@ -1760,7 +1760,19 @@ impl Supervisor {
         self.recover_pending_storage().await?;
         self.confirm_permission_restart_cleanup().await?;
         if self.saving() && self.queue_paused {
-            return Err(HostError::Working);
+            if !matches!(
+                self.problem,
+                Some(ChatProblem::OpenFailed {
+                    native_resume: true,
+                    ..
+                })
+            ) || self.runtime.is_some()
+            {
+                return Err(HostError::Working);
+            }
+            // Resume is already available after a failed native reopen. Save its
+            // pause before applying the person's newer request to run the queue.
+            self.wait_for_save_bounded().await?;
         }
         let chat = self.chat_id.clone();
         self.write(|core| core.set_chat_queue_paused(&chat, false))?;
