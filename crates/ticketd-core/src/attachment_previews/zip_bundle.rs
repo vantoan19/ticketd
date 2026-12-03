@@ -19,6 +19,9 @@ use crate::Error;
 const ZIP_SNAPSHOT_BYTES: u64 = 50 * 1024 * 1024;
 const ZIP_UNCOMPRESSED_BYTES: u64 = 100 * 1024 * 1024;
 const ZIP_ENTRIES: usize = 2_000;
+// Leave room in the preview server's 8 KiB request head for the capability,
+// request line framing, and ordinary WebView headers.
+const ZIP_ENCODED_PATH_BYTES: usize = 4 * 1024;
 const BAD_ZIP: &str = "This ZIP archive is damaged or uses an unsupported format.";
 const UNSAFE_ZIP: &str = "This ZIP archive contains an unsafe or ambiguous path.";
 
@@ -98,6 +101,14 @@ impl ZipBundle {
                 .map(|(mut path, entry)| (path.split_off(wrapper.len()), entry))
                 .collect();
         }
+        if entries
+            .keys()
+            .any(|path| encoded_path_bytes(path) > ZIP_ENCODED_PATH_BYTES)
+        {
+            return Err(invalid_zip(
+                "This ZIP archive contains a file whose path is too long to preview.",
+            ));
+        }
         Ok(Self {
             archive,
             files: entries,
@@ -154,6 +165,18 @@ impl ZipBundle {
         }
         Ok(AttachmentHtmlEntry { bytes, media_type })
     }
+}
+
+fn encoded_path_bytes(path: &str) -> usize {
+    // Use the URI unreserved set and separators to bound both the initial
+    // native URL and the viewer's per-segment encoding of other pages.
+    let escaped = path
+        .bytes()
+        .filter(|&byte| {
+            !byte.is_ascii_alphanumeric() && !matches!(byte, b'/' | b'-' | b'.' | b'_' | b'~')
+        })
+        .count();
+    path.len() + escaped * 2
 }
 
 fn invalid_zip(message: &'static str) -> SnapshotFailure {

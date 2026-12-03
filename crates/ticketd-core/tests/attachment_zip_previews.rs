@@ -117,6 +117,34 @@ fn bundle_layouts_preserve_relative_paths_and_choose_a_deterministic_page() {
 }
 
 #[test]
+fn zip_page_paths_fit_after_encoding_for_the_preview_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let identity = workspace.attachment_workspace_id().unwrap();
+    let folder = format!("{}/", "界".repeat(56));
+    let valid = format!("{}report.html", folder.repeat(8));
+    let over_budget = format!("{}report.html", folder.repeat(9));
+
+    for (name, page, allowed) in [
+        ("valid URL", valid, true),
+        ("over-budget URL", over_budget, false),
+    ] {
+        let contents = archive(&[(&page, HTML), ("site.css", CSS)]).unwrap();
+        let file = workspace
+            .import_attachment_bytes(name, "report.zip", &contents, |_, _| true)
+            .unwrap();
+        let preview = workspace.attachment_preview(&identity, &file.id).unwrap();
+        if allowed {
+            assert_eq!(preview.html_bundle.unwrap().pages, [page]);
+        } else {
+            assert_eq!(preview.status, PreviewStatus::InvalidArchive);
+            assert!(preview.html_bundle.is_none());
+            assert!(preview.message.unwrap().contains("path is too long"));
+        }
+    }
+}
+
+#[test]
 fn non_web_archives_and_source_templates_remain_ordinary_zip_files() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
