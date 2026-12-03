@@ -95,7 +95,7 @@ it("the settings page keeps its scrollbar gutter, so a longer page does not shif
   expect(page).toMatch(/overflow-y:\s*scroll/);
 });
 
-it("inline button key hints stay boxless, monospace, caption-sized, and tint on filled buttons", () => {
+it("inline button key hints keep the caption role and full destructive contrast", () => {
   const hint = rules.find((rule) =>
     rule.selectors.includes(".ui-button-key-hint"),
   );
@@ -104,12 +104,17 @@ it("inline button key hints stay boxless, monospace, caption-sized, and tint on 
   expect(hint?.body).toContain("background: transparent");
   expect(hint?.body).toContain("box-shadow: none");
 
-  const filled = rules.find(
-    (rule) =>
-      rule.selectors.includes(".ui-button-primary .ui-button-key-hint") &&
-      rule.selectors.includes(".ui-button-destructive .ui-button-key-hint"),
+  const primary = rules.find((rule) =>
+    rule.selectors.includes(".ui-button-primary .ui-button-key-hint"),
   );
-  expect(filled?.body).toContain("currentColor");
+  expect(primary?.body).toContain("color-mix(in srgb, currentColor");
+
+  for (const variant of ["destructive", "ghost-destructive"]) {
+    const destructive = rules.find((rule) =>
+      rule.selectors.includes(`.ui-button-${variant} .ui-button-key-hint`),
+    );
+    expect(destructive?.body).toMatch(/\bcolor:\s*inherit\s*;/);
+  }
 });
 
 it("CardFooter uses the transparent F2 Edge-to-Edge Hairline footer contract", () => {
@@ -221,9 +226,25 @@ it("floating bars share --popover, 12px panel corners, 1px --group-hairline vert
     "utf8",
   ).replace(/\/\*[\s\S]*?\*\//g, "");
   const addBar = /\.add-to-chat-bar\s*\{([^}]*)\}/.exec(ticketChats)?.[1] ?? "";
-  expect(addBar).toContain("background: var(--popover)");
-  expect(addBar).toContain("border-radius: var(--radius-panel)");
   expect(addBar).toContain("padding: 4px");
+  expect(ticketChats).toContain(
+    '@import "../../components/ui/surface-roles/chats-ticket-chats.css"',
+  );
+  const selectionRoles = readFileSync(
+    join(__dirname, "..", "components/ui/surface-roles/chats-ticket-chats.css"),
+    "utf8",
+  );
+  const selectionSurface = [
+    ...selectionRoles.matchAll(/([^{}]+)\{([^{}]*)\}/g),
+  ].find((match) => {
+    const selectors = selectorList(match[1] ?? "");
+    return (
+      selectors.includes(".add-to-chat-bar") &&
+      selectors.includes(".add-to-chat-hint")
+    );
+  });
+  expect(selectionSurface?.[2]).toContain("background: var(--popover)");
+  expect(selectionSurface?.[2]).toContain("border-radius: var(--radius-panel)");
 
   const ledger = readFileSync(
     join(__dirname, "..", "components", "ui", "ledger.css"),
