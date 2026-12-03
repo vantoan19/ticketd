@@ -31,11 +31,23 @@ use super::{CHAT_AGENT_CHANGES_LIMIT, CHAT_AGENT_EXCERPT_LIMIT, ChatAgentChange,
 pub enum ChatPlannedWriteKind {
     /// A status move.
     Status,
-    /// An Activity.
+    /// An Activity (`activity add` or `activity edit`).
     Activity,
     /// Explicit work that records an Activity.
     Work,
-    /// A call that may write either (a batch, a script of changes).
+    /// A qualifying non-status Ticket change (`change --title`, `--body`, `--project`, ...).
+    TicketChange,
+    /// Implementation evidence (`evidence add` or `evidence edit`).
+    Evidence,
+    /// A qualifying Plan write (`plan create`, `rename`, `purpose`, `spec`, `document`, `add`).
+    Plan,
+    /// Explicit `ticketd chat link`.
+    ChatLink,
+    /// Explicit `ticketd chat unlink`.
+    ChatUnlink,
+    /// Explicit `ticketd chat links`.
+    ChatLinks,
+    /// A call that may write any qualifying record (`create`, `batch`, `write`).
     Other,
 }
 
@@ -49,7 +61,7 @@ pub struct ChatPlannedWrite {
 }
 
 impl ChatPlannedWrite {
-    fn names(&self, reference: &str) -> bool {
+    pub(super) fn names(&self, reference: &str) -> bool {
         self.references.is_empty()
             || self
                 .references
@@ -200,7 +212,13 @@ impl Window {
             ChatPlannedWriteKind::Other => true,
             ChatPlannedWriteKind::Status => feed == Feed::Status,
             ChatPlannedWriteKind::Activity => feed == Feed::Activity,
-            ChatPlannedWriteKind::Work => false,
+            ChatPlannedWriteKind::Work
+            | ChatPlannedWriteKind::TicketChange
+            | ChatPlannedWriteKind::Evidence
+            | ChatPlannedWriteKind::Plan
+            | ChatPlannedWriteKind::ChatLink
+            | ChatPlannedWriteKind::ChatUnlink
+            | ChatPlannedWriteKind::ChatLinks => false,
         })
     }
 

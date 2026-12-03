@@ -624,3 +624,37 @@ fn auto_linking_attributes_calls_and_windows_without_leaking_sub_agent_writes_to
         "expected t_sub_call in {sub_links:?}"
     );
 }
+
+#[test]
+fn new_planned_write_kinds_do_not_match_status_or_activity_write_credit() {
+    let mut setup = setup();
+    let reference = setup.reference.clone();
+    setup.observe(vec![start_sub_agent("sa-a"), start_sub_agent("sa-b")]);
+    open(
+        &mut setup,
+        "run-1:bash-a",
+        sub_agent("sa-a"),
+        vec![plans(ChatPlannedWriteKind::Activity, &reference)],
+    );
+    open(
+        &mut setup,
+        "run-1:bash-b",
+        sub_agent("sa-b"),
+        vec![
+            plans(ChatPlannedWriteKind::TicketChange, &reference),
+            plans(ChatPlannedWriteKind::Evidence, &reference),
+            plans(ChatPlannedWriteKind::Plan, &reference),
+            plans(ChatPlannedWriteKind::ChatLink, &reference),
+            plans(ChatPlannedWriteKind::ChatUnlink, &reference),
+            ChatPlannedWrite {
+                kind: ChatPlannedWriteKind::ChatLinks,
+                references: Vec::new(),
+            },
+        ],
+    );
+    let activity = setup.activity(None, "Only sa-a names an Activity.");
+    assert_eq!(
+        setup.credit_of(&activity),
+        credited(&setup.chat, Some("sa-a"))
+    );
+}
