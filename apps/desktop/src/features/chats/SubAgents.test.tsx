@@ -564,6 +564,79 @@ test("SubAgentView displays linked Ticket chips with trashed state, × unlink, a
   ).toBeTruthy();
 });
 
+test("SubAgentView immediately displays an unlinked Ticket again if re-added via updated tickets while mounted", async () => {
+  const base = subAgentFixtures().finished;
+  const linked = [
+    {
+      id: "t-1",
+      reference: "T-UB471",
+      title: "Add OAuth PKCE callback",
+      status: "In progress",
+      trashed: false,
+    },
+    {
+      id: "t-2",
+      reference: "T-UB472",
+      title: "Old trashed ticket",
+      status: "Todo",
+      trashed: true,
+    },
+  ];
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent, index) =>
+        index === 0 ? { ...agent, linked_tickets: linked } : agent,
+      ),
+    },
+  };
+  const client = await open(chat);
+
+  fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
+  await screen.findByRole("heading", { name: "Find limiter bypasses" });
+
+  const group = screen.getByRole("group", { name: "Linked tickets" });
+  fireEvent.click(
+    within(group).getByRole("button", {
+      name: "Remove the link to T-UB471 Add OAuth PKCE callback",
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      within(group).queryByRole("button", {
+        name: "Open T-UB471 Add OAuth PKCE callback",
+      }),
+    ).toBeNull(),
+  );
+  expect(
+    await screen.findByRole("button", {
+      name: "Undo removing link to T-UB471",
+    }),
+  ).toBeTruthy();
+
+  // Simulate an agent re-linking T-UB471 while SubAgentView remains mounted.
+  await act(async () => {
+    await client.setSubAgentTicketLink(
+      chat.chat.id,
+      "toolu_01bypass",
+      "t-1",
+      true,
+    );
+  });
+
+  expect(
+    await within(group).findByRole("button", {
+      name: "Open T-UB471 Add OAuth PKCE callback",
+    }),
+  ).toBeTruthy();
+  expect(
+    screen.queryByRole("button", {
+      name: "Undo removing link to T-UB471",
+    }),
+  ).toBeNull();
+});
+
 test("Main Chat linked chips render Plans and Tickets uniformly without auto badges and call removeLink on ×", async () => {
   const base = subAgentFixtures().finished;
   const chat: MockChat = {

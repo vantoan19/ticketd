@@ -8,12 +8,17 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { StatusDot } from "@/components/ui/status-dot";
+import { StatusLabel } from "@/components/ui/status-label";
 import { RailSection } from "@/features/tickets/RailSection";
 import { ChatStatus } from "@/features/chats/ChatStatus";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import type { ChatSummary } from "@/features/chats/client";
-import { chatCount, emphasised, statusLabel } from "@/features/chats/model";
+import {
+  chatCount,
+  emphasised,
+  needsYou,
+  statusLabel,
+} from "@/features/chats/model";
 import { useChatFeature, useLinkedChats } from "@/features/chats/use-chats";
 import {
   topChat,
@@ -22,67 +27,14 @@ import {
 } from "@/features/chats/use-ticket-chats";
 
 function subAgentEntryStatus(chat: ChatSummary) {
-  const status = chat.sub_agent?.status;
-  if (status === "running") {
-    if (chat.status.rank === "approval") {
-      return {
-        label: "Approval needed",
-        tone: "attention" as const,
-        spinning: false,
-        attention: true,
-        failed: false,
-      };
-    }
-    if (chat.status.rank === "question") {
-      return {
-        label: "Question",
-        tone: "attention" as const,
-        spinning: false,
-        attention: true,
-        failed: false,
-      };
-    }
-    return {
-      label: "Working",
-      tone: null,
-      spinning: true,
-      attention: true,
-      failed: false,
-    };
-  }
-  if (status === "failed") {
-    return {
-      label: "Failed",
-      tone: null,
-      spinning: false,
-      attention: false,
-      failed: true,
-    };
-  }
-  if (status === "stopped") {
-    return {
-      label: "Stopped",
-      tone: null,
-      spinning: false,
-      attention: false,
-      failed: false,
-    };
-  }
-  if (status === "lost") {
-    return {
-      label: "Contact lost",
-      tone: null,
-      spinning: false,
-      attention: false,
-      failed: false,
-    };
-  }
+  const running = chat.sub_agent?.status === "running";
+  const needs = needsYou(chat.status);
   return {
-    label: "Completed",
-    tone: null,
-    spinning: false,
-    attention: false,
-    failed: false,
+    label: statusLabel(chat.status),
+    needsYou: needs,
+    spinning: running && !needs,
+    attention: running || needs,
+    failed: chat.sub_agent?.status === "failed",
   };
 }
 
@@ -178,14 +130,22 @@ export function LinkedChats({
                     data-attention={info.attention ? "" : undefined}
                     data-failed={info.failed ? "" : undefined}
                   >
-                    {info.tone && <StatusDot tone={info.tone} />}
-                    {info.spinning && (
-                      <LoaderCircle
-                        className="size-3 motion-safe:animate-spin"
-                        aria-hidden="true"
-                      />
+                    {info.needsYou ? (
+                      <StatusLabel tone="attention" size="caption">
+                        {info.label}
+                      </StatusLabel>
+                    ) : (
+                      <>
+                        {info.spinning && (
+                          <LoaderCircle
+                            size={12}
+                            className="chat-spin"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>{info.label}</span>
+                      </>
                     )}
-                    <span>{info.label}</span>
                   </span>
                 </span>
               </DropdownMenuItem>

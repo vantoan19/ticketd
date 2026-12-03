@@ -1726,6 +1726,73 @@ fn add_links(connection: &Connection, id: &str, links: &[ChatLink]) -> Result<bo
     Ok(added)
 }
 
+fn mutate_chat_link(
+    connection: &Connection,
+    chat_id: &str,
+    link: &ChatLink,
+    present: bool,
+    validate_target: bool,
+) -> Result<bool, Error> {
+    auto_link::materialize_chat(connection, chat_id, false)?;
+    if present {
+        if validate_target {
+            add_link(connection, chat_id, link)
+        } else {
+            auto_link::set_chat_suppression(connection, chat_id, link, false)?;
+            Ok(connection.execute(
+                "INSERT OR IGNORE INTO chat_links (chat_id, kind, target_id) VALUES (?1, ?2, ?3)",
+                params![chat_id, name(link.kind)?, link.id],
+            )? > 0)
+        }
+    } else {
+        let deleted = connection.execute(
+            "DELETE FROM chat_links WHERE chat_id = ?1 AND kind = ?2 AND target_id = ?3",
+            params![chat_id, name(link.kind)?, link.id],
+        )? > 0;
+        auto_link::set_chat_suppression(connection, chat_id, link, true)?;
+        Ok(deleted)
+    }
+}
+
+fn mutate_sub_agent_ticket_link(
+    connection: &Connection,
+    chat_id: &str,
+    native_id: &str,
+    ticket_id: &str,
+    present: bool,
+    validate_target: bool,
+) -> Result<bool, Error> {
+    auto_link::materialize_chat(connection, chat_id, false)?;
+    let changed = if present {
+        if validate_target {
+            ensure_link_target(
+                connection,
+                &ChatLink {
+                    kind: ChatLinkKind::Ticket,
+                    id: ticket_id.to_owned(),
+                },
+            )?;
+        }
+        auto_link::set_sub_agent_suppression(connection, chat_id, native_id, ticket_id, false)?;
+        connection.execute(
+            "INSERT OR IGNORE INTO chat_sub_agent_links (chat_id, sub_agent_id, ticket_id) VALUES (?1, ?2, ?3)",
+            params![chat_id, native_id, ticket_id],
+        )? > 0
+    } else {
+        let deleted = connection.execute(
+            "DELETE FROM chat_sub_agent_links WHERE chat_id = ?1 AND sub_agent_id = ?2 AND ticket_id = ?3",
+            params![chat_id, native_id, ticket_id],
+        )? > 0;
+        auto_link::set_sub_agent_suppression(connection, chat_id, native_id, ticket_id, true)?;
+        deleted
+    };
+    if changed {
+        auto_link::log_sub_agent_change(connection, chat_id, native_id)?;
+        trim(connection, chat_id)?;
+    }
+    Ok(changed)
+}
+
 /// Runs `create` once per command ID and returns the ID of the record it created.
 /// A command ID deduplicates this ticketd write only; it promises nothing about the harness.
 /// Creates a Chat in the caller's transaction. Repeating `command_id` with the same
@@ -3293,16 +3360,7 @@ impl Workspace {
         present: bool,
     ) -> Result<Chat, Error> {
         self.update_chat(id, |connection| {
-            if present {
-                add_link(connection, id, &link)?;
-            } else {
-                connection.execute(
-                    "DELETE FROM chat_links WHERE chat_id = ?1 AND kind = ?2 AND target_id = ?3",
-                    params![id, name(link.kind)?, link.id],
-                )?;
-                auto_link::set_chat_suppression(connection, id, &link, true)?;
-            }
-            auto_link::materialize_chat(connection, id, false)?;
+            mutate_chat_link(connection, id, &link, present, true)?;
             Ok(())
         })
     }
@@ -3365,29 +3423,9 @@ impl Workspace {
                         ));
                     }
                     let (link, reference) = resolve_cli_target(connection, &target, present)?;
-                    auto_link::materialize_chat(connection, chat_id, false)?;
-                    let changed = if present {
-                        auto_link::set_sub_agent_suppression(
-                            connection, chat_id, &native_id, &link.id, false,
-                        )?;
-                        connection.execute(
-                            "INSERT OR IGNORE INTO chat_sub_agent_links (chat_id, sub_agent_id, ticket_id) VALUES (?1, ?2, ?3)",
-                            params![chat_id, native_id, link.id],
-                        )? > 0
-                    } else {
-                        let deleted = connection.execute(
-                            "DELETE FROM chat_sub_agent_links WHERE chat_id = ?1 AND sub_agent_id = ?2 AND ticket_id = ?3",
-                            params![chat_id, native_id, link.id],
-                        )? > 0;
-                        auto_link::set_sub_agent_suppression(
-                            connection, chat_id, &native_id, &link.id, true,
-                        )?;
-                        deleted
-                    };
-                    if changed {
-                        auto_link::log_sub_agent_change(connection, chat_id, &native_id)?;
-                        trim(connection, chat_id)?;
-                    }
+                    let changed = mutate_sub_agent_ticket_link(
+                        connection, chat_id, &native_id, &link.id, present, false,
+                    )?;
                     Ok(CliChatLinkResult {
                         scope: ChatLinkScope::SubAgent,
                         chat_id: chat_id.to_owned(),
@@ -3400,21 +3438,8 @@ impl Workspace {
                 }
                 auto_link::Caller::MainAgent => {
                     let (link, reference) = resolve_cli_target(connection, &target, present)?;
-                    auto_link::materialize_chat(connection, chat_id, false)?;
-                    let changed = if present {
-                        auto_link::set_chat_suppression(connection, chat_id, &link, false)?;
-                        connection.execute(
-                            "INSERT OR IGNORE INTO chat_links (chat_id, kind, target_id) VALUES (?1, ?2, ?3)",
-                            params![chat_id, name(link.kind)?, link.id],
-                        )? > 0
-                    } else {
-                        let deleted = connection.execute(
-                            "DELETE FROM chat_links WHERE chat_id = ?1 AND kind = ?2 AND target_id = ?3",
-                            params![chat_id, name(link.kind)?, link.id],
-                        )? > 0;
-                        auto_link::set_chat_suppression(connection, chat_id, &link, true)?;
-                        deleted
-                    };
+                    let changed =
+                        mutate_chat_link(connection, chat_id, &link, present, false)?;
                     if changed {
                         log(connection, chat_id, "chat", chat_id)?;
                         trim(connection, chat_id)?;
@@ -4597,33 +4622,7 @@ impl Workspace {
         }
         self.chat_write(|connection| {
             read_chat(connection, chat_id)?;
-            auto_link::materialize_chat(connection, chat_id, false)?;
-            let changed = if present {
-                ensure_link_target(
-                    connection,
-                    &ChatLink {
-                        kind: ChatLinkKind::Ticket,
-                        id: ticket_id.to_owned(),
-                    },
-                )?;
-                auto_link::set_sub_agent_suppression(connection, chat_id, native_id, ticket_id, false)?;
-                connection.execute(
-                    "INSERT OR IGNORE INTO chat_sub_agent_links (chat_id, sub_agent_id, ticket_id) VALUES (?1, ?2, ?3)",
-                    params![chat_id, native_id, ticket_id],
-                )? > 0
-            } else {
-                let deleted = connection.execute(
-                    "DELETE FROM chat_sub_agent_links WHERE chat_id = ?1 AND sub_agent_id = ?2 AND ticket_id = ?3",
-                    params![chat_id, native_id, ticket_id],
-                )? > 0;
-                auto_link::set_sub_agent_suppression(connection, chat_id, native_id, ticket_id, true)?;
-                deleted
-            };
-            if changed {
-                auto_link::log_sub_agent_change(connection, chat_id, native_id)?;
-                trim(connection, chat_id)?;
-            }
-            Ok(changed)
+            mutate_sub_agent_ticket_link(connection, chat_id, native_id, ticket_id, present, true)
         })
     }
 

@@ -267,9 +267,6 @@ blockquote.chat-quote {
 .linked-chats-item-sub {
   overflow: hidden;
   min-width: 0;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -278,18 +275,7 @@ blockquote.chat-quote {
   flex: none;
   align-items: center;
   gap: 4px;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
   white-space: nowrap;
-}
-.linked-chats-subagent-status[data-attention] {
-  color: var(--foreground);
-  font-weight: 500;
-}
-.linked-chats-subagent-status[data-failed] {
-  color: var(--destructive);
-  font-weight: 500;
 }
 .ticket-rail-property > button {
   justify-content: flex-start;

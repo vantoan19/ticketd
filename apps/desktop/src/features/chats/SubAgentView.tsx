@@ -143,8 +143,30 @@ function SubAgentLinkedTickets({
   const [undone, setUndone] = useState<SubAgentLinkedTicket | null>(null);
   const [error, setError] = useState<string | null>(null);
   const undoButton = useRef<HTMLButtonElement>(null);
+  const chipButtons = useRef(new Map<string, HTMLButtonElement>());
   const chipFocusId = useRef<string | null>(null);
   const focusUndo = useRef(false);
+  const [prevTicketIds, setPrevTicketIds] = useState<string[]>(() =>
+    tickets.map((ticket) => ticket.id),
+  );
+
+  const currentIds = tickets.map((ticket) => ticket.id);
+  const idsChanged =
+    currentIds.length !== prevTicketIds.length ||
+    currentIds.some((id, index) => id !== prevTicketIds[index]);
+  if (idsChanged) {
+    const addedIds = currentIds.filter((id) => !prevTicketIds.includes(id));
+    setPrevTicketIds(currentIds);
+    setHiddenIds((current) =>
+      current.filter((id) => currentIds.includes(id) && !addedIds.includes(id)),
+    );
+    if (restored && currentIds.includes(restored.id)) {
+      setRestored(null);
+    }
+    if (undone && addedIds.includes(undone.id)) {
+      setUndone(null);
+    }
+  }
 
   const visibleTickets = (() => {
     const base = tickets.filter((ticket) => !hiddenIds.includes(ticket.id));
@@ -164,9 +186,7 @@ function SubAgentLinkedTickets({
   useLayoutEffect(() => {
     const id = chipFocusId.current;
     if (!id) return;
-    const button = document.querySelector<HTMLButtonElement>(
-      `[data-subagent-ticket="${id}"]`,
-    );
+    const button = chipButtons.current.get(id);
     if (button) {
       chipFocusId.current = null;
       button.focus();
@@ -240,8 +260,11 @@ function SubAgentLinkedTickets({
                   data-trashed={ticket.trashed ? "" : undefined}
                 >
                   <button
+                    ref={(node) => {
+                      if (node) chipButtons.current.set(ticket.id, node);
+                      else chipButtons.current.delete(ticket.id);
+                    }}
                     type="button"
-                    data-subagent-ticket={ticket.id}
                     aria-label={`Open ${name}`}
                     onKeyDown={(event) => {
                       if (event.key === "Delete") {
@@ -335,6 +358,7 @@ export function SubAgentView({
     <OverlayBoundary element={body}>
       <div ref={setBody} className="chat-body">
         <SubAgentLinkedTickets
+          key={`${chat.id}:${agent.id}`}
           chatId={chat.id}
           agentId={agent.native_id ?? agent.id}
           tickets={agent.linked_tickets ?? []}

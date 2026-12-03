@@ -173,6 +173,13 @@ pub(super) fn close_windows(connection: &Connection, chat_id: &str) -> Result<()
     Ok(())
 }
 
+pub(super) fn key_matches(id: &str, key: &str) -> bool {
+    id == key
+        || id
+            .strip_suffix(key)
+            .is_some_and(|before| before.ends_with(':'))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Feed {
     Status,
@@ -270,12 +277,7 @@ impl Placing {
     fn by_key(&self, key: &str) -> Option<(Option<String>, i64)> {
         self.steps
             .iter()
-            .find(|(id, _, _)| {
-                id == key
-                    || id
-                        .strip_suffix(key)
-                        .is_some_and(|before| before.ends_with(':'))
-            })
+            .find(|(id, _, _)| key_matches(id, key))
             .map(|(_, owner, position)| (owner.clone(), *position))
     }
 

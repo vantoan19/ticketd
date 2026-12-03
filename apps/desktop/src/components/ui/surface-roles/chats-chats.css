@@ -1063,3 +1063,21 @@ button.chat-steps:hover .chat-step-command {
 .chat-needs-elsewhere strong {
   font-weight: 500;
 }
+.linked-chats-item-sub {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.linked-chats-subagent-status {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.linked-chats-subagent-status[data-attention] {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.linked-chats-subagent-status[data-failed] {
+  color: var(--destructive);
+  font-weight: 500;
+}
