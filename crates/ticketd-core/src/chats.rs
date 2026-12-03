@@ -20,6 +20,7 @@ use crate::{Error, FailureKind, Workspace};
 
 pub(crate) mod attachments;
 pub use attachments::{ChatAttachment, ChatAttachmentContent};
+pub(crate) mod auto_link;
 pub(crate) use credit::migrate as migrate_credit;
 mod credit;
 pub use credit::{
@@ -270,6 +271,62 @@ pub(crate) fn migrate_owner_and_optional_turn(connection: &Connection) -> Result
          DROP TABLE chat_interactions;
          ALTER TABLE chat_interactions_new RENAME TO chat_interactions;
          CREATE INDEX chat_interactions_chat ON chat_interactions(chat_id, position);",
+    )?;
+    Ok(())
+}
+
+/// Format 123: device-local storage for sub-agent Ticket links, Chat and sub-agent unlink
+/// suppressions, monotonic write-link observations, and observation bounds on Step windows.
+/// Like every migration step it may run again over a schema that already has it.
+pub(crate) fn migrate_autonomous_linking(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS chat_sub_agent_links (
+             chat_id TEXT NOT NULL REFERENCES chats(id),
+             sub_agent_id TEXT NOT NULL,
+             ticket_id TEXT NOT NULL REFERENCES tickets(id),
+             PRIMARY KEY (chat_id, sub_agent_id, ticket_id)
+         );
+         CREATE INDEX IF NOT EXISTS chat_sub_agent_links_ticket
+             ON chat_sub_agent_links(ticket_id, chat_id, sub_agent_id);
+         CREATE TABLE IF NOT EXISTS chat_link_suppressions (
+             chat_id TEXT NOT NULL REFERENCES chats(id),
+             kind TEXT NOT NULL,
+             target_id TEXT NOT NULL,
+             PRIMARY KEY (chat_id, kind, target_id)
+         );
+         CREATE TABLE IF NOT EXISTS chat_sub_agent_link_suppressions (
+             chat_id TEXT NOT NULL REFERENCES chats(id),
+             sub_agent_id TEXT NOT NULL,
+             ticket_id TEXT NOT NULL,
+             PRIMARY KEY (chat_id, sub_agent_id, ticket_id)
+         );
+         CREATE TABLE IF NOT EXISTS chat_link_observations (
+             seq INTEGER PRIMARY KEY AUTOINCREMENT,
+             chat_id TEXT NOT NULL REFERENCES chats(id),
+             call_id TEXT,
+             action TEXT NOT NULL,
+             kind TEXT NOT NULL,
+             target_id TEXT NOT NULL,
+             target_reference TEXT,
+             in_plan_batch INTEGER NOT NULL DEFAULT 0,
+             plan_id TEXT,
+             source TEXT NOT NULL,
+             resolved INTEGER NOT NULL DEFAULT 0
+         );
+         CREATE INDEX IF NOT EXISTS chat_link_observations_pending
+             ON chat_link_observations(chat_id, resolved, seq);",
+    )?;
+    crate::format::add_column_if_missing(
+        connection,
+        "chat_step_windows",
+        "link_obs_start",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
+    crate::format::add_column_if_missing(
+        connection,
+        "chat_step_windows",
+        "link_obs_end",
+        "INTEGER",
     )?;
     Ok(())
 }
@@ -1262,6 +1319,7 @@ fn read_chat(connection: &Connection, id: &str) -> Result<Chat, Error> {
             })
         })?
         .collect::<Result<_, _>>()?;
+    auto_link::resolve_chat_links_in_memory(connection, id, &mut chat.links)?;
     chat.active_turn = connection
         .query_row(
             &format!("{TURN} WHERE chat_id = ?1 AND state = 'active'"),
@@ -1486,9 +1544,11 @@ fn add_link(connection: &Connection, chat_id: &str, link: &ChatLink) -> Result<b
         |row| row.get(0),
     )?;
     if linked {
+        auto_link::set_chat_suppression(connection, chat_id, link, false)?;
         return Ok(false);
     }
     ensure_link_target(connection, link)?;
+    auto_link::set_chat_suppression(connection, chat_id, link, false)?;
     connection.execute(
         "INSERT INTO chat_links (chat_id, kind, target_id) VALUES (?1, ?2, ?3)",
         params![chat_id, kind, link.id],
@@ -1502,6 +1562,7 @@ fn add_links(connection: &Connection, id: &str, links: &[ChatLink]) -> Result<bo
     for link in links {
         added |= add_link(connection, id, link)?;
     }
+    auto_link::materialize_chat(connection, id, false)?;
     if added {
         log(connection, id, "chat", id)?;
         trim(connection, id)?;
@@ -2594,6 +2655,10 @@ fn lose_contact(
 pub(crate) fn delete_where(connection: &Connection, filter: &str) -> Result<(), Error> {
     // Children before the rows they reference.
     for table in [
+        "chat_link_observations",
+        "chat_sub_agent_link_suppressions",
+        "chat_link_suppressions",
+        "chat_sub_agent_links",
         "chat_record_writes",
         "chat_changes",
         "chat_sub_agent_runs",
@@ -2929,11 +2994,14 @@ impl Workspace {
                 let (folder, chat) = found?;
                 by_folder.entry(folder).or_default().push(chat);
             }
+            for chat in &mut chats {
+                chat.links = links.remove(&chat.id).unwrap_or_default();
+                chat.active_turn = turns.remove(&chat.id);
+            }
+            auto_link::resolve_summaries_links_in_memory(connection, &mut chats)?;
             Ok(chats
                 .drain(..)
-                .map(|mut chat| {
-                    chat.links = links.remove(&chat.id).unwrap_or_default();
-                    chat.active_turn = turns.remove(&chat.id);
+                .map(|chat| {
                     let folder_chats = by_folder
                         .get(&chat.execution_folder)
                         .map(|chats| {
@@ -3027,14 +3095,16 @@ impl Workspace {
     ) -> Result<Chat, Error> {
         self.update_chat(id, |connection| {
             if present {
-                add_link(connection, id, &link).map(|_| ())
+                add_link(connection, id, &link)?;
             } else {
                 connection.execute(
                     "DELETE FROM chat_links WHERE chat_id = ?1 AND kind = ?2 AND target_id = ?3",
                     params![id, name(link.kind)?, link.id],
                 )?;
-                Ok(())
+                auto_link::set_chat_suppression(connection, id, &link, true)?;
             }
+            auto_link::materialize_chat(connection, id, false)?;
+            Ok(())
         })
     }
 
@@ -3973,6 +4043,7 @@ impl Workspace {
             for observation in observations {
                 observe(connection, chat_id, observation, receipt.as_deref_mut())?;
             }
+            auto_link::materialize_chat(connection, chat_id, false)?;
             trim(connection, chat_id)?;
             head(connection)
         })

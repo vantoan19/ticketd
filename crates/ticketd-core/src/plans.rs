@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 
 use crate::plan_work::{self, PlanFlow, PlanWork, PlanWorkGroup, PlanWorkSummary};
 use crate::readiness::{self, Readiness};
-use crate::{Error, LatestUpdate, Status, Ticket, TicketFilter, TicketPatch, Workspace};
+use crate::{
+    ChatLinkKind, Error, LatestUpdate, Status, Ticket, TicketFilter, TicketPatch, Workspace,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -256,11 +258,21 @@ impl Workspace {
     pub fn create_plan(&mut self, name: &str) -> Result<Plan, Error> {
         let name = valid_name(name)?;
         let id = Uuid::new_v4().to_string();
-        self.connection.execute(
-            "INSERT INTO plans (id, name) VALUES (?1, ?2)",
-            params![id, name],
-        )?;
-        get(&self.connection, &id)
+        crate::write_scope::run(&self.connection, |scope| {
+            scope.execute(
+                "INSERT INTO plans (id, name) VALUES (?1, ?2)",
+                params![id, name],
+            )?;
+            crate::chats::auto_link::record_write(
+                scope,
+                ChatLinkKind::Plan,
+                &id,
+                None,
+                false,
+                None,
+            )?;
+            get(scope, &id)
+        })
     }
     pub fn change_plan(
         &mut self,
@@ -280,6 +292,16 @@ impl Workspace {
                 return Err(Error::PlanArchived);
             }
             scope.execute("UPDATE plans SET name = COALESCE(?1, name), archived = COALESCE(?2, archived) WHERE id = ?3", params![name, archived, id])?;
+            if name.is_some() {
+                crate::chats::auto_link::record_write(
+                    scope,
+                    ChatLinkKind::Plan,
+                    id,
+                    None,
+                    false,
+                    None,
+                )?;
+            }
             get(scope, id)
         })
     }
@@ -289,6 +311,14 @@ impl Workspace {
             scope.execute(
                 "UPDATE plans SET purpose = ?1 WHERE id = ?2",
                 params![purpose, id],
+            )?;
+            crate::chats::auto_link::record_write(
+                scope,
+                ChatLinkKind::Plan,
+                id,
+                None,
+                false,
+                None,
             )?;
             get(scope, id)
         })
@@ -566,6 +596,14 @@ impl Workspace {
                     "INSERT OR IGNORE INTO plan_documents(plan_id, document_id) VALUES (?1, ?2)",
                     params![plan_id, document_id],
                 )?;
+                crate::chats::auto_link::record_write(
+                    &workspace.connection,
+                    ChatLinkKind::Plan,
+                    plan_id,
+                    None,
+                    false,
+                    None,
+                )?;
             } else {
                 workspace.connection.execute("UPDATE plans SET spec_document_id = NULL WHERE id = ?1 AND spec_document_id = ?2", params![plan_id, document_id])?;
                 workspace.connection.execute(
@@ -593,6 +631,14 @@ impl Workspace {
             workspace.connection.execute(
                 "UPDATE plans SET spec_document_id = ?2 WHERE id = ?1",
                 params![plan_id, document_id],
+            )?;
+            crate::chats::auto_link::record_write(
+                &workspace.connection,
+                ChatLinkKind::Plan,
+                plan_id,
+                None,
+                false,
+                None,
             )?;
             get(&workspace.connection, plan_id)
         })

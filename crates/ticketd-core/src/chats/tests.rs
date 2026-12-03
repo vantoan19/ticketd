@@ -403,3 +403,86 @@ fn the_sub_agent_step_may_run_again_on_a_workspace_that_has_it() {
         assert_eq!(columns, 1, "{table}.{column}");
     }
 }
+
+#[test]
+fn autonomous_linking_migration_and_retention_cleanup_cover_all_new_tables() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    migrate_autonomous_linking(&workspace.connection).unwrap();
+    migrate_autonomous_linking(&workspace.connection).unwrap();
+
+    let ticket = workspace.create_ticket("Test ticket").unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "claude-code".into(),
+                execution_folder: "/work/app".into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+
+    workspace
+        .connection
+        .execute(
+            "INSERT INTO chat_sub_agent_links (chat_id, sub_agent_id, ticket_id) VALUES (?1, 'sa-1', ?2)",
+            params![chat.id, ticket.id],
+        )
+        .unwrap();
+    workspace
+        .connection
+        .execute(
+            "INSERT INTO chat_link_suppressions (chat_id, kind, target_id) VALUES (?1, 'ticket', ?2)",
+            params![chat.id, ticket.id],
+        )
+        .unwrap();
+    workspace
+        .connection
+        .execute(
+            "INSERT INTO chat_sub_agent_link_suppressions (chat_id, sub_agent_id, ticket_id) VALUES (?1, 'sa-1', ?2)",
+            params![chat.id, ticket.id],
+        )
+        .unwrap();
+    workspace
+        .connection
+        .execute(
+            "INSERT INTO chat_link_observations (chat_id, action, kind, target_id, source) VALUES (?1, 'auto_write', 'ticket', ?2, 'cli')",
+            params![chat.id, ticket.id],
+        )
+        .unwrap();
+
+    for (table, column) in [
+        ("chat_step_windows", "link_obs_start"),
+        ("chat_step_windows", "link_obs_end"),
+    ] {
+        let count: i64 = workspace
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
+                [table, column],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1, "{table}.{column}");
+    }
+
+    delete_where(&workspace.connection, "1 = 1").unwrap();
+
+    for table in [
+        "chat_sub_agent_links",
+        "chat_link_suppressions",
+        "chat_sub_agent_link_suppressions",
+        "chat_link_observations",
+    ] {
+        let remaining: i64 = workspace
+            .connection
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(remaining, 0, "{table} should be empty after delete_where");
+    }
+}

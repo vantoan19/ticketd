@@ -1,0 +1,893 @@
+//! Autonomous Chat and sub-agent linking engine and deterministic observation
+//! materialization (format 123).
+
+use std::collections::HashSet;
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use super::credit::{ChatPlannedWrite, ChatPlannedWriteKind};
+use super::sub_agents;
+use super::{Chat, ChatLink, ChatLinkKind, log, name, named, owned, trim};
+use crate::Error;
+
+/// Who ran the CLI write or explicit link command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Caller {
+    MainAgent,
+    SubAgent(String),
+    Ambiguous,
+}
+
+/// An input event to [`AutoLinkEngine`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) enum AutoLinkEvent {
+    AutoWrite {
+        kind: ChatLinkKind,
+        target_id: String,
+        in_plan_batch: bool,
+        plan_id: Option<String>,
+    },
+    ExplicitCliLink {
+        kind: ChatLinkKind,
+        target_id: String,
+    },
+    ExplicitCliUnlink {
+        kind: ChatLinkKind,
+        target_id: String,
+    },
+    HumanUiLink {
+        kind: ChatLinkKind,
+        target_id: String,
+    },
+    HumanUiUnlink {
+        kind: ChatLinkKind,
+        target_id: String,
+    },
+}
+
+/// Pure in-memory state for a single Chat's autonomous and explicit links.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct AutoLinkState {
+    pub(crate) chat_links: Vec<ChatLink>,
+    pub(crate) chat_suppressions: HashSet<(ChatLinkKind, String)>,
+    pub(crate) sub_agent_links: HashSet<(String, String)>,
+    pub(crate) sub_agent_suppressions: HashSet<(String, String)>,
+}
+
+/// What a single [`AutoLinkEngine::transition`] changed.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct AutoLinkOutcome {
+    pub(crate) chat_link_added: Option<ChatLink>,
+    pub(crate) chat_link_removed: Option<ChatLink>,
+    pub(crate) sub_agent_link_added: Option<(String, String)>,
+    pub(crate) sub_agent_link_removed: Option<(String, String)>,
+}
+
+/// Pure domain state-transition rules for autonomous and explicit Chat/sub-agent links.
+pub(crate) struct AutoLinkEngine;
+
+impl AutoLinkEngine {
+    pub(crate) fn transition(
+        state: &mut AutoLinkState,
+        caller: &Caller,
+        event: AutoLinkEvent,
+    ) -> AutoLinkOutcome {
+        let mut outcome = AutoLinkOutcome::default();
+        match event {
+            AutoLinkEvent::AutoWrite {
+                kind,
+                target_id,
+                in_plan_batch,
+                plan_id,
+            } => match caller {
+                Caller::Ambiguous => {}
+                Caller::MainAgent => {
+                    let candidate = match kind {
+                        ChatLinkKind::Plan => Some(ChatLink {
+                            kind: ChatLinkKind::Plan,
+                            id: target_id,
+                        }),
+                        ChatLinkKind::Ticket if in_plan_batch => plan_id.map(|pid| ChatLink {
+                            kind: ChatLinkKind::Plan,
+                            id: pid,
+                        }),
+                        ChatLinkKind::Ticket => Some(ChatLink {
+                            kind: ChatLinkKind::Ticket,
+                            id: target_id,
+                        }),
+                        ChatLinkKind::Document | ChatLinkKind::Project => None,
+                    };
+                    if let Some(link) = candidate
+                        && !state
+                            .chat_suppressions
+                            .contains(&(link.kind, link.id.clone()))
+                        && !state.chat_links.iter().any(|existing| existing == &link)
+                    {
+                        state.chat_links.push(link.clone());
+                        outcome.chat_link_added = Some(link);
+                    }
+                }
+                Caller::SubAgent(native_id) => {
+                    if kind == ChatLinkKind::Ticket
+                        && !state
+                            .sub_agent_suppressions
+                            .contains(&(native_id.clone(), target_id.clone()))
+                        && state
+                            .sub_agent_links
+                            .insert((native_id.clone(), target_id.clone()))
+                    {
+                        outcome.sub_agent_link_added = Some((native_id.clone(), target_id));
+                    }
+                }
+            },
+            AutoLinkEvent::ExplicitCliLink { kind, target_id }
+            | AutoLinkEvent::HumanUiLink { kind, target_id } => match caller {
+                Caller::MainAgent => {
+                    state.chat_suppressions.remove(&(kind, target_id.clone()));
+                    let link = ChatLink {
+                        kind,
+                        id: target_id,
+                    };
+                    if !state.chat_links.iter().any(|existing| existing == &link) {
+                        state.chat_links.push(link.clone());
+                        outcome.chat_link_added = Some(link);
+                    }
+                }
+                Caller::SubAgent(native_id) => {
+                    if kind == ChatLinkKind::Ticket {
+                        state
+                            .sub_agent_suppressions
+                            .remove(&(native_id.clone(), target_id.clone()));
+                        if state
+                            .sub_agent_links
+                            .insert((native_id.clone(), target_id.clone()))
+                        {
+                            outcome.sub_agent_link_added = Some((native_id.clone(), target_id));
+                        }
+                    }
+                }
+                Caller::Ambiguous => {}
+            },
+            AutoLinkEvent::ExplicitCliUnlink { kind, target_id }
+            | AutoLinkEvent::HumanUiUnlink { kind, target_id } => match caller {
+                Caller::MainAgent => {
+                    state.chat_suppressions.insert((kind, target_id.clone()));
+                    let before = state.chat_links.len();
+                    state
+                        .chat_links
+                        .retain(|existing| !(existing.kind == kind && existing.id == target_id));
+                    if state.chat_links.len() != before {
+                        outcome.chat_link_removed = Some(ChatLink {
+                            kind,
+                            id: target_id,
+                        });
+                    }
+                }
+                Caller::SubAgent(native_id) => {
+                    if kind == ChatLinkKind::Ticket {
+                        state
+                            .sub_agent_suppressions
+                            .insert((native_id.clone(), target_id.clone()));
+                        if state
+                            .sub_agent_links
+                            .remove(&(native_id.clone(), target_id.clone()))
+                        {
+                            outcome.sub_agent_link_removed = Some((native_id.clone(), target_id));
+                        }
+                    }
+                }
+                Caller::Ambiguous => {}
+            },
+        }
+        outcome
+    }
+}
+
+struct Observation {
+    seq: i64,
+    call_id: Option<String>,
+    action: String,
+    kind: ChatLinkKind,
+    target_id: String,
+    target_reference: Option<String>,
+    in_plan_batch: bool,
+    plan_id: Option<String>,
+}
+
+struct LinkWindow {
+    owner: Option<String>,
+    link_obs: (i64, Option<i64>),
+    open: bool,
+    writes: Vec<ChatPlannedWrite>,
+}
+
+impl LinkWindow {
+    fn holds(&self, seq: i64) -> bool {
+        let (start, end) = self.link_obs;
+        seq > start && end.map_or(self.open, |end| seq <= end)
+    }
+
+    fn could_write(&self, kind: ChatLinkKind, reference: &str) -> bool {
+        self.writes.iter().any(|plan| {
+            let kind_matches = matches!(
+                (kind, plan.kind),
+                (_, ChatPlannedWriteKind::Other)
+                    | (
+                        ChatLinkKind::Ticket,
+                        ChatPlannedWriteKind::Status | ChatPlannedWriteKind::Activity
+                    )
+            );
+            kind_matches
+                && (plan.references.is_empty()
+                    || plan
+                        .references
+                        .iter()
+                        .any(|word| word.eq_ignore_ascii_case(reference)))
+        })
+    }
+}
+
+struct AttributionContext {
+    windows: Vec<LinkWindow>,
+    steps: Vec<(String, Option<String>)>,
+    child_active: bool,
+}
+
+impl AttributionContext {
+    fn load(connection: &Connection, chat_id: &str) -> Result<Self, Error> {
+        let mut statement = connection.prepare(
+            "SELECT t.sub_agent_id, w.link_obs_start, w.link_obs_end, t.state = 'running', w.writes
+             FROM chat_step_windows w JOIN chat_tools t ON t.id = w.tool_id
+             WHERE w.chat_id = ?1",
+        )?;
+        let windows = statement
+            .query_map([chat_id], |row| {
+                let writes: String = row.get(4)?;
+                Ok(LinkWindow {
+                    owner: row.get(0)?,
+                    link_obs: (row.get(1)?, row.get(2)?),
+                    open: row.get(3)?,
+                    writes: serde_json::from_str(&writes).unwrap_or_default(),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut statement =
+            connection.prepare("SELECT id, sub_agent_id FROM chat_tools WHERE chat_id = ?1")?;
+        let steps = statement
+            .query_map([chat_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let child_active: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = ?1 AND state = 'running')",
+            [chat_id],
+            |row| row.get(0),
+        )?;
+        Ok(Self {
+            windows,
+            steps,
+            child_active,
+        })
+    }
+
+    fn by_key(&self, key: &str) -> Option<&Option<String>> {
+        self.steps
+            .iter()
+            .find(|(id, _)| {
+                id == key
+                    || id
+                        .strip_suffix(key)
+                        .is_some_and(|before| before.ends_with(':'))
+            })
+            .map(|(_, owner)| owner)
+    }
+}
+
+enum Attribution {
+    Settled(Caller),
+    Pending,
+}
+
+fn caller_from_owner(owner: Option<&str>) -> Caller {
+    match owner {
+        Some(native_id) => Caller::SubAgent(native_id.to_owned()),
+        None => Caller::MainAgent,
+    }
+}
+
+fn attribute_observation(
+    ctx: &AttributionContext,
+    obs: &Observation,
+    force_settle: bool,
+) -> Attribution {
+    if let Some(key) = &obs.call_id {
+        return match ctx.by_key(key) {
+            Some(owner) => Attribution::Settled(caller_from_owner(owner.as_deref())),
+            None if force_settle => Attribution::Settled(Caller::Ambiguous),
+            None => Attribution::Pending,
+        };
+    }
+    let inside: Vec<&LinkWindow> = ctx
+        .windows
+        .iter()
+        .filter(|window| window.holds(obs.seq))
+        .collect();
+    match inside.as_slice() {
+        [] => Attribution::Settled(if ctx.child_active {
+            Caller::Ambiguous
+        } else {
+            Caller::MainAgent
+        }),
+        [only] => Attribution::Settled(caller_from_owner(only.owner.as_deref())),
+        several => {
+            let first_owner = &several[0].owner;
+            if several.iter().all(|window| &window.owner == first_owner) {
+                return Attribution::Settled(caller_from_owner(first_owner.as_deref()));
+            }
+            let reference = obs.target_reference.as_deref().unwrap_or(&obs.target_id);
+            let mut matching = several
+                .iter()
+                .filter(|window| window.could_write(obs.kind, reference));
+            if let Some(first) = matching.next()
+                && matching.all(|other| other.owner == first.owner)
+            {
+                return Attribution::Settled(caller_from_owner(first.owner.as_deref()));
+            }
+            Attribution::Settled(Caller::Ambiguous)
+        }
+    }
+}
+
+fn load_unresolved_observations(
+    connection: &Connection,
+    chat_id: &str,
+) -> Result<Vec<Observation>, Error> {
+    let mut statement = connection.prepare(
+        "SELECT seq, call_id, action, kind, target_id, target_reference, in_plan_batch, plan_id
+         FROM chat_link_observations
+         WHERE chat_id = ?1 AND resolved = 0
+         ORDER BY seq",
+    )?;
+    let rows = statement
+        .query_map([chat_id], |row| {
+            Ok(Observation {
+                seq: row.get(0)?,
+                call_id: row.get(1)?,
+                action: row.get(2)?,
+                kind: named(row, 3)?,
+                target_id: row.get(4)?,
+                target_reference: row.get(5)?,
+                in_plan_batch: row.get(6)?,
+                plan_id: row.get(7)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+fn load_chat_suppressions(
+    connection: &Connection,
+    chat_id: &str,
+) -> Result<HashSet<(ChatLinkKind, String)>, Error> {
+    let mut statement = connection
+        .prepare("SELECT kind, target_id FROM chat_link_suppressions WHERE chat_id = ?1")?;
+    let rows = statement
+        .query_map([chat_id], |row| {
+            Ok((named(row, 0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<HashSet<_>, _>>()?;
+    Ok(rows)
+}
+
+fn target_exists(
+    connection: &Connection,
+    kind: ChatLinkKind,
+    target_id: &str,
+) -> Result<bool, Error> {
+    let sql = match kind {
+        ChatLinkKind::Ticket => "SELECT EXISTS(SELECT 1 FROM tickets WHERE id = ?1)",
+        ChatLinkKind::Plan => "SELECT EXISTS(SELECT 1 FROM plans WHERE id = ?1)",
+        ChatLinkKind::Document => "SELECT EXISTS(SELECT 1 FROM documents WHERE id = ?1)",
+        ChatLinkKind::Project => "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
+    };
+    Ok(connection.query_row(sql, [target_id], |row| row.get(0))?)
+}
+
+fn observation_to_event(obs: Observation) -> Option<AutoLinkEvent> {
+    match obs.action.as_str() {
+        "auto_write" => Some(AutoLinkEvent::AutoWrite {
+            kind: obs.kind,
+            target_id: obs.target_id,
+            in_plan_batch: obs.in_plan_batch,
+            plan_id: obs.plan_id,
+        }),
+        "explicit_link" => Some(AutoLinkEvent::ExplicitCliLink {
+            kind: obs.kind,
+            target_id: obs.target_id,
+        }),
+        "explicit_unlink" => Some(AutoLinkEvent::ExplicitCliUnlink {
+            kind: obs.kind,
+            target_id: obs.target_id,
+        }),
+        _ => None,
+    }
+}
+
+/// Record a qualifying CLI write observation when the connection acts for a Chat, and
+/// materialize any unambiguous observations in the same transaction.
+///
+/// Missing or unknown `chat_id`s are ignored cleanly so a stale `TICKETD_CHAT_ID` never
+/// fails a CLI write with a foreign-key error.
+pub(crate) fn record_write(
+    connection: &Connection,
+    kind: ChatLinkKind,
+    target_id: &str,
+    target_reference: Option<&str>,
+    in_plan_batch: bool,
+    plan_id: Option<&str>,
+) -> Result<(), Error> {
+    let Some((chat_id, call_id)) = super::receipt::writer(connection)? else {
+        return Ok(());
+    };
+    let inserted = connection.execute(
+        "INSERT INTO chat_link_observations
+             (chat_id, call_id, action, kind, target_id, target_reference, in_plan_batch, plan_id, source, resolved)
+         SELECT ?1, ?2, 'auto_write', ?3, ?4, ?5, ?6, ?7, 'cli', 0
+         WHERE EXISTS(SELECT 1 FROM chats WHERE id = ?1)",
+        params![
+            chat_id,
+            call_id,
+            name(kind)?,
+            target_id,
+            target_reference,
+            in_plan_batch,
+            plan_id,
+        ],
+    )?;
+    if inserted == 0 {
+        return Ok(());
+    }
+    materialize_chat(connection, &chat_id, false)
+}
+
+/// Record a qualifying Ticket write observation, looking up the Ticket's reference only when
+/// the connection is acting for a Chat.
+pub(crate) fn record_ticket_write(
+    connection: &Connection,
+    ticket_id: &str,
+    in_plan_batch: bool,
+    plan_id: Option<&str>,
+) -> Result<(), Error> {
+    if super::receipt::writer(connection)?.is_none() {
+        return Ok(());
+    }
+    let reference: Option<String> = connection
+        .query_row(
+            "SELECT reference FROM tickets WHERE id = ?1",
+            [ticket_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    record_write(
+        connection,
+        ChatLinkKind::Ticket,
+        ticket_id,
+        reference.as_deref(),
+        in_plan_batch,
+        plan_id,
+    )
+}
+
+/// Resolve and durably materialize pending `chat_link_observations` for `chat_id`.
+pub(crate) fn materialize_chat(
+    connection: &Connection,
+    chat_id: &str,
+    force_settle: bool,
+) -> Result<(), Error> {
+    let has_pending: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM chat_link_observations WHERE chat_id = ?1 AND resolved = 0)",
+        [chat_id],
+        |row| row.get(0),
+    )?;
+    if !has_pending {
+        return Ok(());
+    }
+
+    let observations = load_unresolved_observations(connection, chat_id)?;
+    if observations.is_empty() {
+        return Ok(());
+    }
+
+    let chat_links = {
+        let mut statement = connection
+            .prepare("SELECT kind, target_id FROM chat_links WHERE chat_id = ?1 ORDER BY rowid")?;
+        statement
+            .query_map([chat_id], |row| {
+                Ok(ChatLink {
+                    kind: named(row, 0)?,
+                    id: row.get(1)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let chat_suppressions = load_chat_suppressions(connection, chat_id)?;
+    let sub_agent_links = {
+        let mut statement = connection.prepare(
+            "SELECT sub_agent_id, ticket_id FROM chat_sub_agent_links WHERE chat_id = ?1",
+        )?;
+        statement
+            .query_map([chat_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<Result<HashSet<_>, _>>()?
+    };
+    let sub_agent_suppressions = {
+        let mut statement = connection.prepare(
+            "SELECT sub_agent_id, ticket_id FROM chat_sub_agent_link_suppressions WHERE chat_id = ?1",
+        )?;
+        statement
+            .query_map([chat_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<Result<HashSet<_>, _>>()?
+    };
+
+    let mut state = AutoLinkState {
+        chat_links,
+        chat_suppressions,
+        sub_agent_links,
+        sub_agent_suppressions,
+    };
+    let ctx = AttributionContext::load(connection, chat_id)?;
+
+    let mut chat_links_changed = false;
+    let mut changed_sub_agents: Vec<String> = Vec::new();
+
+    for obs in observations {
+        let seq = obs.seq;
+        let Attribution::Settled(caller) = attribute_observation(&ctx, &obs, force_settle) else {
+            continue;
+        };
+        if let Some(event) = observation_to_event(obs) {
+            let outcome = AutoLinkEngine::transition(&mut state, &caller, event);
+            if let Some(link) = outcome.chat_link_added
+                && target_exists(connection, link.kind, &link.id)?
+            {
+                let inserted = connection.execute(
+                    "INSERT OR IGNORE INTO chat_links (chat_id, kind, target_id) VALUES (?1, ?2, ?3)",
+                    params![chat_id, name(link.kind)?, link.id],
+                )?;
+                if inserted > 0 {
+                    chat_links_changed = true;
+                }
+            }
+            if let Some(link) = outcome.chat_link_removed {
+                let deleted = connection.execute(
+                    "DELETE FROM chat_links WHERE chat_id = ?1 AND kind = ?2 AND target_id = ?3",
+                    params![chat_id, name(link.kind)?, link.id],
+                )?;
+                if deleted > 0 {
+                    chat_links_changed = true;
+                }
+            }
+            if let Some((native_id, ticket_id)) = outcome.sub_agent_link_added
+                && target_exists(connection, ChatLinkKind::Ticket, &ticket_id)?
+            {
+                let inserted = connection.execute(
+                    "INSERT OR IGNORE INTO chat_sub_agent_links (chat_id, sub_agent_id, ticket_id) VALUES (?1, ?2, ?3)",
+                    params![chat_id, native_id, ticket_id],
+                )?;
+                if inserted > 0 && !changed_sub_agents.contains(&native_id) {
+                    changed_sub_agents.push(native_id);
+                }
+            }
+            if let Some((native_id, ticket_id)) = outcome.sub_agent_link_removed {
+                let deleted = connection.execute(
+                    "DELETE FROM chat_sub_agent_links WHERE chat_id = ?1 AND sub_agent_id = ?2 AND ticket_id = ?3",
+                    params![chat_id, native_id, ticket_id],
+                )?;
+                if deleted > 0 && !changed_sub_agents.contains(&native_id) {
+                    changed_sub_agents.push(native_id);
+                }
+            }
+        }
+        connection.execute(
+            "UPDATE chat_link_observations SET resolved = 1 WHERE seq = ?1",
+            [seq],
+        )?;
+    }
+
+    if chat_links_changed {
+        log(connection, chat_id, "chat", chat_id)?;
+    }
+    let mut logged_fallback_chat = chat_links_changed;
+    for native_id in &changed_sub_agents {
+        let record_id = sub_agents::record_id(chat_id, native_id);
+        if owned(connection, "chat_sub_agents", chat_id, &record_id)? {
+            log(connection, chat_id, "sub_agent", &record_id)?;
+        } else if !logged_fallback_chat {
+            log(connection, chat_id, "chat", chat_id)?;
+            logged_fallback_chat = true;
+        }
+    }
+    if logged_fallback_chat || !changed_sub_agents.is_empty() {
+        trim(connection, chat_id)?;
+    }
+    Ok(())
+}
+
+/// Overlay any unresolved observations onto `links` in memory without writing to SQLite.
+/// Used by `&self` read methods so reads stay consistent with writes even if the desktop
+/// was closed during a CLI write.
+pub(crate) fn resolve_chat_links_in_memory(
+    connection: &Connection,
+    chat_id: &str,
+    links: &mut Vec<ChatLink>,
+) -> Result<(), Error> {
+    let has_pending: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM chat_link_observations WHERE chat_id = ?1 AND resolved = 0)",
+        [chat_id],
+        |row| row.get(0),
+    )?;
+    if !has_pending {
+        return Ok(());
+    }
+    let observations = load_unresolved_observations(connection, chat_id)?;
+    if observations.is_empty() {
+        return Ok(());
+    }
+    let mut state = AutoLinkState {
+        chat_links: std::mem::take(links),
+        chat_suppressions: load_chat_suppressions(connection, chat_id)?,
+        sub_agent_links: HashSet::new(),
+        sub_agent_suppressions: HashSet::new(),
+    };
+    let ctx = AttributionContext::load(connection, chat_id)?;
+    for obs in observations {
+        let caller = match attribute_observation(&ctx, &obs, true) {
+            Attribution::Settled(caller) => caller,
+            Attribution::Pending => Caller::Ambiguous,
+        };
+        if let Some(event) = observation_to_event(obs) {
+            let outcome = AutoLinkEngine::transition(&mut state, &caller, event);
+            if let Some(added) = &outcome.chat_link_added
+                && !target_exists(connection, added.kind, &added.id)?
+            {
+                state.chat_links.retain(|existing| existing != added);
+            }
+        }
+    }
+    *links = state.chat_links;
+    Ok(())
+}
+
+/// Overlay unresolved observations onto a batch of Chats for `chat_summaries` without
+/// executing any SQLite writes.
+pub(crate) fn resolve_summaries_links_in_memory(
+    connection: &Connection,
+    chats: &mut [Chat],
+) -> Result<(), Error> {
+    if chats.is_empty() {
+        return Ok(());
+    }
+    let ids = serde_json::to_string(&chats.iter().map(|chat| &chat.id).collect::<Vec<_>>())?;
+    let mut statement = connection.prepare_cached(
+        "SELECT DISTINCT chat_id FROM chat_link_observations
+         WHERE resolved = 0 AND chat_id IN (SELECT value FROM json_each(?1))",
+    )?;
+    let pending: HashSet<String> = statement
+        .query_map([&ids], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    if pending.is_empty() {
+        return Ok(());
+    }
+    for chat in chats {
+        if pending.contains(&chat.id) {
+            resolve_chat_links_in_memory(connection, &chat.id, &mut chat.links)?;
+        }
+    }
+    Ok(())
+}
+
+/// Record or clear a Chat link suppression in `chat_link_suppressions`.
+pub(crate) fn set_chat_suppression(
+    connection: &Connection,
+    chat_id: &str,
+    link: &ChatLink,
+    suppressed: bool,
+) -> Result<(), Error> {
+    let kind = name(link.kind)?;
+    if suppressed {
+        connection.execute(
+            "INSERT OR IGNORE INTO chat_link_suppressions (chat_id, kind, target_id) VALUES (?1, ?2, ?3)",
+            params![chat_id, kind, link.id],
+        )?;
+    } else {
+        connection.execute(
+            "DELETE FROM chat_link_suppressions WHERE chat_id = ?1 AND kind = ?2 AND target_id = ?3",
+            params![chat_id, kind, link.id],
+        )?;
+    }
+    Ok(())
+}
+
+/// Materialize after a `close_window` update by finding the window's Chat.
+pub(crate) fn materialize_window(connection: &Connection, tool_id: &str) -> Result<(), Error> {
+    let chat_id: Option<String> = connection
+        .query_row(
+            "SELECT chat_id FROM chat_step_windows WHERE tool_id = ?1",
+            [tool_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(chat_id) = chat_id {
+        materialize_chat(connection, &chat_id, false)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link(kind: ChatLinkKind, id: &str) -> ChatLink {
+        ChatLink {
+            kind,
+            id: id.into(),
+        }
+    }
+
+    #[test]
+    fn pure_auto_write_rules_respect_caller_plan_batch_and_suppressions() {
+        let mut state = AutoLinkState::default();
+
+        // Ambiguous caller is always a no-op.
+        let outcome = AutoLinkEngine::transition(
+            &mut state,
+            &Caller::Ambiguous,
+            AutoLinkEvent::AutoWrite {
+                kind: ChatLinkKind::Ticket,
+                target_id: "t-1".into(),
+                in_plan_batch: false,
+                plan_id: None,
+            },
+        );
+        assert_eq!(outcome, AutoLinkOutcome::default());
+        assert!(state.chat_links.is_empty());
+        assert!(state.sub_agent_links.is_empty());
+
+        // MainAgent: Document and Project writes are no-ops.
+        for kind in [ChatLinkKind::Document, ChatLinkKind::Project] {
+            let outcome = AutoLinkEngine::transition(
+                &mut state,
+                &Caller::MainAgent,
+                AutoLinkEvent::AutoWrite {
+                    kind,
+                    target_id: "x-1".into(),
+                    in_plan_batch: false,
+                    plan_id: None,
+                },
+            );
+            assert_eq!(outcome, AutoLinkOutcome::default());
+        }
+        assert!(state.chat_links.is_empty());
+
+        // MainAgent: Ticket in Plan batch links Plan only, not the member Ticket.
+        let outcome = AutoLinkEngine::transition(
+            &mut state,
+            &Caller::MainAgent,
+            AutoLinkEvent::AutoWrite {
+                kind: ChatLinkKind::Ticket,
+                target_id: "t-member".into(),
+                in_plan_batch: true,
+                plan_id: Some("plan-1".into()),
+            },
+        );
+        assert_eq!(
+            outcome.chat_link_added,
+            Some(link(ChatLinkKind::Plan, "plan-1"))
+        );
+        assert_eq!(state.chat_links, vec![link(ChatLinkKind::Plan, "plan-1")]);
+
+        // MainAgent: standalone Ticket links Ticket.
+        let outcome = AutoLinkEngine::transition(
+            &mut state,
+            &Caller::MainAgent,
+            AutoLinkEvent::AutoWrite {
+                kind: ChatLinkKind::Ticket,
+                target_id: "t-solo".into(),
+                in_plan_batch: false,
+                plan_id: None,
+            },
+        );
+        assert_eq!(
+            outcome.chat_link_added,
+            Some(link(ChatLinkKind::Ticket, "t-solo"))
+        );
+        assert_eq!(
+            state.chat_links,
+            vec![
+                link(ChatLinkKind::Plan, "plan-1"),
+                link(ChatLinkKind::Ticket, "t-solo"),
+            ]
+        );
+
+        // Unlink suppresses future auto-relinking until manually re-linked.
+        let outcome = AutoLinkEngine::transition(
+            &mut state,
+            &Caller::MainAgent,
+            AutoLinkEvent::HumanUiUnlink {
+                kind: ChatLinkKind::Ticket,
+                target_id: "t-solo".into(),
+            },
+        );
+        assert_eq!(
+            outcome.chat_link_removed,
+            Some(link(ChatLinkKind::Ticket, "t-solo"))
+        );
+        let outcome = AutoLinkEngine::transition(
+            &mut state,
+            &Caller::MainAgent,
+            AutoLinkEvent::AutoWrite {
+                kind: ChatLinkKind::Ticket,
+                target_id: "t-solo".into(),
+                in_plan_batch: false,
+                plan_id: None,
+            },
+        );
+        assert_eq!(outcome, AutoLinkOutcome::default());
+
+        // Manual UI re-link clears suppression.
+        let outcome = AutoLinkEngine::transition(
+            &mut state,
+            &Caller::MainAgent,
+            AutoLinkEvent::HumanUiLink {
+                kind: ChatLinkKind::Ticket,
+                target_id: "t-solo".into(),
+            },
+        );
+        assert_eq!(
+            outcome.chat_link_added,
+            Some(link(ChatLinkKind::Ticket, "t-solo"))
+        );
+        assert!(
+            !state
+                .chat_suppressions
+                .contains(&(ChatLinkKind::Ticket, "t-solo".into()))
+        );
+
+        // SubAgent: Ticket (even with in_plan_batch = true) links to sub_agent_links only.
+        let outcome = AutoLinkEngine::transition(
+            &mut state,
+            &Caller::SubAgent("sa-1".into()),
+            AutoLinkEvent::AutoWrite {
+                kind: ChatLinkKind::Ticket,
+                target_id: "t-member".into(),
+                in_plan_batch: true,
+                plan_id: Some("plan-1".into()),
+            },
+        );
+        assert_eq!(
+            outcome.sub_agent_link_added,
+            Some(("sa-1".into(), "t-member".into()))
+        );
+        assert!(
+            !state
+                .chat_links
+                .iter()
+                .any(|l| l.kind == ChatLinkKind::Ticket && l.id == "t-member")
+        );
+
+        // SubAgent: non-Ticket write is a no-op.
+        let outcome = AutoLinkEngine::transition(
+            &mut state,
+            &Caller::SubAgent("sa-1".into()),
+            AutoLinkEvent::AutoWrite {
+                kind: ChatLinkKind::Plan,
+                target_id: "plan-2".into(),
+                in_plan_batch: false,
+                plan_id: None,
+            },
+        );
+        assert_eq!(outcome, AutoLinkOutcome::default());
+    }
+}

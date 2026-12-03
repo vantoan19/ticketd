@@ -118,9 +118,9 @@ pub(super) fn open_window(
     };
     connection.execute(
         &format!(
-            "INSERT OR IGNORE INTO chat_step_windows (tool_id, chat_id, history_start, activities_start, history_end, activities_end, writes)
-             SELECT ?1, ?2, h, a, CASE WHEN ?3 THEN NULL ELSE h END, CASE WHEN ?3 THEN NULL ELSE a END, ?4
-             FROM (SELECT json_extract({FEED_HEADS}, '$.history') AS h, json_extract({FEED_HEADS}, '$.activities') AS a)"
+            "INSERT OR IGNORE INTO chat_step_windows (tool_id, chat_id, history_start, activities_start, link_obs_start, history_end, activities_end, link_obs_end, writes)
+             SELECT ?1, ?2, h, a, l, CASE WHEN ?3 THEN NULL ELSE h END, CASE WHEN ?3 THEN NULL ELSE a END, CASE WHEN ?3 THEN NULL ELSE l END, ?4
+             FROM (SELECT json_extract({FEED_HEADS}, '$.history') AS h, json_extract({FEED_HEADS}, '$.activities') AS a, json_extract({FEED_HEADS}, '$.link_obs') AS l)"
         ),
         params![tool_id, chat_id, running, serde_json::to_string(writes)?],
     )?;
@@ -129,15 +129,19 @@ pub(super) fn open_window(
 
 /// The Step is over: its window closes at the feeds' present heads.
 pub(super) fn close_window(connection: &Connection, tool_id: &str) -> Result<(), Error> {
-    connection.execute(
+    let changed = connection.execute(
         &format!(
             "UPDATE chat_step_windows SET
                  history_end = json_extract({FEED_HEADS}, '$.history'),
-                 activities_end = json_extract({FEED_HEADS}, '$.activities')
+                 activities_end = json_extract({FEED_HEADS}, '$.activities'),
+                 link_obs_end = json_extract({FEED_HEADS}, '$.link_obs')
              WHERE tool_id = ?1 AND history_end IS NULL"
         ),
         [tool_id],
     )?;
+    if changed > 0 {
+        super::auto_link::materialize_window(connection, tool_id)?;
+    }
     Ok(())
 }
 
@@ -147,11 +151,13 @@ pub(super) fn close_windows(connection: &Connection, chat_id: &str) -> Result<()
         &format!(
             "UPDATE chat_step_windows SET
                  history_end = json_extract({FEED_HEADS}, '$.history'),
-                 activities_end = json_extract({FEED_HEADS}, '$.activities')
+                 activities_end = json_extract({FEED_HEADS}, '$.activities'),
+                 link_obs_end = json_extract({FEED_HEADS}, '$.link_obs')
              WHERE chat_id = ?1 AND history_end IS NULL"
         ),
         [chat_id],
     )?;
+    super::auto_link::materialize_chat(connection, chat_id, true)?;
     Ok(())
 }
 
