@@ -26,14 +26,16 @@ export type HtmlPreviewBridgeCallbacks = {
   onFindResult?: ((result: HtmlPreviewFindResult) => void) | undefined;
   onEscape?: (() => void) | undefined;
   onMetrics?: ((metrics: HtmlPreviewMetrics) => void) | undefined;
-  onLocation?: ((path: string) => void) | undefined;
-  onLocationConfirmed?: ((path?: string) => void) | undefined;
+  onLocation?: ((path: string, documentId: string) => void) | undefined;
+  onLocationConfirmed?:
+    ((path: string | undefined, documentId: string) => void) | undefined;
   onNavigate?: ((path: string) => void) | undefined;
   onPageFailure?: ((path: string) => void) | undefined;
 };
 
 const nonce = z.string();
 const pagePath = z.string().min(1).max(8192);
+const documentId = z.string().regex(/^[0-9a-f]{32}$/);
 const dimension = z.int().positive().max(1_000_000);
 const coordinate = z.number().min(-1_000_000).max(1_000_000);
 const previewMessage = z.discriminatedUnion("type", [
@@ -76,11 +78,13 @@ const previewMessage = z.discriminatedUnion("type", [
     type: z.literal("location"),
     nonce,
     path: pagePath,
+    documentId,
   }),
   z.strictObject({
     type: z.literal("location-confirmed"),
     nonce,
     path: pagePath.optional(),
+    documentId,
     requestId: z.int().positive(),
   }),
   z.strictObject({
@@ -182,7 +186,8 @@ export function useHtmlPreviewBridge(
           });
         break;
       case "location":
-        if (knownPage(session, data.path)) callbacks.onLocation?.(data.path);
+        if (knownPage(session, data.path))
+          callbacks.onLocation?.(data.path, data.documentId);
         break;
       case "location-confirmed":
         if (
@@ -195,6 +200,7 @@ export function useHtmlPreviewBridge(
         // entries can replace the page the picker, Reload, and Retry use.
         callbacks.onLocationConfirmed?.(
           data.path && knownPage(session, data.path) ? data.path : undefined,
+          data.documentId,
         );
         break;
       case "navigate":

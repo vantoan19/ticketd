@@ -810,7 +810,14 @@ function reportMessage(
   fireEvent(
     window,
     new MessageEvent("message", {
-      data: { ...data, nonce: session.nonce },
+      data: {
+        ...((data.type === "location" ||
+          data.type === "location-confirmed") && {
+          documentId: "e".repeat(32),
+        }),
+        ...data,
+        nonce: session.nonce,
+      },
       origin: session.origin,
       source: frame.contentWindow,
     }),
@@ -879,6 +886,66 @@ test.each([
     }
   },
 );
+
+test("HTML Find keeps its selected match when the same document finishes loading", async () => {
+  serveReport();
+  renderView(
+    <HtmlStage
+      workspace="workspace"
+      file={reportFile}
+      attempt={0}
+      onRetry={vi.fn()}
+    />,
+  );
+  const frame =
+    await screen.findByLabelText<HTMLIFrameElement>("Report: E2E report");
+  const post = vi.spyOn(frame.contentWindow!, "postMessage");
+  const latest = () => post.mock.lastCall?.[0] as { requestId: number };
+  reportMessage(frame, { type: "location", path: "index.html" });
+  fireEvent.click(screen.getByRole("button", { name: "Find in page" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Find in page" }), {
+    target: { value: "release" },
+  });
+  reportMessage(frame, {
+    type: "find-result",
+    requestId: latest().requestId,
+    current: 1,
+    total: 3,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Next match" }));
+  reportMessage(frame, {
+    type: "find-result",
+    requestId: latest().requestId,
+    current: 2,
+    total: 3,
+  });
+  expect(screen.getByText("2 of 3")).toBeTruthy();
+
+  fireEvent.load(frame);
+  reportMessage(frame, {
+    type: "location-confirmed",
+    requestId: latest().requestId,
+    path: "index.html",
+  });
+  expect(screen.getByText("2 of 3")).toBeTruthy();
+  expect(post).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "check-location" }),
+    reportSession.origin,
+  );
+
+  fireEvent.load(frame);
+  reportMessage(frame, {
+    type: "location-confirmed",
+    requestId: latest().requestId,
+    path: "index.html",
+    documentId: "f".repeat(32),
+  });
+  expect(screen.queryByText("2 of 3")).toBeNull();
+  expect(post).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "find", query: "release", direction: 0 }),
+    reportSession.origin,
+  );
+});
 
 test("HTML Find works from the viewer and the frame, and Escape clears it first", async () => {
   serveReport();
@@ -1192,6 +1259,79 @@ test.each([
     expect(
       screen.getByRole("button", { name: "Actual size (100%)" }).textContent,
     ).toBe(zoom);
+  },
+);
+
+test.each([false, true])(
+  "HTML Fit keeps a cooldown invalidation pending until it can run or the page changes (%s)",
+  async (changePage) => {
+    const next = "second.html";
+    const session = { ...reportSession, pages: ["index.html", next] };
+    serveReport(() => session);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
+    vi.useFakeTimers();
+    try {
+      renderView(
+        <HtmlStage
+          workspace="workspace"
+          file={reportFile}
+          attempt={0}
+          onRetry={vi.fn()}
+        />,
+      );
+      await act(async () => {});
+      const frame = screen.getByLabelText("Report: E2E report");
+      const metrics = (
+        width: number,
+        viewportWidth: number,
+        shrinkRevision: number,
+      ) =>
+        reportMessage(
+          frame,
+          {
+            type: "metrics",
+            width,
+            height: 900,
+            viewportWidth,
+            clientWidth: viewportWidth,
+            shrinkRevision,
+          },
+          session,
+        );
+      reportMessage(frame, { type: "location", path: "index.html" }, session);
+      metrics(1680, 1168, 0);
+      metrics(1680, 1680, 0);
+      metrics(1680, 1680, 1);
+      expect(frame.style.width).toBe("1168px");
+      metrics(1680, 1168, 1);
+      metrics(1680, 1680, 1);
+
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      metrics(1680, 1680, 2);
+      expect(frame.style.width).toBe("1680px");
+      if (changePage) {
+        reportMessage(
+          frame,
+          { type: "location", path: next, documentId: "f".repeat(32) },
+          session,
+        );
+        metrics(1400, 1168, 0);
+        metrics(1400, 1400, 0);
+      }
+      await act(() => vi.advanceTimersByTimeAsync(149));
+      expect(frame.style.width).toBe(changePage ? "1400px" : "1680px");
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(frame.style.width).toBe(changePage ? "1400px" : "1168px");
+      if (!changePage) {
+        metrics(1168, 1168, 2);
+        expect(
+          screen.getByRole("button", { name: "Actual size (100%)" })
+            .textContent,
+        ).toBe("100%");
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   },
 );
 
