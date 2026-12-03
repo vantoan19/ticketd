@@ -357,9 +357,6 @@
   gap: 4px;
   min-width: 0;
   padding: 4px;
-  border-radius: var(--radius-panel);
-  background: var(--popover);
-  box-shadow: var(--shadow-menu);
 }
 .attachment-report-find-controls > .view-bar-search {
   min-width: 0;
@@ -431,15 +428,6 @@
   flex-direction: column;
   min-width: 0;
   align-items: flex-start;
-  text-align: start;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
-.html-page-filename {
-  font-family: var(--font-mono);
-}
-.html-page-folder {
-  color: var(--muted-foreground);
 }
 [data-html-page-trigger] :is(.html-page-folder, .html-page-filename) {
   overflow: hidden;
@@ -461,13 +449,10 @@
 .html-page-count,
 .html-page-start {
   flex: none;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
 }
 .html-page-picker-footer {
   flex: none;
   padding: 2px 4px 4px;
-  border-top: 1px solid var(--border);
 }
 
 /* A stored PDF: one column of paper pages on the recessed stage. The column's

@@ -163,7 +163,7 @@ function Library({
   const [walkFile, setWalkFile] = useState<Attachment | null>(null);
   const [viewer, setViewer] = useState<{
     file: Attachment;
-    files: Attachment[];
+    files: Attachment[] | null;
     opener: HTMLButtonElement;
   } | null>(null);
   function selectFile(
@@ -228,9 +228,7 @@ function Library({
   const listShown = !selection || (!narrow && (!expanded || sheet !== null));
   const openedContactSet = selection?.contactSet;
   const currentSet = useAttachmentHomeSet(
-    expanded && !openedContactSet && !groupedByTag
-      ? (chosenFile?.anchor ?? null)
-      : null,
+    !openedContactSet && !groupedByTag ? (chosenFile?.anchor ?? null) : null,
   );
   const addTrigger = useRef<HTMLButtonElement>(null);
   const listPane = useRef<HTMLElement>(null);
@@ -560,6 +558,17 @@ function Library({
   const setMember = previewSet?.find(
     ({ attachment }) => attachment.id === selected?.id,
   );
+  function browseFilesFor(file: Attachment) {
+    return setMember && previewSet
+      ? previewSet.map(({ attachment }) =>
+          attachment.id === file.id ? file : attachment,
+        )
+      : [file];
+  }
+  // The modal opens immediately. Capture its independent browse set once a
+  // pending home read resolves for the file that opened it.
+  if (viewer && !viewer.files && previewSet && selected?.id === viewer.file.id)
+    setViewer({ ...viewer, files: browseFilesFor(viewer.file) });
   const availability = useAvailability(
     visibleFiles
       .filter(({ attachment }) => attachment.kind === "local_snapshot")
@@ -1310,12 +1319,7 @@ function Library({
               onOpenViewer={(file, opener) =>
                 setViewer({
                   file,
-                  files:
-                    setMember && previewSet
-                      ? previewSet.map(({ attachment }) =>
-                          attachment.id === file.id ? file : attachment,
-                        )
-                      : [file],
+                  files: previewSet ? browseFilesFor(file) : null,
                   opener,
                 })
               }
@@ -1335,13 +1339,7 @@ function Library({
                 previewSet &&
                 (!currentSet.failure || setMember)
                   ? {
-                      files: setMember
-                        ? previewSet.map(({ attachment }) =>
-                            attachment.id === selected.id
-                              ? selected
-                              : attachment,
-                          )
-                        : [selected],
+                      files: browseFilesFor(selected),
                       onSelect: (file) =>
                         setSelection((previous) =>
                           previous?.kind === "file"
@@ -1379,7 +1377,7 @@ function Library({
               : null
           }
           browse={{
-            files: viewer.files,
+            files: viewer.files ?? [viewer.file],
             onSelect: (file) => setViewer({ ...viewer, file }),
           }}
           onClose={() => setViewer(null)}
