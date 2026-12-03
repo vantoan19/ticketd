@@ -37,6 +37,7 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
   let observedRoot;
   let observedBody;
   let lastMetrics;
+  let shrinkRevision = 0;
   const resize = new ResizeObserver(scheduleLayout);
   function scheduleLayout() {
     if (!animation) animation = requestAnimationFrame(reportLayout);
@@ -61,7 +62,13 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
     const viewportWidth = window.innerWidth;
     const clientWidth =
       document.scrollingElement?.clientWidth ?? root.clientWidth;
-    const metrics = { width, height, viewportWidth, clientWidth };
+    const metrics = {
+      width,
+      height,
+      viewportWidth,
+      clientWidth,
+      shrinkRevision,
+    };
     if (
       width &&
       height &&
@@ -78,7 +85,7 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
   const highlightCSS =
     "::highlight(ticketd-preview-find) { background: #ffdb71; color: #211b10; }" +
     "::highlight(ticketd-preview-find-current) { background: #ffa651; color: #211b10; }";
-  const overlays = new WeakSet();
+  const findElements = new WeakSet();
   let clearPaint = [];
   let query = "";
   let matches = [];
@@ -144,7 +151,7 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
 
       const style = view.getComputedStyle(node);
       if (
-        overlays.has(node) ||
+        findElements.has(node) ||
         node.matches("br, script, style, noscript, template, [hidden]") ||
         style.display === "none" ||
         style.contentVisibility === "hidden" ||
@@ -189,7 +196,7 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
     overlay.setAttribute("aria-hidden", "true");
     overlay.style.cssText =
       "position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:2147483647;";
-    overlays.add(overlay);
+    findElements.add(overlay);
     doc.body?.append(overlay);
 
     function paint() {
@@ -262,6 +269,7 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
       if (registry && typeof view.Highlight === "function") {
         const style = doc.createElement("style");
         style.textContent = highlightCSS;
+        findElements.add(style);
         doc.head?.append(style);
         const all = new view.Highlight();
         for (const range of ranges) all.add(range);
@@ -503,7 +511,21 @@ function startHtmlPreviewBridge({ nonce, parentOrigin, scope }) {
   window.addEventListener("resize", scheduleLayout);
   window.addEventListener("scroll", scheduleLayout, true);
   new MutationObserver((changes) => {
-    if (changes.some(({ target }) => !overlays.has(target))) scheduleLayout();
+    const authored = changes.filter(({ target }) => !findElements.has(target));
+    if (
+      authored.some((change) => {
+        if (change.type === "childList")
+          return Array.from(change.removedNodes).some(
+            (node) => !findElements.has(node),
+          );
+        return (
+          change.type === "attributes" &&
+          ["class", "hidden", "open", "style"].includes(change.attributeName)
+        );
+      })
+    )
+      shrinkRevision++;
+    if (authored.length) scheduleLayout();
   }).observe(document, {
     attributes: true,
     characterData: true,
