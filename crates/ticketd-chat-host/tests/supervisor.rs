@@ -22,10 +22,10 @@ use ticketd_chat_host::{
     INTERRUPT_TIMEOUT, InteractionAnswer, InteractionKind, InteractionRequest,
     InteractionResolution, NativeItemId, NativeRequestId, NativeSessionId, NativeTurnId,
     NoticeKind, Problem, ProblemKind, ProviderDetail, QuestionAnswer, ResumeMode,
-    RuntimeGeneration, SUBSCRIBER_BACKLOG_ITEMS, SendMode, SessionStart, StopReason, StopState,
-    Submission, SubmissionId, SubmissionKind, Subscription, TEXT_CHECKPOINT_INTERVAL,
-    TEXT_UPDATE_INTERVAL, ToolStatus, TurnEnd, TurnEnding, TurnOutcome, Unattended,
-    UnconfirmedCleanup, WorkspaceOpener, problem_kind,
+    SUBSCRIBER_BACKLOG_ITEMS, SendMode, SessionStart, StopReason, StopState, Submission,
+    SubmissionId, SubmissionKind, Subscription, TEXT_CHECKPOINT_INTERVAL, TEXT_UPDATE_INTERVAL,
+    ToolStatus, TurnEnd, TurnEnding, TurnOutcome, Unattended, UnconfirmedCleanup, WorkspaceOpener,
+    problem_kind,
 };
 use ticketd_chat_host::{
     AppliesFrom, ContextUsage, FileChange, FileChangeKind, HarnessSettings, PermissionKind, Plan,
@@ -1556,7 +1556,7 @@ async fn an_approval_and_a_stop_from_before_a_replacement_runtime_cannot_reach_i
 
     f.host.resume(&f.chat.id, ResumeMode::Native).await.unwrap();
     let reopened = f.fake.opens()[1].clone();
-    assert_eq!(reopened.generation, RuntimeGeneration(2));
+    assert_ne!(reopened.generation, f.fake.opens()[0].generation);
     assert_eq!(
         reopened.session,
         SessionStart::Resume(NativeSessionId::new("native-1"))

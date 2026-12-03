@@ -2696,7 +2696,7 @@ fn set_queue_paused(connection: &Connection, id: &str, paused: bool) -> Result<(
 }
 
 impl Workspace {
-    fn with_chat_busy_timeout<T>(
+    pub(crate) fn with_chat_busy_timeout<T>(
         &mut self,
         timeout: std::time::Duration,
         operation: impl FnOnce(&mut Self) -> Result<T, Error>,
@@ -3412,8 +3412,11 @@ impl Workspace {
         &mut self,
         reply: PreparedChatInput<'_>,
     ) -> Result<(ChatInputReceipt, Option<crate::AutomationRun>), Error> {
-        let (receipt, run, _) = self.save_prepared_input(reply, InputSource::AutomationReply)?;
-        Ok((receipt, run))
+        self.with_chat_busy_timeout(std::time::Duration::ZERO, |workspace| {
+            let (receipt, run, _) =
+                workspace.save_prepared_input(reply, InputSource::AutomationReply)?;
+            Ok((receipt, run))
+        })
     }
 
     /// The run's first Prompt may only be created while it still owns this Chat.
