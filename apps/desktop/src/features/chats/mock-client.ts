@@ -1348,14 +1348,17 @@ export function createMockChatClient(
         .map(summary);
       const subRows: ChatSummary[] = [];
       if (link.kind === "ticket") {
-        for (const item of seed.subAgentLinks ?? []) {
-          if (item.ticketId !== link.id) continue;
-          const entry = chats.get(item.chatId);
-          if (!entry || entry.chat.retention === "trashed") continue;
-          const agent = entry.chat.sub_agents.find(
-            (one) => one.id === item.subAgentId,
-          );
-          if (!agent) continue;
+        const pushSubAgent = (
+          entry: Stored,
+          agent: ChatState["sub_agents"][number],
+        ) => {
+          const agentKey = agent.native_id ?? agent.id;
+          if (
+            suppressedSubAgentLinks.has(
+              `${entry.chat.id}:${agentKey}:${link.id}`,
+            )
+          )
+            return;
           const parent = summary(entry);
           const pending = entry.items.find(
             (it): it is Extract<TranscriptItem, { kind: "request" }> =>
@@ -1430,6 +1433,24 @@ export function createMockChatClient(
               },
             }),
           );
+        };
+        for (const entry of chats.values()) {
+          if (entry.chat.retention === "trashed") continue;
+          for (const agent of entry.chat.sub_agents) {
+            if (agent.linked_tickets?.some((t) => t.id === link.id)) {
+              pushSubAgent(entry, agent);
+            }
+          }
+        }
+        for (const item of seed.subAgentLinks ?? []) {
+          if (item.ticketId !== link.id) continue;
+          const entry = chats.get(item.chatId);
+          if (!entry || entry.chat.retention === "trashed") continue;
+          const agent = entry.chat.sub_agents.find(
+            (one) =>
+              one.id === item.subAgentId || one.native_id === item.subAgentId,
+          );
+          if (agent) pushSubAgent(entry, agent);
         }
       }
       const seen = new Set<string>();
