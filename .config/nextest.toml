@@ -12,11 +12,9 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 # Under target/nextest/ci/junit.xml; CI uploads it when a shard fails.
 junit.path = "junit.xml"
 
-[test-groups.windows-github-cli]
-max-threads = 1
-
 [[profile.ci.overrides]]
-# Multiple Windows fixtures launching gh together can hit the connector's 30-second deadline.
+# These Windows fixtures launch gh or Node subprocesses with fixed deadlines.
+# Reserve all test slots while each fixture runs to avoid contention from other tests.
 platform = 'cfg(windows)'
-filter = 'package(ticketd-cli) & (binary(pull_request_context) | binary(source_command))'
-test-group = "windows-github-cli"
+filter = 'package(=ticketd-cli) & (binary(=pull_request_context) | binary(=source_command) | binary(=source_extension))'
+threads-required = "num-test-threads"
